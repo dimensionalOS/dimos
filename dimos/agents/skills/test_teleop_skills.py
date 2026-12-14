@@ -35,6 +35,7 @@ from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.manipulation_spec import (
     ExecutionResult,
     ExecutionStatus,
+    MoveResult,
     PlanningGroupInfo,
     PlanResult,
     PlanStatus,
@@ -108,14 +109,16 @@ def _failing_manipulation(failure: str) -> MagicMock:
             id="arm", joint_names=("j1",), base_frame="world", tip_frame="tcp", has_gripper=False
         ),
     )
-    manipulation.plan_to_joints.return_value = PlanResult(PlanStatus.SUCCEEDED)
-    manipulation.execute.return_value = ExecutionResult(ExecutionStatus.COMPLETED)
+    planned = PlanResult(PlanStatus.SUCCEEDED)
     if failure == "planner raises":
-        manipulation.plan_to_joints.side_effect = RuntimeError("planner crashed")
+        manipulation.move_to_joints.side_effect = RuntimeError("planner crashed")
     elif failure == "no plan":
-        manipulation.plan_to_joints.return_value = PlanResult(PlanStatus.FAILED, "no path")
+        manipulation.move_to_joints.return_value = MoveResult(
+            PlanResult(PlanStatus.FAILED, "no path"), None, (0.0, 0.0, 0.0), True
+        )
     else:
-        manipulation.execute.return_value = ExecutionResult(ExecutionStatus.FAULT, "arm fault")
+        fault = ExecutionResult(ExecutionStatus.FAULT, "arm fault")
+        manipulation.move_to_joints.return_value = MoveResult(planned, fault, (0.0, 0.0, 0.0), True)
     return manipulation
 
 

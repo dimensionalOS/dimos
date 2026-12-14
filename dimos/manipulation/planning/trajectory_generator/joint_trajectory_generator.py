@@ -219,42 +219,8 @@ class JointTrajectoryGenerator:
         v_max: float,
         a_max: float,
     ) -> float:
-        """
-        Compute time to travel a distance with trapezoidal velocity profile.
-
-        Two cases:
-        1. Triangle profile: Can't reach v_max (short distance)
-        2. Trapezoidal profile: Reaches v_max with cruise phase
-
-        Args:
-            distance: Absolute distance to travel
-            v_max: Maximum velocity
-            a_max: Maximum acceleration
-
-        Returns:
-            Time to complete the motion
-        """
-        if distance < 1e-9:
-            return 0.0
-
-        # Time to accelerate to v_max
-        t_accel = v_max / a_max
-
-        # Distance covered during accel + decel (both at a_max)
-        d_accel = 0.5 * a_max * t_accel**2
-        d_total_ramp = 2 * d_accel  # accel + decel
-
-        if distance <= d_total_ramp:
-            # Triangle profile - can't reach v_max
-            # d = 2 * (0.5 * a * t^2) = a * t^2
-            # t = sqrt(d / a)
-            t_ramp = math.sqrt(distance / a_max)
-            return 2 * t_ramp
-        else:
-            # Trapezoidal profile - has cruise phase
-            d_cruise = distance - d_total_ramp
-            t_cruise = d_cruise / v_max
-            return 2 * t_accel + t_cruise
+        """See ``trapezoidal_time``."""
+        return trapezoidal_time(distance, v_max, a_max)
 
     def _compute_scaled_limits(
         self,
@@ -452,3 +418,18 @@ class JointTrajectoryGenerator:
 
         lines.append("-" * 60)
         return "\n".join(lines)
+
+
+def trapezoidal_time(distance: float, v_max: float, a_max: float) -> float:
+    """Time to travel ``distance`` from rest to rest with a trapezoidal velocity profile.
+
+    A triangle when the distance is too short to reach ``v_max``, else accelerate, cruise
+    at ``v_max`` and brake, both at ``a_max``.
+    """
+    if distance < 1e-9:
+        return 0.0
+    t_accel = v_max / a_max
+    d_total_ramp = a_max * t_accel**2  # accelerating and braking
+    if distance <= d_total_ramp:
+        return 2 * math.sqrt(distance / a_max)
+    return 2 * t_accel + (distance - d_total_ramp) / v_max

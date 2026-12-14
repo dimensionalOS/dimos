@@ -16,12 +16,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Protocol
+from typing import Literal, Protocol
 
-from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionResult
+from dimos.control.tasks.trajectory_task.trajectory_task import (
+    GuardStop,
+    StopReason,
+    TrajectoryExecutionResult,
+    TrajectoryGuards,
+)
+from dimos.manipulation.grasp_verification import GripperSettle
 from dimos.manipulation.planning.spec.models import GeneratedPlan, PlanningGroupID
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -48,6 +54,23 @@ class PlanStatus(Enum):
     INVALID_TARGET = auto()
     AMBIGUOUS_GROUP = auto()
     NO_MOTION = auto()
+
+
+#: How a move's path is planned: a straight line of the tip, a free joint-space path, or
+#: a line when there is one and a free path otherwise.
+MovePath = Literal["auto", "line", "free"]
+
+
+class PlannedPath(str, Enum):
+    """How a move's path was planned."""
+
+    LINE = "line"
+    FREE = "free"
+    JOINTS = "joints"
+
+
+#: How a guarded move may end well.
+SUCCESS_STOPS = frozenset({StopReason.REACHED, StopReason.COMPLETED, StopReason.CONTACT})
 
 
 class ExecutionStatus(Enum):
@@ -82,12 +105,19 @@ class CommandStatus(Enum):
 
 @dataclass(frozen=True)
 class ObjectBox:
-    """An object as perception reports it to the planner: a box in the world frame."""
+    """An object as perception reports it to the planner: a box in the world frame.
+
+    Attributes:
+        center: The box's middle, metres.
+        size: Its length along ``yaw_deg``, its width across it, and its height, metres.
+        surface_top: The highest the surface is under the box; None when no surface is known.
+        yaw_deg: The box's heading about the world z axis, degrees.
+    """
 
     center: tuple[float, float, float]
     size: tuple[float, float, float]
-    # The highest the surface is under the box; None when no surface is known.
     surface_top: float | None = None
+    yaw_deg: float = 0.0
 
 
 @dataclass(frozen=True, repr=False)
@@ -116,12 +146,15 @@ class PlanningGroupState:
     end_effector_pose: PoseStamped | None
     gripper_position: float | None
     joint_presets: Mapping[str, JointState] = field(default_factory=dict)
+    # The gripper's last settled close stopped on an object (and none slipped out since).
+    gripper_holding: bool = False
 
     def __repr__(self) -> str:
         return (
             f"PlanningGroupState(joints={self.joints!r}, "
             f"end_effector_pose={self.end_effector_pose!r}, "
             f"gripper_position={self.gripper_position!r}, "
+            f"gripper_holding={self.gripper_holding}, "
             f"joint_presets={dict(self.joint_presets)!r})"
         )
 
@@ -177,6 +210,8 @@ class ExecutionResult:
     message: str = ""
     coordinator_result: TrajectoryExecutionResult | None = None
     trajectory_status: TrajectoryStatus | None = None
+    #: Why a guarded run stopped and where its joints ended; None unguarded or unknown.
+    guard_stop: GuardStop | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -190,42 +225,95 @@ class ExecutionResult:
         return (
             f"ExecutionResult({self.status.name}, message={self.message!r}, "
             f"coordinator_result={self.coordinator_result!r}, "
-            f"trajectory_status={self.trajectory_status!r})"
+            f"trajectory_status={self.trajectory_status!r}, guard_stop={self.guard_stop!r})"
         )
 
 
 @dataclass(frozen=True, repr=False)
 class CommandResult:
-    """Typed result for non-motion manipulation commands."""
+    """Typed result for non-motion manipulation commands.
+
+    A gripper command that waited for the jaws to settle adds how they settled
+    (``settle``: where, 0.0 closed .. 1.0 open, and whether they stopped moving in time),
+    whether they stopped on an object (``holding``), and for a full close or open, why it
+    did not do what it was for (``problem``: a close that holds nothing, an open that
+    stopped short; None when it did), by the module's ``grasp_verification``.
+    """
 
     status: CommandStatus
     message: str = ""
+    settle: GripperSettle | None = None
+    holding: bool | None = None
+    problem: str | None = None
 
     @property
     def succeeded(self) -> bool:
         return self.status is CommandStatus.SUCCEEDED
 
     def __repr__(self) -> str:
-        return f"CommandResult({self.status.name}, message={self.message!r})"
+        extra = ""
+        if self.settle is not None:
+            extra = f", settle={self.settle!r}, holding={self.holding}, problem={self.problem!r}"
+        return f"CommandResult({self.status.name}, message={self.message!r}{extra})"
 
 
 @dataclass(frozen=True, repr=False)
 class MoveResult:
-    """Planning and execution outcomes for an immediate linear move."""
+    """Planning and execution outcomes of an immediate move.
+
+    Attributes:
+        plan: The planning outcome; its plan stays pending after a dry run.
+        execution: The execution outcome; None when nothing ran (a dry run, or no plan).
+        delta: How far the tip is to move (or moved, for ``move_linear``), metres.
+        check_collision: Whether the plan was checked against the planning world.
+        path: How the path was planned; None when there is no plan.
+        stop: How a guarded move ended (``SUCCESS_STOPS`` end well; ``DROPPED``: the held
+            object slipped out); None for an unguarded move, or when the run reported no
+            guard stop (it timed out, or failed to start).
+        end_pose: Where the tip was measured when the move ended.
+        position_error: Distance from ``end_pose`` to the target, metres.
+        orientation_error: Angle from ``end_pose`` to the target, radians.
+        duration: The planned motion's length, seconds.
+        home_duration: About how long going home from the planned end takes, seconds (None
+            without a home preset).
+        target: The tip pose the plan reaches; None for a group without a tip.
+    """
 
     plan: PlanResult
     execution: ExecutionResult | None
     delta: tuple[float, float, float]
     check_collision: bool
+    path: PlannedPath | None = None
+    stop: StopReason | None = None
+    end_pose: PoseStamped | None = None
+    position_error: float | None = None
+    orientation_error: float | None = None
+    duration: float = 0.0
+    home_duration: float | None = None
+    target: PoseStamped | None = None
 
     @property
     def succeeded(self) -> bool:
-        return self.plan.succeeded and self.execution is not None and self.execution.succeeded
+        if not self.plan.succeeded or self.execution is None:
+            return False
+        if self.stop is not None:
+            return self.stop in SUCCESS_STOPS
+        return self.execution.succeeded
+
+    @property
+    def failure(self) -> PlanResult | ExecutionResult | None:
+        """What kept the move from succeeding: the plan when there was none or nothing ran
+        (a dry run), else the execution; None when the move succeeded."""
+        if not self.plan.succeeded or self.execution is None:
+            return self.plan
+        return None if self.succeeded else self.execution
 
     def __repr__(self) -> str:
         return (
             f"MoveResult(plan={self.plan!r}, execution={self.execution!r}, "
-            f"delta={self.delta!r}, collision_check={self.check_collision})"
+            f"delta={self.delta!r}, collision_check={self.check_collision}, "
+            f"path={self.path and self.path.value!r}, stop={self.stop and self.stop.value!r}, "
+            f"position_error={self.position_error!r})"
         )
 
 
@@ -244,8 +332,10 @@ class ManipulationSpec(Spec, Protocol):
 
     def plan_to_poses(
         self,
-        targets: Mapping[PlanningGroupID, PoseStamped],
+        targets: Mapping[PlanningGroupID, PoseStamped | Sequence[PoseStamped]],
         speed_scale: float | None = None,
+        path: MovePath = "free",
+        check_collision: bool = True,
     ) -> PlanResult: ...
 
     def preview_plan(
@@ -257,7 +347,12 @@ class ManipulationSpec(Spec, Protocol):
     def get_visualization_url(self) -> str | None: ...
 
     def execute(
-        self, blocking: bool = True, timeout: float | None = None, *, plan_id: str | None = None
+        self,
+        blocking: bool = True,
+        timeout: float | None = None,
+        *,
+        plan_id: str | None = None,
+        guards: TrajectoryGuards | None = None,
     ) -> ExecutionResult: ...
 
     def wait_for_execution(self, timeout: float | None = None) -> ExecutionResult: ...
@@ -274,15 +369,65 @@ class ManipulationSpec(Spec, Protocol):
         timeout: float | None = None,
     ) -> MoveResult: ...
 
+    def move_to_pose(
+        self,
+        poses: PoseStamped | Sequence[PoseStamped],
+        planning_group: PlanningGroupID | None = None,
+        path: MovePath = "auto",
+        speed_scale: float | None = None,
+        guarded: bool = False,
+        contact: bool = False,
+        push_ticks: int = 0,
+        execute: bool = True,
+        check_collision: bool = True,
+        blocking: bool = True,
+        timeout: float | None = None,
+    ) -> MoveResult: ...
+
+    def execute_move(
+        self,
+        plan_id: str,
+        guarded: bool = False,
+        contact: bool = False,
+        push_ticks: int = 0,
+        blocking: bool = True,
+        timeout: float | None = None,
+    ) -> MoveResult: ...
+
+    def move_to_joints(
+        self,
+        joints: JointState,
+        planning_group: PlanningGroupID | None = None,
+        speed_scale: float | None = None,
+        guarded: bool = False,
+        execute: bool = True,
+        blocking: bool = True,
+        timeout: float | None = None,
+    ) -> MoveResult: ...
+
+    def hold(
+        self,
+        duration: float,
+        planning_groups: Sequence[PlanningGroupID] | None = None,
+        timeout: float | None = None,
+    ) -> ExecutionResult: ...
+
     def show_grasp_proposals(self, candidates: GraspCandidateArray) -> None: ...
 
     def set_gripper_position(
         self,
         position: float,
         planning_group: PlanningGroupID | None = None,
+        settle: bool = False,
     ) -> CommandResult: ...
 
     def cancel(self) -> ExecutionResult: ...
+
+    def ignore_object(self, box: ObjectBox) -> str: ...
+
+    def hold_object(self, box: ObjectBox, planning_group: PlanningGroupID | None = None) -> str: ...
+
+    def release_object(self, planning_group: PlanningGroupID | None = None) -> str: ...
 
 
 class PlanningObstaclesSpec(Spec, Protocol):

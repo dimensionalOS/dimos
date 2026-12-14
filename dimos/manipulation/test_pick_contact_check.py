@@ -28,7 +28,6 @@ from dimos.manipulation.planning.gripper_contact import GraspContactChecker
 from dimos.manipulation.test_pick_and_place_unit import (  # noqa: F401
     _candidate,
     module,
-    settled_gripper,
 )
 from dimos.msgs.manipulation_msgs.GraspCandidateArray import GraspCandidateArray
 from dimos.msgs.sensor_msgs.JointState import JointState

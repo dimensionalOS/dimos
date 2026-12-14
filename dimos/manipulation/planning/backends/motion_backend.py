@@ -163,6 +163,7 @@ class MotionBackend(Protocol):
         start: JointState,
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         speed_scale: float = 1.0,
+        check_collision: bool = True,
     ) -> GeneratedPlan:
         """Plan a collision-free timed motion that ends with each tip at its pose.
 
@@ -173,6 +174,7 @@ class MotionBackend(Protocol):
             start: The selection's joints in selection order; the plan starts here.
             pose_targets: Tip pose for each targeted group.
             speed_scale: Fraction of each joint's top speed and acceleration, in (0, 1].
+            check_collision: Whether the IK solution must be collision-free.
         """
 
     @abstractmethod

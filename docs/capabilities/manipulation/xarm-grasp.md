@@ -224,7 +224,8 @@ localize.forget("<object_id>")              # it is no longer where it was seen
 app.ManipulationModule.release_object()     # the camera maps it where it now is
 ```
 
-Release after moving up off the object. The held box starts 1 cm above the surface, so
+On a robot with several gripper arms, name the arm: `hold_object(box, "<planning_group>")`
+and `release_object("<planning_group>")`. Release after moving up off the object. The held box starts 1 cm above the surface, so
 setting the object down onto anything in the map needs `check_collision=False` for the
 last descent. A grasp generator sees only what the camera saw,
 from above mostly the top face, so check a grasp's height against the surface it stands on.

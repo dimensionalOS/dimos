@@ -156,12 +156,16 @@ class PresetButtonsModule(Module):
             raise ValueError(f"No {preset!r} pose saved; known: {sorted(presets)}")
         if self._cancel_requested():
             return None
-        plan = self.manipulation.plan_to_joints({arm.info.id: presets[preset]})
+        planned = self.manipulation.move_to_joints(presets[preset], arm.info.id, execute=False)
+        plan = planned.plan
         if not plan.succeeded or plan.plan is None:
             raise RuntimeError(f"Planning failed: {plan.message or plan.status.name}")
         if self._cancel_requested():
             return None
-        sent = self.manipulation.execute(blocking=False, plan_id=plan.plan.plan_id)
+        moved = self.manipulation.execute_move(plan.plan.plan_id, blocking=False)
+        sent = moved.execution
+        if sent is None:
+            raise RuntimeError(f"Planning failed: {moved.plan.message or moved.plan.status.name}")
         if sent.status is not ExecutionStatus.ACCEPTED:
             return sent
         # A cancel that arrived between the check above and the send found no

@@ -25,6 +25,7 @@ from dimos.manipulation.manipulation_spec import (
     CommandResult,
     ExecutionResult,
     ManipulationSpec,
+    MoveResult,
     PlanResult,
 )
 from dimos.manipulation.planning.spec.models import PlanningGroupID
@@ -52,18 +53,14 @@ class ManipulationSkills(Module):
         return SkillResult(result.message)
 
     @staticmethod
-    def _execution_result(result: ExecutionResult) -> SkillResult:
-        """Report how running the plan ended."""
-        if result.succeeded:
-            return SkillResult(str(result))
-        return SkillResult(f"Execution ended with {_status(result)}")
-
-    @staticmethod
-    def _planning_result(result: PlanResult) -> SkillResult | None:
-        """None when a plan was found, else a statement of what the planner returned."""
-        if result.succeeded:
-            return None
-        return SkillResult(f"No plan; planner returned {_status(result)}")
+    def _move_result(result: MoveResult) -> SkillResult:
+        """Report how a move ended: what the planner returned, or how running the plan ended."""
+        failure = result.failure
+        if isinstance(failure, PlanResult):
+            return SkillResult(f"No plan; planner returned {_status(failure)}")
+        if failure is not None:
+            return SkillResult(f"Execution ended with {_status(failure)}")
+        return SkillResult(str(result.execution))
 
     def _select_group(
         self,
@@ -98,6 +95,12 @@ class ManipulationSkills(Module):
             )
         return candidates[0]
 
+    def _gripper(self, position: float, planning_group: PlanningGroupID | None) -> SkillResult:
+        """Move the gripper and report where it settled and whether it holds an object."""
+        return self._command_result(
+            self.manipulation.set_gripper_position(position, planning_group, settle=True)
+        )
+
     def _move_to_preset(
         self,
         preset: str,
@@ -111,10 +114,7 @@ class ManipulationSkills(Module):
                 f"Planning group {group_id!r} has no {preset!r} joint preset; "
                 f"presets: {sorted(state.joint_presets)}"
             )
-        plan = self.manipulation.plan_to_joints({group_id: target})
-        if no_plan := self._planning_result(plan):
-            return no_plan
-        return self._execution_result(self.manipulation.execute(blocking=True))
+        return self._move_result(self.manipulation.move_to_joints(target, group_id))
 
     @skill
     def cancel(self) -> SkillResult:
@@ -188,10 +188,7 @@ class ManipulationSkills(Module):
             position=Vector3(x, y, z),
             orientation=orientation,
         )
-        plan = self.manipulation.plan_to_poses({group_id: target})
-        if no_plan := self._planning_result(plan):
-            return no_plan
-        return self._execution_result(self.manipulation.execute(blocking=True))
+        return self._move_result(self.manipulation.move_to_pose(target, group_id, path="free"))
 
     @skill(uses=[CAP_MOVEMENT])
     def move_to_joints(
@@ -219,12 +216,8 @@ class ManipulationSkills(Module):
                 f"Expected {len(group.joint_names)} joint values for {group_id!r}, "
                 f"got {len(values)}"
             )
-        plan = self.manipulation.plan_to_joints(
-            {group_id: JointState(name=list(group.joint_names), position=values)}
-        )
-        if no_plan := self._planning_result(plan):
-            return no_plan
-        return self._execution_result(self.manipulation.execute(blocking=True))
+        target = JointState(name=list(group.joint_names), position=values)
+        return self._move_result(self.manipulation.move_to_joints(target, group_id))
 
     @skill(uses=[CAP_MOVEMENT])
     def go_home(self, planning_group: PlanningGroupID | None = None) -> SkillResult:
@@ -253,33 +246,34 @@ class ManipulationSkills(Module):
         position: float,
         planning_group: PlanningGroupID | None = None,
     ) -> SkillResult:
-        """Set the gripper opening as a fraction of its travel.
+        """Set the gripper opening as a fraction of its travel and wait until it settles.
+
+        Reports where the jaws stopped and whether they stopped on an object.
 
         Args:
             position: 0.0 = fully closed, 1.0 = fully open.
             planning_group: Opaque planning-group ID. Omit when only one gripper exists.
         """
 
-        return self._command_result(
-            self.manipulation.set_gripper_position(position, planning_group)
-        )
+        return self._gripper(position, planning_group)
 
     @skill(uses=[CAP_MOVEMENT])
     def open_gripper(self, planning_group: PlanningGroupID | None = None) -> SkillResult:
-        """Open the gripper fully.
+        """Open the gripper fully and wait until it settles.
 
         Args:
             planning_group: Opaque planning-group ID. Omit when only one gripper exists.
         """
 
-        return self._command_result(self.manipulation.set_gripper_position(1.0, planning_group))
+        return self._gripper(1.0, planning_group)
 
     @skill(uses=[CAP_MOVEMENT])
     def close_gripper(self, planning_group: PlanningGroupID | None = None) -> SkillResult:
-        """Close the gripper fully.
+        """Close the gripper fully and wait until it settles: it reports whether it holds
+        an object.
 
         Args:
             planning_group: Opaque planning-group ID. Omit when only one gripper exists.
         """
 
-        return self._command_result(self.manipulation.set_gripper_position(0.0, planning_group))
+        return self._gripper(0.0, planning_group)

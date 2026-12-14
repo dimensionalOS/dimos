@@ -36,7 +36,16 @@ class DrakeOptimizationKinematicsConfig(BaseConfig):
 
 
 class PinkKinematicsConfig(BaseConfig):
-    """Configuration for the Pink task/QP IK solver."""
+    """Configuration for the Pink task/QP IK solver.
+
+    Attributes:
+        least_travel: Try every restart (``max_attempts``) instead of stopping at the first
+            solution, and answer with the collision-free one that moves the joints least
+            from the seed, so repeated targets give repeatable, short motions.
+        travel_weights: Weight of each joint's travel for ``least_travel``, in a targeted
+            group's joint order (e.g. shoulder joints cost more); None, or a group of
+            another size, weighs every joint 1.
+    """
 
     backend: Literal["pink"] = "pink"
     solver: str = "proxqp"
@@ -50,10 +59,30 @@ class PinkKinematicsConfig(BaseConfig):
     lm_damping: float = 1e-6
     gain: float = 0.5
     safety_break: bool = True
+    least_travel: bool = False
+    travel_weights: list[float] | None = None
+
+
+class MultiStartKinematicsConfig(BaseConfig):
+    """Pink IK that answers with the least-travel solution of all its restarts.
+
+    The same as ``PinkKinematicsConfig(least_travel=True)``, under its own backend name.
+    """
+
+    backend: Literal["multistart"] = "multistart"
+    #: See ``PinkKinematicsConfig.travel_weights``.
+    travel_weights: list[float] | None = None
+
+    def pink(self) -> PinkKinematicsConfig:
+        """The Pink settings this selects."""
+        return PinkKinematicsConfig(least_travel=True, travel_weights=self.travel_weights)
 
 
 ManipulationKinematicsConfig = Annotated[
-    JacobianKinematicsConfig | DrakeOptimizationKinematicsConfig | PinkKinematicsConfig,
+    JacobianKinematicsConfig
+    | DrakeOptimizationKinematicsConfig
+    | PinkKinematicsConfig
+    | MultiStartKinematicsConfig,
     Field(discriminator="backend"),
 ]
 
@@ -66,6 +95,9 @@ def kinematics_config_from_name(name: str) -> ManipulationKinematicsConfig:
         return DrakeOptimizationKinematicsConfig()
     if name == "pink":
         return PinkKinematicsConfig()
+    if name == "multistart":
+        return MultiStartKinematicsConfig()
     raise ValueError(
-        f"Unknown kinematics solver: {name}. Available: ['jacobian', 'drake_optimization', 'pink']"
+        f"Unknown kinematics solver: {name}. "
+        "Available: ['jacobian', 'drake_optimization', 'pink', 'multistart']"
     )

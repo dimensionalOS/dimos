@@ -17,10 +17,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from importlib import import_module
+import itertools
 import math
 import threading
 import time
@@ -30,23 +31,40 @@ from typing import Any, Literal, TypeAlias, get_type_hints
 import numpy as np
 from pydantic import Field, TypeAdapter, model_validator
 from reactivex.disposable import Disposable
+from scipy.spatial.transform import Rotation
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.control.components import TaskName
 from dimos.control.coordinator import ControlCoordinator
+from dimos.control.tasks.trajectory_task.trajectory_task import (
+    GuardStop,
+    StopReason,
+    TrajectoryGuards,
+)
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.manipulation.execution_manager import PlanExecutionManager
+from dimos.manipulation.grasp_verification import (
+    GraspVerificationConfig,
+    GripperSettle,
+    await_gripper_settle,
+    drop_floor,
+    grasp_failure,
+    open_failure,
+    stopped_on_object,
+)
 from dimos.manipulation.manipulation_spec import (
     CommandResult,
     CommandStatus,
     ExecutionResult,
     ExecutionStatus,
     ManipulationSnapshot,
+    MovePath,
     MoveResult,
     ObjectBox,
     OperationStatus,
+    PlannedPath,
     PlanningGroupInfo,
     PlanningGroupState,
     PlanResult,
@@ -70,8 +88,8 @@ from dimos.manipulation.planning.planners.config import (
     RRTConnectPlannerConfig,
 )
 from dimos.manipulation.planning.planners.roboplan_config import RoboPlanPlannerConfig
-from dimos.manipulation.planning.spec.config import RobotModelConfig
-from dimos.manipulation.planning.spec.enums import IKStatus, ObstacleType
+from dimos.manipulation.planning.spec.config import RobotModelConfig, StaticObstacle
+from dimos.manipulation.planning.spec.enums import IKStatus, ObstacleType, PlanningStatus
 from dimos.manipulation.planning.spec.models import (
     DEFAULT_OBSTACLE_RGBA,
     CartesianTarget,
@@ -82,6 +100,9 @@ from dimos.manipulation.planning.spec.models import (
 )
 from dimos.manipulation.planning.trajectory_generator.config import (
     TrajectoryParametrizationConfig,
+)
+from dimos.manipulation.planning.trajectory_generator.joint_trajectory_generator import (
+    trapezoidal_time,
 )
 from dimos.manipulation.planning.trajectory_generator.parametrizer import (
     TrajectoryParametrizationError,
@@ -103,9 +124,12 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
+from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.perception.experimental.object import Object as DetObject
+from dimos.robot.assets.model import JointDescription
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.transform_utils import pose_to_matrix
+from dimos.utils.transform_utils import matrix_to_pose, pose_to_matrix
 
 logger = setup_logger()
 
@@ -124,9 +148,10 @@ ObstacleShape: TypeAlias = Literal["box", "sphere", "cylinder", "mesh"]
 VOXEL_MAP_OBSTACLE_ID = "mapping/voxel-map"
 
 # Odometry older than this (seconds) leaves the planar base joints out of the
-# model state, so it counts as incomplete. The world monitor allows the model
-# state itself the same age.
+# model state, so a joint reading arriving then is incomplete and skipped.
 BASE_POSE_MAX_AGE = 1.0
+#: A holding gripper read this much more open than where it settled holds nothing any more.
+_HELD_OPEN_MARGIN = 0.1
 
 _SHAPE_TO_OBSTACLE_TYPE: dict[str, ObstacleType] = {
     "box": ObstacleType.BOX,
@@ -174,6 +199,10 @@ class ManipulationModuleConfig(ModuleConfig):
     # publisher for the whole chain: a second module publishing the mount at its
     # own rate leaves the two edges of one chain stamped up to a period apart.
     static_transforms: list[Transform] = Field(default_factory=list)
+    # Publish the robot's TF from every joint state, stamped with its time, instead of from
+    # a 10 Hz wall-clock thread: a stepped simulator's every step then has its poses, and a
+    # lookup at a camera image's stamp finds the arm where it was for that picture.
+    tf_per_reading: bool = False
     # Frame the voxel_map port's clouds must already be expressed in.
     world_frame: str = "world"
     # Edge length of a voxel_map cell (meters). Must match the mapper's
@@ -187,6 +216,20 @@ class ManipulationModuleConfig(ModuleConfig):
     trajectory_tasks: dict[str, list[str]] = Field(default_factory=dict)
     # Planning group -> complete coordinator task name for its scalar gripper.
     gripper_tasks: dict[PlanningGroupID, TaskName] = Field(default_factory=dict)
+    # Timing and stop rules of straight-line (Cartesian) moves: move_linear, move_to_pose.
+    cartesian_path: CartesianPathConfig = Field(default_factory=CartesianPathConfig)
+    # Obstacles in the planning world from the start, e.g. the table the robot stands on.
+    static_obstacles: list[StaticObstacle] = Field(default_factory=list)
+    # How old (seconds, wall clock) the joint state may be for planning. A stepped
+    # simulator holds still between steps, so its last reading never goes stale (inf).
+    state_max_age: float = Field(default=1.0, gt=0.0)
+    # Stop rules of guarded moves (move_to_pose / move_to_joints with guarded=True, hold).
+    guards: TrajectoryGuards = Field(default_factory=TrajectoryGuards)
+    # A guarded move that stalls or stops short this close to its target (metres, at the
+    # group's tip) counts as reached.
+    stop_short_tolerance: float = Field(default=0.0, ge=0.0)
+    # Gripper feedback: when a settled close holds something, and when a held one slipped.
+    grasp_verification: GraspVerificationConfig = Field(default_factory=GraspVerificationConfig)
 
     @model_validator(mode="before")
     @classmethod
@@ -286,6 +329,17 @@ class ManipulationModule(Module):
         # Planning components (initialized in start())
         self._world_monitor: WorldMonitor | None = None
         self._backend: MotionBackend | None = None
+        # What each gripper group holds: whether its jaws closed on an object and where,
+        # and the boxes hold_object put in for it; and the box ignore_object cut. Guarded,
+        # with _measured, by _held_lock: gripper commands, moves and joint readings arrive
+        # on different threads.
+        self._held_lock = threading.Lock()
+        self._held: dict[PlanningGroupID, _Held] = {}
+        self._ignored: ObjectBox | None = None
+        # The gripper joints the running plan watches for a dropped object, by group.
+        self._drop_watched: dict[str, PlanningGroupID] = {}
+        # A dry run's result, to run by its plan id (``execute_move``).
+        self._pending_move: tuple[MoveResult, PlanningGroup] | None = None
 
         # Canonical generated plan for the plan/preview/execute workflow.
         self._pending_plan: GeneratedPlan | None = None
@@ -295,6 +349,11 @@ class ManipulationModule(Module):
 
         # Init joints captured from the first complete canonical state.
         self._init_joints: JointState | None = None
+
+        # tf_extra_links that a measured joint outside the model moves (a finger): each by
+        # its child link, with the joint-state name measuring it; and their latest readings.
+        self._measured_links: dict[str, _MeasuredLink] = {}
+        self._measured: dict[str, float] = {}
 
         # TF publishing thread
         self._tf_stop_event = threading.Event()
@@ -344,30 +403,20 @@ class ManipulationModule(Module):
             trajectory_parametrization=self.config.trajectory_parametrization,
             planning_timeout=self.config.planning_timeout,
         )
-        self._world_monitor = WorldMonitor(self._backend)
+        self._world_monitor = WorldMonitor(self._backend, state_max_age=self.config.state_max_age)
         visualization = create_manipulation_visualization(self.config.visualization)
 
         self._world_monitor.load_model(self.config.model)
+        self._measured_links = _measured_links(self.config.model)
 
         operator = ManipulationOperator(self, self._world_monitor)
         self._world_monitor.finalize(visualization, operator=operator)
 
-        # Add floor obstacle to prevent trajectories below the table surface
+        static = list(self.config.static_obstacles)
         if self.config.floor_z is not None:
-            fz = self.config.floor_z
-            thickness = 0.2
-            floor_pose = Pose(
-                Vector3(0.7, 0.0, fz - thickness / 2),
-                Quaternion(0.0, 0.0, 0.0, 1.0),
-            )
-            floor_obs = Obstacle(
-                name="floor",
-                pose=floor_pose,
-                obstacle_type=ObstacleType.BOX,
-                dimensions=(0.6, 1.2, thickness),
-            )
-            self._world_monitor.add_obstacle(floor_obs)
-            logger.info("Floor obstacle added", z=fz)
+            static.append(_floor(self.config.floor_z))
+        for obstacle in static:
+            self._world_monitor.add_obstacle(obstacle.obstacle(self.config.world_frame))
 
         self._world_monitor.start_state_monitor()
         self._world_monitor.start_obstacle_monitor()
@@ -377,9 +426,13 @@ class ManipulationModule(Module):
             if url := self._world_monitor.get_visualization_url():
                 logger.info("Visualization available", url=url)
 
-        # Publish every pose-group tip plus any explicitly requested extra links.
+        # Publish every pose-group tip plus any explicitly requested extra links: at each
+        # joint state (tf_per_reading), or from a 10 Hz thread.
         has_pose_group = any(group.has_pose_target for group in self.config.model.planning_groups)
-        if has_pose_group or self.config.model.tf_extra_links:
+        publishes = (
+            has_pose_group or self.config.model.tf_extra_links or self.config.static_transforms
+        )
+        if publishes and not self.config.tf_per_reading:
             self._tf_stop_event.clear()
             self._tf_thread = threading.Thread(
                 target=self._tf_publish_loop, name="ManipTFThread", daemon=True
@@ -431,8 +484,18 @@ class ManipulationModule(Module):
                 velocity=[velocity[index] for index in indices] if velocity else [],
             )
             self._world_monitor.on_joint_state(state)
+            if self._measured_links:
+                measured = {
+                    link.source: position[name_to_idx[link.source]]
+                    for link in self._measured_links.values()
+                    if link.source in name_to_idx
+                }
+                with self._held_lock:
+                    self._measured = measured
             if self._init_joints is None:
                 self._init_joints = state
+            if self.config.tf_per_reading:
+                self._publish_tf(state)
 
         except Exception as e:
             logger.error("Joint-state handling failed", error=str(e))
@@ -455,45 +518,74 @@ class ManipulationModule(Module):
         )
 
     def _tf_publish_loop(self) -> None:
-        """Publish TF transforms at 10Hz for EE and extra links."""
+        """Publish the robot's TF at 10 Hz (wall clock), from the latest joint state."""
         period = 0.1  # 10Hz
         while not self._tf_stop_event.is_set():
             try:
                 if self._world_monitor is None:
                     break
-                transforms: list[Transform] = []
-                config = self.config.model
-                # Use one measurement for every dynamic edge in this publication.
                 state = self._world_monitor.current_model_joint_state()
-                for group in self._world_monitor.planning_groups.list():
-                    if not state.name or not group.has_pose_target or group.tip_link is None:
-                        continue
-                    ee_pose = self._world_monitor.get_group_ee_pose(group.id, state)
-                    if ee_pose is not None and group.tip_link is not None:
-                        ee_tf = Transform.from_pose(group.tip_link, ee_pose)
-                        ee_tf.frame_id = "world"
-                        transforms.append(ee_tf)
-                for link_name in config.tf_extra_links:
-                    if not state.name:
-                        break
-                    link_pose = self._world_monitor.get_link_pose(link_name, state)
-                    if link_pose is not None:
-                        link_tf = Transform.from_pose(link_name, link_pose)
-                        link_tf.frame_id = "world"
-                        transforms.append(link_tf)
-
-                # Fixed mounts are valid at the same measurement time as their parent.
-                stamp = state.ts if state.name else time.time()
-                for static in self.config.static_transforms:
-                    static.ts = stamp
-                    transforms.append(static)
-
-                if transforms:
-                    self.tf.publish(TFMessage(*transforms))
+                if state.name:
+                    self._publish_tf(state)
+                elif self.config.static_transforms:
+                    # No fresh measurement: the fixed mounts alone, at the wall clock's now
+                    # (on this clock, the robot's own).
+                    self.tf.publish(TFMessage(*self._static_edges(time.time())))
             except Exception as e:
                 logger.warning("TF publish failed", error=str(e))
 
             self._tf_stop_event.wait(period)
+
+    def _publish_tf(self, state: JointState) -> None:
+        """Publish the robot's TF at one measurement, every edge stamped with its time.
+
+        Each pose group's tip and ``tf_extra_links`` in the world, and the fixed mounts
+        (``static_transforms``), which are valid at the same time as their parents.
+        """
+        assert self._world_monitor is not None
+        stamp = state.ts
+        transforms: list[Transform] = []
+        for group in self._world_monitor.planning_groups.list():
+            if not group.has_pose_target or group.tip_link is None:
+                continue
+            ee_pose = self._world_monitor.get_group_ee_pose(group.id, state)
+            transforms.append(_world_edge(group.tip_link, ee_pose, stamp))
+        for link_name in self.config.model.tf_extra_links:
+            link_pose = self._extra_link_pose(link_name, state)
+            if link_pose is not None:
+                transforms.append(_world_edge(link_name, link_pose, stamp))
+        transforms += self._static_edges(stamp)
+        if transforms:
+            self.tf.publish(TFMessage(*transforms))
+
+    def _extra_link_pose(self, link: str, state: JointState) -> Pose | None:
+        """A ``tf_extra_links`` link's world pose at ``state``; one a measured joint moves
+        (``tf_measured_joints``) sits at that joint's latest reading."""
+        assert self._world_monitor is not None
+        measured = self._measured_links.get(link)
+        with self._held_lock:
+            reading = None if measured is None else self._measured.get(measured.source)
+        if measured is None or reading is None:
+            return self._world_monitor.get_link_pose(link, state)
+        joint = measured.joint
+        parent = self._world_monitor.get_link_pose(joint.parent_link, state)
+        if parent is None:
+            return None
+        position = measured.multiplier * reading + measured.offset
+        return matrix_to_pose(pose_to_matrix(parent) @ joint.parent_from_child(position))
+
+    def _static_edges(self, stamp: float) -> list[Transform]:
+        """The fixed mounts stamped ``stamp``: copies, as the configured ones are shared."""
+        return [
+            Transform(
+                translation=static.translation,
+                rotation=static.rotation,
+                frame_id=static.frame_id,
+                child_frame_id=static.child_frame_id,
+                ts=stamp,
+            )
+            for static in self.config.static_transforms
+        ]
 
     @rpc
     def get_state(self) -> ManipulationSnapshot:
@@ -518,6 +610,7 @@ class ManipulationModule(Module):
                     end_effector_pose=pose,
                     gripper_position=self._get_group_gripper_position(group),
                     joint_presets=self._group_joint_presets(group),
+                    gripper_holding=self._holding(group),
                 )
         with self._lock:
             operation_status = self._state
@@ -755,45 +848,39 @@ class ManipulationModule(Module):
             return None
         return selection, start
 
-    def _store_generated_plan(
-        self, plan: GeneratedPlan, failure: str, planning_epoch: int
-    ) -> GeneratedPlan | None:
-        """Store a successful plan as the pending one, or record why planning failed.
-
-        Args:
-            plan: What the motion backend returned.
-            failure: Start of the error message when the plan did not succeed.
-            planning_epoch: The planning request the plan answers.
-        """
-        if not plan.is_success():
-            detail = f": {plan.message}" if plan.message else ""
-            self._finish(planning_epoch, f"{failure}: {plan.status.name}{detail}")
-            return None
-        return plan if self._finish(planning_epoch, plan=plan) else None
-
-    def _plan_selected_path(
+    def _plan_and_store(
         self,
         group_ids: tuple[PlanningGroupID, ...],
-        start: JointState,
-        goal: JointState,
-        planning_epoch: int,
-        speed_scale: float,
+        speed_scale: float | None,
+        attempt: Callable[[PlanningGroupSelection, JointState, float], GeneratedPlan | str],
     ) -> GeneratedPlan | None:
-        """Plan over explicit planning groups and store the resulting plan."""
-        assert self._world_monitor and self._backend
-        try:
-            plan = self._backend.plan_to_joints(
-                selection=self._world_monitor.planning_groups.select(group_ids),
-                start=start,
-                goal=goal,
-                speed_scale=speed_scale,
-            )
-        except TrajectoryParametrizationError as exc:
-            self._finish(planning_epoch, f"Failed to materialize plan: {exc}")
+        """Admit a planning request over ``group_ids``, resolve its measured start, and store
+        the plan ``attempt`` makes from it as the pending one; or record why there is none.
+
+        Args:
+            group_ids: The groups that may move.
+            speed_scale: Fraction of the planning speeds; None for the default.
+            attempt: Makes the plan from the selection, its start and the resolved speed;
+                or says why it could not.
+        """
+        if self._world_monitor is None or self._backend is None:
             return None
-        if plan.is_success():
-            logger.info("Path generated", waypoint_count=len(plan.path), group_ids=group_ids)
-        return self._store_generated_plan(plan, "Planning failed", planning_epoch)
+        with self._planning_request(group_ids, speed_scale) as planning:
+            if planning is None:
+                return None
+            epoch, speed = planning
+            resolved = self._resolve_group_plan_start(group_ids, epoch)
+            if resolved is None:
+                return None
+            selection, start = resolved
+            try:
+                plan = attempt(selection, start, speed)
+            except TrajectoryParametrizationError as exc:
+                plan = f"Failed to materialize plan: {exc}"
+            if isinstance(plan, str):
+                self._finish(epoch, plan)
+                return None
+            return plan if self._finish(epoch, plan=plan) else None
 
     def _dismiss_preview(self) -> None:
         """Hide the preview ghost if the world supports it."""
@@ -858,19 +945,57 @@ class ManipulationModule(Module):
     @rpc
     def plan_to_poses(
         self,
-        targets: Mapping[PlanningGroupID, PoseStamped],
+        targets: Mapping[PlanningGroupID, PoseStamped | Sequence[PoseStamped]],
         speed_scale: float | None = None,
+        path: MovePath = "free",
+        check_collision: bool = True,
     ) -> PlanResult:
-        """Plan one synchronized pose target set without moving hardware."""
+        """Plan one synchronized pose target set without moving hardware.
+
+        Plans from the measured state, around the planning world's obstacles and the
+        robot's other groups, and leaves the plan pending for ``execute``.
+
+        Args:
+            targets: Each group's tip pose in the world frame, or several equivalent ones
+                (e.g. a symmetric gripper rolled half a turn): the quickest plan wins.
+            speed_scale: Fraction of the planning speeds (lines: also of the tip speeds).
+            path: ``free`` takes any collision-free joint path to an IK solution (multi-start
+                IK prefers the least joint travel); ``line`` moves each tip in a straight
+                line while turning it evenly; ``auto`` a line when there is one.
+            check_collision: Check the path against the planning world.
+        """
+        return self._plan_to_poses(targets, speed_scale, path, check_collision)[0]
+
+    def _plan_to_poses(
+        self,
+        targets: Mapping[PlanningGroupID, Pose | Sequence[Pose]],
+        speed_scale: float | None,
+        path: MovePath,
+        check_collision: bool,
+        auxiliary_groups: Sequence[PlanningGroupID] = (),
+        cartesian_path: CartesianPathConfig | None = None,
+    ) -> tuple[PlanResult, PlannedPath | None, dict[PlanningGroupID, PoseStamped]]:
+        """``plan_to_poses``, how its path was planned (``LINE`` or ``FREE``) and the poses it
+        reaches (of several equivalent ones, the chosen)."""
         if not targets:
-            return PlanResult(PlanStatus.INVALID_TARGET, "At least one target is required")
-        error = self._planning_input_error(tuple(targets), speed_scale)
-        if error:
-            return PlanResult(PlanStatus.INVALID_TARGET, error)
-        plan = self.generate_plan_to_pose_targets(targets, speed_scale=speed_scale)
-        if plan is None:
-            return self._planning_failure()
-        return PlanResult(PlanStatus.SUCCEEDED, plan.message, plan)
+            failure = PlanResult(PlanStatus.INVALID_TARGET, "At least one target is required")
+            return failure, None, {}
+        group_ids = tuple(dict.fromkeys((*targets, *auxiliary_groups)))
+        error = self._planning_input_error(group_ids, speed_scale)
+        if not error and path not in ("auto", "line", "free"):
+            error = f"unknown path {path!r}"
+        options = _pose_options(targets, self.config.world_frame)
+        if isinstance(options, str):
+            error = error or options
+        if error or isinstance(options, str):
+            return PlanResult(PlanStatus.INVALID_TARGET, error), None, {}
+        planned = self._plan_poses(
+            options, group_ids, speed_scale, path, check_collision, cartesian_path
+        )
+        if planned is None:
+            return self._planning_failure(), None, {}
+        plan, kind, goal = planned
+        return PlanResult(PlanStatus.SUCCEEDED, plan.message, plan), kind, goal
 
     def generate_plan_to_joint_targets(
         self,
@@ -890,99 +1015,38 @@ class ManipulationModule(Module):
             logger.warning("Invalid joint target", error=str(exc))
             return None
 
-        with self._planning_request(group_ids, speed_scale) as planning:
-            if planning is None:
-                return None
-            planning_epoch, resolved_speed_scale = planning
-
-            resolved = self._resolve_group_plan_start(group_ids, planning_epoch)
-            if resolved is None:
-                return None
-            _selection, start = resolved
-
-            return self._plan_selected_path(
-                group_ids, start, goal, planning_epoch, resolved_speed_scale
+        def attempt(
+            selection: PlanningGroupSelection, start: JointState, speed: float
+        ) -> GeneratedPlan | str:
+            assert self._backend is not None
+            plan = self._backend.plan_to_joints(
+                selection=selection, start=start, goal=goal, speed_scale=speed
             )
+            if not plan.is_success():
+                detail = f": {plan.message}" if plan.message else ""
+                return f"Planning failed: {plan.status.name}{detail}"
+            logger.info("Path generated", waypoint_count=len(plan.path), group_ids=group_ids)
+            return plan
+
+        return self._plan_and_store(group_ids, speed_scale, attempt)
 
     def generate_plan_to_pose_targets(
         self,
-        pose_targets: Mapping[PlanningGroupID, Pose],
+        pose_targets: Mapping[PlanningGroupID, Pose | Sequence[Pose]],
         auxiliary_groups: Sequence[PlanningGroupID] = (),
         speed_scale: float | None = None,
-    ) -> GeneratedPlan | None:
-        """Plan to pose targets and return the exact stored GeneratedPlan."""
-        if self._world_monitor is None or self._backend is None:
-            return None
-        if not pose_targets:
-            return None
-        stamped_targets = {
-            group_id: PoseStamped(
-                frame_id=self.config.world_frame,
-                position=pose.position,
-                orientation=pose.orientation,
-            )
-            for group_id, pose in pose_targets.items()
-        }
-        auxiliary_ids = tuple(auxiliary_groups)
-        group_ids = tuple(dict.fromkeys((*stamped_targets.keys(), *auxiliary_ids)))
-        with self._planning_request(group_ids, speed_scale) as planning:
-            if planning is None:
-                return None
-            planning_epoch, resolved_speed_scale = planning
-            resolved = self._resolve_group_plan_start(group_ids, planning_epoch)
-            if resolved is None:
-                return None
-            _selection, start = resolved
-            ik = self.inverse_kinematics(
-                pose_targets=stamped_targets,
-                auxiliary_group_ids=auxiliary_ids,
-                seed=start,
-            )
-            if not ik.is_success() or ik.joint_state is None:
-                detail = f": {ik.message}" if ik.message else ""
-                self._finish(planning_epoch, f"IK failed: {ik.status.name}{detail}")
-                return None
-            logger.info("IK solved", position_error=ik.position_error)
-            return self._plan_selected_path(
-                group_ids, start, ik.joint_state, planning_epoch, resolved_speed_scale
-            )
-
-    def generate_cartesian_plan(
-        self,
-        targets: Mapping[PlanningGroupID, CartesianTarget],
-        config: CartesianPathConfig,
-        auxiliary_groups: Sequence[PlanningGroupID] = (),
-        speed_scale: float | None = None,
+        path: MovePath = "free",
         check_collision: bool = True,
+        cartesian_path: CartesianPathConfig | None = None,
     ) -> GeneratedPlan | None:
-        """Generate and store a timed Cartesian plan through the motion backend."""
-        if self._world_monitor is None or self._backend is None:
-            return None
-        if not targets:
-            return None
-        auxiliary_ids = tuple(auxiliary_groups)
-        group_ids = tuple((*targets.keys(), *auxiliary_ids))
-        with self._planning_request(group_ids, speed_scale) as planning:
-            if planning is None:
-                return None
-            planning_epoch, resolved_speed_scale = planning
-            resolved = self._resolve_group_plan_start(group_ids, planning_epoch)
-            if resolved is None:
-                return None
-            selection, start = resolved
-            try:
-                plan = self._backend.plan_cartesian(
-                    selection=selection,
-                    start=start,
-                    targets=targets,
-                    config=config,
-                    speed_scale=resolved_speed_scale,
-                    check_collision=check_collision,
-                )
-            except TrajectoryParametrizationError as exc:
-                self._finish(planning_epoch, f"Failed to materialize plan: {exc}")
-                return None
-            return self._store_generated_plan(plan, "Cartesian planning failed", planning_epoch)
+        """Plan to pose targets (see ``plan_to_poses``) and return the exact stored plan.
+
+        ``cartesian_path`` times straight lines in place of the configured settings.
+        """
+        result, _kind, _goal = self._plan_to_poses(
+            pose_targets, speed_scale, path, check_collision, auxiliary_groups, cartesian_path
+        )
+        return result.plan
 
     @rpc
     def move_linear(
@@ -996,7 +1060,11 @@ class ManipulationModule(Module):
         blocking: bool = True,
         timeout: float | None = None,
     ) -> MoveResult:
-        """Move one end effector by a world-frame translation."""
+        """Move one end effector by a world-frame translation, in a straight line.
+
+        ``move_to_pose`` with ``path="line"`` to the tip's pose moved by the translation;
+        ``speed_scale`` defaults to ``linear_speed_scale``.
+        """
         delta = (float(dx), float(dy), float(dz))
         if not all(math.isfinite(value) for value in delta):
             plan_result = PlanResult(PlanStatus.INVALID_TARGET, "delta must be finite")
@@ -1008,28 +1076,489 @@ class ManipulationModule(Module):
         if isinstance(group, CommandResult):
             plan_result = PlanResult(PlanStatus.AMBIGUOUS_GROUP, group.message)
             return MoveResult(plan_result, None, delta, check_collision)
-        resolved_speed = self.config.linear_speed_scale if speed_scale is None else speed_scale
-        error = self._planning_input_error((group.id,), resolved_speed)
+        speed = self.config.linear_speed_scale if speed_scale is None else speed_scale
+        error = self._planning_input_error((group.id,), speed)
         if error:
             return MoveResult(
                 PlanResult(PlanStatus.INVALID_TARGET, error), None, delta, check_collision
             )
-        relative = Transform(
-            translation=Vector3(*delta),
-            rotation=Quaternion(0.0, 0.0, 0.0, 1.0),
+        assert self._world_monitor is not None
+        try:
+            start = self._world_monitor.get_group_ee_pose(group.id)
+        except (KeyError, ValueError) as exc:
+            return MoveResult(PlanResult(PlanStatus.FAILED, str(exc)), None, delta, check_collision)
+        target = PoseStamped(
+            frame_id=self.config.world_frame,
+            position=start.position + Vector3(*delta),
+            orientation=start.orientation,
         )
-        plan = self.generate_cartesian_plan(
-            {group.id: (Transform.identity(), relative)},
-            CartesianPathConfig(),
-            speed_scale=resolved_speed,
+        result = self.move_to_pose(
+            target,
+            group.id,
+            path="line",
+            speed_scale=speed,
             check_collision=check_collision,
+            blocking=blocking,
+            timeout=timeout,
         )
+        return replace(result, delta=delta)
+
+    @rpc
+    def move_to_pose(
+        self,
+        poses: PoseStamped | Sequence[PoseStamped],
+        planning_group: PlanningGroupID | None = None,
+        path: MovePath = "auto",
+        speed_scale: float | None = None,
+        guarded: bool = False,
+        contact: bool = False,
+        push_ticks: int = 0,
+        execute: bool = True,
+        check_collision: bool = True,
+        blocking: bool = True,
+        timeout: float | None = None,
+    ) -> MoveResult:
+        """Move a planning group's tip to a pose: ``plan_to_poses``, then ``execute``.
+
+        Says how the move ended and where the tip was measured; or leaves the plan pending
+        (``execute=False``): a dry run, saying how long the move and the way home take
+        (``duration``, ``home_duration``), to run with ``execute_move`` or drop with
+        ``clear_planned_path``.
+
+        Args:
+            poses: The tip's target pose in the world frame, or several equivalent ones
+                (e.g. a symmetric gripper rolled half a turn): the quickest plan wins.
+            planning_group: The group; None for the only pose-targetable one.
+            path: ``auto`` (a straight line when there is one), ``line`` or ``free``; see
+                ``plan_to_poses``.
+            speed_scale: Fraction of the planning speeds (lines: also of the tip speeds).
+            guarded: Run with the configured stop rules (``guards``): the move ends on
+                what the joints report, and a held object slipping out stops it.
+            contact: Stopping against something is the goal (implies ``guarded``).
+            push_ticks: After the move, keep pressing toward its end for this many ticks
+                (implies ``guarded``).
+            execute: False plans only; the plan stays pending.
+            check_collision: Check the path against the planning world.
+            blocking: False returns once the motion is dispatched, without measuring its end.
+            timeout: Longest to wait for the motion (default ``execution_timeout``).
+        """
+        group = self._resolve_pose_group(planning_group)
+        if isinstance(group, CommandResult):
+            return _move_failure(PlanStatus.AMBIGUOUS_GROUP, group.message)
+        plan_result, kind, goal = self._plan_to_poses(
+            {group.id: poses}, speed_scale, path, check_collision
+        )
+        if not plan_result.succeeded or kind is None:
+            return MoveResult(plan_result, None, (0.0, 0.0, 0.0), check_collision)
+        planned = self._planned_move(plan_result, group, goal[group.id], kind, check_collision)
+        if not execute:
+            with self._lock:
+                self._pending_move = (planned, group)
+            return planned
+        guards = self._move_guards(guarded, contact, push_ticks)
+        return self._run_move(planned, group, guards, blocking, timeout)
+
+    @rpc
+    def move_to_joints(
+        self,
+        joints: JointState,
+        planning_group: PlanningGroupID | None = None,
+        speed_scale: float | None = None,
+        guarded: bool = False,
+        execute: bool = True,
+        blocking: bool = True,
+        timeout: float | None = None,
+    ) -> MoveResult:
+        """Move a planning group to joint positions along a collision-free path:
+        ``plan_to_joints``, then ``execute``.
+
+        Args:
+            joints: The group's target joints by name.
+            planning_group: The group (any kind); None for the only pose-targetable one.
+            speed_scale: Fraction of the planning speeds.
+            guarded: Run with the configured stop rules (``guards``).
+            execute: False plans only; the plan stays pending (see ``move_to_pose``).
+            blocking: False returns once the motion is dispatched, without measuring its end.
+            timeout: Longest to wait for the motion (default ``execution_timeout``).
+        """
+        group = self._resolve_any_group(planning_group)
+        if isinstance(group, CommandResult):
+            return _move_failure(PlanStatus.AMBIGUOUS_GROUP, group.message)
+        plan_result = self.plan_to_joints({group.id: joints}, speed_scale=speed_scale)
+        if not plan_result.succeeded or plan_result.plan is None:
+            return MoveResult(plan_result, None, (0.0, 0.0, 0.0), True, path=PlannedPath.JOINTS)
+        assert self._world_monitor is not None
+        target = (
+            self._world_monitor.get_group_ee_pose(
+                group.id, self._full_state(_last_point(plan_result.plan))
+            )
+            if group.has_pose_target
+            else None
+        )
+        planned = self._planned_move(plan_result, group, target, PlannedPath.JOINTS, True)
+        if not execute:
+            with self._lock:
+                self._pending_move = (planned, group)
+            return planned
+        guards = self._move_guards(guarded, False, 0)
+        return self._run_move(planned, group, guards, blocking, timeout)
+
+    @rpc
+    def execute_move(
+        self,
+        plan_id: str,
+        guarded: bool = False,
+        contact: bool = False,
+        push_ticks: int = 0,
+        blocking: bool = True,
+        timeout: float | None = None,
+    ) -> MoveResult:
+        """Run the move a dry run (``move_to_pose`` or ``move_to_joints`` with
+        ``execute=False``) left pending, by its plan id; as the move would have run.
+
+        Args:
+            plan_id: The dry run's ``plan.plan.plan_id``.
+            guarded: Run with the configured stop rules (``guards``).
+            contact: Stopping against something is the goal (implies ``guarded``).
+            push_ticks: After the move, keep pressing toward its end for this many ticks
+                (implies ``guarded``).
+            blocking: False returns once the motion is dispatched, without measuring its end.
+            timeout: Longest to wait for the motion (default ``execution_timeout``).
+        """
+        with self._lock:
+            pending = self._pending_move
+            current = self._pending_plan
+        if (
+            pending is None
+            or pending[0].plan.plan is None
+            or pending[0].plan.plan.plan_id != plan_id
+            or current is None
+            or current.plan_id != plan_id
+        ):
+            failure = PlanResult(PlanStatus.FAILED, f"No pending move with plan id {plan_id!r}")
+            return MoveResult(failure, None, (0.0, 0.0, 0.0), True)
+        planned, group = pending
+        guards = self._move_guards(guarded, contact, push_ticks)
+        return self._run_move(planned, group, guards, blocking, timeout)
+
+    @rpc
+    def hold(
+        self,
+        duration: float,
+        planning_groups: Sequence[PlanningGroupID] | None = None,
+        timeout: float | None = None,
+    ) -> ExecutionResult:
+        """Hold planning groups where they are for ``duration`` seconds of the robot's clock.
+
+        On a lockstep coordinator this lets a stepped simulator run (objects settle) while
+        the arms stay put: one step per tick. The end is measured, as for a guarded move.
+
+        Args:
+            duration: Seconds to hold.
+            planning_groups: The groups; None for every group a trajectory task drives.
+            timeout: Longest to wait (default ``execution_timeout``).
+        """
+        if not math.isfinite(duration) or duration <= 0.0:
+            return ExecutionResult(ExecutionStatus.REJECTED, "duration must be finite and > 0")
+        if self._world_monitor is None:
+            return ExecutionResult(ExecutionStatus.REJECTED, "Planning not initialized")
+        group_ids = (
+            tuple(planning_groups)
+            if planning_groups is not None
+            else tuple(group.id for group in self._world_monitor.planning_groups.list())
+        )
+
+        def still(
+            _selection: PlanningGroupSelection, start: JointState, _speed: float
+        ) -> GeneratedPlan:
+            names, positions = list(start.name), list(start.position)
+            rest = [0.0] * len(names)
+            trajectory = JointTrajectory(
+                joint_names=names,
+                points=[
+                    TrajectoryPoint(positions=positions, velocities=rest),
+                    TrajectoryPoint(
+                        time_from_start=float(duration), positions=positions, velocities=rest
+                    ),
+                ],
+            )
+            return GeneratedPlan(
+                group_ids=group_ids,
+                trajectory=trajectory,
+                path=[start, start],
+                status=PlanningStatus.SUCCESS,
+                message="Hold still",
+            )
+
+        plan = self._plan_and_store(group_ids, None, still)
         if plan is None:
-            plan_result = self._planning_failure()
-            return MoveResult(plan_result, None, delta, check_collision)
-        plan_result = PlanResult(PlanStatus.SUCCEEDED, plan.message, plan)
-        execution = self.execute(blocking=blocking, timeout=timeout, plan_id=plan.plan_id)
-        return MoveResult(plan_result, execution, delta, check_collision)
+            return ExecutionResult(ExecutionStatus.REJECTED, self._planning_failure().message)
+        return self.execute(timeout=timeout, plan_id=plan.plan_id, guards=TrajectoryGuards())
+
+    def _plan_poses(
+        self,
+        targets: Mapping[PlanningGroupID, Sequence[PoseStamped]],
+        group_ids: tuple[PlanningGroupID, ...],
+        speed_scale: float | None,
+        path: MovePath,
+        check_collision: bool,
+        cartesian_path: CartesianPathConfig | None = None,
+    ) -> tuple[GeneratedPlan, PlannedPath, dict[PlanningGroupID, PoseStamped]] | None:
+        """Plan to the quickest of the target combinations and store it as the pending plan:
+        the plan, how its path was planned and the poses it reaches; or record why not."""
+        kinds = (PlannedPath.LINE, PlannedPath.FREE) if path == "auto" else (PlannedPath(path),)
+        chosen: list[tuple[GeneratedPlan, PlannedPath, dict[PlanningGroupID, PoseStamped]]] = []
+
+        def attempt(
+            selection: PlanningGroupSelection, start: JointState, speed: float
+        ) -> GeneratedPlan | str:
+            options: list[tuple[GeneratedPlan, PlannedPath, dict[PlanningGroupID, PoseStamped]]]
+            options = []
+            reasons: list[str] = []
+            for combination in itertools.product(*targets.values()):
+                goal = dict(zip(targets, combination, strict=True))
+                for kind in kinds:
+                    plan, reason = self._plan_path(
+                        selection, start, goal, kind, speed, check_collision, cartesian_path
+                    )
+                    if plan is not None:
+                        options.append((plan, kind, goal))
+                        break
+                    reasons.append(f"{kind.value}: {reason}")
+            if not options:
+                return f"Planning failed: {'; '.join(dict.fromkeys(reasons)) or 'no plan'}"
+            chosen.append(min(options, key=lambda option: option[0].trajectory.duration))
+            return chosen[0][0]
+
+        if self._plan_and_store(group_ids, speed_scale, attempt) is None:
+            return None
+        plan, kind, goal = chosen[0]
+        logger.info("Path generated", path=kind.value, waypoints=len(plan.path), groups=group_ids)
+        return plan, kind, goal
+
+    def _plan_path(
+        self,
+        selection: PlanningGroupSelection,
+        start: JointState,
+        goal: Mapping[PlanningGroupID, PoseStamped],
+        kind: PlannedPath,
+        speed: float,
+        check_collision: bool,
+        cartesian_path: CartesianPathConfig | None = None,
+    ) -> tuple[GeneratedPlan | None, str]:
+        """One path to one set of tip poses: straight lines, or IK and a free joint path."""
+        assert self._backend is not None and self._world_monitor is not None
+        try:
+            if kind is PlannedPath.LINE:
+                line = cartesian_path or self.config.cartesian_path
+                config = line.model_copy(
+                    update={
+                        "max_linear_speed": line.max_linear_speed * speed,
+                        "max_angular_speed": line.max_angular_speed * speed,
+                    }
+                )
+                state = self._full_state(start)
+                moves: dict[PlanningGroupID, CartesianTarget] = {
+                    group_id: [
+                        Transform.identity(),
+                        _relative(self._world_monitor.get_group_ee_pose(group_id, state), pose),
+                    ]
+                    for group_id, pose in goal.items()
+                }
+                plan = self._backend.plan_cartesian(
+                    selection=selection,
+                    start=start,
+                    targets=moves,
+                    config=config,
+                    speed_scale=speed,
+                    check_collision=check_collision,
+                )
+            else:
+                plan = self._backend.plan_to_poses(
+                    selection=selection,
+                    start=start,
+                    pose_targets=dict(goal),
+                    speed_scale=speed,
+                    check_collision=check_collision,
+                )
+        except (TrajectoryParametrizationError, ValueError, RuntimeError) as exc:
+            return None, str(exc)
+        if not plan.is_success():
+            return None, plan.message or plan.status.name
+        return plan, ""
+
+    def _home_duration(self, group: PlanningGroup, plan: GeneratedPlan) -> float | None:
+        """About how long the group takes from the plan's end to its home preset: each joint
+        accelerates, cruises and brakes at its planning limits; the slowest sets the time."""
+        home = self._group_joint_presets(group).get("home")
+        if home is None or self._world_monitor is None:
+            return None
+        end = _last_point(plan)
+        space = self._world_monitor.get_prepared_model().joint_space
+        timing = self.config.trajectory_parametrization
+        velocity_scale = 1.0 if timing is None else timing.velocity_scale
+        acceleration_scale = 1.0 if timing is None else timing.acceleration_scale
+        slowest = 0.0
+        for name, goal in zip(home.name, home.position, strict=True):
+            if name not in end:
+                continue
+            coordinate = space.coordinate(name)
+            seconds = trapezoidal_time(
+                abs(goal - end[name]),
+                coordinate.max_velocity * velocity_scale,
+                coordinate.max_acceleration * acceleration_scale,
+            )
+            slowest = max(slowest, seconds)
+        return slowest
+
+    def _full_state(self, joints: Mapping[str, float] | JointState) -> JointState:
+        """Every model joint: the given ones, the rest as measured."""
+        assert self._world_monitor is not None
+        given = (
+            dict(zip(joints.name, joints.position, strict=True))
+            if isinstance(joints, JointState)
+            else dict(joints)
+        )
+        current = self._world_monitor.get_current_joint_state() or JointState()
+        measured = dict(zip(current.name, current.position, strict=True))
+        names = self.config.model.joint_names
+        return JointState(
+            name=list(names), position=[float(given.get(n, measured.get(n, 0.0))) for n in names]
+        )
+
+    def _move_guards(
+        self, guarded: bool, contact: bool, push_ticks: int
+    ) -> TrajectoryGuards | None:
+        if not (guarded or contact or push_ticks > 0):
+            return None
+        return self.config.guards.model_copy(
+            update={
+                "expect_contact": self.config.guards.expect_contact or contact,
+                "push_ticks": max(0, int(push_ticks)),
+            }
+        )
+
+    def _planned_move(
+        self,
+        plan_result: PlanResult,
+        group: PlanningGroup,
+        target: PoseStamped | None,
+        kind: PlannedPath,
+        check_collision: bool,
+    ) -> MoveResult:
+        """A planned move before it runs: how far the tip goes and how long it and the way
+        home take."""
+        assert plan_result.plan is not None and self._world_monitor is not None
+        plan = plan_result.plan
+        delta = (0.0, 0.0, 0.0)
+        if target is not None:
+            start = self._world_monitor.get_group_ee_pose(
+                group.id, self._full_state(_first_point(plan))
+            )
+            delta = _delta(start, target)
+        return MoveResult(
+            plan_result,
+            None,
+            delta,
+            check_collision,
+            path=kind,
+            duration=plan.trajectory.duration,
+            home_duration=self._home_duration(group, plan),
+            target=target,
+        )
+
+    def _run_move(
+        self,
+        planned: MoveResult,
+        group: PlanningGroup,
+        guards: TrajectoryGuards | None,
+        blocking: bool,
+        timeout: float | None,
+    ) -> MoveResult:
+        """Run a planned move's pending plan; say how it ended and where the tip is."""
+        assert planned.plan.plan is not None and self._world_monitor is not None
+        with self._lock:
+            self._pending_move = None
+        execution = self.execute(
+            blocking=blocking, timeout=timeout, plan_id=planned.plan.plan.plan_id, guards=guards
+        )
+        if not blocking:
+            return replace(planned, execution=execution)
+        guard_stop = execution.guard_stop
+        end = guard_stop.end_positions if guard_stop is not None else {}
+        end_pose: PoseStamped | None = None
+        position_error: float | None = None
+        orientation_error: float | None = None
+        if group.has_pose_target:
+            end_pose = self._world_monitor.get_group_ee_pose(group.id, self._full_state(end))
+        if end_pose is not None and planned.target is not None:
+            position_error, orientation_error = _pose_error(end_pose, planned.target)
+        stop = None if guards is None else self._stop_reason(guard_stop)
+        if (
+            stop in (StopReason.STALLED, StopReason.SHORT)
+            and position_error is not None
+            and position_error <= self.config.stop_short_tolerance
+        ):
+            stop = StopReason.REACHED  # stopped within the tolerated shortfall
+        return replace(
+            planned,
+            execution=execution,
+            stop=stop,
+            end_pose=end_pose,
+            position_error=position_error,
+            orientation_error=orientation_error,
+        )
+
+    def _stop_reason(self, guard_stop: GuardStop | None) -> StopReason | None:
+        """Why a guarded run stopped: a held object slipping out (a drop-watch joint tripped)
+        is ``DROPPED``, and the group no longer holds it: its boxes leave the planner and
+        the voxel map."""
+        if guard_stop is None:
+            return None
+        with self._held_lock:
+            dropped = {
+                self._drop_watched[joint]
+                for joint in guard_stop.tripped
+                if joint in self._drop_watched
+            }
+            records = [self._held.pop(group_id) for group_id in dropped if group_id in self._held]
+        for record in records:
+            self._drop_boxes(record)
+        if guard_stop.reason is StopReason.WATCH and dropped:
+            return StopReason.DROPPED
+        return guard_stop.reason
+
+    def _with_drop_watch(
+        self, plan: GeneratedPlan, guards: TrajectoryGuards | None
+    ) -> TrajectoryGuards | None:
+        """Guards that also stop the motion when a gripper of the plan lets go of its object."""
+        with self._held_lock:
+            self._drop_watched = {}
+        if guards is None:
+            return None
+        assert self._world_monitor is not None
+        watch = dict(guards.watch)
+        watched: dict[str, PlanningGroupID] = {}
+        # Without grasp verification a held width means nothing: no group is watched.
+        verified = self.config.grasp_verification.enabled
+        for group_id in plan.group_ids if verified else ():
+            task = self.config.gripper_tasks.get(group_id)
+            if task is None:
+                continue
+            width = self._held_width(self._world_monitor.planning_groups.get(group_id))
+            if width is None:
+                continue
+            floor = drop_floor(width, self.config.grasp_verification)
+            travel = self._control_coordinator.task_invoke(task, "get_travel", {}) or {}
+            for joint, (closed, opened) in dict(travel).items():
+                span = opened - closed
+                level = closed + span * floor
+                far = opened + span  # beyond open: the band's other end never trips
+                watch[joint] = (min(level, far), max(level, far))
+                watched[joint] = group_id
+        with self._held_lock:
+            self._drop_watched = watched
+        return guards.model_copy(update={"watch": watch}) if watch != guards.watch else guards
 
     @rpc
     def preview_plan(
@@ -1197,13 +1726,22 @@ class ManipulationModule(Module):
 
     @rpc
     def execute(
-        self, blocking: bool = True, timeout: float | None = None, *, plan_id: str | None = None
+        self,
+        blocking: bool = True,
+        timeout: float | None = None,
+        *,
+        plan_id: str | None = None,
+        guards: TrajectoryGuards | None = None,
     ) -> ExecutionResult:
-        """Consume a pending plan; blocking waits never hold module admission."""
+        """Consume a pending plan; blocking waits never hold module admission.
+
+        ``guards`` stop the motion on what the joints report (see ``TrajectoryGuards``);
+        a group holding an object also stops it when the object slips out (``watch``).
+        """
         if timeout is not None and (not math.isfinite(timeout) or timeout < 0):
             return ExecutionResult(ExecutionStatus.REJECTED, "timeout must be finite and >= 0")
         with self._command_lock:
-            result, epoch = self._dispatch_plan(self._pending_plan, plan_id)
+            result, epoch = self._dispatch_plan(self._pending_plan, plan_id, guards)
         if blocking and result.status is ExecutionStatus.ACCEPTED:
             return self._wait_for_execution(epoch, timeout)
         return result
@@ -1212,6 +1750,7 @@ class ManipulationModule(Module):
         self,
         target_plan: GeneratedPlan | None,
         plan_id: str | None,
+        guards: TrajectoryGuards | None = None,
     ) -> tuple[ExecutionResult, int | None]:
         """Admit and dispatch under _command_lock, shared by RPC and visualization."""
         self._refresh_execution_status()
@@ -1240,7 +1779,9 @@ class ManipulationModule(Module):
                 ExecutionStatus.REJECTED, "Manipulation is busy or stopped"
             ), None
         try:
-            result = self._execution_manager.execute(target_plan, blocking=False)
+            result = self._execution_manager.execute(
+                target_plan, blocking=False, guards=self._with_drop_watch(target_plan, guards)
+            )
         except Exception as exc:
             logger.exception("Failed to dispatch generated plan")
             result = ExecutionResult(ExecutionStatus.UNCERTAIN, str(exc))
@@ -1492,96 +2033,162 @@ class ManipulationModule(Module):
         """Cut the object about to be grasped from the voxel map, one at a time."""
         if self._box_filter is None:
             return "ignore_object needs a voxel map box filter in the blueprint"
-        margin = self.config.object_cut_margin_m
-        center = np.asarray(box.center, dtype=np.float64)
-        size = np.asarray(box.size, dtype=np.float64) + 2 * margin
-        if box.surface_top is not None:
-            center[2] += margin / 2
-            size[2] -= margin
-        self._box_filter.set_box(TARGET, Pose(position=Vector3(*center)), Vector3(*size))
+        pose, size = self._object_cut(box, self.config.object_cut_margin_m)
+        self._box_filter.set_box(TARGET, pose, Vector3(*size))
+        with self._held_lock:
+            self._ignored = box
+        center = box.center
         return (
             f"object left out of the planner's map: a {size[0]:.2f} x {size[1]:.2f} x "
-            f"{size[2]:.2f} m box at ({center[0]:.3f}, {center[1]:.3f}, {center[2]:.3f})"
+            f"{size[2]:.2f} m box at ({center[0]:.3f}, {center[1]:.3f}, {pose.position.z:.3f})"
         )
 
     @rpc
-    def hold_object(self, box: ObjectBox) -> str:
-        """Carry the object the gripper has closed on.
+    def hold_object(self, box: ObjectBox, planning_group: PlanningGroupID | None = None) -> str:
+        """Carry the object a gripper has closed on.
 
-        It rides on the tool tip, out of the voxel map, and its old place stays cut
-        until ``release_object``. The planner carries it as a box.
+        The planner carries it as a box on the group's tool tip. With a voxel map it also
+        rides on the tip out of the map, and its old place stays cut until
+        ``release_object``. ``planning_group`` names the arm when several have a gripper;
+        their boxes are then ``scene/held/<group>`` and ``scene/target/<group>``.
         """
-        if self._world_monitor is None or self._box_filter is None or self._riding is None:
-            return (
-                "hold_object needs a motion planner, a voxel map box filter and a riding box "
-                "filter in the blueprint"
-            )
-        tips = [
-            group.tip_frame
+        if self._world_monitor is None:
+            return "hold_object needs a motion planner in the blueprint"
+        arms = [
+            group
             for group in self.list_planning_groups()
             if group.has_gripper and group.tip_frame is not None
         ]
-        if len(tips) != 1:
-            return f"hold_object needs exactly one arm with a gripper, not {len(tips)}"
-        tip = tips[0]
+        named = [group for group in arms if planning_group in (None, group.id)]
+        if len(named) != 1:
+            names = ", ".join(str(group.id) for group in arms) or "none"
+            if planning_group is not None:
+                return (
+                    f"hold_object: no arm {planning_group!r} with a gripper; the arms are {names}"
+                )
+            return (
+                f"hold_object needs exactly one arm with a gripper, not {len(arms)}; "
+                f"name the planning_group ({names})"
+            )
+        arm = named[0]
+        tip = arm.tip_frame
+        assert tip is not None
         tip_pose = self._world_monitor.get_link_pose(tip)
         if tip_pose is None:
             return f"hold_object: no pose of {tip} yet"
-        margin = self.config.object_hold_margin_m
+        with self._held_lock:
+            previous = self._held.pop(arm.id, None)
+            ignored = self._ignored
+        if previous is not None:
+            self._drop_boxes(previous)
+        name, place = (
+            (HELD, TARGET) if len(arms) == 1 else (f"{HELD}/{arm.id}", f"{TARGET}/{arm.id}")
+        )
+        record = _Held(
+            holding=previous is not None and previous.holding,
+            width=None if previous is None else previous.width,
+        )
+        mapped = ""
+        if self._box_filter is not None and self._riding is not None:
+            cut, size = self._object_cut(box, self.config.object_hold_margin_m)
+            world_to_tip = np.linalg.inv(pose_to_matrix(tip_pose))
+            riding = matrix_to_pose(world_to_tip @ pose_to_matrix(cut))
+            if place != TARGET and ignored == box:
+                # Its cut moves from "about to be grasped" to this arm's.
+                self._box_filter.clear_box(TARGET)
+            self._box_filter.set_box(place, cut, Vector3(*size))
+            self._riding.ride_box(name, riding, Vector3(*size), tip)
+            record.riding, record.place = name, place
+            mapped = f"it rides on {tip}, out of the map; "
+        carried, how = self._carry(box, tip, name)
+        record.carried = name if carried else None
+        with self._held_lock:
+            self._held[arm.id] = record
+        holder = "" if len(arms) == 1 else f" in {arm.id}"
+        return f"holding the object{holder}: {mapped}{how}"
+
+    def _object_cut(self, box: ObjectBox, margin: float) -> tuple[Pose, list[float]]:
+        """An object's voxel map cut: its box ``margin`` wider, with the bottom kept
+        ``margin`` above the surface under it, when there is one."""
         center = np.asarray(box.center, dtype=np.float64)
         size = np.asarray(box.size, dtype=np.float64) + 2 * margin
         if box.surface_top is not None:
             center[2] += margin / 2
             size[2] -= margin
-        world_to_tip = np.linalg.inv(pose_to_matrix(tip_pose))
-        riding = Pose(
-            position=Vector3(*(world_to_tip[:3, :3] @ center + world_to_tip[:3, 3])),
-            orientation=Quaternion.from_rotation_matrix(world_to_tip[:3, :3]),
-        )
-        self._box_filter.set_box(TARGET, Pose(position=Vector3(*center)), Vector3(*size))
-        self._riding.ride_box(HELD, riding, Vector3(*size), tip)
-        return f"holding the object: it rides on {tip}, out of the map; {self._carry(box, tip)}"
+        pose = Pose(position=Vector3(*center), orientation=_yaw(box.yaw_deg))
+        return pose, [float(v) for v in size]
 
-    def _carry(self, box: ObjectBox, link: str) -> str:
-        """Attach the object's box to a link; a failure leaves no box behind."""
+    def _carry(self, box: ObjectBox, link: str, name: str) -> tuple[bool, str]:
+        """Attach the object's box to a link as obstacle ``name``: whether it is attached,
+        and what the planner checks. A failure leaves no box behind."""
         half = np.asarray(box.size, dtype=np.float64) / 2.0
         low, high = np.asarray(box.center) - half, np.asarray(box.center) + half
         if box.surface_top is not None:
             low[2] = min(box.surface_top + self.config.object_hold_clearance_m, high[2])
-        self.remove_obstacle(HELD)
-        pose = Pose(position=Vector3(*((low + high) / 2.0)))
+        self.remove_obstacle(name)
+        pose = Pose(position=Vector3(*((low + high) / 2.0)), orientation=_yaw(box.yaw_deg))
         try:
-            if self.add_obstacle(HELD, pose, "box", [float(v) for v in high - low]):
-                if self.attach_obstacle(HELD, link):
+            if self.add_obstacle(name, pose, "box", [float(v) for v in high - low]):
+                if self.attach_obstacle(name, link):
                     if box.surface_top is None:
-                        return "no surface under it, so the planner checks only its top"
-                    return "the planner keeps it clear of obstacles"
+                        return True, "no surface under it, so the planner checks only its top"
+                    return True, "the planner keeps it clear of obstacles"
         except (ValueError, RuntimeError) as error:
             logger.warning("hold_object could not attach the object", error=str(error))
-        self.remove_obstacle(HELD)
-        return "the planner does not check it, so lift it clear before moving sideways"
+        self.remove_obstacle(name)
+        return False, "the planner does not check it, so lift it clear before moving sideways"
+
+    def _drop_boxes(self, record: _Held) -> bool:
+        """Take a held object's boxes out of the planner and the voxel map: whether any was in."""
+        dropped = False
+        if record.riding is not None and self._riding is not None:
+            dropped = self._riding.drop_box(record.riding) or dropped
+        if record.carried is not None:
+            dropped = self.remove_obstacle(record.carried) or dropped
+        if record.place is not None and self._box_filter is not None:
+            dropped = self._box_filter.clear_box(record.place) or dropped
+        return dropped
 
     @rpc
-    def release_object(self) -> str:
-        """Let the held or ignored object back into the voxel map.
+    def release_object(self, planning_group: PlanningGroupID | None = None) -> str:
+        """Let the held or ignored object back into the voxel map, and out of the planner.
 
         Call it after opening the gripper and moving up off the object; released with
-        the fingers round it, the next move starts in collision.
+        the fingers round it, the next move starts in collision. ``planning_group``
+        releases only what that arm holds; by default every arm's object and the
+        ignored one. The arm no longer counts as holding (``gripper_holding``).
         """
-        if self._box_filter is None:
-            return "release_object needs a voxel map box filter in the blueprint"
-        held = self._riding.drop_box(HELD) if self._riding is not None else False
-        held = self.remove_obstacle(HELD) or held
-        ignored = self._box_filter.clear_box(TARGET)
-        return "released" if held or ignored else "nothing held or ignored"
+        with self._held_lock:
+            groups = list(self._held) if planning_group is None else [planning_group]
+            records = [self._held.pop(group) for group in groups if group in self._held]
+            if planning_group is None:
+                self._ignored = None
+        released = False
+        for record in records:
+            released = self._drop_boxes(record) or released
+        if planning_group is None:
+            # Main's HELD names, in case a box outlived its record (a restarted module).
+            if self._riding is not None:
+                released = self._riding.drop_box(HELD) or released
+            released = self.remove_obstacle(HELD) or released
+            if self._box_filter is not None:
+                released = self._box_filter.clear_box(TARGET) or released
+        return "released" if released else "nothing held or ignored"
 
     @rpc
     def set_gripper_position(
         self,
         position: float,
         planning_group: PlanningGroupID | None = None,
+        settle: bool = False,
     ) -> CommandResult:
-        """Set normalized gripper opening for one planning group."""
+        """Set normalized gripper opening for one planning group.
+
+        With ``settle`` it waits until the jaws stop and reports where
+        (``gripper_position``) and whether they stopped on an object (``holding``, see
+        ``grasp_verification``); a later guarded move of the group stops if that object
+        slips out.
+        """
         if not math.isfinite(position) or not 0.0 <= position <= 1.0:
             return CommandResult(
                 CommandStatus.REJECTED,
@@ -1593,18 +2200,137 @@ class ManipulationModule(Module):
         task_name = self._group_gripper_task(group)
         if task_name is None:
             return CommandResult(CommandStatus.REJECTED, "No unique gripper task for this group")
-        if self._control_coordinator.task_invoke(
+        if not self._control_coordinator.task_invoke(
             task_name,
             "set_normalized",
             {"values": [float(position)]},
         ):
+            return CommandResult(CommandStatus.FAILED, "Failed to set gripper position")
+        if not settle:
             return CommandResult(CommandStatus.SUCCEEDED, f"Gripper set to {position:.0%} open")
-        return CommandResult(CommandStatus.FAILED, "Failed to set gripper position")
+        settled = self._settle_gripper(task_name, float(position))
+        width = settled.position
+        verification = self.config.grasp_verification
+        if verification.enabled:
+            holding = (
+                width is not None
+                and settled.settled
+                and stopped_on_object(float(position), width, verification)
+            )
+        else:
+            # Unverified, a settled full close is taken to hold what it closed on.
+            holding = settled.settled and float(position) <= verification.closed_position
+        problem = self._gripper_problem(float(position), settled)
+        if problem is None or float(position) < verification.open_position:
+            # An open that did not open may still have the object in its jaws: kept held.
+            self._set_holding(group.id, holding, width)
+        if width is None:
+            message = f"Gripper set to {position:.0%} open; no position readback"
+        elif not settled.settled:
+            message = f"Gripper had not settled after {settled.elapsed:.1f} s, at {width:.0%} open"
+        else:
+            message = f"Gripper settled at {width:.0%} open" + (", holding" if holding else "")
+        return CommandResult(
+            CommandStatus.SUCCEEDED,
+            message,
+            settle=settled,
+            holding=holding,
+            problem=problem,
+        )
+
+    def _gripper_problem(self, target: float, settled: GripperSettle) -> str | None:
+        """Why a settled full close holds nothing, or a full open did not open; None when it
+        did, for any other target, or with grasp verification off."""
+        config = self.config.grasp_verification
+        if not config.enabled:
+            return None
+        if target <= config.closed_position:
+            return grasp_failure(settled, config)
+        if target >= config.open_position:
+            return open_failure(settled, config)
+        return None
+
+    def _set_holding(self, group_id: PlanningGroupID, holding: bool, width: float | None) -> None:
+        """Record whether a group's jaws hold an object and where they settled; a group that
+        lets go keeps the boxes ``hold_object`` put in until ``release_object``."""
+        with self._held_lock:
+            record = self._held.get(group_id)
+            if record is None:
+                if not holding:
+                    return
+                record = self._held[group_id] = _Held()
+            record.holding, record.width = holding, width if holding else None
+            if record.empty:
+                del self._held[group_id]
+
+    def _holding(self, group: PlanningGroup) -> bool:
+        """Whether the group's gripper holds an object (``_held_width``), or, without a
+        width, its last settled close was taken to."""
+        if self._held_width(group) is not None:
+            return True
+        with self._held_lock:
+            record = self._held.get(group.id)
+            return record is not None and record.holding
+
+    def _held_width(self, group: PlanningGroup) -> float | None:
+        """Where the group's gripper settled on the object it holds; None when it holds none
+        or its width is unknown.
+
+        A gripper that has since opened well past that width (opened by another command,
+        or a robot reset) holds nothing any more.
+        """
+        with self._held_lock:
+            record = self._held.get(group.id)
+            width = None if record is None or not record.holding else record.width
+        if width is None:
+            return None
+        position = self._get_group_gripper_position(group)
+        if position is not None and position > width + _HELD_OPEN_MARGIN:
+            self._set_holding(group.id, False, None)
+            return None
+        return width
+
+    def _settle_gripper(self, task_name: str, target: float) -> GripperSettle:
+        """Wait for a gripper command to settle: where the normalized readback stopped.
+
+        A task that tracks settling itself (each tick a reading, as on a lockstep
+        coordinator) says when; otherwise the readback is polled until it stops changing.
+        An open counts as arrived within ``open_tolerance``: jaws at the open stop halt
+        short of the commanded extreme.
+        """
+        config = self.config.grasp_verification
+        coordinator = self._control_coordinator
+
+        def read() -> float | None:
+            values = coordinator.task_invoke(task_name, "get_normalized", {})
+            return float(values[0]) if values else None
+
+        if coordinator.task_invoke(task_name, "settled", {}) is None:
+            arrival = config.open_tolerance if target >= config.open_position else None
+            return await_gripper_settle(read, target, config, arrival_tolerance=arrival)
+        start = time.monotonic()
+        while not (state := coordinator.task_invoke(task_name, "settled", {})).settled:
+            if time.monotonic() > start + config.timeout:
+                logger.warning("Gripper did not settle in time", task=task_name)
+                break
+            time.sleep(min(config.poll_interval, 0.02))
+        return GripperSettle(state.settled, read(), state.moved, time.monotonic() - start)
 
     def _resolve_pose_group(
         self, planning_group: PlanningGroupID | None
     ) -> PlanningGroup | CommandResult:
         return self._resolve_group_with_capability(planning_group, "pose")
+
+    def _resolve_any_group(
+        self, planning_group: PlanningGroupID | None
+    ) -> PlanningGroup | CommandResult:
+        """The named group of any kind, or the only pose-targetable one."""
+        if planning_group is None or self._world_monitor is None:
+            return self._resolve_pose_group(planning_group)
+        try:
+            return self._world_monitor.planning_groups.get(planning_group)
+        except KeyError:
+            return CommandResult(CommandStatus.REJECTED, f"Unknown group: {planning_group}")
 
     def _resolve_gripper_group(
         self, planning_group: PlanningGroupID | None
@@ -1688,3 +2414,148 @@ class ManipulationModule(Module):
 
         super().stop()
         self._started = False
+
+
+def _move_failure(status: PlanStatus, message: str) -> MoveResult:
+    return MoveResult(PlanResult(status, message), None, (0.0, 0.0, 0.0), True)
+
+
+def _first_point(plan: GeneratedPlan) -> dict[str, float]:
+    """Where a plan starts, by joint."""
+    trajectory = plan.trajectory
+    return dict(zip(trajectory.joint_names, trajectory.points[0].positions, strict=True))
+
+
+def _pose_options(
+    targets: Mapping[PlanningGroupID, Pose | Sequence[Pose]], world_frame: str
+) -> dict[PlanningGroupID, list[PoseStamped]] | str:
+    """Each group's candidate poses stamped in the world frame, or why they are invalid."""
+    options: dict[PlanningGroupID, list[PoseStamped]] = {}
+    for group_id, poses in targets.items():
+        listed = [poses] if isinstance(poses, Pose) else list(poses)
+        if not listed or any(getattr(p, "frame_id", "") not in ("", world_frame) for p in listed):
+            return f"{group_id!r} needs at least one pose in {world_frame!r}"
+        options[group_id] = [
+            PoseStamped(frame_id=world_frame, position=p.position, orientation=p.orientation)
+            for p in listed
+        ]
+    return options
+
+
+def _last_point(plan: GeneratedPlan) -> dict[str, float]:
+    """Where a plan ends, by joint."""
+    trajectory = plan.trajectory
+    return dict(zip(trajectory.joint_names, trajectory.points[-1].positions, strict=True))
+
+
+def _matrix(pose: Pose | PoseStamped) -> np.ndarray:
+    return pose_to_matrix(Pose(position=pose.position, orientation=pose.orientation))
+
+
+def _relative(start: PoseStamped, target: PoseStamped) -> Transform:
+    """The world-frame move from ``start`` to ``target``: the translation between them and
+    the rotation that turns one into the other (the Cartesian planner's relative waypoint)."""
+    begin, end = _matrix(start), _matrix(target)
+    rotation = Rotation.from_matrix(end[:3, :3] @ begin[:3, :3].T).as_quat()
+    return Transform(
+        translation=Vector3(*(end[:3, 3] - begin[:3, 3]).tolist()),
+        rotation=Quaternion(*rotation.tolist()),
+    )
+
+
+def _delta(start: PoseStamped, target: PoseStamped) -> tuple[float, float, float]:
+    move = _matrix(target)[:3, 3] - _matrix(start)[:3, 3]
+    return (float(move[0]), float(move[1]), float(move[2]))
+
+
+def _pose_error(pose: PoseStamped, target: PoseStamped) -> tuple[float, float]:
+    """Distance (m) and angle (rad) between two poses."""
+    a, b = _matrix(pose), _matrix(target)
+    distance = float(np.linalg.norm(a[:3, 3] - b[:3, 3]))
+    angle = float(Rotation.from_matrix(a[:3, :3].T @ b[:3, :3]).magnitude())
+    return distance, angle
+
+
+@dataclass
+class _Held:
+    """What one planning group's gripper holds.
+
+    Attributes:
+        holding: Its last settled close stopped on an object (``set_gripper_position``).
+        width: Where its jaws settled on it, 0.0 closed .. 1.0 open; None when unknown.
+        carried: The planner box ``hold_object`` attached to its tool tip.
+        riding: The voxel map cut riding on its tool tip.
+        place: The voxel map cut of the place the object left.
+    """
+
+    holding: bool = False
+    width: float | None = None
+    carried: str | None = None
+    riding: str | None = None
+    place: str | None = None
+
+    @property
+    def empty(self) -> bool:
+        return (
+            not self.holding
+            and self.carried is None
+            and self.riding is None
+            and (self.place is None)
+        )
+
+
+def _yaw(degrees: float) -> Quaternion:
+    """A turn about the world z axis."""
+    x, y, z, w = Rotation.from_euler("z", degrees, degrees=True).as_quat()
+    return Quaternion(float(x), float(y), float(z), float(w))
+
+
+@dataclass(frozen=True)
+class _MeasuredLink:
+    """A ``tf_extra_links`` link a measured joint outside the model moves: the joint, the
+    joint-state name measuring it, and how its position follows that reading."""
+
+    joint: JointDescription
+    source: str
+    multiplier: float = 1.0
+    offset: float = 0.0
+
+
+def _measured_links(model: RobotModelConfig) -> dict[str, _MeasuredLink]:
+    """Each ``tf_measured_joints`` joint by its child link, with the name measuring it; and
+    each joint that mimics one of them (a second finger), following the same reading."""
+    if not model.tf_measured_joints:
+        return {}
+    loaded = model.model.load()
+    links: dict[str, _MeasuredLink] = {}
+    for name, source in model.tf_measured_joints.items():
+        joint = loaded.get_joint(name)
+        if joint is None:
+            raise ValueError(f"tf_measured_joints: the model has no joint {name!r}")
+        links[joint.child_link] = _MeasuredLink(joint, source)
+    for joint in loaded.joints:
+        if joint.mimic is None or joint.name in model.tf_measured_joints:
+            continue
+        leader, multiplier, offset = joint.mimic
+        if (reading := model.tf_measured_joints.get(leader)) is not None:
+            links[joint.child_link] = _MeasuredLink(joint, reading, multiplier, offset)
+    return links
+
+
+def _floor(z: float) -> StaticObstacle:
+    """A floor slab whose top is at height ``z``, keeping plans above the table."""
+    thickness = 0.2
+    return StaticObstacle(
+        name="floor", position=(0.7, 0.0, z - thickness / 2), dimensions=(0.6, 1.2, thickness)
+    )
+
+
+def _world_edge(child: str, pose: Pose, stamp: float) -> Transform:
+    """``child``'s pose in the world as a TF edge stamped ``stamp``."""
+    return Transform(
+        translation=pose.position,
+        rotation=pose.orientation,
+        frame_id="world",
+        child_frame_id=child,
+        ts=stamp,
+    )

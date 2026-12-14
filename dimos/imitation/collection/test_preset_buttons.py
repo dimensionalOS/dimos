@@ -27,6 +27,7 @@ from dimos.manipulation.manipulation_spec import (
     ExecutionStatus,
     ManipulationSnapshot,
     ManipulationSpec,
+    MoveResult,
     OperationStatus,
     PlanningGroupInfo,
     PlanningGroupState,
@@ -62,10 +63,11 @@ def planner() -> Mock:
         PlanningGroupInfo("manipulator", ("j1", "j2"), "base", "link_tcp", True),
     )
     planner.get_state.return_value = _snapshot({"init": INIT, "home": HOME})
-    planner.plan_to_joints.return_value = PlanResult(
-        PlanStatus.SUCCEEDED, plan=GeneratedPlan(("manipulator",), JointTrajectory())
+    plan = PlanResult(PlanStatus.SUCCEEDED, plan=GeneratedPlan(("manipulator",), JointTrajectory()))
+    planner.move_to_joints.return_value = MoveResult(plan, None, (0.0, 0.0, 0.0), True)
+    planner.execute_move.return_value = MoveResult(
+        plan, ExecutionResult(ExecutionStatus.ACCEPTED), (0.0, 0.0, 0.0), True
     )
-    planner.execute.return_value = ExecutionResult(ExecutionStatus.ACCEPTED)
     planner.wait_for_execution.return_value = ExecutionResult(ExecutionStatus.COMPLETED)
     planner.cancel.return_value = ExecutionResult(ExecutionStatus.NO_EXECUTION)
     return planner
@@ -122,7 +124,7 @@ def _wait_until_idle(module: PresetButtonsModule) -> None:
 
 
 def _planned_targets(planner: Mock) -> list[JointState]:
-    return [call.args[0]["manipulator"] for call in planner.plan_to_joints.call_args_list]
+    return [call.args[0] for call in planner.move_to_joints.call_args_list]
 
 
 def test_x_moves_to_the_start_pose_and_y_moves_home(
@@ -134,7 +136,7 @@ def test_x_moves_to_the_start_pose_and_y_moves_home(
     _wait_until_idle(module)
 
     assert _planned_targets(planner) == [INIT, HOME]
-    assert planner.execute.call_count == 2
+    assert planner.execute_move.call_count == 2
 
 
 @pytest.mark.parametrize("grip", ["left_grip", "right_grip"])
@@ -145,7 +147,7 @@ def test_x_and_y_do_nothing_while_a_grip_is_held(
     _tap(module, grip, "left_secondary")
 
     assert not module._moving
-    planner.plan_to_joints.assert_not_called()
+    planner.move_to_joints.assert_not_called()
 
 
 def test_presses_during_a_preset_move_are_ignored(
@@ -179,14 +181,14 @@ def test_a_grip_while_the_move_is_planning_sends_no_motion(
 ) -> None:
     planning = threading.Event()
     release = threading.Event()
-    plan = planner.plan_to_joints.return_value
+    plan = planner.move_to_joints.return_value
 
-    def slow_plan(*args: Any, **kwargs: Any) -> PlanResult:
+    def slow_plan(*args: Any, **kwargs: Any) -> MoveResult:
         planning.set()
         release.wait(timeout=5.0)
         return plan
 
-    planner.plan_to_joints.side_effect = slow_plan
+    planner.move_to_joints.side_effect = slow_plan
     _tap(module, "left_primary")
     assert planning.wait(timeout=5.0)
 
@@ -194,7 +196,7 @@ def test_a_grip_while_the_move_is_planning_sends_no_motion(
     release.set()
     _wait_until_idle(module)
 
-    planner.execute.assert_not_called()
+    planner.execute_move.assert_not_called()
 
 
 def test_stop_cancels_a_running_preset_move(module: PresetButtonsModule, planner: Mock) -> None:
@@ -218,5 +220,5 @@ def test_x_before_the_start_pose_is_known_moves_nothing(
     _tap(module, "left_primary")
     _wait_until_idle(module)
 
-    planner.plan_to_joints.assert_not_called()
-    planner.execute.assert_not_called()
+    planner.move_to_joints.assert_not_called()
+    planner.execute_move.assert_not_called()

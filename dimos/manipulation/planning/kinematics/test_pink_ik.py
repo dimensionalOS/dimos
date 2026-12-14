@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType, ModuleType, SimpleNamespace
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import numpy as np
 from pink.exceptions import NoSolutionFound
@@ -37,7 +38,10 @@ from dimos.control.tasks.pose_target_ik import (
 )
 from dimos.manipulation.planning.factory import create_kinematics
 from dimos.manipulation.planning.groups.models import PlanningGroup, PlanningGroupDefinition
-from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
+from dimos.manipulation.planning.kinematics.config import (
+    MultiStartKinematicsConfig,
+    PinkKinematicsConfig,
+)
 import dimos.manipulation.planning.kinematics.pink_ik as pink_planning
 from dimos.manipulation.planning.kinematics.pink_ik import (
     PinkIK,
@@ -1929,3 +1933,109 @@ def test_solve_pose_targets_mapping_value_error_fails_without_retrying(
     assert result.status == IKStatus.NO_SOLUTION
     assert "Pink IK mapping failed" in result.message
     assert world.joint_state_calls == 0
+
+
+def _solutions(*positions: list[float]) -> list[IKResult]:
+    return [
+        IKResult(
+            status=IKStatus.SUCCESS,
+            joint_state=JointState({"name": ["joint_a", "joint_b", "joint_c"], "position": q}),
+        )
+        for q in positions
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        (PinkIKConfig(), [0.95, 0.0]),  # the first solution found
+        (PinkIKConfig(least_travel=True), [0.0, 0.5]),
+        (PinkIKConfig(least_travel=True, travel_weights=[1.0, 2.0]), [0.3, 0.3]),
+    ],
+)
+def test_least_travel_answers_with_the_solution_nearest_the_seed(
+    mocker: MockerFixture, config: PinkKinematicsConfig, expected: list[float]
+) -> None:
+    _install_fake_modules(mocker)
+    ik = PinkIK(config)
+    mocker.patch.object(ik, "_get_model_context", return_value=_context())
+    mocker.patch.object(
+        ik,
+        "_solve_targets",
+        side_effect=_solutions([0.95, 0.0, 0.0], [0.0, 0.5, 0.0], [0.3, 0.3, 0.0]),
+    )
+    world = _FakeWorld()
+
+    result = ik.solve_pose_targets(
+        world=cast("Any", world),
+        pose_targets={world.groups["manipulator"]: PoseStamped(frame_id="world")},
+        seed=JointState({"name": ["joint_a", "joint_b", "joint_c"], "position": [0.0, 0.0, 0.0]}),
+        max_attempts=3,
+    )
+
+    assert result.status is IKStatus.SUCCESS
+    assert result.joint_state is not None
+    assert result.joint_state.position == pytest.approx(expected)
+
+
+def test_multistart_kinematics_is_least_travel_pink(mocker: MockerFixture) -> None:
+    _install_fake_modules(mocker)
+
+    ik = create_kinematics(config=MultiStartKinematicsConfig(travel_weights=[2.0, 1.0]))
+
+    assert isinstance(ik, PinkIK)
+    assert ik.config.least_travel and ik.config.travel_weights == [2.0, 1.0]
+
+
+def test_least_travel_on_a_real_chain_moves_no_more_than_the_seeded_solve(
+    tmp_path: Path,
+) -> None:
+    """Restarts from random seeds may find other arm shapes; the one kept moves least."""
+    model_path = tmp_path / "locked_waist_chain.urdf"
+    model_path.write_text(_LOCKED_WAIST_CHAIN_URDF)
+    arm = ["shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow"]
+    arm += ["wrist_roll", "wrist_pitch", "wrist_yaw"]
+    joint_names = ["waist_yaw", "waist_roll", "waist_pitch", *arm]
+    config = RobotModelConfig(
+        model=RobotModel.from_file(model_path).with_default_joint_acceleration_limit(2.0),
+        joint_names=joint_names,
+        base_link="pelvis",
+        planning_groups=[
+            PlanningGroupDefinition(
+                name="arm", joint_names=tuple(arm), base_link="pelvis", tip_link="tool"
+            )
+        ],
+    )
+    group = PlanningGroup(id="arm", joint_names=tuple(arm), base_link="pelvis", tip_link="tool")
+    seed_positions = np.array([0.0, 0.0, 0.0, -0.4, 0.2, 0.0, 1.2, 0.0, 0.0, 0.0])
+    seed = JointState(name=joint_names, position=seed_positions.tolist())
+    prepared = prepare_robot_model(config)
+    world = MagicMock(is_finalized=True)
+    world.get_prepared_model.return_value = prepared
+    world.scratch_context.return_value = nullcontext(None)
+    world.get_joint_state.return_value = seed
+    world.check_config_collision_free.return_value = True
+    probe = PinkIK(PinkIKConfig())
+    context = probe._build_robot_context(prepared, "tool")
+    target_positions = seed_positions.copy()
+    target_positions[3:] += np.array([0.3, 0.2, -0.3, -0.4, 0.3, 0.2, -0.3])
+    target = matrix_to_pose(
+        probe._current_frame_matrix(
+            context, probe._q_from_dimos_positions(context, target_positions)
+        )
+    )
+    pose = PoseStamped(position=target.position, orientation=target.orientation)
+
+    def travel(config: PinkIKConfig, attempts: int) -> float:
+        np.random.seed(0)
+        result = PinkIK(config).solve_pose_targets(
+            cast("Any", world), {group: pose}, seed=seed, max_attempts=attempts
+        )
+        assert result.status == IKStatus.SUCCESS and result.joint_state is not None
+        assert result.position_error <= 0.001
+        return float(np.abs(np.array(result.joint_state.position) - seed_positions[3:]).sum())
+
+    seeded = travel(PinkIKConfig(), 1)
+    least = travel(PinkIKConfig(least_travel=True), 6)
+
+    assert least <= seeded + 1e-9

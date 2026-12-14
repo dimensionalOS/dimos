@@ -28,16 +28,14 @@ from dimos.agents.skill_result import SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
-from dimos.manipulation.grasp_verification import (
-    GraspVerificationConfig,
-    GripperSettle,
-    await_gripper_settle,
-    grasp_failure,
-    open_failure,
-)
+from dimos.manipulation.grasp_verification import GripperSettle
 from dimos.manipulation.grasping.grasp_gen_spec import GraspGenSpec
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
-from dimos.manipulation.manipulation_spec import ExecutionResult, ManipulationSpec, PlanResult
+from dimos.manipulation.manipulation_spec import (
+    ExecutionResult,
+    ManipulationSpec,
+    PlanResult,
+)
 from dimos.manipulation.planning.gripper_contact import GraspContactChecker
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.manipulation.planning.spec.models import PlanningGroupID
@@ -71,7 +69,6 @@ class PickAndPlaceModuleConfig(ModuleConfig):
     # A learned provider returns a ranked spread whose best-scoring pose is not
     # always kinematically reachable; a single-candidate provider is unaffected.
     max_grasp_attempts: int = Field(default=5, gt=0)
-    grasp_verification: GraspVerificationConfig = Field(default_factory=GraspVerificationConfig)
     # The robot, for checking grasps before moving: a grasp the arm cannot reach,
     # or where the robot would touch the target with anything but the gripper's
     # pad links, open or as the fingers close, or touch another scene point, is
@@ -109,6 +106,10 @@ def _without(scene: PointCloud2, target: PointCloud2, margin: float, floor: floa
 def _status(result: PlanResult | ExecutionResult) -> str:
     """Status name and message of a planner or execution result, e.g. 'FAILED: no path'."""
     return f"{result.status.name}: {result.message}" if result.message else result.status.name
+
+
+#: The ends of the normalized gripper scale.
+_CLOSED, _OPEN = 0.0, 1.0
 
 
 def _gripper_reading(settle: GripperSettle) -> str:
@@ -158,7 +159,6 @@ class PickAndPlaceModule(Module):
         self._grasp_candidates = GraspCandidateArray()
         self._selected_object_id: str | None = None
         self._selected_grasp: PoseStamped | None = None
-        self._holding_object = False
         # The grasp contact check, by planning group, built on first use.
         self._contact_checkers: dict[PlanningGroupID, GraspContactChecker] = {}
         # The running grasp generators, by module name.
@@ -249,9 +249,11 @@ class PickAndPlaceModule(Module):
             grasp: One entry of propose_grasps's ``grasps``; only ``position``
                 and ``orientation`` are needed.
         """
-        if self._holding_object:
+        group = self._gripper_group(planning_group)
+        if self._holding(group):
+            held = self._selected_object_id
             return SkillResult(
-                f"Still holding object {self._selected_object_id}; "
+                f"Still holding {f'object {held}' if held else 'an object'}; "
                 f"did not start a pick of object {object_id}. Use place_at to put it down first."
             )
         self._clear_selection()
@@ -260,7 +262,6 @@ class PickAndPlaceModule(Module):
             pointcloud = self._scene.get_pointcloud(object_id)
         except (LookupError, ValueError) as exc:
             return SkillResult(f"{exc} Did not start the pick.")
-        group = self._gripper_group(planning_group)
         if grasp is None:
             source = "provider"
             candidates = self._grasp_generator.propose_grasps(pointcloud)
@@ -313,7 +314,7 @@ class PickAndPlaceModule(Module):
         try:
             result = self._pick_from(candidates, object_id, box, group)
         finally:
-            if not self._holding_object:
+            if not self._holding(group):
                 self._clear_target_box()
         result.metadata = {**facts, **result.metadata}
         if grasp is not None:
@@ -433,7 +434,6 @@ class PickAndPlaceModule(Module):
 
             self._selected_object_id = object_id
             self._selected_grasp = grasp
-            self._holding_object = True
             self._scene.forget(object_id)
             if box is not None:
                 # The box in the tool tip's frame, as it is at the grasp pose:
@@ -489,7 +489,8 @@ class PickAndPlaceModule(Module):
                 the planning frame; omitted keeps the orientation of the grasp.
         """
         target = f"({x:.2f}, {y:.2f}, {z:.2f})"
-        if self._selected_grasp is None or not self._holding_object:
+        group = self._gripper_group(planning_group)
+        if self._selected_grasp is None or not self._holding(group):
             return SkillResult(
                 f"Not holding any object; nothing was placed at {target}. Use pick_object first."
             )
@@ -504,7 +505,6 @@ class PickAndPlaceModule(Module):
                 )
             # The pre-place offset is rotated by this quaternion, which must be unit length.
             rotation = Quaternion(*(quaternion / norm))
-        group = self._gripper_group(planning_group)
         place = PoseStamped(
             frame_id=self.config.planning_frame,
             position=Vector3(x, y, z),
@@ -517,13 +517,18 @@ class PickAndPlaceModule(Module):
             return self._stopped(f"Move down to the place pose {target}", blocked)
         if not_open := self._open_gripper(group, "to release the object"):
             return SkillResult(f"{not_open.message} The arm stayed at the place pose.")
-        self._holding_object = False
         self._clear_selection()
         # Released, the object no longer rides with the tool, so neither does its box.
         self._clear_target_box()
         if blocked := self._servo(place, preplace, group):
             return self._stopped(f"Retract from {target} after releasing", blocked)
         return SkillResult("Place complete")
+
+    def _holding(self, group: PlanningGroupID) -> bool:
+        """Whether the group's gripper holds an object: ManipulationModule's record of its
+        last settled close (``gripper_holding``), cleared when the jaws let go."""
+        state = self._manipulation.get_state().groups.get(group)
+        return state is not None and state.gripper_holding
 
     def _clear_selection(self) -> None:
         self._grasp_candidates = GraspCandidateArray()
@@ -626,11 +631,7 @@ class PickAndPlaceModule(Module):
             planning_group,
             check_collision=False,
         )
-        if not result.plan.succeeded:
-            return result.plan
-        if result.execution is None:
-            raise RuntimeError("Linear move was planned but never executed")
-        return None if result.execution.succeeded else result.execution
+        return result.failure
 
     def _move(
         self, pose: PoseStamped, planning_group: PlanningGroupID
@@ -640,40 +641,24 @@ class PickAndPlaceModule(Module):
         Returns the planner or execution result that stopped the leg, or None
         when the arm arrived.
         """
-        plan = self._manipulation.plan_to_poses({planning_group: pose})
-        if not plan.succeeded:
-            return plan
-        execution = self._manipulation.execute(blocking=True)
-        return None if execution.succeeded else execution
+        return self._manipulation.move_to_pose(pose, planning_group, path="free").failure
 
     def _command_and_settle(
-        self,
-        position: float,
-        planning_group: PlanningGroupID,
-        arrival_tolerance: float | None = None,
-    ) -> GripperSettle:
-        """Command the gripper to ``position`` and wait for its readback to stop moving.
-
-        Args:
-            position: Target opening, 0.0 fully closed to 1.0 fully open.
-            planning_group: Group whose gripper to command.
-            arrival_tolerance: How close to ``position`` counts as arrived, in the
-                same 0.0 to 1.0 units; None uses the settle tolerance.
+        self, position: float, planning_group: PlanningGroupID
+    ) -> tuple[GripperSettle, str | None]:
+        """Command the gripper to ``position`` (0.0 closed .. 1.0 open) and wait until it
+        settles (``set_gripper_position(settle=True)``): where its readback stopped, and
+        why a full close or open did not do what it was for (None when it did).
 
         Raises RuntimeError when the gripper command is not accepted.
         """
-        result = self._manipulation.set_gripper_position(position, planning_group)
-        if not result.succeeded:
+        result = self._manipulation.set_gripper_position(position, planning_group, settle=True)
+        if not result.succeeded or result.settle is None:
             raise RuntimeError(
                 f"Gripper command to {position:.2f} on {planning_group} was not accepted: "
                 f"{result.message}"
             )
-        return await_gripper_settle(
-            lambda: self._gripper_position(planning_group),
-            position,
-            self.config.grasp_verification,
-            arrival_tolerance=arrival_tolerance,
-        )
+        return result.settle, result.problem
 
     def _open_gripper(self, planning_group: PlanningGroupID, step: str) -> SkillResult | None:
         """Open the gripper and wait for it to settle.
@@ -685,43 +670,33 @@ class PickAndPlaceModule(Module):
         Returns None when the jaws reached open (or there is no readback), else a
         statement of where they stopped.
         """
-        # Jaws resting against the open stop never move and never reach the
-        # commanded extreme; open_tolerance is the band that already decides
-        # whether where they stopped counts as open.
-        settle = self._command_and_settle(
-            self.config.grasp_verification.open_position,
-            planning_group,
-            arrival_tolerance=self.config.grasp_verification.open_tolerance,
-        )
-        if settle.position is None or open_failure(settle, self.config.grasp_verification) is None:
+        settle, problem = self._command_and_settle(_OPEN, planning_group)
+        if settle.position is None or problem is None:
             return None
         return SkillResult(f"Commanded the gripper open {step}. {_gripper_reading(settle)}")
 
     def _close_and_verify(
         self, planning_group: PlanningGroupID, object_id: str
     ) -> SkillResult | None:
-        """Close the gripper on the object and check the jaws stopped on something.
+        """Close the gripper on the object and check the jaws stopped on something, as
+        ManipulationModule's ``grasp_verification`` judges.
 
         Args:
             planning_group: Group whose gripper to close.
             object_id: ID of the object being grasped, for the report.
 
-        Returns None when an object is held, else a statement of where the jaws
-        stopped. Raises RuntimeError when verification is on but the gripper
+        Returns None when an object is held (or verification is off), else a statement of
+        where the jaws stopped. Raises RuntimeError when verification is on but the gripper
         gives no position readback.
         """
-        config = self.config.grasp_verification
-        settle = self._command_and_settle(config.closed_position, planning_group)
-        if not config.enabled:
+        settle, failure = self._command_and_settle(_CLOSED, planning_group)
+        if failure is None:
             return None
         if settle.position is None:
             raise RuntimeError(
                 f"No gripper position readback from {planning_group} "
                 f"after closing on object {object_id}"
             )
-        failure = grasp_failure(settle, config)
-        if failure is None:
-            return None
         report = f"Closed the gripper on object {object_id}. {_gripper_reading(settle)}"
         if "nothing in the jaws" in failure:
             reopened = self._open_gripper(planning_group, "after closing on nothing")
@@ -729,7 +704,3 @@ class PickAndPlaceModule(Module):
                 return SkillResult(f"{report} Reopened the gripper.", metadata={"reopened": True})
             report = f"{report} {reopened.message}"
         return SkillResult(report)
-
-    def _gripper_position(self, planning_group: PlanningGroupID) -> float | None:
-        state = self._manipulation.get_state().groups.get(planning_group)
-        return state.gripper_position if state is not None else None

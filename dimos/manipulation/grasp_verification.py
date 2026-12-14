@@ -28,6 +28,11 @@ import time
 
 from pydantic import Field, model_validator
 
+from dimos.control.tasks.gripper_task.settle import (
+    SETTLE_SAMPLES,
+    SETTLE_TOLERANCE,
+    SettleDetector,
+)
 from dimos.protocol.service.spec import BaseConfig
 
 
@@ -61,8 +66,11 @@ class GraspVerificationConfig(BaseConfig):
     # Each poll is a blocking RPC and the measurement only refreshes on the
     # control tick, so polling faster buys resolution the gripper cannot supply.
     poll_interval: float = Field(default=0.05, gt=0.0)
-    settle_tolerance: float = Field(default=0.005, gt=0.0)
-    settle_samples: int = Field(default=3, ge=2)
+    settle_tolerance: float = Field(default=SETTLE_TOLERANCE, gt=0.0)
+    settle_samples: int = Field(default=SETTLE_SAMPLES, ge=2)
+    # While holding, readback below this share of the width it held at (or below
+    # held_low) means the object slipped out.
+    drop_share: float = Field(default=0.4, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def _validate_band(self) -> GraspVerificationConfig:
@@ -110,8 +118,8 @@ def await_gripper_settle(
 ) -> GripperSettle:
     """Poll ``read`` until the gripper stops moving or the deadline expires.
 
-    Settling requires ``settle_samples`` consecutive stationary readings *and*
-    either observed travel or arrival at ``target``. Without that second
+    Settled as ``SettleDetector`` says: ``settle_samples`` consecutive stationary
+    readings *and* either observed travel or arrival at ``target``. Without that second
     condition a poll started before the jaws react would call the pre-command
     position settled. ``sleep`` and ``clock`` are injectable for tests.
 
@@ -124,34 +132,44 @@ def await_gripper_settle(
     the xArm rests at 0.988 of a nominal 850 count -- so the open path must pass
     the band that decides whether where the jaws stopped counts as open.
     """
-    reached = config.settle_tolerance if arrival_tolerance is None else arrival_tolerance
+    detector = SettleDetector(
+        [target],
+        samples=config.settle_samples,
+        tolerance=config.settle_tolerance,
+        arrival_tolerance=arrival_tolerance,
+    )
     start = clock()
     deadline = start + config.timeout
-    first: float | None = None
     last: float | None = None
-    stable = 0
-    moved = False
 
     while True:
         position = read()
         if position is not None:
-            if first is None:
-                first = position
-            if last is not None and abs(position - last) <= config.settle_tolerance:
-                stable += 1
-            else:
-                stable = 1
-            if abs(position - first) > config.settle_tolerance:
-                moved = True
             last = position
-            arrived = abs(position - target) <= reached
-            if stable >= config.settle_samples and (moved or arrived):
-                return GripperSettle(True, position, moved, clock() - start)
+            if detector.update([position]):
+                return GripperSettle(True, position, detector.state.moved, clock() - start)
 
         now = clock()
         if now >= deadline:
-            return GripperSettle(False, last, moved, now - start)
+            return GripperSettle(False, last, detector.state.moved, now - start)
         sleep(min(config.poll_interval, deadline - now))
+
+
+def stopped_on_object(target: float, width: float, config: GraspVerificationConfig) -> bool:
+    """Whether jaws commanded to ``target`` that settled at ``width`` stopped on something.
+
+    They stopped short of a closing command by more than ``empty_epsilon`` (and, for a
+    partial close, by more than ``settle_tolerance`` too), without staying at the open stop.
+    """
+    margin = config.empty_epsilon
+    if target > config.closed_position:
+        margin = max(margin, config.settle_tolerance)
+    return width - target > margin and width < config.held_high
+
+
+def drop_floor(held_width: float, config: GraspVerificationConfig) -> float:
+    """The readback below which jaws holding at ``held_width`` have lost their object."""
+    return max(config.held_low, config.drop_share * held_width)
 
 
 def grasp_failure(settle: GripperSettle, config: GraspVerificationConfig) -> str | None:
@@ -161,11 +179,11 @@ def grasp_failure(settle: GripperSettle, config: GraspVerificationConfig) -> str
     reading = f"readback {settle.position:.3f}"
     if not settle.settled:
         return f"gripper did not settle within {config.timeout:.2f}s ({reading})"
-    if settle.position <= config.held_low:
-        return f"nothing in the jaws ({reading}, at or below {config.held_low:.3f})"
+    if stopped_on_object(config.closed_position, settle.position, config):
+        return None
     if settle.position >= config.held_high:
         return f"jaws never closed ({reading}, at or above {config.held_high:.3f})"
-    return None
+    return f"nothing in the jaws ({reading}, at or below {config.held_low:.3f})"
 
 
 def open_failure(settle: GripperSettle, config: GraspVerificationConfig) -> str | None:

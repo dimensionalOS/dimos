@@ -48,6 +48,10 @@ _PositiveFiniteFloat = Annotated[float, Field(gt=0.0, allow_inf_nan=False)]
 JointMechanismType = Literal["continuous", "prismatic", "revolute"]
 
 
+#: How far past a joint limit a position may lie from float rounding alone (rad or m).
+LIMIT_ROUNDING = 1e-9
+
+
 @pydantic_dataclass(frozen=True, config=_JOINT_COORDINATE_CONFIG)
 class JointCoordinate:
     """Compiled semantics and motion limits for one scalar URDF joint."""
@@ -127,11 +131,14 @@ class JointSpace:
                 normalized[index] = angle_diff(float(value), 0.0)
             elif coordinate.topology is CoordinateTopology.INTERVAL:
                 assert coordinate.lower is not None and coordinate.upper is not None
-                if value < coordinate.lower or value > coordinate.upper:
+                lower, upper = coordinate.lower, coordinate.upper
+                if value < lower - LIMIT_ROUNDING or value > upper + LIMIT_ROUNDING:
                     raise ValueError(
                         f"Joint '{coordinate.name}' position {value} is outside "
                         f"[{coordinate.lower}, {coordinate.upper}]"
                     )
+                # Rounding past a limit (a path interpolated onto it) lands on the limit.
+                normalized[index] = min(max(value, lower), upper)
         return normalized
 
     def from_joint_state(self, state: JointState) -> NDArray[np.float64]:

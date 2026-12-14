@@ -111,8 +111,8 @@ world-frame XYZ and an optional XYZW quaternion. Omitting orientation preserves
 the current orientation. It targets an endpoint, not necessarily a straight path.
 No frame transformations are performed.
 
-`move_linear(dx, dy, dz)` invokes the existing straight-translation primitive
-directly, in the world frame. It checks collisions by default, and rejects a
+`move_linear(dx, dy, dz)` invokes the straight-translation primitive directly,
+in the world frame: a straight-line `move_to_pose` to the tip moved by the offset. It checks collisions by default, and rejects a
 colliding segment rather than finding a detour. Pass `check_collision=False` to
 skip the check. A move that starts in collision is always rejected, so
 back out of contact with `check_collision=False`.
@@ -186,14 +186,16 @@ if planned.succeeded and planned.plan is not None:
         print(motion.wait_for_execution(timeout=30.0))
 ```
 
-Raw RPC results require explicit checks. `plan_to_poses` accepts stamped poses,
-but currently interprets their coordinates as world-frame values; it does not
-transform a supplied frame.
+Raw RPC results require explicit checks. `plan_to_poses` takes world-frame
+poses and rejects a pose stamped in another frame; it does not transform frames.
+Each group's target can also be several equivalent poses, and `path` picks a
+free joint path (the default), a straight `line`, or `auto` (a line when there
+is one).
 
 Planning stores one pending plan on the Module. A new planning request replaces
 it. Pass `plan_id=planned.plan.plan_id` to execute only the returned plan; a
-replacement is rejected without dispatching or consuming it. SDK moves always
-pass this ID. Calling `execute()` without an ID explicitly consumes whichever
+replacement is rejected without dispatching or consuming it. SDK moves call
+`move_to_pose` and `move_to_joints`, which always pass their plan's ID. Calling `execute()` without an ID explicitly consumes whichever
 plan is pending. Previewing a plan does not select it for execution.
 `clear_planned_path()` discards pending work without
 cancelling active execution. The module no longer exposes `reset()`. Use
@@ -202,6 +204,17 @@ cancelling active execution. The module no longer exposes `reset()`. Use
 execution. Cancellation failures remain in the returned result; these calls do
 not clear hardware errors. Use one motion-commanding client per module;
 separate `Arm` objects do not own independent plans or executions.
+
+`move_to_pose` and `move_to_joints` with `execute=False` are dry runs: they plan,
+leave the plan pending and return a `MoveResult` that says how long the move
+takes (`duration`) and about how long going home from its end takes
+(`home_duration`). A caller with a time budget compares those, then either
+drops the plan with `clear_planned_path()` or runs it with
+`execute_move(result.plan.plan.plan_id, guarded=..., contact=..., push_ticks=...)`,
+which returns the same `MoveResult` a move that executed at once would
+(`stop`, `end_pose`, `position_error`). A plan that was replaced in between is
+refused. `MoveResult.failure` is the planner or execution result that kept a
+move from succeeding, or None.
 
 `execute()` blocks by default. With `blocking=False`, success means dispatch was
 accepted. Use `wait_for_execution()` and check `ExecutionStatus.COMPLETED` for
@@ -266,6 +279,10 @@ pick and the surface you place onto. On the xArm grasp blueprints,
 and `release_object` take that box and keep the object out of the map while you
 grasp, carry and place it. After `hold_object` the planner
 also checks the held object, as a box on the tool tip, against the map and the
-surfaces.
+surfaces. ManipulationModule keeps one held record per planning group: on a robot
+with several gripper arms, pass `planning_group` to `hold_object` and
+`release_object`. A guarded move that stops because the object slipped out
+(`DROPPED`) takes its boxes out, and `get_state()`'s `gripper_holding` reads the
+same record.
 [Voxel map obstacles](/docs/capabilities/manipulation/xarm-grasp.md#voxel-map-obstacles)
 explains the map.
