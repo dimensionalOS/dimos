@@ -69,6 +69,7 @@ def fit_table(
     delivery_depth_m: float | None = None,
     crossing_review: str = "",
     roles: TransferRoles | None = None,
+    tote_m: tuple[float, float, float] = SMALL_SIZE,
 ) -> TableFixture:
     """Locate a level support and tote using rim corners and two visible floor contacts.
 
@@ -81,6 +82,8 @@ def fit_table(
     c,d on the back from right to left. If the rear edge is hidden, omit
     c,d and supply a separately measured usable depth from the front edge.
     In both cases mark the landing centre on the support itself.
+    Give the measured outside length, width and height in metres for a
+    different tote with the same rim section. The video provides a check.
     """
     raw = path.read_bytes()
     survey = MetricSurvey.model_validate_json(raw)
@@ -167,6 +170,7 @@ def fit_table(
         survey_sha256=hashlib.sha256(raw).hexdigest(),
         table_m=(float(size[0]), float(size[1]), float(height.mean())),
         rim_envelope_m=(float(box[0]), float(box[1]), float(z)),
+        tote_m=tote_m,
         pickup_m=(float(x), float(y)),
         yaw_rad=float(np.arctan2(basis[1] @ rotation[0], basis[0] @ rotation[0])),
         clear_interval_m=clear_interval_m,
@@ -230,8 +234,8 @@ def project_fixture(
     table = pixels(corners * layout.table_m[:2])
     c, s = np.cos(layout.yaw_rad), np.sin(layout.yaw_rad)
     rim = pixels(
-        (corners * SMALL_SIZE[:2]) @ np.array([[c, s], [-s, c]]) + layout.pickup_m,
-        SMALL_SIZE[2],
+        (corners * layout.tote_m[:2]) @ np.array([[c, s], [-s, c]]) + layout.pickup_m,
+        layout.tote_m[2],
     )
     low, high = layout.clear_interval_m
     back, front = layout.clear_depth_m or (0.0, 0.0)
@@ -249,6 +253,6 @@ def project_fixture(
         bounds = np.array([(xs[0], ys[0]), (xs[1], ys[0]), (xs[1], ys[1]), (xs[0], ys[1])])
         worktop = visible(bounds + offset, elevation)
         landing = visible(
-            corners * SMALL_SIZE[1::-1] + destination.landing_xy_m + offset, elevation
+            corners * layout.tote_m[1::-1] + destination.landing_xy_m + offset, elevation
         )
     return TableProjection(table, rim, pixels(patch + layout.pickup_m), boxes, worktop, landing)

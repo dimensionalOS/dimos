@@ -68,6 +68,26 @@ def fitted(tmp_path: Path) -> TableFixture:
     )
 
 
+def test_reviewed_size_and_reconstructed_envelope_are_independent(
+    fitted: TableFixture, tmp_path: Path
+) -> None:
+    def measured(size: tuple[float, float, float]) -> TableFixture:
+        return fit_table(
+            tmp_path / "survey.json",
+            clear_interval_m=(-0.1, 0),
+            review="Measured both rims and swept the pickup",
+            tote_m=size,
+        )
+
+    layout = measured((0.31, 0.21, 0.154))
+    assert layout.tote_m == (0.31, 0.21, 0.154)
+    assert layout.rim_envelope_m == fitted.rim_envelope_m
+    assert TableFixture.model_validate_json(layout.model_dump_json()) == layout
+    assert "tote_m" not in fitted.model_dump()
+    with pytest.raises(ValueError, match="reconstructed"):
+        measured((0.35, 0.21, 0.15))
+
+
 def test_second_surface_and_landing_follow_the_reviewed_pickup_frame(
     fitted: TableFixture, tmp_path: Path
 ) -> None:
@@ -94,6 +114,17 @@ def test_second_surface_and_landing_follow_the_reviewed_pickup_frame(
         crossing_review="Reviewed between both tables",
     )
     assert layout.delivery is not None
+    # 3 cm longer leaves less than the reviewed 40 mm margin here.
+    near_edge = {**layout.delivery.model_dump(), "landing_xy_m": (-0.78, 2.48)}
+    with pytest.raises(ValueError, match="clear space"):
+        TableFixture.model_validate(
+            {
+                **layout.model_dump(),
+                "delivery": near_edge,
+                "rim_envelope_m": (0.33, 0.20, 0.15),
+                "tote_m": (0.33, 0.20, 0.15),
+            }
+        )
     assert layout.delivery.goal == pytest.approx((-0.78, 2.58, 0.90))
     assert layout.support(layout.delivery.goal) == layout.delivery.surface
     assert layout.support((-0.45, 1.0, 0.9)) is None

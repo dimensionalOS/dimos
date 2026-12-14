@@ -17,15 +17,23 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from dimos.manipulation.grasping.tote import SMALL_SIZE
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.perception.fiducial.rgbd import TagMount
 
 TAG_SIZE_M = 0.08
 BODY_TAG = TagMount(marker_id=8, offset_m=(0, 0, 0.54))
-RIM_TAGS = (
-    TagMount(marker_id=13, offset_m=(-0.10, 0, 0.155)),
-    TagMount(marker_id=14, offset_m=(0.10, 0, 0.155)),
-)
+
+
+def rim_tags(height: float) -> tuple[TagMount, TagMount]:
+    """Two cards on a rigid bridge 5 mm above the rim in the simulated kit."""
+    return (
+        TagMount(marker_id=13, offset_m=(-0.10, 0, height + 0.005)),
+        TagMount(marker_id=14, offset_m=(0.10, 0, height + 0.005)),
+    )
+
+
+RIM_TAGS = rim_tags(SMALL_SIZE[2])
 DEFAULT_VIEW = CameraIntrinsics(width=896, height=1536, fx=700, fy=700, cx=447.5, cy=767.5)
 DEFAULT_MOUNT = Registration(
     frame_id="workspace",

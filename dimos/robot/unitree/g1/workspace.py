@@ -28,7 +28,7 @@ from dimos.control.calibration.contact import ContactFit
 from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.policy import FloatArray
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
-from dimos.manipulation.grasping.tote import PICKUP_XY, SMALL_SIZE, TableFixture
+from dimos.manipulation.grasping.tote import PICKUP_XY, TableFixture
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -47,6 +47,12 @@ from dimos.perception.localize.support_plane import refine_level_support
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.kitchen_workspace import Measurement, TaskFrame
 from dimos.robot.unitree.g1.manipulation import ObjectObservation
+from dimos.simulation.scenes.kitchen_living.optics import (
+    BODY_TAG,
+    DEFAULT_MOUNT,
+    TAG_SIZE_M,
+    rim_tags,
+)
 
 Vec3 = tuple[float, float, float]
 
@@ -143,23 +149,14 @@ def simulated_calibration(layout: TableFixture) -> WorkspaceCalibration:
     gain = 1 / (2 * Dex1Calibration().meters_per_radian)
     return WorkspaceCalibration(
         survey_sha256=layout.survey_sha256,
-        torso=TagMount(marker_id=8, offset_m=(0, 0, 0.54)),
-        load=(
-            TagMount(marker_id=13, offset_m=(-0.10, 0, 0.155)),
-            TagMount(marker_id=14, offset_m=(0.10, 0, 0.155)),
-        ),
-        tag_size_m=0.08,
+        torso=BODY_TAG,
+        load=rim_tags(layout.tote_m[2]),
+        tag_size_m=TAG_SIZE_M,
         imu_yaw_rad=0,
         pad_n_per_nm=(gain, gain),
         effort_zero_nm=(0, 0),
         source="simulation",
-        camera=Registration(
-            frame_id="workspace",
-            optical_frame="overhead/camera/workspace_camera_optical",
-            origin_m=(-0.48, 1.30, 3.0),
-            rotation_xyzw=(1.0, 0.0, 0.0, 0.0),
-            depth_bias_m=0.0,
-        ),
+        camera=DEFAULT_MOUNT,
     )
 
 
@@ -362,7 +359,7 @@ class WorkspaceTracker:
             spin = float(np.linalg.norm(slope @ (orientation.inv() * rotations).as_rotvec()))
         surface = self.layout.support(tuple(pos))
         zx, zy, zz = orientation.as_matrix()[2]
-        length, width, height = SMALL_SIZE
+        length, width, height = self.layout.tote_m
         low = pos[2] - (abs(zx) * length + abs(zy) * width) / 2 + min(0.0, zz) * height
         datum = surface.height if surface else self.layout.surface.height
         clearance = float(low - datum)

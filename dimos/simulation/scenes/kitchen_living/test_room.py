@@ -270,6 +270,43 @@ def test_surveyed_box_reuses_static_collision_with_matching_visual(scene: UsdMod
         )
 
 
+def test_portable_station_fits_the_measured_load_and_keeps_the_rim(tmp_path: Path) -> None:
+    size = (0.31, 0.21, 0.16)
+    stock = TableFixture.model_validate_json(REHEARSAL.read_bytes())
+    layout = TableFixture.model_validate(
+        {**stock.model_dump(), "rim_envelope_m": size, "tote_m": size}
+    )
+    path = tmp_path / "layout.json"
+    path.write_text(layout.model_dump_json())
+    config = KitchenLivingConfig(main_spawn="tote_approach", table_fixture=path, load_markers="kit")
+    np.testing.assert_allclose(np.array(config.tote_scale) * [0.4, 0.3, 0.2], size)
+    assert isinstance(config.load_markers, tuple)
+    assert [tag.offset_m[2] for tag in config.load_markers] == pytest.approx([0.165, 0.165])
+    pxr = load_pxr()
+    stage = open_stage(config.usd.usd, root=config.usd.asset_root)
+    tote = stage.GetPrimAtPath("/apartment/tote_sand")
+    cache = pxr.UsdGeom.XformCache()
+    # Check actual contact points in the load frame independently of metadata.
+    points = []
+    widths = []
+    for prim in pxr.Usd.PrimRange(tote.GetChild("rim")):
+        if not prim.HasAPI(pxr.UsdPhysics.CollisionAPI):
+            continue
+        local = np.asarray(cache.ComputeRelativeTransform(prim, tote)[0])
+        mesh = np.asarray(prim.GetAttribute("points").Get())
+        xyz = (np.column_stack((mesh, np.ones(len(mesh)))) @ local)[:, :3]
+        points.extend(xyz)
+        if np.ptp(xyz[:, 0]) > 0.2:
+            widths.append(np.ptp(xyz[:, 1]))
+    np.testing.assert_allclose(np.ptp(points, axis=0)[:2], size[:2], atol=1e-6)
+    assert np.max(np.array(points)[:, 2]) == pytest.approx(size[2])
+    assert widths == pytest.approx([0.015, 0.015], abs=1e-6)
+    with pytest.raises(ValueError, match="conflicts"):
+        KitchenLivingConfig(
+            main_spawn="tote_approach", table_fixture=path, tote_scale=(0.75, 2 / 3, 0.75)
+        )
+
+
 def test_portable_survey_needs_no_apartment_archive_and_preserves_sim2_materials(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

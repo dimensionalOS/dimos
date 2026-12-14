@@ -182,7 +182,7 @@ def table_path_blocked(
     """
     # Allow ±0.1 rad yaw, open jaws outside both rims and tracking error.
     # The local grasp raises the tote about 8 cm.
-    dx, dy, _ = SMALL_SIZE
+    dx, dy, _ = layout.tote_m if layout else SMALL_SIZE
     mx, my = dx / 2 + 0.035, dy / 2 + 0.065
     # Project the two occupied axes into the scene after manual steering.
     c, s = abs(cos(yaw)), abs(sin(yaw))
@@ -246,6 +246,11 @@ class Measurement:
         return hypot(*self.velocity)
 
     @property
+    def tote_m(self) -> tuple[float, float, float]:
+        """Registered outside dimensions for the opposed-rim grasp."""
+        return self.table_fixture.tote_m if self.table_fixture else SMALL_SIZE
+
+    @property
     def destination(self) -> WorkSurface | None:
         if self.table_fixture is None:
             return COUNTER
@@ -306,8 +311,11 @@ class Measurement:
     def read(
         cls, message: KitchenObject, captured_at: float, site: PickupSite = SAND
     ) -> "Measurement":
-        if not np.allclose(message.size, SMALL_SIZE, atol=1e-5, rtol=0):
-            raise ValueError("This grasp needs the 30 x 20 x 15 cm tote")
+        expected = message.table_fixture.tote_m if message.table_fixture else SMALL_SIZE
+        if not np.allclose(message.size, expected, atol=1e-5, rtol=0):
+            raise ValueError(
+                f"This grasp needs the {' x '.join(f'{n * 100:g}' for n in expected)} cm tote"
+            )
         return cls._from_contacts(message, captured_at, site.tote, site)
 
     @classmethod

@@ -28,7 +28,7 @@ import numpy as np
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.scene import scene_usd
-from dimos.simulation.scenes.kitchen_living.room import SCENE, retain_station, scaled_totes
+from dimos.simulation.scenes.kitchen_living.room import SCENE, retain_station
 from dimos.utils.usd_utils.pxr import Prim, Stage, layer_from, load_pxr
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
@@ -186,15 +186,15 @@ def _station_visual(stage: Stage, tote: Prim) -> None:
 
 
 def station(output: Path) -> None:
-    """Derive the small-tote template from the pinned room. Used only when recooking assets."""
+    """Derive the unscaled single-tote template from the pinned room."""
     pxr = load_pxr()
-    usd = scaled_totes(scene_usd(SCENE), (0.75, 2 / 3, 0.75))
+    usd = scene_usd(SCENE)
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "station", usd.asset_root))
     retain_station(stage)
     for child in stage.GetPrimAtPath("/apartment/Materials").GetChildren():
         if child.GetName() != "hidden":
             stage.RemovePrim(child.GetPath())
-    # Flatten the scaled references and prune leftover overrides of absent apartment meshes.
+    # Flatten the references and prune leftover overrides of absent apartment meshes.
     layer = stage.Flatten(False)
     stage = pxr.Usd.Stage.Open(layer)
     root = stage.GetDefaultPrim()
@@ -207,8 +207,7 @@ def station(output: Path) -> None:
         "Survey template derived from dimos-kitchen-living-scene 0.2.0, Apache-2.0. See prepare.py."
     )
     tote = root.GetChild("tote_sand")
-    tote.GetAttribute("dimos:asset:dimensions").Set(pxr.Gf.Vec3f(0.3, 0.2, 0.15))
-    tote.GetAttribute("dimos:asset:stackPitch").Set(0.188 * 0.75)
+    root.CreateAttribute("dimos:stationTemplate", pxr.Sdf.ValueTypeNames.Bool).Set(True)
     _station_visual(stage, tote)
     colliders = [
         p.GetPath() for p in pxr.Usd.PrimRange(tote) if p.HasAPI(pxr.UsdPhysics.CollisionAPI)

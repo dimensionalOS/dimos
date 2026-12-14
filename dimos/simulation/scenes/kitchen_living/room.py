@@ -38,6 +38,7 @@ from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenObject,
     NearbyBody,
 )
+from dimos.simulation.scenes.kitchen_living.optics import TAG_SIZE_M, rim_tags
 from dimos.simulation.scenes.kitchen_living.table import (
     PICKUP_XY,
     RIMMED_TOTES,
@@ -67,7 +68,7 @@ def _preserved_profiles(prim: Prim, points: NDArray[np.float64]) -> NDArray[np.b
     if "/rim/" in path or "/foot/" in path:
         return np.ones(len(points), dtype=bool)
     selected = np.zeros(len(points), dtype=bool)
-    if "/BakedVisuals/" not in path:
+    if "/BakedVisuals/" not in path and path != "/apartment/tote_sand/visual":
         return selected
     pxr = load_pxr()
     mesh = pxr.UsdGeom.Mesh(prim)
@@ -112,11 +113,18 @@ def scaled_totes(usd: UsdModel, scale: ToteScale) -> UsdModel:
     factors = np.asarray(scale)
     geometry = pxr.Usd.Stage.CreateInMemory()
     point_references: list[tuple[Prim, str]] = []
-    for name in TOTES:
+    names = ("tote_sand",) if root.GetAttribute("dimos:stationTemplate").Get() else TOTES
+    for name in names:
         body = stage.GetPrimAtPath(f"/apartment/{name}")
         if not body or not body.HasAPI(pxr.UsdPhysics.MassAPI):
             raise ValueError(f"Kitchen scene has no authored rigid tote {name}")
         mass = pxr.UsdPhysics.MassAPI(body)
+        dimensions = body.GetAttribute("dimos:asset:dimensions")
+        if dimensions:
+            dimensions.Set(pxr.Gf.Vec3f(*(factors * [0.4, 0.3, 0.2])))
+        stack_pitch = body.GetAttribute("dimos:asset:stackPitch")
+        if stack_pitch:
+            stack_pitch.Set(0.188 * scale[2])
         axes = mass.GetPrincipalAxesAttr().Get()
         if mass.GetPrincipalAxesAttr().HasAuthoredValueOpinion() and not np.allclose(
             [axes.GetReal(), *axes.GetImaginary()], [1, 0, 0, 0]
@@ -317,7 +325,7 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
 
 
 class KitchenLivingConfig(SimSceneConfig):
-    load_markers: tuple[PrintedTag, ...] = ()
+    load_markers: tuple[PrintedTag, ...] | Literal["kit"] = ()
     usd: UsdModel = Field(default_factory=lambda: scene_usd(SCENE))
     main_spawn: Literal["default", "tote_approach", "sage_approach", "tin_approach"] = "default"
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE
@@ -338,14 +346,31 @@ class KitchenLivingConfig(SimSceneConfig):
 
     @model_validator(mode="after")
     def place_main_spawn(self) -> Self:
+        if self.layout is not None:
+            if self.main_spawn != "tote_approach":
+                raise ValueError("A reviewed table needs the tote approach spawn")
+            length, width, height = self.layout.tote_m
+            scale = (
+                (0.75, 2 / 3, 0.75)
+                if self.layout.tote_m == SMALL_SIZE
+                else (length / 0.4, width / 0.3, height / 0.2)
+            )
+            if not all(0.5 <= ratio <= 1 for ratio in scale):
+                raise ValueError("Measured tote is outside the hollow tote model's scale range")
+            if "tote_scale" in self.model_fields_set and not np.allclose(
+                self.tote_scale, scale, atol=1e-6, rtol=0
+            ):
+                raise ValueError("Tote scale conflicts with the reviewed outside dimensions")
+            self.tote_scale = scale
+        if self.load_markers == "kit":
+            if self.layout is None or self.layout.tote_m[0] < 0.28:
+                raise ValueError("The two 80 mm markers need a surveyed load at least 28 cm long")
+            self.load_markers = tuple(
+                PrintedTag(**tag.model_dump(), size_m=TAG_SIZE_M)
+                for tag in rim_tags(self.layout.tote_m[2])
+            )
         self.usd = scaled_totes(self.usd, self.tote_scale)
         if self.layout is not None:
-            if self.main_spawn != "tote_approach" or not np.allclose(
-                np.array(self.tote_scale) * [0.4, 0.3, 0.2], SMALL_SIZE, atol=1e-6, rtol=0
-            ):
-                raise ValueError(
-                    "A reviewed table needs the tote approach spawn and small tote scale"
-                )
             self.usd = measured_table(self.usd, self.layout)
         pxr = load_pxr()
         layer = layer_from(pxr, self.usd.usd, "kitchen-living table approach", self.usd.asset_root)

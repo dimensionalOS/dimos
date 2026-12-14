@@ -30,7 +30,6 @@ from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.manipulation.grasping.rim import RimApproach, rim_approach
-from dimos.manipulation.grasping.tote import SMALL_SIZE
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.robot.unitree.g1.kitchen_workspace import (
     COUNTER,
@@ -100,8 +99,10 @@ def _table_label(key: str, goal: FloatArray) -> str:
     return f"{left:g} cm left · {depth}" if left else f"Place · {depth}"
 
 
-def _footprint(quat: FloatArray) -> tuple[tuple[float, float], ...]:
-    dx, dy, _ = SMALL_SIZE
+def _footprint(
+    quat: FloatArray, size: tuple[float, float, float]
+) -> tuple[tuple[float, float], ...]:
+    dx, dy, _ = size
     corners = Rotation.from_quat(quat, scalar_first=True).apply(
         [[x * dx / 2, y * dy / 2, 0] for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     )
@@ -281,9 +282,9 @@ class ToteActions:
         # Raise together while still in the aisle. Evaluate the counter in
         # apartment coordinates even for a pickup from the opposite edge.
         scene_y = self.site.in_scene(np.asarray(obs.object_position))[1]
-        height = 0.82
+        height = table.height + 0.10
         if sample.destination:
-            lift = sample.destination.height - 0.7325
+            lift = sample.destination.height + 0.0875 - height
             height += lift * float(
                 np.clip((scene_y - (sample.destination.y[0] - 1.28)) / 0.72, 0, 1)
             )
@@ -508,7 +509,7 @@ class ToteActions:
         assert obs.object_orientation is not None
         surface = measured.surface
         pos = np.asarray(obs.object_position)
-        if pos[2] < TABLE.height - 0.1:
+        if pos[2] < (surface or TABLE).height - 0.1:
             raise ValueError("Below table height. Floor pickup unavailable")
         if surface is None:
             raise ValueError("No accessible work surface below the tote")
@@ -541,7 +542,7 @@ class ToteActions:
         edge = rim_approach(
             surface,
             _point(self.site.in_scene(pos)),
-            SMALL_SIZE,
+            measured.tote_m,
             yaw,
             reach=steps.max_depth,
             angle_limit=0.15 if released else PICKUP_ANGLE_RAD,
@@ -619,7 +620,7 @@ class ToteActions:
         if m.table_fixture and not m.at_destination:
             if not m.table_fixture.contains(goal[0], goal[1]) or rot.magnitude() > PICKUP_ANGLE_RAD:
                 reason = "Keep the tote aligned over the reviewed table patch"
-        elif not surface.fits(_point(self.site.in_scene(goal)), SMALL_SIZE, heading * angle):
+        elif not surface.fits(_point(self.site.in_scene(goal)), m.tote_m, heading * angle):
             reason = f"Move the whole tote over the {surface.name.lower()}"
         elif (
             m.table_fixture and m.at_destination and np.linalg.norm(goal[:2] - m.landing[:2]) > 0.06
@@ -810,7 +811,7 @@ class ToteActions:
                 if self.pickup is not None and self.state in ("lifted", "at_counter")
                 else np.asarray(obj.observation.object_orientation)
             )
-            footprint = _footprint(orientation)
+            footprint = _footprint(orientation, obj.tote_m)
             route = self._route_available(source, orientation)
         # A local grasp remains possible without a reviewed crossing.
         crossing = (
@@ -1026,7 +1027,7 @@ class ToteActions:
                         (self.state,),
                         "placed" if obj and surface == obj.destination else "set_down",
                         blocked,
-                        footprint=_footprint(landing.orientations[0]),
+                        footprint=_footprint(landing.orientations[0], obj.tote_m),
                         method="Lower both hands and verify support before releasing",
                     ),
                 )
@@ -1108,7 +1109,9 @@ class ToteActions:
             linear,
             angular,
             work_root=axis,
-            rim_height=measurement.surface.height + SMALL_SIZE[2] if measurement.surface else None,
+            rim_height=measurement.surface.height + measurement.tote_m[2]
+            if measurement.surface
+            else None,
         )
         return ToteProgram(
             self.candidate,
@@ -1127,7 +1130,7 @@ class ToteActions:
         )
         # Pick is a local skill. A future route, if any, is selected only
         # after a successful lift and never changes the approach.
-        candidate = self.candidate.for_table()
+        candidate = self.candidate.for_rims(measured.tote_m).for_table()
         self.destination = self.pickup.positions[0]
         self.destination_quat = self.pickup.orientations[0]
         stages = pickup_stages(candidate, entry, self.pickup, approach=approach)

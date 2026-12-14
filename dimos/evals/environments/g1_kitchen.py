@@ -276,7 +276,7 @@ class KitchenEnvironment(Environment):
         plant = apartment_plant(
             self._resources,
             policy=POLICY,
-            tote_scale=(0.75, 2 / 3, 0.75),
+            tote_scale=(0.75, 2 / 3, 0.75) if layout is None else None,
             locomotion=self.locomotion,
             table_fixture=layout,
             workspace=self.config.optics is not None,
@@ -501,6 +501,18 @@ def _repick_checks(
             >= np.cos(np.deg2rad(5))
             and np.linalg.norm(np.asarray(obs.object_position) - resting) < 0.01
             and destination.contains(obs.object_position, margin=0.15)
+            and (
+                not layout
+                or destination.fits(
+                    obs.object_position,
+                    layout.tote_m,
+                    float(
+                        Rotation.from_quat(obs.object_orientation, scalar_first=True).as_euler(
+                            "xyz"
+                        )[2]
+                    ),
+                )
+            )
             and abs(obs.object_position[2] - destination.height) <= 0.015
             and obs.measured_support >= 6
             and obs.robot_force is not None

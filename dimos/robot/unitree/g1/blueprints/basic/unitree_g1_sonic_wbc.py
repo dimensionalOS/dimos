@@ -97,7 +97,6 @@ from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.simulation.scenes.kitchen_living.optics import (
     BODY_TAG,
     DEFAULT_VIEW,
-    RIM_TAGS,
     TAG_SIZE_M,
 )
 from dimos.simulation.scenes.kitchen_living.room import KitchenLiving
@@ -696,12 +695,8 @@ def _robot(
                     **(
                         {
                             "main_spawn": "tote_approach",
-                            "tote_scale": (0.75, 2 / 3, 0.75),
                             "table_fixture": REHEARSAL,
-                            "load_markers": tuple(
-                                PrintedTag(**tag.model_dump(), size_m=TAG_SIZE_M)
-                                for tag in RIM_TAGS
-                            ),
+                            "load_markers": "kit",
                         }
                         if workspace
                         else {}

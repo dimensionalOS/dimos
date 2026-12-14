@@ -198,9 +198,7 @@ def record_survey(
     if TableFixture.model_validate_json(site.read_bytes()).survey_sha256 != board.rig.survey_sha256:
         raise ValueError("Board belongs to another workspace")
     output.mkdir()
-    room = KitchenLivingConfig(
-        main_spawn="tote_approach", table_fixture=plant or site, tote_scale=(0.75, 2 / 3, 0.75)
-    )
+    room = KitchenLivingConfig(main_spawn="tote_approach", table_fixture=plant or site)
     marks = board.markers
     (output / "board.json").write_text(board.model_dump_json(indent=2) + "\n")
     pxr = load_pxr()

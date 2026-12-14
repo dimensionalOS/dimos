@@ -49,7 +49,6 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import JointTargets
 from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.simulation.scenes.kitchen_living.room import (
-    ORIGINAL_TOTE_SCALE,
     KitchenLiving,
     ToteScale,
 )
@@ -344,7 +343,7 @@ def apartment_plant(
     *,
     contact_rate_hz: float = 0.0,
     policy: Literal["holosoma_local", "holosoma_global_mocap", "humanoid_gpt"] = "holosoma_local",
-    tote_scale: ToteScale = ORIGINAL_TOTE_SCALE,
+    tote_scale: ToteScale | None = None,
     table_fixture: Path | None = None,
     workspace: bool = False,
     mounts: WorkspaceMounts | None = None,
@@ -369,7 +368,8 @@ def apartment_plant(
                 {"contact_rate_hz": contact_rate_hz} if issubclass(atom.module, G1BodySim) else {}
             )
             if issubclass(atom.module, KitchenLiving):
-                overrides["tote_scale"] = tote_scale
+                if tote_scale is not None:
+                    overrides["tote_scale"] = tote_scale
                 if mounts:
                     overrides["load_markers"] = tuple(
                         PrintedTag(**tag.model_dump(), size_m=mounts.tag_size_m)

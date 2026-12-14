@@ -31,6 +31,7 @@ pytest.importorskip("cv2")
 
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.calibration.contact import ContactFit, JawFit
+from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.manipulation.grasping.tote import TableFixture, TransferRoles
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -41,6 +42,7 @@ from dimos.perception.fiducial.registration import CameraIntrinsics, Registratio
 from dimos.perception.fiducial.rgbd import TagMount, TagPose
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.kitchen_workspace import PickupSite
+from dimos.robot.unitree.g1.tote_actions import ToteActions
 from dimos.robot.unitree.g1.workspace import (
     WorkspaceEstimate,
     WorkspaceFit,
@@ -180,6 +182,32 @@ def test_release_rates_distinguish_jitter_from_a_moving_load(
     raised = TagPose(2.0, position + np.array([0, 0, 0.01]), tag.rotation, 0.001)
     sample = tracker.object(raised, motor("left", 2), motor("right", 2))
     assert sample.support == "clear"
+
+
+def test_one_pick_artifact_tracks_both_resized_rims(layout: TableFixture) -> None:
+    def grasp(site: TableFixture) -> tuple[str, FloatArray]:
+        tracker = WorkspaceTracker(simulated_calibration(site), site, "base_link")
+        actions = ToteActions()
+        for i in range(8):
+            ts = 2.0 + i / 30
+            tag = TagPose(ts, np.array(site.destination()), Rotation.identity(), 0.001)
+            estimate = tracker.object(tag, motor("left", ts), motor("right", ts))
+            actions.observe_estimate(estimate, ts, ts)
+        poses = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+        program = actions.prepare(poses, ts)
+        lower = next(stage for stage in program.stages if stage.name == "lower")
+        return actions.digest, lower.target.positions[:2]
+
+    size = (0.31, 0.216, 0.158)
+    larger = TableFixture.model_validate(
+        {**layout.model_dump(), "tote_m": size, "rim_envelope_m": size}
+    )
+    digest, initial = grasp(layout)
+    other, resized = grasp(larger)
+    assert digest == other
+    np.testing.assert_allclose(
+        resized - initial, [[0, -0.008, 0.008], [0, 0.008, 0.008]], atol=1e-8
+    )
 
 
 def test_release_plane_rejects_an_isolated_bad_normal_but_tracks_tilt(layout: TableFixture) -> None:

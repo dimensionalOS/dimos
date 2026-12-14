@@ -152,6 +152,7 @@ from dimos.manipulation.grasping.tote import TransferRoles
 folder = Path("review")
 layout = fit_table(
     folder / "survey.json",
+    tote_m=(0.30, 0.20, 0.15),
     clear_interval_m=(-0.10, 0.09),
     clear_depth_m=(-0.045, 0.045),
     review="Checked the isolated tray and the clear strip at the front edge.",
@@ -171,9 +172,15 @@ the operator's right and Z up. The nominal pickup fixes the origin
 convention. Current object pose comes from the live observation. A
 surface ID and the task's semantic target survive a change of USD names.
 
-This skill assumes one registered 30 × 20 × 15 cm rigid rimmed load, two
-level worktops and a clear aisle on the destination side. The proxy checks
-the measured envelope to within 15 mm per dimension. Different handles,
+This skill assumes one registered rigid load with straight 15 mm rims,
+two level worktops and a clear aisle on the destination side. Enter the
+independently measured outside length, width and height in metres. The
+video envelope must agree within 15 mm per dimension. The default load
+measures 30 × 20 × 15 cm. Changing the dimensions changes the simulated
+shell and inertia, both wrist targets, the swept footprint, the support
+estimate and the landing checks. Refit the physical marker offsets,
+measure the mass and requalify the motion for each load. The simulated
+two-card bridge needs at least 28 cm along the rim. Different handles,
 flexible rims, obstructed approaches, arbitrary floor pickups and unseen
 clutter require independent work. The path validator rejects shifts beyond
 45 cm from the qualified stance and steps outside the tested bounds.

@@ -31,6 +31,7 @@ from typing_extensions import Self
 from dimos.control.holosoma.policy import KeypointPoses, keypoint_arrays
 from dimos.control.holosoma.reference import refine_wrist_poses
 from dimos.manipulation.grasping.rim import RimApproach
+from dimos.manipulation.grasping.tote import SMALL_SIZE
 from dimos.robot.unitree.g1.manipulation import (
     COUNTER_DURATION,
     ObjectObservation,
@@ -151,6 +152,26 @@ class ToteCandidate(BaseModel):
     # An explicit zero permits depth with no torso pitch adjustment.
     table_reach_fraction: FiniteFloat | None = Field(default=None, ge=0.0, le=1.0)
     table_alignment_height: FiniteFloat | None = Field(default=None, ge=0.02, le=0.06)
+
+    def for_rims(self, size: Vector) -> Self:
+        """Preserve each calibrated wrist-to-rim transform on a level, symmetric load.
+
+        The grasp sites are centered along the two long walls. Width moves
+        each site by half the difference, height raises both by the full
+        difference. The long dimension only affects the swept footprint.
+        """
+        if size == SMALL_SIZE:
+            return self
+        _, width, height = size
+        rise = height - SMALL_SIZE[2]
+        return type(self).model_validate(
+            {
+                **self.model_dump(),
+                "half_width": self.half_width + (width - SMALL_SIZE[1]) / 2,
+                "grasp_height": self.grasp_height + rise,
+                "clear_height": self.clear_height + max(0.0, rise),
+            }
+        )
 
     def for_table(self) -> Self:
         """Use this artifact for a local transfer without its route to the counter."""

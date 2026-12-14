@@ -234,12 +234,16 @@ surface point can still be beyond the robot's reach.
 
 The loader translates the task to the existing simulation
 coordinates. It uses the estimated table dimensions, relative pickup and
-yaw. It retains the 300 × 200 × 150 mm tote template, a 0.85 kg mass,
-assumed floor, leg shapes, thickness and material parameters. The tabletop
-fit rejects mismatched sizes, excess sensitivity or a placement beyond the
-support. A successful fit does not qualify the robot's reach.
+yaw. The stock template uses 300 × 200 × 150 mm and 0.85 kg. For another
+rigid tote with 15 mm rims, provide its independently measured outside
+length, width and height as `tote_m` in metres in `fit_table`. The crossing
+experiment uses those dimensions for the hollow shell, inertia and wrist
+spacing. Measure the mass and friction separately. The floor, leg shapes
+and surface thickness are approximations. The fit rejects mismatched
+sizes, excess sensitivity or a placement beyond the support.
+Qualify reach and loaded gait separately.
 
-Use the existing kitchen scene with the small tote scale, `tote_approach`
+Use the existing kitchen scene with the `tote_approach`
 spawn and `--kitchenliving.table-fixture=/absolute/path/to/fixture.json`.
 This replaces the rest of the apartment with the local proxy. Keep the
 original capture, sparse model, annotation and review together. The proxy

@@ -102,9 +102,8 @@ class DeliverySurface(BaseModel):
             not 0.35 <= high - low <= 10 for low, high in (self.x_m, self.y_m)
         ):
             raise ValueError("Check delivery surface dimensions in metres")
-        # Tote is turned 90 degrees on arrival. Leave 4 cm around the rim.
-        if not self.surface.fits(self.goal, (0.28, 0.38, SMALL_SIZE[2]), 0):
-            raise ValueError("Landing lacks clear space around the delivered tote")
+        if not self.surface.contains(self.goal):
+            raise ValueError("Landing lacks clear space inside the delivery surface")
         return self
 
 
@@ -124,6 +123,11 @@ class TableFixture(BaseModel):
     # Dimensions ordered along the outward axis, across the edge, then up.
     table_m: tuple[Positive, Positive, Positive]
     rim_envelope_m: tuple[Positive, Positive, Positive]
+    # Independent outside dimensions. A few mm of photogrammetry error is
+    # significant against a 15 mm rim. Older reviews used the stock tote.
+    tote_m: tuple[Positive, Positive, Positive] = Field(
+        default=SMALL_SIZE, exclude_if=lambda size: size == SMALL_SIZE
+    )
     # Offset from tabletop centre, yaw in radians from table X.
     pickup_m: tuple[float, float]
     yaw_rad: float
@@ -149,15 +153,24 @@ class TableFixture(BaseModel):
             raise ValueError("Check tabletop dimensions in metres")
         if self.delivery and self.delivery.y_m[0] <= self.surface.y[1]:
             raise ValueError("Delivery and pickup surfaces need a clear aisle between them")
-        if any(abs(a - b) > 0.015 for a, b in zip(self.rim_envelope_m, SMALL_SIZE, strict=True)):
-            raise ValueError("Observed envelope is incompatible with the small tote proxy")
+        dx, dy, dz = self.tote_m
+        if dx < dy or any(
+            abs(a - b) > 0.015 for a, b in zip(self.rim_envelope_m, self.tote_m, strict=True)
+        ):
+            raise ValueError(
+                "Check the measured tote against the reconstructed long and short rims"
+            )
+        # A quarter turn places the long rim along Y. Leave 4 cm on each side.
+        if self.delivery and not self.delivery.surface.fits(
+            self.delivery.goal, (dy + 0.08, dx + 0.08, dz), 0
+        ):
+            raise ValueError("Landing lacks clear space around the delivered tote")
         low, high = self.clear_interval_m
         back, front = self.clear_depth_m or (0.0, 0.0)
         if not low <= 0 <= high or not back <= 0 <= front:
             raise ValueError("The reviewed strip or patch must include the pickup position")
         x, y = self.pickup_m
         c, s = abs(cos(self.yaw_rad)), abs(sin(self.yaw_rad))
-        dx, dy, _ = SMALL_SIZE
         margin = 0.02 + max(self.landmark_sensitivity_m, self.fit_error_m)
         if len({box.landmark for box in self.obstacles}) != len(self.obstacles):
             raise ValueError("Each table obstacle needs a distinct landmark")

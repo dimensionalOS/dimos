@@ -9,23 +9,22 @@
 def Xform "apartment" (
     apiSchemas = ["DimosFramesAPI"]
     assetInfo = {
-        string version = "sha256:4423828f261581d3b482347cbc2c385bdd63ec3387a218d936a4a33501219f8c"
+        string version = "sha256:62571e22fb0754ed71029b39b909018ed0c056487cf1aed1ac4b5f1f78bcb460"
     }
     prepend references = @station_geometry.usdc@</apartment>
 )
 {
-    custom double3 dimos:toteScale = (0.75, 0.6666666666666666, 0.75)
+    custom bool dimos:stationTemplate = 1
 
     def Xform "tote_sand" (
         apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
     )
     {
-        custom float3 dimos:asset:dimensions = (0.3, 0.2, 0.15)
-        custom float dimos:asset:stackPitch = 0.141
-        point3f physics:centerOfMass = (0, 0, 0.06375)
-        float3 physics:diagonalInertia = (0.0042413427, 0.0076539842, 0.008707827)
+        custom float3 dimos:asset:dimensions = (0.4, 0.3, 0.2)
+        custom float dimos:asset:stackPitch = 0.188
+        point3f physics:centerOfMass = (0, 0, 0.085)
+        float3 physics:diagonalInertia = (0.008790417, 0.013607083, 0.016730834)
         float physics:mass = 0.85
-        quatf physics:principalAxes = (1, 0, 0, 0)
         double3 xformOp:translate = (-0.47, 0.08, 0.723)
         uniform token[] xformOpOrder = ["xformOp:translate"]
 
