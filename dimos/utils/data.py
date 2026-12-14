@@ -426,7 +426,13 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(staging, filter="data")
         _remove_write_permission(staging)
-        staging.rename(store / reference_hash)
+        # macOS requires write access to the directory being renamed, even
+        # between siblings. Keep every extracted entry read-only throughout.
+        if sys.platform == "darwin":
+            staging.chmod(staging.stat().st_mode | 0o200)
+        published = staging.rename(store / reference_hash)
+        if sys.platform == "darwin":
+            published.chmod(published.stat().st_mode & ~0o222)
     finally:
         archive.unlink(missing_ok=True)
         _remove_tree(staging)
