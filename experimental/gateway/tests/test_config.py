@@ -388,7 +388,8 @@ def test_a_blueprint_with_modes_has_every_modes_abilities_and_each_option_its_ow
     by_value = {
         option["value"]: option["abilities"]
         for choice in found["choices"]
-        for picked in [choice] + [nested for o in choice["options"] for nested in o["choices"]]
+        for picked in [choice]
+        + [nested for parent_option in choice["options"] for nested in parent_option["choices"]]
         for option in picked["options"]
     }
     assert by_value == {

@@ -144,9 +144,9 @@
 
           # the newest macOS a locked arm64 wheel targets (drake's is macosx_15_0): pyproject-nix skips wheels newer than the SDK
           # so the shell's minimum macOS rises with uv.lock: a locked macosx_26_0 wheel would make it need macOS 26
-          newestMacos = lib.foldl' (a: b: if lib.versionOlder a b then b else a) "11.0" (lib.concatMap (p:
-            lib.concatMap (w: let m = builtins.match ".*-macosx_([0-9]+)_([0-9]+)_arm64[.]whl" w.url; in
-              lib.optional (m != null) "${builtins.elemAt m 0}.${builtins.elemAt m 1}") (p.wheels or [ ])) lockPackages);
+          newestMacos = lib.foldl' (latest: version: if lib.versionOlder latest version then version else latest) "11.0" (lib.concatMap (package:
+            lib.concatMap (wheel: let matched = builtins.match ".*-macosx_([0-9]+)_([0-9]+)_arm64[.]whl" wheel.url; in
+              lib.optional (matched != null) "${builtins.elemAt matched 0}.${builtins.elemAt matched 1}") (package.wheels or [ ])) lockPackages);
           stdenv = if pkgs.stdenv.hostPlatform.isDarwin
             then pkgs.stdenv.override { targetPlatform = pkgs.stdenv.targetPlatform // { darwinSdkVersion = newestMacos; }; }
             else pkgs.stdenv;
