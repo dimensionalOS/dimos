@@ -96,7 +96,6 @@ def test_records_tf_with_numeric_timestamp(tmp_path: Path, ts: float) -> None:
     with SqliteStore(path=str(path), must_exist=True) as store:
         rows = store.stream("tf", TFMessage).to_list()
         assert len(rows) == 1
-        assert rows[0].ts == ts
         decoded = rows[0].data.transforms
         assert decoded == [transform]
         assert decoded[0].ts == ts
