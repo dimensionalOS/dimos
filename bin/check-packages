@@ -124,9 +124,9 @@ def file_errors(wheels: dict[str, set[str]]) -> list[str]:
     owners: dict[str, str] = {}
     for package, files in sorted(wheels.items()):
         for path in sorted(files):
-            name = path.rsplit("/", 1)[-1]
             if ".dist-info/" in path:
                 continue
+            name = path.rsplit("/", 1)[-1]
             if path in owners:
                 errors.append(f"{path}: in {owners[path]} and in {package}")
             owners[path] = package
