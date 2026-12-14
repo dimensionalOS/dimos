@@ -239,6 +239,12 @@ class ConnectionSource:
         # The ports that have ever reported in full.
         self._heard: set[str] = set()
         self._received_at = 0.0
+        # Counts readings, and keeps the robot's own stamp of the newest, for a
+        # coordinator that ticks on the robot's clock.
+        self._reading_seq = 0
+        self._reading_stamp = 0.0
+        # Set whenever a reading arrives, for a coordinator that waits on the robot.
+        self._reading_events: list[threading.Event] = []
         # When the last reading arrived, by time.monotonic().
         self._port_receipts: dict[str, float] = {}
         # Readings came back after stopping for longer than the timeout, or
@@ -339,6 +345,19 @@ class ConnectionSource:
             self._latest, self._reported = latest, reported
             self._port_receipts[port] = now
             self._received_at = time.time()
+            self._reading_seq += 1
+            stamp = getattr(msg, "ts", None)
+            if isinstance(stamp, (int, float)) and math.isfinite(stamp):
+                self._reading_stamp = float(stamp)
+            events = list(self._reading_events)
+        for event in events:
+            event.set()
+
+    def notify_on_reading(self, event: threading.Event) -> None:
+        """Set ``event`` each time a reading arrives."""
+        with self._lock:
+            if event not in self._reading_events:
+                self._reading_events.append(event)
 
     def drop_holds(self) -> None:
         """Send nothing until the robot reports again, then hold each joint
@@ -362,6 +381,11 @@ class ConnectionSource:
             return len(self._reported) == len(self._needed) and all(
                 now - self._port_receipts[port] <= self._timeout for port in self._needed
             )
+
+    def reading(self) -> tuple[int, float]:
+        """How many readings have arrived, and the robot's stamp on the newest."""
+        with self._lock:
+            return self._reading_seq, self._reading_stamp
 
     def unreported(self) -> list[str]:
         """The reading ports nothing has ever arrived on, e.g. ["joint_state"]. A

@@ -30,5 +30,7 @@ TASK_EXPOSES: dict[str, list[str]] = {
         "set_normalized",
         "get_position",
         "get_normalized",
+        "settled",
+        "get_travel",
     ],
 }

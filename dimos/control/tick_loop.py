@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.control.task import (
@@ -57,6 +57,10 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 _POSITION_MODES = (ControlMode.POSITION, ControlMode.SERVO_POSITION)
+
+#: ``wall``: tick ``tick_rate`` times a second. ``lockstep``: tick once per robot reading,
+#: on the robot's clock, and command the robot only when a task has something to send.
+TickClock = Literal["wall", "lockstep"]
 
 
 class JointWinner(NamedTuple):
@@ -94,6 +98,12 @@ class TickLoop:
         connections: Robots driven through connection modules, by name.
         connection_command_callback: Called once per tick for each robot in
             ``connections`` that has reported, with (name, command by key)
+        clock: ``wall`` ticks at ``tick_rate``. ``lockstep`` is for a robot that moves only
+            when told to, such as a simulator stepped once per command: each new reading is
+            ticked at the robot's own stamp (``JointState.ts``), and is *spent* by the first
+            tick in which some task sends a command. A tick with nothing to send writes
+            nothing, so the robot waits (does not step) until a task starts. Tasks get
+            ``dt = 1 / tick_rate``, one robot step, so ``tick_rate`` must be its step rate.
     """
 
     def __init__(
@@ -111,8 +121,13 @@ class TickLoop:
         publish_command_callback: Callable[[JointState], None] | None = None,
         connections: dict[str, ConnectionSource] | None = None,
         connection_command_callback: Callable[[str, dict[str, float]], None] | None = None,
+        clock: TickClock = "wall",
     ) -> None:
         self._tick_rate = tick_rate
+        self._clock: TickClock = clock
+        # Lockstep: set when a reading arrives, a task may have a command (poke), or on stop.
+        self._wake = threading.Event()
+        self._t_now = 0.0
         self._connections: dict[str, ConnectionSource] = (
             connections if connections is not None else {}
         )
@@ -154,6 +169,19 @@ class TickLoop:
         """Whether the tick loop is currently running."""
         return not self._stop_event.is_set()
 
+    @property
+    def clock(self) -> TickClock:
+        return self._clock
+
+    def now(self) -> float:
+        """The time tasks are given: ``perf_counter`` on the wall clock, else the newest
+        tick's robot stamp."""
+        return time.perf_counter() if self._clock == "wall" else self._t_now
+
+    def poke(self) -> None:
+        """In lockstep, tick an unspent reading again: a task may have a command now."""
+        self._wake.set()
+
     def start(self) -> None:
         """Start the tick loop in a daemon thread."""
         if not self._stop_event.is_set():
@@ -163,18 +191,25 @@ class TickLoop:
         self._stop_event.clear()
         self._last_tick_time = time.perf_counter()
         self._tick_count = 0
+        if self._clock == "lockstep":
+            for source in self._connections.values():
+                source.notify_on_reading(self._wake)
 
         self._tick_thread = threading.Thread(
-            target=self._loop,
+            target=self._loop if self._clock == "wall" else self._lockstep_loop,
             name="ControlCoordinator-Tick",
             daemon=True,
         )
         self._tick_thread.start()
-        logger.info(f"TickLoop started at {self._tick_rate}Hz")
+        if self._clock == "wall":
+            logger.info(f"TickLoop started at {self._tick_rate}Hz")
+        else:
+            logger.info("TickLoop started in lockstep with the robots' readings")
 
     def stop(self) -> None:
         """Stop the tick loop."""
         self._stop_event.set()
+        self._wake.set()
         if self._tick_thread and self._tick_thread.is_alive():
             self._tick_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
         logger.info("TickLoop stopped")
@@ -200,11 +235,58 @@ class TickLoop:
                 # Over a full period behind, reset the timer.
                 next_tick_time = time.perf_counter_ns()
 
+    def _lockstep_loop(self) -> None:
+        """Tick each new reading once, and an unspent one again on each ``poke``, until a
+        task commands; between those, sleep until a reading or a poke arrives."""
+        dt = 1.0 / self._tick_rate  # a command acts for one robot step
+        spent: tuple[int, ...] | None = None
+        seen: tuple[int, ...] | None = None
+        while not self._stop_event.is_set():
+            # Cleared before looking, so whatever arrives from here on ends the wait below.
+            self._wake.clear()
+            readings = self._readings()
+            if readings is not None and readings[0] != spent:
+                key, stamp = readings
+                fresh = key != seen
+                seen = key
+                try:
+                    if self._tick_at(stamp, dt, write_idle=False, publish_idle=fresh):
+                        spent = key
+                except Exception as e:
+                    logger.error(f"TickLoop tick error: {e}")
+            self._wake.wait()
+
+    def _readings(self) -> tuple[tuple[int, ...], float] | None:
+        """Each robot's reading count, and the newest robot stamp; None until all report."""
+        with self._hardware_lock:
+            sources = list(self._connections.values())
+            if not sources or not all(source.ready_for_control() for source in sources):
+                return None
+            counts = [source.reading() for source in sources]
+        return tuple(count for count, _ in counts), max(stamp for _, stamp in counts)
+
     def _tick(self) -> None:
-        """Single tick: read → compute → arbitrate → route → write."""
+        """Single tick on the wall clock: read → compute → arbitrate → route → write."""
         t_now = time.perf_counter()
-        dt = t_now - self._last_tick_time
+        # The first tick has no previous one to measure from.
+        dt = max(0.0, t_now - self._last_tick_time) if self._tick_count else 0.0
         self._last_tick_time = t_now
+        self._tick_at(t_now, dt, write_idle=True, publish_idle=True)
+
+    def _tick_at(self, t_now: float, dt: float, *, write_idle: bool, publish_idle: bool) -> bool:
+        """Single tick at ``t_now``: read → compute → arbitrate → route → write.
+
+        Args:
+            t_now: The tick's time, on the scheduler's clock.
+            dt: How long this tick's commands act, seconds.
+            write_idle: Write to the robots even when no task sends a command (holding
+                them); False leaves a stepped robot waiting.
+            publish_idle: Publish the joint state even when no task sends a command.
+
+        Returns:
+            Whether some task sent a command.
+        """
+        self._t_now = t_now
         self._tick_count += 1
 
         joint_states = self._read_all_joints()
@@ -235,6 +317,12 @@ class TickLoop:
                     except Exception:
                         logger.exception("Post-arbitration publication failed", task=task.name)
 
+        active = any(output is not None for _, _, output in commands)
+        if not active and not write_idle:
+            if publish_idle and self._publish_callback:
+                self._publish_joint_state(joint_states)
+            return False
+
         self._write_all_connections(joint_commands)
 
         if self._publish_callback:
@@ -249,12 +337,13 @@ class TickLoop:
 
         # Optional logging
         if self._log_ticks:
-            active = len({task.name for task, _, output in commands if output is not None})
+            busy = len({task.name for task, _, output in commands if output is not None})
             logger.debug(
                 f"Tick {self._tick_count}: dt={dt:.4f}s, "
                 f"{len(joint_states.joint_positions)} joints, "
-                f"{active} active tasks"
+                f"{busy} active tasks"
             )
+        return active
 
     def _read_all_joints(self) -> JointStateSnapshot:
         """Merge every robot's latest joint readings into one snapshot.

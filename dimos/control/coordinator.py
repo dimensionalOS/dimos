@@ -47,7 +47,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionResult,
     TrajectoryExecutionStatus,
 )
-from dimos.control.tick_loop import TickLoop
+from dimos.control.tick_loop import TickClock, TickLoop
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
@@ -93,8 +93,13 @@ class ControlCoordinatorConfig(ModuleConfig):
     # transports, never capabilities; each source needs exactly one declaration.
     connections: list[ConnectionConfig] = field(default_factory=list)
     # How old a robot's newest reading may be, in seconds, before it is no
-    # longer commanded.
+    # longer commanded. Not used in lockstep: such a robot holds still between readings.
     reading_timeout_s: float = 0.2
+    # "wall": tick tick_rate times a second. "lockstep": tick once per robot reading,
+    # on the robot's own clock, and command the robot only while a task has something to
+    # send; for a simulator stepped once per command (see TickLoop). In lockstep,
+    # tick_rate is the robot's step rate: each command acts for 1 / tick_rate seconds.
+    clock: TickClock = "wall"
     # Joints, named "<robot>/<joint>", whose connection commands zero
     # stiffness. The connection keeps those gains; this declaration only
     # lets tasks that require zero stiffness (hand guiding) accept the robot.
@@ -270,7 +275,7 @@ class ControlCoordinator(Module):
                     declarations[robot],
                     commands.get(robot, []),
                     readings.get(robot, []),
-                    self.config.reading_timeout_s,
+                    self.config.reading_timeout_s if self.config.clock == "wall" else float("inf"),
                     zero_stiffness_joints=[
                         joint
                         for joint in self.config.zero_stiffness_joints
@@ -530,7 +535,7 @@ class ControlCoordinator(Module):
 
         BROADCAST and DIRECT are ungated, so only CLAIM_OVERLAP appears below.
         """
-        t_now = time.perf_counter()
+        t_now = self._now()
         with self._task_lock:
             entries = self._routes.get(stream)
             if not entries:
@@ -553,6 +558,14 @@ class ControlCoordinator(Module):
                         task_name=task.name,
                         stream=stream,
                     )
+        if self._tick_loop is not None:
+            self._tick_loop.poke()
+
+    def _now(self) -> float:
+        """The time tasks are given: the robot's clock in lockstep, else ``perf_counter``."""
+        if self.config.clock == "lockstep" and self._tick_loop is not None:
+            return self._tick_loop.now()
+        return time.perf_counter()
 
     @rpc
     def set_estop(self, estopped: bool) -> bool:
@@ -664,10 +677,13 @@ class ControlCoordinator(Module):
 
             # Auto-inject t_now if requested (None means "use current time")
             if "t_now" in kwargs and kwargs["t_now"] is None:
-                kwargs["t_now"] = time.perf_counter()
+                kwargs["t_now"] = self._now()
 
             if method in self._task_commands.get(task_name, frozenset()):
-                return self._invoke_declared(task, task_name, method, kwargs)
+                result = self._invoke_declared(task, task_name, method, kwargs)
+                if self._tick_loop is not None:
+                    self._tick_loop.poke()
+                return result
 
             if not hasattr(task, method):
                 raise AttributeError(
@@ -782,6 +798,7 @@ class ControlCoordinator(Module):
             log_ticks=self.config.log_ticks,
             connections=self._connections,
             connection_command_callback=self._publish_command,
+            clock=self.config.clock,
         )
         self._tick_loop.start()
 

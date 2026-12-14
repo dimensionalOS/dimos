@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
 import threading
@@ -29,6 +29,11 @@ from dimos.control.task import (
     CoordinatorState,
     JointCommandOutput,
     ResourceClaim,
+)
+from dimos.control.tasks.gripper_task.settle import (
+    SETTLE_TOLERANCE,
+    SettleDetector,
+    SettleState,
 )
 from dimos.protocol.service.spec import BaseConfig
 from dimos.utils.logging_config import setup_logger
@@ -55,12 +60,24 @@ class GripperControlTaskConfig:
         hold_duration: Seconds to keep emitting a target; 0.0 holds forever.
         open_at: Which end of each joint's position range is fully open,
             "upper" or "lower"; the other end is fully closed.
+        travel: Each joint's (closed, open) positions, when they are not the ends of its
+            position range (a connection with limits a little wider than the jaws travel).
+        settle_ticks: Stop emitting a target once the jaws settle (``SettleDetector``:
+            this many readings in a row, taken after its commands, each within
+            ``settle_tolerance`` of the one before, after moving or at the target): open,
+            closed or on an object. Then the coordinator holds the last command. 0: emit
+            until ``hold_duration`` runs out. Meant for a lockstep coordinator, where each
+            tick is a new reading and an emitted target steps the robot.
+        settle_tolerance: Change between settled readings, as a fraction of travel.
     """
 
     joint_names: list[str]
     priority: int = 10
     hold_duration: float = 0.0
     open_at: OpenAt = "upper"
+    travel: list[tuple[float, float]] | None = None
+    settle_ticks: int = 0
+    settle_tolerance: float = SETTLE_TOLERANCE
 
 
 class GripperControlTask(BaseControlTask):
@@ -94,6 +111,20 @@ class GripperControlTask(BaseControlTask):
         self._travel = [
             (hi, lo) if config.open_at == "lower" else (lo, hi) for lo, hi in self._limits
         ]
+        if config.travel is not None:
+            if len(config.travel) != len(config.joint_names):
+                raise ValueError(f"GripperControlTask '{name}': travel needs one pair per joint")
+            for (closed, opened), (lo, hi) in zip(config.travel, self._limits, strict=True):
+                if closed == opened or not all(lo <= v <= hi for v in (closed, opened)):
+                    raise ValueError(
+                        f"GripperControlTask '{name}': travel {(closed, opened)} must be two "
+                        f"distinct positions within the limits ({lo}, {hi})"
+                    )
+            self._travel = [(float(closed), float(opened)) for closed, opened in config.travel]
+        if config.settle_ticks < 0 or not config.settle_tolerance > 0.0:
+            raise ValueError(
+                f"GripperControlTask '{name}': settle_ticks must be >= 0 and settle_tolerance > 0"
+            )
 
         self._lock = threading.Lock()
         self._target: list[float] | None = None
@@ -102,6 +133,11 @@ class GripperControlTask(BaseControlTask):
         self._stamp_pending = False
         self._estopped = False
         self._measured: dict[str, float] = {}
+        # Settling of the current target, judged on the readings after its first command;
+        # None when the task does not settle (settle_ticks 0).
+        self._settle: SettleDetector | None = None
+        self._commands_sent = 0
+        self._settled = False
 
     def claim(self) -> ResourceClaim:
         """Declare resource requirements."""
@@ -135,7 +171,13 @@ class GripperControlTask(BaseControlTask):
             if hold > 0.0 and (state.t_now - self._target_set_at) > hold:
                 # Hold expired; the coordinator keeps the joint at its last value.
                 self._target = None
+                self._settled = True
                 return None
+            if self._has_settled(measured):
+                self._target = None
+                self._settled = True
+                return None
+            self._commands_sent += 1
             target = list(self._target)
 
         return JointCommandOutput(
@@ -143,6 +185,20 @@ class GripperControlTask(BaseControlTask):
             positions=target,
             mode=ControlMode.SERVO_POSITION,
         )
+
+    def _has_settled(self, measured: Mapping[str, float]) -> bool:
+        """Feed this tick's reading, taken after a command, to the settle detector."""
+        if self._settle is None or self._commands_sent == 0:
+            return False
+        if any(name not in measured for name in self._joint_names):
+            return False
+        return self._settle.update(self._fractions([measured[n] for n in self._joint_names]))
+
+    def _fractions(self, positions: Sequence[float]) -> list[float]:
+        return [
+            (p - closed) / (opened - closed)
+            for p, (closed, opened) in zip(positions, self._travel, strict=True)
+        ]
 
     def on_preempted(self, by_task: str, joints: frozenset[str]) -> None:
         """Log preemption; this task is meant to be the sole claimant."""
@@ -192,10 +248,7 @@ class GripperControlTask(BaseControlTask):
         positions = self.get_position()
         if positions is None:
             return None
-        normalized = [
-            (p - closed) / (opened - closed)
-            for p, (closed, opened) in zip(positions, self._travel, strict=True)
-        ]
+        normalized = self._fractions(positions)
         for name, position, value in zip(self._joint_names, positions, normalized, strict=True):
             if not _CLOSED <= value <= _OPEN:
                 logger.warning(
@@ -206,6 +259,21 @@ class GripperControlTask(BaseControlTask):
                     normalized=value,
                 )
         return normalized
+
+    def settled(self) -> SettleState | None:
+        """Whether the last target is no longer commanded (the jaws settled or the hold ran
+        out), and whether the jaws moved meanwhile. None when the task does not settle
+        (``settle_ticks`` 0)."""
+        if self._config.settle_ticks <= 0:
+            return None
+        with self._lock:
+            moved = self._settle is not None and self._settle.state.moved
+            return SettleState(self._settled, moved)
+
+    def get_travel(self) -> dict[str, tuple[float, float]]:
+        """Each joint's (closed, open) positions in native units, by joint: the 0.0 and 1.0
+        ends of the normalized scale."""
+        return dict(zip(self._joint_names, self._travel, strict=True))
 
     def on_gripper_command(self, msg: Float32, t_now: float) -> bool:
         """Apply one normalized opening to every joint owned by the task."""
@@ -243,6 +311,14 @@ class GripperControlTask(BaseControlTask):
             if self._estopped:
                 return False
             self._target = target
+            if self._config.settle_ticks > 0:
+                self._settle = SettleDetector(
+                    self._fractions(target),
+                    samples=self._config.settle_ticks,
+                    tolerance=self._config.settle_tolerance,
+                )
+            self._commands_sent = 0
+            self._settled = False
             if t_now is None:
                 self._stamp_pending = True
             else:
@@ -256,6 +332,9 @@ class GripperControlTaskParams(BaseConfig):
 
     hold_duration: float = 0.0
     open_at: OpenAt = "upper"
+    travel: list[tuple[float, float]] | None = None
+    settle_ticks: int = 0
+    settle_tolerance: float = SETTLE_TOLERANCE
 
 
 def _connection_limits(
@@ -289,6 +368,9 @@ def create_task(cfg: Any, connections: Mapping[str, ConnectionSource]) -> Grippe
             priority=cfg.priority,
             hold_duration=params.hold_duration,
             open_at=params.open_at,
+            travel=params.travel,
+            settle_ticks=params.settle_ticks,
+            settle_tolerance=params.settle_tolerance,
         ),
         limits=_connection_limits(cfg, connections),
     )
