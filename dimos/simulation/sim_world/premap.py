@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 import math
 
@@ -58,8 +59,18 @@ def base_poses(
     return poses
 
 
-def premap_cloud(scene: Scene, rig: Rig, route: NDArray[np.float64]) -> NDArray[np.float32]:
-    """The rig's lidar returns walking the route through the scene, one world-frame point per voxel."""
+def premap_cloud(
+    scene: Scene,
+    rig: Rig,
+    route: NDArray[np.float64],
+    mounts: Sequence[tuple[NDArray[np.float64], NDArray[np.float64]]] | None = None,
+) -> NDArray[np.float32]:
+    """The rig's lidar returns walking the route through the scene, one world-frame point per voxel.
+
+    mounts are the lidars' poses in the base frame, their own mounts when every lidar is fixed to the base.
+    """
+    if mounts is None:
+        mounts = [(sensor.mount_xyz, sensor.mount_r) for sensor in rig.sensors]
     spec = mujoco.MjSpec()
     add_boxes(spec, scene)
     model = spec.compile()
@@ -74,8 +85,8 @@ def premap_cloud(scene: Scene, rig: Rig, route: NDArray[np.float64]) -> NDArray[
     seen = np.zeros(dims, dtype=bool)
     kept = []
     for base, turn in base_poses(route, rig.shape.base_height, PREMAP_STEP_M):
-        for sensor, lidar in zip(rig.sensors, lidars, strict=True):
-            position, rotation = base + turn @ sensor.mount_xyz, turn @ sensor.mount_r
+        for sensor, lidar, (xyz, r) in zip(rig.sensors, lidars, mounts, strict=True):
+            position, rotation = base + turn @ xyz, turn @ r
             per_pose = int(lidar.pattern.point_rate * PREMAP_STEP_M / PREMAP_SPEED)
             returns = lidar.cast(position, rotation, per_pose).astype(np.float64)
             returns = returns[np.linalg.norm(returns, axis=1) >= sensor.lio_blind_range]
