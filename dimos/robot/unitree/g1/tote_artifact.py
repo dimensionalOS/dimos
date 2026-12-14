@@ -68,7 +68,15 @@ def tote_contract() -> bytes:
             "simulator neighboring bodies and bounds",
             "solved pad, robot and world contact forces",
         ],
-        "feedback_inputs": "when enabled: continuous object pose, solved opposing-finger forces, support force, clearance; simulator only",
+        "feedback_inputs": {
+            "workspace": [
+                "Registered RGB-D and paired torso and load tags",
+                "Pelvis IMU and waist encoders in a surveyed frame",
+                "Dex1 jaw feedback and force calibration",
+                "Observed level supports and reviewed approach corridor",
+            ],
+            "simulator_truth": "Privileged inputs for legacy comparisons only",
+        },
         "model": assets["models"]["global_mocap"],
         "source_files": {
             name: digest(Path(__file__).with_name(name))
@@ -80,6 +88,8 @@ def tote_contract() -> bytes:
                 "tote_actions.py",
                 "kitchen_actions.py",
                 "kitchen_workspace.py",
+                "workspace.py",
+                "workspace_localizer.py",
                 "whole_body_coordinator.py",
             )
         },
@@ -88,6 +98,10 @@ def tote_contract() -> bytes:
             for name in (
                 "manipulation/surfaces.py",
                 "manipulation/grasping/rim.py",
+                "manipulation/grasping/tote.py",
+                "perception/fiducial/registration.py",
+                "perception/fiducial/rgbd.py",
+                "perception/localize/support_plane.py",
                 "simulation/scenes/kitchen_living/observations.py",
                 "simulation/scenes/kitchen_living/room.py",
                 "simulation/scenes/kitchen_living/table.py",
@@ -98,7 +112,10 @@ def tote_contract() -> bytes:
             for name in (
                 "holosoma/policy.py",
                 "holosoma/reference.py",
+                "holosoma/root_pose.py",
+                "tasks/g1_holosoma_task/config.py",
                 "tasks/g1_holosoma_task/g1_holosoma_task.py",
+                "tasks/g1_holosoma_task/localization.py",
                 "tasks/g1_holosoma_task/diagnostics.py",
             )
         },

@@ -21,6 +21,7 @@ TASK_CONSUMES = {
         "right_cartesian_command": ("on_three_point_pose", "broadcast"),
         "head_pose": ("on_three_point_pose", "broadcast"),
         "object_contacts": ("on_object_contacts", "broadcast"),
+        "workspace_estimate": ("on_workspace_estimate", "broadcast"),
         "g1_odom": ("on_odometry", "broadcast"),
         "g1_joint_state": ("on_joint_capture", "broadcast"),
         "g1_imu": ("on_imu_capture", "broadcast"),

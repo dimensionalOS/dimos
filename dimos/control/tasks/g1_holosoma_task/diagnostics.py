@@ -33,11 +33,12 @@ def rejected_root(task: G1HolosomaTask, msg: Odometry) -> dict[str, Any]:
     return {
         "kind": "root_input_rejected",
         "received_root_capture": msg.ts,
-        "last_accepted_root_capture": task.odom.ts if task.odom else None,
+        "last_accepted_root_capture": task.localization.odom.ts if task.localization.odom else None,
         "received_root_position": list(msg.position),
         "received_root_orientation": list(msg.orientation),
-        "root_innovation": task.root_innovation,
-        "encoder_capture": task.capture_clock.capture,
+        "root_innovation": task.localization.innovation,
+        "encoder_capture": task.localization.clock.capture,
+        "gyro_capture": task.localization.gyro.latest_capture,
     }
 
 
@@ -53,9 +54,11 @@ def control_fault(
         "feedback_age_ms": {
             port: age * 1000 for port, age in task.connection.reading_ages().items()
         },
-        "root_age_ms": (observed_now - task.odom_at) * 1000 if task.odom is not None else None,
+        "root_age_ms": (observed_now - task.localization.received_at) * 1000
+        if task.localization.odom is not None
+        else None,
         "root_capture_age_ms": _root_capture_age_ms(task, observed_now),
-        "root_innovation": task.root_innovation,
+        "root_innovation": task.localization.innovation,
         "last_targets": task.last_targets,
         "command_velocity": task.command.tolist(),
         "reference_generation": task.learned.status(state.t_now)
@@ -65,7 +68,11 @@ def control_fault(
 
 
 def _root_capture_age_ms(task: G1HolosomaTask, now: float) -> float | None:
-    age = task.capture_clock.age(task.odom.ts, now) if task.odom is not None else None
+    age = (
+        task.localization.clock.age(task.localization.odom.ts, now)
+        if task.localization.odom is not None
+        else None
+    )
     return None if age is None else age * 1000
 
 
@@ -79,7 +86,7 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
             task.current_q, task.current_root.position, task.current_quat
         )
         measured = {
-            "frame_id": task.odom.frame_id if task.odom else None,
+            "frame_id": task.localization.odom.frame_id if task.localization.odom else None,
             "pelvis_position": task.current_root.position.tolist(),
             "pelvis_orientation_wxyz": task.current_quat.tolist(),
             "keypoint_positions": actual.positions.tolist(),
@@ -90,21 +97,39 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
     if task.global_reference is not None and actual is not None:
         anchor = task.global_reference.position.tolist()
         world_reference = task.global_reference.describe(
-            actual, task.odom.frame_id if task.odom else None
+            actual, task.localization.odom.frame_id if task.localization.odom else None
         )
         world_errors = world_reference["tracking_errors"]
     elif task.learned_active and task.reference is not None and actual is not None:
         anchor = task.reference.anchor_pos_w(task.last_reference_frame).tolist()
+    preview = task.preview
     return {
         "control_state": task.phase,
+        "commissioning": preview.mode if preview else None,
+        "motor_output_enabled": task.can_command(),
+        "preview": {
+            "samples": preview.samples,
+            "checking_ownership": preview.checking,
+            "max_target_error_rad": preview.max_target_error_rad,
+            "max_effort_fraction": preview.max_effort_fraction,
+            "rejection": preview.reason,
+            "activation_blocked": preview.blocked(now) if task.dry_run else None,
+        }
+        if preview
+        else None,
         "armed": task.phase == "control",
         "arming": task.phase == "initializing",
         "reference_mode": task.mode,
         "dry_run": task.dry_run,
         "fault_reason": task.fault_reason,
-        "reason": task.fault_reason or task.root_reason or task.reason,
+        "reason": task.fault_reason
+        or task.localization.reason
+        or task.reason
+        or (preview.reason or preview.blocked(now) if preview and task.dry_run else None),
         "tracker": f"holosoma_{task.config.variant}",
-        "manual_locomotion": "sonic"
+        "manual_locomotion": None
+        if preview
+        else "sonic"
         if task.learned
         else "procedural"
         if task.config.variant != "local"
@@ -120,7 +145,9 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
         "three_point": task.points.status(now),
         "reference_generation": task.learned.status(
             now,
-            world_frame=task.odom.frame_id if task.odom and task.current_root else None,
+            world_frame=task.localization.odom.frame_id
+            if task.localization.odom and task.current_root
+            else None,
         )
         if task.learned_active and task.learned is not None
         else None,
@@ -138,7 +165,7 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
         if task.global_reference
         else None,
         "world_trajectory": {
-            "frame_id": task.odom.frame_id if task.odom else None,
+            "frame_id": task.localization.odom.frame_id if task.localization.odom else None,
             "reference_mode": "five_point"
             if isinstance(task.world_trajectory, FivePointTrajectory)
             else "three_point",
@@ -164,13 +191,24 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
         if task.config.variant != "local"
         else None,
         "root_capture_age_ms": _root_capture_age_ms(task, now),
-        "root_innovation": task.root_innovation,
-        "root_orientation_capture_time_s": task.gyro_history.latest_capture
-        if task.config.root_source == "pointlio"
-        else (task.odom.ts if task.odom is not None else None),
-        "root_frame": task.odom.frame_id if task.odom is not None else None,
-        "root_capture_time_s": task.odom.ts if task.odom is not None else None,
-        "root_receipt_age_ms": (now - task.odom_at) * 1000 if task.odom is not None else None,
+        "root_innovation": task.localization.innovation,
+        "root_orientation_capture_time_s": task.localization.gyro.latest_capture
+        if task.config.root_source != "simulator_truth"
+        else (task.localization.odom.ts if task.localization.odom is not None else None),
+        "root_frame": task.localization.odom.frame_id
+        if task.localization.odom is not None
+        else None,
+        "root_capture_time_s": task.localization.odom.ts
+        if task.localization.odom is not None
+        else None,
+        "root_pending_time_s": task.localization.pending[0].ts
+        if task.localization.pending
+        else None,
+        "deferred_roots": task.localization.deferred,
+        "max_gyro_lag_ms": task.localization.max_gyro_lag_s * 1000,
+        "root_receipt_age_ms": (now - task.localization.received_at) * 1000
+        if task.localization.odom is not None
+        else None,
         "capabilities": {
             "finite_tote_program": task.config.simulation
             and task.config.variant == "global_mocap"

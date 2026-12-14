@@ -15,7 +15,6 @@
 """Holosoma dense and Global sparse tracking under one coordinator motor owner."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 import hashlib
 import threading
 import time
@@ -42,16 +41,10 @@ from dimos.control.holosoma.policy import (
     quaternion,
 )
 from dimos.control.holosoma.reference import (
+    ArmReturn,
     FivePointTrajectory,
     GlobalReference,
     WorldTrajectory,
-    minimum_jerk,
-)
-from dimos.control.holosoma.root_pose import (
-    CaptureClock,
-    GyroHistory,
-    root_innovation,
-    validate_root,
 )
 from dimos.control.sonic.sonic_pipeline import DEFAULT_HEIGHT
 from dimos.control.task import (
@@ -64,6 +57,7 @@ from dimos.control.task import (
 from dimos.control.tasks.g1_holosoma_task import diagnostics
 from dimos.control.tasks.g1_holosoma_task.config import HolosomaConfig as HolosomaConfig
 from dimos.control.tasks.g1_holosoma_task.grippers import GripperTarget
+from dimos.control.tasks.g1_holosoma_task.localization import RootFeedback
 from dimos.core.introspection.module.info import ChoicesFrom
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -72,6 +66,7 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.unitree.g1.commissioning import StandPreview
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import (
     JOINT_VELOCITY_LIMIT,
@@ -87,6 +82,7 @@ from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import prepare_transfer
 from dimos.robot.unitree.g1.tote_program import ToteProgram
+from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action, ActionContext, ActionResult
 from dimos.teleop.webxr.controller_types import Buttons
@@ -94,57 +90,6 @@ from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointRefere
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-
-# Both seven-joint arms are contiguous at the end of the G1 control order.
-_ARMS = slice(G1_JOINT_NAMES.index("g1/left_shoulder_pitch"), None)
-
-
-@dataclass(frozen=True)
-class _ArmReturn:
-    """Hand off from a manipulation pose to free walking without a step in arm effort.
-
-    Switching from sparse wrist tracking to joint tracking changes the policy
-    output even if the first joint reference is exactly the measured pose.
-    Crossfade the two bounded arm commands briefly. Keep the arms up for the
-    first step before easing into the planner's swing, so the fingers have
-    time to move away from the table. The legs and waist follow every input.
-    """
-
-    measured: FloatArray
-    previous: MotorTargets
-
-    _COMMAND_S = 0.42
-    _CLEARANCE_S = 0.55
-    _RETURN_S = 2.15
-
-    def apply_reference(self, joints: FloatArray, frame: int) -> None:
-        # Use the same timeline throughout the lookahead, before computing dq.
-        times = (frame + np.arange(len(joints))) / CONTROL_RATE
-        weight = minimum_jerk((times - self._CLEARANCE_S) / self._RETURN_S)
-        arms = joints[:, _ARMS]
-        arms[:] = self.measured + weight[:, None] * (arms - self.measured)
-
-    def apply_command(self, frame: int, q: FloatArray, dq: FloatArray, tau: FloatArray) -> None:
-        if frame >= CONTROL_RATE * self._COMMAND_S:
-            return
-        weight = float(minimum_jerk(np.asarray(frame / (CONTROL_RATE * self._COMMAND_S))))
-        # Interpolate all three fields together. A position target at a
-        # joint bound can carry part of the same PD effort in dq or tau.
-        for current, prior in (
-            (q, self.previous.q),
-            (dq, self.previous.dq),
-            (tau, self.previous.tau),
-        ):
-            # Even a weighted sum of *equal* limits can round one ULP
-            # outside them. Stay inside the two already validated endpoints.
-            start, end = prior[_ARMS], current[_ARMS]
-            current[_ARMS] = np.clip(
-                start + weight * (end - start), np.minimum(start, end), np.maximum(start, end)
-            )
-
-    def remaining(self, frame: int) -> float:
-        return max(0.0, self._CLEARANCE_S + self._RETURN_S - frame / CONTROL_RATE)
 
 
 class G1HolosomaTask(BaseControlTask):
@@ -170,7 +115,11 @@ class G1HolosomaTask(BaseControlTask):
         self.gripper_calibration = Dex1Calibration()
         self.execution: ProgramExecution | None = None
         self.kitchen = (
-            KitchenActions(config.tote_action_bundle, config.model_directory)
+            KitchenActions(
+                config.tote_action_bundle,
+                config.model_directory,
+                surveyed=config.root_source == "workspace",
+            )
             if config.interactive_kitchen
             else None
         )
@@ -180,8 +129,8 @@ class G1HolosomaTask(BaseControlTask):
         self.mode = "hold"
         self.fault_reason: str | None = None
         self.reason: str | None = None
-        self.root_reason: str | None = None
         self.dry_run = config.auto_dry_run
+        self.preview = StandPreview(config.commissioning) if config.commissioning else None
         self.tracker: Tracker | None = None
         self.reference: ReferenceMotion | None = None
         self.kinematics: KeypointKinematics | None = None
@@ -192,7 +141,7 @@ class G1HolosomaTask(BaseControlTask):
         self.reference_origin = "robot_fk"
         self.points = ThreePointReference()
         self._last_sparse_command: MotorTargets | None = None
-        self._arm_return: _ArmReturn | None = None
+        self._arm_return: ArmReturn | None = None
         self.learned: LearnedMotionStream | None = None
         self.learned_active = False
         self.tracking_paused = False
@@ -214,11 +163,7 @@ class G1HolosomaTask(BaseControlTask):
         self.ramp_at: float | None = None
         self.started_at: float | None = None
         self.last_tick: float | None = None
-        self.odom: Odometry | None = None
-        self.odom_at = -float("inf")
-        self.capture_clock = CaptureClock()
-        self.gyro_history = GyroHistory()
-        self.root_innovation: tuple[float, float] | None = None
+        self.localization = RootFeedback(config)
         self.inference_ms = 0.0
         self.fault_diagnostics: dict[str, Any] | None = None
         self.last_targets: list[float] | None = None
@@ -246,9 +191,9 @@ class G1HolosomaTask(BaseControlTask):
                 raise G1ControlError(self.fault_reason)
             if self.active:
                 return False
-            if not self.config.simulation:
+            if not self.config.simulation and self.preview is None:
                 raise G1ControlError(
-                    "Holosoma hardware deployment is not qualified; use simulation"
+                    "Select feedback-only or supported-stand commissioning with measured localization"
                 )
             setup_models(self.config.model_directory, variants=[self.config.variant], check=True)
             self.tracker = Tracker(
@@ -295,6 +240,12 @@ class G1HolosomaTask(BaseControlTask):
 
     def can_command(self) -> bool:
         with self.lock:
+            if not self.config.simulation and (
+                self.config.commissioning != "supported_stand"
+                or self.dry_run
+                or self.phase not in ("initializing", "control")
+            ):
+                return False
             return self.active and self.state_seen and self.fault_reason is None
 
     def latch_fault(self, reason: str) -> None:
@@ -303,6 +254,8 @@ class G1HolosomaTask(BaseControlTask):
             if self.global_reference:
                 self.global_reference.clear_drive()
             self.fault_reason = self.fault_reason or reason
+            if self.preview:
+                self.preview.reset(self.fault_reason)
             self.phase = "fault"
             self.command[:] = 0
             self.world_trajectory = None
@@ -323,6 +276,14 @@ class G1HolosomaTask(BaseControlTask):
             duration = self.config.default_ramp_seconds if ramp_seconds is None else ramp_seconds
             if not np.isfinite(duration) or duration < 0:
                 raise ValueError("Ramp duration must be finite and nonnegative")
+            if self.preview:
+                if not self.dry_run or self.phase != "unarmed":
+                    self.reason = "Disarm before requesting another preview"
+                    return False
+                if duration < 3.0:
+                    raise ValueError("Commissioning requires at least a three-second ramp")
+                self.preview.reset()
+                self.reason = None
             self._cancel_program("Operator activation changed")
             self._end_learned_motion()
             self.ramp_seconds = duration
@@ -346,6 +307,27 @@ class G1HolosomaTask(BaseControlTask):
 
     def activate(self, ramp_seconds: float | None = None) -> bool:
         with self.lock:
+            if self.preview:
+                duration = (
+                    self.config.default_ramp_seconds if ramp_seconds is None else ramp_seconds
+                )
+                self.reason = self.preview.authorize(
+                    duration,
+                    armed=self.dry_run and self.phase == "control" and self.fault_reason is None,
+                    body_ready=self.connection.ready_for_control,
+                    root_problem=self.localization.problem,
+                )
+                if self.reason:
+                    return False
+                # The Global checkpoint zero-pads history on reset. Restarting
+                # it here would send the cold-start transient we just screened
+                # out in the passive preview. Keep its time, history and anchor.
+                self.ramp_at = None
+                self.ramp_seconds = duration
+                self.ramp_start = self.current_q.copy()
+                self.dry_run = False
+                self.reason = None
+                return True
             if not self.connection.ready_for_control() or not self.arm(ramp_seconds):
                 return False
             self.dry_run = False
@@ -355,6 +337,11 @@ class G1HolosomaTask(BaseControlTask):
         with self.lock:
             if self.fault_reason:
                 return False
+            if self.preview:
+                self.preview.reset()
+                if not self.dry_run:
+                    self.latch_fault("Supported stand disarmed. Restart before reactivation")
+                    return True
             self.phase = "unarmed"
             self.hold_q = self.current_q.copy()
             self.stop_motion()
@@ -362,6 +349,8 @@ class G1HolosomaTask(BaseControlTask):
 
     def set_dry_run(self, enabled: bool) -> None:
         with self.lock:
+            if self.preview and not enabled:
+                raise G1ControlError("Use operator Activate after the standing preview")
             if self.fault_reason:
                 raise G1ControlError(self.fault_reason)
             if self.phase != "unarmed" and enabled != self.dry_run:
@@ -410,6 +399,8 @@ class G1HolosomaTask(BaseControlTask):
 
     def list_modes(self) -> list[str]:
         """List modes implemented by this checkpoint's reference generator."""
+        if self.preview:
+            return ["hold"]
         return (
             ["hold"]
             if self.config.variant == "local" and self.learned is None
@@ -421,6 +412,9 @@ class G1HolosomaTask(BaseControlTask):
 
     def _select_mode(self, mode: str, *, aisle_walk: bool = False) -> bool:
         with self.lock:
+            if self.preview and mode != "hold":
+                self.reason = "Commissioning permits stationary hold only"
+                return False
             if mode not in self.list_modes():
                 self.reason = "This mode needs a supported reference generator; Local currently requires dense references"
                 return False
@@ -441,7 +435,7 @@ class G1HolosomaTask(BaseControlTask):
                 self.current_root is None
                 or self.kinematics is None
                 or not self.connection.ready_for_control()
-                or self._root_problem(now) is not None
+                or self.localization.problem(now) is not None
             ):
                 self.reason = "Need fresh joint feedback and world pelvis pose"
                 return False
@@ -508,7 +502,7 @@ class G1HolosomaTask(BaseControlTask):
             return False
         origin = np.array([0.0, 0.0, DEFAULT_HEIGHT])
         if self.config.variant != "local":
-            if self.current_root is None or self._root_problem(now) is not None:
+            if self.current_root is None or self.localization.problem(now) is not None:
                 self.reason = "Need fresh world pelvis pose before planning"
                 return False
             origin = self.current_root.position
@@ -530,9 +524,7 @@ class G1HolosomaTask(BaseControlTask):
                 and self.global_reference is not None
                 and self._last_sparse_command is not None
             ):
-                self._arm_return = _ArmReturn(
-                    self.current_q[_ARMS].copy(), self._last_sparse_command
-                )
+                self._arm_return = ArmReturn.from_pose(self.current_q, self._last_sparse_command)
         if not (carrying and self.kitchen and self.kitchen.begin_walk()):
             self._cancel_program(f"Operator selected {mode}")
             self.global_reference = None
@@ -553,7 +545,9 @@ class G1HolosomaTask(BaseControlTask):
     def list_reference_frames(self) -> list[str]:
         """The accepted world frame; callers resolve object-relative poses into it."""
         with self.lock:
-            return [self.odom.frame_id] if self.odom is not None else []
+            if self.preview:
+                return []
+            return [self.localization.odom.frame_id] if self.localization.odom is not None else []
 
     def move_to_world_targets(
         self,
@@ -589,6 +583,9 @@ class G1HolosomaTask(BaseControlTask):
         duration: float,
     ) -> bool:
         with self.lock:
+            if self.preview:
+                self.reason = "World targets are disabled during commissioning"
+                return False
             if self.config.variant == "local":
                 self.reason = "Holosoma Local needs dense references; world targets require Global"
                 return False
@@ -599,14 +596,14 @@ class G1HolosomaTask(BaseControlTask):
             if (
                 self.current_root is None
                 or self.kinematics is None
-                or self.odom is None
+                or self.localization.odom is None
                 or not self.connection.ready_for_control()
-                or self._root_problem(now) is not None
+                or self.localization.problem(now) is not None
             ):
                 self.reason = "Need fresh joint feedback and world pelvis pose"
                 return False
-            if frame_id != self.odom.frame_id:
-                self.reason = f"Resolve world targets into {self.odom.frame_id!r}; got {frame_id!r}"
+            if frame_id != self.localization.odom.frame_id:
+                self.reason = f"Resolve world targets into {self.localization.odom.frame_id!r}; got {frame_id!r}"
                 return False
             targets = finite(
                 np.asarray([left_wrist, right_wrist, torso], dtype=np.float64),
@@ -684,9 +681,9 @@ class G1HolosomaTask(BaseControlTask):
                 or self.global_reference is None
                 or self.world_trajectory is None
                 or self.trajectory_elapsed < self.world_trajectory.duration
-                or self.odom is None
-                or self.odom.frame_id != frame_id
-                or self._root_problem(now) is not None
+                or self.localization.odom is None
+                or self.localization.odom.frame_id != frame_id
+                or self.localization.problem(now) is not None
                 or not self.connection.ready_for_control()
                 or self.tracker is None
                 or "five_point" not in self.tracker.native.sparse_modes
@@ -713,6 +710,10 @@ class G1HolosomaTask(BaseControlTask):
 
     def list_tote_candidates(self) -> list[str]:
         """List bounded reference artifacts without starting control."""
+        if self.config.root_source != "simulator_truth":
+            # An arbitrary manually supplied object pose bypasses the selected
+            # measurement contract. Workspace transfers use contextual skills.
+            return []
         paths = [p for p in self.config.tote_candidates.iterdir() if p.suffix in (".json", ".zip")]
         names = [p.stem for p in paths]
         if len(set(names)) != len(names):
@@ -784,8 +785,8 @@ class G1HolosomaTask(BaseControlTask):
             or self.dry_run
             or self.current_root is None
             or self.kinematics is None
-            or self.odom is None
-            or self._root_problem(time.perf_counter()) is not None
+            or self.localization.odom is None
+            or self.localization.problem(time.perf_counter()) is not None
             or not all(g.connection.ready_for_control() for g in self.grippers)
         ):
             raise ValueError(
@@ -796,7 +797,7 @@ class G1HolosomaTask(BaseControlTask):
         self._require_program_control()
         if self.execution is not None and self.execution.state == "running":
             raise ValueError("A program is already running. Cancel it before starting another.")
-        if self.odom is None or frame_id != self.odom.frame_id:
+        if self.localization.odom is None or frame_id != self.localization.odom.frame_id:
             raise ValueError("Choose the current observation frame for the program")
 
     def _begin_program(
@@ -851,7 +852,7 @@ class G1HolosomaTask(BaseControlTask):
 
     def _gripper_input(self, index: int, message: Float32, now: float) -> None:
         with self.lock:
-            if not self.grippers:
+            if self.preview or not self.grippers:
                 return
             value = float(message.data)
             self.gripper_calibration.opening_position(value)
@@ -874,7 +875,7 @@ class G1HolosomaTask(BaseControlTask):
 
     def can_command_gripper(self, source: str) -> bool:
         with self.lock:
-            if self.fault_reason or not self.active:
+            if self.preview or self.fault_reason or not self.active:
                 return False
             for gripper in self.grippers:
                 if gripper.name == source:
@@ -893,12 +894,20 @@ class G1HolosomaTask(BaseControlTask):
 
     def on_object_contacts(self, message: KitchenFrame, t_now: float) -> None:
         with self.lock:
-            if self.kitchen is not None:
+            if self.kitchen is not None and self.config.root_source == "simulator_truth":
                 root = self.current_root.position if self.current_root else None
                 # Dispatch stamps t_now before the coordinator and task locks.
                 # Subtracting the wall age here from that earlier timestamp
                 # would count queue time twice and reorder fresh contacts.
                 self.kitchen.observe_frame(message, time.perf_counter(), time.time(), root)
+
+    def on_workspace_estimate(self, message: WorkspaceEstimate, t_now: float) -> None:
+        with self.lock:
+            if self.config.root_source == "workspace" and self.kitchen:
+                if message.frame_id != self.config.root_frame:
+                    self.kitchen.totes.invalidate("Load estimate and pelvis have different frames")
+                    return
+                self.kitchen.totes.observe_estimate(message, time.perf_counter(), time.time())
 
     def action_context(self) -> ActionContext:
         with self.lock:
@@ -919,12 +928,19 @@ class G1HolosomaTask(BaseControlTask):
                 reason = "Finish manual control and select Hold before starting an action"
             elif self.command.any():
                 reason = "Release drive before starting an action"
-            return self.kitchen.context(
+            context = self.kitchen.context(
                 time.perf_counter(),
                 self.current_root.position if self.current_root else np.zeros(3),
                 self.current_quat,
                 reason,
             )
+            if self.config.root_source == "workspace":
+                return self.kitchen.surveyed_context(
+                    context,
+                    self.current_root.position if self.current_root else None,
+                    self.config.root_frame,
+                )
+            return context
 
     def start_action(self, action: Action, revision: str) -> ActionResult:
         """Bind an offered action to the active policy."""
@@ -933,7 +949,7 @@ class G1HolosomaTask(BaseControlTask):
             return self._dispatch_action(action)
 
     def _dispatch_action(self, action: Action, *, visit_id: str | None = None) -> ActionResult:
-        assert self.kitchen and self.kinematics and self.current_root and self.odom
+        assert self.kitchen and self.kinematics and self.current_root and self.localization.odom
         owner = self.kitchen.active
         current = self.kinematics.world(
             self.current_q, self.current_root.position, self.current_quat
@@ -959,7 +975,7 @@ class G1HolosomaTask(BaseControlTask):
                 raise ValueError(self.reason or "Cannot enter Walk")
             return self.kitchen.start(action, program)
         if program is not None:
-            execution = self._begin_program(program, self.odom.frame_id, owner.digest)
+            execution = self._begin_program(program, self.localization.odom.frame_id, owner.digest)
         elif self.execution and owner.execution is self.execution:
             execution = self.execution
         else:
@@ -1056,88 +1072,49 @@ class G1HolosomaTask(BaseControlTask):
 
     def on_odometry(self, msg: Odometry, t_now: float) -> None:
         with self.lock:
-            if self.fault_reason:
-                return
-            if self.config.root_frame and msg.frame_id != self.config.root_frame:
-                self.root_reason = (
-                    f"Wrong root frame: {msg.frame_id!r}; expected {self.config.root_frame!r}"
-                )
-                return
-            if self.config.pelvis_frame and msg.child_frame_id != self.config.pelvis_frame:
-                self.root_reason = f"Root pose must describe pelvis {self.config.pelvis_frame!r}"
-                return
-            try:
-                validate_root(msg)
-                if self.config.root_source == "pointlio" and self.odom is not None:
-                    age = self.capture_clock.age(msg.ts, t_now)
-                    if age is not None and age > self.config.root_timeout:
-                        raise ValueError(
-                            f"Estimated root capture expired ({age * 1000:.1f} ms); restart and realign"
-                        )
-                    if age is not None and age < -self.config.root_future_tolerance:
-                        raise ValueError(
-                            "Estimated root capture is ahead of encoder clock; check timestamp domains"
-                        )
-                    if msg.ts < self.odom.ts:
-                        raise ValueError(
-                            "Estimated root capture time moved backwards; restart and realign"
-                        )
-                    if msg.ts > self.odom.ts:
-                        self.root_innovation = root_innovation(
-                            self.odom, msg, self.gyro_history.rotation(self.odom.ts, msg.ts)
-                        )
-                        position, orientation = self.root_innovation
-                        if (
-                            position > self.config.root_position_innovation
-                            or orientation > self.config.root_orientation_innovation
-                        ):
-                            raise ValueError(
-                                f"Estimated root discontinuity ({position:.3f} m, {orientation:.3f} rad); restart and realign"
-                            )
-            except ValueError as error:
-                self.root_reason = str(error)
-                if self.state_seen:
-                    self.fault_diagnostics = diagnostics.rejected_root(self, msg)
-                    self.latch_fault(self.root_reason)
-                return
-            if self.odom is not None and msg.ts <= self.odom.ts:
-                return
-            self.odom, self.odom_at = msg, t_now
-            self.root_reason = None
+            self._receive_root(msg, t_now, t_now)
+
+    def _receive_root(self, msg: Odometry, received: float, t_now: float) -> None:
+        if self.fault_reason:
+            return
+        try:
+            self.localization.receive(msg, received, t_now)
+        except ValueError as error:
+            self.localization.reason = str(error)
+            if self.state_seen:
+                self.fault_diagnostics = diagnostics.rejected_root(self, msg)
+                self.latch_fault(self.localization.reason)
+            return
 
     def on_joint_capture(self, msg: JointState, t_now: float) -> None:
         """Preserve capture stamps locally; ConnectionSource still owns joint feedback."""
         with self.lock:
-            self.capture_clock.observe(msg.ts, t_now)
+            self.localization.clock.observe(msg.ts, t_now)
+            self._flush_pending_root(t_now)
+
+    def _flush_pending_root(self, now: float) -> None:
+        if not self.fault_reason and (next_pose := self.localization.ready()):
+            self._receive_root(*next_pose, now)
 
     def on_imu_capture(self, msg: Imu, t_now: float) -> None:
         with self.lock:
-            if self.config.root_source != "pointlio" or self.fault_reason:
+            if self.config.root_source == "simulator_truth" or self.fault_reason:
                 return
             try:
-                if self.config.pelvis_frame and msg.frame_id != self.config.pelvis_frame:
-                    raise ValueError("Estimated root validation requires pelvis-frame gyro")
-                self.gyro_history.add(msg)
+                self.localization.add_gyro(msg)
+                self._flush_pending_root(t_now)
             except ValueError as error:
-                self.root_reason = str(error)
+                self.localization.reason = str(error)
                 if self.state_seen:
-                    self.latch_fault(self.root_reason)
-
-    def _root_problem(self, now: float) -> str | None:
-        if self.odom is None or not 0 <= now - self.odom_at < self.config.root_timeout:
-            return "Global root pose expired; fallback has not been qualified"
-        if self.config.root_source == "pointlio":
-            age = self.capture_clock.age(self.odom.ts, now)
-            if age is None:
-                return "Waiting for encoder capture clock to validate estimated root age"
-            if age > self.config.root_timeout:
-                return f"Estimated root capture expired ({age * 1000:.1f} ms); restart and realign"
-            if age < -self.config.root_future_tolerance:
-                return "Estimated root capture is ahead of encoder clock; check timestamp domains"
-        return None
+                    self.latch_fault(self.localization.reason)
 
     def on_twist_command(self, command: Twist, t_now: float) -> None:
         with self.lock:
+            if self.preview:
+                self.command[:] = 0
+                if command.linear.x or command.linear.y or command.angular.z:
+                    self.reason = "Driving is disabled during commissioning"
+                return
             values = finite(
                 np.array([command.linear.x, command.linear.y, command.angular.z]),
                 (3,),
@@ -1214,6 +1191,8 @@ class G1HolosomaTask(BaseControlTask):
 
     def list_motion_clips(self) -> list[str]:
         """List configured dense references without activating or changing the task."""
+        if self.preview:
+            return []
         return sorted(p.stem for p in self.config.motion_directory.glob("*.npz"))
 
     def play_motion_clip(self, name: Annotated[str, ChoicesFrom("list_motion_clips")]) -> bool:
@@ -1321,37 +1300,13 @@ class G1HolosomaTask(BaseControlTask):
                 )
                 root = None
                 if self.config.variant != "local":
-                    problem = self._root_problem(observed_now)
+                    problem = self.localization.problem(observed_now)
                     if problem is not None:
                         if self.state_seen:
                             raise G1ControlError(problem)
-                        self.root_reason = f"Waiting for valid {self.config.root_source} pelvis odometry: {problem}"
+                        self.localization.reason = f"Waiting for valid {self.config.root_source} pelvis odometry: {problem}"
                         return None
-                    odom = self.odom
-                    assert odom is not None
-                    quat = quaternion(
-                        np.array(
-                            [
-                                odom.orientation.w,
-                                odom.orientation.x,
-                                odom.orientation.y,
-                                odom.orientation.z,
-                            ]
-                        ),
-                        "root orientation",
-                    )
-                    rotation = Rotation.from_quat(quat, scalar_first=True)
-                    root = RootState(
-                        finite(np.array([odom.x, odom.y, odom.z]), (3,), "root position"),
-                        finite(
-                            rotation.apply([odom.vx, odom.vy, odom.vz]), (3,), "world root velocity"
-                        ),
-                    )
-                    if self.config.root_source == "pointlio":
-                        # The scan pose is older than proprioception. Integrate
-                        # captured gyro for the policy's current orientation;
-                        # retain the original pose age and world linear velocity.
-                        quat = self.gyro_history.orientation(odom).as_quat(scalar_first=True)
+                    root, quat = self.localization.sample()
                 self.state_seen = True
                 self.current_root, self.current_quat = root, quat.copy()
                 self.last_tick = state.t_now
@@ -1399,7 +1354,7 @@ class G1HolosomaTask(BaseControlTask):
                             fps=CONTROL_RATE,
                             anchor_pos_w=root.position[None].copy() if root is not None else None,
                         )
-                elif not self.dry_run:
+                elif not self.dry_run or self.preview is not None:
                     assert self.reference is not None
                     if self.started_at is None:
                         self.started_at = state.t_now
@@ -1596,6 +1551,45 @@ class G1HolosomaTask(BaseControlTask):
                         )
                 self.last_targets = finite(target, (29,), "motor target").tolist()
                 self.last_control_state = state
+                if self.preview:
+                    if (
+                        self.mode != "hold"
+                        or self.global_reference is not None
+                        or self.world_trajectory
+                    ):
+                        raise G1ControlError("Only a stationary hold is permitted in commissioning")
+                    if policy_output or not self.dry_run:
+                        assert root is not None
+                        torque = kp * (target - self.current_q) + kd * (velocities - dq) + efforts
+                        self.preview.check(
+                            now=observed_now,
+                            root_height=float(root.position[2]),
+                            quaternion_wxyz=quat,
+                            linear_velocity=root.velocity,
+                            gyro=gyro,
+                            joint_speed=dq,
+                            posture_error=self.default_q - self.current_q,
+                            target_error=target - self.current_q,
+                            torque_fraction=float(
+                                np.max(np.abs(torque) / self.effort_bounds[:, 1])
+                            ),
+                            inference_ms=self.inference_ms if policy_output else 0.0,
+                        )
+                    if self.dry_run:
+                        return None
+                    if self.preview.reason:
+                        raise G1ControlError(self.preview.reason)
+                    if problem := self.localization.problem(time.perf_counter()):
+                        raise G1ControlError(problem)
+                    if self.ramp_at is None:
+                        self.ramp_at = state.t_now
+                    u = np.clip((state.t_now - self.ramp_at) / self.ramp_seconds, 0.0, 1.0)
+                    alpha = u**3 * (10 + u * (-15 + 6 * u))
+                    self.last_targets = (
+                        self.ramp_start + alpha * (target - self.ramp_start)
+                    ).tolist()
+                    velocities = alpha * velocities
+                    efforts = alpha * efforts
                 body_command = JointCommandOutput(
                     joint_names=list(G1_JOINT_NAMES),
                     positions=self.last_targets,

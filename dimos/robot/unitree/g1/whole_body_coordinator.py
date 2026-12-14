@@ -42,6 +42,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
+from dimos.robot.unitree.g1.commissioning import StandBodySpec, StandPreview
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_history import PublishedControlFrame, PublishedControlHistory
 from dimos.robot.unitree.g1.policy_handover import (
@@ -52,6 +53,7 @@ from dimos.robot.unitree.g1.policy_handover import (
     screen_command,
 )
 from dimos.robot.unitree.g1.support import G1SupportState
+from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action, ActionContext, ActionProvider, ActionResult
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
@@ -110,6 +112,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     g1_odom: In[Odometry]
     g1_support_state: In[G1SupportState]
     object_contacts: In[KitchenFrame]
+    workspace_estimate: In[WorkspaceEstimate]
     policy_command_record: Out[PolicyCommandRecord]
     g1_fault: In[String]
     body_tracking: In[BodyTrackingSnapshot]
@@ -375,6 +378,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 or stream
                 in {
                     "object_contacts",
+                    "workspace_estimate",
                     "head_pose",
                     "left_cartesian_command",
                     "right_cartesian_command",
@@ -696,6 +700,7 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
     """The same coordinator with declared Dex1 connection ports on both wrists."""
 
     config: G1Dex1MotorCoordinatorConfig
+    stand_body: StandBodySpec | None = None
     left_dex1_position_command: Out[JointState]
     right_dex1_position_command: Out[JointState]
     left_dex1_joint_state: In[JointState]
@@ -713,7 +718,54 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
             if "tote_action_bundle" in cfg.params:
                 raise ValueError("Select the tote action bundle in one place")
             cfg = replace(cfg, params={**cfg.params, "tote_action_bundle": bundle})
-        return super()._create_task_from_config(cfg)
+        task = super()._create_task_from_config(cfg)
+        preview = getattr(task, "preview", None)
+        if isinstance(preview, StandPreview):
+            preview.body = self.stand_body
+        return task
+
+    @rpc
+    def task_invoke(self, task_name: str, method: str, kwargs: dict[str, Any] | None = None) -> Any:
+        """A hardware ownership query can take many ticks. Never wait for it under a tick lock."""
+        if method != "activate":
+            return super().task_invoke(task_name, method, kwargs)
+        with self._intent_lock, self._task_lock:
+            task = self._tasks.get(task_name)
+            preview = getattr(task, "preview", None)
+            if task is not None and isinstance(preview, StandPreview):
+                if preview.checking:
+                    return False
+                if preview.blocked(time.perf_counter()) or not getattr(task, "dry_run", False):
+                    return self._invoke_declared(task, task_name, method, dict(kwargs or {}))
+                body = preview.body
+                generation = preview.generation
+                preview.checking = True
+        if task is None or not isinstance(preview, StandPreview):
+            return super().task_invoke(task_name, method, kwargs)
+        assert body is not None
+
+        # A concurrent stop, re-arm or invalid sample must invalidate the
+        # check, even if a new preview is already ready when it returns.
+        problem = None
+        try:
+            body.prepare_supported_stand()
+        except Exception as error:
+            problem = f"Standing authorization rejected: {error}"
+        with self._intent_lock, self._task_lock:
+            preview.checking = False
+            if self._tasks.get(task_name) is not task or generation != preview.generation:
+                return False
+            if problem is not None:
+                preview.reset(problem)
+                return False
+            self._cancel_handover("Operator activation changed")
+            preview.verified = True
+            try:
+                # The declared command rechecks phase, body, age and pose
+                # under the same lock as arbitration and publication.
+                return self._invoke_declared(task, task_name, method, dict(kwargs or {}))
+            finally:
+                preview.verified = False
 
     def _action_owner(self) -> ActionProvider:
         if not isinstance(self._whole_body_task, ActionProvider):

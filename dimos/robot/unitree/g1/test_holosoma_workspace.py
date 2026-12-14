@@ -1,0 +1,471 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Tracker routing, lifecycle, sparse controller input and fail-closed output."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import importlib.util
+import threading
+from typing import Any
+
+import numpy as np
+import pytest
+from pytest_mock import MockerFixture
+from scipy.spatial.transform import Rotation
+
+if importlib.util.find_spec("holosoma_inference") is None:
+    pytest.skip("Requires dimos[holosoma]", allow_module_level=True)
+pytest.importorskip("onnx")
+
+from dimos.control.holosoma.policy import MotorTargets
+from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
+from dimos.manipulation.grasping.tote import TableFixture
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.unitree.g1._test_holosoma import (
+    CoordinatorFixture,
+    coordinator as coordinator,
+    feedback,
+    learned_planner as learned_planner,
+    tracker as tracker,
+)
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.control_safety import G1ControlError
+from dimos.robot.unitree.g1.test_tote_actions import scene as tote_scene
+from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
+from dimos.robot.unitree.g1.workspace import (
+    WorkspaceEstimate,
+    WorkspaceVision,
+    simulated_calibration,
+)
+from dimos.simulation.scenes.kitchen_living._test_optics import OverheadCamera
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
+from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
+from dimos.simulation.scenes.kitchen_living.table import REHEARSAL
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"root_source": "workspace", "root_alignment_source": "survey"}], indirect=True
+)
+@pytest.mark.parametrize("imu_first", [False, True])
+def test_independent_sensor_callbacks_wait_for_both_pelvis_samples(
+    coordinator: CoordinatorFixture, imu_first: bool
+) -> None:
+    c, sent, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(task, G1HolosomaTask)
+    loop = c._tick_loop
+    assert loop is not None
+    clock.return_value += 0.006
+    feedback(c, q, stamp=1.006, root=False)
+    received = clock.return_value
+    c.g1_odom.transport.publish(
+        Odometry(
+            ts=1.02,
+            frame_id="episode",
+            child_frame_id="pelvis",
+            pose=Pose(position=[2.02, 3, 0.8]),
+            twist=Twist(linear=[1, 0, 0]),
+        )
+    )
+    assert task.localization.pending is not None
+    joints = JointState(ts=1.021, name=G1_JOINT_NAMES, position=q.tolist(), velocity=[0.0] * 29)
+    imu = Imu(ts=1.021, frame_id="pelvis")
+    updates: list[Callable[[], None]] = [
+        lambda: c.g1_joint_state.transport.publish(joints),
+        lambda: c.g1_imu.transport.publish(imu),
+    ]
+    if imu_first:
+        updates.reverse()
+    clock.return_value += 0.014
+    assert task.localization.odom is not None
+    for publish in updates:
+        assert task.localization.odom.ts == 1
+        publish()
+    assert task.localization.odom.ts == 1.02
+    assert task.localization.received_at == received
+    assert task.localization.pending is None
+    before = len(sent)
+    loop._tick()
+    assert task.fault_reason is None
+    assert len(sent) == before + 1
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [{"root_source": "pointlio", "root_alignment_source": "simulator_truth_once"}],
+    indirect=True,
+)
+@pytest.mark.parametrize("fault", [None, "jump", "gap", "expired", "backlog"])
+def test_root_can_precede_its_gyro_without_extending_freshness_or_bypassing_checks(
+    coordinator: CoordinatorFixture, fault: str | None
+) -> None:
+    c, sent, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(task, G1HolosomaTask)
+    loop = c._tick_loop
+    assert loop is not None
+    clock.return_value += 0.018
+    feedback(c, q, stamp=1.018, root=False)
+    clock.return_value += 0.002
+    received = clock.return_value
+    root = Odometry(
+        ts=1.02,
+        frame_id="episode",
+        child_frame_id="pelvis",
+        pose=Pose(position=[2.5 if fault == "jump" else 2.02, 3, 0.8]),
+        twist=Twist(linear=[1, 0, 0]),
+    )
+    c.g1_odom.transport.publish(root)
+    assert task.localization.odom is not None and task.localization.odom.ts == 1.0
+    assert task.localization.deferred == 1
+    assert task.localization.max_gyro_lag_s == pytest.approx(0.002)
+    before = len(sent)
+    clock.return_value += 0.16 if fault == "expired" else 0.002
+    if fault == "backlog":
+        c.g1_odom.transport.publish(Odometry(ts=1.024, frame_id="episode", child_frame_id="pelvis"))
+    else:
+        c.g1_imu.transport.publish(Imu(ts=1.041 if fault == "gap" else 1.022, frame_id="pelvis"))
+    loop._tick()
+    if fault is None:
+        assert task.localization.odom.ts == 1.02
+        assert task.localization.received_at == received
+        assert task.localization.pending is None
+        assert task.fault_reason is None
+        assert len(sent) == before + 1
+        return
+    assert task.fault_reason is not None
+    assert {
+        "jump": "discontinuity",
+        "gap": "gyro capture gap",
+        "expired": "expired",
+        "backlog": "preceding root",
+    }[fault] in (task.fault_reason or "")
+    assert len(sent) == before
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [
+        dict(
+            with_grippers=True,
+            interactive_kitchen=True,
+            root_source="workspace",
+            root_alignment_source="survey",
+        )
+    ],
+    indirect=True,
+)
+def test_workspace_ignores_truth_even_during_sensor_loss(
+    coordinator: CoordinatorFixture, mocker: MockerFixture
+) -> None:
+    c, _, clock, _, _ = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(task, G1HolosomaTask)
+    loop = c._tick_loop
+    assert loop is not None
+    assert task.kitchen is not None
+    totes = task.kitchen.totes
+    wall = mocker.patch("time.time", return_value=100.0)
+    truth = KitchenFrame(objects=(tote_scene(),))
+    c.object_contacts.transport.publish(truth)
+    assert totes.latest is None
+    layout = TableFixture.model_validate_json(REHEARSAL.read_bytes())
+    sample = WorkspaceEstimate(
+        ts=99.99,
+        frame_id="episode",
+        position_m=(-0.47, 0.08, layout.surface.height),
+        orientation_xyzw=(0, 0, 0, 1),
+        velocity_m_s=(0, 0, 0),
+        angular_speed_rad_s=0,
+        grip_n=(0, 0),
+        jaws_open=True,
+        clearance_m=0,
+        support="resting",
+        layout=layout,
+    )
+    c.workspace_estimate.transport.publish(sample)
+    observed = totes.latest
+    assert observed is not None
+    assert observed.observation.time == pytest.approx(clock.return_value - 0.01)
+    assert observed.observation.support_force is None
+    assert observed.observation.visual_support == "resting"
+    task.on_object_contacts(truth, clock.return_value)
+    assert totes.latest is observed
+    c.workspace_estimate.transport.publish(sample.model_copy(update={"frame_id": "other"}))
+    assert "different frames" in (totes.problem or "")
+    wall.return_value += 0.25
+    clock.return_value += 0.25
+    c.workspace_estimate.transport.publish(sample.model_copy(update={"ts": 100.01}))
+    c.object_contacts.transport.publish(truth)
+    assert "Expired" in (totes.problem or "") and totes.latest is observed
+    c.workspace_estimate.transport.publish(sample.model_copy(update={"ts": 100.25}))
+    assert totes.problem is None and totes.latest is not observed
+
+
+def _physical(mode: str) -> dict[str, Any]:
+    return dict(
+        with_grippers=True,
+        simulation=False,
+        commissioning=mode,
+        root_source="workspace",
+        root_alignment_source="survey",
+        root_frame="workspace",
+        pelvis_frame="pelvis",
+        root_timeout=0.075,
+        auto_arm=False,
+        auto_dry_run=True,
+        default_ramp_seconds=3.0,
+    )
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [_physical("supported_stand"), _physical("shadow")], indirect=True
+)
+def test_commissioning_preview_cannot_move_the_g1(
+    coordinator: CoordinatorFixture, mocker: MockerFixture
+) -> None:
+    c, sent, clock, tracker, q = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(c, G1Dex1MotorCoordinator)
+    assert isinstance(task, G1HolosomaTask) and task.preview is not None
+    loop = c._tick_loop
+    assert loop is not None
+    assert not task.can_command()
+    assert not sent and not task.activate()
+    body = task.preview.body = mocker.Mock()
+    stationary = MotorTargets(q, np.zeros(29), np.zeros(29), task.kp, task.kd)
+    step = mocker.patch.object(tracker, "step", return_value=stationary)
+    with pytest.raises(G1ControlError, match="operator Activate"):
+        c.task_invoke("holosoma", "set_dry_run", {"enabled": False})
+    with pytest.raises(ValueError, match="three-second"):
+        c.task_invoke("holosoma", "arm", {"ramp_seconds": 0.0})
+    assert c.task_invoke("holosoma", "arm")
+    hands: list[JointState] = []
+    with ExitStack() as cleanup:
+        cleanup.callback(c.left_dex1_position_command.subscribe(hands.append))
+        cleanup.callback(c.right_dex1_position_command.subscribe(hands.append))
+        for i in range(1, 206):
+            clock.return_value = 10 + i / 50
+            feedback(c, q, stamp=1 + i / 50, speed=0.0)
+            c.left_gripper_command.transport.publish(Float32(1.0))
+            loop._tick()
+            if i == 193:
+                assert not c.task_invoke("holosoma", "activate")
+                body.prepare_supported_stand.assert_not_called()
+        assert step.call_count >= 50
+        status = c.task_invoke("holosoma", "status")
+        assert status["preview"]["samples"] >= 50
+        assert status["dry_run"] and not status["motor_output_enabled"]
+        assert not hands and not sent
+        if status["commissioning"] == "shadow":
+            assert not c.task_invoke("holosoma", "activate")
+            body.prepare_supported_stand.assert_not_called()
+            assert "disabled at launch" in (task.reason or "")
+            return
+        reset = mocker.spy(tracker, "reset")
+        assert c.task_invoke("holosoma", "activate")
+        reset.assert_not_called()
+        body.prepare_supported_stand.assert_called_once_with()
+        assert not sent and task.can_command()
+        for i in range(206, 364):
+            clock.return_value = 10 + i / 50
+            feedback(c, q, stamp=1 + i / 50, speed=0.0)
+            c.left_gripper_command.transport.publish(Float32(1.0))
+            loop._tick()
+            assert task.fault_reason is None
+            assert np.allclose(sent[-1].q, q)
+        assert not hands
+        before = len(sent)
+        clock.return_value += 0.02
+        feedback(c, q, stamp=1 + 364 / 50, speed=0.35)
+        loop._tick()
+        assert "stationary" in (task.fault_reason or "")
+        assert not task.can_command()
+        assert len(sent) == before
+        c.set_estop(True)
+        assert not task.arm()
+        assert not task.activate()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize("coordinator", [_physical("supported_stand")], indirect=True)
+@pytest.mark.parametrize("during", ["ticks", "stop", "stale", "reset"])
+def test_ownership_check_preserves_feedback_and_never_resurrects_a_preview(
+    coordinator: CoordinatorFixture, mocker: MockerFixture, during: str
+) -> None:
+    c, sent, clock, tracker, q = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(c, G1Dex1MotorCoordinator)
+    assert isinstance(task, G1HolosomaTask) and task.preview is not None
+    loop = c._tick_loop
+    assert loop is not None
+    preview = task.preview
+    body = preview.body = mocker.Mock()
+    stationary = MotorTargets(q, np.zeros(29), np.zeros(29), task.kp, task.kd)
+    mocker.patch.object(tracker, "step", return_value=stationary)
+    started, release = threading.Event(), threading.Event()
+
+    def ownership() -> None:
+        started.set()
+        assert release.wait(5)
+
+    def advance(i: int) -> None:
+        clock.return_value = 10 + i / 50
+        feedback(c, q, stamp=1 + i / 50, speed=0.0)
+        loop._tick()
+
+    body.prepare_supported_stand.side_effect = ownership
+    assert c.task_invoke("holosoma", "arm")
+    for i in range(1, 206):
+        advance(i)
+    assert preview.samples >= 50 and not sent
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        activating = pool.submit(c.task_invoke, "holosoma", "activate")
+        try:
+            assert started.wait(2)
+            if during == "stop":
+                pool.submit(c.set_estop, True).result(timeout=2)
+            elif during == "stale":
+                clock.return_value += 0.1
+            else:
+                # More than the 40 ms freshness budget passes in the external
+                # check. Feedback and operator cancellation must still run.
+                for i in range(206, 211):
+                    pool.submit(advance, i).result(timeout=2)
+                assert not pool.submit(c.task_invoke, "holosoma", "activate").result(timeout=2)
+                if during == "reset":
+                    assert c.task_invoke("holosoma", "disarm")
+                    assert c.task_invoke("holosoma", "arm")
+                    for i in range(211, 420):
+                        advance(i)
+            assert not sent and not task.can_command()
+        finally:
+            release.set()
+        assert activating.result(timeout=2) is (during == "ticks")
+    body.prepare_supported_stand.assert_called_once_with()
+    assert task.can_command() is (during == "ticks")
+    assert not sent
+
+
+@pytest.mark.self_hosted
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{**_physical("supported_stand"), "real_checkpoint": True}], indirect=True
+)
+def test_native_stand_keeps_zero_padding_transient_off_the_wire(
+    coordinator: CoordinatorFixture, mocker: MockerFixture
+) -> None:
+    """Run the shipped weights with a stationary measured fixture and an isolated motor bus."""
+    c, sent, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(c, G1Dex1MotorCoordinator)
+    assert isinstance(task, G1HolosomaTask) and task.preview is not None
+    loop = c._tick_loop
+    assert loop is not None
+    task.preview.body = mocker.Mock()
+    assert c.task_invoke("holosoma", "arm")
+    errors = []
+    for i in range(1, 391):
+        clock.return_value = 10 + i / 50
+        feedback(c, q, stamp=1 + i / 50, speed=0.0)
+        loop._tick()
+        assert task.fault_reason is None
+        if i <= 230:
+            assert not sent
+            errors.append(np.max(np.abs(np.array(task.last_targets) - q)))
+        if i == 230:
+            assert c.task_invoke("holosoma", "activate"), task.status()
+    assert max(errors) > 0.45
+    assert len(sent) == 160
+    assert np.allclose(sent[0].q, q)
+    assert np.max(np.abs(np.diff([cmd.q for cmd in sent], axis=0))) < 0.01
+    assert np.max(np.abs(sent[-1].q - q)) < 0.45
+    c.set_estop(True)
+    assert not task.can_command()
+    assert not task.activate()
+
+
+@pytest.mark.self_hosted
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [
+        {**_physical("shadow"), "real_checkpoint": True, "initial_root": False},
+    ],
+    indirect=True,
+)
+def test_native_shadow_uses_30hz_rgbd_localization_without_motion(
+    coordinator: CoordinatorFixture,
+) -> None:
+    """Feed optical pelvis estimates to the real checkpoint over the isolated coordinator."""
+    c, sent, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(c, G1Dex1MotorCoordinator)
+    assert isinstance(task, G1HolosomaTask) and task.preview is not None
+    loop = c._tick_loop
+    assert loop is not None
+    layout = TableFixture.model_validate_json(REHEARSAL.read_bytes())
+    rig = simulated_calibration(layout)
+    camera = OverheadCamera(OpticalNoise(seed=36, missing_fraction=0.07, depth_sigma_m=0.0014))
+    vision = WorkspaceVision(rig, layout, "pelvis", camera.info)
+    pose = vision.tracker.fk.world(q, np.array([0.11, 0.07, 0.79]), np.array([1.0, 0, 0, 0]))
+    torso = Rotation.from_quat(pose.orientations[1], scalar_first=True)
+    tag = rig.torso
+    marks = {tag.marker_id: (pose.positions[1] + torso.apply(tag.offset_m), torso)}
+    hands: list[Any] = []
+    with ExitStack() as cleanup:
+        cleanup.callback(c.left_dex1_position_command.subscribe(hands.append))
+        cleanup.callback(c.right_dex1_position_command.subscribe(hands.append))
+        frame = -1
+        for tick in range(1, 243):
+            clock.return_value = 10 + tick / 50
+            feedback(c, q, stamp=1 + tick / 50, root=False)
+            # A separate 30 Hz imager contributes 20 ms after the exposure.
+            number = (tick - 1) * 30 // 50
+            if number > frame:
+                frame = number
+                stamp = 1 + number / 30
+                rgb, depth = camera.capture(stamp, stamp - 1, marks)
+                reading = vision.observe(
+                    rgb,
+                    depth,
+                    Imu(ts=stamp, frame_id="pelvis"),
+                    JointState(ts=stamp, name=G1_JOINT_NAMES, position=q.tolist()),
+                    None,
+                    None,
+                )
+                assert reading.odometry is not None, reading.rejected
+                c.g1_odom.transport.publish(reading.odometry)
+            loop._tick()
+            if tick == 5:
+                assert c.task_invoke("holosoma", "arm"), task.status()
+            assert task.fault_reason is None, task.status()
+        status = c.task_invoke("holosoma", "status")
+        assert status["preview"]["samples"] >= 50, status["preview"]
+        assert status["dry_run"] and not status["motor_output_enabled"]
+        assert not c.task_invoke("holosoma", "activate")
+        assert not sent and not hands

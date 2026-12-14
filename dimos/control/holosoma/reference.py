@@ -25,13 +25,69 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import (
     CONTROL_RATE,
+    JOINT_NAMES,
     FloatArray,
     KeypointPoses,
+    MotorTargets,
     SparseReference,
     finite,
     keypoint_arrays,
     quaternion,
 )
+
+# Both seven-joint arms are contiguous at the end of the G1 control order.
+_ARMS = slice(JOINT_NAMES.index("left_shoulder_pitch_joint"), None)
+
+
+@dataclass(frozen=True)
+class ArmReturn:
+    """Hand off from a manipulation pose to free walking without a step in arm effort.
+
+    Switching from sparse wrist tracking to joint tracking changes the policy
+    output even if the first joint reference is exactly the measured pose.
+    Crossfade the two bounded arm commands briefly. Keep the arms up for the
+    first step before easing into the planner's swing, so the fingers have
+    time to move away from the table. The legs and waist follow every input.
+    """
+
+    measured: FloatArray
+    previous: MotorTargets
+
+    _COMMAND_S = 0.42
+    _CLEARANCE_S = 0.55
+    _RETURN_S = 2.15
+
+    @classmethod
+    def from_pose(cls, joints: FloatArray, previous: MotorTargets) -> "ArmReturn":
+        return cls(joints[_ARMS].copy(), previous)
+
+    def apply_reference(self, joints: FloatArray, frame: int) -> None:
+        # Use the same timeline throughout the lookahead, before computing dq.
+        times = (frame + np.arange(len(joints))) / CONTROL_RATE
+        weight = minimum_jerk((times - self._CLEARANCE_S) / self._RETURN_S)
+        arms = joints[:, _ARMS]
+        arms[:] = self.measured + weight[:, None] * (arms - self.measured)
+
+    def apply_command(self, frame: int, q: FloatArray, dq: FloatArray, tau: FloatArray) -> None:
+        if frame >= CONTROL_RATE * self._COMMAND_S:
+            return
+        weight = float(minimum_jerk(np.asarray(frame / (CONTROL_RATE * self._COMMAND_S))))
+        # Interpolate all three fields together. A position target at a
+        # joint bound can carry part of the same PD effort in dq or tau.
+        for current, prior in (
+            (q, self.previous.q),
+            (dq, self.previous.dq),
+            (tau, self.previous.tau),
+        ):
+            # Even a weighted sum of *equal* limits can round one ULP
+            # outside them. Stay inside the two already validated endpoints.
+            start, end = prior[_ARMS], current[_ARMS]
+            current[_ARMS] = np.clip(
+                start + weight * (end - start), np.minimum(start, end), np.maximum(start, end)
+            )
+
+    def remaining(self, frame: int) -> float:
+        return max(0.0, self._CLEARANCE_S + self._RETURN_S - frame / CONTROL_RATE)
 
 
 def _controlled(desired: SparseReference) -> dict[str, int]:

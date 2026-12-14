@@ -24,6 +24,7 @@ from dimos.control.holosoma.models import MODEL_DIR, Variant
 from dimos.control.holosoma.policy import CONTROL_RATE, FloatArray
 from dimos.control.sonic.models import sonic_model_directory
 from dimos.protocol.service.spec import BaseConfig
+from dimos.robot.unitree.g1.commissioning import CommissioningMode
 
 
 class HolosomaConfig(BaseConfig):
@@ -31,13 +32,16 @@ class HolosomaConfig(BaseConfig):
     motion_directory: Path = MODEL_DIR / "motions"
     variant: Variant = "local"
     simulation: bool = False
+    commissioning: CommissioningMode | None = None
     source: str = "g1"
     learned_reference: bool = False
     reference_planner_path: Path = Field(
         default_factory=lambda: sonic_model_directory() / "planner_sonic.onnx"
     )
-    root_source: Literal["simulator_truth", "pointlio"] = "simulator_truth"
-    root_alignment_source: Literal["simulator_truth", "simulator_truth_once"] = "simulator_truth"
+    root_source: Literal["simulator_truth", "pointlio", "workspace"] = "simulator_truth"
+    root_alignment_source: Literal["simulator_truth", "simulator_truth_once", "survey"] = (
+        "simulator_truth"
+    )
     root_frame: str = ""
     pelvis_frame: str = ""
     root_timeout: float = Field(default=0.15, gt=0.0)
@@ -67,14 +71,40 @@ class HolosomaConfig(BaseConfig):
         if self.interactive_kitchen and not (
             self.simulation
             and self.variant == "global_mocap"
-            and self.root_source == "simulator_truth"
+            and self.root_source in ("simulator_truth", "workspace")
         ):
-            raise ValueError("Measured kitchen actions require GlobalMocap simulator truth")
-        expected = "simulator_truth_once" if self.root_source == "pointlio" else "simulator_truth"
+            raise ValueError(
+                "GlobalMocap interaction requires simulator truth or a tracked workspace in simulation"
+            )
+        expected = {
+            "pointlio": "simulator_truth_once",
+            "workspace": "survey",
+            "simulator_truth": "simulator_truth",
+        }[self.root_source]
+        if self.root_source == "workspace" and (
+            self.variant != "global_mocap"
+            or not self.root_frame
+            or not self.pelvis_frame
+            or (not self.simulation and self.root_frame != "workspace")
+        ):
+            raise ValueError("Expected GlobalMocap with a surveyed workspace and named pelvis")
         if self.root_alignment_source != expected:
             raise ValueError(f"{self.root_source} requires root_alignment_source={expected}")
         if self.root_source == "pointlio" and (not self.simulation or self.variant == "local"):
             raise ValueError("Point-LIO control is currently a Global simulation qualification")
+        if self.commissioning and (
+            self.simulation
+            or self.root_source != "workspace"
+            or self.auto_arm
+            or not self.auto_dry_run
+            or self.learned_reference
+            or self.default_ramp_seconds < 3
+            or self.root_timeout > 0.075
+        ):
+            raise ValueError(
+                "Commissioning requires measured workspace localization, a 75 ms or shorter "
+                "root deadline, operator activation, dry run and at least a three-second ramp"
+            )
         return self
 
     def bounded_drive(self, values: FloatArray) -> FloatArray:

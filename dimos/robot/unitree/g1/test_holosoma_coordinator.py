@@ -20,7 +20,7 @@ from contextlib import ExitStack
 import importlib.util
 import time
 from typing import Any
-from unittest.mock import MagicMock, PropertyMock
+from unittest.mock import MagicMock
 
 import numpy as np
 from numpy.typing import NDArray
@@ -33,13 +33,8 @@ if importlib.util.find_spec("holosoma_inference") is None:
 pytest.importorskip("onnx")
 
 from dimos.control._control_test_helpers import LocalTransport
-from dimos.control.contract.limits import PD_INTERFACES
-from dimos.control.coordinator import TaskConfig
 from dimos.control.holosoma.policy import JOINT_NAMES, KeypointPoses, MotorTargets, Tracker
-from dimos.control.holosoma.test_policy import tracker as tracker
 from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
-from dimos.control.tick_loop import TickLoop
-from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -47,15 +42,16 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
-from dimos.robot.unitree.g1._test_reference_helpers import (
+from dimos.robot.unitree.g1._test_holosoma import (
+    coordinator as coordinator,
+    feedback,
     learned_planner as learned_planner,
+    tracker as tracker,
 )
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage, ReferenceUpdate
 from dimos.robot.unitree.g1.test_tin_actions import tin_sample
 from dimos.robot.unitree.g1.test_tote_actions import scene as tote_scene
@@ -230,102 +226,6 @@ def test_stale_gripper_cancels_program_without_falling_back_to_direct_control(co
     assert state["tote_execution"]["reason"] == "Gripper feedback expired"
     assert state["world_trajectory"] is None
     assert commands == []
-
-
-def feedback(
-    c: G1MotorCoordinator,
-    q: NDArray[np.float64],
-    *,
-    stamp: float = 1.0,
-    root: bool = True,
-    yaw: float = 0.0,
-    position: tuple[float, float, float] = (2, 3, 0.8),
-) -> None:
-    c.g1_joint_state.transport.publish(
-        JointState(ts=stamp, name=G1_JOINT_NAMES, position=q.tolist(), velocity=[0.0] * 29)
-    )
-    c.g1_imu.transport.publish(Imu(ts=stamp, frame_id="pelvis"))
-    if isinstance(c, G1Dex1MotorCoordinator):
-        for side in ("left", "right"):
-            getattr(c, f"{side}_dex1_joint_state").transport.publish(
-                JointState(
-                    ts=stamp,
-                    name=[f"{side}_dex1/finger_1", f"{side}_dex1/finger_2"],
-                    position=[0.02, 0.02],
-                    velocity=[0.0, 0.0],
-                )
-            )
-    if root:
-        c.g1_odom.transport.publish(
-            Odometry(
-                ts=stamp,
-                frame_id="episode",
-                child_frame_id="pelvis",
-                pose=Pose(position=position, orientation=Rotation.from_euler("z", yaw).as_quat()),
-                twist=Twist(linear=[1, 0, 0]),
-            )
-        )
-
-
-@pytest.fixture
-def coordinator(tracker, mocker, tmp_path, request, learned_planner):
-    overrides = dict(getattr(request, "param", {}))
-    initial_root = overrides.pop("initial_root", True)
-    initial_yaw = overrides.pop("initial_yaw", 0.0)
-    grippers = overrides.pop("with_grippers", False)
-    clock = mocker.patch("time.perf_counter", return_value=10.0)
-    mocker.patch("time.monotonic", side_effect=lambda: clock.return_value)
-    mocker.patch.object(TickLoop, "start")
-    mocker.patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
-    module = "dimos.control.tasks.g1_holosoma_task.g1_holosoma_task"
-    mocker.patch(f"{module}.setup_models")
-    mocker.patch(f"{module}.Tracker", return_value=tracker)
-    coordinator_type = G1Dex1MotorCoordinator if grippers else G1MotorCoordinator
-    c = coordinator_type(
-        tick_rate=50,
-        connections=[
-            G1WholeBodyConnectionConfig(joint_commands={n: PD_INTERFACES for n in G1_JOINT_NAMES}),
-            *(
-                [Dex1Config(side=side, source=f"{side}_dex1") for side in ("left", "right")]
-                if grippers
-                else []
-            ),
-        ],
-        tasks=[
-            TaskConfig(
-                name="holosoma",
-                type="g1_holosoma",
-                joint_names=G1_JOINT_NAMES,
-                auto_start=True,
-                params={
-                    "simulation": True,
-                    "variant": tracker.variant,
-                    "auto_arm": True,
-                    "auto_dry_run": False,
-                    "default_ramp_seconds": 0.0,
-                    "motion_directory": tmp_path,
-                    "root_frame": "episode",
-                    "pelvis_frame": "pelvis",
-                    **({"gripper_sources": ("left_dex1", "right_dex1")} if grippers else {}),
-                    **overrides,
-                },
-            )
-        ],
-    )
-    for port in [*c.inputs, *c.outputs]:
-        c.set_transport(port, LocalTransport())
-    sent = []
-    unsubscribe = c.g1_motor_command.subscribe(sent.append)
-    order = [tracker.contract.dof_names.index(name) for name in JOINT_NAMES]
-    q = np.asarray(tracker.contract.default_joint_pos)[order]
-    try:
-        c.start()
-        feedback(c, q, root=initial_root, yaw=initial_yaw)
-        c._tick_loop._tick()
-        yield c, sent, clock, tracker, q
-    finally:
-        unsubscribe()
-        c.stop()
 
 
 @pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
@@ -1463,7 +1363,7 @@ def test_root_received_after_tick_snapshot_is_not_expired(coordinator, mocker):
         # A callback wins the task lock after TickLoop built CoordinatorState.
         clock.return_value += 0.002
         feedback(c, q, stamp=1.022)
-        assert task.odom_at > c._tick_loop._last_tick_time
+        assert task.localization.received_at > c._tick_loop._last_tick_time
         return read_sensors()
 
     mocker.patch.object(c._tick_loop, "_read_all_sensors", side_effect=receive_before_compute)
