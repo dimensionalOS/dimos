@@ -977,6 +977,12 @@ def test_a_launch_records_where_history_recordings_says(
     assert recording_dir_of_a_launch(client, spawn, checkout) == Path(folder)
     assert "DIMOS_RECORDINGS_DIR" not in spawn.call_args.args[3]
     assert client.post("/active/stop").status_code == 200
+    # only the variable names a folder: the gateway answers it, and a run records there
+    by_variable = tmp_path / "by_variable"
+    monkeypatch.setenv("DIMOS_RECORDINGS_DIR", str(by_variable))
+    assert client.get("/history/recordings").json() == {"path": str(by_variable)}
+    assert recording_dir_of_a_launch(client, spawn, checkout) == by_variable
+    assert client.post("/active/stop").status_code == 200
     # Desktop 0.2.289 and older: config.yaml and the gateway's DIMOS_RECORDINGS_DIR both hold its written default
     old_default = tmp_path / "dimos_home" / "recordings"
     (tmp_path / "dimos_home").mkdir(exist_ok=True)

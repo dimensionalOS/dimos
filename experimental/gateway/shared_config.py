@@ -28,7 +28,6 @@ from dimos.utils import desktop_settings
 class SharedConfig:
     home: Path
     socket: str | None
-    recordings_dir: str | None
     zenoh_namespace: str | None
     zenoh_connect: str | None
     zenoh_gossip: bool | None
@@ -48,7 +47,6 @@ def shared_config() -> SharedConfig:
     return SharedConfig(
         home=home,
         socket=pick("socket", "dimos-gateway", "socket"),
-        recordings_dir=pick("recordingsDir", "recordings", "dir"),
         zenoh_namespace=pick("zenohNamespace", "zenoh", "namespace"),
         zenoh_connect=pick("zenohConnect", "zenoh", "connect"),
         zenoh_gossip=pick(None, "zenoh", "gossip"),

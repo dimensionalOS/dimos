@@ -64,7 +64,11 @@ def generated(text: str, spec: dict[str, Any]) -> str:
     lines = without(without(text.splitlines(), "responses"), "components")
     start = lines.index("provides:")
     # provides ends at the next top-level line (a comment above a key counts)
-    end = next(i for i in range(start + 1, len(lines)) if lines[i][:1] not in ("", " "))
+    end = next(
+        line_index
+        for line_index in range(start + 1, len(lines))
+        if lines[line_index][:1] not in ("", " ")
+    )
     out: list[str] = []
     path = method = None
     for line in lines[start + 1 : end]:

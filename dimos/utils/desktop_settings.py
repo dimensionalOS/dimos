@@ -72,19 +72,14 @@ def setting(
     return None if value == "" else value
 
 
-def recordings_dir(default: Path) -> Path:
-    """DIMOS_APP's recordingsDir, else DIMOS_RECORDINGS_DIR, else config.yaml's recordings.dir, else `default`."""
+def recordings_dir(default: Path, checkout: Path = DIMOS_PROJECT_ROOT) -> Path:
+    """DIMOS_APP's recordingsDir, else DIMOS_RECORDINGS_DIR, else config.yaml's recordings.dir (relative: under `checkout`), else `default`."""
     app = app_env()
     if app.get("recordingsDir"):
-        return _under_checkout(app["recordingsDir"])
+        return checkout / Path(str(app["recordingsDir"])).expanduser()
     if os.environ.get("DIMOS_RECORDINGS_DIR"):
         return Path(os.environ["DIMOS_RECORDINGS_DIR"]).expanduser()
     recordings = config_yaml(home(app)).get("recordings")
     if isinstance(recordings, dict) and recordings.get("dir"):
-        return _under_checkout(recordings["dir"])
+        return checkout / Path(str(recordings["dir"])).expanduser()
     return default
-
-
-def _under_checkout(folder: Any) -> Path:
-    # Desktop's folder; a relative one is under the checkout, as the gateway reads it
-    return DIMOS_PROJECT_ROOT / Path(str(folder)).expanduser()
