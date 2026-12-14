@@ -17,12 +17,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 import time
 from typing import Any, Literal
 import uuid
 
 import numpy as np
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from reactivex.disposable import Disposable
 from typing_extensions import Self
 
@@ -61,7 +62,11 @@ from dimos.robot.manipulators.openyam.config import (
     OPENYAM_POLICY_TCP,
     OPENYAM_TEACH_DAMPING as OPENYAM_TEACH_DAMPING,
 )
+from dimos.robot.manipulators.openyam.joint_correction import JointCorrection
 from dimos.robot.manipulators.openyam.joints import OPENYAM_ARM_JOINTS
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 # Reviewed policy plant: q_des, zero dq_des and no gravity feedforward.
 _KP = (50, 60, 50, 25, 15, 10)
@@ -101,6 +106,10 @@ class OpenYamConnectionConfig(DamiaoConnectionConfig):
     ee_mode: Literal["pose", "position"] = "pose"
     model_uri: str = OPENYAM_POLICY_MODEL_URI
     model_sha256: str | None = None
+    #: The arm's joint correction (``joint_correction.py``): "off", or the path of a
+    #: ``joint_correction.json``. Joint states and tf then carry the true angles, and
+    #: joint and end-effector targets are taken as true angles and poses.
+    joint_correction: str = Field(default="off", min_length=1)
 
     @model_validator(mode="after")
     def _set_model(self) -> Self:
@@ -143,6 +152,9 @@ class OpenYamConnection(DamiaoConnection):
         self._policy_write_until: float | None = None
         self._last_submitted: Goal | None = None
         self._idle_goal: Goal | None = None
+        self._correction: JointCorrection | None = None
+        self._arm_index: list[int] = []
+        self._encoder: tuple[float, ...] = ()
 
     @property
     def _uses_policy(self) -> bool:
@@ -153,8 +165,56 @@ class OpenYamConnection(DamiaoConnection):
             return OpenYamPolicyArm(self.robot, ports)
         return super()._make_arm(ports)
 
+    def _load_correction(self) -> None:
+        source = self.config.joint_correction
+        self._arm_index = [self.joint_names.index(name) for name in OPENYAM_ARM_JOINTS]
+        if source == "off":
+            self._correction = None
+            return
+        assert self.config.model is not None
+        self._correction = JointCorrection.load(
+            Path(source).expanduser(), self.config.model, OPENYAM_ARM_JOINTS
+        )
+        logger.info(f"OpenYAM joint correction from {source}: {self._correction.describe()}")
+
+    @rpc
+    def joint_correction(self) -> dict[str, object] | None:
+        """The joint correction in use: its joints, offsets, compliances and file; None if off."""
+        correction = self._correction
+        if correction is None:
+            return None
+        return {
+            "joints": list(correction.joints),
+            "offset_rad": correction.offset_rad.tolist(),
+            "compliance_rad_per_nm": correction.compliance_rad_per_nm.tolist(),
+            "source": correction.source,
+        }
+
+    def _true(self, encoder: Vector) -> Vector:
+        if self._correction is None:
+            return encoder
+        return tuple(self._correction.true_from_encoder(encoder).tolist())
+
+    def _to_encoder(self, values: Values) -> Values:
+        """``values`` with the arm's true-angle targets made encoder targets."""
+        correction = self._correction
+        prefix = f"{self.config.source}/"
+        keys = [f"{prefix}{name}/position" for name in OPENYAM_ARM_JOINTS]
+        if correction is None or not any(key in values for key in keys):
+            return values
+        # A partial target keeps the other joints where they are, by their true angles.
+        now = self._true(self._encoder) if self._encoder else (0.0,) * len(keys)
+        true = [values.get(key, now[i]) for i, key in enumerate(keys)]
+        encoder = correction.encoder_from_true(true).tolist()
+        out = dict(values)
+        for i, key in enumerate(keys):
+            if key in values:
+                out[key] = encoder[i]
+        return out
+
     @rpc
     def start(self) -> None:
+        self._load_correction()
         if not self._uses_policy:
             super().start()
             return
@@ -180,7 +240,8 @@ class OpenYamConnection(DamiaoConnection):
                 history_len=16,
                 period=0.020,
                 joint_bounds=self._bounds,
-                fk=lambda q: fk.xyz_wxyz(q, OPENYAM_POLICY_TCP),
+                # The tracker works in encoder angles; its end-effector targets are true poses.
+                fk=lambda q: fk.xyz_wxyz(self._true(q), OPENYAM_POLICY_TCP),
                 model_uri=self.config.model_uri,
                 expected_sha256=self.config.model_sha256,
             ),
@@ -236,11 +297,13 @@ class OpenYamConnection(DamiaoConnection):
             if accepted is None:
                 return
             try:
+                accepted = self._to_encoder(accepted)
                 self._write_references_locked(accepted, now, now - age, stamp=msg.ts)
             except Exception as error:
                 self._handle_write_failure_locked(error)
 
     def write(self, values: Values) -> None:
+        values = self._to_encoder(values)
         if not self._uses_policy:
             super().write(values)
             return
@@ -443,12 +506,20 @@ class OpenYamConnection(DamiaoConnection):
         super()._feedback_failed(error)
 
     def _read_state(self) -> ArmReading:
+        """Sample the arm; the tracker gets encoder angles, the published state true ones."""
         at = time.monotonic()
         reading = super()._read_state()
+        if self._arm_index:
+            self._encoder = tuple(reading.position[i] for i in self._arm_index)
         if self._tracker is not None:
             self._sample = ArmSample(at, tuple(reading.position[:6]), tuple(reading.velocity[:6]))
             self._select_policy_locked(time.monotonic())
-        return reading
+        if self._correction is None or not self._encoder:
+            return reading
+        position = list(reading.position)
+        for i, angle in zip(self._arm_index, self._true(self._encoder), strict=True):
+            position[i] = angle
+        return replace(reading, position=position)
 
     def can_ports(self) -> list[str]:
         return [self.config.can_port]

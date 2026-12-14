@@ -16,7 +16,8 @@
 
 from dimos.control.coordinator import TaskConfig
 from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory_task
-from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
+from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
+from dimos.core.global_config import global_config
 from dimos.robot.manipulators.common.blueprints import planner
 from dimos.robot.manipulators.damiao.connection import zero_stiffness_joints
 from dimos.robot.manipulators.damiao.damiao_blueprint import (
@@ -50,12 +51,25 @@ def _gripper_task() -> TaskConfig:
     )
 
 
-def openyam_control(*, teach: bool = False) -> MetaBlueprint:
+def _connection(*, teach: bool, joint_correction: str) -> Blueprint:
+    """The OpenYAM connection, applying ``joint_correction`` on the real arm."""
+    if joint_correction == "off" or global_config.simulation:
+        return arm_connection(OpenYamConnection, teach=teach)
+    return OpenYamConnection.blueprint(
+        **arm_declaration(OpenYamConnection).model_dump(),
+        teach=teach,
+        joint_correction=joint_correction,
+    )
+
+
+def openyam_control(*, teach: bool = False, joint_correction: str = "off") -> MetaBlueprint:
     """Trajectories and the gripper, through the OpenYAM connection.
 
     Args:
         teach: Run with zero stiffness and teaching damping, gravity
             compensated, and the jaw passive so an operator can guide it.
+        joint_correction: The arm's ``joint_correction.json``, or "off"
+            (``OpenYamConnectionConfig.joint_correction``).
     """
     return autoconnect(
         OpenYamCoordinator.blueprint(
@@ -64,7 +78,7 @@ def openyam_control(*, teach: bool = False) -> MetaBlueprint:
             tasks=[_trajectory_task(), _gripper_task()],
             zero_stiffness_joints=zero_stiffness_joints(OPENYAM, teach=teach),
         ),
-        arm_connection(OpenYamConnection, teach=teach),
+        _connection(teach=teach, joint_correction=joint_correction),
     ).remappings(arm_remaps(OpenYamConnection, OpenYamCoordinator))
 
 

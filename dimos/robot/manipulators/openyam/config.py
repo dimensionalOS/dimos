@@ -64,6 +64,13 @@ OPENYAM_GRIPPER_NAME = "gripper"
 OPENYAM_FINGER_JOINTS = ("joint7", "joint8")
 
 
+#: Postures besides home (``RobotModelConfig.joint_presets``). ``rest``: folded low over the
+#: base, where it rests unpowered, just off the zero limits of joints 2 and 3.
+OPENYAM_JOINT_PRESETS: dict[str, list[float]] = {
+    "rest": [0.0, 0.05, 0.02, 0.0, 0.0, 0.0],
+}
+
+
 def make_openyam_model_config(
     *,
     home_joints: list[float] | None = None,
@@ -121,6 +128,7 @@ def make_openyam_model_config(
                 ("hand_right_finger", "hand_left_finger"),
             ],
             home_joints=list(OPENYAM_HOME_JOINTS if home_joints is None else home_joints),
+            joint_presets={name: list(q) for name, q in OPENYAM_JOINT_PRESETS.items()},
         ),
         robot,
         fingers=OPENYAM_FINGER_JOINTS,

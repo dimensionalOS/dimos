@@ -289,3 +289,16 @@ def test_webxr_teleop_routes_pose_and_gripper_to_separate_tasks() -> None:
     assert teleop.params["bindings"] == [{"hand": "right", "target_frame": "arm_tcp"}]
     assert gripper.joint_names == [_GRIPPER_JOINT]
     assert gripper.stream_bind == {"gripper_command": "right_gripper_command"}
+
+
+def test_openyam_s_named_poses_stay_inside_its_joint_limits() -> None:
+    # A pose on a limit (joints 2 and 3 stop at 0) would leave the arm out of range there.
+    config = make_openyam_model_config(robot="arm")
+    limits = {joint.name: (joint.lower, joint.upper) for joint in movable_joints(config.model)}
+    assert sorted(config.joint_presets) == ["rest"]
+    for positions in config.joint_presets.values():
+        assert len(positions) == len(config.joint_names)
+        for name, position in zip(config.joint_names, positions, strict=True):
+            lower, upper = limits[name]
+            assert lower is not None and upper is not None
+            assert lower + 0.01 < position < upper - 0.01, (name, position)

@@ -43,6 +43,9 @@ for mock checks, explicit selectors, planner/teleop entries, and hardware accept
 [Calibrating a Damiao arm](/docs/capabilities/manipulation/arm_calibration.md) measures gravity, gains and
 drift for OpenYAM, Metal, B601-DM and OpenArm arms: `dimos run <robot>-calibrate`, driven from `dimos shell`.
 
+[Bringing up a new OpenYAM arm](/docs/capabilities/manipulation/openyam_bringup.md) goes from motor checks
+to camera and joint-zero calibration, with the per-arm files each step leaves.
+
 [MakerMods Metal](/docs/capabilities/manipulation/makermods_metal_integration.md) covers the single- and dual-arm
 connections, CAN selectors, and configurable mounting geometry.
 
