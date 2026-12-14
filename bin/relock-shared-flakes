@@ -352,7 +352,7 @@ def relock_cargo(manifest: Path) -> tuple[Path, bool, list[str]]:
     if _stale_pin(manifest, lock):
         names = [m.group("name") for m in _GIT_DEP.finditer(manifest.read_text())]
         crates = {name for name, _, _ in _pinned_crates(lock)} | set(names)
-        subdirs = tuple(sorted({d for c in crates for d in _crate_trees(c)}))
+        subdirs = tuple(sorted({tree for crate in crates for tree in _crate_trees(crate)}))
         rev = pushed_revision_holding(subdirs)
         if rev is None:
             return manifest, False, [_unpushed(manifest, " and ".join(subdirs))]

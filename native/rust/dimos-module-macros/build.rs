@@ -28,9 +28,9 @@ fn main() {
             .as_str()
             .unwrap(),
     );
-    let messages_dir = messages_dir.canonicalize().unwrap_or_else(|e| {
+    let messages_dir = messages_dir.canonicalize().unwrap_or_else(|error| {
         panic!(
-            "{}: {e} (dimos-module-macros reads the dimos messages from <dimos repo>/dimos/messages)",
+            "{}: {error} (dimos-module-macros reads the dimos messages from <dimos repo>/dimos/messages)",
             messages_dir.display()
         )
     });

@@ -31,16 +31,16 @@ fn dimos_source(package: &str, name: &str) -> Option<&'static str> {
     ALL_FILES
         .binary_search_by(|(k, _)| k.cmp(&key.as_str()))
         .ok()
-        .map(|i| ALL_FILES[i].1)
+        .map(|index| ALL_FILES[index].1)
 }
 
 /// `messages!`: expands the given .lcm files into structs under `lcm_msgs`.
 pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let files = Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated
         .parse2(input)
-        .map_err(|e| {
+        .map_err(|error| {
             syn::Error::new(
-                e.span(),
+                error.span(),
                 "messages! takes the paths of this crate's own .lcm files, e.g. \"msgs/Waypoint.lcm\"; the dimos messages are in dimos_module::lcm_msgs",
             )
         })?;
@@ -51,17 +51,18 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
             syn::Error::new_spanned(lit, "CARGO_MANIFEST_DIR is not set, so a relative .lcm path has nothing to be relative to")
         })?;
         let path = resolve_local_path(Path::new(&manifest_dir), &lit.value());
-        let structs = read_local_file(&path).map_err(|e| syn::Error::new_spanned(lit, e))?;
-        for s in structs {
+        let structs =
+            read_local_file(&path).map_err(|error| syn::Error::new_spanned(lit, error))?;
+        for message in structs {
             registry
-                .add_local(s, &path)
-                .map_err(|e| syn::Error::new_spanned(lit, e))?;
+                .add_local(message, &path)
+                .map_err(|error| syn::Error::new_spanned(lit, error))?;
         }
         paths.push(path);
     }
     registry
         .load_locals()
-        .map_err(|e| syn::Error::new(Span::call_site(), e))?;
+        .map_err(|error| syn::Error::new(Span::call_site(), error))?;
 
     // Rebuild when a .lcm file it read changes.
     let mut out = String::new();
@@ -74,7 +75,9 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
         .unwrap();
     }
     let mut tokens: TokenStream2 = out.parse().expect("include_bytes! line does not tokenize");
-    tokens.extend(generate(registry.local.values().map(|(s, _)| s)));
+    tokens.extend(generate(
+        registry.local.values().map(|(message, _)| message),
+    ));
     Ok(tokens)
 }
 
@@ -84,7 +87,7 @@ pub fn expand_all() -> syn::Result<TokenStream2> {
     for (key, _) in ALL_FILES {
         registry
             .load(&key.replace('/', "."))
-            .map_err(|e| syn::Error::new(Span::call_site(), e))?;
+            .map_err(|error| syn::Error::new(Span::call_site(), error))?;
     }
     Ok(generate(registry.structs.values()))
 }
@@ -469,7 +472,7 @@ impl Registry {
             let path = format!("{package}/{name}.lcm");
             let source = dimos_source(package, name)
                 .ok_or_else(|| format!("no dimos message `{package}::{name}`"))?;
-            let parsed = parse_source(source).map_err(|e| format!("{path}: {e}"))?;
+            let parsed = parse_source(source).map_err(|error| format!("{path}: {error}"))?;
             parsed
                 .into_iter()
                 .find(|s| s.package == package && s.name == name)
@@ -501,8 +504,11 @@ impl Registry {
 /// `pub mod lcm_msgs` holding a `pub mod <pkg>` per package of `structs`.
 fn generate<'a>(structs: impl IntoIterator<Item = &'a LcmStruct>) -> TokenStream2 {
     let mut packages: BTreeMap<&str, Vec<&LcmStruct>> = BTreeMap::new();
-    for s in structs {
-        packages.entry(s.package.as_str()).or_default().push(s);
+    for message in structs {
+        packages
+            .entry(message.package.as_str())
+            .or_default()
+            .push(message);
     }
     let mut out = String::from("pub mod lcm_msgs {\n");
     for (package, structs) in &packages {
@@ -510,10 +516,10 @@ fn generate<'a>(structs: impl IntoIterator<Item = &'a LcmStruct>) -> TokenStream
             out,
             "#[allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, unused_imports, clippy::all)]\npub mod {package} {{"
         ).unwrap();
-        for s in structs {
-            let snake = to_snake_case(&s.name);
-            writeln!(out, "mod {snake} {{\n{}\n}}", gen_struct(s)).unwrap();
-            writeln!(out, "pub use self::{snake}::{};", s.name).unwrap();
+        for message in structs {
+            let snake = to_snake_case(&message.name);
+            writeln!(out, "mod {snake} {{\n{}\n}}", gen_struct(message)).unwrap();
+            writeln!(out, "pub use self::{snake}::{};", message.name).unwrap();
         }
         out.push_str("}\n");
     }
