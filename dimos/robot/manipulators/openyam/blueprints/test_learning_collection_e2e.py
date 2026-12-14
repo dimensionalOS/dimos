@@ -49,7 +49,9 @@ pytestmark = [
     pytest.mark.skipif_aarch64,
 ]
 
-_RUST_WORKSPACE = DIMOS_PROJECT_ROOT / "dimos" / "experimental" / "memory" / "rust"
+_RUST_WORKSPACE = (
+    DIMOS_PROJECT_ROOT / "packages" / "dimos-core" / "crates" / "dimos-memory-recorder"
+)
 _EXECUTABLE = Path(
     os.environ.get(
         "DIMOS_MEMORY_RECORDER_TEST_EXECUTABLE",

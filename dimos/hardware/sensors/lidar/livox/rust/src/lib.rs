@@ -13,7 +13,7 @@
 // limitations under the License.
 
 dimos_module::messages!(
-    dir = "../../../../../messages",
+    dir = "../../../../../../packages/dimos-core/msgs",
     geometry_msgs::Quaternion,
     geometry_msgs::Vector3,
     sensor_msgs::Imu,

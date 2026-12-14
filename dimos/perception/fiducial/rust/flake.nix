@@ -8,23 +8,23 @@
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
     # The dimos messages its messages! names, and what they include: one pin per file.
-    lcm-builtin_interfaces-Time = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/builtin_interfaces/Time.lcm"; flake = false; };
-    lcm-foxglove_msgs-CompressedVideo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/foxglove_msgs/CompressedVideo.lcm"; flake = false; };
-    lcm-geometry_msgs-Point = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/geometry_msgs/Point.lcm"; flake = false; };
-    lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/geometry_msgs/Pose.lcm"; flake = false; };
-    lcm-geometry_msgs-PoseWithCovariance = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/geometry_msgs/PoseWithCovariance.lcm"; flake = false; };
-    lcm-geometry_msgs-Quaternion = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/geometry_msgs/Quaternion.lcm"; flake = false; };
-    lcm-geometry_msgs-Vector3 = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/geometry_msgs/Vector3.lcm"; flake = false; };
-    lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/sensor_msgs/CameraInfo.lcm"; flake = false; };
-    lcm-sensor_msgs-Image = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/sensor_msgs/Image.lcm"; flake = false; };
-    lcm-sensor_msgs-RegionOfInterest = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/sensor_msgs/RegionOfInterest.lcm"; flake = false; };
-    lcm-std_msgs-Header = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/std_msgs/Header.lcm"; flake = false; };
-    lcm-std_msgs-Time = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/std_msgs/Time.lcm"; flake = false; };
-    lcm-vision_msgs-BoundingBox3D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/vision_msgs/BoundingBox3D.lcm"; flake = false; };
-    lcm-vision_msgs-Detection3D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/vision_msgs/Detection3D.lcm"; flake = false; };
-    lcm-vision_msgs-Detection3DArray = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/vision_msgs/Detection3DArray.lcm"; flake = false; };
-    lcm-vision_msgs-ObjectHypothesis = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/vision_msgs/ObjectHypothesis.lcm"; flake = false; };
-    lcm-vision_msgs-ObjectHypothesisWithPose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/dimos/messages/vision_msgs/ObjectHypothesisWithPose.lcm"; flake = false; };
+    lcm-builtin_interfaces-Time = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/builtin_interfaces/Time.lcm"; flake = false; };
+    lcm-foxglove_msgs-CompressedVideo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/foxglove_msgs/CompressedVideo.lcm"; flake = false; };
+    lcm-geometry_msgs-Point = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/geometry_msgs/Point.lcm"; flake = false; };
+    lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/geometry_msgs/Pose.lcm"; flake = false; };
+    lcm-geometry_msgs-PoseWithCovariance = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/geometry_msgs/PoseWithCovariance.lcm"; flake = false; };
+    lcm-geometry_msgs-Quaternion = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/geometry_msgs/Quaternion.lcm"; flake = false; };
+    lcm-geometry_msgs-Vector3 = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/geometry_msgs/Vector3.lcm"; flake = false; };
+    lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/sensor_msgs/CameraInfo.lcm"; flake = false; };
+    lcm-sensor_msgs-Image = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/sensor_msgs/Image.lcm"; flake = false; };
+    lcm-sensor_msgs-RegionOfInterest = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/sensor_msgs/RegionOfInterest.lcm"; flake = false; };
+    lcm-std_msgs-Header = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/std_msgs/Header.lcm"; flake = false; };
+    lcm-std_msgs-Time = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/std_msgs/Time.lcm"; flake = false; };
+    lcm-vision_msgs-BoundingBox3D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/vision_msgs/BoundingBox3D.lcm"; flake = false; };
+    lcm-vision_msgs-Detection3D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/vision_msgs/Detection3D.lcm"; flake = false; };
+    lcm-vision_msgs-Detection3DArray = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/vision_msgs/Detection3DArray.lcm"; flake = false; };
+    lcm-vision_msgs-ObjectHypothesis = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/vision_msgs/ObjectHypothesis.lcm"; flake = false; };
+    lcm-vision_msgs-ObjectHypothesisWithPose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/913ba6b26661bac049030610977553b8e5171927/packages/dimos-core/msgs/vision_msgs/ObjectHypothesisWithPose.lcm"; flake = false; };
   };
 
   outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
@@ -44,7 +44,7 @@
         src = pkgs.runCommand "${name}-src" { } ''
           mkdir -p $out/${here}
           cp -r ${own}/. $out/${here} && chmod -R u+w $out
-          ${addMessages "$out/dimos/messages" inputs}
+          ${addMessages "$out/packages/dimos-core/msgs" inputs}
         '';
         # messages!' dir points outside the crate's folder, so it builds from the whole src.
         fromWholeSrc = crate: pkgs.lib.optionalAttrs (crate.crateName == name) { inherit src; workspace_member = here; };

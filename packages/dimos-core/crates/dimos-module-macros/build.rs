@@ -50,7 +50,7 @@ fn dimos_module_files(messages_dir: &std::path::Path) -> Vec<String> {
     while let Some(key) = pending.pop() {
         if found.insert(key.clone()) {
             let source = std::fs::read_to_string(messages_dir.join(format!("{key}.lcm")))
-                .unwrap_or_else(|e| panic!("{key}.lcm: {e} (dimos-module-macros reads dimos-module's messages from <dimos repo>/dimos/messages)"));
+                .unwrap_or_else(|e| panic!("{key}.lcm: {e} (dimos-module-macros reads dimos-module's messages from <dimos repo>/packages/dimos-core/msgs)"));
             pending.extend(included_types(&source, key.split('/').next().unwrap()));
         }
     }
@@ -59,7 +59,7 @@ fn dimos_module_files(messages_dir: &std::path::Path) -> Vec<String> {
 
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let messages_dir = manifest_dir.join("../../../dimos/messages");
+    let messages_dir = manifest_dir.join("../../msgs");
     let mut out = String::from("const DIMOS_MODULE_FILES: &[(&str, &str)] = &[\n");
     for key in dimos_module_files(&messages_dir) {
         let path = messages_dir

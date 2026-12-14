@@ -271,7 +271,7 @@ def recorded_session(
         # .cargo/config.toml puts every non-nix build under the root target dir.
         subprocess.run(
             ["cargo", "build", "--locked", "-p", "dimos-memory-recorder"],
-            cwd=DIMOS_PROJECT_ROOT / "dimos" / "experimental" / "memory" / "rust",
+            cwd=DIMOS_PROJECT_ROOT / "packages" / "dimos-core" / "crates" / "dimos-memory-recorder",
             check=True,
         )
     executable = Path(

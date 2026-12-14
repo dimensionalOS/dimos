@@ -36,7 +36,7 @@ Modes (exactly one):
                  graph with the test targets compiled and run inside the
                  derivation. Flakes declaring no such check skip. Both check
                  modes discover flakes with `git ls-files`, not module classes,
-                 so the shared crates under native/rust are covered too, and a
+                 so the shared crates under packages/dimos-core/crates are covered too, and a
                  flake that does not build on this system simply declares no
                  check for it.
   --record-links Print `result-symlink store-path` per built module. The
@@ -582,7 +582,7 @@ def flake_dirs() -> list[str]:
     """Every tracked directory holding a `flake.nix`, repo-relative, sorted.
 
     Checks are discovered from the flakes themselves rather than from the module
-    classes: the shared crates under `native/rust` are no module and would
+    classes: the shared crates under `packages/dimos-core/crates` are no module and would
     otherwise go unlinted and untested.
     """
     tracked = subprocess.run(

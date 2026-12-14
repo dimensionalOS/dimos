@@ -194,7 +194,7 @@ def test_recorder_is_in_the_publish_manifest() -> None:
         for module in _SCRIPT.discover()
         if module.qualname == "dimos.experimental.memory.rust_recorder.RustRecorderConfig"
     )
-    assert recorder.build_dir == "dimos/experimental/memory/rust"
+    assert recorder.build_dir == "packages/dimos-core/crates/dimos-memory-recorder"
     assert _SCRIPT._flake_ref_of(recorder) == "path:."
 
 
@@ -303,7 +303,7 @@ def test_a_flake_that_fails_to_evaluate_fails_the_gate(monkeypatch: pytest.Monke
     monkeypatch.setattr(_SCRIPT.subprocess, "run", broken_eval)
     _SCRIPT.current_system.cache_clear()
     with pytest.raises(RuntimeError, match="syntax error"):
-        _SCRIPT._checks_of("native/rust")
+        _SCRIPT._checks_of("packages/dimos-core/crates")
     _SCRIPT.current_system.cache_clear()
 
 
@@ -479,7 +479,7 @@ def test_in_repo_inputs_follow_the_default_branch() -> None:
 
 @pytest.mark.skipif(not _IN_GIT_CHECKOUT, reason="needs a git checkout to read refs")
 def test_module_locks_pin_the_shared_code_as_it_is_now() -> None:
-    """Every module's pin on native/cpp or native/rust must hold this commit's tree.
+    """Every module's pin on native/cpp or on the shared crates must hold this commit's tree.
 
     `nix flake lock` and `cargo build --locked` do not notice that the shared code
     moved -- they only check that the lock is complete -- so a change there can land
@@ -545,10 +545,10 @@ def test_every_module_flake_builds_against_one(input_name: str) -> None:
 def _rust_flake_dirs() -> list[Path]:
     """Flake directories with a cargo manifest, plus the shared crates' own flake.
 
-    `native/rust` has no manifest of its own -- the two crates sit one level down --
+    `packages/dimos-core/crates` has no manifest of its own -- the crates sit one level down --
     so it is named rather than matched.
     """
-    directories = {DIMOS_PROJECT_ROOT / "native" / "rust"}
+    directories = {DIMOS_PROJECT_ROOT / "packages" / "dimos-core" / "crates"}
     for flake in DIMOS_PROJECT_ROOT.rglob("flake.nix"):
         skipped = {".git", "target", "result", "build"}
         if not skipped.isdisjoint(flake.parts):

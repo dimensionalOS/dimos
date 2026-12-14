@@ -91,12 +91,12 @@ def test_known_object_roundtrip():
 def test_rust_and_python_read_the_same_usd_fixtures():
     """The Rust flake, the Rust test helpers and the Python golden test each name the fixture archive.
 
-    native/rust/flake.nix holds all 64 digits of its SHA-256, the others the first 32.
+    packages/dimos-core/crates/flake.nix holds all 64 digits of its SHA-256, the others the first 32.
     """
     root = DIMOS_PROJECT_ROOT
-    flake = (root / "native/rust/flake.nix").read_text()
+    flake = (root / "packages/dimos-core/crates/flake.nix").read_text()
     reference_hash = re.search(r'sha256 = "([0-9a-f]{64})";', flake).group(1)[:32]
-    helpers = sorted((root / "native/rust").glob("*/tests/common/fixtures.rs"))
+    helpers = sorted((root / "packages/dimos-core/crates").glob("*/tests/common/fixtures.rs"))
     assert len(helpers) == 3
     for helper in helpers:
         assert f'const HASH: &str = "{reference_hash}";' in helper.read_text()

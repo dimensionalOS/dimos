@@ -48,8 +48,8 @@
           cp -r ${own}/. $out/${here}
           cp -r ${dimos-depth2depth-cloud} $out/dimos/perception/depth2depth_cloud/rust
           chmod -R u+w $out
-          ${addMessages "$out/dimos/messages" inputs}
-          ${addMessages "$out/dimos/messages" dimos-depth2depth-cloud.inputs}
+          ${addMessages "$out/packages/dimos-core/msgs" inputs}
+          ${addMessages "$out/packages/dimos-core/msgs" dimos-depth2depth-cloud.inputs}
         '';
         # messages!' dir points outside a crate's folder, so these crates build from the whole src.
         wholeSrc = { ${name} = here; dimos-depth2depth-cloud = "dimos/perception/depth2depth_cloud/rust"; };

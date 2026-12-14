@@ -15,7 +15,7 @@
 //! Known wire bytes and fingerprints for `messages!` types.
 
 dimos_module::messages!(
-    dir = "../../../dimos/messages",
+    dir = "../../msgs",
     geometry_msgs::PoseStamped,
     geometry_msgs::Twist
 );

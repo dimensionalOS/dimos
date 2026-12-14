@@ -492,7 +492,7 @@ jobs:
           done
 
   messages:
-    # Every dimos/messages file must turn into valid Rust.
+    # Every packages/dimos-core/msgs file must turn into valid Rust.
     timeout-minutes: 20
     runs-on: ubuntu-latest
     permissions:

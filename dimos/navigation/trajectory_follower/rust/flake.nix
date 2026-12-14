@@ -14,7 +14,7 @@
     dimos-local-planner.inputs.flake-utils.follows = "flake-utils";
     dimos-local-planner.inputs.crate2nix.follows = "crate2nix";
     # The dimos messages its messages! names, and what they include: one pin per file.
-    lcm-std_msgs-Bool = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/std_msgs/Bool.lcm"; flake = false; };
+    lcm-std_msgs-Bool = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/packages/dimos-core/msgs/std_msgs/Bool.lcm"; flake = false; };
   };
 
   outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, dimos-local-planner, ... }@inputs:
@@ -36,8 +36,8 @@
           cp -r ${own}/. $out/${here}
           cp -r ${dimos-local-planner} $out/dimos/navigation/local_planner/rust
           chmod -R u+w $out
-          ${addMessages "$out/dimos/messages" inputs}
-          ${addMessages "$out/dimos/messages" dimos-local-planner.inputs}
+          ${addMessages "$out/packages/dimos-core/msgs" inputs}
+          ${addMessages "$out/packages/dimos-core/msgs" dimos-local-planner.inputs}
         '';
         # messages!' dir points outside a crate's folder, so these crates build from the whole src.
         wholeSrc = { ${name} = here; dimos-local-planner = "dimos/navigation/local_planner/rust"; };

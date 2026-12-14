@@ -8,7 +8,7 @@
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
     # The dimos messages its messages! names, and what they include: one pin per file.
-    lcm-sensor_msgs-CompressedImage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"; flake = false; };
+    lcm-sensor_msgs-CompressedImage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/packages/dimos-core/msgs/sensor_msgs/CompressedImage.lcm"; flake = false; };
   };
 
   # packages.default: software JPEG. packages.l4t-r36 and packages.l4t-r39 (aarch64-linux): the hardware JPEG path,
@@ -31,7 +31,7 @@
         src = pkgs.runCommand "${name}-src" { } ''
           mkdir -p $out/${here}
           cp -r ${own}/. $out/${here} && chmod -R u+w $out
-          ${addMessages "$out/dimos/messages" inputs}
+          ${addMessages "$out/packages/dimos-core/msgs" inputs}
         '';
         # messages!' dir points outside the crate's folder, so it builds from the whole src.
         fromWholeSrc = crate: pkgs.lib.optionalAttrs (crate.crateName == name) { inherit src; workspace_member = here; };

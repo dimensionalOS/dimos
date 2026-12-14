@@ -67,7 +67,7 @@ from dimos.teleop.webxr.module import WebXRTeleopModule
 
 pytestmark = pytest.mark.self_hosted
 
-_RUST_PACKAGE = DIMOS_PROJECT_ROOT / "dimos" / "experimental" / "memory" / "rust"
+_RUST_PACKAGE = DIMOS_PROJECT_ROOT / "packages" / "dimos-core" / "crates" / "dimos-memory-recorder"
 _EXECUTABLE = Path(
     os.environ.get(
         "DIMOS_MEMORY_RECORDER_TEST_EXECUTABLE",

@@ -31,7 +31,7 @@ from dimos.core.transport_factory import rpc_backend
 
 pytestmark = pytest.mark.native_e2e
 
-SDK = DIMOS_PROJECT_ROOT / "native" / "rust" / "dimos-module"
+SDK = DIMOS_PROJECT_ROOT / "packages" / "dimos-core" / "crates" / "dimos-module"
 
 
 @pytest.fixture(scope="module")

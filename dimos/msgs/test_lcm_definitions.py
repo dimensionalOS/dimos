@@ -19,7 +19,7 @@ from dimos.msgs.helpers import lcm_msg_type
 
 MSGS = Path(__file__).parent
 
-# Predate this test. Define each in dimos/messages (or move it to a dimos-only package), then drop it.
+# Predate this test. Define each in packages/dimos-core/msgs (or move it to a dimos-only package), then drop it.
 KNOWN = {
     # Mustafa Bhadsorawala, https://github.com/dimensionalOS/dimos/pull/831
     "sensor_msgs.JointCommand",
@@ -54,13 +54,13 @@ def test_generated_packages_hold_only_generated_messages() -> None:
     new = sorted(missing - KNOWN)
     packages = sorted({m.split(".")[0] for m in new})
     assert not new, (
-        f"{new} are not defined in dimos/messages.\n"
-        f"{packages} mirror ROS packages from dimos/messages, which generates every language's "
+        f"{new} are not defined in packages/dimos-core/msgs.\n"
+        f"{packages} mirror ROS packages from packages/dimos-core/msgs, which generates every language's "
         "bindings from them, so nothing new goes in there.\n"
         "New messages can be added temporarily, but not in a ROS package:\n"
         "  - first look for an existing ROS message that fits, often one already does\n"
-        "  - the right way: add it to dimos/messages, new ROS namespaces are welcome there\n"
-        "  - meanwhile, a package dimos/messages doesn't have, e.g. dimos/msgs/<yours>_msgs/\n",
+        "  - the right way: add it to packages/dimos-core/msgs, new ROS namespaces are welcome there\n"
+        "  - meanwhile, a package packages/dimos-core/msgs doesn't have, e.g. dimos/msgs/<yours>_msgs/\n",
         "but keep in mind, this breaks native module support so a lot of the system will not work with it and it will be removed eventually.\n",
     )
     assert not KNOWN - missing, f"{sorted(KNOWN - missing)} are defined now, drop from KNOWN"

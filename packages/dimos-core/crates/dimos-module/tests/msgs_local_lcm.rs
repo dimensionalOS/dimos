@@ -15,14 +15,14 @@
 //! `messages!` with a crate's own .lcm files, as an out-of-tree module would define them.
 
 dimos_module::messages!(
-    dir = "../../../dimos/messages",
+    dir = "../../msgs",
     "tests/fixtures/my_robot_msgs/Route.lcm",
     "tests/fixtures/my_robot_msgs/Waypoint.lcm"
 );
 
 use crate::lcm_msgs::my_robot_msgs::{Route, Waypoint};
 
-// From lcm-gen --python on the same fixtures (with dimos/messages' Header, Time, Pose, Point, Quaternion).
+// From lcm-gen --python on the same fixtures (with the dimos Header, Time, Pose, Point, Quaternion).
 const PYTHON_WAYPOINT_FINGERPRINT: u64 = 0xd0e6035366d98aa7;
 const PYTHON_ROUTE_FINGERPRINT: u64 = 0x39456ef5cd7e7ff3;
 // Python's Route(name="loop", waypoints=[Waypoint(header.frame_id="map", pose.orientation.w=1, tolerance=0.25)]).encode().

@@ -15,7 +15,7 @@
 //! tag36h11 AprilTag detection and pose for dimos, with locus-core.
 
 dimos_module::messages!(
-    dir = "../../../messages",
+    dir = "../../../../packages/dimos-core/msgs",
     builtin_interfaces::Time,
     foxglove_msgs::CompressedVideo,
     geometry_msgs::Point,

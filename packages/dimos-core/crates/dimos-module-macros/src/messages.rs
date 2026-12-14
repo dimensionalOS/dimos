@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `messages!(dir = "<dimos/messages, relative to the crate>", pkg::Type, ...)`: Rust types for those .lcm files, byte-compatible with lcm-gen.
+//! `messages!(dir = "<packages/dimos-core/msgs, relative to the crate>", pkg::Type, ...)`: Rust types for those .lcm files, byte-compatible with lcm-gen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -35,7 +35,7 @@ fn dimos_module_source(package: &str, name: &str) -> Option<&'static str> {
         .map(|i| DIMOS_MODULE_FILES[i].1)
 }
 
-/// One `messages!` argument: `dir = "..."` (where dimos/messages is), a dimos type name, or a path to one of the calling crate's own .lcm files.
+/// One `messages!` argument: `dir = "..."` (where packages/dimos-core/msgs is), a dimos type name, or a path to one of the calling crate's own .lcm files.
 enum Request {
     Dir(syn::LitStr),
     Name(syn::Path),
@@ -498,7 +498,7 @@ impl Registry {
         Self {
             structs: BTreeMap::new(),
             local: BTreeMap::new(),
-            messages_dir: Err("messages! needs `dir = \"...\"`, the dimos/messages folder relative to this crate's Cargo.toml".into()),
+            messages_dir: Err("messages! needs `dir = \"...\"`, the dimos repo's packages/dimos-core/msgs folder relative to this crate's Cargo.toml".into()),
             read_files: Vec::new(),
         }
     }
@@ -1192,7 +1192,7 @@ mod tests {
     use super::*;
     use quote::quote;
 
-    // ALL_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
+    // ALL_FILES: every <pkg>/<Type>.lcm under packages/dimos-core/msgs, embedded by build.rs.
     include!(concat!(env!("OUT_DIR"), "/all_lcm_files.rs"));
 
     pub(super) fn all_source(package: &str, name: &str) -> Option<&'static str> {
@@ -1251,7 +1251,7 @@ mod tests {
     #[test]
     fn a_missing_type_names_its_path() {
         let mut registry = Registry::new();
-        registry.messages_dir = Ok(PathBuf::from("dimos/messages"));
+        registry.messages_dir = Ok(PathBuf::from("packages/dimos-core/msgs"));
         let err = registry.load("geometry_msgs.NoSuchType").unwrap_err();
         assert!(err.contains("NoSuchType.lcm"), "{err}");
     }

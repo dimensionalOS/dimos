@@ -13,7 +13,7 @@
 // limitations under the License.
 
 dimos_module::messages!(
-    dir = "../../../dimos/messages",
+    dir = "../../../packages/dimos-core/msgs",
     geometry_msgs::Twist,
     geometry_msgs::Vector3
 );

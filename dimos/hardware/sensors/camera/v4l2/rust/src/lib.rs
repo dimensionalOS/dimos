@@ -13,7 +13,7 @@
 // limitations under the License.
 
 dimos_module::messages!(
-    dir = "../../../../../messages",
+    dir = "../../../../../../packages/dimos-core/msgs",
     sensor_msgs::CompressedImage,
     std_msgs::Header,
     std_msgs::Time
