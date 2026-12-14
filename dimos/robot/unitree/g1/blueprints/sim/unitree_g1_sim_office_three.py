@@ -35,7 +35,13 @@ from dimos.robot.unitree.g1.walker import G1Walker
 class Office555Watched(Office555):
     """Office 555 with its room camera mount, ``watching`` (a site of its USD), that sees its main, left and right spots."""
 
-    mounts = SpawnMounts(SCENE, watching="office_555/watching")
+    mounts = SpawnMounts(
+        SCENE,
+        "office_555/spawns/main",
+        "office_555/spawns/left",
+        "office_555/spawns/right",
+        watching="office_555/watching",
+    )
 
 
 def _g1(spot: Mount, driven: bool) -> MetaBlueprint:

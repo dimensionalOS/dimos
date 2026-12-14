@@ -317,11 +317,11 @@ def scene_usd(path: Path) -> UsdModel:
 
 
 class SpawnMounts(Mounts):
-    """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for; the ``spawns`` frames are mounts before it is read (no Git LFS fetch), and reading it refuses one that is not its spawn point."""
+    """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for; the ``spawns`` frames and ``named`` prims are mounts before it is read (no Git LFS fetch), and reading it refuses a spawn that is not its spawn point."""
 
     def __init__(self, path: Path, *spawns: str, **named: str) -> None:
         self._path, self._spawns, self._named = path, spawns, named
-        self._declared = Mounts(*spawns)
+        self._declared = Mounts(*spawns, **named)
 
     def _read(self) -> None:
         if "_frames" not in vars(self):
