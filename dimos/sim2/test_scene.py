@@ -91,7 +91,9 @@ def _scene(path: Path) -> type[SimScene]:
     return _Room
 
 
-def test_blueprint_can_reference_a_declared_spawn_without_fetching_the_scene(tmp_path: Path) -> None:
+def test_blueprint_can_reference_a_declared_spawn_without_fetching_the_scene(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "room.usda"
     mounts = SpawnMounts(path, "room/aisle/spot")
     assert mounts.spot.frame == "room/aisle/spot"
