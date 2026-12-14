@@ -81,7 +81,7 @@ addEventListener("DOMContentLoaded", () => {
 </table></div>
 <details><summary>Run directories</summary>
 <div class="row">
-{% for side in (c.base, c.new) %}<div><p><b>{{ side.label }}</b></p><ul>{% for r in side.runs %}<li><code>{{ r.run_dir.resolve() }}</code></li>{% endfor %}</ul></div>
+{% for side in (c.base, c.new) %}<div><p><b>{{ side.label }}</b></p><ul>{% for run in side.runs %}<li><code>{{ run.run_dir }}</code></li>{% endfor %}</ul></div>
 {% endfor %}
 </div>
 </details>
@@ -90,15 +90,15 @@ addEventListener("DOMContentLoaded", () => {
 <div class="scroll"><table class="nosort wrap">
 <thead><tr><th>probe</th><th class="n">cases</th><th class="n">base</th><th class="n">new</th><th class="n">change</th><th class="n">became success</th><th class="n">became failure</th><th class="n">unchanged</th><th class="n">p</th><th>verdict</th><th>failures base</th><th>failures new</th></tr></thead>
 <tbody>
-{% macro cells(t) %}<td class="n">{{ t.cases }}</td><td class="n">{{ t.base_successes }}</td><td class="n">{{ t.new_successes }}</td>
-{% set b = bar(t) %}<td class="n {{ b.direction if b.significant }}">{{ t.change | signed }} <svg class="bar" width="{{ bar_px }}" height="14"><title>{{ t.change | signed }} of {{ t.cases }} cases</title><rect x="{{ b.x }}" y="3" width="{{ b.width }}" height="8" rx="2" class="{{ b.direction if b.significant else "muted" }}"/><line x1="{{ bar_px // 2 }}" x2="{{ bar_px // 2 }}" y1="0" y2="14" class="mid"/></svg></td>
+{% macro cells(t, comparable=true) %}<td class="n">{{ t.cases }}</td><td class="n">{{ t.base_successes }}</td><td class="n">{{ t.new_successes }}</td>
+{% set b = bar(t) %}<td class="n {{ b.direction if comparable and b.significant }}">{{ t.change | signed }}{% if comparable %} <svg class="bar" width="{{ bar_px }}" height="14"><title>{{ t.change | signed }} of {{ t.cases }} cases</title><rect x="{{ b.x }}" y="3" width="{{ b.width }}" height="8" rx="2" class="{{ b.direction if b.significant else "muted" }}"/><line x1="{{ bar_px // 2 }}" x2="{{ bar_px // 2 }}" y1="0" y2="14" class="mid"/></svg>{% endif %}</td>
 <td class="n">{{ t.became_success }}</td><td class="n">{{ t.became_failure }}</td><td class="n">{{ t.unchanged }}</td><td class="n">{{ t.p | p }}</td>
 <td><span class="chip {{ t.verdict if t.verdict != "no clear change" else "flat" }}">{{ t.verdict }}</span></td>{% endmacro %}
 {% for row in c.probes %}
-<tr><td>{% if row.levels %}<button class="toggle" data-probe="{{ row.probe }}" aria-expanded="false" title="Show the levels">&#9656;</button>{% endif %}{{ row.probe }}</td>{{ cells(row.tally) }}
+<tr><td>{% if row.levels %}<button class="toggle" data-probe="{{ row.probe }}" aria-expanded="false" title="Show the levels">&#9656;</button>{% endif %}{{ row.probe }}</td>{{ cells(row.tally, row.comparable) }}
 <td class="text">{{ failures(row.tally.base_failures) }}</td><td class="text">{{ failures(row.tally.new_failures) }}</td></tr>
 {% for level in row.levels %}
-<tr class="level" data-probe="{{ row.probe }}" hidden><td>{{ level_label(row.probe, level.value) }}</td>{{ cells(level.tally) }}
+<tr class="level" data-probe="{{ row.probe }}" hidden><td>{{ level_label(row.probe, level.value, row.variable) }}</td>{{ cells(level.tally) }}
 <td class="text">{{ failures(level.tally.base_failures) }}</td><td class="text">{{ failures(level.tally.new_failures) }}</td></tr>
 {% endfor %}
 {% endfor %}
@@ -127,7 +127,7 @@ addEventListener("DOMContentLoaded", () => {
 <tbody>
 {% macro replay(episode) %}<td>{% if recorded(episode) %}<button class="copy" data-cmd="dimos nav-bench replay {{ episode.episode | string | quote }}" title="Copy the replay command">cp</button>{% else %}<span class="none">no recording</span>{% endif %}</td>{% endmacro %}
 {% for p in changed %}
-<tr data-probe="{{ p.case.tag }}" data-direction="{{ direction(p) }}"><td>{{ p.case.tag }}</td><td class="n" data-sort="{{ -1 if p.case.level is none or p.case.level.control else p.case.level.value }}">{{ pair_level(p) }}</td><td class="n">{{ p.case.seed }}</td><td>{{ p.case.id }}</td><td>{{ p.base }}</td><td>{{ p.new }}</td><td>{{ direction(p) }}</td>{{ replay(c.base_rows[p.case.id]) }}{{ replay(c.new_rows[p.case.id]) }}</tr>
+<tr data-probe="{{ p.case.tag }}" data-direction="{{ direction(p) }}"><td>{{ p.case.tag }}</td><td class="n" data-sort="{{ -1 if p.case.level is none or p.case.level.control else p.case.level.value }}">{{ case_level(p.case, p.case.tag in mixed_probes) }}</td><td class="n">{{ p.case.seed }}</td><td>{{ p.case.id }}</td><td>{{ p.base }}</td><td>{{ p.new }}</td><td>{{ direction(p) }}</td>{{ replay(c.base_rows[p.case.id]) }}{{ replay(c.new_rows[p.case.id]) }}</tr>
 {% endfor %}
 </tbody>
 </table></div>
