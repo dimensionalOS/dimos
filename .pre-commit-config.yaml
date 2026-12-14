@@ -75,7 +75,8 @@ repos:
         name: Check uv.lock is up-to-date
         entry: uv lock --check
         language: system
-        files: ^pyproject\.toml$
+        # The root and every workspace member.
+        files: ^(packages/[^/]+/python/)?pyproject\.toml$
         pass_filenames: false
 
       - id: no-tracked-data

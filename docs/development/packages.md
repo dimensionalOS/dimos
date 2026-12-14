@@ -1,7 +1,8 @@
 # Python package boundaries
 
-dimOS currently ships from one Python tree. The following rules and table describe
-the planned distributions. The boundary test applies the map to the current checkout.
+Most of dimOS still sits in one Python tree, `dimos/`. The repository is a uv workspace, and
+`packages/dimos-core/` is its first member. The following rules and table describe the
+planned distributions. The boundary test applies the map to the current checkout.
 
 ## The rules
 
@@ -48,8 +49,8 @@ the planned distributions. The boundary test applies the map to the current chec
 14. Generated code is not committed. The message classes are written when a package is built
     or installed.
 
-Nothing enforces rules 11 and 13 yet. There is no `packages/` folder, and all Python code
-still sits below `dimos/`.
+The [layout check](/dimos/codebase_checks/test_package_layout.py) enforces rules 11 and 12
+for everything below `packages/`. Nothing enforces rule 13 yet.
 
 ## A package folder
 
@@ -122,6 +123,11 @@ needs an exact file and imported module in the
 Remove the entry when its last matching import disappears. Source and test debt
 are listed separately. Review each optional sibling entry under rule 9.
 
+The check also knows where a package lives. A member, `packages/<package>/python/`, holds
+only files of its package. Once a member holds a file of a line of the map, the root tree
+holds no file of that line. A file that a pull request adds to the old place fails with the
+path to move it to.
+
 To import an optional sibling, put the import inside the function that needs it and wrap it
 in `name_missing_package()` from the package map. When the sibling is not installed, the
 error names it:
@@ -133,6 +139,26 @@ with name_missing_package("an SVG of a PointCloud2"):
 
 ```
 MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping
+```
+
+## The workspace
+
+The root `pyproject.toml` lists the members, `packages/*/python`, and is itself the `dimos`
+project, which holds everything that has not moved yet. It carries the classifier
+`Private :: Do Not Upload`: the `dimos` project on PyPI stays at its last release.
+
+- uv installs every member in editable mode. Run `uv sync` after pulling a change that adds
+  a member.
+- Every member has the version of the root, and a member that requires another pins it
+  exactly, as in `dimos-core==0.1.0`. A test checks both.
+- Only the root `pyproject.toml` configures pytest, mypy, ruff and coverage.
+- A member declares what its own files import. deptry checks each tree against the
+  `pyproject.toml` of its own project. One run over all trees against the root's list would
+  report what a member declares as missing:
+
+```bash
+uv run deptry dimos --config pyproject.toml
+uv run deptry packages/dimos-core/python/dimos --config packages/dimos-core/python/pyproject.toml
 ```
 
 ## Tests
