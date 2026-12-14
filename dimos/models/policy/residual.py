@@ -1,0 +1,165 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Zero-initialized tiny residual action head on top of any frozen base policy or planner."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any, cast
+
+import torch
+import torch.nn as nn
+from torch.nn import Module as _TorchModule
+import torch.nn.functional as fn
+
+BasePolicyFn = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+
+
+class _ResidualImageStem(_TorchModule):
+    """Lightweight 4-layer conv stem mapping ``(B, C, H, W)`` images to a compact embedding."""
+
+    def __init__(self, in_channels: int, embed_dim: int = 128) -> None:
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Conv2d(in_channels, 32, kernel_size=5, stride=2, padding=2),
+            nn.SiLU(),
+            nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),
+            nn.SiLU(),
+            nn.Conv2d(64, embed_dim, kernel_size=3, stride=2, padding=1),
+            nn.SiLU(),
+            nn.AdaptiveAvgPool2d(1),
+            nn.Flatten(1),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return cast("torch.Tensor", self.net(x))
+
+
+class FrozenBaseResidualModel(_TorchModule):
+    """Frozen base policy (VLA / LeRobot / planner) + tiny zero-init online residual head.
+
+    Output is ``a = a_base(obs) + residual_scale * delta_a(obs)`` where the final layer
+    of ``delta_a`` starts at exact zero so the policy begins identical to the frozen base.
+    Only the small residual head is included in ``trainable_state_dict()`` and optimizers,
+    preventing catastrophic forgetting and keeping GPU-to-GPU weight syncs to a few MB.
+    """
+
+    def __init__(
+        self,
+        image_shape: tuple[int, int, int],
+        dim: int,
+        horizon: int,
+        *,
+        base_fn: BasePolicyFn | None = None,
+        hidden: int = 256,
+        embed_dim: int = 128,
+        residual_scale: float = 1.0,
+        lr: float = 3e-4,
+    ) -> None:
+        super().__init__()
+        self.image_shape = image_shape
+        self.dim = dim
+        self.horizon = horizon
+        self.hidden = hidden
+        self.embed_dim = embed_dim
+        self.residual_scale = residual_scale
+        self.lr = lr
+        self._base_fn = base_fn
+
+        _, _, channels = image_shape
+        self.residual_stem = _ResidualImageStem(channels, embed_dim=embed_dim)
+        self.residual_head = nn.Sequential(
+            nn.Linear(embed_dim + dim, hidden),
+            nn.LayerNorm(hidden),
+            nn.SiLU(),
+            nn.Linear(hidden, hidden),
+            nn.LayerNorm(hidden),
+            nn.SiLU(),
+            nn.Linear(hidden, horizon * dim),
+        )
+        out_layer = cast("nn.Linear", self.residual_head[-1])
+        nn.init.zeros_(out_layer.weight)
+        nn.init.zeros_(out_layer.bias)
+
+    def _base_actions(self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor) -> torch.Tensor:
+        if self._base_fn is None:
+            return qpos_norm.unsqueeze(1).expand(-1, self.horizon, -1)
+        with torch.no_grad():
+            return self._base_fn(images_nchw_01, qpos_norm).detach()
+
+    def _delta(self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor) -> torch.Tensor:
+        z = self.residual_stem(images_nchw_01)
+        raw = self.residual_head(torch.cat([z, qpos_norm], dim=-1))
+        return cast(
+            "torch.Tensor",
+            self.residual_scale * raw.reshape(-1, self.horizon, self.dim),
+        )
+
+    def prepare_device(self, device: torch.device) -> None:
+        self.to(device)
+
+    def make_optimizers(self) -> dict[str, torch.optim.Optimizer]:
+        params = [*self.residual_stem.parameters(), *self.residual_head.parameters()]
+        return {"opt_residual": torch.optim.AdamW(params, lr=self.lr, weight_decay=1e-4)}
+
+    def clone_for_inference(self, device: torch.device) -> FrozenBaseResidualModel:
+        replica = FrozenBaseResidualModel(
+            self.image_shape,
+            self.dim,
+            self.horizon,
+            base_fn=self._base_fn,
+            hidden=self.hidden,
+            embed_dim=self.embed_dim,
+            residual_scale=self.residual_scale,
+            lr=self.lr,
+        )
+        replica.prepare_device(device)
+        replica.load_trainable_state_dict(self.trainable_state_dict())
+        replica.eval()
+        return replica
+
+    def predict_chunks(
+        self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor, k: int
+    ) -> torch.Tensor:
+        """Predict ``(k, horizon, dim)`` corrected chunks ``a_base + delta_a``."""
+        base = self._base_actions(images_nchw_01, qpos_norm)
+        pred = base + self._delta(images_nchw_01, qpos_norm)
+        return pred.repeat(k, 1, 1)
+
+    def loss(
+        self,
+        images_nhwc_01: torch.Tensor,
+        qpos_norm: torch.Tensor,
+        actions_norm: torch.Tensor,
+        valid: torch.Tensor,
+    ) -> torch.Tensor:
+        """Masked Huber/MSE regression loss on the residual target ``actions - a_base``."""
+        images_nchw = images_nhwc_01.permute(0, 3, 1, 2).contiguous()
+        base = self._base_actions(images_nchw, qpos_norm)
+        pred = base + self._delta(images_nchw, qpos_norm)
+        sq = fn.mse_loss(pred.float(), actions_norm.float(), reduction="none") * valid
+        denom = (valid.sum(dim=(1, 2)) * self.dim).clamp_min(1.0)
+        return (sq.sum(dim=(1, 2)) / denom * (self.horizon * self.dim)).mean()
+
+    def trainable_state_dict(self) -> dict[str, Any]:
+        """Return ONLY the tiny residual weights (frozen base policy is excluded)."""
+        return {
+            "residual_stem": self.residual_stem.state_dict(),
+            "residual_head": self.residual_head.state_dict(),
+        }
+
+    def load_trainable_state_dict(self, state: Mapping[str, Any]) -> None:
+        self.residual_stem.load_state_dict(state["residual_stem"])
+        self.residual_head.load_state_dict(state["residual_head"])

@@ -31,8 +31,10 @@ import ssl
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 import uuid
+
+import numpy as np
 
 from dimos.imitation.live.client import write_local_token
 from dimos.imitation.live.episode import (
@@ -41,17 +43,16 @@ from dimos.imitation.live.episode import (
     save_bytes_atomic,
     validate_episode,
 )
-from dimos.imitation.live.wire import (
+from dimos.inference.wire import (
     DEFAULT_LEARNER_PORT,
     MAX_EPISODE_BYTES,
     MAX_HELLO_HEADER_BYTES,
     recv_frame,
     send_frame,
 )
+from dimos.training.online.device import GpuProbeResult, probe_local_gpu
+from dimos.training.online.spec import OnlineLearnerSpec, PrecisionMode, WeightSyncSpec
 from dimos.utils.logging_config import setup_logger
-
-if TYPE_CHECKING:
-    from dimos.imitation.live.model import LiveDiffusionAlgorithm, PrecisionMode
 
 logger = setup_logger()
 
@@ -115,6 +116,7 @@ class LearnerConfig:
     host: str = "127.0.0.1"
     port: int = DEFAULT_LEARNER_PORT
     token: str = ""
+    backend: str = "live_diffusion"
     autonorm: int = 10
     batch: int = 512
     micro: int = 64
@@ -131,6 +133,10 @@ class LearnerConfig:
     precision: PrecisionMode = "auto"
     compile: bool = False
     device: str | None = None
+    infer_device: str | None = None
+    train_device: str | None = None
+    sync_every: int = 1
+    auto_probe: bool = False
     frozen: bool = False
     init_checkpoint: Path | None = None
     tls_cert: Path | None = None
@@ -160,7 +166,10 @@ class LiveLearnerServer:
                 for line in ledger_path.read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ]
-        self.algo: LiveDiffusionAlgorithm | None = None
+        self.algo: OnlineLearnerSpec | None = None
+        self.probe: GpuProbeResult | None = (
+            probe_local_gpu(run_benchmark=True) if config.auto_probe else None
+        )
         self.status: dict[str, float | int] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -226,10 +235,10 @@ class LiveLearnerServer:
     def port(self) -> int:
         return self._bound_port
 
-    def _model_config(self) -> Any:
-        from dimos.imitation.live.model import ModelConfig
+    def _runtime_config(self) -> Any:
+        from dimos.training.online.runtime import OnlineRuntimeConfig
 
-        return ModelConfig(
+        return OnlineRuntimeConfig(
             batch=self.config.batch,
             micro=self.config.micro,
             updates=self.config.updates,
@@ -244,6 +253,9 @@ class LiveLearnerServer:
             precision=self.config.precision,
             compile=self.config.compile,
             device=self.config.device,
+            infer_device=self.config.infer_device,
+            train_device=self.config.train_device,
+            sync_every=self.config.sync_every,
         )
 
     def _require_frozen_checkpoint(self) -> None:
@@ -274,10 +286,10 @@ class LiveLearnerServer:
         self._start_thread.start()
 
     def _start_algorithm(self) -> None:
-        algo: LiveDiffusionAlgorithm | None = None
+        algo: OnlineLearnerSpec | None = None
         published = False
         try:
-            from dimos.imitation.live.model import LiveDiffusionAlgorithm
+            from dimos.training.online.registry import build_learner
 
             if self._stop.is_set() or self.algo is not None or self.spec is None:
                 return
@@ -288,7 +300,7 @@ class LiveLearnerServer:
             norm = json.loads(norm_path.read_text(encoding="utf-8"))
             if self._stop.is_set():
                 return
-            algo = LiveDiffusionAlgorithm(self.spec, norm, self._model_config())
+            algo = build_learner(self.config.backend, self.spec, norm, self._runtime_config())
             ckpt_path = self.run_dir / "checkpoint.pt"
             if ckpt_path.is_file():
                 algo.load_checkpoint(ckpt_path, weights_only_init=False)
@@ -322,7 +334,7 @@ class LiveLearnerServer:
                 self.algo = algo
                 published = True
                 self._start_error = None
-                self.status = {"updates": algo.updates, "rows": len(algo.rows)}
+                self.status = {"updates": algo.updates, "rows": algo.num_rows}
             if self._stop.is_set():
                 return
             gc.collect()
@@ -373,23 +385,25 @@ class LiveLearnerServer:
                 last_save = time.monotonic()
 
     def _state(self) -> dict[str, Any]:
-        state: dict[str, Any] = {
+        out: dict[str, Any] = {
             "ready": self.algo is not None,
             "frozen": self.config.frozen,
+            "backend": self.config.backend,
             "episodes": len(self.ledger),
             "autonorm": self.config.autonorm,
             "status": self.status,
         }
+        if self.probe is not None:
+            out["probe"] = self.probe.to_dict()
         if self._start_error is not None:
-            state["start_error"] = self._start_error
-        return state
+            out["start_error"] = self._start_error
+        return out
 
     def _hello(self, header: dict[str, Any]) -> dict[str, Any]:
         spec_keys = (
             "rate",
             "chunk",
             "execute",
-            "prefetch",
             "dim",
             "image_shape",
             "bounds",
@@ -721,7 +735,7 @@ class LiveLearnerServer:
             save_bytes_atomic(self.run_dir / "episodes.jsonl", ledger_bytes)
             if self.algo is not None:
                 self.algo.pop_last_episode()
-                self.status = {**self.status, "rows": len(self.algo.rows)}
+                self.status = {**self.status, "rows": self.algo.num_rows}
             return {**self._state(), "discarded": removed["file"]}
 
     def save(self) -> bool:
@@ -875,6 +889,31 @@ class LiveLearnerServer:
                     send_frame(conn, self._discard_last_episode(expected_file=expected_file))
                 elif op == "status":
                     send_frame(conn, self._state())
+                elif op == "ping":
+                    send_frame(conn, {"ok": True, "ts": header.get("ts", 0.0)})
+                elif op == "pull_weights":
+                    if self.algo is None or not isinstance(self.algo, WeightSyncSpec):
+                        send_frame(conn, {"ready": False, "updates": 0, "changed": False})
+                        continue
+                    since = int(header.get("since_updates", -1))
+                    if self.algo.updates <= since:
+                        send_frame(
+                            conn,
+                            {"ready": True, "updates": self.algo.updates, "changed": False},
+                        )
+                        continue
+                    raw, upd = self.algo.export_trainable_bytes(half=bool(header.get("half", True)))
+                    send_frame(
+                        conn,
+                        {
+                            "ready": True,
+                            "updates": upd,
+                            "changed": True,
+                            "bytes": len(raw),
+                            "status": self.status,
+                        },
+                        {"weights": np.frombuffer(raw, dtype=np.uint8)},
+                    )
                 elif op in ("save", "quit"):
                     saved = self.save() if not self.config.frozen else False
                     send_frame(conn, {"saved": saved})
@@ -991,7 +1030,8 @@ def train_offline(
     save_every_steps: int = 1000,
 ) -> dict[str, float | int]:
     """Train from scratch or fine-tune from ``config.init_checkpoint`` offline, then free GPU."""
-    from dimos.imitation.live.model import LiveDiffusionAlgorithm, ModelConfig
+    from dimos.training.online.registry import build_learner
+    from dimos.training.online.runtime import OnlineRuntimeConfig
 
     run_dir = config.run_dir.expanduser().resolve()
     spec = json.loads((run_dir / "spec.json").read_text(encoding="utf-8"))
@@ -1002,7 +1042,7 @@ def train_offline(
         if line.strip()
     ]
 
-    model_cfg = ModelConfig(
+    runtime_cfg = OnlineRuntimeConfig(
         batch=config.batch,
         micro=config.micro,
         updates=min(log_every, steps),
@@ -1017,8 +1057,11 @@ def train_offline(
         precision=config.precision,
         compile=config.compile,
         device=config.device,
+        infer_device=config.infer_device,
+        train_device=config.train_device,
+        sync_every=config.sync_every,
     )
-    algo = LiveDiffusionAlgorithm(spec, norm, model_cfg)
+    algo = build_learner(config.backend, spec, norm, runtime_cfg)
     try:
         ckpt_path = run_dir / "checkpoint.pt"
         if ckpt_path.exists():
@@ -1034,12 +1077,12 @@ def train_offline(
             if entry.get("outcome") == "success":
                 ep = load_episode(run_dir / "episodes" / entry["file"])
                 algo.add_episode(ep)
-        if len(algo.rows) == 0:
+        if algo.num_rows == 0:
             raise RuntimeError(f"no usable training rows found in {run_dir}")
 
         last_stats: dict[str, float | int] = {
             "updates": algo.updates,
-            "rows": len(algo.rows),
+            "rows": algo.num_rows,
             "loss": 0.0,
         }
         last_save = algo.updates

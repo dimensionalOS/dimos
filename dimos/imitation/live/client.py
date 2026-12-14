@@ -30,10 +30,11 @@ import uuid
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.imitation.live.safety import SmoothingKind
-import dimos.imitation.live.wire as live_wire
-from dimos.imitation.live.wire import (
+from dimos.inference.chunking import SmoothingKind
+import dimos.inference.wire as live_wire
+from dimos.inference.wire import (
     MAX_ARRAY_BYTES,
+    measure_wire_rtt_ms,
     recv_frame,
     send_frame,
 )
@@ -124,6 +125,7 @@ class _LearnerClient:
         self._allow_insecure_remote = bool(allow_insecure_remote)
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()
+        self.wire_rtt_ms: float | None = None
         self.info: dict[str, Any] = {
             "ready": False,
             "episodes": 0,
@@ -173,6 +175,12 @@ class _LearnerClient:
                 raise
             self._sock = sock
             self.info = reply
+            shape = self._hello.get("image_shape", [128, 128, 3])
+            payload_bytes = int(shape[0]) * int(shape[1]) * int(shape[2])
+            try:
+                self.wire_rtt_ms = measure_wire_rtt_ms(sock, payload_bytes=payload_bytes, samples=3)
+            except (ConnectionError, OSError):
+                self.wire_rtt_ms = None
             return reply
 
     def _call_unlocked(

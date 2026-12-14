@@ -1,0 +1,341 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Unit tests for OnlineModelSpec, OnlineChunkRuntime, local GPU probe, and backend registry."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+import pytest
+import torch
+
+from dimos.models.policy.residual import FrozenBaseResidualModel
+from dimos.training.online.device import (
+    _classify_probe,
+    probe_local_gpu,
+    resolve_learner_endpoint,
+)
+from dimos.training.online.registry import available_backends, build_learner
+from dimos.training.online.runtime import (
+    OnlineChunkRuntime,
+    OnlineRuntimeConfig,
+    RemoteWeightSyncClient,
+)
+from dimos.training.online.spec import OnlineLearnerSpec, OnlineModelSpec, WeightSyncSpec
+
+
+def _tiny_spec() -> dict[str, Any]:
+    return {
+        "rate": 20.0,
+        "chunk": 5,
+        "execute": 4,
+        "dim": 3,
+        "image_shape": [16, 16, 3],
+        "bounds": [[-2.0, 2.0], [-2.0, 2.0], [0.0, 0.1]],
+        "step": [0.2, 0.2, 0.02],
+        "accel_limits": [300.0, 300.0, 10.0],
+    }
+
+
+def _tiny_norm() -> dict[str, Any]:
+    return {
+        "qpos": {"mean": [0.0, 0.0, 0.05], "std": [0.5, 0.5, 0.02]},
+        "action": {"mean": [0.0, 0.0, 0.05], "std": [0.5, 0.5, 0.02]},
+    }
+
+
+def _tiny_episode(rows: int = 12) -> dict[str, Any]:
+    t = np.arange(rows, dtype=np.float64) * 0.05
+    q = np.stack([0.02 * np.arange(rows), -0.01 * np.arange(rows), np.full(rows, 0.05)], axis=1)
+    act = np.roll(q, -1, axis=0)
+    act[-1] = q[-1]
+    return {
+        "attrs": {"outcome": "success", "replay_of": -1},
+        "time": t,
+        "qpos": q.astype(np.float32),
+        "action": act.astype(np.float32),
+        "image": np.full((rows, 16, 16, 3), 120, dtype=np.uint8),
+        "human": np.ones(rows, dtype=bool),
+        "source": np.ones(rows, dtype=np.uint8),
+        "segment": np.zeros(rows, dtype=np.int32),
+        "segment_end": np.full(rows, rows, dtype=np.int64),
+        "complete": np.ones(rows, dtype=bool),
+    }
+
+
+def _dummy_infer_arrays() -> dict[str, NDArray[Any]]:
+    q = np.array([0.0, 0.0, 0.05], dtype=np.float32)
+    return {
+        "images": np.full((16, 16, 3), 120, dtype=np.uint8),
+        "qpos": q,
+        "anchor": q,
+        "start": q,
+        "velocity": np.zeros(3, dtype=np.float32),
+    }
+
+
+def test_gpu_probe_classification_and_endpoint_routing() -> None:
+    rtx = _classify_probe(
+        device="cuda:0",
+        device_name="RTX 5090",
+        hardware="linux-x86-nvidia",
+        unified_memory=False,
+        free_mem_gb=22.0,
+        total_mem_gb=24.0,
+        infer_ms=9.0,
+        micro_ms=11.0,
+        precision="bf16",
+    )
+    assert rtx.tier == "local_train_infer"
+    assert rtx.recommended_micro == 64
+    assert resolve_learner_endpoint(rtx) == ("local", "127.0.0.1:8299")
+
+    thor = _classify_probe(
+        device="cuda:0",
+        device_name="Jetson Thor",
+        hardware="thor",
+        unified_memory=True,
+        free_mem_gb=96.0,
+        total_mem_gb=128.0,
+        infer_ms=16.0,
+        micro_ms=24.0,
+        precision="bf16",
+    )
+    assert thor.tier == "local_train_infer"
+    assert thor.unified_memory is True
+
+    edge = _classify_probe(
+        device="cuda:0",
+        device_name="Jetson Orin Nano",
+        hardware="orin",
+        unified_memory=True,
+        free_mem_gb=4.5,
+        total_mem_gb=8.0,
+        infer_ms=19.0,
+        micro_ms=75.0,
+        precision="fp16",
+    )
+    assert edge.tier == "local_infer_only"
+    assert resolve_learner_endpoint(
+        edge,
+        hosted_hosts={
+            "small": {"free_gpu_mem_gb": "6"},
+            "lab-5090": {"free_gpu_mem_gb": "22"},
+        },
+    ) == ("hosted_lan", "lab-5090")
+    assert resolve_learner_endpoint(edge) == ("collect_only", None)
+
+    cpu_only = _classify_probe(
+        device="cpu",
+        device_name="cpu",
+        hardware="linux-x86-no-nvidia",
+        unified_memory=False,
+        free_mem_gb=16.0,
+        total_mem_gb=32.0,
+        infer_ms=None,
+        micro_ms=None,
+        precision="fp32",
+    )
+    assert cpu_only.tier == "remote_required"
+    assert resolve_learner_endpoint(cpu_only, remote_address="10.0.0.5:8299") == (
+        "remote",
+        "10.0.0.5:8299",
+    )
+
+    quick_probe = probe_local_gpu(run_benchmark=False)
+    assert quick_probe.tier in ("local_train_infer", "local_infer_only", "remote_required")
+
+
+def test_frozen_base_residual_model_starts_at_base_and_checkpoints_only_residual(
+    tmp_path: Path,
+) -> None:
+    def _base_fn(_imgs: torch.Tensor, qpos: torch.Tensor) -> torch.Tensor:
+        return qpos.unsqueeze(1).expand(-1, 5, -1) + 0.25
+
+    model = FrozenBaseResidualModel((16, 16, 3), dim=3, horizon=5, base_fn=_base_fn)
+    assert isinstance(model, OnlineModelSpec)
+
+    imgs = torch.zeros((1, 3, 16, 16), dtype=torch.float32)
+    q = torch.tensor([[0.1, -0.2, 0.3]], dtype=torch.float32)
+    with torch.inference_mode():
+        pred0 = model.predict_chunks(imgs, q, k=2)
+        expected = _base_fn(imgs, q).repeat(2, 1, 1)
+    assert torch.allclose(pred0, expected, atol=1e-6)
+
+    state = model.trainable_state_dict()
+    assert set(state.keys()) == {"residual_stem", "residual_head"}
+
+    cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=2, device="cpu", precision="fp32")
+    runtime = OnlineChunkRuntime(model, _tiny_spec(), _tiny_norm(), cfg)
+    try:
+        runtime.add_episode(_tiny_episode())
+        stats = runtime.train_block(updates=2)
+        assert stats is not None and stats["updates"] == 2
+        ckpt = runtime.save_checkpoint(tmp_path)
+        payload = torch.load(ckpt, map_location="cpu", weights_only=False)
+        assert set(payload["model"].keys()) == {"residual_stem", "residual_head"}
+    finally:
+        runtime.close()
+
+
+def test_online_chunk_runtime_dual_replica_sync_and_rollback(tmp_path: Path) -> None:
+    cfg = OnlineRuntimeConfig(
+        batch=4,
+        micro=4,
+        updates=2,
+        device="cpu",
+        precision="fp32",
+        split_inference_replica=True,
+        sync_every=1,
+    )
+    learner = build_learner("residual", _tiny_spec(), _tiny_norm(), cfg)
+    assert isinstance(learner, OnlineChunkRuntime)
+    assert isinstance(learner, OnlineLearnerSpec)
+    assert learner.infer_model is not learner.model
+    try:
+        added = learner.add_episode(_tiny_episode(rows=10))
+        assert added > 0
+        assert learner.num_rows == added
+
+        stats = learner.train_block(updates=2)
+        assert stats is not None and stats["updates"] == 2
+        assert learner.weight_syncs == 2
+
+        actions, info = learner.infer({"delay": 1, "smoothing": "poly2"}, _dummy_infer_arrays())
+        assert actions.shape == (4, 3)
+        assert info["updates"] == 2
+
+        ckpt = learner.save_checkpoint(tmp_path)
+        reloaded = build_learner("residual", _tiny_spec(), _tiny_norm(), cfg)
+        try:
+            assert reloaded.load_checkpoint(ckpt) is True
+            assert reloaded.updates == 2
+        finally:
+            reloaded.close()
+
+        removed = learner.pop_last_episode()
+        assert removed == added
+        assert learner.num_rows == 0
+    finally:
+        learner.close()
+
+
+def custom_residual_factory(
+    spec: dict[str, Any],
+    _norm: dict[str, Any],
+    _config: OnlineRuntimeConfig,
+    _kwargs: Mapping[str, Any],
+) -> OnlineModelSpec:
+    shape = spec["image_shape"]
+    return FrozenBaseResidualModel(
+        (int(shape[0]), int(shape[1]), int(shape[2])), int(spec["dim"]), int(spec["chunk"])
+    )
+
+
+def test_registry_resolves_builtins_and_external_factory() -> None:
+    assert {"diffusion", "live_diffusion", "residual"} <= set(available_backends())
+    cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=1, device="cpu", precision="fp32")
+
+    external = build_learner(f"{__name__}:custom_residual_factory", _tiny_spec(), _tiny_norm(), cfg)
+    try:
+        assert isinstance(external, OnlineChunkRuntime)
+        assert isinstance(external.model, FrozenBaseResidualModel)
+    finally:
+        external.close()
+
+    with pytest.raises(ValueError, match="unknown backend"):
+        build_learner("nonexistent_backend", _tiny_spec(), _tiny_norm(), cfg)
+
+
+def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(tmp_path: Path) -> None:
+    import json
+    import threading
+    import time
+
+    from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer
+
+    spec = _tiny_spec()
+    norm = _tiny_norm()
+    run_dir = tmp_path / "remote_trainer"
+    run_dir.mkdir()
+    (run_dir / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    (run_dir / "norm.json").write_text(json.dumps(norm), encoding="utf-8")
+
+    srv = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=run_dir,
+            host="127.0.0.1",
+            port=0,
+            token="sync-tok",
+            backend="residual",
+            frozen=True,
+            batch=4,
+            micro=4,
+            updates=2,
+            device="cpu",
+            precision="fp32",
+            save_every_s=9999.0,
+        )
+    )
+    port = srv.bind()
+    srv_thread = threading.Thread(target=srv.serve, daemon=True)
+    srv_thread.start()
+
+    local_cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=1, device="cpu", precision="fp32")
+    local_runtime = build_learner("residual", spec, norm, local_cfg)
+    assert isinstance(local_runtime, OnlineChunkRuntime)
+    assert isinstance(local_runtime, WeightSyncSpec)
+
+    sync_client = RemoteWeightSyncClient(
+        f"127.0.0.1:{port}", "sync-tok", spec, local_runtime, half=True
+    )
+    try:
+        # First call connects and launches the server's algorithm from norm.json; wait until ready.
+        deadline = time.monotonic() + 15.0
+        while srv.algo is None and time.monotonic() < deadline:
+            sync_client.pull_once()
+            time.sleep(0.05)
+        assert srv.algo is not None
+        assert isinstance(srv.algo, OnlineChunkRuntime)
+        srv.algo.add_episode(_tiny_episode(rows=10))
+        srv.algo.train_block(updates=2)
+
+        raw_fp32, _ = srv.algo.export_trainable_bytes(half=False)
+        raw_bf16, upd = srv.algo.export_trainable_bytes(half=True)
+        assert upd >= 2
+        assert len(raw_bf16) < len(raw_fp32) * 0.65
+
+        before_syncs = local_runtime.weight_syncs
+        assert sync_client.pull_once() is True
+        assert local_runtime.updates == upd
+        assert local_runtime.weight_syncs == before_syncs + 1
+        assert sync_client.last_sync_bytes == len(raw_bf16)
+        # Second pull with no new updates skips payload cleanly.
+        assert sync_client.pull_once() is False
+
+        actions, info = local_runtime.infer(
+            {"delay": 1, "smoothing": "poly2"}, _dummy_infer_arrays()
+        )
+        assert actions.shape == (4, 3)
+        assert info["updates"] == upd
+    finally:
+        sync_client.stop()
+        local_runtime.close()
+        srv.stop()
+        srv_thread.join(timeout=5.0)

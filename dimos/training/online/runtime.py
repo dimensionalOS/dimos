@@ -1,0 +1,693 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Shared online chunk-policy training and serving runtime (1-GPU gated or multi-GPU split)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass
+import io
+import os
+from pathlib import Path
+import socket
+import threading
+import time
+from typing import Any, cast
+
+import numpy as np
+from numpy.typing import NDArray
+import torch
+from torch.amp.autocast_mode import autocast
+from torch.amp.grad_scaler import GradScaler
+
+from dimos.imitation.live.episode import ReplayBuffer, bc_rows, policy_rows
+from dimos.inference.chunking import SmoothingKind, pick_candidate, smooth_chunks
+from dimos.inference.wire import recv_frame, send_frame
+from dimos.training.online.spec import OnlineModelSpec, PrecisionMode
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+
+@dataclass(frozen=True)
+class OnlineRuntimeConfig:
+    """Hyperparameters for :class:`OnlineChunkRuntime`."""
+
+    batch: int = 512
+    micro: int = 64
+    updates: int = 5
+    candidates: int = 8
+    replay_weight: int = 1
+    min_rows: int = 1
+    seed: int = 0
+    precision: PrecisionMode = "auto"
+    compile: bool = False
+    device: str | None = None
+    infer_device: str | None = None
+    train_device: str | None = None
+    sync_every: int = 1
+    split_inference_replica: bool = False
+    drq_pad: int = 0
+    include_policy: bool = False
+    human_weight: int = 4
+    policy_mask_s: float = 1.5
+
+
+class InferenceGate:
+    """Pause training microbatches whenever an inference query is active or imminent."""
+
+    def __init__(self, guard: float = 0.005, expire: float = 0.06) -> None:
+        self.cv = threading.Condition()
+        self.active = 0
+        self.expected: float | None = None
+        self.micro = 0.0
+        self.gap = 1.0
+        self.guard = guard
+        self.expire = expire
+
+    @contextmanager
+    def inference(self) -> Iterator[None]:
+        with self.cv:
+            self.active += 1
+            self.expected = None
+        try:
+            yield
+        finally:
+            with self.cv:
+                self.active -= 1
+                self.cv.notify_all()
+
+    def expect(self, received: float, delay: int, execute: int, rate: float) -> None:
+        with self.cv:
+            self.gap = (execute - int(delay == 0)) / rate
+            self.expected = received + self.gap
+
+    def wait(self) -> None:
+        with self.cv:
+            while True:
+                if self.active:
+                    self.cv.wait()
+                    continue
+                now = time.monotonic()
+                if self.expected is None or now >= self.expected + self.expire:
+                    self.expected = None
+                    return
+                if now < self.expected - min(self.micro, 0.8 * self.gap) - self.guard:
+                    return
+                self.cv.wait(max(0.0, self.expected + self.expire - now))
+
+    def timed(self, seconds: float) -> None:
+        self.micro = max(seconds, 0.98 * self.micro)
+
+
+def _resolve_amp_dtype(device: torch.device, precision: PrecisionMode) -> torch.dtype | None:
+    if device.type != "cuda":
+        return None
+    if precision == "auto":
+        return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    if precision == "bf16":
+        return torch.bfloat16
+    if precision == "fp16":
+        return torch.float16
+    return None
+
+
+def _copy_state_to_device(state: dict[str, Any], device: torch.device) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, val in state.items():
+        if isinstance(val, torch.Tensor):
+            out[key] = val.detach().to(device, non_blocking=True)
+        elif isinstance(val, dict):
+            out[key] = _copy_state_to_device(val, device)
+        else:
+            out[key] = val
+    return out
+
+
+def _pack_state_for_wire(state: dict[str, Any], *, half: bool) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, val in state.items():
+        if isinstance(val, torch.Tensor):
+            t = val.detach().cpu()
+            if half and t.is_floating_point():
+                t = t.to(torch.bfloat16)
+            out[key] = t
+        elif isinstance(val, dict):
+            out[key] = _pack_state_for_wire(val, half=half)
+        else:
+            out[key] = val
+    return out
+
+
+def serialize_trainable_state(state: dict[str, Any], *, half: bool = True) -> bytes:
+    """Serialize trainable weights (no optimizer state) to compact bytes (bf16 when ``half=True``)."""
+    buf = io.BytesIO()
+    torch.save(_pack_state_for_wire(state, half=half), buf)
+    return buf.getvalue()
+
+
+def deserialize_trainable_state(
+    raw: bytes, map_location: torch.device | str = "cpu"
+) -> dict[str, Any]:
+    """Deserialize compact trainable weights produced by :func:`serialize_trainable_state`."""
+    loaded = torch.load(io.BytesIO(raw), map_location=map_location, weights_only=True)
+    return cast("dict[str, Any]", loaded)
+
+
+class OnlineChunkRuntime:
+    """Algorithm-agnostic online learner wrapping any :class:`OnlineModelSpec`.
+
+    Supports both:
+    - **1-GPU shared mode:** ``InferenceGate`` pauses training microbatches around
+      incoming 20 Hz queries under a shared ``gpu_lock``.
+    - **Multi-GPU split mode (``infer_device != train_device``):** a dedicated
+      inference replica runs lock-free against training while trainable weights are
+      synced every ``sync_every`` optimizer steps.
+    """
+
+    def __init__(
+        self,
+        model: OnlineModelSpec,
+        spec: dict[str, Any],
+        norm: dict[str, Any],
+        config: OnlineRuntimeConfig,
+    ) -> None:
+        self.model = model
+        self.spec = spec
+        self.norm = norm
+        self.config = config
+        self.horizon = int(spec["chunk"])
+        self.execute = int(spec["execute"])
+        self.dim = int(spec["dim"])
+        shape = spec["image_shape"]
+        self.image_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
+
+        torch.manual_seed(config.seed)
+        default_dev = (
+            torch.device(config.device)
+            if config.device is not None
+            else (torch.device("cuda:0") if torch.cuda.is_available() else torch.device("cpu"))
+        )
+        self.train_device = (
+            torch.device(config.train_device) if config.train_device is not None else default_dev
+        )
+        self.infer_device = (
+            torch.device(config.infer_device) if config.infer_device is not None else default_dev
+        )
+        self.device = self.train_device
+        self.split_devices = config.split_inference_replica or (
+            self.infer_device != self.train_device
+        )
+
+        for dev in (self.train_device, self.infer_device):
+            if dev.type == "cuda":
+                torch.backends.cudnn.benchmark = True
+                torch.backends.cuda.matmul.allow_tf32 = True
+                torch.backends.cudnn.allow_tf32 = True
+
+        self.train_amp_dtype = _resolve_amp_dtype(self.train_device, config.precision)
+        self.infer_amp_dtype = _resolve_amp_dtype(self.infer_device, config.precision)
+        self.amp_dtype = self.train_amp_dtype
+
+        self.model.prepare_device(self.train_device)
+        self.optimizers = self.model.make_optimizers()
+        use_scaler = self.train_device.type == "cuda" and self.train_amp_dtype == torch.float16
+        self.scaler = GradScaler("cuda", enabled=use_scaler)
+
+        self.infer_model: OnlineModelSpec = (
+            self.model.clone_for_inference(self.infer_device) if self.split_devices else self.model
+        )
+
+        self.act_mean = torch.tensor(
+            norm["action"]["mean"], device=self.infer_device, dtype=torch.float32
+        )
+        self.act_std = torch.tensor(
+            norm["action"]["std"], device=self.infer_device, dtype=torch.float32
+        )
+        self.q_mean = torch.tensor(
+            norm["qpos"]["mean"], device=self.infer_device, dtype=torch.float32
+        )
+        self.q_std = torch.tensor(
+            norm["qpos"]["std"], device=self.infer_device, dtype=torch.float32
+        )
+
+        self.rows = ReplayBuffer(seed=config.seed + 3)
+        self._episode_row_counts: list[int] = []
+        self.lock = threading.Lock()
+        self.gpu_lock = threading.Lock()
+        self.infer_lock = threading.Lock() if self.split_devices else self.gpu_lock
+        self._save_lock = threading.Lock()
+        self.gate = InferenceGate()
+        self.pool = ThreadPoolExecutor(max_workers=2)
+        self.next_batch: Future[dict[str, NDArray[Any]] | None] | None = None
+        self.updates = 0
+        self.weight_syncs = 0
+
+        logger.info(
+            "online chunk runtime ready",
+            model=type(self.model).__name__,
+            train_device=str(self.train_device),
+            infer_device=str(self.infer_device),
+            split_devices=self.split_devices,
+            amp=str(self.train_amp_dtype),
+            batch=config.batch,
+            micro=config.micro,
+            dim=self.dim,
+            image_shape=self.image_shape,
+        )
+        self._warmup()
+
+    @property
+    def num_rows(self) -> int:
+        return len(self.rows)
+
+    @contextmanager
+    def _amp_ctx(self, device: torch.device, amp_dtype: torch.dtype | None) -> Iterator[None]:
+        if device.type == "cuda" and amp_dtype is not None:
+            with autocast("cuda", dtype=amp_dtype):
+                yield
+        else:
+            yield
+
+    def _sync_infer_replica(self) -> None:
+        if not self.split_devices:
+            return
+        with self.gpu_lock:
+            state = self.model.trainable_state_dict()
+        copied = _copy_state_to_device(state, self.infer_device)
+        with self.infer_lock:
+            self.infer_model.load_trainable_state_dict(copied)
+            self.infer_model.eval()
+            if self.infer_device.type == "cuda":
+                torch.cuda.synchronize(self.infer_device)
+            self.weight_syncs += 1
+
+    def _warmup(self) -> None:
+        height, width, channels = self.image_shape
+        q = np.zeros(self.dim, dtype=np.float32)
+        self.infer(
+            {"delay": 0, "smoothing": "poly2"},
+            {
+                "images": np.zeros((height, width, channels), dtype=np.uint8),
+                "qpos": q,
+                "anchor": q,
+                "start": q,
+                "velocity": q,
+            },
+        )
+        micro = min(self.config.micro, 4) if self.train_device.type == "cpu" else self.config.micro
+        dummy: dict[str, NDArray[Any]] = {
+            "images": np.zeros((micro, height, width, channels), dtype=np.uint8),
+            "qpos": np.zeros((micro, self.dim), dtype=np.float32),
+            "actions": np.zeros((micro, self.horizon, self.dim), dtype=np.float32),
+            "valid": np.ones((micro, self.horizon), dtype=np.float32),
+        }
+        with self.gpu_lock:
+            for opt in self.optimizers.values():
+                opt.zero_grad(set_to_none=True)
+            loss = self._micro_loss(dummy)
+            loss.backward()  # type: ignore[no-untyped-call]
+            for opt in self.optimizers.values():
+                opt.zero_grad(set_to_none=True)
+            if self.train_device.type == "cuda":
+                torch.cuda.synchronize(self.train_device)
+
+    def _micro_loss(self, shard: dict[str, NDArray[Any]]) -> torch.Tensor:
+        imgs = (
+            torch.from_numpy(shard["images"])
+            .to(self.train_device, non_blocking=True)
+            .float()
+            .div_(255.0)
+        )
+        qpos = torch.from_numpy(shard["qpos"]).to(self.train_device, non_blocking=True)
+        actions = torch.from_numpy(shard["actions"]).to(self.train_device, non_blocking=True)
+        valid = (
+            torch.from_numpy(shard["valid"]).to(self.train_device, non_blocking=True).unsqueeze(-1)
+        )
+        with self._amp_ctx(self.train_device, self.train_amp_dtype):
+            return self.model.loss(imgs, qpos, actions, valid)
+
+    def add_episode(self, ep: dict[str, Any]) -> int:
+        """Add human/replay (and optional masked policy) rows from a successful episode."""
+        if ep["attrs"].get("outcome") != "success":
+            with self.lock:
+                self._episode_row_counts.append(0)
+            return 0
+
+        has_human = bool(np.any(ep["human"]))
+        if not has_human and not self.config.include_policy:
+            with self.lock:
+                self._episode_row_counts.append(0)
+            return 0
+
+        is_replay = int(ep["attrs"].get("replay_of", -1)) >= 0
+        base_reps = max(1, int(self.config.replay_weight)) if is_replay else 1
+        human_reps = (
+            base_reps * max(1, int(self.config.human_weight))
+            if self.config.include_policy
+            else base_reps
+        )
+
+        h_rows = bc_rows(ep, self.norm, self.horizon) if has_human else None
+        p_rows: dict[str, NDArray[Any]] | None = None
+        if self.config.include_policy and "source" in ep:
+            rate = float(self.spec.get("rate", 20.0))
+            mask_ticks = round(max(0.0, float(self.config.policy_mask_s)) * rate)
+            p_rows = policy_rows(ep, self.norm, self.horizon, pre_takeover_ticks=mask_ticks)
+
+        added = 0
+        with self.lock:
+            if h_rows is not None and len(h_rows["qpos"]) > 0:
+                for _ in range(human_reps):
+                    self.rows.add(h_rows)
+                added += len(h_rows["qpos"]) * human_reps
+            if p_rows is not None and len(p_rows["qpos"]) > 0:
+                self.rows.add(p_rows)
+                added += len(p_rows["qpos"])
+            self._episode_row_counts.append(added)
+        return added
+
+    def pop_last_episode(self) -> int:
+        """Remove the rows contributed by the most recently added episode."""
+        with self.lock:
+            if not self._episode_row_counts:
+                return 0
+            removed = self._episode_row_counts.pop()
+            self.rows.pop(removed)
+            self.next_batch = None
+            return removed
+
+    @torch.inference_mode()
+    def infer(
+        self, header: dict[str, Any], arrays: dict[str, NDArray[Any]]
+    ) -> tuple[NDArray[np.float32], dict[str, Any]]:
+        """Predict ``K`` chunks, align lag, apply polynomial smoothing, and safety-filter."""
+        received = time.monotonic()
+        k_samples = self.config.candidates
+
+        def _run_forward() -> NDArray[np.float64]:
+            self.infer_model.eval()
+            img = torch.from_numpy(arrays["images"]).to(self.infer_device).float().div_(255.0)
+            img = img.unsqueeze(0).permute(0, 3, 1, 2).contiguous()
+            qpos = torch.from_numpy(arrays["qpos"]).to(self.infer_device).float()
+            q_norm = ((qpos - self.q_mean) / self.q_std).unsqueeze(0)
+            with self._amp_ctx(self.infer_device, self.infer_amp_dtype):
+                chunks_norm = self.infer_model.predict_chunks(img, q_norm, k_samples)
+            raw_np = (
+                (chunks_norm * self.act_std + self.act_mean)
+                .detach()
+                .cpu()
+                .numpy()
+                .astype(np.float64)
+            )
+            if not self.split_devices:
+                self.infer_model.train()
+            return raw_np
+
+        if self.split_devices:
+            with self.infer_lock:
+                raw_np = _run_forward()
+        else:
+            with self.gate.inference():
+                with self.gpu_lock:
+                    raw_np = _run_forward()
+
+        delay = int(header["delay"])
+        rate = float(self.spec["rate"])
+        if not self.split_devices:
+            self.gate.expect(received, delay, self.execute, rate)
+
+        chunk = raw_np[:, delay : delay + self.execute, :]
+        smoothing = cast("SmoothingKind", header.get("smoothing", "poly2"))
+        smoothed = smooth_chunks(
+            chunk,
+            np.asarray(arrays["anchor"], dtype=np.float64),
+            np.asarray(arrays["velocity"], dtype=np.float64),
+            smoothing,
+            rate,
+        )
+        actions, ratio = pick_candidate(
+            smoothed,
+            np.asarray(arrays["start"], dtype=np.float64),
+            np.asarray(arrays["velocity"], dtype=np.float64),
+            np.asarray(self.spec["bounds"], dtype=np.float64),
+            np.asarray(self.spec["step"], dtype=np.float64),
+            rate,
+            np.asarray(self.spec["accel_limits"], dtype=np.float64),
+        )
+        return actions.astype(np.float32), {"accel_ratio": ratio, "updates": self.updates}
+
+    def sample_batch(self) -> dict[str, NDArray[Any]] | None:
+        with self.lock:
+            if len(self.rows) < self.config.min_rows:
+                return None
+            return self.rows.sample(self.config.batch)
+
+    def train_block(self, updates: int | None = None) -> dict[str, float | int] | None:
+        """Run ``updates`` optimizer steps, returning throughput and loss metrics."""
+        if len(self.rows) < self.config.min_rows:
+            return None
+        n_updates = self.config.updates if updates is None else updates
+        start = time.perf_counter()
+        losses: list[float] = []
+        for _ in range(n_updates):
+            batch = (self.next_batch or self.pool.submit(self.sample_batch)).result()
+            if batch is None:
+                self.next_batch = None
+                return None
+            self.next_batch = self.pool.submit(self.sample_batch)
+            losses.append(self.step(batch))
+        if not losses:
+            return None
+        elapsed = max(time.perf_counter() - start, 1e-6)
+        return {
+            "loss": float(np.mean(losses)),
+            "updates": self.updates,
+            "rows": len(self.rows),
+            "samples_per_s": float(n_updates * self.config.batch / elapsed),
+        }
+
+    def step(self, batch: dict[str, NDArray[Any]]) -> float:
+        micro = min(self.config.micro, self.config.batch)
+        n_shards = max(1, self.config.batch // micro)
+        with self.gpu_lock:
+            for opt in self.optimizers.values():
+                opt.zero_grad(set_to_none=True)
+
+        total_loss = 0.0
+        for i in range(n_shards):
+            if not self.split_devices:
+                self.gate.wait()
+            shard = {k: v[i * micro : (i + 1) * micro] for k, v in batch.items()}
+            t0 = time.perf_counter()
+            with self.gpu_lock:
+                self.model.train()
+                loss = self._micro_loss(shard)
+                self.scaler.scale(loss / float(n_shards)).backward()  # type: ignore[no-untyped-call]
+                if self.train_device.type == "cuda":
+                    torch.cuda.synchronize(self.train_device)
+                total_loss += float(loss.detach().item())
+            if not self.split_devices:
+                self.gate.timed(time.perf_counter() - t0)
+
+        if not self.split_devices:
+            self.gate.wait()
+        with self.gpu_lock:
+            for opt in self.optimizers.values():
+                self.scaler.step(opt)
+            self.scaler.update()
+            if self.train_device.type == "cuda":
+                torch.cuda.synchronize(self.train_device)
+            self.updates += 1
+
+        if self.split_devices and self.updates % max(1, self.config.sync_every) == 0:
+            self._sync_infer_replica()
+        return total_loss / float(n_shards)
+
+    def save_checkpoint(self, run_dir: Path) -> Path:
+        """Atomically save only trainable weights, optimizer states, and update counter."""
+        with self._save_lock:
+            with self.gpu_lock:
+                trainable = self.model.trainable_state_dict()
+                payload: dict[str, Any] = {
+                    "model_type": type(self.model).__name__,
+                    "model": trainable,
+                    "optimizers": {k: v.state_dict() for k, v in self.optimizers.items()},
+                    "updates": self.updates,
+                    "norm": self.norm,
+                    "spec": self.spec,
+                }
+                # Preserve top-level v1 keys when saving LiveDiffusionModel.
+                if "encoder" in trainable and "denoiser" in trainable:
+                    payload["encoder"] = trainable["encoder"]
+                    payload["denoiser"] = trainable["denoiser"]
+                if "opt_enc" in self.optimizers and "opt_den" in self.optimizers:
+                    payload["opt_enc"] = self.optimizers["opt_enc"].state_dict()
+                    payload["opt_den"] = self.optimizers["opt_den"].state_dict()
+            dst = run_dir / "checkpoint.pt"
+            tmp = dst.with_suffix(".pt.tmp")
+            torch.save(payload, tmp)
+            os.replace(tmp, dst)
+            return dst
+
+    def load_checkpoint(self, path: Path, *, weights_only_init: bool = False) -> bool:
+        """Load trainable weights (and optimizer states unless ``weights_only_init=True``)."""
+        if not path.exists():
+            return False
+        ckpt = torch.load(path, map_location=self.train_device, weights_only=False)
+        model_state = ckpt["model"] if "model" in ckpt else ckpt
+        with self.gpu_lock:
+            self.model.load_trainable_state_dict(model_state)
+            if not weights_only_init:
+                saved_opts = ckpt.get("optimizers", {})
+                for name, opt in self.optimizers.items():
+                    if name in saved_opts:
+                        opt.load_state_dict(saved_opts[name])
+                    elif name in ckpt:
+                        opt.load_state_dict(ckpt[name])
+                self.updates = int(ckpt.get("updates", 0))
+            else:
+                self.updates = 0
+        if self.split_devices:
+            self._sync_infer_replica()
+        return True
+
+    def export_trainable_bytes(self, *, half: bool = True) -> tuple[bytes, int]:
+        """Export only trainable weights (no optimizer/frozen base) as compact bytes for remote sync."""
+        with self.gate.inference():
+            with self.gpu_lock:
+                packed = _pack_state_for_wire(self.model.trainable_state_dict(), half=half)
+                upd = self.updates
+        buf = io.BytesIO()
+        torch.save(packed, buf)
+        return buf.getvalue(), upd
+
+    def import_trainable_bytes(self, raw: bytes, *, updates: int | None = None) -> None:
+        """Hot-swap trainable weights received from a remote trainer into the local inference model."""
+        state = deserialize_trainable_state(raw, map_location=self.infer_device)
+        with self.infer_lock:
+            self.infer_model.load_trainable_state_dict(state)
+            self.infer_model.eval()
+            if self.infer_device.type == "cuda":
+                torch.cuda.synchronize(self.infer_device)
+            if updates is not None:
+                self.updates = int(updates)
+            self.weight_syncs += 1
+
+    def close(self) -> None:
+        self.pool.shutdown(wait=False)
+
+
+class RemoteWeightSyncClient:
+    """Background client pulling compact trainable weights from a remote cloud/LAN trainer.
+
+    Enables ``local infer (~5 ms) + remote cloud training`` when network RTT is too high
+    for 20 Hz closed-loop remote inference (e.g., cross-region Colab/AWS/Cortex).
+    """
+
+    def __init__(
+        self,
+        address: str,
+        token: str,
+        hello: dict[str, Any],
+        target: OnlineChunkRuntime,
+        *,
+        half: bool = True,
+        timeout_s: float = 10.0,
+    ) -> None:
+        host, port_s = address.rsplit(":", 1)
+        self._host = host
+        self._port = int(port_s)
+        self._token = token
+        self._hello = hello
+        self._target = target
+        self._half = half
+        self._timeout_s = timeout_s
+        self._sock: socket.socket | None = None
+        self._last_updates = -1
+        self.last_sync_bytes = 0
+        self.last_sync_ms = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _ensure_connected(self) -> socket.socket:
+        if self._sock is not None:
+            return self._sock
+        sock = socket.create_connection((self._host, self._port), timeout=self._timeout_s)
+        sock.settimeout(self._timeout_s)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        send_frame(sock, {"op": "hello", "token": self._token, **self._hello})
+        reply, _ = recv_frame(sock)
+        if "error" in reply:
+            sock.close()
+            raise RuntimeError(str(reply["error"]))
+        self._sock = sock
+        return sock
+
+    def pull_once(self) -> bool:
+        """Pull newer trainable weights if available and hot-swap them into ``target``."""
+        t0 = time.perf_counter()
+        try:
+            sock = self._ensure_connected()
+            send_frame(
+                sock,
+                {"op": "pull_weights", "since_updates": self._last_updates, "half": self._half},
+            )
+            reply, arrays = recv_frame(sock)
+        except (ConnectionError, OSError):
+            self.close_socket()
+            raise
+        if not reply.get("changed"):
+            return False
+        raw = bytes(arrays["weights"].tobytes())
+        upd = int(reply.get("updates", self._last_updates))
+        self._target.import_trainable_bytes(raw, updates=upd)
+        self._last_updates = upd
+        self.last_sync_bytes = len(raw)
+        self.last_sync_ms = (time.perf_counter() - t0) * 1000.0
+        return True
+
+    def start(self, interval_s: float = 2.0) -> None:
+        """Start a daemon thread pulling fresh trainable weights every ``interval_s`` seconds."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+
+        def _loop() -> None:
+            while not self._stop.is_set():
+                try:
+                    self.pull_once()
+                except Exception as exc:
+                    logger.debug("remote weight sync poll skipped", error=str(exc))
+                self._stop.wait(max(0.1, interval_s))
+
+        self._thread = threading.Thread(target=_loop, daemon=True, name="OnlineWeightSync")
+        self._thread.start()
+
+    def close_socket(self) -> None:
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=5.0)
+        self.close_socket()

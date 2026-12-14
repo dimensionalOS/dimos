@@ -44,17 +44,18 @@ from dimos.imitation.live.client import (
     _LearnerClient as _LearnerClient,
 )
 from dimos.imitation.live.episode import EpisodeRecorder, save_bytes_atomic
-from dimos.imitation.live.safety import (
+from dimos.imitation.policy.lerobot.module import PolicyControlSpec
+from dimos.inference.chunking import (
     SmoothingKind,
     acceleration_ratio,
     constrain_chunk,
     far_outside,
+    select_prefetch,
 )
-from dimos.imitation.live.wire import (
+from dimos.inference.wire import (
     DEFAULT_LEARNER_PORT,
     MAX_EPISODE_BYTES,
 )
-from dimos.imitation.policy.lerobot.module import PolicyControlSpec
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
@@ -90,6 +91,8 @@ class LiveImitationStatus(TypedDict):
     cameras: list[str]
     smoothing: SmoothingKind
     goal_time: float
+    prefetch: int
+    wire_rtt_ms: float | None
 
 
 class GravityFloatSpec(Spec, Protocol):
@@ -157,9 +160,9 @@ class LiveImitationConfig(ModuleConfig):
     max_step: list[float] | None = None
     accel_limits: list[float] | None = None
     rate: float = Field(default=20.0, gt=0.0)
-    chunk: int = Field(default=5, ge=2)
+    chunk: int = Field(default=8, ge=2)
     execute: int = Field(default=4, ge=1)
-    prefetch: int = Field(default=1, ge=0)
+    prefetch: int | None = Field(default=None, ge=0)
     smoothing: SmoothingKind = "poly2"
     goal_time: float = Field(default=2.0, ge=1.0)
     image_size: int = Field(default=128, ge=32)
@@ -312,6 +315,13 @@ class LiveImitationModule(Module):
             allow_insecure_remote=self.config.allow_insecure_remote,
         )
         self._last_reconnect_try = 0.0
+        self._prefetch = (
+            int(self.config.prefetch)
+            if self.config.prefetch is not None
+            else select_prefetch(
+                0.0, rate=self.config.rate, chunk=self.config.chunk, execute=self.config.execute
+            )
+        )
         self._stop_event = threading.Event()
         self._control_thread: threading.Thread | None = None
 
@@ -404,7 +414,6 @@ class LiveImitationModule(Module):
             "rate": self.config.rate,
             "chunk": self.config.chunk,
             "execute": self.config.execute,
-            "prefetch": self.config.prefetch,
             "dim": dim,
             "image_shape": [size, size, 3 * len(self.config.cameras)],
             "bounds": bounds,
@@ -503,6 +512,7 @@ class LiveImitationModule(Module):
         )
         try:
             self._client.connect(timeout_s=1.0)
+            self._update_prefetch()
         except OSError:
             logger.info("learner not reachable yet at start", address=self.config.learner_address)
         with self._state_lock:
@@ -657,6 +667,38 @@ class LiveImitationModule(Module):
             cameras=list(self.config.cameras),
             smoothing=self.config.smoothing,
             goal_time=self.config.goal_time,
+            prefetch=self._prefetch,
+            wire_rtt_ms=self._client.wire_rtt_ms,
+        )
+
+    def _update_prefetch(self) -> None:
+        """Auto-tune prefetch lead from measured wire RTT + learner probe latency when unpinned."""
+        if self.config.prefetch is not None:
+            self._prefetch = int(self.config.prefetch)
+            return
+        rtt_ms = self._client.wire_rtt_ms if self._client.wire_rtt_ms is not None else 0.0
+        probe = self._client.info.get("probe")
+        infer_ms = (
+            float(probe["infer_ms"])
+            if isinstance(probe, dict) and probe.get("infer_ms") is not None
+            else 12.0
+        )
+        chosen = select_prefetch(
+            rtt_ms,
+            infer_ms,
+            rate=self.config.rate,
+            chunk=self.config.chunk,
+            execute=self.config.execute,
+        )
+        self._prefetch = chosen
+        logger.info(
+            "auto-selected chunk prefetch",
+            prefetch=chosen,
+            budget_ms=round(1000.0 * chosen / self.config.rate, 1),
+            wire_rtt_ms=round(rtt_ms, 2),
+            infer_ms=round(infer_ms, 2),
+            chunk=self.config.chunk,
+            execute=self.config.execute,
         )
 
     def _maybe_reconnect_learner(self, *, force: bool = False) -> None:
@@ -668,6 +710,7 @@ class LiveImitationModule(Module):
         self._last_reconnect_try = now
         try:
             self._client.connect(timeout_s=0.4)
+            self._update_prefetch()
         except OSError:
             pass
 
@@ -696,6 +739,7 @@ class LiveImitationModule(Module):
     def connect_learner(self) -> LiveImitationStatus:
         """Connect (or reconnect) to the Live Imitation learner server."""
         self._client.connect(timeout_s=2.0)
+        self._update_prefetch()
         with self._state_lock:
             self._message = f"Connected to learner {self.config.learner_address}"
             if self._pending_uploads:
@@ -1559,13 +1603,13 @@ class LiveImitationModule(Module):
                     return
                 # Prefetch BEFORE popping so delay == len(self._committed) aligns the next chunk
                 # right after the command about to be executed (zero overlap, exact 1x velocity).
-                if self.config.prefetch > 0 and len(self._committed) <= self.config.prefetch:
+                if self._prefetch > 0 and len(self._committed) <= self._prefetch:
                     self._request_chunk(snap, delay=len(self._committed))
                 cmd = self._committed.popleft()
                 ep.begin(snap, "policy", command=cmd, plan=self._inflight_id)
                 self._prev_cmd = self._last_cmd
                 self._last_cmd = cmd.copy()
-                if self.config.prefetch == 0 and not self._committed:
+                if self._prefetch == 0 and not self._committed:
                     self._request_chunk(snap, delay=0)
 
     def _control_loop(self) -> None:

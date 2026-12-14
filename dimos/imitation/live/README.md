@@ -1,8 +1,8 @@
 # Live Imitation in dimOS
 
 Port of Stanford IRIS Lab's **Live Imitation: Robot Learning in Minutes** into dimOS:
-online human-in-the-loop imitation learning where a diffusion policy trains continuously on a
-local or remote GPU while serving smooth 20 Hz action chunks to any dimOS manipulator stack.
+online human-in-the-loop imitation learning where a policy trains continuously on a
+local, LAN, or remote GPU while serving smooth 20 Hz action chunks to any dimOS manipulator stack.
 
 ## Architecture
 
@@ -25,23 +25,23 @@ local or remote GPU while serving smooth 20 Hz action chunks to any dimOS manipu
 │  │   • Exposes:    LiveImitationControlSpec (@rpc state machine)    │  │
 │  └───────────────▲───────────────────────────────────────┬──────────┘  │
 └──────────────────┼───────────────────────────────────────┼─────────────┘
-                   │ dimOS RPC (Dimos.connect + Spec)      │ TCP (wire.py)
+                   │ dimOS RPC (Dimos.connect + Spec)      │ TCP (dimos/inference/wire.py)
                    ▼                                       ▼
   ┌─────────────────────────────┐        ┌───────────────────────────────┐
   │ dimos imitation live        │        │ LiveLearnerServer             │
-  │ control --gui (cli.py)      │        │ (learner.py + model.py)       │
-  │  2-step GUI + USB pedal     │        │  • DDIM training (ResNet-34 + │
-  │  (1/2/3 + clickable pills)  │        │    3-block MLP) + ColorJitter │
-  └─────────────────────────────┘        │  • InferenceGate (~7 ms)      │
-                                         │  • safety.py (poly2/poly3,    │
-                                         │    first-valid accel filter)  │
+  │ control --gui (cli.py)      │        │ (learner.py + training/online)│
+  │  2-step GUI + USB pedal     │        │  • OnlineChunkRuntime +       │
+  │  (1/2/3 + clickable pills)  │        │    models/policy/ backends    │
+  └─────────────────────────────┘        │  • 1-GPU Gate / multi-GPU     │
+                                         │  • inference/chunking.py      │
+                                         │    (poly2/poly3, auto-fetch)  │
                                          │  • episode.py (HDF5 + norm +  │
                                          │    checkpoint.pt)             │
                                          └───────────────────────────────┘
 ```
 
-- **Robot Actor (`LiveImitationModule`, `blueprints.py`):** 20 Hz loop driving any arm via `PolicyControlSpec`, optional 0-grav hand-guiding via `GravityFloatSpec`, 1-tick async chunk prefetching, `poly2` smoothing, safety filtering, and live takeover / hand-back.
-- **GPU Learner (`LiveLearnerServer`, `model.py`, `learner.py`):** ResNet-34 (GroupNorm) + 3-block MLP DDIM denoiser (`T=10`, `bf16`/`fp16` AMP) with `InferenceGate` pausing training microbatches around 20 Hz queries, storing `episodes/*.hdf5`, `episodes.jsonl`, `norm.json`, and `checkpoint.pt`.
+- **Robot Actor (`LiveImitationModule`, `blueprints.py`):** 20 Hz loop driving any arm via `PolicyControlSpec`, optional 0-grav hand-guiding via `GravityFloatSpec`, auto-tuned chunk prefetching (`dimos/inference/chunking.py`), `poly2` smoothing, safety filtering, and live takeover / hand-back.
+- **GPU Learner (`LiveLearnerServer`, `learner.py`):** Runs on top of the shared [online post-training runtime](../../training/online/README.md) (`dimos/models/policy/`, `dimos/inference/`, `dimos/training/online/`) with `live_diffusion` as the default backend.
 
 ## Quick Start
 
@@ -86,7 +86,7 @@ dimos imitation live control --gui
 - **Step 1 (Setup):** `1` toggles 0-grav float to position the arm; `Arrows/WASD` + `+/-` + `c` frame square crops; `Enter` saves and locks (`Tab` returns from `READY`).
 - **Step 2 (Teach & Rollout):** `1` starts an episode and toggles `POLICY <-> HUMAN` takeover live; `3` saves **SUCCESS** (background upload); `2` **DISCARDS** active episode; `x` undoes the last **saved** episode; `g` reset pose; `r` hands-free replay; `o` first-frame ghost overlay; `m` toggle default start mode.
 
-> **Remote GPU Learner:** Set a shared token (`export LI_TOKEN=<secret>`) on both the GPU host and the robot host, keep the learner bound to `127.0.0.1`, and forward it over an encrypted SSH tunnel (`ssh -L 8299:127.0.0.1:8299 <user>@<gpu-host>`). Alternatively, bind remotely with `--host 0.0.0.0 --tls-cert cert.pem --tls-key key.pem` (and `LI_TOKEN` set) on the learner and `--LiveImitation.learner-address <host>:8299 --LiveImitation.tls true --LiveImitation.tls-ca ca.pem` on the robot. Non-loopback connections always require `LI_TOKEN`, and unencrypted remote TCP is rejected by default. Local `127.0.0.1` sessions on the same host automatically use a `0o600` per-user token when `LI_TOKEN` is unset.
+> **Remote GPU & Custom Backends:** Set a shared token (`export LI_TOKEN=<secret>`) on both the GPU host and the robot host, keep the learner bound to `127.0.0.1`, and forward it over an encrypted SSH tunnel (`ssh -L 8299:127.0.0.1:8299 <user>@<gpu-host>`). Alternatively, bind remotely with `--host 0.0.0.0 --tls-cert cert.pem --tls-key key.pem` (and `LI_TOKEN` set) on the learner and `--LiveImitation.learner-address <host>:8299 --LiveImitation.tls true --LiveImitation.tls-ca ca.pem` on the robot (`prefetch` auto-tunes from measured RTT; non-loopback connections always require `LI_TOKEN`, and unencrypted remote TCP is rejected by default). Local `127.0.0.1` sessions on the same host automatically use a `0o600` per-user token when `LI_TOKEN` is unset. See [dimos/training/online/README.md](../../training/online/README.md) for GPU probing, multi-GPU splits, `--backend`, and remote `bf16` weight sync.
 >
 > **Tip (Ubuntu Wi-Fi latency):** Ubuntu enables Wi-Fi power-save by default (100 ms beacon sleep ticks), adding 50–250 ms of LAN chunk RTT. Use Ethernet or disable power-save on both machines (`sudo iw dev <wifi-iface> set power_save off`, or `wifi.powersave = 2` in `/etc/NetworkManager/conf.d/wifi-powersave-off.conf`).
 
@@ -126,4 +126,4 @@ my_live_bp = build_live_imitation_blueprint(
 - **Live Imitation: Robot Learning in Minutes** — Aneesh Muppidi, Lars Ankile, John Hua Yao, Ajay Sridhar, Ji Woong Kim, and Chelsea Finn (Stanford IRIS Lab).
   [Paper](https://aneeshers.github.io/live-imitation/assets/live_imitation.pdf) | [Project Website](https://aneeshers.github.io/live-imitation/) | [Reference Code](https://github.com/Aneeshers/live-imitation)
 - **Adapted from Stanford Live Imitation:** online HG-DAgger teaching/takeover loop, 20 Hz chunk prefetching with `poly2` smoothing and accel safety filtering, and the ResNet-34 (GroupNorm) + 3-block MLP DDIM recipe.
-- **DimOS additions:** hardware-agnostic `ControlCoordinator` + `PolicyControlSpec` + `GravityFloatSpec` integration (Galaxea A1Z, AgileX Piper, MuJoCo sim, mock), single-GPU `InferenceGate`, 2-step pedal GUI, boundary-only dead-pause cleaning, and saved-episode replay rollback.
+- **DimOS additions:** hardware-agnostic `ControlCoordinator` + `PolicyControlSpec` + `GravityFloatSpec` integration (Galaxea A1Z, AgileX Piper, MuJoCo sim, mock), shared `dimos/models/policy/` + `dimos/inference/` + `dimos/training/online/` runtime (1-GPU `InferenceGate`, multi-GPU split, `FrozenBaseResidualModel`, external `pkg.mod:factory` loaders, GPU probe, auto-prefetch, and compact `bf16` remote weight sync), 2-step pedal GUI, boundary-only dead-pause cleaning, and saved-episode replay rollback.
