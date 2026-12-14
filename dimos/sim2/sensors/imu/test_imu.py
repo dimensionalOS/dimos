@@ -12,13 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.geometry_msgs import Quaternion
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.sensors.imu.module import ImuConfig, SimImuModule
+from dimos.sim2.state import LINEAR_ACCELERATION, ORIENTATION, body_rows
 
 pytestmark = pytest.mark.self_hosted  # Motion truth is acquired from a real USD physics scene.
 
@@ -67,11 +67,9 @@ def test_noise_is_acquired_once_and_timestamp_survives_codec(poses, imu):
 
 def test_wrong_frame_cannot_feed_imu(poses, imu):
     truth = poses()
-    next(
-        b
-        for b in truth.bodies
-        if b.body_id == "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"
-    ).body_id = "other/imu"
+    truth.body_ids[
+        truth.body_ids.index("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu")
+    ] = "other/imu"
     with pytest.raises(ValueError, match="lacks configured IMU body"):
         imu.measure(truth)
 
@@ -94,13 +92,12 @@ def ideal_imu(mocker, world):
 
 
 def test_stationary_motion_is_kinematic_and_imu_adds_specific_force(backend, poses, ideal_imu):
-    body = next(
-        b
-        for b in backend.read_bodies()
-        if b.body_id == "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"
-    )
-    a = body.acceleration.linear
-    assert [a.x, a.y, a.z] == pytest.approx([0, 0, 0], abs=1e-9)
+    body = backend.read_bodies()[
+        backend.body_ids.index(
+            "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"
+        )
+    ]
+    assert body[LINEAR_ACCELERATION] == pytest.approx([0, 0, 0], abs=1e-9)
     sample = ideal_imu.measure(poses())
     assert sample is not None
     assert sample.linear_acceleration.z == pytest.approx(9.81)
@@ -114,12 +111,12 @@ def test_configured_gravity_is_rotated_into_sensor_axes(poses, ideal_imu, gravit
     ideal_imu._simulation = client
     ideal_imu.build()
     truth = poses()
-    body = next(
-        b
-        for b in truth.bodies
-        if b.body_id == "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"
-    )
-    body.pose.orientation = Quaternion(*Rotation.from_euler("y", 90, degrees=True).as_quat())
+    rows = body_rows(truth)
+    rows[
+        truth.body_ids.index("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"),
+        ORIENTATION,
+    ] = Rotation.from_euler("y", 90, degrees=True).as_quat()
+    truth.body_values = rows.ravel().tolist()
     measured = ideal_imu.measure(truth)
     assert measured is not None
     a = measured.linear_acceleration

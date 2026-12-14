@@ -14,11 +14,11 @@
 
 """MuJoCo geometry-only adapter shared by native render and ray queries."""
 
-from dimos_lcm.sim_msgs import WorldState
 import mujoco
 import numpy as np
 
-from dimos.sim2.geometry.poses import pose_array, poses_by_id
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.sim2.state import ORIENTATION, body_rows
 
 
 class MujocoGeometry:
@@ -27,6 +27,8 @@ class MujocoGeometry:
         self.data = mujoco.MjData(model)
         self.revision = revision
         self.body_ids = tuple(model.body(i).name for i in range(1, model.nbody))
+        self._layout: tuple[str, ...] | None = None
+        self._order: list[int] = []
         self.mocap_ids = np.asarray([model.body(n).mocapid[0] for n in self.body_ids], dtype=int)
         if model.nq or model.nv or model.nu or np.any(self.mocap_ids < 0):
             raise ValueError("query geometry must not contain dynamics coordinates")
@@ -54,10 +56,20 @@ class MujocoGeometry:
             model.geom_group[i] = 3 if hidden else 0
 
     def set_poses(self, sample: WorldState) -> None:
-        poses = poses_by_id(sample)
-        if sample.model_revision != self.revision or set(poses) != set(self.body_ids):
+        if sample.incremental or sample.model_revision != self.revision:
             raise ValueError("body pose sample does not match the resolved scene")
-        values = np.asarray([pose_array(poses[n]) for n in self.body_ids])
+        layout = tuple(sample.body_ids)
+        if self._layout != layout:
+            index = {name: i for i, name in enumerate(layout)}
+            if len(layout) != len(self.body_ids) or index.keys() != set(self.body_ids):
+                raise ValueError("body pose sample does not match the resolved scene")
+            self._order = [index[n] for n in self.body_ids]
+            self._layout = layout
+        values = body_rows(sample)[self._order, :7]
+        if not np.isfinite(values).all() or not np.allclose(
+            np.linalg.norm(values[:, ORIENTATION], axis=1), 1, atol=1e-6
+        ):
+            raise ValueError("invalid body pose")
         self.data.mocap_pos[self.mocap_ids] = values[:, :3]
         self.data.mocap_quat[self.mocap_ids] = values[:, [6, 3, 4, 5]]
         self.data.time = sample.header.time_ns / 1e9

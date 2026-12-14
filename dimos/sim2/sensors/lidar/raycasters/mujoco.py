@@ -14,11 +14,11 @@
 
 """Generic geometry queries. No scan pattern, device model or physics step."""
 
-from dimos_lcm.sim_msgs import WorldState
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene

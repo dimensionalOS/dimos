@@ -153,9 +153,6 @@ class LiveEnvironment(Environment):
         validate_blueprints((*self.config.blueprint, *modules, *self.config.disable))
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
-        # SQLite memory codecs are only needed for a running robot.
-        from dimos.memory.store.sqlite import SqliteStore
-
         deadline = time.monotonic() + self.config.launch_timeout_s
         pid = None
         proc = None
@@ -192,8 +189,7 @@ class LiveEnvironment(Environment):
         if mcp_url:
             self._wait_mcp(mcp_url, proc, deadline)
         self.setup_scene()
-        path = self._wait_recording(deadline, pid)
-        self._recording = SqliteStore(path=str(path), must_exist=True)
+        path, self._recording = self._wait_recording(deadline, pid)
         self._resources.callback(self._recording.stop)
         artifacts = {"recording": path}
         artifacts.update(self.prepare_recording(self._recording, path, deadline))
@@ -220,14 +216,18 @@ class LiveEnvironment(Environment):
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"MCP at {mcp_url} not ready before the launch deadline")
 
-    def _wait_recording(self, deadline: float, pid: int | None) -> Path:
+    def _wait_recording(self, deadline: float, pid: int | None) -> tuple[Path, Store]:
         """Find the recording of the launched process, or the attached dimos."""
+        # SQLite memory codecs are only needed for a running robot.
+        from dimos.memory.registry import InvalidRecordingError
+        from dimos.memory.store.sqlite import SqliteStore
+
         while True:
             runs = [run for run in list_runs(alive_only=True) if pid is None or run.pid == pid]
             if runs:
                 path = RECORDINGS_DIR / runs[-1].run_id / "memory.db"
-                if path.exists():
-                    return path
+                with contextlib.suppress(FileNotFoundError, InvalidRecordingError):
+                    return path, SqliteStore(path=path, read_only=True)
             if time.monotonic() > deadline:
                 where = f"pid {pid}" if pid is not None else "the attached dimos"
                 raise TimeoutError(

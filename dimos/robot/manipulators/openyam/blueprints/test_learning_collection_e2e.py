@@ -47,7 +47,6 @@ pytestmark = [
     pytest.mark.native_e2e,
     pytest.mark.skipif_macos,
     pytest.mark.skipif_aarch64,
-    pytest.mark.skipif_no_turbojpeg,
 ]
 
 _RUST_WORKSPACE = DIMOS_PROJECT_ROOT / "dimos" / "experimental" / "memory" / "rust"
@@ -120,6 +119,7 @@ def test_native_collection_records_typed_zenoh_streams(
         )
 
     try:
+        recorder.build()
         recorder.start()
         ready = EpisodeStatus(
             ts=1.0,

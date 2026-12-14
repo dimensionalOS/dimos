@@ -17,7 +17,7 @@ from dimos.utils.data import get_data
 
 
 def test_generate_mujoco_scene(occupancy) -> None:
-    with open(get_data("expected_occupancy_scene.xml")) as f:
+    with open(get_data("e3eb91f3c7787882bf26a69df21bb193/expected_occupancy_scene.xml")) as f:
         expected = f.read()
 
     actual = generate_mujoco_scene(occupancy)

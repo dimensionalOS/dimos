@@ -21,12 +21,12 @@ import threading
 import time
 from typing import Any, ClassVar
 
-from dimos_lcm.sim_msgs import WorldState
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import SceneConfig, compose_scene
 from dimos.utils.logging_config import setup_logger

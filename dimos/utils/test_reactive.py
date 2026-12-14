@@ -301,7 +301,9 @@ def test_backpressure_disposal_during_callback_discards_pending(backpressure_res
     def on_next(value):
         received.append(value)
         started.put(threading.current_thread())
-        assert release.wait(5.0)
+        # No deadline: the gc.collect() below takes seconds on a loaded runner, and the
+        # fixture releases the callback on teardown anyway.
+        release.wait()
 
     subscription = resources.own(
         backpressure(source, scheduler=resources.scheduler).subscribe(on_next)

@@ -1,0 +1,25 @@
+package world_msgs;
+
+// One acquisition, independent of publication time. A complete packet replaces
+// all rows. A change packet replaces only the named body and joint rows of the
+// exact base in this (clock_id, epoch, source_id, model_revision). Optional CBOR
+// properties always replace the complete property set. See dimos.sim2.state.
+struct WorldState {
+    common_msgs.SampleHeader header;
+    string model_revision;
+    boolean incremental;
+    int64_t base_sequence;
+
+    // One row of 19 doubles per body, measured at the body origin in world axes.
+    // xyz (m), quaternion xyzw, linear and angular velocity, linear and angular
+    // acceleration (SI). Linear acceleration includes gravity in free fall.
+    int32_t body_ids_length;
+    string body_ids[body_ids_length];
+    int32_t body_values_length;
+    double body_values[body_values_length];
+
+    // Scalar joints. Stamp matches header.time_ns. Effort is actuator-applied.
+    sensor_msgs.JointState joint_truth;
+    int32_t cbor_observations_length;
+    CborObservation cbor_observations[cbor_observations_length];
+}

@@ -1,15 +1,50 @@
 # dimOS Rust module SDK
 
-Two crates:
-
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
+- **`dimos-hardware-loader`**: `HARDWARE_MODULE`, the module trait a Rust hardware module lists (`#[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE))]`): its runtime (static tf and files from the module's USD), and fetching other hardware's USDs over a transport. A hardware module's crate depends on it.
+- **`dimos-usd`**: USD layer work on files only: namespacing, tf frame names, composing hardware USDs.
+- **`usd-body-mask`**: cut or label a robot's body (from its UsdPhysics USD) out of point clouds; depends on no dimos crate.
+
+Message types come from `dimos_module::messages!`, which generates the types a crate names (and everything they include) from `<dir>/<pkg>/<Type>.lcm` at compile time, where `dir` is the repo's `dimos/messages` relative to the crate's `Cargo.toml`. In a Nix build the module's flake lays out the crate and those files as in the repo, so the same path works: one `lcm-<pkg>-<Type>` input per file the crate uses (included types too), pinned to a raw GitHub URL that `bin/relock-shared-flakes` moves when the file changes. Call it once at the crate root; its packages land under `crate::lcm_msgs`, e.g. `crate::lcm_msgs::geometry_msgs`. Types dimos-module's own APIs take (tf, point clouds, stamps) are re-exported from `dimos_module::lcm_msgs`.
+
+```rust
+dimos_module::messages!(dir = "../../../messages", geometry_msgs::Twist, nav_msgs::Odometry);
+
+use crate::lcm_msgs::geometry_msgs::Twist;
+```
+
+### Your own messages
+
+A module outside this repo can define its own messages in .lcm files next to its crate and list their paths (relative to the crate's `Cargo.toml`) in the same call. They may use any package name and any dimos message as a field type; files listed together can use each other's types.
+
+```lcm
+// msgs/Waypoint.lcm
+package my_robot_msgs;
+
+struct Waypoint
+{
+    std_msgs.Header header;
+    geometry_msgs.Pose pose;
+    double tolerance;
+}
+```
+
+```rust
+dimos_module::messages!(dir = "../dimos/dimos/messages", geometry_msgs::Twist, "msgs/Waypoint.lcm");
+
+use crate::lcm_msgs::my_robot_msgs::Waypoint;
+```
+
+A type with the same `package.Name` as a dimos message is a compile error.
 
 ## Writing a module
 
 ```rust
+dimos_module::messages!(dir = "../../../messages", geometry_msgs::Twist);
+
+use crate::lcm_msgs::geometry_msgs::Twist;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use lcm_msgs::geometry_msgs::Twist;
 
 #[native_config]
 struct MyConfig {
@@ -58,8 +93,6 @@ async fn main() {
 Handlers run one at a time on the module's task. `handle()` is one `select!` loop over every input, so while a handler is awaiting, none of the module's other inputs is served.
 
 Each input holds a small bounded buffer (`INPUT_BUFFER_LEN` in `dimos-module/src/module.rs`). What happens when it is full is the transport's decision. On zenoh the receive path stalls in delivery until the handler takes one out. That stalls every topic it carries and pushes the congestion back to the publisher, whose declared QoS resolves it: `block` holds the publisher's `publish()`, `drop` discards at the publisher. On LCM there is no publisher QoS and one socket serves every channel, so stalling it would make the kernel drop datagrams on every channel. LCM instead drops the message for the full input and logs a throttled warning.
-
-In a baked host every module shares one zenoh session, and zenoh runs same-session subscriber callbacks inline inside the publisher's `put()`. A full input in one module then blocks the publishing module's worker, whatever QoS the publisher declared. Known limitation, not addressed.
 
 Keep handlers short: decode, update state, publish. Long work belongs on a worker task fed from the handler through its own channel, as the ray tracer, the MLS planner and the local planner do. A handler that never returns holds the transport until the module stops.
 

@@ -16,7 +16,7 @@
 
 import math
 
-from dimos_lcm.common_msgs import SampleHeader
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 
 
 class Acquisition:

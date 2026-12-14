@@ -19,17 +19,27 @@ once. Fixed bodies remain addressable by USD prim paths, including
 massless sensor frames.
 """
 
-from dimos_lcm.control_msgs import CborCommand, JointCommand
-from dimos_lcm.geometry_msgs import Accel, Point, Pose, Quaternion, Twist, Vector3
-from dimos_lcm.sensor_msgs import JointState
-from dimos_lcm.sim_msgs import BodyState, CborObservation
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.mujoco import compile_scene
 from dimos.sim2.physics.drives import usd_drives
+from dimos.sim2.state import (
+    ANGULAR_ACCELERATION,
+    ANGULAR_VELOCITY,
+    BODY_WIDTH,
+    LINEAR_ACCELERATION,
+    LINEAR_VELOCITY,
+    ORIENTATION,
+    POSITION,
+    Rows,
+)
 
 
 class MujocoBackend:
@@ -53,6 +63,7 @@ class MujocoBackend:
             if self.model.jnt_type[i] == mujoco.mjtJoint.mjJNT_FREE
         )
         self._drives = {n: self.model.actuator(n).id for n in self.driven_joint_ids}
+        self._selection: tuple[str, ...] | None = None
         self._gain = self.model.actuator_gainprm.copy()
         self._bias = self.model.actuator_biasprm.copy()
         self.reset()
@@ -139,43 +150,33 @@ class MujocoBackend:
         # Refresh for coherent pose, joint and accelerometer samples at the new time.
         mujoco.mj_forward(self.model, self.data)
 
-    def _pose(self, body: int) -> Pose:
-        return Pose(
-            position=Point(*self.data.xpos[body]),
-            orientation=Quaternion(*self.data.xquat[body, [1, 2, 3, 0]]),
-        )
-
-    def read_bodies(self) -> list[BodyState]:
-        # Populate all constraint-aware accelerations once for this acquisition.
-        # MuJoCo cacc is gravity-subtracted; export physical acceleration instead.
-        mujoco.mj_rnePostConstraint(self.model, self.data)
+    def read_bodies(self) -> Rows:
+        """One detached dense buffer, including fixed sensor frames, at this same step."""
+        model, data = self.model, self.data
+        mujoco.mj_rnePostConstraint(model, data)
+        values = np.empty((len(self.body_ids), BODY_WIDTH))
+        values[:, POSITION] = data.xpos[1:]
+        values[:, ORIENTATION] = data.xquat[1:, (1, 2, 3, 0)]
         velocity, acceleration = np.empty(6), np.empty(6)
-        bodies = []
-        for body, name in enumerate(self.body_ids, start=1):
-            mujoco.mj_objectVelocity(
-                self.model, self.data, mujoco.mjtObj.mjOBJ_XBODY, body, velocity, 0
-            )
+        for body, row in enumerate(values, start=1):
+            mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, velocity, 0)
             mujoco.mj_objectAcceleration(
-                self.model, self.data, mujoco.mjtObj.mjOBJ_XBODY, body, acceleration, 0
+                model, data, mujoco.mjtObj.mjOBJ_XBODY, body, acceleration, 0
             )
-            bodies.append(
-                BodyState(
-                    body_id=name,
-                    pose=self._pose(body),
-                    twist=Twist(linear=Vector3(*velocity[3:]), angular=Vector3(*velocity[:3])),
-                    acceleration=Accel(
-                        linear=Vector3(*(acceleration[3:] + self.model.opt.gravity)),
-                        angular=Vector3(*acceleration[:3]),
-                    ),
-                )
-            )
-        return bodies
+            row[LINEAR_VELOCITY], row[ANGULAR_VELOCITY] = velocity[3:], velocity[:3]
+            row[LINEAR_ACCELERATION], row[ANGULAR_ACCELERATION] = acceleration[3:], acceleration[:3]
+        # MuJoCo reports gravity-subtracted acceleration. Export physical acceleration.
+        values[:, LINEAR_ACCELERATION] += model.opt.gravity
+        return values
 
     def read_joints(self, joint_ids: tuple[str, ...]) -> JointState:
-        ids = np.asarray([self.model.joint(n).id for n in joint_ids], dtype=int)
-        if any(n not in self.joint_ids for n in joint_ids):
-            raise ValueError("only scalar joint coordinates are supported")
-        q, v = self.model.jnt_qposadr[ids], self.model.jnt_dofadr[ids]
+        if joint_ids != self._selection:
+            if not set(joint_ids) <= set(self.joint_ids):
+                raise ValueError("only scalar joint coordinates are supported")
+            ids = np.asarray([self.model.joint(n).id for n in joint_ids], dtype=int)
+            self._q, self._v = self.model.jnt_qposadr[ids], self.model.jnt_dofadr[ids]
+            self._selection = joint_ids
+        q, v = self._q, self._v
         count = len(joint_ids)
         return JointState(
             name_length=count,
