@@ -1431,8 +1431,8 @@ def test_high_withdrawal_clears_the_rim_before_turning_the_wrists() -> None:
     start = standing()
     start.positions[1] = [-0.91, 2.14, 0.82]
     start.positions[4:] = [[-1.0, 2.44, 1.19], [-0.82, 2.44, 1.19]]
-    up, pull, fold, align = station.move(start, standing(), 0.25, 1.0, rim_height=1.0625)
-    assert up.name == pull.name == fold.name == "withdraw"
+    up, pull, back, fold, align = station.move(start, standing(), 0.25, 1.0, rim_height=1.0625)
+    assert up.name == pull.name == back.name == fold.name == "withdraw"
     assert align.name == "align"
     np.testing.assert_allclose(up.target.positions[:2, :2], start.positions[4:, :2])
     np.testing.assert_allclose(pull.target.orientations, up.target.orientations)
@@ -1440,6 +1440,25 @@ def test_high_withdrawal_clears_the_rim_before_turning_the_wrists() -> None:
     assert np.all(pull.target.positions[:2, 1] < up.target.positions[:2, 1] - 0.15)
     assert np.all(pull.target.positions[:2, 2] >= 1.34)
     assert pull.target.positions[2, 1] > fold.target.positions[2, 1]
+    np.testing.assert_allclose(back.target.orientations, pull.target.orientations)
+    np.testing.assert_allclose(back.target.positions[2, :2], fold.target.positions[2, :2])
+    delta = back.target.positions - pull.target.positions
+    np.testing.assert_allclose(delta, np.tile([0, -0.28, 0], (3, 1)), atol=1e-8)
+
+
+def test_retreat_at_near_rim_preserves_hand_extension_while_stepping_back() -> None:
+    station = Station(np.array([-0.91, 1.86, 0.77]), np.pi / 2, True)
+    start = standing()
+    start.positions[1] = [-0.91, 2.08, 0.82]
+    start.positions[4:] = [[-1.0, 2.30, 1.35], [-0.82, 2.27, 1.35]]
+    back, fold, align = station.move(start, standing(), 0.25, 1.0, rim_height=1.06)
+    assert back.name == fold.name == "withdraw"
+    assert align.name == "align"
+    np.testing.assert_allclose(back.target.orientations, start.orientations[[4, 5, 1]])
+    np.testing.assert_allclose(
+        back.target.positions[:2] - back.target.positions[2],
+        start.positions[4:] - start.positions[1],
+    )
 
 
 @pytest.mark.parametrize(("shortfall", "step_again"), [(0.01, False), (0.08, True)])

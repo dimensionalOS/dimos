@@ -587,14 +587,20 @@ class Station:
             if np.max(raised[:2, 2] - positions[4:6, 2]) > 0.005:
                 add("withdraw", KeypointPoses(raised, quats[indices]))
             if rim_height is not None and self.counter:
-                # Folding the wrists while the tracker steps back can
-                # swing a fingertip into the near rim. Clear it with
-                # both arms first, without turning or moving the trunk.
-                extension = world_to_body.apply(raised[:2] - raised[2])[:, 0]
-                pull = float(np.clip(extension.min() - 0.13, 0.0, 0.19))
-                if pull > 0.005:
+                # With a long reach, retract the arms first. Once the wrists
+                # are already above the near edge a further elbow fold can
+                # dip an open fingertip into the tote. Translate the raised
+                # arms with the trunk before changing orientation.
+                extension = float(world_to_body.apply(raised[:2] - raised[2])[:, 0].min())
+                if extension > 0.25:
+                    pull = min(extension - 0.13, 0.19)
                     clear = raised.copy()
                     clear[:2] -= rotation.apply([pull, 0, 0])
+                    add("withdraw", KeypointPoses(clear, quats[indices]))
+                retreat = world_to_body.apply(folded.positions[2] - positions[1])[0]
+                if retreat < -0.06:
+                    clear = positions[indices].copy()
+                    clear[:, :2] += folded.positions[2, :2] - clear[2, :2]
                     add("withdraw", KeypointPoses(clear, quats[indices]))
             ready = folded.positions.copy()
             ready[:2, 2] = raised[:2, 2]
