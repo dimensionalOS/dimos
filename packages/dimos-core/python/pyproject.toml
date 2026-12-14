@@ -42,9 +42,12 @@ artifacts = ["dimos/msgs/raw/**/*.py"]
 "../msgs" = "msgs"
 
 [tool.uv]
-# Rebuild, so that hatch_build.py writes dimos/msgs/raw/ again, when a definition changes.
-# The last key does the same for deleted classes, but not for classes that the last build
-# wrote itself: uv records the key from before a build.
+# Rebuild, so that hatch_build.py writes dimos/msgs/raw/ again, when a definition is added or
+# edited, and with the last key when that folder is gone.
+# uv compares one value: the newest change time of all files that the keys match, taken
+# before a build. So it does not notice a removed definition, a removed class, or classes
+# deleted right after the build that first wrote them. Those need
+# `--reinstall-package dimos-core`.
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "hatch_build.py" },
