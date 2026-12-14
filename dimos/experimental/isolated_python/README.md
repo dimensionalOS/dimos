@@ -71,13 +71,14 @@ The first build can take minutes to download; later builds reuse the cache.
 If `pixi.toml` exists, Pixi supplies `uv`. If `uv.lock` exists, dimOS uses
 `--frozen` and treats the lockfile as the source of truth.
 
-The runtime project and child dimOS come from `get_project_root()`, the shared
-LFS checkout helper. Development uses the current checkout, including local edits.
-Installed hosts reuse the cached repository or clone it on first use: a release
-clones its own tag, any other build clones `main`. The child
-installs dimOS from that checkout with `--with-editable`; its revision may differ
-from the host's. Existing clones are not updated automatically. The checkout must
-contain the declared project. Restart running modules after editing sources.
+The runtime project and child dimOS come from `get_project_root()`. Development
+uses the current checkout, including local edits. An installed host clones the
+repository on first use, once per version: a release clones its own tag, a version
+without a tag clones `main`
+([native sources](/docs/usage/native_modules.md#native-sources-in-pip-installations)).
+The child installs dimOS from that clone with `--with-editable`. A clone is never
+updated, so a clone of `main` may differ from the host. The checkout must contain
+the declared project. Restart running modules after editing sources.
 
 An installed host without git, or without access to GitHub, cannot clone. The
 build then fails with an error that says the repository is needed.
