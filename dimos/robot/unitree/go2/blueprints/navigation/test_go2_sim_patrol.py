@@ -18,11 +18,12 @@ from collections import deque
 from collections.abc import Sequence
 from pathlib import Path
 
-from dimos_lcm.actionlib_msgs import GoalID, GoalStatus
-from dimos_lcm.std_msgs import Time
 import pytest
 
 from dimos.core.introspection.module.info import extract_rpc_info
+from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.orchestration import engine

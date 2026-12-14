@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from abc import abstractmethod
 from typing import Any, Generic, Protocol, TypeVar, cast
 
 from dimos.core.resource import CompositeResource
@@ -171,6 +172,16 @@ class Store(Configurable, CompositeResource):
     def list_streams(self) -> list[str]:
         """Return names of all streams in this store."""
         return list(self._streams.keys())
+
+    @abstractmethod
+    def pose_counts(self) -> dict[str, int]:
+        """Observations with an attached pose, per stream."""
+        ...
+
+    @abstractmethod
+    def raw_schemas(self) -> dict[str, str | None]:
+        """Source schema name of each stream left as undecoded bytes."""
+        ...
 
     def summary(self) -> str:
         """One line per stream — name, count, ts range. See :meth:`Stream.summary`."""

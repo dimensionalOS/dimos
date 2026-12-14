@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from reactivex.disposable import Disposable
+import simplejpeg
 
 from dimos.agents.annotation import skill
 from dimos.agents.capabilities import CAP_MOVEMENT
@@ -38,7 +39,6 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.turbojpeg import get_turbojpeg
 
 if TYPE_CHECKING:
     from dimos.models.segmentation.edge_tam import EdgeTAMProcessor
@@ -333,5 +333,5 @@ class PersonFollowSkillContainer(Module):
 
 
 def _decode_base64_image(b64: str) -> Image:
-    bgr_array = get_turbojpeg().decode(base64.b64decode(b64))
+    bgr_array = simplejpeg.decode_jpeg(base64.b64decode(b64), colorspace="BGR")
     return Image(data=bgr_array, format=ImageFormat.BGR)

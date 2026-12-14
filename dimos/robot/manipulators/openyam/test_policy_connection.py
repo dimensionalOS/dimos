@@ -26,6 +26,7 @@ from pytest_mock import MockerFixture
 
 from dimos.control import connection_source, coordinator as control_coordinator, tick_loop
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.mit.arm import ArmReading
 from dimos.control.policy_tracker import (
     ArmSample,
     JointGoal,
@@ -49,7 +50,6 @@ from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState
 from dimos.robot.assets.model import RobotModel
-from dimos.robot.manipulators.damiao.arm import ArmReading
 from dimos.robot.manipulators.damiao.damiao_blueprint import DamiaoTeleopCoordinator
 from dimos.robot.manipulators.openyam.blueprints.teleop import openyam_quest_tasks
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection, OpenYamPolicyArm
@@ -106,13 +106,21 @@ def _pose(
 
 
 @pytest.mark.parametrize("priority, preferred", [("ee", PoseGoal), ("joint", JointGoal)])
-def test_priority_and_fallback(connection, priority, preferred):
+def test_priority_and_fallback(mocker, connection, priority, preferred):
+    clock = _controlled_ingress_clock(mocker, connection)
+
+    def advance():
+        clock.wall += 0.01
+        clock.mono += 0.01
+
     connection.config.priority = priority
     connection.write(_joints())
     joint = connection._selected
     assert isinstance(joint, JointGoal)
-    connection._on_ee_pose(_pose())
+    advance()
+    connection._on_ee_pose(_pose(ts=clock.wall))
     assert isinstance(connection._selected, preferred)
+    advance()
     connection.write(_joints(0.2))
     assert isinstance(connection._selected, preferred)
     if priority == "ee":
@@ -120,7 +128,8 @@ def test_priority_and_fallback(connection, priority, preferred):
         assert now < connection._joint_goal.deadline
     else:
         # Make EE the most recent stream so it remains fresh after joint expiry.
-        connection._on_ee_pose(_pose())
+        advance()
+        connection._on_ee_pose(_pose(ts=clock.wall))
         now = connection._joint_goal.deadline
         assert now < connection._ee_goal.deadline
     connection._select_policy_locked(now)
@@ -155,6 +164,8 @@ def test_jaw_never_renews_policy_and_partial_arm_is_not_accepted(connection):
 
 def test_blocked_actor_cannot_write_after_ee_takeover(connection, mocker):
     clock = _controlled_ingress_clock(mocker, connection)
+    # The fixture stamps feedback on the real clock; restamp it on the controlled one.
+    connection._sample = ArmSample(clock.mono, (0.0,) * 6, (0.0,) * 6)
     entered, proceed, finished = Event(), Event(), Event()
     inputs = []
 
@@ -198,18 +209,24 @@ def test_blocked_actor_cannot_write_after_ee_takeover(connection, mocker):
         proceed.set()
 
 
-def test_policy_hold_uses_only_last_submitted_goal_and_cannot_extend_watchdog(connection):
+def test_policy_hold_uses_only_last_submitted_goal_and_cannot_extend_watchdog(connection, mocker):
+    clock = _controlled_ingress_clock(mocker, connection)
+    # The fixture stamps feedback on the real clock; restamp it on the controlled one.
+    connection._sample = ArmSample(clock.mono, (0.0,) * 6, (0.0,) * 6)
     connection.write(_joints(0.1))
     first, sample = connection._selected, connection._sample
     assert connection._submit_policy(first, sample, (0.0,) * 6)
     cutoff = connection._policy_write_until
     connection.write(_joints(0.2))
     last = connection._selected
-    connection._select_policy_locked(last.deadline)
+    clock.mono = last.deadline
+    connection._select_policy_locked(clock.mono)
     held = connection._selected
     assert held.session == first.session
     assert held.target == first.target
     assert held.deadline == cutoff
+    # Feedback keeps arriving during the hold; an idle write must not renew the cutoff.
+    sample = connection._sample = ArmSample(clock.mono, (0.0,) * 6, (0.0,) * 6)
     assert connection._submit_policy(held, sample, (0.0,) * 6)
     assert connection._policy_write_until == cutoff
     connection._select_policy_locked(cutoff)
@@ -386,7 +403,7 @@ def started_connection(tmp_path, mocker):
     arm = mocker.Mock(spec=OpenYamPolicyArm)
     arm.read.return_value = ArmReading([0.0] * 7, [0.0] * 7, [0.0] * 7)
     mocker.patch.object(connection, "_make_arm", return_value=arm)
-    mocker.patch("dimos.robot.manipulators.damiao.connection.model_sha256", return_value="test")
+    mocker.patch("dimos.control.calibration.arm_files.model_sha256", return_value="test")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.start")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.serve_module_rpc")
     modes = []

@@ -239,6 +239,42 @@
         "type": "github"
       }
     },
+    "lcm-sensor_msgs-CameraInfo": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-3yhNkI3kI8pRan911rjYPsDfv9Jdia/OhQUGx6poljg=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CameraInfo.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CameraInfo.lcm"
+      }
+    },
+    "lcm-sensor_msgs-CompressedImage": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-rnLpvR6tIzRcKwvssEhv/JTu7q2Yd9K86fMnyTV8YLk=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"
+      }
+    },
+    "lcm-sensor_msgs-RegionOfInterest": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-0aaXRTz7r0WAo7LR4Ry9tDcAQ6/GaAk0Ll4O2K1C4tU=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/RegionOfInterest.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/RegionOfInterest.lcm"
+      }
+    },
     "nix-filter": {
       "locked": {
         "lastModified": 1757882181,
@@ -333,6 +369,9 @@
         "crate2nix": "crate2nix",
         "depth2depth": "depth2depth",
         "flake-utils": "flake-utils_2",
+        "lcm-sensor_msgs-CameraInfo": "lcm-sensor_msgs-CameraInfo",
+        "lcm-sensor_msgs-CompressedImage": "lcm-sensor_msgs-CompressedImage",
+        "lcm-sensor_msgs-RegionOfInterest": "lcm-sensor_msgs-RegionOfInterest",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }

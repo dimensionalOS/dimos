@@ -17,6 +17,7 @@
 Module and subsystem settings belong to their owners' configuration classes.
 """
 
+import importlib.util
 import os
 from typing import Literal, TypeAlias
 
@@ -44,7 +45,7 @@ class GlobalConfig(BaseSettings):
     robot_ips: str | None = None
     simulation: str = ""
     replay: bool = False
-    replay_db: str = "go2_short"
+    replay_db: str = "8a19846a0adf5755815fd039492c0255/go2_short"
     record: Literal["", "sqlite", "mcap"] = ""
     record_engine: Literal["python", "rust"] = Field(default="python", validate_default=True)
     record_topics: str = "*"  # comma-separated globs on the topic slug (/a/b -> a_b)
@@ -75,11 +76,14 @@ class GlobalConfig(BaseSettings):
     # Seconds ZenohService.start() blocks for the configured connect endpoints to
     # link before giving up and continuing. 0 disables the wait.
     zenoh_connect_timeout: float = Field(default=1.0, ge=0, le=86400)
+    # Turn off when the locked-memory limit is low: shared memory then silently drops large messages.
+    zenoh_shm: bool = True
     # Off: share a zenoh bus with a stack that already owns the Coordinator name.
     serve_coordinator_rpc: bool = True
     # Isolates this run's zenoh streams under dimos-domains/<name>/; a hosted run pins its run id.
     zenoh_domain: str = Field(default="", pattern=r"^[A-Za-z0-9_.-]*$")
-    viewer: ViewerBackend = "rerun"
+    # rerun is the `visualization` extra; without it there is no viewer
+    viewer: ViewerBackend = "rerun" if importlib.util.find_spec("rerun") else "none"
     n_workers: int = 2
     scene_package: str | None = None
     robot_model: str | None = None

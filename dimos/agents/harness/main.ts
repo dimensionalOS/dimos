@@ -8,7 +8,7 @@ import type { JobFiringDeps } from "#dimos/agents/harness/jobs/fire.ts";
 import type { Live } from "#dimos/agents/shared/protocol/status.ts";
 import type { Models } from "@earendil-works/pi-ai";
 import type { RuntimeToolSchemas } from "#dimos/agents/harness/tools/runtime-catalog.ts";
-import type { SkillSummary } from "#dimos/agents/shared/protocol/skills.ts";
+import { skillSummary, type SkillSummary } from "#dimos/agents/shared/protocol/skills.ts";
 import type { Storage } from "@earendil-works/pi-durable";
 import { ContextBudget } from "#dimos/agents/harness/limit/budget.ts";
 import { ConversationHistory } from "#dimos/agents/harness/history/forks.ts";
@@ -41,10 +41,14 @@ import { jobFacts } from "#dimos/agents/harness/jobs/registry.ts";
 import { backgroundTool } from "#dimos/agents/harness/tools/background.ts";
 import { jobTool } from "#dimos/agents/harness/tools/job.ts";
 import { jobsExtension } from "#dimos/agents/harness/jobs/extension.ts";
-import { skillsExtension, watchSkills } from "#dimos/agents/harness/skills/catalog.ts";
+import { watchSkills } from "#dimos/agents/harness/skills/catalog.ts";
 import { mayChangeSystem, toolsExtension } from "#dimos/agents/harness/tools/extension.ts";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { promptExtension } from "#dimos/agents/harness/prompt.ts";
+import { dirname, join } from "node:path";
+import { Profiles } from "#dimos/agents/harness/profiles/catalog.ts";
+import { profileExtension } from "#dimos/agents/harness/profiles/context.ts";
+import { profileTool } from "#dimos/agents/harness/tools/profile.ts";
 import { readTool } from "#dimos/agents/harness/tools/read.ts";
 import { runtimeTools } from "#dimos/agents/harness/tools/runtime.ts";
 import { writeTool } from "#dimos/agents/harness/tools/write.ts";
@@ -60,6 +64,8 @@ type AgentOptions = {
   readonly renderCacheDir: string;
   /** The bundled `harness/skills/`, then `~/.local/share/dimos/agent/skills/`. */
   readonly skillRoots: readonly string[];
+  /** Custom profile skills. Embedded callers default to profiles/ beside their store. */
+  readonly profilesDir?: string;
   readonly defaults: () => ConversationDefaults;
   readonly gatewayEnv: NodeJS.ProcessEnv;
   readonly report: (error: unknown) => void;
@@ -72,6 +78,7 @@ type AgentOptions = {
  * terminal. The gateway feeds a Chord cell from each status source.
  */
 export type Agent = {
+  readonly profiles: Profiles;
   /** pi-durable, for watching, aborting and configuring conversations. Inputs go through `inputs`, never `submit()`. */
   readonly harness: Harness;
   /** The store's scan of a conversation's submissions, settled ones included, which the harness does not offer. */
@@ -93,6 +100,7 @@ export type Agent = {
 };
 
 type ToolTableDeps = {
+  readonly profile: AgentTool<"profile">;
   readonly install: DimosInstall;
   readonly gatewayEnv: NodeJS.ProcessEnv;
   readonly images: ImageProcessor;
@@ -118,6 +126,7 @@ type ToolTableDeps = {
  */
 export async function openAgent(options: AgentOptions, context: Context): Promise<Agent> {
   const { install, gatewayEnv, report } = options;
+  const profilesDir = options.profilesDir ?? join(dirname(options.storePath), "profiles");
   const db = await openNodeSqliteDatabase(options.storePath);
   await db.exec("PRAGMA synchronous = FULL");
   await db.exec("PRAGMA locking_mode = EXCLUSIVE");
@@ -135,6 +144,13 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     },
     context,
   );
+  const profiles = await Profiles.open(
+    { harness, profilesDir, skillRoots: options.skillRoots, report, install, env: gatewayEnv },
+    context,
+  ).catch(async (error: unknown) => {
+    await harness.close(context);
+    throw error;
+  });
   const connection = new DimosConnection({
     url: install.mcpUrl,
     connectTimeoutMs: 30_000,
@@ -181,7 +197,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
       install,
       gatewayEnv,
       images,
-      skillRoots: options.skillRoots,
+      skillRoots: [...options.skillRoots, profilesDir],
       renderer,
       connection,
       runtime,
@@ -189,13 +205,14 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
       schemas: catalog.schemas.value,
       job: jobTool(jobs),
       background: backgroundTool(detacher),
+      profile: profileTool(profiles),
     });
     registry.install(toolsExtension(table, limiter, detacher));
   };
   registry.install(promptExtension(install));
+  registry.install(profileExtension(skillCatalog.skills));
   skillCatalog.skills.subscribe((entries) => {
-    registry.install(skillsExtension(entries));
-    skills.set(entries.map(({ name, description }) => ({ name, description })));
+    skills.set(entries.map(skillSummary));
   });
   registry.install(contextExtension({ inputs, mayChangeSystem: (name) => mayChangeSystem(table)(name) }));
   catalog.schemas.subscribe(installTools);
@@ -245,6 +262,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
   const kicker = new QueueKicker({ harness, inputs, backoffMs: (n) => Math.min(60_000 * 2 ** n, 1_800_000), report });
   kicker.start();
   const conversations = new Conversations({
+    profiles,
     harness,
     runtime,
     gatewayFacts: (c) => observer.gatewayFacts(c),
@@ -254,6 +272,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
   const history = new ConversationHistory(harness, inputs, options.models);
 
   return {
+    profiles,
     harness,
     storage,
     inputs,
@@ -268,6 +287,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     runs,
     stateDir: install.stateDir,
     close: async (closeContext) => {
+      profiles.close();
       skillCatalog.close();
       clearInterval(refreshTimer);
       stopRuntimeRefresh();
@@ -299,5 +319,6 @@ function toolTable(deps: ToolTableDeps): AgentToolTable {
     }),
     job: deps.job,
     background: deps.background,
+    profile: deps.profile,
   };
 }

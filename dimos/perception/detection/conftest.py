@@ -17,10 +17,10 @@ import functools
 from typing import TypedDict
 from unittest import mock
 
-from dimos_lcm.visualization_msgs.MarkerArray import MarkerArray
 import pytest
 
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.raw.visualization_msgs.MarkerArray import MarkerArray
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -71,7 +71,7 @@ def get_moment(tf):
         print("MOMENT PROVIDER ARGS:", kwargs)
         seek = kwargs.get("seek", 10.0)
 
-        data_dir = "unitree_go2_lidar_corrected"
+        data_dir = "51a817f2b5664c9e2f2856293db242e0/unitree_go2_lidar_corrected"
         get_data(data_dir)
 
         lidar_frame_result = LegacyPickleStore(f"{data_dir}/lidar").find_closest_seek(seek)

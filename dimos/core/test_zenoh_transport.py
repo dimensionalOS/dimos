@@ -184,16 +184,6 @@ def test_lcm_configurators_skipped_when_transport_is_zenoh(
     lcm_config_mock.assert_not_called()
 
 
-def test_lcm_configurators_run_for_dimsim_on_zenoh(
-    use_zenoh, blueprint, lcm_config_mock, monkeypatch
-) -> None:
-    # DimSim talks LCM on its own bus whatever the stack's transport.
-    monkeypatch.setattr(global_config, "simulation", "dimsim")
-    monkeypatch.setattr(global_config, "replay", False)
-    _run_configurators(blueprint)
-    lcm_config_mock.assert_called_once()
-
-
 def test_zenoh_transport_broadcast_and_subscribe(retry_until, session_pool, collector) -> None:
     t = ZenohTransport("dimos/test/transport", Image, session_pool=session_pool)
     t.start()
