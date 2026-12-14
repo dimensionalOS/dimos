@@ -21,10 +21,11 @@ dimos stops the way ``dimos stop`` does, so each module's stop() runs (a Go2 lie
 
 from __future__ import annotations
 
+import re
 import sys
 from typing import TYPE_CHECKING
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from dimos.evals.environments.live import LiveEnvironment, LiveEnvironmentConfig
 from dimos.utils.logging_config import setup_logger
@@ -46,10 +47,17 @@ class HardwareEnvironmentConfig(LiveEnvironmentConfig):
     """Skill that halts motion before the robot disconnects, e.g. ``cancel``."""
     stop_rpc: str | None = None
     """``Module.method`` that halts motion in a stack without skills,
-    e.g. ``LeRobotPolicyModule.stop_rollout``."""
+    e.g. ``LeRobotPolicyModule.stop_rollout``. A status it returns must not be ``active``."""
     module_env: dict[str, str] = Field(default_factory=dict)
     launch_timeout_s: float = 300.0
     graceful_stop: bool = True
+
+    @field_validator("stop_rpc")
+    @classmethod
+    def stop_rpc_names_a_module_and_a_method(cls, stop_rpc: str | None) -> str | None:
+        if stop_rpc is not None and not re.fullmatch(r"\w+\.\w+", stop_rpc):
+            raise ValueError(f"stop_rpc must be 'Module.method', got {stop_rpc!r}")
+        return stop_rpc
 
 
 class HardwareEnvironment(LiveEnvironment):
@@ -90,7 +98,9 @@ class HardwareEnvironment(LiveEnvironment):
                             getattr(app.skills, self.config.stop_tool)()
                         if self.config.stop_rpc is not None:
                             module, method = self.config.stop_rpc.split(".")
-                            getattr(app.get_module(module), method)()
+                            status = getattr(app.get_module(module), method)()
+                            if isinstance(status, dict) and status.get("active"):
+                                raise RuntimeError(f"{self.config.stop_rpc} left it active")
                     finally:
                         app.stop()
                 except Exception as e:
