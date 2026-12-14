@@ -38,7 +38,7 @@ fan_speeds = "std_msgs.UInt32MultiArray"
 ext_load_current = "std_msgs.UInt32"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "d7aadebd60ad31785ec7406be96f54c96724f437" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "b6c75b7d2a6744a455edd9387f0f7a8450230865" }
 m20-ctrlmcu = "0.1.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde = { version = "1", features = ["derive"] }

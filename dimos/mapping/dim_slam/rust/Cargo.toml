@@ -15,7 +15,7 @@ dim_slam = { git = "https://github.com/dimensionalOS/dimSLAM", branch = "beta" }
 # Unused directly, but cargo hands DEP_CUVSLAM_LIB_DIR only to immediate dependents
 # and build.rs needs it for the rpath.
 cu_vslam_rs = "0.2.0"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "d7aadebd60ad31785ec7406be96f54c96724f437" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "b6c75b7d2a6744a455edd9387f0f7a8450230865" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 # the body mask's composed USD: every hardware module's USD at or below this module's namespace, over its own session
 usd-hardware-compose = "0.1"
