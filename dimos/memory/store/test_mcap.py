@@ -757,7 +757,7 @@ def test_ticks_without_message_indexes(tmp_path: Path, options: dict[str, Any]) 
         writer.start(profile="dimos", library="test")
         ticks_ch = writer.register_channel(topic="ticks", message_encoding="raw", schema_id=0)
         other_ch = writer.register_channel(topic="other", message_encoding="raw", schema_id=0)
-        for ch, t, payload in (
+        for channel_id, second, payload in (
             (ticks_ch, 6, b"6a"),
             (other_ch, 2, b"other"),
             (ticks_ch, 1, b"1a"),
@@ -766,7 +766,9 @@ def test_ticks_without_message_indexes(tmp_path: Path, options: dict[str, Any]) 
             (ticks_ch, 2, b"2a"),
             (ticks_ch, 2, b"2b"),
         ):
-            writer.add_message(channel_id=ch, log_time=t * 10**9, publish_time=0, data=payload)
+            writer.add_message(
+                channel_id=channel_id, log_time=second * 10**9, publish_time=0, data=payload
+            )
         writer.finish()
 
     with McapStore(path=str(path)) as store:
@@ -779,12 +781,14 @@ def test_ticks_without_message_indexes(tmp_path: Path, options: dict[str, Any]) 
             (1, 1.0, b"1b"),
             (0, 1.0, b"1a"),
         ]
-        assert [(o.id, o.ts, o.data) for o in ticks.order_by("id", desc=True)] == expected_rev
+        assert [
+            (obs.id, obs.ts, obs.data) for obs in ticks.order_by("id", desc=True)
+        ] == expected_rev
         first, last = ticks.first(), ticks.last()
         assert (first.id, first.ts, first.data) == (0, 1.0, b"1a")
         assert (last.id, last.ts, last.data) == (5, 6.0, b"6b")
         assert [
-            (o.id, o.ts, o.data) for o in ticks.order_by("id", desc=True).offset(2).limit(2)
+            (obs.id, obs.ts, obs.data) for obs in ticks.order_by("id", desc=True).offset(2).limit(2)
         ] == expected_rev[2:4]
         assert ticks.limit(0).to_list() == []
         newest = ticks.before(4).last()
@@ -815,7 +819,10 @@ def test_publish_time_ties_keep_log_order(tmp_path: Path, indexed: bool) -> None
         pub = store.stream("pub")
         for desc in (False, True):
             middle = pub.order_by("ts", desc=desc).offset(1).limit(2)
-            assert [(o.id, o.ts, o.data) for o in middle] == [(1, 2.0, b"c"), (2, 2.0, b"a")]
+            assert [(obs.id, obs.ts, obs.data) for obs in middle] == [
+                (1, 2.0, b"c"),
+                (2, 2.0, b"a"),
+            ]
         last = pub.last()
         assert (last.id, last.ts, last.data) == (0, 5.0, b"b")
 

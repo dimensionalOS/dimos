@@ -606,7 +606,7 @@ class McapObservationStore(ObservationStore[Any]):
         filter_first = (
             query.order_field in ("ts", "id")
             and descending
-            and any(isinstance(f, PredicateFilter) for f in query.filters)
+            and any(isinstance(condition, PredicateFilter) for condition in query.filters)
         )
         if (
             not sort_publish
@@ -751,7 +751,10 @@ class McapObservationStore(ObservationStore[Any]):
                 # Only overlaps inside the window can fill the reader's queue.
                 if (
                     chunks is None
-                    or (reverse and any(isinstance(f, PredicateFilter) for f in q.filters))
+                    or (
+                        reverse
+                        and any(isinstance(condition, PredicateFilter) for condition in q.filters)
+                    )
                     or (needs_sort and (q.limit_val is None or q.offset_val))
                     or any(
                         earlier.message_end_time > later.message_start_time
@@ -790,9 +793,8 @@ class McapObservationStore(ObservationStore[Any]):
                             _loader=partial(self._codec.decode, message.data),
                         )
 
-                if native:
-                    q = replace(q, order_field=None, order_desc=False)
-                yield from q.apply(observations())
+                selection = replace(q, order_field=None, order_desc=False) if native else q
+                yield from selection.apply(observations())
         except CRCValidationError as exc:
             raise InvalidMcapError(f"{self._path}: {exc}") from exc
 
