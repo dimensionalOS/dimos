@@ -31,6 +31,9 @@ exclude = [
     "dimos.agents.node_modules*",
     "dimos.agents.dist*",
     "dimos.web.websocket_vis.node_modules*",
+    # dimos-core ships the generated message classes. A checkout from before that
+    # still has them in dimos/msgs/raw/.
+    "dimos.msgs.raw*",
 ]
 
 [tool.setuptools.package-data]
