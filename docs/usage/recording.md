@@ -9,11 +9,27 @@ dimos --record --simulation run unitree-go2
 dimos --record --robot-ip 192.168.123.161 run unitree-go2
 ```
 
-Bare `--record` means `--record sqlite`. SQLite lands at
-`recordings/<run-id>/memory.db`; MCAP lands at
-`recordings/<run-id>/memory.mcap`. The root is under the checkout, or
-`~/.local/state/dimos/recordings/` for an installed package. `<run-id>` is the
-same `YYYYMMDD-HHMMSS-<4 hex>-<blueprint>` used by the run's `logs/` directory.
+Bare `--record` means `--record sqlite`. SQLite writes `<run-id>/memory.db`
+and MCAP writes `<run-id>/memory.mcap` under the recording root, the first of:
+
+1. `recordingsDir` in `DIMOS_APP`, the JSON Desktop starts its apps and the
+   gateway with. Desktop sets it only when you choose a folder in its settings.
+2. `DIMOS_RECORDINGS_DIR`, if you export it yourself.
+3. `recordings.dir` in Desktop's `config.yaml` (in `DIMOS_APP`'s `home`, else
+   `~/.dimos`), read as the gateway reads it.
+4. The checkout's `recordings/` directory or, with default XDG settings,
+   `~/.local/state/dimos/recordings/` for an installed package.
+
+A run the Desktop Launcher starts inherits the gateway's environment, so it
+records into the folder the gateway's `GET /history/recordings` names, which is
+the one the Recordings app shows.
+
+A relative folder from 1 or 3 is under the checkout. A `DIMOS_APP` that isn't
+JSON, or a `config.yaml` that is missing, unreadable or has no `recordings.dir`,
+is passed over.
+
+`<run-id>` is the same `YYYYMMDD-HHMMSS-<4 hex>-<blueprint>` used by the run's
+`logs/` directory.
 
 ## Experimental Rust engine
 

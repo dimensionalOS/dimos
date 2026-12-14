@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import asyncio
+import base64
 from io import StringIO
 import json
 from pathlib import Path
@@ -32,11 +33,19 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.core.transport import LCMTransport, ZenohTransport
+from dimos.hardware.hardware_module import (
+    HardwareModule,
+    HardwareModuleConfig,
+    native_hardware_module,
+)
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic
 from dimos.robot import get_all_blueprints
+from dimos.robot.assets.model import UsdModel
 from dimos.utils import data
 from experimental.gateway import introspect
 from experimental.gateway.introspect import (
@@ -386,3 +395,99 @@ def test_targets_apply_launch_globals_before_selecting_blueprint(
     assert "dog" not in paths
     assert settings.replay is True
     assert settings.processed_robot_ips == ("192.0.2.2",)
+
+
+class PlainNativeConfig(NativeModuleConfig):
+    executable: str = "true"
+
+
+class PlainNative(NativeModule):
+    config: PlainNativeConfig
+
+
+class CameraConfig(NativeModuleConfig, HardwareModuleConfig):
+    executable: str = "true"
+
+
+@native_hardware_module
+class NativeCamera(NativeModule):
+    config: CameraConfig
+
+
+class PythonCamera(HardwareModule):
+    config: HardwareModuleConfig
+
+
+class Lidar(TfModule):
+    config: TfModuleConfig
+
+
+@pytest.mark.parametrize(
+    "cls, traits",
+    [
+        (Dog, []),
+        (PlainNative, []),
+        (Lidar, ["tf"]),
+        (PythonCamera, ["tf", "hardware"]),
+        # the same names, in the same order, as the native launch line's traits
+        (NativeCamera, ["tf", "hardware"]),
+    ],
+)
+def test_a_module_lists_its_traits(cls: type, traits: list[str]) -> None:
+    assert introspect.module_record(cls.__name__, cls)["traits"] == traits
+
+
+def test_a_native_module_says_how_it_builds_and_whether_its_binary_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dimos.core.native_module.get_project_root", lambda: tmp_path)
+
+    class BuiltConfig(NativeModuleConfig):
+        executable: str = "result/bin/lidar"
+        source_dir: str | None = "native/lidar"
+        build_command: str | None = "nix build .#lidar"
+
+    class Built(NativeModule):
+        config: BuiltConfig
+
+    expected = {
+        "command": "nix build .#lidar",
+        "cwd": str(tmp_path / "native" / "lidar"),
+        "executable": str(tmp_path / "native" / "lidar" / "result" / "bin" / "lidar"),
+        "built": False,
+    }
+    assert introspect.native_build(Built) == expected
+    binary = Path(expected["executable"])
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"\x7fELF")
+    assert introspect.native_build(Built) == {**expected, "built": True}
+    assert introspect.native_build(Dog) is None
+
+
+def test_a_hardware_module_serves_its_default_usd_and_only_the_files_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("pxr")
+    (tmp_path / "meshes").mkdir()
+    (tmp_path / "meshes" / "hull.obj").write_bytes(b"v 0 0 0\n")
+    (tmp_path / "secret.txt").write_text("not named by the USD")
+    robot = tmp_path / "robot.usda"
+    robot.write_text(
+        '#usda 1.0\n(\n    defaultPrim = "robot"\n)\n\ndef Xform "robot"\n{\n'
+        '    def Mesh "hull" (\n        assetInfo = {\n'
+        "            asset identifier = @meshes/hull.obj@\n        }\n    )\n    {\n    }\n}\n"
+    )
+
+    class RobotConfig(HardwareModuleConfig):
+        usd: UsdModel = UsdModel.from_file(robot)
+
+    class Robot(HardwareModule):
+        config: RobotConfig
+
+    monkeypatch.setattr(introspect, "module_class", lambda name: (name, Robot))
+    base = introspect.base_usd("robot")
+    assert base["filesDir"] == "files" and "@files/hull.obj@" in base["usd"]
+    outside = ("files/../secret.txt", "../secret.txt", str(tmp_path / "secret.txt"))
+    served = introspect.hardware_files("robot", "files/hull.obj", *outside)["files"]
+    assert base64.b64decode(served.pop("files/hull.obj")) == b"v 0 0 0\n"
+    assert served == dict.fromkeys(outside)
