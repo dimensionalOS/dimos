@@ -31,6 +31,7 @@ from pydantic import Field
 
 from dimos.core.coordination.blueprints import config_key
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
+from dimos.evals.environments.live import LiveEnvironment
 from dimos.evals.types import (
     AgentInfo,
     EndedBy,
@@ -39,7 +40,11 @@ from dimos.evals.types import (
     Step,
     Trajectory,
 )
-from dimos.imitation.policy.lerobot.module import RolloutControlSpec, RolloutStatus
+from dimos.imitation.policy.lerobot.module import (
+    LeRobotPolicyModule,
+    RolloutControlSpec,
+    RolloutStatus,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -51,20 +56,21 @@ if TYPE_CHECKING:
 Polled = tuple[float, RolloutStatus]
 
 POLICY_MODULE = "le-robot-policy-module"
+POLICY_INSTANCE = LeRobotPolicyModule.__name__
 LAUNCH_TASK = "set by the eval for each case"
 STATUS_FILE = "rollout_status.jsonl"
 
 
 class PolicySubjectConfig(SubjectConfig):
     modules: tuple[str, ...] = (POLICY_MODULE,)
-    instance_name: str = "LeRobotPolicyModule"
     policy_path: str = Field(min_length=1)
     joint_names: tuple[str, ...] = Field(min_length=1)
-    fps: float = Field(default=30.0, gt=0)
+    # None keeps the module's own value.
+    fps: float | None = Field(default=None, gt=0)
     device: str | None = None
-    robot_type: str = ""
-    image_width: int = Field(default=640, gt=0)
-    image_height: int = Field(default=480, gt=0)
+    robot_type: str | None = None
+    image_width: int | None = Field(default=None, gt=0)
+    image_height: int | None = Field(default=None, gt=0)
     rollout_s: float | None = Field(default=None, gt=0)
     ready_timeout_s: float = Field(default=300.0, gt=0)
     poll_s: float = Field(default=0.5, gt=0)
@@ -74,8 +80,6 @@ class PolicySubject(EvalSubject):
     config: PolicySubjectConfig
 
     def preflight(self, environment: Environment) -> None:
-        from dimos.evals.environments.live import LiveEnvironment
-
         if not isinstance(environment, LiveEnvironment) or not environment.has_robot:
             raise RuntimeError(
                 f"{type(self).__name__} needs a live robot; "
@@ -83,36 +87,44 @@ class PolicySubject(EvalSubject):
             )
 
     def module_env(self) -> Mapping[str, str]:
-        prefix = f"{config_key(self.config.instance_name).upper()}__"
-        settings = {
+        settings: dict[str, object | None] = {
             "POLICY_PATH": self.config.policy_path,
             "TASK": LAUNCH_TASK,
             "JOINT_NAMES": json.dumps(list(self.config.joint_names)),
-            "FPS": str(self.config.fps),
+            "FPS": self.config.fps,
+            "DEVICE": self.config.device,
             "ROBOT_TYPE": self.config.robot_type,
-            "IMAGE_WIDTH": str(self.config.image_width),
-            "IMAGE_HEIGHT": str(self.config.image_height),
+            "IMAGE_WIDTH": self.config.image_width,
+            "IMAGE_HEIGHT": self.config.image_height,
         }
-        if self.config.device is not None:
-            settings["DEVICE"] = self.config.device
-        return {prefix + name: value for name, value in settings.items()}
+        prefix = f"{config_key(POLICY_INSTANCE).upper()}__"
+        return {prefix + name: str(value) for name, value in settings.items() if value is not None}
 
     def run(
         self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
     ) -> Trajectory:
-        deadline = time.monotonic() + timeout_s
+        """Setup has ``ready_timeout_s``; the case's ``timeout_s`` is all for the rollout."""
+        started = time.time()
         statuses: list[Polled] = []
         app: Dimos | None = None
+
+        def ended(ended_by: EndedBy, error: str = "") -> Trajectory:
+            return self._trajectory(inputs, started, statuses, ended_by, error=error)
+
         try:
-            app, policy = self._connect(deadline)
-            ready = self._prepare(policy, inputs, deadline)
+            ready_by = time.monotonic() + self.config.ready_timeout_s
+            app, policy = self._connect(ready_by)
+            ready = self._prepare(policy, inputs, ready_by)
             statuses.append((time.time(), ready))
             if not (ready["policy_ready"] and ready["observations_ready"]):
-                error = ready["last_error"] or "policy preflight did not pass in time"
-                return self._trajectory(inputs, statuses, "error", error=error)
-            statuses.extend(self._roll_out(policy, deadline))
+                return ended(
+                    "error", ready["last_error"] or "policy preflight did not pass in time"
+                )
+            deadline = time.monotonic() + timeout_s
+            self._roll_out(policy, deadline, statuses)
         except Exception as exc:
-            return self._trajectory(inputs, statuses, "error", error=f"{type(exc).__name__}: {exc}")
+            # Any failure here is the case's result, not a crash of the whole suite.
+            return ended("error", f"{type(exc).__name__}: {exc}")
         finally:
             if app is not None:
                 app.stop()
@@ -121,80 +133,77 @@ class PolicySubject(EvalSubject):
                 "".join(json.dumps({"time": t, **s}) + "\n" for t, s in statuses)
             )
 
-        # stop_rollout clears last_error, so check every status.
-        errors = [s["last_error"] for _, s in statuses if s["last_error"]]
+        # An error while the rollout is still active is a slow stop, not a failed rollout.
+        errors = [s["last_error"] for _, s in statuses if s["last_error"] and not s["active"]]
         if errors:
-            return self._trajectory(inputs, statuses, "error", error=errors[-1])
-        ended_by: EndedBy = "timeout" if time.monotonic() >= deadline else "answer"
-        return self._trajectory(inputs, statuses, ended_by)
+            return ended("error", errors[-1])
+        return ended("timeout" if time.monotonic() >= deadline else "answer")
 
-    def _connect(self, deadline: float) -> tuple[Dimos, RolloutControlSpec]:
+    def _connect(self, ready_by: float) -> tuple[Dimos, RolloutControlSpec]:
         from dimos.porcelain.dimos import Dimos
 
         last_error: Exception | None = None
-        while time.monotonic() < deadline:
+        while time.monotonic() < ready_by:
             app = None
             try:
-                app = Dimos.connect(timeout=min(5.0, max(0.1, deadline - time.monotonic())))
-                policy = app.find_module_by_spec(
-                    RolloutControlSpec, instance_name=self.config.instance_name
-                )
+                app = Dimos.connect(timeout=min(5.0, max(0.1, ready_by - time.monotonic())))
+                policy = app.find_module_by_spec(RolloutControlSpec, instance_name=POLICY_INSTANCE)
                 return app, policy
-            except (RuntimeError, LookupError) as exc:
+            except (RuntimeError, LookupError, TimeoutError) as exc:
                 if app is not None:
                     app.stop()
                 last_error = exc
                 time.sleep(self.config.poll_s)
-        raise TimeoutError(
-            f"no policy module {self.config.instance_name!r} in the running dimos: {last_error}"
-        )
+        raise TimeoutError(f"no {POLICY_INSTANCE} in the running dimos: {last_error}")
 
-    def _prepare(self, policy: RolloutControlSpec, task: str, deadline: float) -> RolloutStatus:
+    def _prepare(self, policy: RolloutControlSpec, task: str, ready_by: float) -> RolloutStatus:
         status = policy.set_task(task)
         if status["last_error"]:
             return status
-        ready_by = min(deadline, time.monotonic() + self.config.ready_timeout_s)
+        check = policy.preflight_rollout
         while True:
-            status = policy.preflight_rollout()
+            try:
+                status = check()
+            except TimeoutError:
+                # The checkpoint is still loading in the module; wait for it, do not load it twice.
+                check = policy.rollout_status
             if status["policy_ready"] and status["observations_ready"]:
                 return status
             if time.monotonic() + self.config.poll_s >= ready_by:
                 return status
             time.sleep(self.config.poll_s)
 
-    def _roll_out(self, policy: RolloutControlSpec, deadline: float) -> list[Polled]:
+    def _roll_out(
+        self, policy: RolloutControlSpec, deadline: float, statuses: list[Polled]
+    ) -> None:
         end = deadline
         if self.config.rollout_s is not None:
             end = min(deadline, time.monotonic() + self.config.rollout_s)
-        statuses: list[Polled] = [(time.time(), policy.start_rollout())]
 
-        def keep(status: RolloutStatus) -> None:
+        def keep(status: RolloutStatus) -> RolloutStatus:
             if status != statuses[-1][1]:
                 statuses.append((time.time(), status))
+            return status
 
         try:
-            if not statuses[-1][1]["active"]:
-                return statuses
-            while time.monotonic() < end:
+            status = keep(policy.start_rollout())
+            while status["active"] and time.monotonic() < end:
                 time.sleep(min(self.config.poll_s, max(0.0, end - time.monotonic())))
-                status = policy.rollout_status()
-                keep(status)
-                if not status["active"]:
-                    return statuses
+                status = keep(policy.rollout_status())
         finally:
             keep(policy.stop_rollout())
-        return statuses
 
     def _trajectory(
         self,
         inputs: str,
+        started: float,
         statuses: Sequence[Polled],
         ended_by: EndedBy,
         *,
         error: str = "",
     ) -> Trajectory:
         now = _iso(time.time())
-        steps = [Step(step_id=1, timestamp=now, source="user", message=inputs)]
+        steps = [Step(step_id=1, timestamp=_iso(started), source="user", message=inputs)]
         steps += [
             Step(step_id=i, timestamp=_iso(t), source="system", message=json.dumps(s))
             for i, (t, s) in enumerate(statuses, start=2)

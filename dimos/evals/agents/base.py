@@ -124,7 +124,8 @@ class EvalSubject(Configurable, ABC):
         return None
 
     def module_env(self) -> Mapping[str, str]:
-        """``MODULE__FIELD`` settings for ``config.modules``."""
+        """``MODULE__FIELD`` settings for ``config.modules``. A live environment applies them
+        after its own ``module_env``, so these win."""
         return {}
 
     def available_tools(self, environment_tools: tuple[str, ...]) -> tuple[str, ...]:
