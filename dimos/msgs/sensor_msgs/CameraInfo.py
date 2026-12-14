@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import math
 import time
 from typing import TYPE_CHECKING, Any
@@ -193,19 +194,9 @@ class CameraInfo(Timestamped):
         Returns:
             New CameraInfo instance with updated timestamp
         """
-        return CameraInfo(
-            height=self.height,
-            width=self.width,
-            distortion_model=self.distortion_model,
-            D=self.D.copy(),
-            K=self.K.copy(),
-            R=self.R.copy(),
-            P=self.P.copy(),
-            binning_x=self.binning_x,
-            binning_y=self.binning_y,
-            frame_id=self.frame_id,
-            ts=ts,
-        )
+        info = deepcopy(self)
+        info.ts = ts
+        return info
 
     @classmethod
     def from_yaml(cls, yaml_file: str, frame_id: str = "camera_optical") -> CameraInfo:
