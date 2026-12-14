@@ -32,7 +32,8 @@ LIDAR_RESOLUTION = 0.05
 VIDEO_FPS = 20
 LIDAR_FPS = 2
 
-# Upstream revision recorded in the bundled Unitree meshes' MENAGERIE.txt.
+# Keep the published bundle and the upstream revision in its MENAGERIE.txt together.
+MENAGERIE_REFERENCE = "5d19265c8aefb6e80b92b803ae164f18/mujoco_menagerie"
 MENAGERIE_COMMIT = "1b86ece576591213e2b666ebf59508454200ca97"
 
 LAUNCHER_PATH = Path(__file__).parent / "mujoco_process.py"

@@ -117,6 +117,9 @@ class Live:
         self._app: Any = None
         self._connected_to: str | None = None
         self._lock = threading.Lock()
+        # streams with a peek in flight: a repeat peek is dropped instead of taking another worker thread
+        self._peeking: set[str] = set()
+        self._peeking_lock = threading.Lock()
 
     def app(self) -> Any:
         run = self._run_id()
@@ -135,8 +138,8 @@ class Live:
             return self._app
 
     def modules(self, scanned: dict[str, Any] | None) -> list[dict[str, Any]]:
-        """Each instance with its RPCs (doc, params and skill flag as the last scan found them) and streams."""
-        from experimental.gateway.introspect import base_rpcs
+        """Each instance with its RPCs (doc, params and skill flag as the last scan found them, else params from the instance itself) and streams."""
+        from experimental.gateway.introspect import base_rpcs, choices
 
         app = self.app()
         by_class = {
@@ -152,7 +155,25 @@ class Live:
             }
             rpcs = [
                 {
-                    **known.get(rpc.name, {"params": None, "return_type": None, "skill": None}),
+                    **known.get(
+                        rpc.name,
+                        {
+                            # the scan never saw this class, so the running instance's signature
+                            "params": [
+                                {
+                                    "name": param.name,
+                                    "type": param.type_name,
+                                    "default": param.default,
+                                    "required": param.default is None
+                                    and param.kind not in ("VAR_POSITIONAL", "VAR_KEYWORD"),
+                                    "choices": choices(param.annotation),
+                                }
+                                for param in rpc.params
+                            ],
+                            "return_type": rpc.return_type,
+                            "skill": None,
+                        },
+                    ),
                     "name": rpc.name,
                     "module": module_id,
                     "doc": known.get(rpc.name, {}).get("doc") or rpc.documentation or "",
@@ -304,6 +325,17 @@ class Live:
         return {"ok": True, "error": None}
 
     def peek(self, name: str, timeout: float | None = None) -> dict[str, Any]:
+        with self._peeking_lock:
+            if name in self._peeking:
+                raise ApiError(409, f"busy: {name} is already being peeked")
+            self._peeking.add(name)
+        try:
+            return self._peek(name, timeout)
+        finally:
+            with self._peeking_lock:
+                self._peeking.discard(name)
+
+    def _peek(self, name: str, timeout: float | None) -> dict[str, Any]:
         from dimos.porcelain.dimos import Dimos
 
         if timeout is None:

@@ -317,7 +317,8 @@ def test_sim_launches_base_blueprints_and_agent_modules_in_order(
         setup=setup,
         disable=("wavefront-frontier-explorer", "patrolling-module"),
     )
-    mocker.patch.object(env, "_wait_recording", return_value=Path(dataset))
+    recording = SqliteStore(path=dataset, read_only=True)
+    mocker.patch.object(env, "_wait_recording", return_value=(Path(dataset), recording))
 
     try:
         env.start(("agent", "speak-skill"))

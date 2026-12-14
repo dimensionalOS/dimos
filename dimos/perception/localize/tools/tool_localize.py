@@ -53,14 +53,14 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC, lattice_quantum
 from dimos.perception.localize.dandetect import DanDetector
-from dimos.perception.localize.localize import LocalizeTrace, embed_index
+from dimos.perception.localize.localize import LocalizeTrace, index_recording
 from dimos.perception.localize.memento import Memento
-from dimos.perception.localize.rig import TF_TOLERANCE, Rig, window_tf
+from dimos.perception.localize.rig import TF_TOLERANCE, Rig
 from dimos.perception.localize.types import Localization, LocalizeParams
 from dimos.utils.data import get_data
 
 XARM_DATASET = (
-    "xarm6_worldbelief_realsense_d435i_stationery_calibrated/"
+    "05acc218484d7f2b8e4f1688962df90e/xarm6_worldbelief_realsense_d435i_stationery_calibrated/"
     "xarm6_worldbelief_20260729_203624_161992.db"
 )
 # offline bench presets, fit with SigLIP + OWLv2 + EdgeTAM on each rig's recordings
@@ -533,14 +533,11 @@ def main() -> int:
     if args.detection_chunk is not None and args.detection_chunk <= 0:
         parser.error("--detection-chunk must be positive")
 
-    store = SqliteStore(path=args.dataset or get_data(XARM_DATASET))
+    store = SqliteStore(path=args.dataset or get_data(XARM_DATASET), read_only=True)
     rig = Rig.from_store(store)
     lo, hi = rig.time_range()
     after = lo + args.start
     before = lo + args.start + args.duration if args.duration is not None else hi
-    rig.tf = window_tf(store, after, before)
-    if rig.lidar is not None:
-        rig.lidar = rig.lidar.after(after).before(before)
     detector = DanDetector(args.embedder, args.detector, args.segmenter)
     base, fields = parse_params(args.params, XARM_PARAMS)
     params = detector.shifted(base, fields)
@@ -561,7 +558,9 @@ def main() -> int:
     backdrop_ts: float | None = None
     memento = Memento()
     with detector as dan:
-        index = embed_index(rig, dan.embedder, after, before, embed_hz=params.embed_hz)
+        rig, index = index_recording(
+            store, rig, dan.embedder, after, before, embed_hz=params.embed_hz
+        )
         for w0, w1 in windows:
             if chunked:
                 print(f"chunk {w0 - lo:.1f}s..{w1 - lo:.1f}s:")

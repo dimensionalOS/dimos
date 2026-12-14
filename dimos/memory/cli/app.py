@@ -29,7 +29,7 @@ def rerun(
     path: str = typer.Argument(
         ...,
         help=(
-            "Store .db/.mcap: path, cwd/data/LFS name, recording folder, or downloaded name. "
+            "Store .db/.mcap: path, data reference, cwd/data name, recording folder, or downloaded name. "
             "Upload ID prefixes match only the first 8 characters stored in download filenames."
         ),
     ),
@@ -45,11 +45,14 @@ def rerun(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
-    from dimos.memory.cli.dataset import AmbiguousDatasetError, open_dataset
+    # Load memory dependencies only when running the command.
+    from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
     from dimos.memory.cli.render import render_store
+    from dimos.memory.errors import InvalidDatasetError
 
     try:
-        store = open_dataset(path)
-    except (FileNotFoundError, AmbiguousDatasetError) as exc:
+        store = open_store(resolve_dataset(path), read_only=True)
+    except (FileNotFoundError, AmbiguousDatasetError, InvalidDatasetError) as exc:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
-    render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)
+    with store:
+        render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)

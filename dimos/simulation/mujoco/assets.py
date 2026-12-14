@@ -21,11 +21,6 @@ import subprocess
 from dimos.simulation.mujoco import constants
 from dimos.utils import data
 
-_BUNDLE_POINTER = (
-    b"version https://git-lfs.github.com/spec/v1\n"
-    b"oid sha256:5d19265c8aefb6e80b92b803ae164f18d214b827f9f090436eccdf831c5db236\n"
-)
-
 
 def _has_original_meshes(checkout: Path) -> bool:
     directories = ("unitree_go1/assets", "unitree_g1/assets")
@@ -62,10 +57,10 @@ def _has_original_meshes(checkout: Path) -> bool:
 
 
 def unitree_meshes() -> Path:
-    data_dir = data.get_data_dir()
-    bundled = data_dir / "mujoco_menagerie"
-    if bundled.is_dir():
-        return bundled
+    reference = constants.MENAGERIE_REFERENCE
+    # A packaged directory is authoritative, even when it lacks the requested bundle.
+    if os.environ.get("DIMOS_DATA_DIR") or (data.published_data_dir() / reference).parent.is_dir():
+        return data.get_data(reference)
 
     # Before the first bundled download, an upgrade may already have exactly these meshes.
     spec = find_spec("mujoco_playground")
@@ -74,13 +69,10 @@ def unitree_meshes() -> Path:
         checkout = Path(location) / "external_deps" / "mujoco_menagerie"
         head = checkout / ".git" / "HEAD"
         with suppress(OSError, subprocess.CalledProcessError):
-            if head.read_bytes().strip() == constants.MENAGERIE_COMMIT.encode():
-                archive = data_dir / ".lfs/mujoco_menagerie.tar.gz"
-                legacy_bundle = not archive.exists()
-                if not legacy_bundle:
-                    with archive.open("rb") as stream:
-                        legacy_bundle = stream.read(len(_BUNDLE_POINTER)) == _BUNDLE_POINTER
-                if legacy_bundle and _has_original_meshes(checkout):
-                    return checkout
+            if (
+                head.read_bytes().strip() == constants.MENAGERIE_COMMIT.encode()
+                and _has_original_meshes(checkout)
+            ):
+                return checkout
 
-    return data.get_data("mujoco_menagerie")
+    return data.get_data(reference)

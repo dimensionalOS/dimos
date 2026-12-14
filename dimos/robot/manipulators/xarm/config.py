@@ -22,6 +22,7 @@ from typing import Any, Literal
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.manipulation.planning.spec.gripper import GripperConfig
+from dimos.mapping.pointclouds.riding_box_filter import RidingBox
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -68,6 +69,12 @@ def xarm_gripper_config(prefix: str = "", *, robot: str | None = None) -> Grippe
         finger_joints={f"{joint_prefix}drive_joint": (0.0, 0.85)},
     )
 
+
+# The open xArm Gripper on link_tcp, flange to fingertips, left out of the voxel map: the
+# self filter covers the arm only.
+XARM_GRIPPER_MAP_CUT = RidingBox(
+    name="gripper", frame_id="link_tcp", center=(0.0, 0.0, -0.085), size=(0.14, 0.22, 0.19)
+)
 
 # Where the xArm Gripper's parts sit along its approach from link_tcp, metres:
 # the closed pads' centre behind it, the fingertips' farthest reach past it while
@@ -181,8 +188,8 @@ def xarm_model(
     return model.with_renamed_joints({joint: f"{robot}/{joint}" for joint in moving})
 
 
-XARM6_SIM_PATH = LfsPath("xarm6/scene.xml")
-XARM7_SIM_PATH = LfsPath("xarm7/scene.xml")
+XARM6_SIM_PATH = LfsPath("b02fd4d287dac0382ab0e170f55dcd55/xarm6/scene.xml")
+XARM7_SIM_PATH = LfsPath("a0b71cd27fee10127f52010b54628c55/xarm7/scene.xml")
 XARM7_SIM_HOME = [0.0, -0.247, 0.0, 0.909, 0.0, 1.15644, 0.0]
 # The sim scene stands the arm on a pedestal: xarm7.xml mounts link_base at
 # z=0.12. Place the planning model to match, or the planner solves poses 12cm

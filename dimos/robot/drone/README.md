@@ -49,7 +49,6 @@ Composes on top of `drone-basic`, adding autonomous capabilities:
 | `GoogleMapsSkillContainer` | GPS-based navigation skills |
 | `OsmSkill` | OpenStreetMap queries |
 | `McpServer` + `Agent` | LLM agent (default: GPT-4o) via MCP |
-| `WebInput` | Web/CLI interface for human commands |
 
 ## Installation
 

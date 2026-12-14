@@ -32,10 +32,10 @@ def test_add_frame_populates_global_map() -> None:
     mapper.add_frame(np.array([[5.5, 0.5, 0.5]], dtype=np.float32), ORIGIN, IDENTITY)
 
     assert mapper.voxel_count() == 1
-    centers = mapper.global_map()
-    assert centers.shape == (1, 3)
-    assert centers.dtype == np.float32
-    np.testing.assert_allclose(centers[0], [5.5, 0.5, 0.5])
+    points = mapper.global_map()
+    assert points.shape == (1, 3)
+    assert points.dtype == np.float32
+    np.testing.assert_allclose(points[0], [5.5, 0.5, 0.5])
 
 
 def test_add_frame_registers_by_pose() -> None:
@@ -43,12 +43,12 @@ def test_add_frame_registers_by_pose() -> None:
     # Yaw 90 deg about z: sensor +x becomes world +y.
     half = np.sqrt(2.0) / 2.0
     mapper.add_frame(
-        np.array([[3.5, 0.0, 0.5]], dtype=np.float32),
+        np.array([[3.5, -0.5, 0.5]], dtype=np.float32),
         (10.0, 0.0, 0.0),
         (0.0, 0.0, half, half),
     )
     world = mapper.registered_points()
-    np.testing.assert_allclose(world[0], [10.0, 3.5, 0.5], atol=1e-5)
+    np.testing.assert_allclose(world[0], [10.5, 3.5, 0.5], atol=1e-5)
     np.testing.assert_allclose(mapper.global_map()[0], [10.5, 3.5, 0.5], atol=1e-5)
 
 
@@ -117,8 +117,8 @@ def test_seed_points_creates_only_absent_voxels() -> None:
     cloud = np.array([[5.6, 0.6, 0.6], [7.5, 0.5, 0.5]], dtype=np.float32)
     assert mapper.seed_points(cloud) == 1
     assert mapper.voxel_count() == 2
-    centers = np.sort(mapper.global_map(), axis=0)
-    np.testing.assert_allclose(centers, [[5.5, 0.5, 0.5], [7.5, 0.5, 0.5]])
+    points = np.sort(mapper.global_map(), axis=0)
+    np.testing.assert_allclose(points, [[5.5, 0.5, 0.5], [7.5, 0.5, 0.5]])
 
     assert mapper.seed_points(cloud) == 0
 
@@ -158,7 +158,7 @@ def test_add_frame_world_registers_at_world_coordinates() -> None:
     points = np.array([[105.55, 200.05, 3.05]], dtype=np.float32)
     mapper.add_frame_world(points, (100.0, 200.0, 3.0))
     np.testing.assert_allclose(mapper.registered_points(), points)
-    np.testing.assert_allclose(mapper.global_map()[0], [105.5, 200.5, 3.5])
+    np.testing.assert_allclose(mapper.global_map()[0], points[0], atol=1e-4)
 
 
 def test_local_map_fine_emits_fine_centers() -> None:
@@ -189,26 +189,26 @@ def test_global_map_normals_matches_global_map() -> None:
     mapper = make_mapper()
     mapper.add_frame(np.array([[5.5, 0.5, 0.5]], dtype=np.float32), ORIGIN, IDENTITY)
 
-    centers, normals = mapper.global_map_normals()
-    assert centers.shape == normals.shape == (mapper.voxel_count(), 3)
-    assert centers.dtype == normals.dtype == np.float32
-    np.testing.assert_allclose(centers, mapper.global_map())
+    points, normals = mapper.global_map_normals()
+    assert points.shape == normals.shape == (mapper.voxel_count(), 3)
+    assert points.dtype == normals.dtype == np.float32
+    np.testing.assert_allclose(points, mapper.global_map())
 
 
 def test_global_map_normals_empty_map() -> None:
-    centers, normals = make_mapper().global_map_normals()
-    assert centers.shape == normals.shape == (0, 3)
+    points, normals = make_mapper().global_map_normals()
+    assert points.shape == normals.shape == (0, 3)
 
 
 def test_global_map_normal_fits_matches_shapes() -> None:
     mapper = make_mapper()
     mapper.add_frame(np.array([[5.5, 0.5, 0.5]], dtype=np.float32), ORIGIN, IDENTITY)
 
-    centers, normals, min_eigs = mapper.global_map_normal_fits()
-    assert centers.shape == normals.shape == (mapper.voxel_count(), 3)
+    points, normals, min_eigs = mapper.global_map_normal_fits()
+    assert points.shape == normals.shape == (mapper.voxel_count(), 3)
     assert min_eigs.shape == (mapper.voxel_count(),)
     assert min_eigs.dtype == np.float32
-    np.testing.assert_allclose(np.sort(centers, axis=0), np.sort(mapper.global_map(), axis=0))
+    np.testing.assert_allclose(np.sort(points, axis=0), np.sort(mapper.global_map(), axis=0))
 
 
 def test_global_map_normal_fits_min_eigs_track_planarity() -> None:
@@ -223,9 +223,9 @@ def test_global_map_normal_fits_min_eigs_track_planarity() -> None:
     ).astype(np.float32)
     mapper.add_frame(np.vstack([flat, rough]), ORIGIN, IDENTITY)
 
-    centers, normals, min_eigs = mapper.global_map_normal_fits()
-    flat_i = np.flatnonzero((centers == [5.5, 0.5, 0.5]).all(axis=1))[0]
-    rough_i = np.flatnonzero((centers == [9.5, 5.5, 3.5]).all(axis=1))[0]
+    points, normals, min_eigs = mapper.global_map_normal_fits()
+    flat_i = np.flatnonzero((np.floor(points) == [5, 0, 0]).all(axis=1))[0]
+    rough_i = np.flatnonzero((np.floor(points) == [9, 5, 3]).all(axis=1))[0]
     assert min_eigs[flat_i] < 1e-5, "an exactly coplanar patch fits with near-zero residual"
     assert min_eigs[rough_i] > 1e-4, "a jittered patch fits with a visible residual"
     np.testing.assert_allclose(np.abs(normals[flat_i]), [0.0, 0.0, 1.0], atol=1e-3)

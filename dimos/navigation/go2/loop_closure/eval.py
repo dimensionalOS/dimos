@@ -20,7 +20,7 @@
 
 Usage:
     uv run python -m dimos.navigation.go2.loop_closure.eval
-    uv run python -m dimos.navigation.go2.loop_closure.eval hk_village1
+    uv run python -m dimos.navigation.go2.loop_closure.eval b22392beae1b055743a00090317dc419/hk_village1
 """
 
 from __future__ import annotations
@@ -41,7 +41,14 @@ from dimos.perception.fiducial.marker_transformer import DetectMarkers
 from dimos.robot.unitree.go2.connection import _camera_info_static
 from dimos.utils.data import get_data
 
-DEFAULT_DATASETS = [f"hk_village{i}" for i in range(1, 7)]
+DEFAULT_DATASETS = [
+    "b22392beae1b055743a00090317dc419/hk_village1",
+    "58acf7449bb1e9a0258f842113781ab7/hk_village2",
+    "d575b524bf95a0f5c505d31d4b5eaac0/hk_village3",
+    "7f63d0c2f642e4b2463ae9ed7a1c3faa/hk_village4",
+    "0a9970fae362220d1e2d67ccb81ea0ec/hk_village5",
+    "9637f2c78025d2eec238396a3697334a/hk_village6",
+]
 
 
 def _pairwise_sum(pts: list[tuple[float, float, float]]) -> float:
@@ -65,19 +72,18 @@ def _eval_recording(
 ) -> tuple[float, float]:
     """Returns (pgo_time_s, spread_m) for one recording."""
     db_path = get_data(f"{name}.db")
-    cam_info = _camera_info_static()
-
-    store = SqliteStore(path=str(db_path))
-    with store:
+    with SqliteStore(path=db_path, read_only=True) as store:
         lidar = store.streams.lidar
 
         t0 = time.perf_counter()
         graph = lidar.transform(PGO()).last().data
         pgo_time = time.perf_counter() - t0
 
+        if "color_image" not in store.streams:
+            return pgo_time, 0.0
         color_image = store.stream("color_image", Image)
         xf = DetectMarkers(
-            camera_info=cam_info,
+            camera_info=_camera_info_static(),
             marker_length_m=marker_size,
             smoothing_window=marker_smoothing,
         )
