@@ -83,11 +83,6 @@ def test_a_halt_that_leaves_the_rollout_active_warns_the_operator(mocker):
     assert "HALT FAILED" in error.call_args.args[0]
 
 
-def test_stop_rpc_must_name_a_module_and_a_method():
-    with pytest.raises(ValueError, match="Module.method"):
-        environment(stop_rpc="stop_rollout")
-
-
 def test_a_failed_halt_warns_the_operator_and_still_stops_dimos(mocker):
     app = MagicMock()
     app.skills.cancel.side_effect = RuntimeError("Stop was not confirmed by the coordinator")

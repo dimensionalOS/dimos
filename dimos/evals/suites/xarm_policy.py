@@ -39,7 +39,6 @@ SUITE: Suite = [
         inputs=TASK,
         environment=MujocoEnvironment(
             blueprint=["xarm-sim-policy"],
-            ready_streams=("color_image", "coordinator_joint_state"),
             scene=LfsPath("xarm7/scene.xml"),
             tracked_bodies=("orange_cylinder",),
         ),

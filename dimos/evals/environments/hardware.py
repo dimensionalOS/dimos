@@ -47,7 +47,7 @@ class HardwareEnvironmentConfig(LiveEnvironmentConfig):
     """Skill that halts motion before the robot disconnects, e.g. ``cancel``."""
     stop_rpc: str | None = None
     """``Module.method`` that halts motion in a stack without skills,
-    e.g. ``LeRobotPolicyModule.stop_rollout``. A status it returns must not be ``active``."""
+    e.g. ``LeRobotPolicyModule.stop_rollout``."""
     module_env: dict[str, str] = Field(default_factory=dict)
     launch_timeout_s: float = 300.0
     graceful_stop: bool = True
@@ -86,8 +86,8 @@ class HardwareEnvironment(LiveEnvironment):
     def stop(self) -> None:
         try:
             # A recording means start() finished and the agent may have moved the robot.
-            halts = [self.config.stop_tool, self.config.stop_rpc]
-            if any(halts) and self._recording is not None:
+            halts = self.config.stop_tool or self.config.stop_rpc
+            if halts and self._recording is not None:
                 try:
                     # The client loads OpenCV; only a case that ran needs it.
                     from dimos.porcelain.dimos import Dimos
@@ -106,7 +106,7 @@ class HardwareEnvironment(LiveEnvironment):
                 except Exception as e:
                     logger.error(
                         "HALT FAILED: the robot may still be moving, use the e-stop",
-                        tool=self.config.stop_tool or self.config.stop_rpc,
+                        tool=halts,
                         error=e,
                     )
         finally:

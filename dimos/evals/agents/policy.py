@@ -115,7 +115,7 @@ class PolicySubject(EvalSubject):
         app: Dimos | None = None
 
         def ended(ended_by: EndedBy, error: str = "", note: str = "") -> Trajectory:
-            return self._trajectory(inputs, started, statuses, ended_by, error=error, note=note)
+            return self._trajectory(inputs, started, statuses, ended_by, error, note or error)
 
         try:
             ready_by = time.monotonic() + self.config.ready_timeout_s
@@ -143,10 +143,8 @@ class PolicySubject(EvalSubject):
         if errors:
             return ended("error", errors[-1])
         ended_by: EndedBy = "timeout" if time.monotonic() >= deadline else "answer"
-        # The rollout is graded, but a stop that the policy did not confirm must be seen.
         note = ""
-        last = statuses[-1][1]
-        if last["active"]:
+        if (last := statuses[-1][1])["active"]:
             note = f"STOP NOT CONFIRMED: {last['last_error'] or 'the rollout is still active'}"
             logger.warning("the policy did not confirm the stop", status=last)
         # The runner's settle budget is the case time this run left over, which can be none.
@@ -175,24 +173,23 @@ class PolicySubject(EvalSubject):
         if refused:
             raise RuntimeError(f"the policy refused the task: {refused}")
         check = preflight = policy.preflight_rollout
-        while True:
-            status: RolloutStatus | None = None
+        status: RolloutStatus | None = None
+        while time.monotonic() < ready_by:
             try:
                 status = _call(check, ready_by - time.monotonic())
             except TimeoutError:
                 # The checkpoint is still loading in the module; wait for it, do not load it twice.
                 check = policy.rollout_status
-            if status is not None:
-                if status["policy_ready"] and status["observations_ready"]:
-                    return status
-                # With observations in, an error is the checkpoint's: waiting will not fix it.
-                if status["observations_ready"] and status["last_error"] and check is preflight:
-                    return status
-            if time.monotonic() + self.config.poll_s >= ready_by:
-                if status is None:
-                    raise TimeoutError("the policy did not answer before ready_timeout_s")
+                continue
+            if status["policy_ready"] and status["observations_ready"]:
+                return status
+            # With observations in, an error is the checkpoint's: waiting will not fix it.
+            if status["observations_ready"] and status["last_error"] and check is preflight:
                 return status
             time.sleep(self.config.poll_s)
+        if status is None:
+            raise TimeoutError("the policy did not answer before ready_timeout_s")
+        return status
 
     def _roll_out(
         self, policy: RolloutControlSpec, deadline: float, statuses: list[Polled]
@@ -208,8 +205,8 @@ class PolicySubject(EvalSubject):
 
         try:
             status = keep(_call(policy.start_rollout, RPC_S))
-            while status["active"] and (left := end - time.monotonic()) > 0:
-                time.sleep(min(self.config.poll_s, left))
+            while status["active"]:
+                time.sleep(max(0.0, min(self.config.poll_s, end - time.monotonic())))
                 if (left := end - time.monotonic()) <= 0:
                     break
                 try:
@@ -225,9 +222,8 @@ class PolicySubject(EvalSubject):
         started: float,
         statuses: Sequence[Polled],
         ended_by: EndedBy,
-        *,
-        error: str = "",
-        note: str = "",
+        error: str,
+        detail: str,
     ) -> Trajectory:
         now = _iso(time.time())
         steps = [Step(step_id=1, timestamp=_iso(started), source="user", message=inputs)]
@@ -237,13 +233,12 @@ class PolicySubject(EvalSubject):
         ]
         chunks = max((s["chunks_accepted"] for _, s in statuses), default=0)
         summary = f"rollout ended ({ended_by}) after {chunks} action chunks"
-        summary = f"{summary}: {error}" if error else summary
         steps.append(
             Step(
                 step_id=len(steps) + 1,
                 timestamp=now,
                 source="agent",
-                message=f"{summary}; {note}" if note else summary,
+                message=f"{summary}: {detail}" if detail else summary,
                 model_name=self.config.policy_path,
             )
         )
