@@ -33,7 +33,6 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
-from reactivex import interval
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
@@ -121,7 +120,6 @@ class ReplayModule(Module):
     stream_types: dict[str, type] = {}  # set by replay_module()
     topics: str = "*"  # set by replay_module(); carried to workers via the blueprint kwargs
     _store: Store | None = None
-    _static: list[tuple[Out[Any], Any]] = []
 
     @classproperty
     def blueprint(cls) -> Any:  # noqa: N805
@@ -178,25 +176,17 @@ class ReplayModule(Module):
         missing = sorted(n for n, source in sources.items() if source not in available)
         if missing:
             logger.warning("Recording has no stream for these ports", path=str(path), ports=missing)
-        rows: dict[str, Stream[Any]] = {
+        self._rows = {
             n: window.apply(store.stream(source)).order_by("ts")
             for n, source in sources.items()
             if source in available
         }
-        bounds = {n: (r.first().ts, r.last().ts) for n, r in rows.items() if r.count()}
-        # A stream whose rows all carry one timestamp (camera_info recorded from a
-        # constant stamped at import, often long before the run) is republished at
-        # 1 Hz instead of replayed, and does not start the timeline: otherwise the
-        # replay would spend that lead time emitting nothing.
-        static = {n for n, (first, last) in bounds.items() if first == last and rows[n].count() > 1}
-        self._static = [(self.outputs[n], rows[n].first().data) for n in static]
-        self._rows = {n: r for n, r in rows.items() if n not in static}
-        timed = [bounds[n] for n in self._rows if n in bounds]
+        bounds = [(r.first().ts, r.last().ts) for r in self._rows.values() if r.count()]
         logger.info(
             "Replay started",
             source=self.config.dataset,
             path=str(path),
-            duration_s=max(b for _, b in timed) - min(a for a, _ in timed) if timed else 0.0,
+            duration_s=max(b for _, b in bounds) - min(a for a, _ in bounds) if bounds else 0.0,
             speed=self.config.speed,
             loop=self.config.loop,
         )
@@ -220,9 +210,6 @@ class ReplayModule(Module):
             self._play()
 
     def _play(self) -> None:
-        for port, msg in self._static:
-            self.register_disposable(interval(1.0).subscribe(partial(_republish, port, msg)))
-        self._static = []
         self._publisher = Thread(
             target=self._publish, args=(time.monotonic(),), name="replay-publisher", daemon=True
         )
@@ -396,10 +383,6 @@ def recording_path(dataset: str) -> Path:
     if not recordings:
         raise FileNotFoundError(f"No .db or .mcap recordings in {path}")
     return max(recordings, key=lambda p: p.stat().st_mtime)
-
-
-def _republish(port: Out[Any], msg: Any, _tick: int) -> None:
-    port.publish(msg)
 
 
 def _port_names(topics: str, types: dict[str, type]) -> list[str]:
