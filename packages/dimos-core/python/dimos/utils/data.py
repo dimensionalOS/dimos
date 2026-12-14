@@ -81,9 +81,9 @@ def _installed_version() -> str | None:
     of main whatever its version says.
     """
     # Installing a wheel puts its dist-info next to the package. A source tree has none.
-    if not any(DIMOS_PROJECT_ROOT.glob("dimos-*.dist-info")):
+    if not any(DIMOS_PROJECT_ROOT.glob("dimos_core-*.dist-info")):
         return None
-    return version("dimos")
+    return version("dimos-core")
 
 
 def _is_clone(repo_dir: Path) -> bool:

@@ -49,7 +49,7 @@ def test_installed_host_uses_package_version_inside_another_git_repo(monkeypatch
     monkeypatch.setattr(machine, "IS_CHECKOUT", False)
     git = mocker.patch.object(machine, "_git", return_value="unrelated-commit")
 
-    assert machine.code_revision.__wrapped__() == machine.package_version("dimos")
+    assert machine.code_revision.__wrapped__() == machine.package_version("dimos-core")
     git.assert_not_called()
 
 
