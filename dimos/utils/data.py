@@ -37,6 +37,8 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 _REPO_URL = "https://github.com/dimensionalOS/dimos.git"
+# Looking up a release tag normally takes a second. A stalled network must not hang a start.
+_LS_REMOTE_TIMEOUT_SECONDS = 30
 
 # The public bucket that bin/data-push uploads to. DIMOS_DATA_URL replaces it.
 DATA_URL = "https://dimos-data.s3.us-east-2.amazonaws.com"
@@ -84,27 +86,86 @@ def _installed_version() -> str | None:
     return version("dimos")
 
 
-def _repo_ref(installed: str | None) -> str:
-    """The ref an installed package clones: the tag of its release, or main.
+def _is_clone(repo_dir: Path) -> bool:
+    """Whether a clone finished. git writes .git/index last."""
+    return (repo_dir / ".git" / "index").exists()
 
-    A version that has no tag yet is not released.
-    """
-    if installed is None:
-        return "main"
-    tag = f"v{installed}"
+
+def _tag_exists(tag: str) -> bool:
     found = subprocess.run(
         ["git", "ls-remote", "--exit-code", "--tags", _REPO_URL, f"refs/tags/{tag}"],
         capture_output=True,
         text=True,
+        timeout=_LS_REMOTE_TIMEOUT_SECONDS,
     )
     if found.returncode == 2:  # the remote answered and has no such tag
-        logger.warning(
-            "This version has no release tag, so the clone is of main and may not match it",
-            tag=tag,
-        )
-        return "main"
+        return False
     found.check_returncode()
-    return tag
+    return True
+
+
+def _clone(ref: str, repo_dir: Path) -> Path:
+    """Clone ``ref`` into ``repo_dir`` unless it holds a clone. Concurrent callers clone once."""
+    with FileLock(repo_dir.with_name(f"{repo_dir.name}.lock")):
+        if _is_clone(repo_dir):
+            return repo_dir
+        # A clone that was stopped part-way has no index. Remove it, because git only
+        # clones into an empty directory.
+        shutil.rmtree(repo_dir, ignore_errors=True)
+        logger.info("Cloning the DimOS repository", ref=ref, path=str(repo_dir))
+        started = time.monotonic()
+        subprocess.run(
+            ["git", "clone", "--depth", "1", "--branch", ref, _REPO_URL, str(repo_dir)],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"},
+        )
+        logger.info("Cloned the DimOS repository", duration=f"{time.monotonic() - started:.1f}s")
+    return repo_dir
+
+
+def _git_failure(error: OSError | subprocess.SubprocessError) -> str:
+    if isinstance(error, FileNotFoundError):
+        return "git is not installed"
+    if isinstance(error, subprocess.CalledProcessError):
+        return str(error.stderr).strip()
+    return str(error)
+
+
+def _clone_of_installed_version(data_dir: Path) -> Path:
+    """The clone of the installed release's tag, or else the one shared clone of main.
+
+    Main is for a source tree and for a version without a tag, such as a development
+    build or a release whose tag is not pushed yet. Such a version looks for its tag on
+    every start, and clones it once it exists.
+    """
+    main_dir = data_dir / "repo-main"
+    installed = _installed_version()
+    if installed is None:
+        return _clone("main", main_dir)
+    release_dir = data_dir / f"repo-{installed}"
+    if _is_clone(release_dir):
+        return release_dir
+    tag = f"v{installed}"
+    try:
+        tagged = _tag_exists(tag)
+    except (FileNotFoundError, subprocess.SubprocessError) as error:
+        if not _is_clone(main_dir):
+            raise
+        logger.warning(
+            "Cannot look up the release tag, so the clone of main is used and may not match",
+            tag=tag,
+            error=_git_failure(error),
+        )
+        return main_dir
+    if tagged:
+        return _clone(tag, release_dir)
+    logger.warning(
+        "This version has no release tag, so the clone of main is used and may not match",
+        tag=tag,
+    )
+    return _clone("main", main_dir)
 
 
 @cache
@@ -127,53 +188,17 @@ def get_project_root() -> Path:
         data_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"Using tmp data directory at '{data_dir}'")
 
-    # One clone per version, so an upgrade never builds in the tree of an older version.
+    # One clone per release, so an upgrade never builds in the tree of an older version.
     # Releases up to 0.0.16.post1 cloned into "repo". Only its data/ folder is still read.
-    installed = _installed_version()
-    repo_dir = data_dir / f"repo-{installed or 'main'}"
-
-    with FileLock(data_dir / "repo.lock"):
-        # Clone if not already cloned. git writes .git/index last, so a clone that was
-        # stopped part-way has none. Remove it, because git only clones into an empty directory.
-        if not (repo_dir / ".git" / "index").exists():
-            shutil.rmtree(repo_dir, ignore_errors=True)
-            started = time.monotonic()
-            try:
-                ref = _repo_ref(installed)
-                logger.info("Cloning the DimOS repository", ref=ref, path=str(repo_dir))
-                env = os.environ.copy()
-                env["GIT_LFS_SKIP_SMUDGE"] = "1"
-                subprocess.run(
-                    [
-                        "git",
-                        "clone",
-                        "--depth",
-                        "1",
-                        "--branch",
-                        ref,
-                        _REPO_URL,
-                        str(repo_dir),
-                    ],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                )
-            except (FileNotFoundError, subprocess.CalledProcessError) as e:
-                reason = (
-                    "git is not installed" if isinstance(e, FileNotFoundError) else e.stderr.strip()
-                )
-                raise RuntimeError(
-                    "This needs the DimOS repository, and an installed package has to clone it "
-                    f"from https://github.com/dimensionalOS/dimos.git. The clone failed: {reason}\n"
-                    "Run from a source checkout, or install git and give this machine access "
-                    "to GitHub."
-                )
-            logger.info(
-                "Cloned the DimOS repository", duration=f"{time.monotonic() - started:.1f}s"
-            )
-
-    return repo_dir
+    try:
+        return _clone_of_installed_version(data_dir)
+    except (FileNotFoundError, subprocess.SubprocessError) as error:
+        raise RuntimeError(
+            "This needs the DimOS repository, and an installed package has to clone it "
+            f"from {_REPO_URL}. The clone failed: {_git_failure(error)}\n"
+            "Run from a source checkout, or install git and give this machine access "
+            "to GitHub."
+        )
 
 
 def _explicit_data_dir() -> Path | None:
