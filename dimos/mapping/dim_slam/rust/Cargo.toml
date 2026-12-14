@@ -19,10 +19,10 @@ dimos-module = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 # the body mask's composed USD: every hardware module's USD at or below this module's namespace, over its own session
 usd-hardware-compose = "0.1"
-zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tcp"] }
+zenoh = { workspace = true, features = ["transport_tcp"] }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-libc = "0.2"
+libc = { workspace = true }
 # native_config expands to ::serde and ::validator derives, so both must be direct deps.
 serde = { workspace = true, features = ["derive"] }
 validator = { workspace = true, features = ["derive"] }

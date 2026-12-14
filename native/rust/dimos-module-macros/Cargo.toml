@@ -6,7 +6,7 @@ description = "Proc-macros for dimos-module"
 license = "Apache-2.0"
 
 [package.metadata.dimos]
-# The message definitions build.rs embeds, which bin/relock-shared-flakes counts as part of the crate.
+# The message definitions build.rs embeds.
 messages = "../../../dimos/messages"
 [lib]
 proc-macro = true

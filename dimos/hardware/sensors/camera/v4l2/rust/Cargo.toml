@@ -20,7 +20,7 @@ serde = { workspace = true, features = ["derive"] }
 tracing = { workspace = true }
 validator = { workspace = true, features = ["derive"] }
 turbojpeg = { workspace = true, features = ["cmake"] }
-libc = "0.2"
+libc = { workspace = true }
 
 [build-dependencies]
 cc = "1"

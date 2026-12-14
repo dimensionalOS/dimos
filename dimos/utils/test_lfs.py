@@ -87,15 +87,17 @@ def test_known_object_roundtrip():
     assert len(body) == KNOWN_SIZE
 
 
-def test_the_rust_workspace_fetches_the_current_usd_fixtures():
-    """native/rust/usd-fixtures.nix names the USD fixture archive by its LFS object, since a checkout may hold only the pointer."""
+def test_rust_and_python_read_the_same_usd_fixtures():
+    """The Rust workspace, the Rust test helpers and the Python golden test each name the fixture archive.
+
+    native/rust/usd-fixtures.nix holds all 64 digits of its SHA-256, the others the first 32.
+    """
     root = Path(__file__).parents[2]
-    archive = (root / "data/.lfs/dimos_module_usd_fixtures.tar.gz").read_bytes()
-    if archive.startswith(b"version https://git-lfs"):
-        pointer = archive.decode()
-        oid = re.search(r"oid sha256:(\w+)", pointer).group(1)
-        size = int(re.search(r"size (\d+)", pointer).group(1))
-    else:
-        oid, size = hashlib.sha256(archive).hexdigest(), len(archive)
     fixtures = (root / "native/rust/usd-fixtures.nix").read_text()
-    assert f'oid = "{oid}"; size = {size};' in fixtures
+    reference_hash = re.search(r'sha256 = "([0-9a-f]{64})";', fixtures).group(1)[:32]
+    helpers = sorted((root / "native/rust").glob("*/tests/common/fixtures.rs"))
+    assert len(helpers) == 3
+    for helper in helpers:
+        assert f'const HASH: &str = "{reference_hash}";' in helper.read_text()
+    golden = (root / "dimos/hardware/test_usd_hardware_golden.py").read_text()
+    assert f'"{reference_hash}/dimos_module_usd_fixtures/' in golden
