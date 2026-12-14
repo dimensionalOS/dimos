@@ -39,7 +39,7 @@ def test_measure_counts_delivery_and_loss(drop_messages, mocker):
     "case",
     [
         Case(memory_pubsub_channel, memory_msggen),
-        *(c for c in cases if c.name == "webrtc_loopback"),
+        *(candidate for candidate in cases if candidate.name == "webrtc_loopback"),
     ],
     ids=lambda case: case.name,
 )
@@ -60,6 +60,7 @@ def test_unsubscribe_during_local_delivery(case: Case[str, bytes]) -> None:
         bus.subscribe("topic", lambda msg, _: continuous.append(msg))
         cancel = bus.subscribe("topic", receiver)
         bus.publish("topic", b"a")
+        cancel()  # The original handle cannot cancel the replacement.
         bus.publish("topic", b"b")
 
         assert continuous == [b"a", b"b"]

@@ -12,14 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
+import sys
 import threading
 from typing import Any
 
 from dimos.protocol.encode import encoder as encode
 from dimos.protocol.pubsub.encoders import PubSubEncoderMixin
 from dimos.protocol.pubsub.spec import PubSub
+
+if sys.version_info >= (3, 13):
+    _QUEUE_ERRORS = (asyncio.QueueFull, asyncio.QueueShutDown)
+else:
+    _QUEUE_ERRORS = (asyncio.QueueFull,)
 
 
 @dataclass(slots=True)
@@ -36,9 +43,21 @@ class Memory(PubSub[str, Any]):
     def publish(self, topic: str, message: Any) -> None:
         # Only subscription changes copy the tuple. A callback can cancel a later
         # registration in this snapshot, but replacements start on the next publish.
-        for registration in self._map.get(topic, ()):
-            if registration.active:
-                registration.callback(message, topic)
+        rejected: Exception | None = None
+        try:
+            for registration in self._map.get(topic, ()):
+                if registration.active:
+                    try:
+                        registration.callback(message, topic)
+                    except _QUEUE_ERRORS as error:
+                        # Report the first rejection after giving every live receiver a turn.
+                        if rejected is None:
+                            rejected = error
+            if rejected is not None:
+                raise rejected
+        finally:
+            # The rejection's traceback points back to this frame and its message.
+            del rejected
 
     def subscribe(self, topic: str, callback: Callable[[Any, str], None]) -> Callable[[], None]:
         registration = _Registration(callback)
@@ -51,7 +70,7 @@ class Memory(PubSub[str, Any]):
             if not registration.active:
                 return
             registration.active = False
-            remaining = tuple(r for r in self._map[topic] if r is not registration)
+            remaining = tuple(entry for entry in self._map[topic] if entry is not registration)
             if remaining:
                 self._map[topic] = remaining
             else:
