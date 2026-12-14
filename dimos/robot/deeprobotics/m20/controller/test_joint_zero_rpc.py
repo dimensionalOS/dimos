@@ -24,14 +24,17 @@ import pytest
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.msgs.std_msgs.String import String
-from dimos.robot.deeprobotics.m20.controller.module import JOINT_ZERO_WARNING, M20ControllerApi
-from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClientConfig
+from dimos.robot.deeprobotics.m20.controller.module import (
+    JOINT_ZERO_WARNING,
+    M20ControllerApi,
+    M20ControllerConfig,
+)
 
 
 class FakeController(M20ControllerApi, Module):
     """The ports in memory; a reset_joint_zero motion_cmd reports `code` as the finished zeroing."""
 
-    config: M20ControllerClientConfig
+    config: M20ControllerConfig
 
     @rpc
     def start(self) -> None:

@@ -31,15 +31,15 @@ from dimos.robot.deeprobotics.m20.controller.module import (
     CHARGE_IDLE,
     CHARGE_ON_DOCK,
     M20ControllerApi,
+    M20ControllerConfig,
     dock_failure,
 )
-from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClientConfig
 
 
 class FakeController(M20ControllerApi, Module):
     """The ports in memory; `on_dock_cmd` scripts the charger states the controller would report."""
 
-    config: M20ControllerClientConfig
+    config: M20ControllerConfig
 
     @rpc
     def start(self) -> None:
