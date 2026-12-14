@@ -55,6 +55,20 @@ def test_stop_halts_the_robot_before_releasing_it(mocker):
     app.stop.assert_called_once()
 
 
+def test_stop_halts_a_stack_without_skills_through_its_rpc(mocker):
+    app = MagicMock()
+    mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
+    mocker.patch.object(LiveEnvironment, "stop")
+    env = environment(stop_rpc="LeRobotPolicyModule.stop_rollout")
+    env._recording = MagicMock()
+
+    env.stop()
+
+    app.get_module.assert_called_once_with("LeRobotPolicyModule")
+    app.get_module.return_value.stop_rollout.assert_called_once()
+    app.stop.assert_called_once()
+
+
 def test_a_failed_halt_warns_the_operator_and_still_stops_dimos(mocker):
     app = MagicMock()
     app.skills.cancel.side_effect = RuntimeError("Stop was not confirmed by the coordinator")

@@ -20,6 +20,9 @@
 
     XARMCONNECTION__IP=<arm ip> dimos evals run dimos.evals.suites.xarm_policy \
         --tags hardware --agent dimos.evals.agents.policy ... --set rollout_s=60
+
+The camera is 640x480. For a checkpoint trained at another size, e.g. 848x480, add
+``REALSENSECAMERA__WIDTH=848`` and ``--set image_width=848``.
 """
 
 from dimos.evals.environments.hardware import HardwareEnvironment
@@ -50,7 +53,7 @@ SUITE: Suite = [
         environment=HardwareEnvironment(
             blueprint=["xarm-policy"],
             task=TASK,
-            stop_tool=None,
+            stop_rpc="LeRobotPolicyModule.stop_rollout",
             settle_on_joints=True,
         ),
         grade=human(TASK),

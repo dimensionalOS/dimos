@@ -44,6 +44,9 @@ class HardwareEnvironmentConfig(LiveEnvironmentConfig):
     """The case's instruction, shown to the operator before the robot starts."""
     stop_tool: str | None = None
     """Skill that halts motion before the robot disconnects, e.g. ``cancel``."""
+    stop_rpc: str | None = None
+    """``Module.method`` that halts motion in a stack without skills,
+    e.g. ``LeRobotPolicyModule.stop_rollout``."""
     module_env: dict[str, str] = Field(default_factory=dict)
     launch_timeout_s: float = 300.0
     graceful_stop: bool = True
@@ -75,20 +78,25 @@ class HardwareEnvironment(LiveEnvironment):
     def stop(self) -> None:
         try:
             # A recording means start() finished and the agent may have moved the robot.
-            if self.config.stop_tool is not None and self._recording is not None:
+            halts = [self.config.stop_tool, self.config.stop_rpc]
+            if any(halts) and self._recording is not None:
                 try:
                     # The client loads OpenCV; only a case that ran needs it.
                     from dimos.porcelain.dimos import Dimos
 
                     app = Dimos.connect(timeout=5.0)
                     try:
-                        getattr(app.skills, self.config.stop_tool)()
+                        if self.config.stop_tool is not None:
+                            getattr(app.skills, self.config.stop_tool)()
+                        if self.config.stop_rpc is not None:
+                            module, method = self.config.stop_rpc.split(".")
+                            getattr(app.get_module(module), method)()
                     finally:
                         app.stop()
                 except Exception as e:
                     logger.error(
                         "HALT FAILED: the robot may still be moving, use the e-stop",
-                        tool=self.config.stop_tool,
+                        tool=self.config.stop_tool or self.config.stop_rpc,
                         error=e,
                     )
         finally:

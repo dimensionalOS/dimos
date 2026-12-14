@@ -18,11 +18,9 @@ from __future__ import annotations
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
+from dimos.imitation.policy.lerobot.module import LeRobotPolicyModuleConfig
 from dimos.robot.manipulators.xarm.blueprints.basic import xarm_coordinator
 from dimos.robot.manipulators.xarm.config import XARM7_SIM_PATH, make_xarm7_sim_module_kwargs
-
-POLICY_IMAGE_WIDTH = 640
-POLICY_IMAGE_HEIGHT = 480
 
 xarm_sim_policy = autoconnect(
     xarm_coordinator(
@@ -38,5 +36,10 @@ xarm_sim_policy = autoconnect(
 
 xarm_policy = autoconnect(
     xarm_coordinator("xarm7"),
-    RealSenseCamera.blueprint(width=POLICY_IMAGE_WIDTH, height=POLICY_IMAGE_HEIGHT),
+    # The policy module's default image size; change both with REALSENSECAMERA__WIDTH/HEIGHT
+    # and the subject's image_width/image_height.
+    RealSenseCamera.blueprint(
+        width=LeRobotPolicyModuleConfig.model_fields["image_width"].default,
+        height=LeRobotPolicyModuleConfig.model_fields["image_height"].default,
+    ),
 )

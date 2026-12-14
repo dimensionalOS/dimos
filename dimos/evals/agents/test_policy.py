@@ -49,11 +49,22 @@ def _status(**overrides: Any) -> RolloutStatus:
 class FakePolicy:
     """Rollout controls whose rollout runs until stopped, or fails after ``fail_after`` polls."""
 
-    def __init__(self, *, ready_after: int = 0, fail_after: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        ready_after: int = 0,
+        fail_after: int | None = None,
+        slow_load: bool = False,
+        start_fails: bool = False,
+        slow_stop: bool = False,
+    ) -> None:
         self.calls: list[str] = []
         self.task = LAUNCH_TASK
         self.ready_after = ready_after
         self.fail_after = fail_after
+        self.slow_load = slow_load
+        self.start_fails = start_fails
+        self.slow_stop = slow_stop
         self.active = False
         self.polls = 0
 
@@ -67,12 +78,16 @@ class FakePolicy:
 
     def preflight_rollout(self) -> RolloutStatus:
         self.calls.append("preflight_rollout")
+        if self.slow_load:
+            raise TimeoutError("RPC call timed out")
         ready = self.calls.count("preflight_rollout") > self.ready_after
         return self._now(policy_ready=ready, last_error=None if ready else "loading")
 
     def start_rollout(self) -> RolloutStatus:
         self.calls.append("start_rollout")
         self.active = True
+        if self.start_fails:
+            raise TimeoutError("RPC call timed out")
         return self._now()
 
     def rollout_status(self) -> RolloutStatus:
@@ -84,6 +99,8 @@ class FakePolicy:
 
     def stop_rollout(self) -> RolloutStatus:
         self.calls.append("stop_rollout")
+        if self.slow_stop:
+            return self._now(last_error="policy rollout did not stop within 2.0 seconds")
         self.active = False
         return self._now()
 
@@ -112,9 +129,6 @@ def test_module_env_configures_the_launched_policy_module() -> None:
         "LEROBOTPOLICYMODULE__TASK": LAUNCH_TASK,
         "LEROBOTPOLICYMODULE__JOINT_NAMES": json.dumps(list(JOINTS)),
         "LEROBOTPOLICYMODULE__FPS": "15.0",
-        "LEROBOTPOLICYMODULE__ROBOT_TYPE": "",
-        "LEROBOTPOLICYMODULE__IMAGE_WIDTH": "640",
-        "LEROBOTPOLICYMODULE__IMAGE_HEIGHT": "480",
         "LEROBOTPOLICYMODULE__DEVICE": "cuda",
     }
 
@@ -177,10 +191,53 @@ def test_a_policy_that_never_gets_ready_is_an_error(tmp_path: Path) -> None:
 
 def test_rollout_without_rollout_s_runs_to_the_case_deadline(tmp_path: Path) -> None:
     policy, app = FakePolicy(), FakeApp()
-    subject = _subject(policy, app)
-    subject.config.rollout_s = None
 
-    trajectory = subject.run("pick", ENV, tmp_path, timeout_s=0.1)
+    trajectory = _subject(policy, app, rollout_s=None).run("pick", ENV, tmp_path, timeout_s=0.1)
 
     assert trajectory.extra.ended_by == "timeout"
     assert policy.calls[-1] == "stop_rollout"
+
+
+def test_a_slow_stop_does_not_turn_a_finished_rollout_into_an_error(tmp_path: Path) -> None:
+    policy, app = FakePolicy(slow_stop=True), FakeApp()
+
+    trajectory = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0)
+
+    assert (trajectory.extra.ended_by, trajectory.extra.error) == ("answer", "")
+
+
+def test_a_failed_start_still_stops_the_rollout(tmp_path: Path) -> None:
+    policy, app = FakePolicy(start_fails=True), FakeApp()
+
+    trajectory = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0)
+
+    assert trajectory.extra.ended_by == "error"
+    assert policy.calls[-2:] == ["start_rollout", "stop_rollout"]
+
+
+def test_a_preflight_that_times_out_waits_for_the_load_without_a_second_one(
+    tmp_path: Path,
+) -> None:
+    policy, app = FakePolicy(slow_load=True), FakeApp()
+
+    trajectory = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0)
+
+    assert policy.calls.count("preflight_rollout") == 1
+    assert trajectory.extra.ended_by == "answer"
+
+
+def test_setup_time_is_not_taken_from_the_rollout(tmp_path: Path) -> None:
+    policy, app = FakePolicy(ready_after=20), FakeApp()
+
+    trajectory = _subject(policy, app, rollout_s=None).run("pick", ENV, tmp_path, timeout_s=0.1)
+
+    assert trajectory.extra.ended_by == "timeout"
+    assert policy.polls >= 5
+
+
+def test_the_task_step_is_stamped_before_the_status_steps(tmp_path: Path) -> None:
+    policy, app = FakePolicy(), FakeApp()
+
+    steps = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0).steps
+
+    assert [step.timestamp for step in steps] == sorted(step.timestamp for step in steps)
