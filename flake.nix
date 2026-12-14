@@ -121,11 +121,19 @@
                 }
                 // pythonFixes name old));
 
+          # core is built from its own folder, and its build hook reads the message definitions next to it: put them where an sdist has them
+          coreMessages = final: prev: {
+            dimos-core = prev.dimos-core.overrideAttrs (old: {
+              postPatch = (old.postPatch or "") + "cp -r ${workspaceRoot + "/packages/dimos-core/msgs"} msgs\n";
+            });
+          };
+
           pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope (
             lib.composeManyExtensions [
               pyproject-build-systems.overlays.wheel
               lockOverlay
               fixups
+              coreMessages
             ]
           );
 

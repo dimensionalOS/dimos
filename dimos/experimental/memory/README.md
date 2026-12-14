@@ -16,13 +16,13 @@ wire protocol always matches the Python checkout. Nix reuses the cached package
 when the native sources have not changed. To build it ahead of time, run:
 
 ```bash
-cd dimos/experimental/memory/rust
+cd packages/dimos-core/crates/dimos-memory-recorder
 nix --extra-experimental-features 'nix-command flakes' \
   build -L .#dimos-memory-recorder
 ```
 
 The resulting executable is available at
-`dimos/experimental/memory/rust/result/bin/dimos-memory-recorder`. Both the
+`packages/dimos-core/crates/dimos-memory-recorder/result/bin/dimos-memory-recorder`. Both the
 blueprint module and experimental `dimos --record-engine rust` integration use
 this executable. The global `--build-native` flag forces a rebuild through Nix.
 

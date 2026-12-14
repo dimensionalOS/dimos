@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""Writes dimos/msgs/raw/<package>/<Type>.py for each dimos/messages/<package>/<Type>.lcm, as the dimensionalOS lcm-gen fork would; setup.py runs it, so it is stdlib only."""
+"""Writes <out>/<package>/<Type>.py for each <messages>/<package>/<Type>.lcm, as the dimensionalOS lcm-gen fork would; core's build hook runs it, so it is stdlib only."""
 
 from __future__ import annotations
 
@@ -23,8 +23,6 @@ from pathlib import Path
 import re
 import sys
 from typing import NamedTuple
-
-MESSAGES_DIR = Path(__file__).resolve().parent
 
 PRIMITIVES = {
     "int8_t",
@@ -62,7 +60,7 @@ class Struct(NamedTuple):
 
 
 def parse(text: str) -> Struct:
-    """Parse a .lcm file holding one struct, the subset of lcm-gen's grammar dimos/messages uses."""
+    """Parse a .lcm file holding one struct, the subset of lcm-gen's grammar the dimos messages use."""
     text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.DOTALL)
     tokens: list[str] = re.findall(r"[A-Za-z_][\w.]*|[-+]?[0-9][\w.+-]*|[{}\[\];,=]", text)
     position = 0
@@ -430,7 +428,7 @@ def emit(struct: Struct) -> str:
     return "\n".join(lines)
 
 
-def generate(out_dir: Path, messages_dir: Path = MESSAGES_DIR) -> None:
+def generate(out_dir: Path, messages_dir: Path) -> None:
     """Write one module per .lcm and delete modules whose .lcm is gone; a reinstall while dimos runs never leaves a module missing."""
     written = set()
     for lcm_file in sorted(messages_dir.glob("*/*.lcm")):
@@ -452,4 +450,4 @@ def generate(out_dir: Path, messages_dir: Path = MESSAGES_DIR) -> None:
 
 
 if __name__ == "__main__":
-    generate(Path(sys.argv[1]))
+    generate(Path(sys.argv[1]), Path(sys.argv[2]))
