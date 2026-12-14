@@ -24,19 +24,20 @@ import time
 from typing import Any, ClassVar, cast
 import uuid
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.control_msgs import ActionCommand
-from dimos_lcm.sim_msgs import WorldState
-from dimos_lcm.std_msgs import Header, Time
-
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.description import SceneConfig, compose_scene, scene_revision
 from dimos.sim2.physics.interface import PhysicsBackend
 from dimos.sim2.publication import PublicationRate
+from dimos.sim2.state import changes_from, validate_state
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -49,6 +50,10 @@ class SimConfig(SceneConfig):
     dt_ns: int = 2_000_000
     pace_to_wall_time: bool = True
     observation_hz: float = 500
+    # The local observations stream stays complete, even for LATEST mailboxes.
+    # This additional stream is opt-in for remote subscribers with WorldMirror.
+    publish_changes: bool = False
+    keyframe_interval: int = 100
     joint_ids: tuple[str, ...] = ()
 
 
@@ -63,6 +68,7 @@ class SimModule(Module):
     dedicated_worker: ClassVar[bool] = True
     actions: In[ActionCommand]
     observations: Out[WorldState]
+    changes: Out[WorldState]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -70,7 +76,8 @@ class SimModule(Module):
         self._threads: list[threading.Thread] = []
         self._clock_id = uuid.uuid4().hex
         self._epoch = self._time_ns = 0
-        self._observations: Queue[WorldState] = Queue(512)
+        self._observations: Queue[WorldState] = Queue(4)
+        self._published: WorldState | None = None
         self._ready: Future[None] = Future()
         self._commands: Queue[ActionCommand] = Queue(256)
         self._pending: list[ActionCommand] = []
@@ -150,6 +157,14 @@ class SimModule(Module):
         return cast("WorldState", self._request("inspect"))
 
     @rpc
+    def snapshot(self) -> WorldState:
+        """Latest published full acquisition, even when changes are coalesced or lost."""
+        sample = self._published
+        if sample is None:
+            raise RuntimeError("no published simulation observation yet")
+        return sample
+
+    @rpc
     def place(self, body_id: str, pose: tuple[float, ...]) -> WorldState:
         return cast("WorldState", self._request("place", body_id, pose))
 
@@ -169,6 +184,8 @@ class SimModule(Module):
 
     def _load(self) -> None:
         c = self.config
+        if c.keyframe_interval < 1:
+            raise ValueError("keyframe interval must be positive")
         if not 0 < c.dt_ns <= 20_000_000:
             raise ValueError("physics dt must be in (0, 20 ms]")
         if not math.isfinite(c.observation_hz) or not 0 < c.observation_hz <= 1e9 / c.dt_ns:
@@ -177,6 +194,7 @@ class SimModule(Module):
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
         if not set(c.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
+        self._entities = {"world", *self._backend.body_ids, *self._backend.joint_ids}
         self._set_status(status="running")
         self._ready.set_result(None)
 
@@ -195,21 +213,24 @@ class SimModule(Module):
         bodies = self._backend.read_bodies()
         joints = self._backend.read_joints(self.config.joint_ids or self._backend.joint_ids)
         cbor_observations = self._backend.read_cbor_observations()
-        validate_cbor_entries(
-            cbor_observations, {"world", *self._backend.body_ids, *self._backend.joint_ids}
-        )
+        validate_cbor_entries(cbor_observations, self._entities)
         header = self._header("sim/observations", "world")
         sec, nsec = divmod(self._time_ns, 1_000_000_000)
         joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
-        return WorldState(
+        sample = WorldState(
             header=header,
             model_revision=self._model_revision,
-            bodies_length=len(bodies),
-            bodies=bodies,
+            body_ids_length=len(bodies),
+            body_ids=list(self._backend.body_ids),
+            body_values_length=bodies.size,
+            body_values=bodies.ravel().tolist(),
             joint_truth=joints,
             cbor_observations_length=len(cbor_observations),
             cbor_observations=cbor_observations,
         )
+
+        validate_state(sample)
+        return sample
 
     def _apply_commands(self) -> None:
         for _ in range(256 - len(self._pending)):
@@ -242,7 +263,7 @@ class SimModule(Module):
                     raise ValueError("command cannot depend on a future measurement")
                 validate_cbor_entries(
                     command.cbor_commands,
-                    {"world", *self._backend.body_ids, *self._backend.joint_ids},
+                    self._entities,
                 )
                 names = {name for row in command.joint_commands for name in row.joint_names}
                 # Backend validates the whole action before changing any native state.
@@ -362,14 +383,21 @@ class SimModule(Module):
             future.set_exception(error)
 
     def _publish(self) -> None:
+        count = 0
         try:
             while not self._done.is_set():
                 try:
-                    sample = self._observations.get_nowait()
+                    sample = self._observations.get(timeout=0.05)
                 except Empty:
-                    self._done.wait(0.001)
                     continue
+                previous = self._published
+                self._published = sample
                 self.observations.publish(sample)
+                if self.config.publish_changes:
+                    # Only diff after dequeue. A dropped acquisition must never be the base.
+                    base = previous if count % self.config.keyframe_interval else None
+                    self.changes.publish(changes_from(base, sample))
+                    count += 1
                 self._publication_rate.published()
         except Exception as error:
             self._publication_failed(error)

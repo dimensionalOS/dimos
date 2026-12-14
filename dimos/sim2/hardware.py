@@ -17,16 +17,17 @@
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from pydantic import Field
 from scipy.spatial.transform import Rotation
 
-from dimos.core.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.core.stream import In
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.description import joint_paths
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
@@ -67,14 +68,13 @@ class SimHardwareModule(HardwareModule):
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)
         poses = {"world": np.eye(4)}
         needed = {frame for edge in edges for frame in (edge.frame_id, edge.child_frame_id)}
-        for body in sample.bodies:
-            if body.body_id not in needed:
+        for name, row in zip(sample.body_ids, body_rows(sample), strict=True):
+            if name not in needed:
                 continue
-            p, r = body.pose.position, body.pose.orientation
             matrix = np.eye(4)
-            matrix[:3, :3] = Rotation.from_quat([r.x, r.y, r.z, r.w]).as_matrix()
-            matrix[:3, 3] = p.x, p.y, p.z
-            poses[body.body_id] = matrix
+            matrix[:3, :3] = Rotation.from_quat(row[ORIENTATION]).as_matrix()
+            matrix[:3, 3] = row[POSITION]
+            poses[name] = matrix
         # USD scopes and joint anchor frames need not be native physics bodies.
         # Fill those frames by FK, retaining physics poses for floating bodies.
         pending = list(edges)

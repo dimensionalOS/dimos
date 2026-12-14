@@ -20,6 +20,7 @@ ends agree.
 """
 
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.global_config import global_config
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
 from dimos.hardware.sensors.lidar.virtual_mid360.module import VirtualMid360, VirtualMid360Config
@@ -29,5 +30,5 @@ demo_virtual_mid360_pointlio = autoconnect(
     VirtualMid360.blueprint(),
     mid360_for_pointlio(lidar_ip=VirtualMid360Config.model_fields["lidar_ip"].default),
     PointLio.blueprint(),
-    vis_module("rerun"),
+    vis_module(global_config.viewer),
 ).global_config(n_workers=4, robot_model="virtual_mid360_pointlio")

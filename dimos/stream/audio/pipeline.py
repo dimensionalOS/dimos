@@ -14,9 +14,9 @@
 
 """The one owned speech-to-text chain: normalize -> local Whisper.
 
-Every audio-to-text transport adapter (the legacy WebInput HTTP upload, the
-cockpit VoiceInput chunks) feeds this same pipeline rather than growing its
-own transcription implementation.
+Every audio-to-text transport adapter (such as the cockpit VoiceInput chunks)
+feeds this same pipeline rather than growing its own transcription
+implementation.
 """
 
 from typing import TYPE_CHECKING

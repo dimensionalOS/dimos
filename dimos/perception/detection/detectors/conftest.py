@@ -15,6 +15,7 @@
 import pytest
 
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.perception.detection.detectors.dfine import DFineDetector
 from dimos.perception.detection.detectors.person.yolo import YoloPersonDetector
 from dimos.perception.detection.detectors.yolo import Yolo2DDetector
 from dimos.perception.detection.detectors.yoloe import Yoloe2DDetector, YoloePromptMode
@@ -24,13 +25,19 @@ from dimos.utils.data import get_data
 @pytest.fixture(scope="session")
 def test_image():
     """Load the test image used for detector tests."""
-    return Image.from_file(get_data("cafe.jpg"))
+    return Image.from_file(get_data("b8cf30439b41033ccb04b09b9fc8388d/cafe.jpg"))
 
 
 @pytest.fixture(scope="session")
 def person_detector():
     """Create a YoloPersonDetector instance."""
     return YoloPersonDetector()
+
+
+@pytest.fixture(scope="session")
+def dfine_detector():
+    """Create a DFineDetector instance, the default of the detection modules."""
+    return DFineDetector()
 
 
 @pytest.fixture(scope="session")

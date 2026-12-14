@@ -17,18 +17,28 @@
 from collections.abc import Sequence
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from dimos.constants import CACHE_DIR
-from dimos.core.hardware_file_client import fetch_hardware_files
-from dimos.core.hardware_module import HardwareSpec
 from dimos.core.module import ModuleConfig
+from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.assets import publish_usd_assets, resolve_usd_assets
-from dimos.robot.assets.usd_utils.layers import overlay_usds
-from dimos.robot.assets.usd_utils.pxr import frame_path, layer_from, load_pxr
-from dimos.spec.utils import get_protocol_method_signatures
+from dimos.sim2.scene import check_spawn_fits, overlay_usds
+from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.safe_thread_map import safe_thread_map
+from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
+from dimos.utils.usd_utils.frames import world_frame_prims
+from dimos.utils.usd_utils.layers import usd_moved_under
+from dimos.utils.usd_utils.lfs import pull_usd_assets
+from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr, open_stage
+
+
+class HardwareSpec(Spec, Protocol):
+    """A running HardwareModule, as the world finds the hardware of a blueprint (hosted ones included)."""
+
+    def get_usd(self) -> str: ...
+    # A module can have a namespace without being mounted; this tells them apart.
+    def attached_to(self) -> str | None: ...
 
 
 class SceneConfig(ModuleConfig):
@@ -46,13 +56,38 @@ def compose_scene(modules: Sequence[Any]) -> UsdModel:
         local = fetch_hardware_files(namespace)
         return resolve_usd_assets(local.read_text(), str(local.parent)), module.attached_to()
 
-    parts = safe_thread_map(hardware, fetch)
-    roots = [usd for usd, mount in parts if mount is None]
+    return compose_usds(safe_thread_map(hardware, fetch))
+
+
+def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
+    """Overlay each (namespaced USD, its mount's tf frame) onto the one USD that is mounted on nothing, each moved under its mount's prim, refusing one too big for the spawn point it is on."""
+    roots = [usd for usd, attached_to in described if attached_to is None]
     if len(roots) != 1:
-        raise ValueError("simulation requires exactly one unmounted scene HardwareModule")
-    return UsdModel.from_layer(
-        overlay_usds(roots[0], [(usd, mount) for usd, mount in parts if mount is not None])
-    )
+        raise ValueError(
+            f"a simulated world needs exactly one unmounted HardwareModule (the scene "
+            f"everything else mounts onto), and this blueprint has {len(roots)}"
+        )
+    # Before any stage is opened on them: a stage opens every layer they reference, such as a scene's hulls.
+    pull_usd_assets(usd for usd, _ in described)
+    # A part's namespace is its mount's tf frame, which some part already placed has, so parents go first.
+    prims = world_frame_prims(open_stage(roots[0]))
+    waiting = [(usd, frame) for usd, frame in described if frame is not None]
+    mounted: list[tuple[str, str]] = []
+    while waiting:
+        ready = [(usd, frame) for usd, frame in waiting if frame in prims]
+        if not ready:
+            unplaced = sorted(frame for _, frame in waiting)
+            raise ValueError(
+                f"no hardware in the world has the mount frames {unplaced}; is each namespaced "
+                f"under the hardware it mounts on (.attach(Robot.mounts.<name>))?"
+            )
+        for usd, frame in ready:
+            moved = usd_moved_under(usd, frame, prims[frame])
+            prims.update(world_frame_prims(open_stage(moved)))
+            mounted.append((moved, prims[frame]))
+            waiting.remove((usd, frame))
+    check_spawn_fits(roots[0], mounted)
+    return UsdModel.from_layer(overlay_usds(roots[0], mounted))
 
 
 def scene_revision(scene: UsdModel) -> str:
@@ -83,3 +118,17 @@ def joint_paths(scene: UsdModel) -> dict[str, str]:
         for prim in stage.Traverse()
         if prim.IsA(pxr.UsdPhysics.Joint)
     }
+
+
+def sensor_model(kind: str, frame: str) -> UsdModel:
+    """A single rigid sensor frame under its hardware root, before mounting."""
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.CreateInMemory()
+    pxr.UsdGeom.SetStageMetersPerUnit(stage, 1)
+    pxr.UsdGeom.SetStageUpAxis(stage, pxr.UsdGeom.Tokens.z)
+    top = pxr.UsdGeom.Xform.Define(stage, f"/{kind}").GetPrim()
+    stage.SetDefaultPrim(top)
+    path = top.GetPath().AppendChild(pxr.Tf.MakeValidIdentifier(frame))
+    body = pxr.UsdGeom.Xform.Define(stage, path).GetPrim()
+    pxr.UsdPhysics.RigidBodyAPI.Apply(body)
+    return UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))

@@ -16,14 +16,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 import math
 import os
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
+from typing import TYPE_CHECKING, Annotated, NamedTuple
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -121,21 +121,14 @@ class LoadedRobotModel:
         """Return the named joint when it exists."""
         return next((joint for joint in self.joints if joint.name == name), None)
 
-    def referenced_files(self) -> set[str]:
-        """The full path of every file the URDF names (mesh, texture, splat, ...): any filename attribute."""
-        return {
-            element.attrib["filename"]
-            for element in ET.fromstring(self.xml).iter()
-            if "filename" in element.attrib
-        }
-
 
 @dataclass(frozen=True)
 class UsdModel:
     _source_path: Path | str | os.PathLike[str] | None = None
-    _urdf: LoadedRobotModel | None = None
     _text: str | None = None
-    _added_frames: tuple[tuple[str, str, Vector, Vector], ...] = ()
+    _named_frames: tuple[str, ...] = ()
+    # Set by with_hashes: the given sha256 of files (absolute path -> sha256), applied when the layer is first read.
+    _hashes: tuple[tuple[str, str], ...] | None = None
 
     @classmethod
     def from_file(cls, source_path: Path | str | os.PathLike[str]) -> UsdModel:
@@ -146,26 +139,16 @@ class UsdModel:
             )
         return cls(source_path)
 
-    def with_frames(self, frames: Mapping[str, tuple[str, Vector, Vector]]) -> UsdModel:
-        # A frame added again replaces the earlier one where it stood, so joints and the layer
-        # agree on it and frames hung off it still come after it.
-        from dimos.protocol.tf.frame_paths import check_frame_path
+    def with_named_frames(self, paths: Iterable[str]) -> UsdModel:
+        """This USD with each prim at ``paths`` a tf frame as well, on the nearest frame above it: a prim its hardware names, such as a mount."""
+        return replace(self, _named_frames=tuple(sorted({*self._named_frames, *paths})))
 
-        for name in frames:
-            if "/" in name:
-                raise ValueError(
-                    f"cannot add the frame {name!r}: it is hung off its parent, so its name has no '/'"
-                )
-            check_frame_path(name, "the added frame")
-        # A frame is its path (parent/name), so the same name under another parent is another frame.
-        merged = {
-            f"{parent}/{name}": (name, parent, xyz, rpy)
-            for name, parent, xyz, rpy in (
-                *self._added_frames,
-                *((name, *spec) for name, spec in frames.items()),
-            )
-        }
-        return replace(self, _added_frames=tuple(merged.values()))
+    def with_hashes(self, hashes: Mapping[str, str] | None = None) -> UsdModel:
+        """This USD with each prim naming files declaring their sha256 (see files_version): ``hashes`` (file path, absolute or relative to the USD -> sha256) where given, else each file's own, hashed when the layer is first read."""
+        # Absolute, as the skeleton check resolves the files a layer names.
+        root = (self.asset_root or Path.cwd()).absolute()
+        given = {os.path.normpath(root / path): sha256 for path, sha256 in (hashes or {}).items()}
+        return replace(self, _hashes=tuple(sorted({**dict(self._hashes or ()), **given}.items())))
 
     @classmethod
     def from_layer(
@@ -174,71 +157,30 @@ class UsdModel:
         # source_path is where the layer's relative asset paths resolve from, as for from_file.
         return cls(source_path, _text=usd)
 
-    @classmethod
-    def from_robot_model(cls, model: RobotModel) -> UsdModel:
-        loaded = model.load()
-        return cls(loaded.source_path, loaded)
-
     @property
     def source_path(self) -> Path | None:
         return None if self._source_path is None else Path(self._source_path).expanduser()
 
-    def to_json(self) -> dict[str, str]:
-        """``{"path": ...}`` for a USD file as it is on disk, else ``{"content": ...}`` with its asset paths made absolute."""
-        source = self.source_path
-        if (
-            source is not None
-            and self._text is None
-            and self._urdf is None
-            and not self._added_frames
-        ):
-            return {"path": str(source.absolute())}
-        if source is None:
-            return {"content": self.usd}
-        from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
-
-        return {"content": resolve_usd_assets(self.usd, str(source.parent.absolute()))}
-
-    @classmethod
-    def from_json(cls, value: Mapping[str, Any]) -> UsdModel:
-        """A UsdModel from exactly one of ``path`` (a USD file) or ``content`` (a USD layer's text)."""
-        unknown = set(value) - {"path", "content"}
-        if unknown:
-            raise ValueError(f"a UsdModel is {{path}} or {{content}}, not {sorted(unknown)}")
-        path, content = value.get("path"), value.get("content")
-        if (path is None) == (content is None):
-            raise ValueError("a UsdModel has exactly one of path or content")
-        return cls.from_file(path) if path is not None else cls.from_layer(value["content"])
-
     @cached_property
     def usd(self) -> str:
-        return self._with_added_frames(self._layer())
+        return self._layer()
 
-    def _asset_root(self) -> Path | None:
+    @property
+    def asset_root(self) -> Path | None:
+        """Where the layer's relative asset paths resolve from."""
         source = self.source_path
         return source.parent if source is not None else None
 
-    def _with_added_frames(self, layer: str) -> str:
-        if not self._added_frames:
-            return layer
-        from dimos.robot.assets.usd_utils.frames import usd_with_frames
-
-        return usd_with_frames(
-            layer,
-            {name: (parent, xyz, rpy) for name, parent, xyz, rpy in self._added_frames},
-            root=self._asset_root(),
-        )
-
     def _layer(self) -> str:
+        if self._hashes is not None:
+            from dimos.utils.usd_utils.skeleton import usd_with_hashes
+
+            return usd_with_hashes(replace(self, _hashes=None), dict(self._hashes))
         if self._text is not None:
             return self._text
-        if self._urdf is not None:
-            from dimos.robot.assets.usd_utils.from_urdf import urdf_to_usd
-
-            return urdf_to_usd(self._urdf)
         path = self.source_path
         if path is None:
-            raise ValueError("a UsdModel has neither a layer, a URDF nor a file to read one from")
+            raise ValueError("a UsdModel has neither a layer nor a file to read one from")
         if not path.is_file():
             raise FileNotFoundError(f"no USD file at {path}")
         try:
@@ -250,61 +192,37 @@ class UsdModel:
             ) from error
 
     @cached_property
-    def _poseable(self) -> LoadedRobotModel:
-        from dimos.robot.assets.usd_utils.to_urdf_mask import usd_to_urdf
-
-        source = self.source_path
-        return RobotModel.from_urdf_string(
-            usd_to_urdf(self.usd, root=self._asset_root()),
-            asset_dir=None if source is None else source.parent,
-        ).load()
-
-    @property
     def joints(self) -> tuple[JointDescription, ...]:
-        if self._urdf is None:
-            return self._poseable.joints
-        # The URDF knows nothing of frames added to the USD, and reading them back out of the
-        # layer would mean putting the whole description through USD and back for an answer we
-        # already hold: usd_with_frames welds each one exactly here.
-        paths = self._urdf_link_paths
-        urdf_joints = tuple(
-            replace(joint, parent_link=paths[joint.parent_link], child_link=paths[joint.child_link])
-            for joint in self._urdf.joints
-            if joint.parent_link in paths and joint.child_link in paths
-        )
-        return urdf_joints + self._added_frame_joints()
+        from dimos.utils.usd_utils.joints import usd_joints
+
+        return usd_joints(self.usd, self.asset_root)
 
     @property
     def root_link(self) -> str:
         """The root link's frame: its prim path without the leading "/", e.g. ``go2/base``."""
-        if self._urdf is not None:
-            return self._urdf_link_paths[self._urdf.root_link]
-        from dimos.robot.assets.usd_utils.to_urdf_mask import usd_root_link
+        from dimos.utils.usd_utils.joints import rigid_body_root
 
-        return usd_root_link(self.usd, self._asset_root())
+        return rigid_body_root(self.usd, self.asset_root)
 
     @property
     def top_frame(self) -> str:
         """The frame of the USD's top (default) prim, which every other frame is under."""
-        if self._urdf is not None:
-            return self.root_link.partition("/")[0]
-        from dimos.robot.assets.usd_utils.frames import usd_top_frame
+        from dimos.utils.usd_utils.frames import usd_top_frame
 
-        return usd_top_frame(self.usd, self._asset_root())
+        return usd_top_frame(self.usd, self.asset_root)
 
     @property
     def prim_edges(self) -> tuple[JointDescription, ...]:
         """The frame edges no joint makes, as fixed joints: a frame on its path-parent where its own prim transform puts it."""
-        if self._urdf is not None:
-            # urdf_to_usd writes the root link at the top prim's origin, and every other link is a joint's child.
-            return (_fixed_edge(self.top_frame, self.root_link, np.eye(4)),)
-        from dimos.robot.assets.usd_utils.frames import usd_frame_edges
+        from dimos.utils.usd_utils.frames import usd_frame_edges
 
-        # A floating joint's child keeps its rest pose here; what moves it (odometry) is another parent.
-        jointed = {joint.child_link for joint in self.joints if joint.type != "floating"}
+        # A floating or planar joint's child keeps its rest pose here; what moves it (odometry) is another parent.
+        jointed = {joint.child_link for joint in self.joints if joint.type not in _UNPOSABLE}
         return tuple(
             _fixed_edge(parent, child, transform)
-            for parent, child, transform in usd_frame_edges(self.usd, self._asset_root())
+            for parent, child, transform in usd_frame_edges(
+                self.usd, self.asset_root, self._named_frames
+            )
             if child not in jointed
         )
 
@@ -319,7 +237,7 @@ class UsdModel:
     @cached_property
     def tf_frames(self) -> frozenset[str]:
         """Every frame of this description's tf: its frame prims, and any frame an edge names."""
-        # A joint may name a frame no prim carries: the anchor usd_to_urdf adds off a child's origin.
+        # A joint may name a frame no prim carries: the anchor usd_joints adds off a child's origin.
         return frozenset(
             {*self.frame_names(), *(frame for edge in self.tf_edges for frame in edge)}
         )
@@ -334,8 +252,8 @@ class UsdModel:
 
     @cached_property
     def _single_position_joints(self) -> tuple[JointDescription, ...]:
-        # A floating joint has no single position: what moves its child (odometry) is another parent.
-        return tuple(joint for joint in self.joints if joint.type != "floating")
+        # A floating or planar joint has no single position: what moves its child (odometry) is another parent.
+        return tuple(joint for joint in self.joints if joint.type not in _UNPOSABLE)
 
     @cached_property
     def _static_joints(self) -> JointTransforms:
@@ -363,62 +281,14 @@ class UsdModel:
             )
         ]
 
-    @cached_property
-    def _urdf_link_paths(self) -> dict[str, str]:
-        from dimos.robot.assets.usd_utils.from_urdf import urdf_link_paths
-
-        assert self._urdf is not None
-        return urdf_link_paths(self._urdf)
-
-    def get_joint(self, name: str) -> JointDescription | None:
-        return next((joint for joint in self.joints if joint.name == name), None)
-
-    def urdf(self) -> LoadedRobotModel | None:
-        return self._urdf
-
     def frame_names(self) -> set[str]:
-        if self._urdf is None:
-            from dimos.robot.assets.usd_utils.frames import usd_frame_names
+        from dimos.utils.usd_utils.frames import usd_frame_names
 
-            return usd_frame_names(self.usd, self._asset_root())
-        added = {joint.child_link for joint in self._added_frame_joints()}
-        return {self.top_frame, *self._urdf_link_paths.values(), *added}
-
-    def _added_frame_joints(self) -> tuple[JointDescription, ...]:
-        """The frames with_frames added (to a URDF-backed model), as the fixed joints the layer welds them on."""
-        known = {self.root_link.partition("/")[0], *self._urdf_link_paths.values()}
-        joints = []
-        for name, parent, xyz, rpy in self._added_frames:
-            if parent not in known:
-                raise ValueError(
-                    f"cannot add the frame {name!r}: the model has no frame {parent!r} to hang it "
-                    f"off (it has {sorted(known)[:8]}...)"
-                )
-            known.add(f"{parent}/{name}")
-            joints.append(
-                JointDescription(
-                    name=_FixedFrame(name, parent, xyz, rpy).joint_name,
-                    type="fixed",
-                    parent_link=parent,
-                    child_link=f"{parent}/{name}",
-                    origin_xyz=xyz,
-                    origin_rpy=rpy,
-                )
-            )
-        return tuple(joints)
-
-    def referenced_files(self) -> set[str]:
-        if self._urdf is None:
-            from dimos.robot.assets.usd_utils.assets import referenced_asset_paths
-
-            return referenced_asset_paths(self.usd, self._asset_root())
-        return self._urdf.referenced_files()
-
-    def load(self) -> UsdModel:
-        return self
+        return usd_frame_names(self.usd, self.asset_root, self._named_frames)
 
 
 _USD_SUFFIXES = frozenset({".usd", ".usda"})
+_UNPOSABLE = frozenset({"floating", "planar"})
 
 
 def _fixed_edge(parent: str, child: str, transform: NDArray[np.float64]) -> JointDescription:
@@ -761,9 +631,6 @@ class RobotModel:
         if not old:
             raise ValueError("The text to replace in mesh paths must not be empty")
         return replace(self, _mesh_path_replacements=(*self._mesh_path_replacements, (old, new)))
-
-    def to_usd(self) -> UsdModel:
-        return UsdModel.from_robot_model(self)
 
     def load(self) -> LoadedRobotModel:
         """Materialize and memoize the model for a backend adapter.

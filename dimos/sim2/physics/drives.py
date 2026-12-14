@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dimos.robot.assets.usd_utils.pxr import Prim, Pxr, frame_path, layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import Prim, Pxr, frame_path, layer_from, load_pxr
 
 
 def usd_with_drives(

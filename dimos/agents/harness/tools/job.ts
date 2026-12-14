@@ -2,10 +2,10 @@ import type { AgentTool } from "#dimos/agents/harness/tools/base.ts";
 import type { EpochMs } from "#dimos/agents/shared/protocol/time.ts";
 import type { JobDefinition, JobName } from "#dimos/agents/shared/protocol/jobs/state.ts";
 import type { JobOps } from "#dimos/agents/harness/jobs/ops.ts";
-import type { JsonObject, ToolExecutionResult } from "@earendil-works/pi-durable";
+import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Static } from "typebox";
 import { Type } from "typebox";
-import { agentTool } from "#dimos/agents/harness/tools/lib/tool.ts";
+import { agentTool, textResult as text } from "#dimos/agents/harness/tools/lib/tool.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { jobIn, listJobs, parseJobName } from "#dimos/agents/harness/jobs/registry.ts";
 
@@ -39,10 +39,6 @@ const JobParameters = Type.Object({
 });
 
 type JobArgs = Static<typeof JobParameters>;
-
-function text(value: string, isError = false): ToolExecutionResult {
-  return { output: [{ type: "text", text: value }], isError, details: {} };
-}
 
 function describe(job: JobDefinition, nextDue: EpochMs | null): string {
   const action =

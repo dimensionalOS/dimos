@@ -27,6 +27,7 @@ Throughout this document, replace `X.Y.Z` with the version you are releasing (e.
 3. Monitor the CI run. When it reaches the publish-pypi step, you'll need other team members to approve the release.
 4. After completion, the bot will have pushed a signed merge-back commit directly to `main`. Confirm with `git log --first-parent main -1`. The tip should be `Merge release/X.Y.Z back to main`. Then verify `vX.Y.Z` shows on https://github.com/dimensionalOS/dimos/releases and on https://pypi.org/project/dimos/.
 5. The bot also force-pushes the `latest` branch to the release commit. Pre-releases (`a`, `b`, `rc` or `dev` versions) leave it unchanged.
+6. Publishing the release starts the `appimage` workflow on the `vX.Y.Z` tag. It builds the [AppImage](/packaging/appimage/README.md) and keeps it as an artifact of its run for 14 days. A failure there does not affect the release. The workflow can be started again by hand, on the tag or on the release branch.
 
 ## 3. Cleanup
 
@@ -34,15 +35,10 @@ At this point, you can leave the branch around for potential patch releases, or 
 
 When ready to cleanup the branch, follow these steps:
 
-1. Rename the release branch out of the protected `release/*` namespace, then delete it. The `release/*` ruleset blocks direct deletion; renaming takes the branch out of scope.
-
-   Web UI: Repo → Branches → find `release/X.Y.Z` → ⋯ → **Rename branch** → e.g. `archived/X.Y.Z`. Then delete it from the same Branches page.
-
-   Or via `gh`:
+1. Delete the release branch (only release-approvers can delete):
 
    ```bash
-   gh api -X POST "repos/dimensionalOS/dimos/branches/release/X.Y.Z/rename" -f new_name=archived/X.Y.Z
-   git push origin --delete archived/X.Y.Z
+   git push origin --delete release/X.Y.Z
    ```
 
 2. Delete the `backport release/X.Y.Z` label from the Labels page (or `gh label delete "backport release/X.Y.Z"`).
