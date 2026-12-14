@@ -62,7 +62,7 @@ toolchains() {  # bin/build-test-natives skips the PyO3 extensions, test CLIs an
   echo "cargo, npm and nix are installed"
 }
 
-sandbox() {  # the runner's sandbox: no root, AWS credentials, golden copy or Nix trust
+sandbox() {  # no root, AWS credentials, golden copy or Nix trust, and a memory cap
   local PATH="/nix/var/nix/profiles/default/bin:$PATH" open=()
   if sudo -n true 2>/dev/null; then open+=("sudo works"); fi
   if docker info >/dev/null 2>&1; then open+=("Docker works"); fi
@@ -74,6 +74,9 @@ sandbox() {  # the runner's sandbox: no root, AWS credentials, golden copy or Ni
   if ! nix --extra-experimental-features nix-command store info --json 2>/dev/null \
        | jq -e '.trusted == 0 or .trusted == false' >/dev/null; then
     open+=("Nix trusts the runner user, or cannot say")
+  fi
+  if [[ $(cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max" 2>/dev/null) == max ]]; then
+    open+=("no memory cap")
   fi
   if ((${#open[@]})); then
     printf '%s\n' "${open[@]}"
