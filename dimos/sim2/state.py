@@ -26,6 +26,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import validate_cbor_entries
 
@@ -114,7 +115,13 @@ def validate_state(state: WorldState) -> None:
 
 
 def _packet(
-    latest: WorldState, ids: list[str], rows: Rows, joints: JointState, *, base: int | None = None
+    latest: WorldState,
+    ids: list[str],
+    rows: Rows,
+    joints: JointState,
+    properties: list[CborObservation],
+    *,
+    base: int | None = None,
 ) -> WorldState:
     return WorldState(
         header=latest.header,
@@ -126,9 +133,13 @@ def _packet(
         body_values_length=rows.size,
         body_values=rows.ravel().tolist(),
         joint_truth=joints,
-        cbor_observations_length=latest.cbor_observations_length,
-        cbor_observations=latest.cbor_observations,
+        cbor_observations_length=len(properties),
+        cbor_observations=properties,
     )
+
+
+def _property_id(prop: CborObservation) -> tuple[str, str]:
+    return prop.entity_id, prop.key
 
 
 def changes_from(previous: WorldState | None, current: WorldState) -> WorldState:
@@ -140,6 +151,8 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         or _identity(previous) != _identity(current)
         or previous.body_ids != current.body_ids
         or previous.joint_truth.name != current.joint_truth.name
+        or list(map(_property_id, previous.cbor_observations))
+        != list(map(_property_id, current.cbor_observations))
         or previous.header.sequence >= current.header.sequence
     ):
         return current
@@ -147,7 +160,18 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
     joints = _joint_rows(current.joint_truth)
     bi = np.flatnonzero(np.any(body_rows(previous) != bodies, axis=1))
     ji = np.flatnonzero(np.any(_joint_rows(previous.joint_truth) != joints, axis=1))
-    if bi.size == len(bodies) and ji.size == len(joints):
+    # Sensors often repeat one contact acquisition for several physics
+    # steps. Compare the encoded bytes without decoding or losing precision.
+    properties = [
+        new
+        for old, new in zip(previous.cbor_observations, current.cbor_observations, strict=True)
+        if old.value != new.value
+    ]
+    if (
+        bi.size == len(bodies)
+        and ji.size == len(joints)
+        and len(properties) == len(current.cbor_observations)
+    ):
         return current
     names = [current.joint_truth.name[i] for i in ji]
     return _packet(
@@ -155,6 +179,7 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         [current.body_ids[i] for i in bi],
         bodies[bi],
         _joints(current.joint_truth, names, joints[ji]),
+        properties,
         base=previous.header.sequence,
     )
 
@@ -221,7 +246,15 @@ class WorldMirror:
         bodies = _replace(body_rows(current), current.body_ids, body_rows(packet), packet.body_ids)
         before, after = current.joint_truth, packet.joint_truth
         joints = _replace(_joint_rows(before), before.name, _joint_rows(after), after.name)
-        result = _packet(packet, current.body_ids, bodies, _joints(after, before.name, joints))
+        updates = {_property_id(prop): prop for prop in packet.cbor_observations}
+        if len(updates) != len(packet.cbor_observations):
+            raise ValueError("duplicate property update")
+        properties = [updates.pop(_property_id(old), old) for old in current.cbor_observations]
+        if updates:
+            raise ValueError("unknown property update")
+        result = _packet(
+            packet, current.body_ids, bodies, _joints(after, before.name, joints), properties
+        )
         validate_state(result)
         self.current = result
         return result
