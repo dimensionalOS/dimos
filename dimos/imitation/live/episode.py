@@ -1,0 +1,515 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Episode HDF5 storage, segment-safe BC action windows, replay buffer, and dataset cleaning."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+from typing import Any, Literal
+
+import numpy as np
+from numpy.typing import NDArray
+
+SourceName = Literal["policy", "human", "replay"]
+SOURCES: tuple[SourceName, ...] = ("policy", "human", "replay")
+
+
+class EpisodeRecorder:
+    """In-memory recorder for one Live Imitation episode (policy, human, and replay rows)."""
+
+    def __init__(self, number: int, rate: float) -> None:
+        self.number = number
+        self.rate = rate
+        self.rows: list[dict[str, Any]] = []
+        self.events: list[tuple[float, str]] = []
+        self.segment = 0
+        self.pending: dict[str, Any] | None = None
+        self.last: dict[str, Any] | None = None
+
+    def begin(
+        self,
+        sample: dict[str, Any],
+        source: SourceName,
+        command: NDArray[np.float32] | None = None,
+        plan: int = -1,
+    ) -> None:
+        self.pending = {"sample": sample, "source": source, "command": command, "plan": plan}
+
+    def finish(self, sample: dict[str, Any], interrupted: bool = False) -> None:
+        if self.pending is None:
+            return
+        pending = self.pending
+        self.pending = None
+        prev = pending["sample"]
+        dt = float(sample["time"]) - float(prev["time"])
+        action = sample["qpos"] if pending["source"] == "human" else pending["command"]
+        self.rows.append(
+            {
+                "time": float(prev["time"]),
+                "image": np.asarray(prev["image"], dtype=np.uint8),
+                "qpos": np.asarray(prev["qpos"], dtype=np.float32),
+                "qvel": np.asarray(prev["qvel"], dtype=np.float32),
+                "action": np.asarray(action, dtype=np.float32),
+                "source": SOURCES.index(pending["source"]),
+                "segment": self.segment,
+                "plan": int(pending["plan"]),
+                "complete": (not interrupted) and (0.75 / self.rate <= dt <= 1.25 / self.rate),
+            }
+        )
+        self.last = sample
+
+    def boundary(self, sample: dict[str, Any], event: str) -> None:
+        self.finish(sample, interrupted=True)
+        self.events.append((float(sample["time"]), event))
+        self.segment += 1
+
+    def human_fraction(self) -> float:
+        if not self.rows:
+            return 0.0
+        return float(np.mean([r["source"] != 0 for r in self.rows]))
+
+    def to_hdf5_bytes(self, outcome: str, replay_of: int = -1) -> bytes:
+        """Serialize the episode into an in-memory HDF5 payload."""
+        import h5py
+
+        if not self.rows or self.last is None:
+            raise ValueError("cannot serialize an empty episode")
+        buf = io.BytesIO()
+        with h5py.File(buf, "w") as handle:
+            handle.attrs.update(
+                number=self.number,
+                outcome=outcome,
+                rate=self.rate,
+                replay_of=replay_of,
+            )
+            for key in self.rows[0]:
+                arr = np.asarray([row[key] for row in self.rows])
+                kw: dict[str, Any] = {"compression": "lzf"} if key == "image" else {}
+                handle.create_dataset(f"rows/{key}", data=arr, **kw)
+            handle["final/image"] = np.asarray(self.last["image"], dtype=np.uint8)
+            handle["final/qpos"] = np.asarray(self.last["qpos"], dtype=np.float32)
+            handle["events"] = np.asarray([t for t, _ in self.events], dtype=np.float64)
+            handle.attrs["event_names"] = [name for _, name in self.events]
+        return buf.getvalue()
+
+
+def save_bytes_atomic(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically via a temporary sibling file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def segment_ends(segment: NDArray[np.int64]) -> NDArray[np.int64]:
+    """Compute exclusive end index for each row's contiguous segment."""
+    n = len(segment)
+    end = np.empty(n, dtype=np.int64)
+    for i in range(n - 1, -1, -1):
+        end[i] = i + 1 if i == n - 1 or segment[i] != segment[i + 1] else end[i + 1]
+    return end
+
+
+def load_episode(path: Path) -> dict[str, Any]:
+    """Load an episode HDF5 file into NumPy arrays plus metadata."""
+    import h5py
+
+    with h5py.File(path, "r") as handle:
+        ep: dict[str, Any] = {k: handle[f"rows/{k}"][:] for k in handle["rows"]}
+        ep["final_image"] = handle["final/image"][:]
+        ep["final_qpos"] = handle["final/qpos"][:]
+        ep["attrs"] = dict(handle.attrs)
+    ep["human"] = ep["source"] != SOURCES.index("policy")
+    ep["segment_end"] = segment_ends(np.asarray(ep["segment"], dtype=np.int64))
+    return ep
+
+
+def action_windows(
+    ep: dict[str, Any], starts: NDArray[np.int64], horizon: int
+) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """Build ``(len(starts), horizon, D)`` action chunks that never cross segment boundaries."""
+    end = ep["segment_end"]
+    offsets = np.arange(horizon, dtype=np.int64)[None, :]
+    idx = np.minimum(starts[:, None] + offsets, end[starts, None] - 1)
+    valid = (starts[:, None] + offsets < end[starts, None]) & ep["complete"][idx]
+    return np.asarray(ep["action"][idx], dtype=np.float32), valid.astype(np.float32)
+
+
+def normalize_array(x: NDArray[Any], stats: dict[str, list[float]]) -> NDArray[np.float32]:
+    mean = np.asarray(stats["mean"], dtype=np.float64)
+    std = np.asarray(stats["std"], dtype=np.float64)
+    return ((np.asarray(x, dtype=np.float64) - mean) / std).astype(np.float32)
+
+
+def bc_rows(ep: dict[str, Any], norm: dict[str, Any], horizon: int) -> dict[str, NDArray[Any]]:
+    """Extract normalized BC training rows for every human/replay row in ``ep``."""
+    starts = np.flatnonzero(ep["human"]).astype(np.int64)
+    actions, valid = action_windows(ep, starts, horizon)
+    return {
+        "images": np.asarray(ep["image"][starts], dtype=np.uint8),
+        "qpos": normalize_array(ep["qpos"][starts], norm["qpos"]),
+        "actions": normalize_array(actions, norm["action"]),
+        "valid": valid,
+    }
+
+
+def policy_rows(
+    ep: dict[str, Any],
+    norm: dict[str, Any],
+    horizon: int,
+    *,
+    pre_takeover_ticks: int = 30,
+) -> dict[str, NDArray[Any]] | None:
+    """Extract normalized IWR/Sirius rows from un-intervened policy segments in ``ep``.
+
+    For every policy segment followed by a human takeover, the trailing
+    ``pre_takeover_ticks`` rows are masked out and ``segment_end`` is clamped to
+    the mask cutoff so ``horizon``-step action chunks never peek into the
+    mistake window leading into the intervention. Terminal policy segments that
+    finish a successful episode without takeover are kept in full.
+    """
+    src = np.asarray(ep["source"], dtype=np.int64)
+    seg = np.asarray(ep["segment"], dtype=np.int64)
+    n = len(src)
+    policy_idx = SOURCES.index("policy")
+    mask_n = max(0, int(pre_takeover_ticks))
+
+    eff_end = np.asarray(ep["segment_end"], dtype=np.int64).copy()
+    keep_starts: list[NDArray[np.int64]] = []
+    i = 0
+    while i < n:
+        if src[i] != policy_idx:
+            i += 1
+            continue
+        j = i
+        while j < n and src[j] == policy_idx and seg[j] == seg[i]:
+            j += 1
+        followed_by_takeover = j < n
+        end_k = max(i, j - mask_n) if followed_by_takeover else j
+        if end_k > i:
+            eff_end[i:end_k] = np.minimum(eff_end[i:end_k], end_k)
+            keep_starts.append(np.arange(i, end_k, dtype=np.int64))
+        i = j
+
+    if not keep_starts:
+        return None
+    starts = np.concatenate(keep_starts)
+    ep_masked = {**ep, "segment_end": eff_end}
+    actions, valid = action_windows(ep_masked, starts, horizon)
+    return {
+        "images": np.asarray(ep["image"][starts], dtype=np.uint8),
+        "qpos": normalize_array(ep["qpos"][starts], norm["qpos"]),
+        "actions": normalize_array(actions, norm["action"]),
+        "valid": valid,
+    }
+
+
+def compute_normalization(
+    episodes: list[dict[str, Any]],
+    bounds: list[list[float]] | NDArray[Any] | None = None,
+) -> dict[str, dict[str, list[float]]]:
+    """Compute per-dimension mean/std over complete human rows (matching Stanford ``server.statistics``).
+
+    Floors ``std`` at ``0.1`` for revolute/large-span joints (span > 0.5) and ``0.005`` for
+    small-span gripper joints (span <= 0.5) so quiet joints do not blow up ``±8`` std clipping.
+    """
+    q_parts: list[NDArray[Any]] = []
+    a_parts: list[NDArray[Any]] = []
+    for ep in episodes:
+        mask = np.asarray(ep["human"], dtype=bool)
+        if "complete" in ep:
+            complete_mask = mask & np.asarray(ep["complete"], dtype=bool)
+            if np.any(complete_mask):
+                mask = complete_mask
+        if np.any(mask):
+            q_parts.append(ep["qpos"][mask])
+            a_parts.append(ep["action"][mask])
+    qpos_all = np.concatenate(q_parts, axis=0).astype(np.float64)
+    act_all = np.concatenate(a_parts, axis=0).astype(np.float64)
+
+    dim = qpos_all.shape[1]
+    if bounds is not None and len(bounds) == dim:
+        b = np.asarray(bounds, dtype=np.float64)
+        floor = np.where((b[:, 1] - b[:, 0]) > 0.5, 0.1, 0.005)
+    else:
+        floor = np.full(dim, 0.1, dtype=np.float64)
+
+    def _stats(arr: NDArray[Any]) -> dict[str, list[float]]:
+        mean = np.mean(arr, axis=0, dtype=np.float64)
+        std = np.maximum(np.std(arr, axis=0, dtype=np.float64), floor)
+        return {"mean": mean.tolist(), "std": std.tolist()}
+
+    return {"qpos": _stats(qpos_all), "action": _stats(act_all)}
+
+
+class ReplayBuffer:
+    """Host-RAM table of equal-keyed BC rows with doubling growth and uniform sampling."""
+
+    def __init__(self, seed: int = 0) -> None:
+        self.data: dict[str, NDArray[Any]] | None = None
+        self.n = 0
+        self.rng = np.random.default_rng(seed)
+
+    def add(self, rows: dict[str, NDArray[Any]]) -> None:
+        count = len(next(iter(rows.values())))
+        if count == 0:
+            return
+        if self.data is None:
+            cap = max(1024, 2 * count)
+            self.data = {k: np.empty((cap, *v.shape[1:]), dtype=v.dtype) for k, v in rows.items()}
+        cap = len(next(iter(self.data.values())))
+        if self.n + count > cap:
+            new_cap = max(2 * cap, self.n + count)
+            self.data = {
+                k: np.concatenate(
+                    [v[: self.n], np.empty((new_cap - self.n, *v.shape[1:]), dtype=v.dtype)]
+                )
+                for k, v in self.data.items()
+            }
+        for key, value in rows.items():
+            self.data[key][self.n : self.n + count] = value
+        self.n += count
+
+    def pop(self, count: int) -> None:
+        """Remove up to ``count`` most recently appended rows."""
+        if count > 0:
+            self.n = max(0, self.n - int(count))
+
+    def __len__(self) -> int:
+        return self.n
+
+    def sample(self, batch_size: int) -> dict[str, NDArray[Any]]:
+        if self.data is None or self.n == 0:
+            raise RuntimeError("cannot sample from an empty ReplayBuffer")
+        idx = np.sort(self.rng.integers(0, self.n, size=batch_size))
+        return {k: v[idx] for k, v in self.data.items()}
+
+
+@dataclass(frozen=True)
+class CleanSummary:
+    """Counts produced by :func:`clean_run`."""
+
+    episodes_in: int
+    episodes_out: int
+    demos: int
+    replays: int
+    interventions: int
+    rows_in: int
+    rows_out: int
+
+
+def _dead_pause_mask(
+    source: NDArray[Any],
+    segment: NDArray[Any],
+    qpos: NDArray[Any],
+    *,
+    is_replay: bool,
+    dim_thresh: NDArray[np.float64] | None = None,
+) -> NDArray[np.bool_]:
+    """Return a boolean mask trimming motionless reaction pauses at human segment boundaries.
+
+    Only trims motionless runs at the head (after pressing start, before the hand moves the arm)
+    and tail (after finishing the motion, before pressing save) of each human segment so slow
+    interior fine-alignment motions are preserved intact.
+    """
+    n = len(source)
+    win = 10 if is_replay else 5
+    dim = int(qpos.shape[1])
+    base_thr = (
+        np.asarray(dim_thresh, dtype=np.float64).reshape(dim)
+        if dim_thresh is not None
+        else np.full(dim, 0.015, dtype=np.float64)
+    )
+    thr = base_thr * (0.8 if is_replay else 1.0)
+
+    trim = np.zeros(n, dtype=bool)
+    s0 = 0
+    while s0 < n:
+        s1 = s0 + 1
+        while s1 < n and segment[s1] == segment[s0] and source[s1] == source[s0]:
+            s1 += 1
+        if source[s0] != 0:
+            head = s0
+            while head + 1 < s1 and bool(np.all(np.abs(qpos[head + 1] - qpos[s0]) < thr)):
+                head += 1
+            if head == s1 - 1:
+                if s1 - s0 >= win:
+                    trim[s0:s1] = True
+            else:
+                if head - s0 >= win:
+                    trim[s0:head] = True
+                tail = s1 - 1
+                while tail - 1 > head and bool(np.all(np.abs(qpos[tail - 1] - qpos[s1 - 1]) < thr)):
+                    tail -= 1
+                if (s1 - 1) - tail >= win:
+                    trim[tail + 1 : s1] = True
+        s0 = s1
+    return trim
+
+
+def clean_episode_file(
+    src_path: Path,
+    dst_path: Path,
+    *,
+    is_replay: bool,
+    min_segment_len: int = 8,
+    dim_thresh: NDArray[np.float64] | None = None,
+) -> tuple[int, int]:
+    """Clean one HDF5 episode, trimming motionless pauses and re-indexing segments."""
+    import h5py
+
+    with h5py.File(src_path, "r") as fin:
+        row_keys = list(fin["rows"].keys())
+        rows = {k: fin[f"rows/{k}"][:] for k in row_keys}
+        attrs = dict(fin.attrs)
+        final_img = fin["final/image"][:]
+        final_q = fin["final/qpos"][:]
+        events = fin["events"][:]
+
+    src = rows["source"]
+    seg = rows["segment"]
+    qpos = rows["qpos"]
+    orig_human = int((src != 0).sum())
+    if orig_human < min_segment_len:
+        return orig_human, 0
+
+    trim = _dead_pause_mask(src, seg, qpos, is_replay=is_replay, dim_thresh=dim_thresh)
+    keep = (src != 0) & (~trim)
+    if int(keep.sum()) < min_segment_len:
+        return orig_human, 0
+
+    idx = np.flatnonzero(keep)
+    new_seg = np.zeros(len(idx), dtype=seg.dtype)
+    cur_seg = 0
+    for k in range(1, len(idx)):
+        if (
+            idx[k] != idx[k - 1] + 1
+            or seg[idx[k]] != seg[idx[k - 1]]
+            or src[idx[k]] != src[idx[k - 1]]
+        ):
+            cur_seg += 1
+        new_seg[k] = cur_seg
+
+    valid_seg = np.ones(len(idx), dtype=bool)
+    for seg_id in np.unique(new_seg):
+        mask = new_seg == seg_id
+        if int(mask.sum()) < min_segment_len:
+            valid_seg[mask] = False
+    idx = idx[valid_seg]
+    new_seg = new_seg[valid_seg]
+    if len(idx) < min_segment_len:
+        return orig_human, 0
+
+    _, remapped = np.unique(new_seg, return_inverse=True)
+    new_seg = remapped.astype(seg.dtype)
+
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    with h5py.File(dst_path, "w") as fout:
+        for k, v in attrs.items():
+            fout.attrs[k] = 0 if k == "decisions" else v
+        for k in row_keys:
+            data = new_seg if k == "segment" else rows[k][idx]
+            kw: dict[str, Any] = {"compression": "lzf"} if k == "image" else {}
+            fout.create_dataset(f"rows/{k}", data=data, **kw)
+        fout["final/image"] = final_img
+        fout["final/qpos"] = final_q
+        fout["events"] = events
+    return orig_human, len(idx)
+
+
+def clean_run(src_dir: Path, dst_dir: Path, *, autonorm: int = 10) -> CleanSummary:
+    """Clean a Live Imitation run directory into ``dst_dir`` without mutating ``src_dir``."""
+    if dst_dir.resolve() == src_dir.resolve():
+        raise ValueError("dst_dir must be a different directory from src_dir")
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    (dst_dir / "episodes").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_dir / "spec.json", dst_dir / "spec.json")
+    spec = json.loads((src_dir / "spec.json").read_text(encoding="utf-8"))
+    dim_thresh = 0.1 * np.asarray(spec["step"], dtype=np.float64) if "step" in spec else None
+
+    ledger = [
+        json.loads(line)
+        for line in (src_dir / "episodes.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
+    new_ledger: list[dict[str, Any]] = []
+    tot_in = 0
+    tot_out = 0
+    demos = 0
+    replays = 0
+    interventions = 0
+
+    for entry in ledger:
+        if entry.get("outcome") != "success":
+            continue
+        is_replay = int(entry.get("replay_of", -1)) >= 0
+        out_name = f"{len(new_ledger):06d}.hdf5"
+        orig_h, kept_h = clean_episode_file(
+            src_dir / "episodes" / entry["file"],
+            dst_dir / "episodes" / out_name,
+            is_replay=is_replay,
+            dim_thresh=dim_thresh,
+        )
+        tot_in += orig_h
+        if kept_h == 0:
+            continue
+        tot_out += kept_h
+        if is_replay:
+            replays += 1
+        elif float(entry.get("human", 0.0)) >= 0.99:
+            demos += 1
+        else:
+            interventions += 1
+        new_ledger.append(
+            {
+                "file": out_name,
+                "outcome": "success",
+                "replay_of": int(entry.get("replay_of", -1)),
+                "rows": kept_h,
+                "human": 1.0,
+            }
+        )
+
+    (dst_dir / "episodes.jsonl").write_text(
+        "".join(json.dumps(item) + "\n" for item in new_ledger), encoding="utf-8"
+    )
+
+    non_replays = [
+        load_episode(dst_dir / "episodes" / e["file"]) for e in new_ledger if e["replay_of"] < 0
+    ]
+    norm_eps = (
+        non_replays[:autonorm]
+        if non_replays
+        else [load_episode(dst_dir / "episodes" / e["file"]) for e in new_ledger[:autonorm]]
+    )
+    if norm_eps:
+        norm = compute_normalization(norm_eps, bounds=spec.get("bounds"))
+        (dst_dir / "norm.json").write_text(json.dumps(norm, indent=1) + "\n", encoding="utf-8")
+
+    return CleanSummary(
+        episodes_in=len(ledger),
+        episodes_out=len(new_ledger),
+        demos=demos,
+        replays=replays,
+        interventions=interventions,
+        rows_in=tot_in,
+        rows_out=tot_out,
+    )

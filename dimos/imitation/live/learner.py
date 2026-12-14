@@ -1,0 +1,506 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Online TCP learner server and offline training / fine-tuning entry points."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import gc
+import json
+from pathlib import Path
+import socket
+import sys
+import threading
+import time
+from typing import TYPE_CHECKING, Any
+
+from dimos.imitation.live.episode import (
+    compute_normalization,
+    load_episode,
+    save_bytes_atomic,
+)
+from dimos.imitation.live.wire import DEFAULT_LEARNER_PORT, recv_frame, send_frame
+from dimos.utils.logging_config import setup_logger
+
+if TYPE_CHECKING:
+    from dimos.imitation.live.model import LiveDiffusionAlgorithm, PrecisionMode
+
+logger = setup_logger()
+
+
+@dataclass(frozen=True)
+class LearnerConfig:
+    """Configuration for :class:`LiveLearnerServer` and :func:`train_offline`."""
+
+    run_dir: Path
+    host: str = "127.0.0.1"
+    port: int = DEFAULT_LEARNER_PORT
+    token: str = ""
+    autonorm: int = 10
+    batch: int = 512
+    micro: int = 64
+    updates: int = 5
+    candidates: int = 8
+    replay_weight: int = 1
+    drq_pad: int = 0
+    include_policy: bool = False
+    human_weight: int = 4
+    policy_mask_s: float = 1.5
+    min_rows: int = 1
+    save_every_s: float = 300.0
+    seed: int = 0
+    precision: PrecisionMode = "auto"
+    compile: bool = False
+    device: str | None = None
+    frozen: bool = False
+    init_checkpoint: Path | None = None
+
+
+class LiveLearnerServer:
+    """TCP server that trains online in the background while serving low-latency action chunks."""
+
+    def __init__(self, config: LearnerConfig) -> None:
+        self.config = config
+        self.run_dir = config.run_dir.expanduser().resolve()
+        (self.run_dir / "episodes").mkdir(parents=True, exist_ok=True)
+        self.spec: dict[str, Any] | None = None
+        spec_path = self.run_dir / "spec.json"
+        if spec_path.exists():
+            self.spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        self.ledger: list[dict[str, Any]] = []
+        ledger_path = self.run_dir / "episodes.jsonl"
+        if ledger_path.exists():
+            self.ledger = [
+                json.loads(line)
+                for line in ledger_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+        self.algo: LiveDiffusionAlgorithm | None = None
+        self.status: dict[str, float | int] = {}
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._stopped_once = False
+        self._starting = False
+        self._last_infer = 0.0
+        self._start_thread: threading.Thread | None = None
+        self._train_thread: threading.Thread | None = None
+        self._listener: socket.socket | None = None
+        self._bound_port = config.port
+
+        if self.spec is not None and (self.run_dir / "norm.json").exists():
+            self._launch_algorithm()
+
+    @property
+    def port(self) -> int:
+        return self._bound_port
+
+    def _model_config(self) -> Any:
+        from dimos.imitation.live.model import ModelConfig
+
+        return ModelConfig(
+            batch=self.config.batch,
+            micro=self.config.micro,
+            updates=self.config.updates,
+            candidates=self.config.candidates,
+            replay_weight=self.config.replay_weight,
+            drq_pad=self.config.drq_pad,
+            include_policy=self.config.include_policy,
+            human_weight=self.config.human_weight,
+            policy_mask_s=self.config.policy_mask_s,
+            min_rows=self.config.min_rows,
+            seed=self.config.seed,
+            precision=self.config.precision,
+            compile=self.config.compile,
+            device=self.config.device,
+        )
+
+    def _launch_algorithm(self) -> None:
+        """Start model initialization + warmup on a background thread (never blocks episode RPC)."""
+        if self._starting or self.algo is not None or self.spec is None:
+            return
+        if not (self.run_dir / "norm.json").exists():
+            return
+        self._starting = True
+        self._start_thread = threading.Thread(
+            target=self._start_algorithm, daemon=True, name="LiveLearner-init"
+        )
+        self._start_thread.start()
+
+    def _start_algorithm(self) -> None:
+        from dimos.imitation.live.model import LiveDiffusionAlgorithm
+
+        if self.algo is not None or self.spec is None:
+            return
+        norm_path = self.run_dir / "norm.json"
+        if not norm_path.exists():
+            return
+        norm = json.loads(norm_path.read_text(encoding="utf-8"))
+        algo = LiveDiffusionAlgorithm(self.spec, norm, self._model_config())
+        ckpt_path = self.run_dir / "checkpoint.pt"
+        if ckpt_path.exists():
+            algo.load_checkpoint(ckpt_path, weights_only_init=False)
+            logger.info("restored checkpoint", path=str(ckpt_path), updates=algo.updates)
+        elif self.config.init_checkpoint is not None:
+            init_path = self.config.init_checkpoint.expanduser().resolve()
+            if not algo.load_checkpoint(init_path, weights_only_init=True):
+                raise FileNotFoundError(f"init checkpoint not found: {init_path}")
+            logger.info("initialized weights for fine-tuning", init_checkpoint=str(init_path))
+
+        with self._lock:
+            for entry in self.ledger:
+                if entry.get("outcome") == "success":
+                    ep = load_episode(self.run_dir / "episodes" / entry["file"])
+                    algo.add_episode(ep)
+                else:
+                    algo.add_episode({"attrs": {"outcome": entry.get("outcome", "")}, "human": []})
+            self.algo = algo
+            self.status = {"updates": algo.updates, "rows": len(algo.rows)}
+        gc.collect()
+        gc.freeze()
+        if not self.config.frozen and not self._stop.is_set():
+            self._train_thread = threading.Thread(
+                target=self._train_loop, daemon=True, name="LiveLearner-train"
+            )
+            self._train_thread.start()
+
+    def _train_loop(self) -> None:
+        last_save = time.monotonic()
+        blocks = 0
+        while not self._stop.is_set():
+            algo = self.algo
+            if algo is None:
+                time.sleep(0.05)
+                continue
+            stats = algo.train_block()
+            if stats is None:
+                time.sleep(0.05)
+                continue
+            self.status = stats
+            blocks += 1
+            if blocks % 20 == 0:
+                logger.info(
+                    "live training progress",
+                    blocks=blocks,
+                    updates=stats["updates"],
+                    loss=round(float(stats["loss"]), 4),
+                    rows=stats["rows"],
+                    samples_per_s=round(float(stats["samples_per_s"]), 1),
+                )
+            if (
+                time.monotonic() - last_save >= self.config.save_every_s
+                and time.monotonic() - self._last_infer > 2.0
+            ):
+                self.save()
+                last_save = time.monotonic()
+
+    def _state(self) -> dict[str, Any]:
+        return {
+            "ready": self.algo is not None,
+            "frozen": self.config.frozen,
+            "episodes": len(self.ledger),
+            "autonorm": self.config.autonorm,
+            "status": self.status,
+        }
+
+    def _hello(self, header: dict[str, Any]) -> dict[str, Any]:
+        spec_keys = (
+            "rate",
+            "chunk",
+            "execute",
+            "prefetch",
+            "dim",
+            "image_shape",
+            "bounds",
+            "step",
+            "accel_limits",
+            "cameras",
+        )
+        incoming_spec = {k: v for k, v in header.items() if k not in ("op", "token")}
+        with self._lock:
+            if self.spec is None:
+                self.spec = incoming_spec
+                (self.run_dir / "spec.json").write_text(
+                    json.dumps(self.spec, indent=1) + "\n", encoding="utf-8"
+                )
+            else:
+                saved_core = {k: self.spec.get(k) for k in spec_keys if k in self.spec}
+                inc_core = {k: incoming_spec.get(k) for k in spec_keys if k in incoming_spec}
+                if saved_core != inc_core:
+                    raise ValueError(
+                        f"robot settings differ from saved spec.json in {self.run_dir}"
+                    )
+            if self.algo is None and (self.run_dir / "norm.json").exists():
+                self._launch_algorithm()
+            return self._state()
+
+    def _receive_episode(self, header: dict[str, Any], arrays: dict[str, Any]) -> dict[str, Any]:
+        raw = bytes(arrays["data"].tobytes())
+        with self._lock:
+            idx = len(self.ledger)
+            filename = f"{idx:06d}.hdf5"
+            ep_path = self.run_dir / "episodes" / filename
+            save_bytes_atomic(ep_path, raw)
+            ep = load_episode(ep_path)
+            entry = {
+                "file": filename,
+                "outcome": str(header.get("outcome", "success")),
+                "replay_of": int(header.get("replay_of", -1)),
+                "rows": len(ep["qpos"]),
+                "human": float(ep["human"].mean()) if len(ep["human"]) else 0.0,
+            }
+            self.ledger.append(entry)
+            with (self.run_dir / "episodes.jsonl").open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry) + "\n")
+
+            if self.algo is None and not self._starting:
+                usable = [
+                    e
+                    for e in self.ledger
+                    if e["outcome"] == "success" and e["replay_of"] < 0 and e["human"] > 0.0
+                ]
+                if len(usable) >= self.config.autonorm:
+                    eps = [load_episode(self.run_dir / "episodes" / e["file"]) for e in usable]
+                    bounds = self.spec.get("bounds") if self.spec is not None else None
+                    norm = compute_normalization(eps[: self.config.autonorm], bounds=bounds)
+                    (self.run_dir / "norm.json").write_text(
+                        json.dumps(norm, indent=1) + "\n", encoding="utf-8"
+                    )
+                    self._launch_algorithm()
+            elif self.algo is not None and not self.config.frozen:
+                self.algo.add_episode(ep)
+            return self._state()
+
+    def _discard_last_episode(self) -> dict[str, Any]:
+        """Remove the most recently saved episode from disk, ledger, and replay buffer."""
+        start_thread = self._start_thread
+        if start_thread is not None and start_thread.is_alive():
+            start_thread.join(timeout=15.0)
+        with self._lock:
+            if not self.ledger:
+                return {**self._state(), "discarded": None}
+            removed = self.ledger.pop()
+            ep_path = self.run_dir / "episodes" / str(removed["file"])
+            ep_path.unlink(missing_ok=True)
+            ledger_bytes = "".join(json.dumps(e) + "\n" for e in self.ledger).encode("utf-8")
+            save_bytes_atomic(self.run_dir / "episodes.jsonl", ledger_bytes)
+            if self.algo is not None:
+                self.algo.pop_last_episode()
+                self.status = {**self.status, "rows": len(self.algo.rows)}
+            return {**self._state(), "discarded": removed["file"]}
+
+    def save(self) -> bool:
+        if self.algo is None:
+            return False
+        self.algo.save_checkpoint(self.run_dir)
+        return True
+
+    def stop(self) -> None:
+        """Stop the training thread, save checkpoint if ready, and close the listener."""
+        self._stop.set()
+        if self._listener is not None:
+            try:
+                self._listener.close()
+            except OSError:
+                pass
+        if self._start_thread is not None and self._start_thread.is_alive():
+            self._start_thread.join(timeout=15.0)
+        if self._train_thread is not None and self._train_thread.is_alive():
+            self._train_thread.join(timeout=5.0)
+        gc.unfreeze()
+        with self._lock:
+            if self._stopped_once:
+                return
+            self._stopped_once = True
+        if self.algo is not None:
+            if not self.config.frozen:
+                self.save()
+            self.algo.close()
+
+    def _handle_client(self, sock: socket.socket) -> None:
+        try:
+            header, _ = recv_frame(sock)
+            if self.config.token and header.get("token") != self.config.token:
+                return
+            try:
+                send_frame(sock, self._hello(header))
+            except ValueError as exc:
+                send_frame(sock, {"error": str(exc)})
+                return
+            while not self._stop.is_set():
+                header, arrays = recv_frame(sock)
+                op = header.get("op")
+                if op == "infer":
+                    self._last_infer = time.monotonic()
+                    if self.algo is None:
+                        send_frame(sock, {"error": "waiting for normalization"})
+                        continue
+                    t0 = time.monotonic()
+                    actions, reply = self.algo.infer(header, arrays)
+                    send_frame(
+                        sock,
+                        {
+                            **reply,
+                            "id": header.get("id", 0),
+                            "status": self.status,
+                            "learner_ms": 1000.0 * (time.monotonic() - t0),
+                        },
+                        {"actions": actions},
+                    )
+                elif op == "episode":
+                    send_frame(sock, self._receive_episode(header, arrays))
+                elif op == "discard_last":
+                    send_frame(sock, self._discard_last_episode())
+                elif op == "status":
+                    send_frame(sock, self._state())
+                elif op in ("save", "quit"):
+                    saved = self.save() if not self.config.frozen else False
+                    send_frame(sock, {"saved": saved})
+                    if op == "quit":
+                        self._stop.set()
+                        if self._listener is not None:
+                            try:
+                                self._listener.close()
+                            except OSError:
+                                pass
+                        return
+        except (ConnectionError, OSError):
+            return
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def bind(self) -> int:
+        """Bind and listen on ``config.host:config.port``; returns the bound port."""
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((self.config.host, self.config.port))
+        listener.listen()
+        listener.settimeout(0.5)
+        self._listener = listener
+        self._bound_port = int(listener.getsockname()[1])
+        return self._bound_port
+
+    def serve(self) -> None:
+        """Accept client connections until ``stop()`` or ``Ctrl+C``."""
+        sys.setswitchinterval(5e-4)
+        if self._listener is None:
+            self.bind()
+        assert self._listener is not None
+        logger.info(
+            "live learner listening",
+            host=self.config.host,
+            port=self._bound_port,
+            run_dir=str(self.run_dir),
+            frozen=self.config.frozen,
+        )
+        try:
+            while not self._stop.is_set():
+                try:
+                    sock, _ = self._listener.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                threading.Thread(target=self._handle_client, args=(sock,), daemon=True).start()
+        except KeyboardInterrupt:
+            logger.info("live learner interrupted; saving checkpoint")
+        finally:
+            self.stop()
+
+
+def train_offline(
+    config: LearnerConfig,
+    *,
+    steps: int = 5000,
+    log_every: int = 100,
+    save_every_steps: int = 1000,
+) -> dict[str, float | int]:
+    """Train from scratch or fine-tune from ``config.init_checkpoint`` offline, then free GPU."""
+    from dimos.imitation.live.model import LiveDiffusionAlgorithm, ModelConfig
+
+    run_dir = config.run_dir.expanduser().resolve()
+    spec = json.loads((run_dir / "spec.json").read_text(encoding="utf-8"))
+    norm = json.loads((run_dir / "norm.json").read_text(encoding="utf-8"))
+    ledger = [
+        json.loads(line)
+        for line in (run_dir / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+    model_cfg = ModelConfig(
+        batch=config.batch,
+        micro=config.micro,
+        updates=min(log_every, steps),
+        candidates=config.candidates,
+        replay_weight=config.replay_weight,
+        drq_pad=config.drq_pad,
+        include_policy=config.include_policy,
+        human_weight=config.human_weight,
+        policy_mask_s=config.policy_mask_s,
+        min_rows=config.min_rows,
+        seed=config.seed,
+        precision=config.precision,
+        compile=config.compile,
+        device=config.device,
+    )
+    algo = LiveDiffusionAlgorithm(spec, norm, model_cfg)
+    try:
+        ckpt_path = run_dir / "checkpoint.pt"
+        if ckpt_path.exists():
+            algo.load_checkpoint(ckpt_path, weights_only_init=False)
+            logger.info("resumed offline checkpoint", updates=algo.updates, path=str(ckpt_path))
+        elif config.init_checkpoint is not None:
+            init_path = config.init_checkpoint.expanduser().resolve()
+            if not algo.load_checkpoint(init_path, weights_only_init=True):
+                raise FileNotFoundError(f"init checkpoint not found: {init_path}")
+            logger.info("loaded weights for offline fine-tuning", init_checkpoint=str(init_path))
+
+        for entry in ledger:
+            if entry.get("outcome") == "success":
+                ep = load_episode(run_dir / "episodes" / entry["file"])
+                algo.add_episode(ep)
+        if len(algo.rows) == 0:
+            raise RuntimeError(f"no usable training rows found in {run_dir}")
+
+        last_stats: dict[str, float | int] = {
+            "updates": algo.updates,
+            "rows": len(algo.rows),
+            "loss": 0.0,
+        }
+        last_save = algo.updates
+        while algo.updates < steps:
+            block_updates = min(log_every, steps - algo.updates)
+            stats = algo.train_block(updates=block_updates)
+            if stats is None:
+                break
+            last_stats = stats
+            logger.info(
+                "offline training progress",
+                updates=stats["updates"],
+                target_steps=steps,
+                loss=round(float(stats["loss"]), 4),
+                samples_per_s=round(float(stats["samples_per_s"]), 1),
+            )
+            if algo.updates - last_save >= save_every_steps:
+                algo.save_checkpoint(run_dir)
+                last_save = algo.updates
+
+        algo.save_checkpoint(run_dir)
+        return last_stats
+    finally:
+        algo.close()
