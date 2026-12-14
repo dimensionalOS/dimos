@@ -465,6 +465,13 @@ def _repick_checks(
         obs = row.objects[pick.target]
         if min(obs.finger_forces) < 1 or obs.measured_support > 0.5:
             return ["Tote lost bilateral contact during transport"]
+        # A camera or policy frame can completely miss a short unload.
+        # Surveyed deliveries require all four pads on every solver tick.
+        if not repick or layout is not None:
+            if len(row.carry_pad_min_n) != SOLVES:
+                return ["Missing solver contact evidence during transport"]
+            if not all(np.isfinite(n) and n >= 1 for n in row.carry_pad_min_n):
+                return ["A carrying pad fell below 1 N between policy frames"]
     released = place[-1].possession
     if not released or released.state != "released" or released.pickup != first[-1].receipt:
         return ["Missing release of the original pickup"]

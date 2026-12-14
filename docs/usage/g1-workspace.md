@@ -54,9 +54,10 @@ survey is a development fixture even if the estimates look very accurate.
 
 A successful action receipt alone is insufficient. Inspect each case's
 `issues`, `perception`, `carry_contacts`, `peak_foot_force_n`, `unsupported_s`,
-`landing_error_m` and `peak_fixture_force_n`. The grip diagnostic samples
-every 2 ms solve. It can expose short losses between the 50 Hz grading
-samples. A failed gate stays in the results.
+`landing_error_m` and `peak_fixture_force_n`. During the carry, the
+grader requires at least 1 N at each of the four pads on every 2 ms
+physics step, including the time between the 50 Hz observations.
+A failed gate stays in the results.
 
 ## Try it in Spatial Desktop
 

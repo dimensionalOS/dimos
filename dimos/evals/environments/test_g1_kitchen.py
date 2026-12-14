@@ -129,6 +129,17 @@ def repick() -> list[KitchenSample]:
     return rows
 
 
+def test_delivery_rejects_an_unload_between_clean_sensor_frames(
+    repick: list[KitchenSample],
+) -> None:
+    delivery = [*repick[:3], *([repick[3]] * RELEASE)]
+    assert "Missing solver contact" in _repick_checks(delivery, repick=False)[0]
+    delivery[2] = replace(delivery[2], carry_pad_min_n=(8.0,) * 10)
+    assert not _repick_checks(delivery, repick=False)
+    delivery[2] = replace(delivery[2], carry_pad_min_n=(8.0,) * 4 + (0.0,) + (8.0,) * 5)
+    assert "between policy frames" in _repick_checks(delivery, repick=False)[0]
+
+
 def test_pad_force_diagnostic_spans_two_controller_frames(repick: list[KitchenSample]) -> None:
     carry = repick[2]
     samples = [
