@@ -546,13 +546,13 @@ def test_project_root_says_an_install_needs_the_repository_when_it_cannot_clone(
 
 
 def _install(tmp_path: Path, mocker: MockerFixture, release: str) -> None:
-    """Install a wheel of dimos at version ``release``, in place of the one before."""
+    """Install a wheel of dimos-core at version ``release``, in place of the one before."""
     site_packages = tmp_path / "site-packages"
-    for dist_info in site_packages.glob("dimos-*.dist-info"):
+    for dist_info in site_packages.glob("dimos_core-*.dist-info"):
         dist_info.rmdir()
-    (site_packages / f"dimos-{release}.dist-info").mkdir(parents=True)
+    (site_packages / f"dimos_core-{release}.dist-info").mkdir(parents=True)
     mocker.patch.object(data, "DIMOS_PROJECT_ROOT", site_packages)
-    mocker.patch.object(data, "version", return_value=release)
+    mocker.patch.object(data, "version", side_effect={"dimos-core": release}.__getitem__)
     mocker.patch.object(data, "_get_user_data_dir", return_value=tmp_path / "data")
 
 
