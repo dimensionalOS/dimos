@@ -276,3 +276,90 @@ def test_an_rgb_rig_module_answers_from_its_cameras_newest_moment(
     assert thing["views"] == ["cam_head", "cam_left_wrist"]
     assert thing["top_z"] == pytest.approx(TABLE_Z + 0.06, abs=0.005)
     assert measured is not None and measured.as_dict() == thing
+
+
+def plane_depths(view: CameraView, z: float) -> np.ndarray:
+    """Each pixel's depth (m, along the optical axis) to the level plane at height ``z``."""
+    rows, cols = np.mgrid[0:480, 0:640]
+    origin, rays = view.pixel_rays(np.column_stack([cols.ravel(), rows.ravel()]).astype(float))
+    along = (z - origin[2]) / rays[:, 2]
+    return (along * (rays @ view.forward)).reshape(480, 640)
+
+
+def block_depth(view: CameraView, scale: float = 1.0) -> Image:
+    """The block on the table as a depth source sees it: the table, and the block's top plane
+    where the block is. ``scale`` 1: a RealSense (``DEPTH16``, mm); else a depth model's
+    metres, off by that factor."""
+    uv, _ = view.project(BLOCK)
+    block = np.zeros((480, 640), np.uint8)
+    cv2.fillConvexPoly(block, cv2.convexHull(np.round(uv).astype(np.int32)), 1)
+    metres = np.where(block > 0, plane_depths(view, TABLE_Z + 0.06), plane_depths(view, TABLE_Z))
+    if scale == 1.0:
+        mm = np.rint(1000 * metres).astype(np.uint16)
+        return Image.from_numpy(mm, format=ImageFormat.DEPTH16, ts=1.04)
+    return Image.from_numpy((scale * metres).astype(np.float32), format=ImageFormat.DEPTH, ts=1.04)
+
+
+@pytest.mark.parametrize(
+    "scale",
+    [1.0, 0.9, 1.12, 2.0, 3.8],
+    ids=["camera", "model-near", "model-far", "model-2x", "model-wide-lens"],
+)
+def test_one_camera_s_depth_settles_its_height(fake: FakeSam3Segmentation, scale: float) -> None:
+    # A depth model's scale error (2x on the head, 3.8x through a wide lens) is taken out by
+    # the table around the object.
+    head = camera("cam_head")
+    with_depth = PosedPicture(photo("cam_head", 1.04), head, depth=block_depth(head, scale))
+    outlines = detect_views([with_depth], ["magenta"], detector=Sam3Detector(fake), threshold=0.4)
+
+    ((found,),) = lift_views(outlines, ["magenta"], support_z=TABLE_Z)
+    m = found.measurement
+    assert m.single_view and m.height_from == "depth"
+    assert m.top_z == pytest.approx(TABLE_Z + 0.06, abs=0.004)
+    assert np.linalg.norm(m.center[:2] - np.array(BLOCK_CENTER[:2])) < 0.012
+    # A height the caller gives wins over depth; without either, a flagged guess.
+    ((given,),) = lift_views(outlines, ["magenta"], support_z=TABLE_Z, height=0.05)
+    assert given.measurement.height_from == "given"
+    bare = detect_views(
+        [PosedPicture(photo("cam_head", 1.04), head)],
+        ["magenta"],
+        detector=Sam3Detector(fake),
+        threshold=0.4,
+    )
+    ((guessed,),) = lift_views(bare, ["magenta"], support_z=TABLE_Z)
+    assert guessed.measurement.height_from == "guess" and guessed.as_dict()["warnings"]
+
+
+@pytest.mark.parametrize("hidden", [0.0, 0.6], ids=["whole", "mostly-hidden"])
+def test_a_view_cut_short_by_something_in_front_is_not_carved_with(
+    fake: FakeSam3Segmentation, hidden: float
+) -> None:
+    # Something nearer the wrist camera (its own finger) hides part of the block: carving
+    # with that outline would shave the block thin and raise its top. The head's depth
+    # contradicts that top, and measures the block alone. A whole view still carves.
+    head, wrist = camera("cam_head"), camera("cam_left_wrist")
+    picture = photo("cam_left_wrist", 1.04)
+    if hidden:
+        rgb = picture.as_numpy().copy()
+        uv, _ = wrist.project(BLOCK)
+        left, right = uv[:, 0].min(), uv[:, 0].max()
+        cv2.rectangle(
+            rgb, (int(left + (1 - hidden) * (right - left)), 0), (639, 479), (0, 0, 0), -1
+        )
+        picture = Image.from_numpy(rgb, format=ImageFormat.RGB, frame_id=picture.frame_id, ts=1.04)
+    pictures = [
+        PosedPicture(photo("cam_head", 1.04), head, depth=block_depth(head)),
+        PosedPicture(picture, wrist),
+    ]
+    outlines = detect_views(pictures, ["magenta"], detector=Sam3Detector(fake), threshold=0.4)
+
+    ((found,),) = lift_views(outlines, ["magenta"], support_z=TABLE_Z, first="cam_head")
+
+    m = found.measurement
+    assert m.top_z == pytest.approx(TABLE_Z + 0.06, abs=0.005)
+    assert np.linalg.norm(m.center[:2] - np.array(BLOCK_CENTER[:2])) < 0.012
+    if hidden:
+        assert m.views_used == ["cam_head"] and m.height_from == "depth"
+        assert any("partly hidden" in warning for warning in m.warnings)
+    else:
+        assert m.views_used == ["cam_head", "cam_left_wrist"] and not m.single_view

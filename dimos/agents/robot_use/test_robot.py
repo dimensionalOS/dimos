@@ -17,6 +17,7 @@ the standard X5 stack (coordinator, ManipulationModule, robot-use module)."""
 
 from collections.abc import Iterator
 import inspect
+import json
 import math
 from pathlib import Path
 import time
@@ -126,9 +127,26 @@ def test_robot_calls_are_logged_and_fail_with_robot_errors(
 
     robot_use.to_pixel([0.1, 0.05, 0.8])
     assert events == [
-        ("robot_call", {"name": "to_pixel", "args": ([0.1, 0.05, 0.8], None), "kwargs": {}}),
-        ("robot_result", {"name": "to_pixel", "result": events[1][1]["result"]}),
+        (
+            "robot_call",
+            {
+                "name": "to_pixel",
+                "args": ([0.1, 0.05, 0.8], None),
+                "kwargs": {},
+                "arguments": {"xyz": [0.1, 0.05, 0.8], "cam": None},
+            },
+        ),
+        (
+            "robot_result",
+            {
+                "name": "to_pixel",
+                "result": events[1][1]["result"],
+                "value": events[1][1]["value"],
+            },
+        ),
     ]
+    # The structured result is plain JSON (the live view reads it).
+    json.dumps(events[1][1]["value"])
     with pytest.raises(api.RobotError, match="^the episode is over$"):
         robot_use.wait(5)
     with pytest.raises(api.RobotError, match="^robot.wait: invalid literal"):
@@ -137,7 +155,8 @@ def test_robot_calls_are_logged_and_fail_with_robot_errors(
         robot_use.camera("top")
     with pytest.raises(TypeError):  # not the robot API's signature: a plain call's error
         robot_use.wait(5, 6)  # type: ignore[call-arg]
-    assert [kind for kind, _ in events[2:]] == ["robot_call"] * 3
+    assert [kind for kind, _ in events[2:]] == ["robot_call", "robot_error"] * 3
+    assert events[3] == ("robot_error", {"name": "wait", "error": "the episode is over"})
 
 
 class _Referee:

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="claude:search" content="A live console for a robot arm driven by an AI agent. It streams the agent's thinking, messages and tool calls beside the arm's cameras with segmentation outlines, a 3-D model of the arm following its joints, joint plots and the robot API's calls with their measurements. It looks like a dark or steel-grey control room with thin stacked strips.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- Not render-blocking: the page must start even with no internet (the fonts have fallbacks). -->
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{"imports": {"three": "{{THREE}}/build/three.module.js", "three/addons/": "{{THREE}}/examples/jsm/"}}
+</script>
+</head>
+<body>
+<header id="top">
+  <h1 id="title">{{TITLE}}</h1>
+  <div id="chips">
+    <span class="chip" id="chip-link"><i></i><b>Connecting</b></span>
+    <span class="chip" id="chip-agent"><i></i><b>Agent</b><em>waiting</em></span>
+    <span class="chip" id="chip-arm"><i></i><b>Arm</b><em>no data</em></span>
+    <span class="chip" id="chip-episode"><i></i><b>Episode</b><em>none</em></span>
+    <span class="chip" id="chip-step"><b>Step</b><em>–</em></span>
+  </div>
+</header>
+<main id="grid">
+  <section id="agent" class="panel">
+    <div class="ph">
+      <h2>Agent</h2>
+      <div id="convs" class="tabs"></div>
+      <label class="toggle"><input type="checkbox" id="show-thinking" checked> Thinking</label>
+    </div>
+    <div id="feed" class="feed"><p class="empty">Waiting for the agent's conversation…</p></div>
+    <button id="jump" class="jump" hidden>Jump to latest</button>
+  </section>
+
+  <section id="vision" class="panel">
+    <div class="ph">
+      <h2>Cameras</h2>
+      <label class="toggle"><input type="checkbox" id="show-masks" checked> Masks</label>
+      <label class="toggle"><input type="checkbox" id="show-tip" checked> Grasp point</label>
+      <label class="toggle"><input type="checkbox" id="show-targets" checked> Targets</label>
+    </div>
+    <div id="cams"></div>
+    <div class="ph">
+      <h2>Arm</h2>
+      <label class="toggle"><input type="checkbox" id="show-ghost" checked> Commanded</label>
+      <label class="toggle"><input type="checkbox" id="show-trail" checked> Trail</label>
+      <label class="toggle"><input type="checkbox" id="show-frustums" checked> Cameras</label>
+      <button id="reset-view" class="small">Reset view</button>
+    </div>
+    <div id="three"><div id="labels"></div><p class="empty" id="three-note">Loading the arm…</p></div>
+  </section>
+
+  <section id="side" class="panel">
+    <div id="readout">
+      <div class="big">
+        <span class="k">Grasp point</span>
+        <span class="v" id="tip-xyz">–</span>
+        <span class="u">mm, world</span>
+      </div>
+      <div class="big">
+        <span class="k">Tracking error</span>
+        <span class="v" id="track">–</span>
+        <span class="u" id="track-u">mm, command to measured</span>
+      </div>
+      <div class="big">
+        <span class="k">Last move</span>
+        <span class="v" id="move">–</span>
+        <span class="u" id="move-u">no move yet</span>
+      </div>
+      <div class="bars" id="move-bars" aria-label="Error of recent moves"></div>
+      <p class="state" id="arm-state">No robot.state yet</p>
+    </div>
+    <div class="ph"><h2>Joints</h2><span class="legend"><i class="m"></i>measured <i class="c"></i>commanded</span></div>
+    <div id="joints"></div>
+    <div class="ph"><h2>Segmentation</h2><div id="finds" class="tabs"></div></div>
+    <div id="seg"><p class="empty">No robot.find yet</p></div>
+    <div class="ph"><h2>Robot API</h2><span class="count" id="call-count"></span></div>
+    <ol id="calls"></ol>
+  </section>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

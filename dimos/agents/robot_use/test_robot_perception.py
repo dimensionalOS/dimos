@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from functools import cache
 import math
 from pathlib import Path
+import threading
 import time
 from typing import Any
 import uuid
@@ -33,7 +34,13 @@ pytest.importorskip("roboplan.cartesian_planning")
 
 from dimos.agents.robot_use import geometry, types as api
 from dimos.agents.robot_use.client import robot_error
-from dimos.agents.robot_use.episode import Episode, EpisodeContext, Snapshot, TfCameras
+from dimos.agents.robot_use.episode import (
+    LATEST_LOOKBACK,
+    Episode,
+    EpisodeContext,
+    Snapshot,
+    TfCameras,
+)
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.global_config import global_config
@@ -42,6 +49,9 @@ from dimos.manipulation.manipulation_spec import ObjectBox
 from dimos.models.segmentation.fake_sam3 import FakeSam3Segmentation
 from dimos.models.segmentation.sam3_detector import Sam3Detector
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.localize.rgb import Sighted
 from dimos.perception.localize.self_mask import LinkHulls
 from dimos.protocol.tf.tf import MultiTBuffer
@@ -293,6 +303,27 @@ def test_locate_measures_the_block_and_remembers_it_for_the_planner(
         robot_use.locate("cyan ball")
 
 
+@pytest.mark.parametrize("reach", [None, 1.5, 0.05], ids=["no-limit", "within", "beyond"])
+def test_locate_leaves_out_what_no_arm_can_reach(
+    robot_use: X5RobotUseModule,
+    tmp_path: Path,
+    kinematics: RoboDojoKinematics,
+    sam3: FakeSam3Segmentation,
+    reach: float | None,
+) -> None:
+    arms = robot_use.config.arms
+    for side, arm in list(arms.items()):
+        arms[side] = arm.model_copy(update={"reach_m": reach})
+    _episode(robot_use, tmp_path, kinematics, sam3)
+
+    if reach == 0.05:
+        with pytest.raises(api.NotFound, match="beyond"):
+            robot_use.locate("magenta block")
+    else:
+        (thing,) = robot_use.locate("magenta block")
+        assert np.linalg.norm(np.array(thing.center) - BLOCK.center) < 0.006
+
+
 def stamp_of_step(step: int) -> float:
     return CLOCK_START_S + step * STEP_S
 
@@ -507,3 +538,216 @@ def test_located_objects_are_planner_boxes_until_a_move_goes_to_them(
     assert robot("goto", "right", above, jaw=thing.yaw_deg + 90).ok
     assert not [n for n in manipulation.get_obstacles() if n.startswith("scene/object/")]
     assert [move.ok for move in robot("home")] == [True, True]
+
+
+def plane_depth(camera: Any, shape: tuple[int, ...], z: float) -> Image:
+    """A depth image (``DEPTH``, m) of the level plane at height ``z``."""
+    rows, cols = np.mgrid[0 : shape[0], 0 : shape[1]]
+    origin, rays = camera.pixel_rays(np.column_stack([cols.ravel(), rows.ravel()]).astype(float))
+    along = (z - origin[2]) / rays[:, 2]
+    metres = (along * (rays @ camera.forward)).reshape(shape[:2]).astype(np.float32)
+    return Image.from_numpy(metres, format=ImageFormat.DEPTH)
+
+
+@pytest.mark.parametrize("policy", ["agent", "none", "depth"])
+def test_the_height_policy_decides_a_single_view_s_height(
+    policy: str,
+    tmp_path: Path,
+    kinematics: RoboDojoKinematics,
+    sam3: FakeSam3Segmentation,
+) -> None:
+    module = X5RobotUseModule(height_policy=policy)
+    try:
+        ep, snapshots = _episode(module, tmp_path, kinematics, sam3)
+        top = BLOCK.center[2] + BLOCK.size[2] / 2
+        # The head camera's depth: the block's top plane, which is what its outline sees.
+        head = ep.camera(snapshots[0], "cam_head")
+        snapshots[0].depths["cam_head"] = plane_depth(
+            head, snapshots[0].images["cam_head"].shape, top
+        )
+        if policy == "agent":
+            with pytest.raises(api.RobotError, match="height="):
+                module.locate("magenta block", cams="head")
+        else:
+            (thing,) = module.locate("magenta block", cams="head")
+            assert thing.single_view
+            # Depth is used only under the depth policy; without it, a flagged guess.
+            assert thing.height_from == ("depth" if policy == "depth" else "guess")
+        # The agent's height wins under every policy.
+        (given,) = module.locate("magenta block", cams="head", height=0.05)
+        assert given.height_from == "given" and given.top_z == pytest.approx(top, abs=1e-3)
+        assert np.linalg.norm(np.array(given.center[:2]) - BLOCK.center[:2]) < 0.012
+        with pytest.raises(api.RobotError, match="height="):
+            module.locate("magenta block", cams="head", height=-1.0)
+    finally:
+        module._current = None
+        module.stop()
+
+
+class FakeDepthModel:
+    """A depth model that reports every picture flat at 0.8 m, and what it was asked."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[tuple[int, ...], list[float], list[float] | None, str]] = []
+
+    def estimate(
+        self,
+        image: NDArray[np.uint8],
+        K: list[float],
+        D: list[float] | None = None,
+        distortion_model: str = "plumb_bob",
+    ) -> NDArray[np.float32]:
+        self.asked.append((image.shape, K, D, distortion_model))
+        return np.full(image.shape[:2], 0.8, np.float32)
+
+
+def _pinned_picture(module: X5RobotUseModule) -> Snapshot:
+    module._on_image("cam_head", Image.from_numpy(np.zeros((4, 6, 3), np.uint8), ts=CLOCK_START_S))
+    module._on_joint_state(JointState(name=["x5/right/joint1"], position=[0.0], ts=CLOCK_START_S))
+    snap = module._snapshots[-1]
+    snap.pinned = True
+    return snap
+
+
+WIDE_LENS = CameraInfo(
+    height=4,
+    width=6,
+    K=[3.0, 0.0, 3.0, 0.0, 3.0, 2.0, 0.0, 0.0, 1.0],
+    D=[0.3, 0.1, 0.0, 0.0, 0.0],
+    distortion_model="plumb_bob",
+    frame_id="cam_head/camera_optical",
+)
+
+
+def test_a_camera_without_streamed_depth_gets_the_depth_model_s_for_its_picture() -> None:
+    model = FakeDepthModel()
+    module = X5RobotUseModule()
+    module._depth_model = model
+    try:
+        module._infos["cam_head"] = WIDE_LENS
+        snap = _pinned_picture(module)
+
+        module._with_depth(snap, ["cam_head"])
+        module._with_depth(snap, ["cam_head"])
+
+        # Asked once, with the picture and its lens; the depth joins the snapshot in metres.
+        assert model.asked == [((4, 6, 3), WIDE_LENS.K, WIDE_LENS.D, "plumb_bob")]
+        depth = snap.depths["cam_head"]
+        assert depth.format == ImageFormat.DEPTH and depth.frame_id == WIDE_LENS.frame_id
+        np.testing.assert_allclose(depth.data, 0.8)
+    finally:
+        module.stop()
+
+
+def test_streamed_depth_is_not_sent_to_the_depth_model() -> None:
+    model = FakeDepthModel()
+    module = X5RobotUseModule(depth_wait_s=1.0)
+    module._depth_model = model
+    try:
+        module._infos["cam_head"] = WIDE_LENS
+        snap = _pinned_picture(module)
+        streamed = Image.from_numpy(
+            np.full((4, 6), 750, np.uint16), format=ImageFormat.DEPTH16, ts=CLOCK_START_S
+        )
+        module._on_depth("cam_head", streamed)
+
+        module._with_depth(snap, ["cam_head"])
+
+        assert snap.depths["cam_head"] is streamed and model.asked == []
+    finally:
+        module.stop()
+
+
+def _reading(module: X5RobotUseModule, ts: float) -> Snapshot:
+    module._on_joint_state(JointState(name=["x5/right/joint1"], position=[0.0], ts=ts))
+    return module._snapshots[-1]
+
+
+@pytest.mark.parametrize("pinned", [False, True], ids=["unpinned", "pinned"])
+def test_a_call_early_in_a_step_gets_the_step_before_s_pictures(
+    mocker: MockerFixture, tmp_path: Path, pinned: bool
+) -> None:
+    # A step's reading comes before its pictures, so the newest snapshot is often still
+    # waiting for them: the one before keeps its pictures for ``latest`` to fall back on.
+    module = X5RobotUseModule()
+    step = module.config.step_s
+    try:
+        picture = Image.from_numpy(np.zeros((4, 6, 3), np.uint8), ts=CLOCK_START_S)
+        for cam in module.camera_names:
+            module._on_image(cam, picture)
+        pictured = _reading(module, CLOCK_START_S)
+        pictured.pinned = pinned
+        waiting = _reading(module, CLOCK_START_S + step)
+        context = EpisodeContext(
+            arms=mocker.Mock(),
+            task=mocker.Mock(),
+            snapshots=lambda: module._snapshots,
+            log_dir=tmp_path,
+            events=mocker.Mock(),
+            cameras=mocker.Mock(),
+            table_z=0.0,
+            complete=module._complete_locked,
+        )
+
+        assert waiting.images == {}
+        assert context.latest() is pictured
+        assert set(pictured.images) == set(module.camera_names)
+
+        # Past the newest LATEST_LOOKBACK snapshots only a pinned one keeps its pictures.
+        for k in range(2, 2 + LATEST_LOOKBACK):
+            _reading(module, CLOCK_START_S + k * step)
+        assert set(pictured.images) == (set(module.camera_names) if pinned else set())
+    finally:
+        module.stop()
+
+
+def test_depth_arrives_on_the_snapshot_of_its_step_even_after_newer_pictures() -> None:
+    # A depth model's depth comes a step or more after its picture: it still joins the
+    # (pinned) snapshot of that picture, and find waits for it.
+    module = X5RobotUseModule(depth_wait_s=5.0)
+    step = module.config.step_s
+    try:
+        assert module.depth_cameras == []  # the X5 declares no depth input
+        picture = Image.from_numpy(np.zeros((4, 6, 3), np.uint8), ts=CLOCK_START_S)
+        module._on_image("cam_head", picture)
+        module._on_joint_state(
+            JointState(name=["x5/right/joint1"], position=[0.0], ts=CLOCK_START_S)
+        )
+        searched = module._snapshots[-1]
+        searched.pinned = True
+        module._on_joint_state(
+            JointState(name=["x5/right/joint1"], position=[0.0], ts=CLOCK_START_S + 2 * step)
+        )
+        depth = Image.from_numpy(
+            np.full((4, 6), 750, np.uint16), format=ImageFormat.DEPTH16, ts=CLOCK_START_S
+        )
+        module._on_depth("cam_head", Image.from_numpy(np.zeros((4, 6), np.uint16), ts=0.0))
+        late = threading.Timer(0.2, module._on_depth, ("cam_head", depth))
+        late.start()
+        assert module._with_depth(searched, ["cam_head"]) is searched
+        late.join()
+        assert searched.depths["cam_head"] is depth
+        assert "cam_head" not in module._snapshots[-1].depths
+    finally:
+        module.stop()
+
+
+def test_grasp_centres_over_the_block_from_above_before_closing(
+    stack: tuple[_Robot, Any],
+) -> None:
+    robot, _ = stack
+    bottom = BLOCK.center[2] - BLOCK.size[2] / 2
+
+    grasp = robot("grasp", "right", "magenta block")
+
+    assert 1 <= len(grasp.corrections_mm) <= 3 and grasp.corrections_mm[-1] < 3.0
+    assert np.linalg.norm(np.array(grasp.thing.center[:2]) - BLOCK.center[:2]) < 0.006
+    # It closed 60% up the block, over its centre ...
+    assert grasp.tip[:2] == pytest.approx(BLOCK.center[:2], abs=0.008)
+    assert grasp.tip[2] == pytest.approx(bottom + 0.6 * BLOCK.size[2], abs=0.008)
+    assert grasp.above_bottom_m == pytest.approx(0.6 * BLOCK.size[2], abs=0.008)
+    # ... on nothing (the fake env has no object physics), so it let go and went back up.
+    assert not grasp.holding and any("closed on nothing" in w for w in grasp.warnings)
+    state = robot("state")
+    assert state.right.gripper > 0.9 and state.right.tip[2] > grasp.tip[2] + 0.05
+    assert grasp.steps > 0

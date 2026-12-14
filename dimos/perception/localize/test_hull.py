@@ -156,3 +156,34 @@ def test_outlines_of_two_objects_are_matched_across_cameras() -> None:
         ["cam_head", "cam_left_wrist"],
     ]
     assert groups[0][1] is views[3] and groups[1][1] is views[2]
+
+
+PUCK = ([0.02, 0.06], 0.032, 0.006)  # centre, radius, height: an air hockey puck
+
+
+def test_a_given_height_settles_a_single_view_and_beats_the_guess() -> None:
+    center, radius, height = PUCK
+    view = HullView(HEAD, round_outline(HEAD, center, radius, height))
+    given = measure_hull([view], TABLE_Z, height=height)
+    assert given.height_from == "given"
+    assert given.top_z == pytest.approx(TABLE_Z + height)
+    assert np.linalg.norm(given.center[:2] - center) < 0.005
+    guess = measure_hull([view], TABLE_Z)
+    # A flat puck is guessed about as tall as it is wide.
+    assert guess.height_from == "guess" and guess.size[2] > 5 * height
+    # A tall object's place rests on its height too (a mallet, 7.4 cm to its knob's top): the
+    # half-height footprint is still about a centimetre off, against twice that guessed.
+    mallet = HullView(HEAD, round_outline(HEAD, center, 0.047, 0.074, top_radius=0.015))
+    placed = measure_hull([mallet], TABLE_Z, height=0.074)
+    guessed = measure_hull([mallet], TABLE_Z)
+    placed_off = np.linalg.norm(placed.center[:2] - center)
+    assert placed_off < 0.015
+    assert placed_off < np.linalg.norm(guessed.center[:2] - center)
+
+
+def test_several_views_carve_their_own_height() -> None:
+    corners = box_corners([0.05, 0.10, TABLE_Z + 0.03], [0.08, 0.05, 0.06], 0.0)
+    views = [HullView(camera, outline(camera, corners)) for camera in (HEAD, WRIST)]
+    result = measure_hull(views, TABLE_Z, height=0.5)
+    assert result.height_from == "views"
+    assert result.top_z == pytest.approx(TABLE_Z + 0.06, abs=0.005)

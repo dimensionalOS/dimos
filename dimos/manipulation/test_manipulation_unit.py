@@ -850,6 +850,22 @@ class TestPlanningGroupApis:
         assert preset.name == ["left/j1"]
         assert preset.position == [0.1]
 
+    def test_get_state_exposes_the_model_s_named_joint_presets(
+        self, module_factory, mocker: MockerFixture
+    ) -> None:
+        model = _bimanual_config().model_copy(update={"joint_presets": {"rest": [0.2, -0.3]}})
+        module = module_factory()
+        module.config.model = model
+        module._world_monitor = MagicMock(spec=WorldMonitor)
+        module._world_monitor.planning_groups = PlanningGroupRegistry(model.planning_groups)
+        module._world_monitor.current_group_joint_state.return_value = None
+        module._world_monitor.get_group_ee_pose.return_value = None
+
+        presets = module.get_state().groups["right_arm"].joint_presets
+
+        assert sorted(presets) == ["home", "rest"]
+        assert presets["rest"].name == ["right/j1"] and presets["rest"].position == [-0.3]
+
     def test_tf_loop_publishes_every_pose_group_for_bimanual_model(
         self, module_factory, mocker: MockerFixture
     ) -> None:

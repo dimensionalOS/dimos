@@ -56,6 +56,9 @@ class RobotModelConfig(ModuleConfig):
             A joint that mimics one of them (a second finger) follows the same reading.
             Their child links go on tf at the measured position; without a reading, where
             the model holds them.
+        joint_presets: Named postures besides ``home``, e.g. one that folds the arm out of a
+            camera's view: one angle per ``joint_names`` entry each. Planning groups get
+            them as ``joint_presets`` alongside ``home``.
     """
 
     model: RobotModel
@@ -70,6 +73,7 @@ class RobotModelConfig(ModuleConfig):
     tf_measured_joints: dict[str, str] = Field(default_factory=dict)
     # Home/observe joint configuration for go_home skill
     home_joints: list[float] | None = None
+    joint_presets: dict[str, list[float]] = Field(default_factory=dict)
     # Pre-grasp offset distance in meters (along approach direction)
     pre_grasp_offset: float = 0.10
     gripper: GripperConfig | None = None

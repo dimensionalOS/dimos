@@ -41,10 +41,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel
+from scipy.ndimage import distance_transform_edt
 
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
+from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC
 from dimos.perception.localize.dandetect import NoSegmenter
 from dimos.perception.localize.hull import (
     MAX_BLIND_SHARE,
@@ -62,7 +66,6 @@ from dimos.perception.localize.types import Localization, LocalizeParams
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from dimos.msgs.sensor_msgs.Image import Image
     from dimos.perception.camera_view import CameraView
     from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
     from dimos.perception.localize.dandetect import DanDetector, Detector, Segmenter
@@ -103,11 +106,14 @@ class PosedPicture:
         camera: The camera at the picture's stamp.
         blind: Pixels that cannot judge an object behind them (the robot's own links,
             ``LinkHulls.mask``), or None.
+        depth: The depth aligned to it (a depth camera's ``depth_image``), which settles a
+            single view's height (``depth_top``); None without one.
     """
 
     image: Image
     camera: CameraView
     blind: NDArray[np.bool_] | None = None
+    depth: Image | None = None
 
 
 @dataclass
@@ -118,10 +124,12 @@ class Outline:
         detection: What the detector found: box, score, query, and its mask if it has one.
         view: The outline as the hull judges it: its camera, its pixels less the blind ones,
             and the blind pixels.
+        depth: Its picture's aligned depth, or None.
     """
 
     detection: Detection2DBBox
     view: HullView
+    depth: Image | None = None
 
     @property
     def label(self) -> str:
@@ -204,6 +212,7 @@ class Sighted:
             "shape": m.shape,
             "diameters": None if m.diameters is None else [round(d, 4) for d in m.diameters],
             "warnings": list(m.warnings),
+            "height_from": m.height_from,
             "ts": self.ts,
         }
 
@@ -281,27 +290,161 @@ def detect_views(
                 picture.camera, detection_mask(detection), picture.blind, max_blind_share
             )
             if view is not None:
-                outlines.append(Outline(detection, view))
+                outlines.append(Outline(detection, view, picture.depth))
     return sorted(outlines, key=lambda outline: -outline.score)
 
 
+#: Fewest depth points that measure a height.
+MIN_DEPTH_POINTS = 30
+#: The top is this percentile of the depth points' heights (above it: noise). High, because
+#: a camera that sees an object from the side sees little of its top: a mallet's knob is a
+#: few percent of its pixels from the head (the 90th percentile put a 74 mm top at 50-68 mm).
+DEPTH_TOP_PERCENTILE = 98.0
+#: Depth points this far below the support are not on the object (m).
+DEPTH_BELOW_SUPPORT_M = 0.01
+#: The band of support around an outline whose depth sets the depth's scale (px from it).
+SUPPORT_RING_PX = (6.0, 30.0)
+#: Scales past these are not a depth source's error but something else in the ring. A
+#: monocular model's metric scale can be far off (Depth Anything V2 metric indoor reads a
+#: D455's table at twice its distance, and a wide wrist lens's 3.5-3.8x as far), but it is
+#: the same within a few percent locally.
+SUPPORT_SCALE_RANGE = (0.2, 5.0)
+
+
+def support_scaled(outline: Outline, support_z: float) -> Image | None:
+    """``outline``'s depth (metres), scaled so that the support around the object is at
+    ``support_z``: the median ratio of the support's true depth to the measured one over a
+    ring of pixels around the outline (the robot's own pixels left out). A depth camera is
+    within a percent or two of true; a depth model's (``DepthEstimatorModule``) metric scale
+    can be off severalfold, but holds locally, so the table around the object sets it.
+    Unscaled when the ring shows too little support or a scale outside
+    ``SUPPORT_SCALE_RANGE``; None without depth."""
+    if outline.depth is None:
+        return None
+    metres = np.asarray(outline.depth.data, dtype=np.float32).reshape(outline.view.mask.shape)
+    if outline.depth.data.dtype == np.uint16:
+        metres = metres / 1000.0
+    away = distance_transform_edt(~outline.view.mask)
+    ring = (away > SUPPORT_RING_PX[0]) & (away <= SUPPORT_RING_PX[1]) & (metres > 0)
+    if outline.view.blind is not None:
+        ring &= ~outline.view.blind
+    rows, cols = np.nonzero(ring)
+    scale = 1.0
+    if len(rows) >= MIN_DEPTH_POINTS:
+        camera = outline.view.camera
+        origin, rays = camera.pixel_rays(np.column_stack([cols, rows]).astype(float))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            along = (support_z - origin[2]) / rays[:, 2]
+            ratio = along * (rays @ camera.forward) / metres[rows, cols]
+        ratio = ratio[np.isfinite(ratio) & (along > 0)]
+        if len(ratio) >= MIN_DEPTH_POINTS:
+            fitted = float(np.median(ratio))
+            if SUPPORT_SCALE_RANGE[0] <= fitted <= SUPPORT_SCALE_RANGE[1]:
+                scale = fitted
+    return Image.from_numpy(
+        (metres * scale).astype(np.float32),
+        format=ImageFormat.DEPTH,
+        frame_id=outline.depth.frame_id,
+        ts=outline.depth.ts,
+    )
+
+
+def depth_top(outline: Outline, support_z: float) -> float | None:
+    """The top of the object in ``outline``, from its picture's aligned depth scaled to the
+    support around it (``support_scaled``): the outline lifted to world points as localize
+    lifts a detection (``Detection3DPC.from_depth``: mask eroded, the depth cluster at its
+    median), their ``DEPTH_TOP_PERCENTILE`` height. None without depth or with too few
+    points on the object."""
+    depth = support_scaled(outline, support_z)
+    if depth is None:
+        return None
+    camera = outline.view.camera
+    world_in_optical = Transform.from_matrix(
+        np.linalg.inv(camera.world_from_optical),
+        frame_id=camera.info.frame_id,
+        child_frame_id="world",
+    )
+    lifted = Detection3DPC.from_depth(outline.detection, depth, camera.info, world_in_optical)
+    if lifted is None:
+        return None
+    points, _ = lifted.pointcloud.as_numpy()
+    heights = points[:, 2][points[:, 2] > support_z - DEPTH_BELOW_SUPPORT_M]
+    if len(heights) < MIN_DEPTH_POINTS:
+        return None
+    return float(np.percentile(heights, DEPTH_TOP_PERCENTILE))
+
+
+#: Several outlines carve an object only as far as each shows all of it: one cut short by
+#: something nearer its camera (a wrist camera's own finger) shaves the carved object thin and
+#: raises its top (a 74 mm mallet carved 3 mm wide and 104 mm tall). A camera's depth measures
+#: the top directly, so a carved top this far from it (m, or this share of the depth's
+#: height, whichever is more) is a cut-short view, and that depth measures the object alone.
+CARVE_DEPTH_TOLERANCE = (0.015, 0.25)
+
+
 def measure_outlines(
-    outlines: Sequence[Outline], support_z: float, config: HullConfig | None = None
+    outlines: Sequence[Outline],
+    support_z: float,
+    config: HullConfig | None = None,
+    height: float | None = None,
 ) -> Sighted:
     """One object resting at height ``support_z``, measured from its outlines (ideally in 2-3
-    cameras); one outline gives a flagged guess.
+    cameras). One outline's height is ``height`` when given, else its depth's, else a flagged
+    guess (``HullMeasurement.height_from``). Several outlines carve it, unless the largest
+    one's depth contradicts the carving (``CARVE_DEPTH_TOLERANCE``): then that one measures
+    it alone, with a warning.
 
     Raises:
         ValueError: No outline, or the outlines disagree on every point.
     """
     if not outlines:
         raise ValueError("no outline to measure")
-    return Sighted(
+    height_from = "given"
+    if height is None and len(outlines) == 1:
+        top = depth_top(outlines[0], support_z)
+        if top is not None:
+            height, height_from = top - support_z, "depth"
+    sighted = Sighted(
         label=outlines[0].label,
         score=max(outline.score for outline in outlines),
-        measurement=measure_hull([outline.view for outline in outlines], support_z, config),
+        measurement=measure_hull(
+            [outline.view for outline in outlines], support_z, config, height, height_from
+        ),
         outlines=list(outlines),
         ts=max(outline.ts for outline in outlines),
+    )
+    if height is None and len(outlines) > 1:
+        return _checked_by_depth(sighted, support_z, config)
+    return sighted
+
+
+def _checked_by_depth(carved: Sighted, support_z: float, config: HullConfig | None) -> Sighted:
+    """``carved``, or, when the largest outline with depth puts the top elsewhere
+    (``CARVE_DEPTH_TOLERANCE``), the object measured from that outline and its depth alone."""
+    for outline in sorted(carved.outlines, key=lambda o: -int(o.view.mask.sum())):
+        top = depth_top(outline, support_z)
+        if top is not None:
+            break
+    else:
+        return carved
+    measured = top - support_z
+    carved_top = carved.measurement.top_z
+    if abs(carved_top - top) <= max(CARVE_DEPTH_TOLERANCE[0], CARVE_DEPTH_TOLERANCE[1] * measured):
+        return carved
+    measurement = measure_hull([outline.view], support_z, config, measured, "depth")
+    camera = outline.view.camera.name
+    others = ", ".join(o.view.camera.name for o in carved.outlines if o is not outline)
+    measurement.warnings.append(
+        f"the outlines carve its top to {carved_top - support_z:.3f} m but {camera}'s depth "
+        f"measures {measured:.3f} m ({others} likely sees it partly hidden): measured from "
+        f"{camera} alone"
+    )
+    return Sighted(
+        label=carved.label,
+        score=outline.score,
+        measurement=measurement,
+        outlines=[outline],
+        ts=outline.ts,
     )
 
 
@@ -312,12 +455,14 @@ def lift_views(
     support_z: float,
     first: str | None = None,
     config: HullConfig | None = None,
+    height: float | None = None,
 ) -> list[list[Sighted]]:
     """Each query's objects: its outlines matched across cameras and measured.
 
     ``first`` is the camera matching starts from (the overview camera, which sees the whole
     scene). Objects seen from several cameras come first, then from left to right (world x).
-    An object that cannot be measured is left out.
+    An object that cannot be measured is left out. ``height``: every object's height above
+    the support, for the ones only one camera sees.
     """
     answers: list[list[Sighted]] = []
     for j, query in enumerate(queries):
@@ -326,7 +471,7 @@ def lift_views(
         for group in match_views([outline.view for outline in mine.values()], first=first):
             try:
                 objects.append(
-                    measure_outlines([mine[id(view)] for view in group], support_z, config)
+                    measure_outlines([mine[id(view)] for view in group], support_z, config, height)
                 )
             except ValueError as error:
                 logger.info("localize: an object could not be measured", query=query, error=error)

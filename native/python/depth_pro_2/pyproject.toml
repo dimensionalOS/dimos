@@ -1,0 +1,38 @@
+[project]
+name = "dimos-depth-pro-2-runtime"
+version = "0.1.0"
+description = "Apple's Depth Pro 2 (metric monocular depth) for dimOS's DepthPro2Module"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Its weights are licensed for non-commercial research only (apple-amlr), and it
+    # needs a huggingface-hub dimOS's transformers does not take: hence this project.
+    "depth_pro_2 @ git+https://github.com/apple-aiml-research/ml-depth-pro-2@aa389cbb0b74341664ed663a0966c859905cd6c0",
+    "torch>=2.7",
+    "opencv-python-headless>=4.10,<5",
+    "numpy>=2",
+]
+
+[dependency-groups]
+lint = ["mypy==1.19.0"]
+tests = ["pytest==8.3.5", "pytest-mock==3.15.0", "pytest-timeout==2.4.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["depth_pro_2_runtime"]
+addopts = "--confcutdir=. --import-mode=importlib --timeout=60 -ra"
+
+[tool.mypy]
+files = ["depth_pro_2_runtime"]
+python_version = "3.12"
+strict = true
+explicit_package_bases = true
+exclude = "test_.*[.]py$"
+follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+module = ["dimos", "dimos.*"]
+follow_untyped_imports = true
+
+[tool.uv]
+default-groups = []
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

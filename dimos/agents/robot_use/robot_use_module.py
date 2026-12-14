@@ -28,7 +28,15 @@ remembered there.
 It knows the robot only from its config: the arms (planning groups and tf frames), the
 table's height, the links to mask out of the pictures and a description for the agent. A
 robot with cameras subclasses it to declare them (``<camera>_image`` and
-``<camera>_camera_info`` inputs), as ``X5RobotUseModule`` does.
+``<camera>_camera_info`` inputs), as ``X5RobotUseModule`` does; a depth camera also declares
+``<camera>_depth`` (aligned to its colour image).
+
+An object only one camera sees has an unknown height, and its place along that camera's rays
+rests on the height. ``height_policy`` says where it comes from: ``depth`` (the default) reads
+it from the camera's depth (a guess, flagged, for a camera without depth), ``agent`` makes the
+agent give it (``measure(..., height=)``, ``locate(..., height=)``: it knows a puck is flat),
+and ``none`` keeps the silhouette's guess (about as tall as it is wide). A ``height=`` the
+agent passes wins under every policy.
 
 Agents call it over RPC: each robot API method (profile/SKILL.md, ``types.PUBLIC_METHODS``) is an
 ``@rpc`` here, which a code-writing agent's ``robot`` proxy calls (``client.py``). It offers no
@@ -50,7 +58,7 @@ import math
 from pathlib import Path
 import threading
 import time
-from typing import Any, Concatenate, ParamSpec, TypeVar
+from typing import Any, Concatenate, Literal, ParamSpec, TypeVar
 import uuid
 
 import numpy as np
@@ -61,6 +69,7 @@ from reactivex.disposable import Disposable
 from dimos.agents.capabilities import CAP_ACQUIRE_TIMEOUT_S, CAP_MOVEMENT, CapabilitySpec
 from dimos.agents.robot_use import geometry, perception, types as api
 from dimos.agents.robot_use.episode import (
+    LATEST_LOOKBACK,
     Episode,
     EpisodeContext,
     EpisodeEndedError,
@@ -90,11 +99,12 @@ from dimos.manipulation.manipulation_spec import (
     MoveResult,
     PlanStatus,
 )
+from dimos.models.depth.spec import MonocularDepthSpec
 from dimos.models.segmentation.prompted import PromptedSegmentationSpec
 from dimos.models.segmentation.sam3_detector import Sam3Detector
 from dimos.msgs.agent_msgs.RobotTask import RobotTask
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.camera_view import CameraView
@@ -115,6 +125,20 @@ DEFAULT_LOG_DIR = LOG_DIR / "robot_use"
 #: Longest a robot API call waits for a task to start, and a motion's last pictures, seconds.
 _TASK_WAIT_S = 30.0
 _PICTURES_WAIT_S = 10.0
+#: ``grasp``: how far above the object it looks from, the most looks it takes, and the
+#: correction small enough to stop looking (mm); a look that sees it farther than
+#: ``GRASP_LOST_M`` from where it was has lost it. It closes this share of the way up the
+#: object, and trusts a measured height above ``MIN_MEASURED_HEIGHT_M`` for later looks.
+GRASP_HOVER_M = 0.05
+GRASP_LOOKS = 3
+GRASP_ALIGNED_MM = 3.0
+GRASP_LOST_M = 0.06
+GRASP_UP_SHARE = 0.6
+MIN_MEASURED_HEIGHT_M = 0.005
+
+
+#: Where a single view's height comes from (``RobotUseConfig.height_policy``).
+HeightPolicy = Literal["depth", "agent", "none"]
 
 
 class RobotUseConfig(ModuleConfig):
@@ -147,6 +171,16 @@ class RobotUseConfig(ModuleConfig):
         log_dir: Where an episode logs when its task names no folder.
         keep_measurements: Save every measurement's inputs (outlines, cameras) in the
             episode's log, for offline analysis.
+        height_policy: Where the height of an object only one camera sees comes from:
+            ``depth`` (the camera's aligned depth, ``<camera>_depth``; a flagged guess for a
+            camera without), ``agent`` (``measure``/``locate`` refuse without ``height=``)
+            or ``none`` (a flagged guess).
+        depth_cameras: The cameras whose ``<camera>_depth`` is connected; None: every camera
+            with that input.
+        depth_wait_s: How long ``find`` and ``locate`` wait for a depth camera's depth of the
+            picture they search; a depth model's (``DepthEstimatorModule``) lags its picture.
+            A camera with no depth stream gets the module's ``_depth_model``'s instead
+            (``MonocularDepthSpec``, e.g. ``DepthPro2``), asked for the very picture.
     """
 
     arms: dict[str, RobotUseArm] = Field(default_factory=dict)
@@ -166,6 +200,19 @@ class RobotUseConfig(ModuleConfig):
     standby: bool = False
     log_dir: Path = DEFAULT_LOG_DIR
     keep_measurements: bool = False
+    height_policy: HeightPolicy = "depth"
+    depth_cameras: list[str] | None = None
+    depth_wait_s: float = 1.0
+
+
+def _height(height: float | None) -> float | None:
+    """The agent's ``height=``: None or a positive height in metres."""
+    if height is None:
+        return None
+    value = float(height)
+    if not 0.0 < value < 1.0:
+        raise api.RobotError(f"height={height!r}: give the object's height above its support in m")
+    return value
 
 
 def append_event(log_dir: str | Path | None, kind: str, data: dict[str, Any], step: int) -> None:
@@ -175,6 +222,38 @@ def append_event(log_dir: str | Path | None, kind: str, data: dict[str, Any], st
     record = {"t": time.time(), "step": step, "event": kind, **data}
     with (Path(log_dir) / "events.jsonl").open("a") as events:
         events.write(json.dumps(record, default=str) + "\n")
+
+
+#: The largest structured result (JSON characters) an event keeps; a bigger one keeps its
+#: ``repr`` only.
+EVENT_VALUE_CHARS = 20000
+
+
+def event_value(result: Any) -> Any:
+    """``result`` as plain JSON values for the event log (results are dataclasses), or None
+    when it has no plain form or is too big to log."""
+
+    def plain(value: Any) -> Any:
+        if isinstance(value, api._Result):
+            return {k: plain(v) for k, v in value.to_dict().items()}
+        if isinstance(value, np.ndarray):
+            return value.tolist() if value.size <= 64 else None
+        if isinstance(value, (np.floating, np.integer)):
+            return value.item()
+        if isinstance(value, dict):
+            return {str(k): plain(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [plain(v) for v in value]
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        return None
+
+    value = plain(result)
+    try:
+        text = json.dumps(value)
+    except (TypeError, ValueError):
+        return None
+    return value if len(text) <= EVENT_VALUE_CHARS else None
 
 
 #: The episode the robot API call running on this thread works on.
@@ -187,8 +266,8 @@ def robot_api(
     """A robot API method: it runs on the current episode (waiting for one to start), is
     logged to the episode's events, and fails only with ``RobotError``.
 
-    The call is logged as ``robot_call`` (its arguments with the defaults filled in) and
-    ``robot_result``. An ended episode, bad arguments and unexpected failures become
+    The call is logged as ``robot_call`` (its arguments with the defaults filled in, also by
+    name) and ``robot_result``, or ``robot_error`` when it fails. An ended episode, bad arguments and unexpected failures become
     ``RobotError``s; arguments that do not fit the signature raise ``TypeError`` as a plain
     call would. Put it under ``@rpc``; the RPC proxy shows the method's own signature.
     """
@@ -202,23 +281,38 @@ def robot_api(
         episode = self._ready_episode()
         token = _CALL_EPISODE.set(episode)
         try:
+            arguments = dict(list(bound.arguments.items())[1:])
             episode.ctx.events(
-                "robot_call", {"name": name, "args": bound.args[1:], "kwargs": bound.kwargs}
+                "robot_call",
+                {
+                    "name": name,
+                    "args": bound.args[1:],
+                    "kwargs": bound.kwargs,
+                    "arguments": arguments,
+                },
             )
             try:
                 with self._holding(name):
                     result = method(self, *args, **kwargs)
             except EpisodeEndedError as error:
                 raise api.RobotError("the episode is over") from error
-            episode.ctx.events("robot_result", {"name": name, "result": repr(result)[:2000]})
+            episode.ctx.events(
+                "robot_result",
+                {"name": name, "result": repr(result)[:2000], "value": event_value(result)},
+            )
             return result
-        except api.RobotError:
+        except api.RobotError as error:
+            episode.ctx.events("robot_error", {"name": name, "error": str(error)})
             raise
         except (TypeError, ValueError) as error:
-            raise api.RobotError(f"robot.{name}: {error}") from None
+            message = f"robot.{name}: {error}"
+            episode.ctx.events("robot_error", {"name": name, "error": message})
+            raise api.RobotError(message) from None
         except Exception as error:
             logger.exception("robot call failed", name=name)
-            raise api.RobotError(f"robot.{name} failed: {type(error).__name__}: {error}") from None
+            message = f"robot.{name} failed: {type(error).__name__}: {error}"
+            episode.ctx.events("robot_error", {"name": name, "error": message})
+            raise api.RobotError(message) from None
         finally:
             _CALL_EPISODE.reset(token)
 
@@ -240,13 +334,18 @@ class RobotUseModule(Module):
     _scene: SceneMemorySpec | None = None
     # The capability referee (McpServer), when the blueprint has one: moves hold movement.
     _capabilities: CapabilitySpec | None = None
+    #: A depth model asked for the depth of the exact pictures measured, for cameras that
+    #: stream no depth of their own (``<camera>_depth``).
+    _depth_model: MonocularDepthSpec | None = None
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._state = threading.Condition()
         self._snapshots: list[Snapshot] = []
-        # The newest picture of each camera: its step, pixels and stamp.
+        # The newest picture of each camera: its step, pixels and stamp; and each depth
+        # camera's newest depth image, by its step.
         self._images: dict[str, tuple[int, np.ndarray, float]] = {}
+        self._depths: dict[str, tuple[int, Image]] = {}
         # Each snapshot's reading stamp, and its pictures' stamps by (snapshot, camera).
         self._reading_ts: dict[int, float] = {}
         self._image_ts: dict[tuple[int, str], float] = {}
@@ -303,6 +402,9 @@ class RobotUseModule(Module):
             info: In[CameraInfo] = getattr(self, f"{camera}_camera_info")
             self.register_disposable(Disposable(image.subscribe(self._image_handler(camera))))
             self.register_disposable(Disposable(info.subscribe(self._info_handler(camera))))
+        for camera in self.depth_cameras:
+            depth: In[Image] = getattr(self, f"{camera}_depth")
+            self.register_disposable(Disposable(depth.subscribe(self._depth_handler(camera))))
         self.register_disposable(Disposable(self.robot_task.subscribe(self._on_task)))
         self._warm.start()
 
@@ -329,6 +431,66 @@ class RobotUseModule(Module):
             for name in inputs
             if name.endswith("_image") and f"{name[: -len('_image')]}_camera_info" in inputs
         ]
+
+    @property
+    def _uses_depth(self) -> bool:
+        return self.config.height_policy == "depth"
+
+    @property
+    def depth_cameras(self) -> list[str]:
+        """The cameras whose depth ``measure`` uses: those with a ``<camera>_depth`` input,
+        under the ``depth`` height policy."""
+        if self.config.height_policy != "depth":
+            return []
+        wired = self.config.depth_cameras
+        return [
+            camera
+            for camera in self.camera_names
+            if f"{camera}_depth" in self.inputs and (wired is None or camera in wired)
+        ]
+
+    def _with_depth(self, snap: Snapshot, cams: Sequence[str]) -> Snapshot:
+        """``snap``, once the depth of its pictures in ``cams`` arrived (or ``depth_wait_s``
+        passed), for the cameras whose depth has arrived before; the depth model's
+        (``_depth_model``) for the pictures that still have none."""
+        if not self._uses_depth:
+            return snap
+        with self._state:
+            # Only cameras whose depth has come before: one without never waits.
+            wanted = [cam for cam in cams if cam in self._depths and cam in snap.images]
+            self._state.wait_for(
+                lambda: all(cam in snap.depths for cam in wanted), timeout=self.config.depth_wait_s
+            )
+            missing = [
+                cam
+                for cam in cams
+                if cam in snap.images and cam not in snap.depths and cam in self._infos
+            ]
+            pictures = {cam: snap.images[cam] for cam in missing}
+        if self._depth_model is None:
+            return snap
+        for cam, pixels in pictures.items():
+            # Outside the lock: a picture takes the model about a second.
+            info = self._infos[cam]
+            try:
+                metres = self._depth_model.estimate(
+                    pixels,
+                    list(info.K),
+                    list(info.D) if info.D is not None else None,
+                    info.distortion_model or "plumb_bob",
+                )
+            except Exception as exc:
+                logger.warning("The depth model failed; no depth", camera=cam, error=str(exc))
+                continue
+            depth = Image.from_numpy(
+                np.asarray(metres, dtype=np.float32),
+                format=ImageFormat.DEPTH,
+                frame_id=info.frame_id,
+                ts=self._image_ts.get((snap.index, cam), 0.0),
+            )
+            with self._state:
+                snap.depths.setdefault(cam, depth)
+        return snap
 
     def _cams(self, cams: str | Sequence[str] | None) -> list[str]:
         """The cameras the agent named; None: the overview camera."""
@@ -366,15 +528,24 @@ class RobotUseModule(Module):
             if latest is not None and latest.step == step:
                 self._reading_ts[latest.index] = msg.ts
             else:
-                if latest is not None and not latest.pinned:
-                    latest.images = {}  # only the latest and pinned pictures are kept
                 latest = Snapshot(index=len(self._snapshots), step=step, images={})
                 self._snapshots.append(latest)
+                if len(self._snapshots) > LATEST_LOOKBACK:
+                    # Only the newest LATEST_LOOKBACK snapshots' pictures and the pinned ones
+                    # are kept: a step's pictures arrive after its reading, so the newest is
+                    # often still waiting for them and ``latest`` falls back on the one before.
+                    gone = self._snapshots[-LATEST_LOOKBACK - 1]
+                    if not gone.pinned:
+                        gone.images = {}
+                        gone.depths = {}
                 self._reading_ts[latest.index] = msg.ts
             for camera, (image_step, pixels, stamp) in self._images.items():
                 if image_step == raw:
                     latest.images[camera] = pixels
                     self._image_ts[(latest.index, camera)] = stamp
+            for camera, (depth_step, depth) in self._depths.items():
+                if depth_step == raw:
+                    latest.depths[camera] = depth
             self._state.notify_all()
 
     def _image_handler(self, camera: str) -> Callable[[Image], None]:
@@ -394,6 +565,25 @@ class RobotUseModule(Module):
                 latest.images[camera] = pixels
                 self._image_ts[(latest.index, camera)] = image.ts
             self._state.notify_all()
+
+    def _depth_handler(self, camera: str) -> Callable[[Image], None]:
+        return lambda image: self._on_depth(camera, image)
+
+    def _on_depth(self, camera: str, image: Image) -> None:
+        raw = self._step_of(image.ts)
+        with self._state:
+            self._depths[camera] = (raw, image)
+            if self._origin is None:
+                return
+            # The snapshot of its step, if it still keeps its pictures (the latest or a pinned
+            # one): a depth model's depth arrives after newer pictures.
+            step = raw - self._origin
+            for snap in reversed(self._snapshots):
+                if snap.step <= step:
+                    if snap.step == step and camera in snap.images:
+                        snap.depths[camera] = image
+                        self._state.notify_all()
+                    break
 
     def _info_handler(self, camera: str) -> Callable[[CameraInfo], None]:
         def on_info(info: CameraInfo) -> None:
@@ -417,6 +607,10 @@ class RobotUseModule(Module):
         waited = self.config.cameras
         cameras = self.camera_names if waited is None else waited
         return all(camera in snapshot.images for camera in cameras)
+
+    def _complete_locked(self, snapshot: Snapshot) -> bool:
+        with self._state:
+            return self._complete(snapshot)
 
     def _latest(self) -> Snapshot:
         with self._state:
@@ -476,6 +670,7 @@ class RobotUseModule(Module):
             arms=arms,
             task=task,
             snapshots=lambda: self._snapshots,
+            complete=self._complete_locked,
             log_dir=log_dir,
             events=lambda kind, data: append_event(log_dir, kind, dict(data), self._steps()),
             cameras=TfCameras(
@@ -654,36 +849,84 @@ class RobotUseModule(Module):
         blind to ``measure``.
         """
         ep = self._episode()
-        snap = self._snapshot(snapshot)
-        return perception.find(ep, snap, self._cams(cams), text, threshold=threshold, box=box)
+        names = self._cams(cams)
+        snap = self._with_depth(self._snapshot(snapshot), names)
+        return perception.find(
+            ep,
+            snap,
+            names,
+            text,
+            threshold=threshold,
+            box=box,
+            depth=self._uses_depth,
+        )
 
     @rpc
     @robot_api
-    def measure(self, masks: Any, *, on: float | None = None) -> api.Thing:
+    def measure(
+        self, masks: Any, *, on: float | None = None, height: float | None = None
+    ) -> api.Thing:
         """One object in 3-D from its outlines (mask ids, ideally from 2-3 cameras).
 
-        ``on``: height (z) of the surface it rests on; the table by default.
+        ``on``: height (z) of the surface it rests on; the table by default. ``height``: its
+        height above that surface, when only one camera sees it (see ``height_policy``).
         """
         ep = self._episode()
         support_z = ep.ctx.table_z if on is None else float(on)
-        thing, sighted = perception.measure(ep, perception.mask_ids(ep, masks), support_z)
+        thing, sighted = perception.measure(
+            ep, perception.mask_ids(ep, masks), support_z, _height(height)
+        )
+        self._check_height([thing])
         perception.remember(ep, [sighted], replace=None)
         return thing
 
     @rpc
     @robot_api
     def locate(
-        self, text: str, cams: str | Sequence[str] = "all", *, threshold: float = 0.4
+        self,
+        text: str,
+        cams: str | Sequence[str] = "all",
+        *,
+        threshold: float = 0.4,
+        height: float | None = None,
     ) -> list[api.Thing]:
-        """Find ``text`` in every camera, match outlines across cameras, measure each object."""
+        """Find ``text`` in every camera, match outlines across cameras, measure each object.
+
+        ``height``: the objects' height above the table, for the ones only one camera sees
+        (see ``height_policy``).
+        """
         ep = self._episode()
         names = self._cams(cams)
-        masks = perception.find(ep, self._snapshot(), names, text, threshold=threshold)
+        snap = self._with_depth(self._snapshot(), names)
+        masks = perception.find(ep, snap, names, text, threshold=threshold, depth=self._uses_depth)
         if not masks:
             raise api.NotFound(f"no {text!r} in {names}")
-        located = perception.locate(ep, masks, self._overview())
+        located = perception.locate(ep, masks, self._overview(), _height(height))
+        located, beyond = perception.within_reach(ep, snap, located, self.config.arms)
+        if not located and beyond:
+            where = "; ".join(f"at {[round(v, 2) for v in t.center[:2]]}" for t in beyond)
+            raise api.NotFound(
+                f"no {text!r} within the arm's reach in {names}: {len(beyond)} seen beyond it "
+                f"({where})"
+            )
+        things = [thing for thing, _ in located]
+        self._check_height(things)
         perception.remember(ep, [sighted for _, sighted in located], replace=text)
-        return [thing for thing, _ in located]
+        return things
+
+    def _check_height(self, things: Sequence[api.Thing]) -> None:
+        """Under the ``agent`` height policy, refuse what only one camera saw without a height."""
+        if self.config.height_policy != "agent":
+            return
+        guessed = [thing for thing in things if thing.height_from == "guess"]
+        if guessed:
+            views = sorted({view for thing in guessed for view in thing.views})
+            raise api.RobotError(
+                f"{len(guessed)} {guessed[0].label!r} seen by one camera only "
+                f"({', '.join(views)}): its height above the table is unknown, and its place "
+                "depends on it. Call again with height=<its height in m>, judged from what it "
+                "is (a puck about 0.006, a can about 0.12), or see it from a second camera"
+            )
 
     @rpc
     @robot_api
@@ -999,16 +1242,118 @@ class RobotUseModule(Module):
 
     @rpc
     @robot_api
-    def home(self, arm: str = "all") -> list[api.Move]:
-        """Swing one arm, or all of them (``"all"`` or ``"both"``), to the start pose
-        (allowed even when few steps are left)."""
+    def grasp(
+        self,
+        arm: str,
+        text: str,
+        *,
+        near: Any = None,
+        z: float | None = None,
+        height: float | None = None,
+        jaw: float | str | None = "auto",
+        pitch: float | str = "auto",
+        opening: float = 1.0,
+        hover: float = GRASP_HOVER_M,
+        aligned_mm: float = GRASP_ALIGNED_MM,
+        looks: int = GRASP_LOOKS,
+        lift: float = 0.0,
+    ) -> api.Grasp:
+        """Pick up ``text`` with closed-loop centring: locate it, open, hover over it, look
+        again from there (the wrist camera close) and move over what it sees until a look moves
+        the arm less than ``aligned_mm`` (at most ``looks`` looks), then descend in a line,
+        close and check the grip.
+
+        ``near``: [x, y] of the one meant, when there are several (the nearest is taken).
+        ``z``: the grasp point's height to close at; default 60% up the object. ``height``: the
+        object's height, for looks only one camera sees. ``jaw``: "auto" grips a box across its
+        width and keeps the current jaw for a round object. ``hover``: how far above the object
+        to look from (m). ``pitch``: as ``goto``'s, chosen at the hover point and kept down
+        to the grasp. ``lift``: lift this far after a good grip (m). A grip that closes on
+        nothing opens again and returns to the hover point, with ``holding=False``.
+        """
+        side = arm_name(arm, self.config.arms)
+        arms = self._episode().arms
+        start = arms.steps_used()
+        warnings: list[str] = []
+
+        def nearest(xy: Sequence[float], heights: float | None) -> api.Thing:
+            things = self.locate(text, height=heights)
+            return min(things, key=lambda t: math.dist(t.center[:2], xy))
+
+        first = self.locate(text, height=height)
+        thing = (
+            first[0] if near is None else min(first, key=lambda t: math.dist(t.center[:2], near))
+        )
+        tall = thing.top_z - thing.bottom_z
+        # Looks from above may see it with one camera only: give them the height measured now.
+        if height is None and not thing.single_view and tall > MIN_MEASURED_HEIGHT_M:
+            height = tall
+        tall = height if height is not None else max(tall, 0.0)
+        bottom = thing.bottom_z
+        grasp_z = bottom + GRASP_UP_SHARE * tall if z is None else float(z)
+        hover_z = max(bottom + tall, grasp_z) + hover
+        if jaw == "auto":
+            grip_jaw = None if thing.shape == "round" else thing.yaw_deg + 90.0
+        else:
+            grip_jaw = None if jaw is None else float(jaw)
+        xy = [float(v) for v in thing.center[:2]]
+
+        self.gripper(side, opening)
+        self.goto(side, [*xy, hover_z], jaw=grip_jaw, pitch=pitch)
+        corrections: list[float] = []
+        for _ in range(max(1, int(looks))):
+            seen = nearest(xy, height)
+            shift = math.dist(seen.center[:2], xy)
+            if shift > GRASP_LOST_M:
+                raise api.NotFound(
+                    f"lost the {text!r} from above: the nearest is {1000 * shift:.0f} mm from "
+                    f"where it was, at {[round(v, 3) for v in seen.center[:2]]}"
+                )
+            thing = seen
+            corrections.append(round(1000 * shift, 1))
+            xy = [float(v) for v in seen.center[:2]]
+            if 1000 * shift < aligned_mm:
+                break
+            self.goto(side, [*xy, hover_z], jaw=None, pitch=None)
+        else:
+            warnings.append(
+                f"still {corrections[-1]:.0f} mm off after {len(corrections)} looks; grasped "
+                "where the last one saw it"
+            )
+
+        self.goto(side, [*xy, grasp_z], jaw=None, pitch=None, path="line", gentle=True)
+        grip = self.gripper(side, 0.0)
+        tip = [round(float(v), 4) for v in self.state().arms[side].tip]
+        if not grip.holding:
+            warnings.append("closed on nothing: opened again and went back up")
+            self.gripper(side, opening)
+            self.goto(side, [*xy, hover_z], jaw=None, pitch=None, path="line")
+        elif lift > 0:
+            self.goto(side, by=[0.0, 0.0, float(lift)], path="line", jaw=None, pitch=None)
+        return api.Grasp(
+            arm=side,
+            holding=grip.holding,
+            tip=tip,
+            above_bottom_m=round(tip[2] - thing.bottom_z, 4),
+            corrections_mm=corrections,
+            thing=thing,
+            steps=arms.steps_used() - start,
+            steps_left=arms.steps_left(),
+            warnings=warnings,
+        )
+
+    @rpc
+    @robot_api
+    def home(self, arm: str = "all", pose: str = "home") -> list[api.Move]:
+        """Swing one arm, or all of them (``"all"`` or ``"both"``), to the start pose, or to
+        another of the robot's named poses (``pose``; allowed even when few steps are left)."""
         arms = self._episode().arms
         every = arm in ("all", "both")
         sides = list(self.config.arms) if every else [arm_name(arm, self.config.arms)]
         moves = []
         for side in sides:
             start = arms.steps_used()
-            moves.append(self._move(side, arms.home(side), start))
+            moves.append(self._move(side, arms.home(side, pose), start))
         return moves
 
     @rpc

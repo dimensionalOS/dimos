@@ -93,6 +93,8 @@ class RobotUseArm(BaseModel):
         approach_axis: The tip frame's axis that points out of the gripper, toward the
             object (dimOS grasps use z).
         jaw_axis: The tip frame's axis the fingers close along (dimOS grasps use y).
+        reach_m: The farthest its grasp point gets from its base frame's origin (m); objects
+            located wholly beyond every arm's reach are left out. None: no limit.
     """
 
     planning_group: str
@@ -100,6 +102,7 @@ class RobotUseArm(BaseModel):
     base_frame: str
     approach_axis: Axis = "z"
     jaw_axis: Axis = "y"
+    reach_m: float | None = None
 
     def grasp_axes(self) -> FloatArray:
         """The rotation from the robot API's grasp frame (x: approach, y: jaw) to the tip
@@ -356,14 +359,18 @@ class RobotArms:
         )
         return result
 
-    def home(self, side: str) -> MoveResult:
-        """Swing an arm to its home preset (never refused for the budget)."""
+    def home(self, side: str, pose: str = "home") -> MoveResult:
+        """Swing an arm to its ``pose`` joint preset, ``home`` by default (never refused for
+        the budget)."""
         if self._over.is_set():
             raise EpisodeEndedError("the episode is over")
         arm = self._sdk[side]
         current = arm.state()
         joints = current.joints
-        preset = current.joint_presets.get("home")
+        preset = current.joint_presets.get(pose)
+        if preset is None and pose != "home":
+            known = sorted({"home", *current.joint_presets})
+            raise api.RobotError(f"the {side} arm has no {pose!r} pose; poses: {known}")
         if preset is None:  # every joint at zero
             if joints is None:
                 raise api.RobotError(f"the {side} arm has no home pose and no joint reading")

@@ -1647,6 +1647,8 @@ class ManipulationModule(Module):
                 position=[positions[name] for name in group.joint_names],
             )
 
+        for name, positions in config.joint_presets.items():
+            presets[name] = selected(JointState(name=config.joint_names, position=positions))
         if config.home_joints is not None:
             presets["home"] = selected(
                 JointState(name=config.joint_names, position=config.home_joints)

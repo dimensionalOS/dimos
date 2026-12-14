@@ -30,7 +30,7 @@ T = TypeVar("T")
 #: The robot API methods offered to the agent (``RobotUseModule`` RPCs, documented in profile/SKILL.md).
 PUBLIC_METHODS = (
     "task", "state", "look", "image", "show", "find", "measure", "locate", "to_world",
-    "to_pixel", "camera", "goto", "check", "gripper", "home", "wait",
+    "to_pixel", "camera", "goto", "check", "gripper", "grasp", "home", "wait",
 )  # fmt: skip
 #: Robot API methods the agent's code calls through its robot proxy, not offered to the agent.
 INTERNAL_METHODS = ("camera_models",)
@@ -106,6 +106,27 @@ class Grip(_Result):
 
 
 @dataclass(repr=False)
+class Grasp(_Result):
+    """How ``grasp`` went.
+
+    holding: the gripper closed on something. tip: where the grasp point closed.
+    above_bottom_m: how far that is above the object's bottom (carry it at a known height).
+    corrections_mm: how far each look from above moved the arm over the object.
+    thing: the object as measured from above, last.
+    """
+
+    arm: str
+    holding: bool
+    tip: list[float]
+    above_bottom_m: float
+    corrections_mm: list[float]
+    thing: Thing
+    steps: int
+    steps_left: int | None
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(repr=False)
 class Snapshot(_Result):
     """A set of camera pictures taken at one step; ``id`` names it in later calls."""
 
@@ -137,7 +158,9 @@ class Thing(_Result):
 
     center: middle of the measured volume. size: extent along ``yaw`` (length), across it
     (width) and height. top_z / bottom_z: highest and lowest points. views: cameras used.
-    single_view: True means height and depth are assumptions (see warnings).
+    single_view: True means one camera saw it: its height comes from ``height_from`` and its
+    place rests on that height. height_from: "views" (carved from several cameras), "depth"
+    (a depth camera), "given" (the ``height=`` you passed) or "guess" (about as tall as wide).
     gap_mm: how badly the views disagree. shape: "box" or "round" (cylinder, bowl, cup);
     diameters: a round object's [bottom, top] diameters.
     """
@@ -154,6 +177,7 @@ class Thing(_Result):
     shape: str = ""
     diameters: list[float] | None = None
     warnings: list[str] = field(default_factory=list)
+    height_from: str = ""
     masks: list[int] = field(default_factory=list)
 
 
