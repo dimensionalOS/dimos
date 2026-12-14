@@ -6,7 +6,7 @@ description = "Experimental native stream recorder for DimOS memory stores"
 license = "Apache-2.0"
 
 [dependencies]
-anyhow = "1"
+anyhow = { workspace = true }
 crossbeam-channel = "0.5"
 crossbeam-utils = "0.8"
 dimos-module = { workspace = true }

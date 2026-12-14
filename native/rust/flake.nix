@@ -10,8 +10,8 @@
     depth2depth.url = "github:jeff-hykin/depth2depth/v0.4.1";
     depth2depth.inputs.nixpkgs.follows = "nixpkgs";
     depth2depth.inputs.flake-utils.follows = "flake-utils";
-    # The cuVSLAM SDKs dim_slam links.
-    cu-vslam-rs.url = "github:jeff-hykin/cu_vslam_rs";
+    # The cuVSLAM SDKs dim_slam links. alt_support: every CUDA SDK main has, plus macOS CuMetal (sdk-metal) and the CUDA-free sdk-cpu.
+    cu-vslam-rs.url = "github:jeff-hykin/cu_vslam_rs/alt_support";
     cu-vslam-rs.inputs.nixpkgs.follows = "nixpkgs";
     cu-vslam-rs.inputs.flake-utils.follows = "flake-utils";
   };
