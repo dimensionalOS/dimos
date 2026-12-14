@@ -14,7 +14,7 @@ name = "mls_planner"
 path = "src/main.rs"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "3bb4c72a020ab1157735ba53876b281992f06cbf" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "d7aadebd60ad31785ec7406be96f54c96724f437" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 serde = { version = "1", features = ["derive"] }
 ahash = "0.8"
