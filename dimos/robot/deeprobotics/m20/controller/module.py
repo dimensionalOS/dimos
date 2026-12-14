@@ -259,7 +259,7 @@ class M20ControllerConfig(NativeModuleConfig):
 
 
 class M20ControllerApi(CompositeResource):
-    """The ports and RPCs of the controller, over `_send` / `_watch` (the native process's topics, or the service's)."""
+    """The ports and RPCs of the controller, over `_send` / `_watch` (the native process's topics, or a test's fake)."""
 
     config: Any
 
