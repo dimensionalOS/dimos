@@ -404,6 +404,130 @@ def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(tmp_path
             srv_restarted_thread.join(timeout=5.0)
 
 
+def test_frozen_base_residual_keeps_module_base_in_eval_mode_during_training() -> None:
+    class _NormDropBasePolicy(torch.nn.Module):
+        def __init__(self, dim: int, horizon: int) -> None:
+            super().__init__()
+            self.horizon = horizon
+            self.norm = torch.nn.BatchNorm1d(dim)
+            self.drop = torch.nn.Dropout(p=0.5)
+            self.proj = torch.nn.Linear(dim, dim)
+
+        def forward(self, _images: torch.Tensor, qpos_norm: torch.Tensor) -> torch.Tensor:
+            hidden = self.drop(self.norm(qpos_norm))
+            step_act = self.proj(hidden)
+            return step_act.unsqueeze(1).expand(-1, self.horizon, -1)
+
+    base_module = _NormDropBasePolicy(dim=3, horizon=5)
+    assert base_module.training is True
+
+    model = FrozenBaseResidualModel((16, 16, 3), dim=3, horizon=5, base_fn=base_module)
+    assert base_module.training is False
+    assert base_module.norm.training is False
+    assert base_module.drop.training is False
+
+    assert base_module.norm.running_mean is not None
+    assert base_module.norm.running_var is not None
+    assert base_module.norm.num_batches_tracked is not None
+    mean_before = base_module.norm.running_mean.detach().clone()
+    var_before = base_module.norm.running_var.detach().clone()
+    batches_before = int(base_module.norm.num_batches_tracked.item())
+
+    returned = model.train(True)
+    assert returned is model
+    assert model.training is True
+    assert model.residual_head.training is True
+    assert base_module.training is False
+    assert base_module.norm.training is False
+    assert base_module.drop.training is False
+
+    images_nhwc = torch.rand((4, 16, 16, 3), dtype=torch.float32)
+    qpos_batch = torch.randn((4, 3), dtype=torch.float32) * 2.0 + 1.5
+    actions_batch = torch.zeros((4, 5, 3), dtype=torch.float32)
+    valid_batch = torch.ones((4, 5, 1), dtype=torch.float32)
+
+    loss = model.loss(images_nhwc, qpos_batch, actions_batch, valid_batch)
+    loss.backward()  # type: ignore[no-untyped-call]
+
+    assert base_module.training is False
+    assert base_module.norm.training is False
+    assert base_module.drop.training is False
+    assert torch.equal(base_module.norm.running_mean, mean_before)
+    assert torch.equal(base_module.norm.running_var, var_before)
+    assert int(base_module.norm.num_batches_tracked.item()) == batches_before
+
+    images_nchw = images_nhwc.permute(0, 3, 1, 2).contiguous()
+    out_first = model._base_actions(images_nchw, qpos_batch)
+    out_second = model._base_actions(images_nchw, qpos_batch)
+    assert torch.equal(out_first, out_second)
+
+
+def test_benchmark_training_oom_preserves_infer_ms_and_classifies_local_infer_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dimos.models.policy.live_diffusion import LiveDiffusionModel
+    import dimos.training.online.device as device_mod
+    from dimos.training.online.spec import PrecisionMode
+
+    def _raise_train_oom(*_args: Any, **_kwargs: Any) -> torch.Tensor:
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(LiveDiffusionModel, "loss", _raise_train_oom)
+
+    infer_ms, micro_ms = device_mod._benchmark_torch_device(
+        "cpu",
+        "fp32",
+        image_shape=(16, 16, 3),
+        dim=3,
+        horizon=5,
+        micro=2,
+    )
+    assert infer_ms is not None and infer_ms >= 0.0
+    assert micro_ms is None
+
+    real_benchmark = device_mod._benchmark_torch_device
+
+    def _cpu_backed_benchmark(
+        _device_str: str,
+        _precision: PrecisionMode,
+        *,
+        image_shape: tuple[int, int, int] = (128, 128, 6),
+        dim: int = 7,
+        horizon: int = 5,
+        micro: int = 32,
+    ) -> tuple[float | None, float | None]:
+        return real_benchmark(
+            "cpu",
+            "fp32",
+            image_shape=image_shape,
+            dim=dim,
+            horizon=horizon,
+            micro=micro,
+        )
+
+    monkeypatch.setattr(device_mod, "detect_hardware", lambda: "linux-x86-nvidia")
+    monkeypatch.setattr(device_mod, "_benchmark_torch_device", _cpu_backed_benchmark)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda _idx=0: "Small Edge GPU")
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: False)
+    monkeypatch.setattr(
+        torch.cuda,
+        "mem_get_info",
+        lambda _idx=0: (int(8.0 * 1024**3), int(8.0 * 1024**3)),
+    )
+
+    probe = probe_local_gpu(
+        run_benchmark=True,
+        image_shape=(16, 16, 3),
+        dim=3,
+        horizon=5,
+        max_infer_ms=10_000.0,
+    )
+    assert probe.tier == "local_infer_only"
+    assert probe.infer_ms is not None and probe.infer_ms >= 0.0
+    assert probe.micro_ms is None
+
+
 def test_frozen_base_residual_zero_head_holds_qpos_across_mismatched_norm_stats() -> None:
     mismatched_spec: dict[str, Any] = {
         "rate": 20.0,

@@ -82,6 +82,8 @@ class FrozenBaseResidualModel(_TorchModule):
         self.residual_scale = residual_scale
         self.lr = lr
         self._base_fn = base_fn
+        if isinstance(self._base_fn, nn.Module):
+            self._base_fn.eval()
         self.register_buffer("_qpos_to_act_scale", torch.ones(dim, dtype=torch.float32))
         self.register_buffer("_qpos_to_act_shift", torch.zeros(dim, dtype=torch.float32))
         if norm is not None:
@@ -156,6 +158,12 @@ class FrozenBaseResidualModel(_TorchModule):
 
     def prepare_device(self, device: torch.device) -> None:
         self.to(device)
+
+    def train(self, mode: bool = True) -> FrozenBaseResidualModel:
+        super().train(mode)
+        if isinstance(self._base_fn, nn.Module):
+            self._base_fn.eval()
+        return self
 
     def make_optimizers(self) -> dict[str, torch.optim.Optimizer]:
         params = [*self.residual_stem.parameters(), *self.residual_head.parameters()]

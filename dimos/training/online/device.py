@@ -169,7 +169,7 @@ def _benchmark_torch_device(
     dim: int = 7,
     horizon: int = 5,
     micro: int = 32,
-) -> tuple[float, float]:
+) -> tuple[float | None, float | None]:
     """Run one timed dummy forward chunk and one dummy backward microbatch (~150 ms)."""
     import torch
     from torch.amp.autocast_mode import autocast
@@ -184,8 +184,6 @@ def _benchmark_torch_device(
         elif precision in ("fp16", "auto"):
             amp_dtype = torch.float16
 
-    model = LiveDiffusionModel(image_shape, dim, horizon)
-    model.prepare_device(dev)
     height, width, channels = image_shape
 
     def _sync() -> None:
@@ -194,57 +192,75 @@ def _benchmark_torch_device(
         elif dev.type == "mps" and hasattr(torch, "mps"):
             torch.mps.synchronize()
 
-    img_inf = torch.zeros((1, channels, height, width), device=dev, dtype=torch.float32)
-    q_inf = torch.zeros((1, dim), device=dev, dtype=torch.float32)
-
-    model.eval()
-    with torch.inference_mode():
-        for _ in range(2):
+    def _run_infer(bench_model: LiveDiffusionModel) -> float:
+        img_inf = torch.zeros((1, channels, height, width), device=dev, dtype=torch.float32)
+        q_inf = torch.zeros((1, dim), device=dev, dtype=torch.float32)
+        bench_model.eval()
+        with torch.inference_mode():
+            for _ in range(2):
+                if dev.type == "cuda" and amp_dtype is not None:
+                    with autocast("cuda", dtype=amp_dtype):
+                        bench_model.predict_chunks(img_inf, q_inf, candidates=8)
+                else:
+                    bench_model.predict_chunks(img_inf, q_inf, candidates=8)
+            _sync()
+            t0 = time.perf_counter()
             if dev.type == "cuda" and amp_dtype is not None:
                 with autocast("cuda", dtype=amp_dtype):
-                    model.predict_chunks(img_inf, q_inf, candidates=8)
+                    bench_model.predict_chunks(img_inf, q_inf, candidates=8)
             else:
-                model.predict_chunks(img_inf, q_inf, candidates=8)
+                bench_model.predict_chunks(img_inf, q_inf, candidates=8)
+            _sync()
+            return (time.perf_counter() - t0) * 1000.0
+
+    def _run_train(bench_model: LiveDiffusionModel) -> float:
+        bench_model.train()
+        img_tr = torch.zeros((micro, height, width, channels), device=dev, dtype=torch.float32)
+        q_tr = torch.zeros((micro, dim), device=dev, dtype=torch.float32)
+        act_tr = torch.zeros((micro, horizon, dim), device=dev, dtype=torch.float32)
+        val_tr = torch.ones((micro, horizon, 1), device=dev, dtype=torch.float32)
+
+        for _ in range(2):
+            bench_model.zero_grad(set_to_none=True)
+            if dev.type == "cuda" and amp_dtype is not None:
+                with autocast("cuda", dtype=amp_dtype):
+                    loss = bench_model.loss(img_tr, q_tr, act_tr, val_tr)
+            else:
+                loss = bench_model.loss(img_tr, q_tr, act_tr, val_tr)
+            loss.backward()  # type: ignore[no-untyped-call]
         _sync()
-        t0 = time.perf_counter()
+
+        t1 = time.perf_counter()
+        bench_model.zero_grad(set_to_none=True)
         if dev.type == "cuda" and amp_dtype is not None:
             with autocast("cuda", dtype=amp_dtype):
-                model.predict_chunks(img_inf, q_inf, candidates=8)
+                loss = bench_model.loss(img_tr, q_tr, act_tr, val_tr)
         else:
-            model.predict_chunks(img_inf, q_inf, candidates=8)
-        _sync()
-        infer_ms = (time.perf_counter() - t0) * 1000.0
-
-    model.train()
-    img_tr = torch.zeros((micro, height, width, channels), device=dev, dtype=torch.float32)
-    q_tr = torch.zeros((micro, dim), device=dev, dtype=torch.float32)
-    act_tr = torch.zeros((micro, horizon, dim), device=dev, dtype=torch.float32)
-    val_tr = torch.ones((micro, horizon, 1), device=dev, dtype=torch.float32)
-
-    for _ in range(2):
-        model.zero_grad(set_to_none=True)
-        if dev.type == "cuda" and amp_dtype is not None:
-            with autocast("cuda", dtype=amp_dtype):
-                loss = model.loss(img_tr, q_tr, act_tr, val_tr)
-        else:
-            loss = model.loss(img_tr, q_tr, act_tr, val_tr)
+            loss = bench_model.loss(img_tr, q_tr, act_tr, val_tr)
         loss.backward()  # type: ignore[no-untyped-call]
-    _sync()
+        _sync()
+        return (time.perf_counter() - t1) * 1000.0
 
-    t1 = time.perf_counter()
-    model.zero_grad(set_to_none=True)
-    if dev.type == "cuda" and amp_dtype is not None:
-        with autocast("cuda", dtype=amp_dtype):
-            loss = model.loss(img_tr, q_tr, act_tr, val_tr)
-    else:
-        loss = model.loss(img_tr, q_tr, act_tr, val_tr)
-    loss.backward()  # type: ignore[no-untyped-call]
-    _sync()
-    micro_ms = (time.perf_counter() - t1) * 1000.0
+    infer_ms: float | None = None
+    micro_ms: float | None = None
+    model: LiveDiffusionModel | None = None
+    try:
+        try:
+            model = LiveDiffusionModel(image_shape, dim, horizon)
+            model.prepare_device(dev)
+            infer_ms = _run_infer(model)
+        except RuntimeError:
+            return None, None
 
-    del model, img_inf, q_inf, img_tr, q_tr, act_tr, val_tr, loss
-    if dev.type == "cuda":
-        torch.cuda.empty_cache()
+        try:
+            micro_ms = _run_train(model)
+        except RuntimeError:
+            micro_ms = None
+    finally:
+        model = None
+        if dev.type == "cuda":
+            torch.cuda.empty_cache()
+
     return infer_ms, micro_ms
 
 
