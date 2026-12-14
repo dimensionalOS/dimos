@@ -240,6 +240,12 @@ def stale_flake_inputs(lock: Path) -> list[str]:
     return stale
 
 
+def _pins_missing_files(subdir: str) -> bool:
+    """Whether the flake in `subdir`, as this commit has it, pins a file its pinned commit lacks."""
+    flake = _git("show", f"HEAD:{subdir}/flake.nix", check=False)
+    return any(tree_at(m["rev"], m["path"]) is None for m in _FILE_INPUT.finditer(flake))
+
+
 def relock_flake(lock: Path) -> tuple[Path, bool, list[str]]:
     """Pin one lock's in-repo inputs to this commit's tree, then lock any input it lacks. Returns (lock, changed, failures)."""
     before = lock.read_text() if lock.is_file() else None
@@ -248,7 +254,11 @@ def relock_flake(lock: Path) -> tuple[Path, bool, list[str]]:
         stale = set(stale_flake_inputs(lock))
         for name, node in _in_repo_inputs(json.loads(before)["nodes"]).items():
             subdir = node["locked"]["dir"]
-            rev = pushed_revision_holding((subdir,)) if name in stale else node["locked"]["rev"]
+            # After a .lcm file moved, the flake of a sibling module names a file that is not
+            # there, in every pushed commit, and nix cannot lock it. This run repins that flake,
+            # so the pin on it moves in the next run, once that is pushed.
+            moves = name in stale and not _pins_missing_files(subdir)
+            rev = pushed_revision_holding((subdir,)) if moves else node["locked"]["rev"]
             if rev is None:
                 failures.append(_unpushed(lock, subdir))
                 continue
