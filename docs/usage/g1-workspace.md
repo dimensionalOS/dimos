@@ -455,6 +455,30 @@ profiles use a fixed cadence after the initial fix. They approximate a
 recording and omit the original timing jitter. Test blackouts separately.
 An independent timing fit never repairs an invalid actuator recording.
 
+To include gaps and jitter, use a recording of at least 73 seconds after
+the first matching pelvis and load observation.
+
+```bash
+python -m dimos.evals.environments.lib.g1_transfer timing \
+  "$SHADOW_RECORDING" identified/delivery.json timed-trace --timeline
+python -m dimos.evals.suites.g1_workspace ./as-recorded \
+  --delivery timed-trace/recorded.json
+```
+
+The first pair initializes the tracker. Later camera exposures are rounded
+to the nearest 20 ms tick. Each estimate becomes available at or after its
+recorded arrival, rounded up to a tick. The two streams can arrive on
+different ticks. Missing estimates stay missing. Multiple exposures in a
+single capture slot, out-of-order data and delays over a second invalidate
+the trace. The replay renders new images using the identified plant and
+runs the detector again. Only the timestamps come from the recording.
+
+At the end of the initial two-second settle, the evaluator waits up to one
+second for the same Pick offer that Desktop would allow. The target and
+revision must stay the same. Read `pickup_wait_s` and `pickup_blocked` for
+the wait and its first reason. All physical checks still cover this interval.
+An interrupted action ends the attempt.
+
 The simulation applies the load mass with proportional inertia scaling,
 the measured sliding coefficient on both sides of the grasp, separate
 body and hand delays, the optical registration and per-hand force scales.

@@ -21,7 +21,7 @@ from itertools import groupby
 import json
 from pathlib import Path
 import tempfile
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, NamedTuple
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -69,7 +69,7 @@ class ControlPosition:
 
 @dataclass(frozen=True)
 class KitchenSample:
-    """One controller frame with the ten subsequent solver observations."""
+    """One controller frame with all its subsequent solver observations."""
 
     time: float
     pelvis: tuple[float, float, float]
@@ -86,6 +86,7 @@ class KitchenSample:
     carry_pad_min_n: tuple[float, ...] = ()
     control_pelvis: ControlPosition | None = None
     control_load: ControlPosition | None = None
+    pickup_blocked: str | None = None
 
 
 class SetupError(BaseModel):
@@ -124,6 +125,39 @@ class SetupError(BaseModel):
         )
 
 
+class FrameArrival(NamedTuple):
+    """Controller ticks from an exposure to the receipt of each estimate."""
+
+    pelvis: int | None
+    load: int | None
+
+
+class CameraTimeline(BaseModel):
+    """Exposure slots on the control clock. A blank slot means no observed frame."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    survey_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    frames: tuple[FrameArrival | None, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_clock(self) -> "CameraTimeline":
+        if self.frames[0] != FrameArrival(0, 0):
+            raise ValueError("A timing trace starts with both estimates available")
+        latest = [0, 0]
+        for tick, frame in enumerate(self.frames):
+            if frame is None:
+                continue
+            if frame == FrameArrival(None, None):
+                raise ValueError("Empty frame in the timing trace")
+            for i, delay in enumerate(frame):
+                if delay is None:
+                    continue
+                if delay < 0 or delay > HZ or tick + delay < latest[i]:
+                    raise ValueError("Invalid delay or reordered camera estimates")
+                latest[i] = tick + delay
+        return self
+
+
 class KitchenConfig(EnvironmentConfig):
     scenario: Literal[
         "reverse", "pivot", "weave", "return", "sidestep", "clear_table", "repick", "delivery"
@@ -136,6 +170,9 @@ class KitchenConfig(EnvironmentConfig):
     camera_installation: CameraInstallation | None = None
     camera_hz: int = Field(default=HZ, ge=1, le=HZ)
     camera_delay_ticks: int = Field(default=0, ge=0, le=HZ)
+    camera_timeline: CameraTimeline | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     feedback_noise: FeedbackNoise | None = None
     setup_error: SetupError | None = None
     record_actuators: bool = False
@@ -160,6 +197,19 @@ class KitchenConfig(EnvironmentConfig):
             self.camera_installation or self.camera_hz != HZ or self.camera_delay_ticks
         ):
             raise ValueError("Camera timing requires measured observations")
+        if self.camera_timeline is not None:
+            if (
+                self.scenario != "delivery"
+                or self.calibration is None
+                or self.camera_timeline.survey_sha256 != self.calibration.survey_sha256
+                or self.camera_hz != HZ
+                or self.camera_delay_ticks
+            ):
+                raise ValueError(
+                    "Use a timing trace from this survey without a fixed rate or delay"
+                )
+            if len(self.camera_timeline.frames) < SETTLE + self.ticks + RELEASE:
+                raise ValueError("Timing trace does not cover the full trial")
         if self.setup_error and (not self.optics or not self.survey):
             raise ValueError("Setup errors require an observed workspace")
         if self.optics and self.layout and self.layout.obstacles:
@@ -189,7 +239,18 @@ class KitchenConfig(EnvironmentConfig):
 
     def exposure(self, tick: int) -> bool:
         """Sample on the first control tick at or after each camera deadline."""
+        if self.camera_timeline is not None:
+            return self.camera_timeline.frames[tick] is not None
         return tick * self.camera_hz // HZ > (tick - 1) * self.camera_hz // HZ
+
+    def frame_arrival(self, tick: int) -> FrameArrival | None:
+        """The policy starts with a fix. Later updates retain their original capture time."""
+        if self.camera_timeline is not None:
+            return self.camera_timeline.frames[tick]
+        if not self.exposure(tick):
+            return None
+        delay = self.camera_delay_ticks if tick else 0
+        return FrameArrival(delay, delay)
 
     @property
     def scene(self) -> TableFixture | None:
@@ -517,8 +578,19 @@ def _repick_checks(
         ),
         pick,
     ]
+    # Only a recorded wait for the first offer can precede the receipts.
+    # The physical checks below still include every tick of that wait.
+    waiting = 0
+    while waiting < len(samples) and samples[waiting].pickup_blocked:
+        if repick or samples[waiting].receipt is not None or waiting >= HZ:
+            return ["Invalid wait for the initial pickup"]
+        waiting += 1
+    if any(s.pickup_blocked is not None for s in samples[waiting:]):
+        return ["Unexpected pickup wait during the routine"]
     try:
-        first, carry, place, *later = _routine_runs(samples, steps if repick else steps[:3])
+        first, carry, place, *later = _routine_runs(
+            samples[waiting:], steps if repick else steps[:3]
+        )
     except ValueError as exc:
         return [str(exc)]
     for row in samples:
@@ -827,8 +899,9 @@ def workspace_metrics(
         "issues": issues,
         "captures": len(readings),
         "expected_captures": len(exposures),
-        "camera_hz": config.camera_hz,
-        "camera_delay_s": config.camera_delay_ticks / HZ,
+        "camera_hz": None if config.camera_timeline else config.camera_hz,
+        "camera_delay_s": None if config.camera_timeline else config.camera_delay_ticks / HZ,
+        **({"camera_timing": "recorded"} if config.camera_timeline else {}),
         "pelvis_pairs": len(pelvis),
         "object_pairs": len(load),
         "support_errors_m": heights,
@@ -852,6 +925,9 @@ def kitchen_metrics(
         metrics["perception"] = workspace_metrics(config, samples, readings)
         checks.extend(metrics["perception"]["issues"])
     motion = samples[SETTLE:]
+    if motion and motion[0].pickup_blocked:
+        metrics["pickup_wait_s"] = sum(row.pickup_blocked is not None for row in motion) / HZ
+        metrics["pickup_blocked"] = motion[0].pickup_blocked
     if len(motion) < RELEASE or any(len(s.feet) != config.solves_per_tick for s in motion):
         checks.append("Incomplete observation window")
         return metrics

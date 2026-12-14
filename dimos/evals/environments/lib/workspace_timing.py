@@ -25,7 +25,14 @@ import math
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from dimos.evals.environments.g1_kitchen import HZ, KitchenConfig
+from dimos.evals.environments.g1_kitchen import (
+    HZ,
+    RELEASE,
+    SETTLE,
+    CameraTimeline,
+    FrameArrival,
+    KitchenConfig,
+)
 from dimos.memory.store.base import Store
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
@@ -50,49 +57,8 @@ class WorkspaceTiming(BaseModel):
         cls, store: Store, *, interval: tuple[float, float] | None = None
     ) -> "WorkspaceTiming":
         """Measure when both observations from the same exposure were available."""
-        streams: dict[str, type[Odometry | WorkspaceEstimate]] = {
-            "odom": Odometry,
-            "workspace_estimate": WorkspaceEstimate,
-        }
-        if missing := set(streams).difference(store.list_streams()):
-            raise ValueError(f"Missing workspace observations: {sorted(missing)}")
-        survey = frame = None
-        arrivals: list[dict[float, float]] = []
-        for name, message in streams.items():
-            source = store.streams[name]
-            previous = -math.inf
-            received: dict[float, float] = {}
-            rows = source if interval is None else source.time_range(*interval)
-            for row in rows:
-                sample = row.data
-                at = row.tags.get("reception_ts")
-                if (
-                    not isinstance(sample, message)
-                    or not math.isfinite(row.ts)
-                    or row.ts <= previous
-                    or not math.isfinite(sample.ts)
-                    or abs(sample.ts - row.ts) > 1e-6
-                    or isinstance(at, bool)
-                    or not isinstance(at, (int, float))
-                    or not math.isfinite(at)
-                    or at < row.ts
-                ):
-                    raise ValueError(f"Invalid capture or reception clock on {name}")
-                if not sample.frame_id or (frame is not None and frame != sample.frame_id):
-                    raise ValueError("The observations must share one workspace frame")
-                frame = sample.frame_id
-                if isinstance(sample, WorkspaceEstimate):
-                    if survey is not None and survey != sample.layout.survey_sha256:
-                        raise ValueError("The workspace survey changed within the recording")
-                    survey = sample.layout.survey_sha256
-                received[row.ts] = at
-                previous = row.ts
-            arrivals.append(received)
-
-        odom, objects = arrivals
+        survey, odom, objects = _arrivals(store, interval=interval)
         stamps = sorted(odom.keys() & objects.keys())
-        if len(stamps) < 20 or survey is None:
-            raise ValueError("Need at least 20 matching pelvis and load captures to estimate p95")
         ready = np.array([max(odom[t], objects[t]) for t in stamps])
         delays = ready - stamps
         return cls(
@@ -121,6 +87,103 @@ class WorkspaceTiming(BaseModel):
             {
                 **profile.model_dump(),
                 "camera_hz": round(self.rate_hz),
+                "camera_timeline": None,
                 "camera_delay_ticks": ticks,
             }
         )
+
+
+def _arrivals(
+    store: Store, *, interval: tuple[float, float] | None = None
+) -> tuple[str, dict[float, float], dict[float, float]]:
+    """Read both receipts before joining. A missing topic is significant."""
+    streams: dict[str, type[Odometry | WorkspaceEstimate]] = {
+        "odom": Odometry,
+        "workspace_estimate": WorkspaceEstimate,
+    }
+    if missing := set(streams).difference(store.list_streams()):
+        raise ValueError(f"Missing workspace observations: {sorted(missing)}")
+    survey = frame = None
+    arrivals: list[dict[float, float]] = []
+    for name, message in streams.items():
+        source = store.streams[name]
+        previous = -math.inf
+        received: dict[float, float] = {}
+        rows = source if interval is None else source.time_range(*interval)
+        for row in rows:
+            sample = row.data
+            at = row.tags.get("reception_ts")
+            if (
+                not isinstance(sample, message)
+                or not math.isfinite(row.ts)
+                or row.ts <= previous
+                or not math.isfinite(sample.ts)
+                or abs(sample.ts - row.ts) > 1e-6
+                or isinstance(at, bool)
+                or not isinstance(at, (int, float))
+                or not math.isfinite(at)
+                or at < row.ts
+            ):
+                raise ValueError(f"Invalid capture or reception clock on {name}")
+            if not sample.frame_id or (frame is not None and frame != sample.frame_id):
+                raise ValueError("The observations must share one workspace frame")
+            frame = sample.frame_id
+            if isinstance(sample, WorkspaceEstimate):
+                if survey is not None and survey != sample.layout.survey_sha256:
+                    raise ValueError("The workspace survey changed within the recording")
+                survey = sample.layout.survey_sha256
+            received[row.ts] = at
+            previous = row.ts
+        arrivals.append(received)
+
+    odom, objects = arrivals
+    stamps = sorted(odom.keys() & objects.keys())
+    if len(stamps) < 20 or survey is None:
+        raise ValueError("Need at least 20 matching pelvis and load captures to estimate p95")
+    return survey, odom, objects
+
+
+def recorded_delivery(store: Store, profile: KitchenConfig) -> KitchenConfig:
+    """Replay the timing only. Each new virtual exposure still needs an optical fix."""
+    survey, odom, objects = _arrivals(store)
+    if profile.layout is None or survey != profile.layout.survey_sha256:
+        raise ValueError("Recording and delivery need the same survey")
+    origin = min(odom.keys() & objects.keys())
+    ticks = SETTLE + profile.ticks + RELEASE
+    frames: list[FrameArrival | None] = [None] * ticks
+    stamps = sorted(odom.keys() | objects.keys())
+    if stamps[-1] - origin < (ticks - 1) / HZ:
+        raise ValueError(f"Record at least {ticks / HZ:g} seconds after the first paired fix")
+
+    # A Unix timestamp stored as a double can land on either side of a
+    # half-tick. Bin at microsecond precision, with ties going forward.
+    period_us = 1_000_000 // HZ
+
+    def delay(received: float | None, tick: int) -> int | None:
+        if received is None:
+            return None
+        # The first paired capture primes the policy. Thereafter use the
+        # nearest exposure tick and never release an update before receipt.
+        arrived = round((received - origin) * 1_000_000)
+        return (arrived + period_us - 1) // period_us - tick if tick else 0
+
+    for stamp in stamps:
+        if stamp < origin:
+            continue
+        tick = (round((stamp - origin) * 1_000_000) + period_us // 2) // period_us
+        if tick >= ticks:
+            break
+        if frames[tick] is not None:
+            raise ValueError(
+                "Multiple exposures in one 50 Hz capture slot. Use a slower camera recording"
+            )
+
+        frames[tick] = FrameArrival(delay(odom.get(stamp), tick), delay(objects.get(stamp), tick))
+    return KitchenConfig.model_validate(
+        {
+            **profile.model_dump(),
+            "camera_hz": HZ,
+            "camera_delay_ticks": 0,
+            "camera_timeline": CameraTimeline(survey_sha256=survey, frames=tuple(frames)),
+        }
+    )

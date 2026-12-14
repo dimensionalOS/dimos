@@ -67,6 +67,7 @@ from dimos.robot.unitree.g1.tin_program import DIAMETER, HEIGHT, TINS
 from dimos.robot.unitree.g1.tote_actions import SMALL_TOTE, SURVEYED_TOTE
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import (
+    WorkspaceEstimate,
     WorkspaceReading,
     WorkspaceVision,
     simulated_calibration,
@@ -108,10 +109,12 @@ class _Dispatch:
     pending: deque[Action] = field(default_factory=deque)
     current: ActionResult | None = None
     next_tick: int = SETTLE
+    pickup_blocked: str | None = None
+    pickup_revision: str | None = None
 
     def send(self, provider: ActionProvider) -> None:
         context = provider.action_context()
-        if self.current is None:
+        if self.current is None and not self.pending:
             if self.observed_delivery:
                 # Bind to measured identity, never to the USD body or grader.
                 eligible = [o for o in context.objects if "destination" in o.destinations]
@@ -139,6 +142,22 @@ class _Dispatch:
                 raise ValueError(f"No measured approach to {pick.target} after delivery")
             self.pending.extend((offer.via, pick))
             self.revisit = None
+        # A newly reacquired track can need a few frames at rest. Wait for
+        # the bound offer before issuing the first command, never retry it.
+        self.pickup_blocked = None
+        if self.observed_delivery and self.current is None and self.revisit is None:
+            if self.pickup_revision is not None and context.revision != self.pickup_revision:
+                raise ValueError("Selection expired while waiting for the initial pickup")
+            action = self.pending[0]
+            offer = next(
+                (o for o in context.offers if (o.verb, o.target) == (action.verb, action.target)),
+                None,
+            )
+            if offer and offer.reason and self.next_tick < SETTLE + HZ:
+                self.pickup_blocked = offer.reason
+                self.pickup_revision = context.revision
+                self.next_tick += 1
+                return
         action = self.pending.popleft()
         context.resolve(action, context.revision)
         self.current = provider.start_action(action, context.revision)
@@ -384,7 +403,8 @@ class KitchenSubject(EvalSubject):
                 revisit=_DELIVER_TOTE.steps[0] if settings.scenario == "repick" else None,
             )
         release = None if dispatch else SETTLE + settings.ticks
-        pending_frames: deque[tuple[int, WorkspaceReading]] = deque()
+        pending_roots: deque[tuple[int, Odometry]] = deque()
+        pending_loads: deque[tuple[int, WorkspaceEstimate]] = deque()
         origin = io.stamp
         for tick in range(SETTLE + settings.ticks + RELEASE):
             if expired():
@@ -403,7 +423,8 @@ class KitchenSubject(EvalSubject):
             io.stamp = stamp
             grading.clear()
             scene.observations.transport.publish(frame)
-            odometry: Odometry | None
+            fallen = False
+            reading = None
             if camera is None:
                 odometry = plant.body.odometry(
                     np.r_[state.position, state.quat[[1, 2, 3, 0]]],
@@ -411,32 +432,32 @@ class KitchenSubject(EvalSubject):
                     stamp,
                 )
                 io.feedback(state, odometry)
+                fallen = odometry.position.z < 0.65
                 io.hands(frame)
             else:
                 joints, imu = feedback.read(frame, stamp)
                 if settings.feedback_noise:
                     joints, imu = settings.feedback_noise.apply(joints, imu, tick)
                 motors = io.hands(frame, measured=True)
-                if settings.exposure(tick):
+                if (arrival := settings.frame_arrival(tick)) is not None:
                     color, depth = camera.capture(data, stamp)
                     reading = vision.observe(
                         color, depth, imu, joints, motors["left"], motors["right"]
                     )
                     estimates.append(reading, ts=stamp)
-                    readings.append(reading)
-                    # The policy starts on its first localized pose. Later exposures
-                    # arrive with their original capture time, including missed tags.
-                    due = tick + settings.camera_delay_ticks if tick else 0
-                    pending_frames.append((due, reading))
-                arrived = (
-                    pending_frames.popleft()[1]
-                    if pending_frames and pending_frames[0][0] <= tick
-                    else None
-                )
-                odometry = arrived.odometry if arrived else None
-                io.publish_sensors(joints, imu, odometry)
-                if arrived and arrived.load:
-                    controller.workspace_estimate.transport.publish(arrived.load)
+                    if reading.odometry is not None and arrival.pelvis is not None:
+                        pending_roots.append((tick + arrival.pelvis, reading.odometry))
+                    if reading.load is not None and arrival.load is not None:
+                        pending_loads.append((tick + arrival.load, reading.load))
+                io.publish_sensors(joints, imu, None)
+                # Several frames can arrive between two body updates. Drain
+                # each topic in order, without restamping a stale reading.
+                while pending_roots and pending_roots[0][0] <= tick:
+                    odometry = pending_roots.popleft()[1]
+                    controller.g1_odom.transport.publish(odometry)
+                    fallen |= odometry.position.z < 0.65
+                while pending_loads and pending_loads[0][0] <= tick:
+                    controller.workspace_estimate.transport.publish(pending_loads.popleft()[1])
             if tick < HZ:
                 controller.left_gripper_command.transport.publish(Float32(data=1.0))
                 controller.right_gripper_command.transport.publish(Float32(data=1.0))
@@ -543,14 +564,17 @@ class KitchenSubject(EvalSubject):
                 tuple(pinches),
                 control_pelvis=root_input,
                 control_load=load_input,
+                pickup_blocked=dispatch.pickup_blocked if dispatch else None,
             )
             trace.append(sample, ts=stamp)
             samples.append(sample)
+            if reading is not None:
+                readings.append(reading)
             if issue:
                 return issue
             # Even the early abort must use the localization delivered to
             # the controller. An occlusion expires through its normal watchdog.
-            if odometry is not None and odometry.position.z < 0.65:
+            if fallen:
                 return "pelvis below 65 cm"
         return (
             None

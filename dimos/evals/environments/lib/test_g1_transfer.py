@@ -43,7 +43,7 @@ from dimos.evals.environments.lib.g1_transfer import (
     identify_transfer,
     identify_workspace,
 )
-from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming
+from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming, recorded_delivery
 from dimos.evals.suites.g1_workspace import CAMERA, FIRST, MEASUREMENTS, SECOND
 from dimos.imitation.dataprep.schema import Episode
 from dimos.memory.store.sqlite import SqliteStore
@@ -143,14 +143,14 @@ def test_slow_camera_is_graded_only_against_matching_capture_times() -> None:
     assert workspace_metrics(config, samples, readings[:-1])["issues"]
 
 
-def _record_fixes(db: SqliteStore, *, damaged: str = "") -> None:
+def _record_fixes(db: SqliteStore, *, damaged: str = "", late_delay_s: float = 0.051) -> None:
     odom = db.stream("odom", Odometry, codec="lcm")
     loads = db.stream("workspace_estimate", WorkspaceEstimate, codec="pickle")
     for i in range(48):
         stamp = 1.0 + i / 40
         # The recorder sees the slower of the two topics 22 or 33 ms after capture.
         # The later interval deliberately disagrees with that estimate.
-        delay = 0.051 if i >= 24 else 0.033 if i % 4 == 0 else 0.022
+        delay = late_delay_s if i >= 24 else 0.033 if i % 4 == 0 else 0.022
         pose = Odometry(ts=stamp, frame_id="workspace", pose=Pose(position=[0, 0, 0.78]))
         estimate = WorkspaceEstimate(
             ts=stamp,
@@ -469,3 +469,36 @@ def test_heading_fits_waist_and_body_and_rejects_late_drift(tmp_path: Path, drif
     assert abs(math.remainder(fit.imu_yaw_rad - target, math.tau)) < 0.02
     assert fit.check_yaw_error_rad < 0.015
     assert fit.max_marker_motion_m < 0.01
+
+
+def test_recorded_trace_replays_gaps_and_same_tick_arrivals(tmp_path: Path) -> None:
+    profile = _fit(tmp_path).delivery(FIRST, CAMERA)
+    with SqliteStore(path=tmp_path / "trace.db") as db:
+        _record_fixes(db, late_delay_s=0.022)
+        with pytest.raises(ValueError, match="at least 73 seconds"):
+            recorded_delivery(db, profile)
+        # One more matched pair after the long gap. The trace must retain
+        # that gap, never loop or repeat one of the poses.
+        for key in ("odom", "workspace_estimate"):
+            source = db.streams[key]
+            original = next(iter(source)).data
+            later = (
+                Odometry(ts=76.0, frame_id="workspace", pose=original.pose)
+                if key == "odom"
+                else original.model_copy(update={"ts": 76.0})
+            )
+            source.append(later, ts=76.0, tags={"reception_ts": 76.03})
+        replay = recorded_delivery(db, profile)
+        with pytest.raises(ValueError, match="same survey"):
+            recorded_delivery(db, profile.model_copy(update={"layout": SECOND}))
+    assert replay.camera_timeline
+    assert KitchenConfig.model_validate_json(replay.model_dump_json()) == replay
+    assert replay.frame_arrival(0) == (0, 0)
+    assert replay.frame_arrival(1) == (1, 2)
+    assert replay.frame_arrival(2) is None
+    assert replay.frame_arrival(3) == (1, 0)
+    last = replay.frame_arrival(58)
+    assert last is not None and last.load is None
+    assert not any(replay.exposure(tick) for tick in range(60, 3000))
+    with pytest.raises(ValueError, match="fixed rate"):
+        KitchenConfig.model_validate({**replay.model_dump(), "camera_delay_ticks": 1})

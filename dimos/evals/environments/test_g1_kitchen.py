@@ -149,6 +149,22 @@ def test_delivery_rejects_an_unload_between_clean_sensor_frames(
     assert "Missing" in str(_landing_issue(landing, landing[-1], "tote_sand", None))
 
 
+def test_initial_offer_wait_never_masks_a_contact_or_a_missing_receipt(
+    repick: list[KitchenSample],
+) -> None:
+    carry = replace(repick[2], carry_pad_min_n=(8.0,) * SOLVES)
+    delivery = [*repick[:2], carry, *([repick[3]] * RELEASE)]
+    waiting = replace(repick[0], receipt=None, pickup_blocked="Load is settling")
+    assert _repick_checks([waiting, *delivery], repick=False) == []
+    collision = replace(waiting, fixture_force_n=2.0)
+    assert "contact with a fixture" in _repick_checks([collision, *delivery], repick=False)[0]
+    gap = [*delivery[:2], waiting, *delivery[2:]]
+    assert "Unexpected pickup wait" in _repick_checks(gap, repick=False)[0]
+    assert "Invalid wait" in _repick_checks([waiting] * (HZ + 1) + delivery, repick=False)[0]
+    assert "Invalid wait" in _repick_checks([waiting, *repick])[0]
+    assert _repick_checks([replace(waiting, pickup_blocked=None), *delivery], repick=False)
+
+
 def test_pad_force_diagnostic_spans_two_controller_frames(repick: list[KitchenSample]) -> None:
     carry = repick[2]
     samples = [

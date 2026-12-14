@@ -29,7 +29,7 @@ from dimos.evals.environments.g1_kitchen import HZ, POLICY, SOLVES, KitchenConfi
 from dimos.evals.environments.lib.g1_effort import Array, EffortCheck, check_effort
 from dimos.evals.environments.lib.g1_plant import FeedbackNoise
 from dimos.evals.environments.lib.load_dynamics import LoadDynamics
-from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming
+from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming, recorded_delivery
 from dimos.imitation.dataprep.schema import Episode
 from dimos.manipulation.grasping.tote import TableFixture
 from dimos.memory.store.base import Store
@@ -433,6 +433,11 @@ def main() -> None:
     timing.add_argument("recording", type=Path)
     timing.add_argument("delivery", type=Path)
     timing.add_argument("output", type=Path)
+    timing.add_argument(
+        "--timeline",
+        action="store_true",
+        help="Also export the recording's individual frame arrivals for one full trial",
+    )
     for mode in (capture, sensors):
         mode.add_argument(
             "--heading",
@@ -449,11 +454,16 @@ def main() -> None:
         profile = KitchenConfig.model_validate_json(args.delivery.read_bytes())
         with SqliteStore(path=args.recording, read_only=True) as db:
             timing_fit = WorkspaceTiming.measure(db)
+            recorded = recorded_delivery(db, profile) if args.timeline else None
         typical = timing_fit.apply(profile)
         slow = timing_fit.apply(profile, slow=True)
         args.output.mkdir(parents=True, exist_ok=False)
         (args.output / "timing.json").write_text(timing_fit.model_dump_json(indent=2) + "\n")
         _write_deliveries(args.output, typical, slow)
+        if recorded:
+            (args.output / "recorded.json").write_text(
+                recorded.model_dump_json(exclude={"output_root"}) + "\n"
+            )
         return
     layout = TableFixture.model_validate_json(args.layout.read_bytes())
     raw = args.measurements.read_bytes()
