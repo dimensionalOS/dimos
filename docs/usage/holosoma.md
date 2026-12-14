@@ -359,13 +359,13 @@ regressions cover all three Holosoma variants, published history and rejection.
 Simulator actuator tests cover force equivalence and total force saturation;
 this does not establish hardware or headset acceptance.
 
-By default Global
-inputs come from simulator-truth pelvis odometry in the configured episode/odom
-frame; its child-frame linear velocity is rotated into that frame. The pelvis
-IMU supplies body angular velocity. Frame names and monotonically increasing
-capture stamps are checked, and root receipt expiry latches a stop.
-Root and encoder publications are currently sampled independently. A live Mocap
-input diagnostic measured a 10 ms median and 22 ms maximum difference between
+The surveyed GlobalMocap task gets pelvis odometry from `WorkspaceLocalizer`.
+The original simulator comparison below uses `localization=truth`. Both
+rotate the child-frame linear velocity into the configured world frame.
+The pelvis IMU supplies body angular velocity. The controller checks frame
+names and capture stamps. Expired root feedback latches a stop.
+Root and encoder publications are sampled independently. A live Mocap
+comparison measured a 10 ms median and 22 ms maximum difference between
 the latest received root and encoder capture stamps at motor-message receipt.
 This is an external measurement, not an exact trace of the task's input snapshot.
 Capture alignment and its effect on moving FK remain pending qualification; receipt
@@ -398,7 +398,8 @@ only between samples at most 20 ms apart, and removes the moving torso-to-IMU
 mount using the existing Pinocchio FK. It is an odometry conversion module;
 it owns no actuators or policy state. Its `status` RPC explains missing or
 rejected data. It publishes a distinct pelvis-odometry stream without changing
-the existing TF tree. The ordinary policy blueprint still uses simulator truth.
+the existing TF tree. This validation option is separate from the
+camera-based workspace localization used for the transfer.
 
 Point-LIO's pose and deskewed cloud describe the **lidar's IMU origin**, not the
 optical scan origin. Its internal linear velocity is world-expressed; the native

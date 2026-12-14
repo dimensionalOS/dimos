@@ -20,7 +20,7 @@
     0.131
   ],
   "feedback_gain": 0.7,
-  "max_corrections": 2,
+  "max_corrections": 3,
   "settle_seconds": 0.5,
   "close_seconds": 2,
   "release_seconds": 1,
@@ -119,24 +119,24 @@
         117
       ],
       [
-        -0.71296,
-        1.69402,
-        116
+        -0.723,
+        1.7,
+        114
       ],
       [
-        -0.8034768174937782,
-        1.8109629883963931,
-        108
+        -0.817,
+        1.821,
+        104
       ],
       [
-        -0.8905653433386904,
-        1.915443814026422,
-        99
+        -0.89,
+        1.928,
+        95
       ]
     ],
     "step_seconds": 0.54,
-    "swing_height": 0.094,
-    "double_support": 0.16,
+    "swing_height": 0.087,
+    "double_support": 0.14,
     "hand_sway_fraction": 0.28,
     "counter_rise": 0.14,
     "hover_clearance": 0.078,
