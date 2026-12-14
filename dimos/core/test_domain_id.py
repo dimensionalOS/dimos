@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from contextlib import ExitStack
 import json
 import os
@@ -37,8 +36,6 @@ import zenoh
 from dimos.cli.dimos import main as cli_main
 from dimos.core import domain_id
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprints import autoconnect
-from dimos.core.core import rpc
 from dimos.core.domain_id import (
     DDS_MAX_DOMAIN_ID,
     DEFAULT_LCM_PORT,
@@ -54,8 +51,6 @@ from dimos.core.domain_id import (
 )
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
-from dimos.core.stream import In, Out
 from dimos.core.transport_factory import make_transport, transport_topic
 from dimos.msgs.std_msgs.String import String
 from dimos.protocol.pubsub.impl.zenohpubsub import Zenoh
@@ -81,95 +76,6 @@ class _DummyConfig(ModuleConfig):
 
 class _DummyModule(Module):
     config: _DummyConfig
-
-
-class _TalkerConfig(ModuleConfig):
-    label: str = "a"
-
-
-class _Talker(Module):
-    config: _TalkerConfig
-    chatter: Out[String]
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def _run(self) -> None:
-        while not self._stop.wait(0.05):
-            self.chatter.publish(String(self.config.label))
-
-    @rpc
-    def worker_pid(self) -> int:
-        return os.getpid()
-
-    @rpc
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-            self._thread = None
-        super().stop()
-
-
-class _Listener(Module):
-    chatter: In[String]
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._lock = threading.Lock()
-        self._messages: list[str] = []
-        self._unsub: Callable[[], None] | None = None
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-        self._unsub = self.chatter.subscribe(self._on_msg)
-
-    def _on_msg(self, msg: String) -> None:
-        with self._lock:
-            self._messages.append(msg.data)
-
-    @rpc
-    def received(self) -> list[str]:
-        with self._lock:
-            return list(self._messages)
-
-    @rpc
-    def worker_pid(self) -> int:
-        return os.getpid()
-
-    @rpc
-    def stop(self) -> None:
-        if self._unsub is not None:
-            self._unsub()
-            self._unsub = None
-        super().stop()
-
-
-class _ProbeNativeConfig(NativeModuleConfig):
-    executable: str = ""
-    output_file: str = ""
-    log_format: LogFormat = LogFormat.TEXT
-
-
-class _ProbeNative(NativeModule):
-    config: _ProbeNativeConfig
-    chatter: In[String]
-
-
-_pinned_empty_domain_bp = autoconnect(
-    _Talker.blueprint(label="from-pinned"),
-    _Listener.blueprint(),
-).global_config(domain_id="", n_workers=1, viewer="none")
 
 
 def _make_git_worktrees(root: Path) -> tuple[Path, Path, Path, Path]:
@@ -459,7 +365,7 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.global_config import global_config
-from dimos.core.test_domain_id import _Listener, _ProbeNative, _Talker
+from dimos.utils.testing.domain_modules import _Listener, _ProbeNative, _Talker
 
 label, native_exe, native_out, ready_file = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 stop_event = threading.Event()
@@ -530,7 +436,7 @@ _DUPLICATE_STACK_CHECK = """
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.core.test_domain_id import _Listener
+from dimos.utils.testing.domain_modules import _Listener
 
 ModuleCoordinator.build(
     autoconnect(_Listener.blueprint()).global_config(n_workers=1, viewer="none"),
@@ -1212,7 +1118,7 @@ def test_blueprint_pinning_empty_domain_auto_binds_same_checkout_tools(tmp_path:
         "Metadata-Version: 2.1\nName: test-pinned-pkg\nVersion: 0.1.0\n"
     )
     (dist_info / "entry_points.txt").write_text(
-        "[dimos.blueprints]\npinned-empty = dimos.core.test_domain_id:_pinned_empty_domain_bp\n"
+        "[dimos.blueprints]\npinned-empty = dimos.utils.testing.domain_modules:_pinned_empty_domain_bp\n"
     )
 
     py_path = os.pathsep.join(
@@ -1373,7 +1279,7 @@ def test_pinned_blueprint_with_grouped_env_override_is_not_recorded_as_blueprint
         "Metadata-Version: 2.1\nName: test-pinned-pkg\nVersion: 0.1.0\n"
     )
     (dist_info / "entry_points.txt").write_text(
-        "[dimos.blueprints]\npinned-empty = dimos.core.test_domain_id:_pinned_empty_domain_bp\n"
+        "[dimos.blueprints]\npinned-empty = dimos.utils.testing.domain_modules:_pinned_empty_domain_bp\n"
     )
 
     py_path = os.pathsep.join(
