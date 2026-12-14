@@ -1,10 +1,6 @@
 name: gpu-health
 
-# Daily: main set up on a gpu-warm runner as for a PR, then checked by
-# bin/ci/check-gpu-env (GPU, CUDA, WebGL on the GPU, browsers, native toolchains).
-# A failure, or a job no runner takes, files a ci-alerts issue, or comments on
-# the open one when what fails changes; a pass closes it. PRs that change the
-# check run it too, without the issue.
+# Daily check that GPU runners are configured correctly.
 
 on:
   schedule:

@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# Get this checkout ready for every test and every feature: all dependency groups
-# and extras, the LFS files and test data, the native builds, the DimSim and web
-# frontends, and the Playwright browsers.
-#
-# The review workflow runs this for each PR on the gpu-warm runners. Their hosts
-# also run it on main to keep a warm copy, and each job starts from a snapshot of
-# that copy, so only what the PR changes is downloaded, installed or built.
-#
-# GH_TOKEN, if set, is sent with the LFS downloads and nothing else.
+# Regularly executed on the runners to sync the golden copy of the repo.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
