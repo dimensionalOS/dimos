@@ -42,6 +42,7 @@ class CameraConfig:
     # What the camera has. A missing image is neither rendered nor published.
     color: bool = True
     depth: bool = True
+    stamp_tolerance: float | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.min_depth_m < self.max_depth_m:

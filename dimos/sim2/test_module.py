@@ -291,3 +291,25 @@ def test_incremental_delivery_preserves_independent_full_samples(make_sim):
     snapshot = sim.snapshot()
     assert not snapshot.incremental
     assert snapshot.header.sequence >= packets[-1].header.sequence
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing_source", "negative_time", "missing_basis", "empty_window"]
+)
+def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(make_sim, command, damage):
+    sim = make_sim()
+    action = command(sim.inspect().header)
+    action.apply_at_ns += 5_000_000_000
+    action.valid_until_ns += 5_000_000_000
+    if damage == "missing_source":
+        action.header.source_id = ""
+    if damage == "negative_time":
+        action.header.time_ns = -1
+    if damage == "missing_basis":
+        action.based_on_time_ns = -1
+    if damage == "empty_window":
+        action.valid_until_ns = action.apply_at_ns
+    sim.submit(action)
+    wait_until(lambda: sim.status()["rejected_commands"] == 1, timeout=2)
+    assert sim.status()["accepted_commands"] == 0
+    assert sim.status()["status"] == "running"
