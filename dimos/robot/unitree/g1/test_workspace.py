@@ -271,6 +271,29 @@ def test_failed_measurements_do_not_inherit_the_last_estimate(
         assert b.odometry and not b.load
 
 
+def test_pelvis_reacquisition_requires_two_consistent_new_captures(
+    layout: TableFixture, camera: OverheadCamera
+) -> None:
+    vision = WorkspaceVision(simulated_calibration(layout), layout, "base_link", camera.info)
+    marks = targets(vision.tracker)
+    original, rotation = marks[8]
+
+    def observe(ts: float, shift: float) -> Odometry | None:
+        marks[8] = (np.add(original, (shift, 0, 0)), rotation)
+        return vision.observe(
+            *camera.capture(ts, ts - 4.0, marks), *posture(ts), None, None
+        ).odometry
+
+    assert observe(4, 0)
+    assert not observe(4.5, 0.25)
+    assert not observe(4.5, 0.25)
+    assert not observe(4.52, 0.10)
+    recovered = observe(4.54, 0.25)
+    assert recovered and recovered.ts == 4.54
+    assert recovered.x == pytest.approx(0.0, abs=0.005)
+    assert np.linalg.norm([recovered.vx, recovered.vy, recovered.vz]) < 0.2
+
+
 def test_measured_site_preserves_identity_and_rejects_another_routine(layout: TableFixture) -> None:
     assert layout.roles
     site = PickupSite.surveyed(layout.roles)

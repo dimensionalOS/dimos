@@ -299,7 +299,13 @@ class WorkspaceTracker:
         if self._pelvis:
             ts, previous = self._pelvis[-1]
             dt = marker.ts - ts
-            if dt <= 0 or dt > 0.15 or np.linalg.norm(position - previous) > 0.01 + 2.0 * dt:
+            if dt > 0.15:
+                # The control task independently latches an expired root.
+                # Resume monitoring only after two new consistent captures.
+                self._pelvis.clear()
+                self._pelvis.append((marker.ts, position))
+                raise ValueError("Reacquiring pelvis after a gap. Waiting for a second capture")
+            if dt <= 0 or np.linalg.norm(position - previous) > 0.01 + 2.0 * dt:
                 raise ValueError("Lost pelvis track or discontinuous position")
             velocity = (position - previous) / dt
         self._pelvis.append((marker.ts, position))
