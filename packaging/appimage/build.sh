@@ -75,6 +75,8 @@ site_packages() { "$PY" -c 'import sysconfig; print(sysconfig.get_path("purelib"
 download() { [[ -f "$2" ]] || { curl -fL -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 # rows <file.tsv>: the rows below the header.
 rows() { tail -n +2 "$HERE/$1"; }
+# data_path <path>: a path in an unpacked archive of data.tsv, which is below the archive's hash.
+data_path() { echo "$APPDIR"/opt/data/*/"$1"; }
 
 # The pinned Deno goes into the image. It also builds the SDK and the cockpit, which
 # the wheel build copies. These are the commands of .github/actions/build-cockpit.
@@ -212,33 +214,37 @@ stage_syslibs() {
   ls "$APPDIR/usr/lib"
 }
 
-# check_data.py stops the build while a row of data.tsv is not reviewed.
+# check_data.py stops the build while a row of data.tsv is not reviewed, or while the code
+# does not name its archive. Each archive is unpacked into opt/data/<hash>, the layout that
+# DIMOS_DATA_DIR reads. The hash is the first 32 digits of the archive's SHA-256.
 stage_data() {
-  log "data: the reviewed LFS archives"
-  local archives archive
-  git -C "$REPO" lfs pull --exclude="" \
-    --include="$(rows data.tsv | cut -f1 | sed 's|.*|data/.lfs/&.tar.gz|' | paste -sd,)"
-  archives="$("$PY" "$HERE/check_data.py" --build-inputs)"
+  log "data: the reviewed archives of the data bucket"
+  local url hashes sha256 archive
+  url="$(sed -n 's/^DATA_URL = "\(.*\)"$/\1/p' "$REPO/dimos/utils/data.py")"
+  [[ -n "$url" ]] || die "no DATA_URL in dimos/utils/data.py"
+  hashes="$("$PY" "$HERE/check_data.py" --build-inputs)"
   rm -rf "$APPDIR/opt/data"
-  mkdir -p "$APPDIR/opt/data"
-  while read -r archive; do
-    tar -xzf "$archive" -C "$APPDIR/opt/data" --warning=no-unknown-keyword
-  done <<<"$archives"
+  while read -r sha256; do
+    archive="$CACHE/data-$sha256.tar.gz"
+    download "$url/${sha256:0:32}.tar.gz" "$archive"
+    echo "$sha256  $archive" | sha256sum --check --quiet
+    mkdir -p "$APPDIR/opt/data/${sha256:0:32}"
+    tar -xzf "$archive" -C "$APPDIR/opt/data/${sha256:0:32}" --warning=no-unknown-keyword
+  done <<<"$hashes"
   add_data_notices
   /usr/bin/du -sh "$APPDIR/opt/data"
 }
 
 # Licence files for the archives that hold none. THIRD_PARTY.md lists them.
 add_data_notices() {
-  local data="$APPDIR/opt/data"
-  cp "$HERE/notices/groot.LICENSE" "$data/groot/LICENSE"
-  echo 'Licensed by NVIDIA Corporation under the NVIDIA Open Model License' > "$data/groot/Notice.txt"
-  cp "$HERE/notices/piper.LICENSE" "$data/piper/LICENSE"
-  cp "$data/go2_sim/unitree_go2/LICENSE" "$data/g1_urdf/LICENSE"
-  cp "$data/xarm7/LICENSE" "$data/xarm6/LICENSE"
-  cp "$data/dual_openyam_abc_box_v2/I2RT_YAM_LICENSE" "$data/yam_description/i2rt/LICENSE"
-  cp /usr/share/common-licenses/Apache-2.0 "$data/yam_description/LICENSE"
-  cp "$(site_packages)"/edgetam_dimos-*.dist-info/licenses/LICENSE "$data/models_edgetam/LICENSE"
+  cp "$HERE/notices/groot.LICENSE" "$(data_path groot)/LICENSE"
+  echo 'Licensed by NVIDIA Corporation under the NVIDIA Open Model License' > "$(data_path groot)/Notice.txt"
+  cp "$HERE/notices/piper.LICENSE" "$(data_path piper)/LICENSE"
+  cp "$(data_path go2_sim)/unitree_go2/LICENSE" "$(data_path g1_urdf)/LICENSE"
+  cp "$(data_path xarm7)/LICENSE" "$(data_path xarm6)/LICENSE"
+  cp "$(data_path dual_openyam_abc_box_v2)/I2RT_YAM_LICENSE" "$(data_path yam_description)/i2rt/LICENSE"
+  cp /usr/share/common-licenses/Apache-2.0 "$(data_path yam_description)/LICENSE"
+  cp "$(site_packages)"/edgetam_dimos-*.dist-info/licenses/LICENSE "$(data_path models_edgetam)/LICENSE"
 }
 
 # A Hugging Face cache with the models of models.tsv, each at its pinned commit.
@@ -320,7 +326,7 @@ stage_check() {
   local site found notice
   for notice in groot/LICENSE groot/Notice.txt piper/LICENSE g1_urdf/LICENSE xarm6/LICENSE \
     yam_description/i2rt/LICENSE yam_description/LICENSE models_edgetam/LICENSE; do
-    [[ -s "$APPDIR/opt/data/$notice" ]] || die "missing data notice: $notice"
+    [[ -s "$(data_path "$notice")" ]] || die "missing data notice: $notice"
   done
   site="$(site_packages)"
   if grep -rIl -e "$OUT" -e "$REPO" "$APPDIR/opt/python/bin" "$site"/*.pth; then

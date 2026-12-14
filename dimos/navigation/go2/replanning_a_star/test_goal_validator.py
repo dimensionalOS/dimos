@@ -23,7 +23,7 @@ from dimos.utils.data import get_data
 
 @pytest.fixture
 def costmap() -> OccupancyGrid:
-    return OccupancyGrid(np.load(get_data("occupancy_simple.npy")))
+    return OccupancyGrid(np.load(get_data("e1cf83464442fb284b6f7ba2752546fc/occupancy_simple.npy")))
 
 
 @pytest.mark.parametrize(
