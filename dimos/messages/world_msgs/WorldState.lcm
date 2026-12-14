@@ -1,9 +1,9 @@
 package world_msgs;
 
 // One acquisition, independent of publication time. A complete packet replaces
-// all rows. A change packet replaces only the named body and joint rows of the
+// all rows. A change packet replaces named body, joint and property rows of the
 // exact base in this (clock_id, epoch, source_id, model_revision). Optional CBOR
-// properties always replace the complete property set. See dimos.sim2.state.
+// properties use (entity_id, key). Layout changes require a complete packet.
 struct WorldState {
     common_msgs.SampleHeader header;
     string model_revision;

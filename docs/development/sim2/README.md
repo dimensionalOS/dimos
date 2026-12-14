@@ -59,7 +59,7 @@ the same schemas. The compact wire layout changes the old LCM fingerprint.
   XYZW, linear and angular velocity, then linear and angular acceleration, in
   world axes at the frame origin. Physical acceleration includes gravity in
   free fall. Joint truth is a standard named `sensor_msgs.JointState` with
-  actuator effort. CBOR properties replace the previous property set.
+  actuator effort. Each full packet replaces the entire set of CBOR properties.
 * `header` carries the simulation clock identity, epoch, source, sequence,
   acquisition time in nanoseconds and frame. A sequence measures physics steps.
   Sampling at a lower rate can skip steps. Host clock changes do not advance or
@@ -67,8 +67,11 @@ the same schemas. The compact wire layout changes the old LCM fingerprint.
 * `publish_changes=True` additionally enables `changes` for subscribers that
   benefit from sparse updates. Subscribe only to that topic on a constrained
   link. It uses the same schema with an explicit base sequence. The publisher
-  compares all fields of each numeric row after dequeue. It sends a complete
-  keyframe on a layout change and every `keyframe_interval` publications.
+  compares every numeric row and the bytes of each property after dequeue.
+  A change packet replaces only the listed rows and property values, keyed
+  by `(entity_id, key)`. Adding, removing or reordering a property or a row
+  triggers a complete keyframe. The publisher also sends a keyframe every
+  `keyframe_interval` publications.
   Independent sensor readers always consume the complete stream.
 
 ```python skip
