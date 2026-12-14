@@ -30,6 +30,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - name: Verify the project is not private
+        shell: python3 {0}
+        run: |
+          import sys
+          import tomllib
+
+          with open("pyproject.toml", "rb") as file:
+              classifiers = tomllib.load(file)["project"]["classifiers"]
+          if "Private :: Do Not Upload" in classifiers:
+              print(
+                  "::error file=pyproject.toml::Releases are paused. The root project is private "
+                  "and requires workspace members that are not on PyPI. dimos stays at its last "
+                  "release."
+              )
+              sys.exit(1)
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
