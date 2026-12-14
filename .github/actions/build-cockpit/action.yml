@@ -1,7 +1,7 @@
 name: build-cockpit
 description: >-
   Canonical web build for release artifacts: install the Deno version pinned
-  in dimos/utils/deno.py, validate the frozen lockfile, and build
+  in packages/dimos-core/python/dimos/utils/deno.py, validate the frozen lockfile, and build
   web/sdk/dist and web/cockpit/dist (shipped in the sdist and copied into
   wheels by setup.py).
 
@@ -14,9 +14,9 @@ runs:
       # sed, not grep -P: macOS (BSD) grep has no -P, and a failed command
       # substitution would silently yield an empty version.
       run: |
-        version=$(sed -n 's/^DENO_VERSION = "\(.*\)"$/\1/p' dimos/utils/deno.py)
+        version=$(sed -n 's/^DENO_VERSION = "\(.*\)"$/\1/p' packages/dimos-core/python/dimos/utils/deno.py)
         if [[ -z "$version" ]]; then
-          echo "::error::could not read DENO_VERSION from dimos/utils/deno.py"
+          echo "::error::could not read DENO_VERSION from packages/dimos-core/python/dimos/utils/deno.py"
           exit 1
         fi
         echo "version=$version" >> "$GITHUB_OUTPUT"

@@ -163,8 +163,8 @@ composed one.
 These parts predate the TypeScript agent and serve dimOS blueprints and Claude Code.
 [Agents](/docs/capabilities/agents/index.md) documents them.
 
-- [annotation.py](/dimos/agents/annotation.py) defines `@skill`, which marks a module method as an RPC and as a tool for a model.
-  [skill_result.py](/dimos/agents/skill_result.py) is its return type. [capabilities.py](/dimos/agents/capabilities.py) keeps two skills that need
+- [annotation.py](/packages/dimos-core/python/dimos/agents/annotation.py) defines `@skill`, which marks a module method as an RPC and as a tool for a model.
+  [skill_result.py](/packages/dimos-core/python/dimos/agents/skill_result.py) is its return type. [capabilities.py](/packages/dimos-core/python/dimos/agents/capabilities.py) keeps two skills that need
   the same capability, such as movement, from running at once.
 - [mcp/](/dimos/agents/mcp/README.md) holds `McpServer`, which serves every `@skill` of a running system as an MCP tool on port 9990,
   and `McpAdapter`, a JSON-RPC client for it.
@@ -174,7 +174,7 @@ These parts predate the TypeScript agent and serve dimOS blueprints and Claude C
   containers: navigation, observation, speech, GPS, person following and more.
 - [Python agent runtime](/docs/usage/agent/runtime.md) is `HarnessRuntime`, the dimOS module the gateway talks to: inventory, stream
   reads, agent modules, events, exports, and SDK preview publication over Zenoh.
-- [agent_spec.py](/dimos/agents/agent_spec.py), [vlm_agent.py](/dimos/agents/vlm_agent.py), [vlm_agent_spec.py](/dimos/agents/vlm_agent_spec.py) and
+- [agent_spec.py](/packages/dimos-core/python/dimos/agents/agent_spec.py), [vlm_agent.py](/dimos/agents/vlm_agent.py), [vlm_agent_spec.py](/dimos/agents/vlm_agent_spec.py) and
   [ollama_agent.py](/dimos/agents/ollama_agent.py) are the Spec and modules of the vision agent. [typesafe/](/dimos/agents/typesafe/) is an agent
   whose input streams become a JSON state that one model request answers typed questions about.
 - [voice_input.py](/dimos/agents/voice_input.py) turns speech into agent text. [llm_trace.py](/dimos/agents/llm_trace.py) captures every provider

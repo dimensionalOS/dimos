@@ -22,7 +22,7 @@ on:
       - web/shared/**
       - web/deno.json
       - web/deno.lock
-      - dimos/utils/deno.py
+      - packages/dimos-core/python/dimos/utils/deno.py
 
 permissions: {}
 
