@@ -2,8 +2,8 @@
 """Relock every module onto the pushed revision that holds this commit's shared code.
 
 The shared code lives in this repository: native/cpp is a flake input of the C++
-modules, native/rust/dimos-module a git dependency of the rust ones, and each
-dimos/messages .lcm file a rust module uses is a flake input of its own (a raw
+modules, packages/dimos-core/crates/dimos-module a git dependency of the rust ones, and
+each packages/dimos-core/msgs .lcm file a rust module uses is a flake input of its own (a raw
 GitHub URL at a revision, written in flake.nix, so this script moves the revision). A change
 there lands while every module still pins the revision before it, and the modules
 keep building against the older code.
@@ -79,6 +79,10 @@ def _rel(path: Path) -> str:
     return path.relative_to(REPO_ROOT).as_posix()
 
 
+def _has_commit(rev: str) -> bool:
+    return bool(_git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", check=False))
+
+
 def tree_at(rev: str, subdir: str) -> str | None:
     """The git tree hash of `subdir` at `rev`, fetching the revision if it is absent.
 
@@ -86,8 +90,9 @@ def tree_at(rev: str, subdir: str) -> str | None:
     that one commit costs under a second; asking for the full history costs 344 MB.
     """
     tree = _git("rev-parse", f"{rev}:{subdir}", check=False)
-    if tree:
-        return tree
+    # A commit that is here has no such path: after a move every pin would fetch it again.
+    if tree or _has_commit(rev):
+        return tree or None
     with _FETCH_LOCK:
         _git("fetch", "--quiet", "--depth", "1", "origin", rev, check=False)
     return _git("rev-parse", f"{rev}:{subdir}", check=False) or None
@@ -185,7 +190,7 @@ def _in_repo_inputs(nodes: dict) -> dict[str, dict]:
     return found
 
 
-# lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/<sha>/dimos/messages/geometry_msgs/Pose.lcm"; ... }
+# lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/<sha>/packages/dimos-core/msgs/geometry_msgs/Pose.lcm"; ... }
 _FILE_INPUT = re.compile(
     rf'"file\+https://raw\.githubusercontent\.com/{OWNER}/{NAME}/(?P<rev>[0-9a-f]{{40}})/(?P<path>[^"]+)"'
 )
@@ -341,7 +346,9 @@ def _stale_pin(manifest: Path, lock: Path) -> list[str]:
             stale.append(f"{name}: Cargo.lock pins {rev[:10]}, Cargo.toml another revision")
         subdir = _crate_dirs().get(name)
         pinned = tree_at(rev, subdir) if subdir else None
-        if subdir is None or (pinned is not None and pinned != tree_at("HEAD", subdir)):
+        # No tree in a commit that is here: the crate sat in another folder then, so the pin moves too.
+        known = pinned is not None or _has_commit(rev)
+        if subdir is None or (known and pinned != tree_at("HEAD", subdir)):
             stale.append(f"{name} @ {rev[:10]}")
     return stale
 
