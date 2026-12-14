@@ -1901,6 +1901,11 @@ provides:
               $ref: '#/components/schemas/Choice'
             type: array
             title: Choices
+          abilities:
+            items:
+              type: string
+            type: array
+            title: Abilities
         additionalProperties: true
         type: object
         required:
@@ -1909,6 +1914,7 @@ provides:
         - description
         - modules
         - choices
+        - abilities
         title: ChoiceOption
         description: 'One option of a choice: the modules it adds, and the choices that apply only while it''s picked.'
       ExecRequest:

@@ -348,6 +348,57 @@ def test_a_blueprint_has_the_abilities_of_the_modules_it_runs() -> None:
     assert by_name == {"pgo-voxel-mapper": ["loop-closure", "mapping"], "cost-mapper": []}
 
 
+def test_a_blueprint_with_modes_has_every_modes_abilities_and_each_option_its_own() -> None:
+    notes = {
+        "robots": {},
+        "abilities": {"lidar-odometry": {}, "navigation": {}, "arm-control": {}},
+        "module_abilities": {
+            "fastlio": ["lidar-odometry"],
+            "planner": ["navigation"],
+            "arm": ["arm-control"],
+        },
+    }
+
+    def module(name: str) -> dict[str, str]:
+        return {"name": name, "class": f"x.{name}", "module": name}
+
+    def option(value: str, modules: list[str], choices: list[Any] | None = None) -> dict[str, Any]:
+        modules_added = [module(name) for name in modules]
+        return {"value": value, "label": value, "description": None} | {
+            "modules": modules_added,
+            "choices": choices or [],
+        }
+
+    arm = {
+        "id": "arm",
+        "label": "arm",
+        "description": None,
+        "display": "checkbox",
+        "default": "off",
+    }
+    arm["options"] = [option("off", []), option("on", ["arm"])]
+    mode = {"id": "mode", "label": "mode", "description": None, "display": "buttons"}
+    mode |= {"default": "coordinator"}
+    mode["options"] = [option("coordinator", []), option("nav", ["planner"], [arm])]
+    cache = {
+        "results": {"r1pro": {"name": "r1pro", "modules": [module("fastlio")], "choices": [mode]}}
+    }
+    found = catalog.blueprints([{"name": "r1pro"}], cache, notes)[0]
+    assert found["abilities"] == ["lidar-odometry", "navigation", "arm-control"]
+    by_value = {
+        option["value"]: option["abilities"]
+        for choice in found["choices"]
+        for picked in [choice] + [nested for o in choice["options"] for nested in o["choices"]]
+        for option in picked["options"]
+    }
+    assert by_value == {
+        "coordinator": [],
+        "nav": ["navigation", "arm-control"],
+        "off": [],
+        "on": ["arm-control"],
+    }
+
+
 def test_every_registered_blueprint_is_annotated() -> None:
     source = annotation_file.load()
     annotated = {name for robot in source["robots"].values() for name in robot["blueprints"]}

@@ -129,6 +129,8 @@ class ChoiceOption(Body):
     description: str | None
     modules: list[ChoiceModule]
     choices: list[Choice]
+    # annotations.yaml abilities picking it gives: its modules' and its nested choices' options'
+    abilities: list[str]
 
 
 class Choice(Body):
@@ -238,7 +240,7 @@ class BlueprintFields(Body, total=False):
     optional_dependency: bool | None
     suggested_extras: list[str]
     scanned_at: str | None
-    # annotations.yaml abilities it has: its modules'
+    # annotations.yaml abilities it has under some pick of its choices: its modules' and every option's
     abilities: list[str]
     # its ChoiceAtoms, labelled by annotations.yaml
     choices: list[Choice]
