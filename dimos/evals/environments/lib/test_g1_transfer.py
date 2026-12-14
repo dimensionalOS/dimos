@@ -29,6 +29,7 @@ from dimos.control.policy_record import PolicyCommandRecord
 from dimos.evals.environments.g1_kitchen import (
     HZ,
     POLICY,
+    ControlPosition,
     KitchenConfig,
     KitchenSample,
     workspace_metrics,
@@ -108,6 +109,8 @@ def test_slow_camera_is_graded_only_against_matching_capture_times() -> None:
                 receipt=None,
                 possession=None,
                 foot_pitch_deg=(0, 0),
+                control_pelvis=ControlPosition(ts - 0.04, (pelvis[0] - 0.012, 0, 0.78)),
+                control_load=ControlPosition(ts - 0.02, FIRST.destination()),
             )
         )
         if tick in expected:
@@ -116,6 +119,11 @@ def test_slow_camera_is_graded_only_against_matching_capture_times() -> None:
     measured = workspace_metrics(config, samples, readings)
     assert not measured["issues"]
     assert measured["pelvis_p95_m"] == 0
+    assert measured["at_control"]["pelvis"]["pairs"] == 10
+    assert measured["at_control"]["pelvis"]["age_p95_s"] == pytest.approx(0.04)
+    assert measured["at_control"]["pelvis"]["position_p95_m"] == pytest.approx(0.012)
+    assert measured["at_control"]["pelvis"]["walk_p95_m"] is None
+    assert measured["at_control"]["load"]["position_p95_m"] == 0
     assert measured["pelvis_pairs"] == measured["expected_captures"] == 6
     assert workspace_metrics(config, samples, readings[1:])["issues"]
     assert workspace_metrics(config, samples, readings[:-1])["issues"]

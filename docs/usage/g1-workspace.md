@@ -58,6 +58,14 @@ A successful action receipt alone is insufficient. Inspect each case's
 grader requires at least 1 N at each of the four pads on every 2 ms
 physics step, including the time between the 50 Hz observations.
 A failed gate stays in the results.
+Read the optical errors under `perception` at exposure time and compare
+them with `perception.at_control`. The latter samples the positions available
+to the task at every command, including ticks without a new frame.
+`age_p95_s` and `max_age_s` refer to the original exposure.
+`walk_p95_m` compares the controller input with the physical position at
+the walking tick. A precise camera can still give a large error here
+when the robot is moving. Earlier recordings lack these extra samples.
+
 Read `resting_at_destination` separately. It checks the last second of
 physical support, pose and clearance from the robot, even when an earlier
 gate failed. The final XY error can be small while the robot still holds

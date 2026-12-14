@@ -59,6 +59,14 @@ RELEASE = HZ
 
 
 @dataclass(frozen=True)
+class ControlPosition:
+    """Position seen by the policy on this tick, with the original sensor timestamp."""
+
+    capture_s: float
+    position_m: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
 class KitchenSample:
     """One controller frame with the ten subsequent solver observations."""
 
@@ -75,6 +83,8 @@ class KitchenSample:
     # Minimum over four independently summed pad forces on each physics step.
     # This additional diagnostic is never published as controller feedback.
     carry_pad_min_n: tuple[float, ...] = ()
+    control_pelvis: ControlPosition | None = None
+    control_load: ControlPosition | None = None
 
 
 class SetupError(BaseModel):
@@ -709,12 +719,46 @@ def _carry_contacts(samples: Sequence[KitchenSample]) -> dict[str, Any]:
     }
 
 
+def _control_errors(samples: Sequence[KitchenSample], item: str) -> dict[str, Any]:
+    """Compare the policy's current input to the plant at use, including held frames."""
+    pelvis: list[tuple[float, float, bool]] = []
+    load: list[tuple[float, float, bool]] = []
+    for row in samples:
+        walking = bool(row.receipt and row.receipt.phase == "walk")
+        obj = row.objects.get(item)
+        for signal, truth, errors in (
+            (row.control_pelvis, row.pelvis, pelvis),
+            (row.control_load, obj.object_position if obj else None, load),
+        ):
+            if signal is None or truth is None:
+                continue
+            age = row.time - signal.capture_s
+            error = float(np.linalg.norm(np.subtract(signal.position_m, truth)))
+            if age < -1e-6 or not np.isfinite((age, error)).all():
+                raise ValueError("Invalid position or future capture in the controller trace")
+            errors.append((max(age, 0.0), error, walking))
+
+    result: dict[str, Any] = {}
+    for name, rows in (("pelvis", pelvis), ("load", load)):
+        if rows:
+            ages, distance, walk = np.array(rows).T
+            moving = distance[walk.astype(bool)]
+            result[name] = {
+                "pairs": len(rows),
+                "age_p95_s": float(np.percentile(ages, 95)),
+                "max_age_s": float(np.max(ages)),
+                "position_p95_m": float(np.percentile(distance, 95)),
+                "walk_p95_m": float(np.percentile(moving, 95)) if len(moving) else None,
+            }
+    return result
+
+
 def workspace_metrics(
     config: KitchenConfig,
     samples: Sequence[KitchenSample],
     readings: Sequence[WorkspaceReading],
 ) -> dict[str, Any]:
-    """Compare the exact estimates sent to the policy to simultaneous plant samples."""
+    """Separate optical accuracy at capture from the controller's actual inputs at use."""
     pelvis, load, attitude, force = [], [], [], []
     issues: list[str] = []
     survey, scene = config.survey, config.scene
@@ -772,6 +816,7 @@ def workspace_metrics(
         "load_p95_m": percentile(load),
         "attitude_p95_deg": percentile(attitude),
         "jaw_abs_error_p95_n": percentile(force),
+        "at_control": _control_errors(samples, config.tote_id),
     }
 
 

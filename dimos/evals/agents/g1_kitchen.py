@@ -45,6 +45,7 @@ from dimos.evals.environments.g1_kitchen import (
     RELEASE,
     SETTLE,
     SOLVES,
+    ControlPosition,
     KitchenEnvironment,
     KitchenRun,
     KitchenSample,
@@ -480,6 +481,18 @@ class KitchenSubject(EvalSubject):
                 max(o.finger_forces) >= 3 and o.measured_support < 0.5 for o in objects.values()
             )
             pelvis = tuple(state.position.tolist())
+            # Grade what was available after the policy tick, even on ticks
+            # without a new camera frame. These values never feed the task.
+            root_input = load_input = None
+            if camera is not None:
+                if task.current_root is not None and task.localization.odom is not None:
+                    root_input = ControlPosition(
+                        task.localization.odom.ts, tuple(task.current_root.position.tolist())
+                    )
+                if totes.latest is not None:
+                    load_input = ControlPosition(
+                        totes.last_capture, totes.latest.observation.object_position
+                    )
             chest = tuple(data.xpos[torso].tolist())
             foot_pitch = pitch_deg(left_ankle), pitch_deg(right_ankle)
             poses.append(
@@ -527,6 +540,8 @@ class KitchenSubject(EvalSubject):
                 foot_pitch,
                 fixture_load,
                 tuple(pinches),
+                control_pelvis=root_input,
+                control_load=load_input,
             )
             trace.append(sample, ts=stamp)
             samples.append(sample)
