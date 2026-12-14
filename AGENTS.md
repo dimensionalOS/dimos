@@ -58,7 +58,7 @@ dimos stop             # graceful SIGTERM → SIGKILL
 dimos restart          # stop + re-run with same original args
 ```
 
-The first `--replay` run downloads its recording (`--replay-db`, default `go2_short`) from Git LFS.
+By default, `--replay` downloads `go2_short` from the public `dimos-data` bucket once and reuses it from `~/.cache/dimos/data`. Use `--replay-db` to select another recording.
 Before running a real Go2, follow `docs/platforms/quadruped/go2/setup.md` to connect it and find its IP.
 
 ### Blueprint quick-reference
@@ -409,7 +409,7 @@ CI also runs these checks on every PR; run the row for the code you changed befo
 
 ## Pre-commit & Code Style
 
-Pre-commit runs on `git commit` once the hooks are installed with `pre-commit install` (`scripts/install.sh` does not install them). Includes ruff format/check, license headers, LFS checks.
+Pre-commit runs on `git commit` once the hooks are installed with `pre-commit install` (`scripts/install.sh` does not install them). It runs Ruff, checks license headers and rejects tracked files under `data/`.
 
 **Always activate the venv before committing:** `source .venv/bin/activate`
 
@@ -461,5 +461,5 @@ CI asserts the file is current — if it's stale, CI fails. Externally packaged 
 - Testing: `docs/development/testing.md`
 - CLI / dimos run: `docs/usage/cli.md`
 - Web (cockpit, web SDK, relay): `docs/web/index.md`
-- LFS data: `docs/development/large_file_management.md`
+- Datasets: `docs/development/large_file_management.md`
 - Agent system: `docs/capabilities/agents/`

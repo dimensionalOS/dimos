@@ -54,7 +54,7 @@ class ConeHabitatEnvironment(HabitatEnvironment):
 
     def connection_config(self) -> "HabitatConnectionConfig":
         config = super().connection_config()
-        assets = get_data("cone_eval_assets")
+        assets = get_data("a4df78795a5c5148276d354adb5e1dab/cone_eval_assets")
         config.props = tuple(
             prop._replace(glb_path=str(assets / prop.glb_path)) for prop in config.props
         )
