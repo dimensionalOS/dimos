@@ -357,3 +357,10 @@ class TestDescribeTask:
         assert ("twist_command", "broadcast") in desc["streams"]
         assert "reset_runtime_state" in desc["commands"]
         assert desc["commands"]["reset_runtime_state"]["params"] == ["reactivate"]
+        (parameter,) = desc["commands"]["reset_runtime_state"]["parameters"]
+        # On Python 3.10 get_type_hints wraps annotations with a None default in Optional.
+        assert parameter["type"] in {"bool | None", "Optional[bool]"}
+        assert parameter["name"] == "reactivate"
+        assert parameter["default"] == "None"
+        assert parameter["required"] is False
+        assert parameter["choices"] == [True, False, None]

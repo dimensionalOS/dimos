@@ -38,6 +38,12 @@ def test_camera_config_parses_nested_webcam_settings() -> None:
     assert config.hardware.camera_index == 2
 
 
+@pytest.mark.parametrize("device", ["", "   "])
+def test_empty_device_binding_is_rejected_before_camera_start(device: str) -> None:
+    with pytest.raises(ValueError, match="non-empty device path"):
+        WebcamConfig(camera_index=device)
+
+
 def test_camera_can_stop_before_start() -> None:
     camera = WebcamModule()
 
