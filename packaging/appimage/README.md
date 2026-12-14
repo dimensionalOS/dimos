@@ -90,7 +90,7 @@ the supported targets.
 | Path | Content |
 |---|---|
 | `AppRun` | Sets the environment and runs `dimos`. |
-| `opt/python` | CPython from uv, the locked Python packages for the architecture, the dimos wheel, the PyO3 extensions. |
+| `opt/python` | CPython from uv, the locked Python packages for the architecture, the wheels of dimos and the workspace members, the PyO3 extensions. |
 | `opt/native/<name>/` | Native modules with their libraries. `DIMOS_NATIVE_DIR` |
 | `opt/data` | The archives of [`data.tsv`](data.tsv), each unpacked into `opt/data/<hash>`. `DIMOS_DATA_DIR` |
 | `opt/models` | A Hugging Face cache with the models of [`models.tsv`](models.tsv). `HF_HOME` |
@@ -158,7 +158,7 @@ Check a copy with `sha256sum -c dimos-<version>-<target>.AppImage.sha256`.
 |---|---|
 | `web` | Downloads the pinned Deno, builds the SDK and the cockpit. The wheel build copies them. |
 | `python` | Copies the pinned uv-managed CPython. |
-| `wheel` | Builds the dimos wheel and the PyO3 extension wheels. |
+| `wheel` | Builds the wheels of dimos and the workspace members, and the PyO3 extension wheels. |
 | `deps` | Installs the locked packages, then the wheels. Installs ONNX Runtime for the CPU on ARM and GPU on x86_64. |
 | `relay` | Fills the Deno module cache of the relay. |
 | `native` | Builds the native modules with Nix and copies them out of the Nix store. |
