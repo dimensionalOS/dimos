@@ -55,6 +55,49 @@ dimos run teleop-webxr-openyam --can-port can0 \
   --model-sha256 a1738e266b4188ea13fdffe8b9b394546e93a47345c5f6c232977bc790d69e91
 ```
 
+## Joint correction
+
+An arm's joint encoders can be off from the true joint angles by a few degrees (a zero
+set off true). `--openyamconnection.joint-correction <file>` applies a
+`joint_correction.json` (see `dimos/robot/manipulators/openyam/joint_correction.py`):
+per joint, a fixed offset plus a compliance times the joint's gravity torque. The
+published joint states then carry true angles, and joint and end-effector targets are
+taken as true; the learned tracker keeps working in encoder angles. It is off by default,
+except in `openyam-harness`, which applies `~/.local/state/dimos/arms/openyam/joint_correction.json`
+when it exists.
+[Bring up a new OpenYAM arm](/docs/capabilities/manipulation/openyam_bringup.md) explains
+how to measure it with the cell's cameras.
+
+## Object heights
+
+An object only one camera sees has an unknown height, and the place the robot API measures
+for it rests on that height. `openyam-harness` takes it from the head RealSense's aligned
+depth by default. `--openyamrobotusemodule.height-policy` chooses:
+
+| Policy | Height of a single view |
+|---|---|
+| `depth` (default) | The depth of the camera that sees it, scaled so the table around the object is at the table's height, then the outline lifted by `Detection3DPC.from_depth`: its top. Where the depth comes from is the blueprint choice `depth_type` (below); without depth, a guess. |
+| `agent` | The agent gives it: `locate(..., height=)` and `measure(..., height=)` refuse a single view without one. |
+| `none` | The silhouette's guess, about as tall as it is wide. |
+
+Depth comes from two places. The head's RealSense streams its own when it can. For every other picture the robot API measures (the wrist's always), it asks `DepthPro2` for the depth of that very picture: Apple's Depth Pro 2 H+, a metric monocular model, run once for all cameras in its own uv project (`native/python/depth_pro_2`). It straightens each picture with its calibration and passes the calibrated focal length, so its depth is metric without a scale fit; the table around each object still takes out what is left. Its weights (3.6 GB, downloaded on first start) are licensed for non-commercial research only.
+
+On the cell, from the head at 0.9 m in daylight, Depth Pro 2 H+ put the mallet's top at 75 mm (true 74) and the puck's, through the wrist, at 6 mm (true 6); Depth Anything V2 gave 57 mm and 10 mm with its scale 2-4x off. In a dark room the head's RealSense and Depth Pro 2 both read the mallet at 62-64 mm; the RealSense's infrared stereo does not need the lights. Through the wrist at rest the gripper finger hides the mallet's knob, so no model measures it from there. A picture takes it about a second, and the head's 1280x720 about 5 GB of GPU memory beside SAM 3.
+
+The `depth_type` choice picks the head's depth:
+
+| `--choice depth_type=` | Head depth from |
+|---|---|
+| `camera` (default) | The RealSense, run as `RealSenseCamera`. Needs Nix and the device extrinsic ([bring-up](/docs/capabilities/manipulation/openyam_bringup.md#the-head-cameras-depth)); without them the head is a colour camera, Depth Pro 2 gives its depth, and the log says why. |
+| `model` | Depth Pro 2. |
+
+```bash
+dimos run openyam-harness --can-port can0 --choice depth_type=model
+```
+
+A `height=` the agent passes wins under every policy. Each `Thing` says where its height came
+from in `height_from`: `views`, `depth`, `given` or `guess`.
+
 ## CAN transport
 
 List the selectors accepted on the current host:

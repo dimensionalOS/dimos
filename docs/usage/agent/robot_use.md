@@ -796,8 +796,15 @@ declares, `coordinator_joint_state`, `coordinator_joint_command`, `tf`), the new
 [frontends/watch/watch.ts](/dimos/agents/frontends/watch/watch.ts) with Node (24 or newer), which attaches to the
 newest and every running conversation as a viewer and prints what happens as JSON lines.
 
-A robot gets one by subclassing `LiveViewModule` with its camera inputs and setting `model`, `base_xyz` and
-`tip_frame`.
+`openyam-harness` includes `OpenYamLiveView` at `http://127.0.0.1:7790/`. To watch a harness started without it,
+run it alone beside the harness; it shares the transport and does not claim the coordinator's name:
+
+```bash skip
+python -m dimos.robot.manipulators.openyam.blueprints.live_view
+```
+
+A robot of another kind gets one by subclassing `LiveViewModule` with its camera inputs and setting `model`,
+`base_xyz` and `tip_frame` (see [openyam/live_view.py](/dimos/robot/manipulators/openyam/live_view.py)).
 
 ## Known issues and limits
 
