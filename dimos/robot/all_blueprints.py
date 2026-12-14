@@ -409,6 +409,7 @@ all_modules = {
     "sim-go2-world": "dimos.simulation.go2_sim.world.SimGo2World",
     "sim-hardware-module": "dimos.sim2.hardware.SimHardwareModule",
     "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
+    "sim-module": "dimos.sim2.module.SimModule",
     "sim-scene": "dimos.sim2.scene.SimScene",
     "sim-sensor": "dimos.sim2.devices.SimSensor",
     "simple-phone-teleop": "dimos.teleop.phone.phone_extensions.SimplePhoneTeleop",
