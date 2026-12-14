@@ -370,6 +370,40 @@ residuals reject the fit. Use 500 Hz feedback. Decimation to 250 Hz can
 make adjacent offsets indistinguishable. A separately measured hand delay
 uses the same 2 ms units. The body sweep cannot infer it.
 
+### Replay the observed sensor rate and delay
+
+The recorder stamps each incoming message before it queues the write.
+On a measured recording, `fit` pairs `odom` and `workspace_estimate` by
+their shared exposure time. The later receive time tells us when the
+recorder had both. This measures transport to that subscriber, including
+the camera pipeline. It cannot measure the remaining controller queue.
+The fit window determines the replay. The validation window produces a
+separate check in `fit.json`. Both windows need at least 20 matching pairs.
+
+If the body recording lacks a marked load, supply a separate registered
+shadow recording with `fit --observations "$SHADOW_RECORDING"`. Use a clip
+with the same optical installation and survey. The independent camera
+clip supplies the timing fit. The body recording still supplies the
+actuator fit and check. An intentional synthetic trial without those
+recorded topics retains its scenario's configured timing.
+
+To try a new recording on an already identified plant, run
+
+```bash
+python -m dimos.evals.environments.lib.g1_transfer timing \
+  "$SHADOW_RECORDING" identified/delivery.json timed
+python -m dimos.evals.suites.g1_workspace ./typical --delivery timed/delivery.json
+python -m dimos.evals.suites.g1_workspace ./slow --delivery timed/slow.json
+```
+
+Inspect `timing.json` for the effective rate, unmatched poses, longest gap,
+median, 95th percentile and maximum delay. Replay rounds the accepted pair
+rate to whole hertz. The typical profile rounds the median to the nearest
+20 ms control tick. The slow profile rounds the 95th percentile up. Both
+profiles use a fixed cadence after the initial fix. They approximate a
+recording and omit the original timing jitter. Test blackouts separately.
+An independent timing fit never repairs an invalid actuator recording.
+
 The simulation applies the load mass with proportional inertia scaling,
 the measured sliding coefficient on both sides of the grasp, separate
 body and hand delays, the optical registration and per-hand force scales.

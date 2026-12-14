@@ -27,6 +27,7 @@ from dimos.evals.environments.g1_kitchen import HZ, POLICY, SOLVES, KitchenConfi
 from dimos.evals.environments.lib.g1_effort import Array, EffortCheck, check_effort
 from dimos.evals.environments.lib.g1_plant import FeedbackNoise
 from dimos.evals.environments.lib.load_dynamics import LoadDynamics
+from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming
 from dimos.imitation.dataprep.schema import Episode
 from dimos.manipulation.grasping.tote import TableFixture
 from dimos.memory.store.base import Store
@@ -39,6 +40,8 @@ from dimos.perception.fiducial.registration import (
 from dimos.perception.fiducial.rgbd import MarkerSurvey
 from dimos.robot.unitree.g1.workspace import WorkspaceCalibration, WorkspaceFit, WorkspaceMounts
 from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
+
+MAX_COMMAND_GAP_S = 0.030
 
 
 class BenchEvidence(BaseModel):
@@ -116,36 +119,69 @@ class TransferFit(WorkspaceFit):
     effort: EffortCheck
     hand_delay_steps: int = Field(ge=0, lt=SOLVES)
     hand_delay_source: str = Field(min_length=1)
+    observations: WorkspaceTiming | None = None
+    observation_check: WorkspaceTiming | None = None
 
     def issues(self) -> list[str]:
         """Engineering acceptance for this small rim and 500 Hz simulation, not hardware approval."""
         issues = super().issues()
+        if self.rig.source == "measured" and self.observations is None:
+            issues.append("Measure paired workspace timing before exporting a physical replay")
+        for sample in (self.observations, self.observation_check):
+            if sample and sample.survey_sha256 != self.rig.survey_sha256:
+                issues.append("Observation timing belongs to another survey")
         timing = self.effort
+        if timing.policy != POLICY:
+            issues.append(f"Expected {POLICY} commands, received {timing.policy}")
         if (
-            timing.policy != POLICY
-            or timing.exact_matches != timing.recorded_commands
+            timing.exact_matches != timing.recorded_commands
             or timing.policy_records != timing.recorded_commands
-            or len(timing.fit_rmse_nm) != SOLVES
-            or timing.effective_delay_s != int(np.argmin(timing.fit_rmse_nm)) / (SOLVES * HZ)
-            or timing.validation_excluded > timing.validation_rows * 0.1
-            or timing.fit_excluded > timing.fit_rows * 0.1
             or timing.missing_sequences
-            or timing.discontinuities_s
-            or min(timing.fit_rows, timing.validation_rows) < 100
-            or timing.validation_rmse_nm > timing.validation_baseline_rmse_nm + 1e-6
-            or timing.validation_rmse_nm > 1.0
-            # A change in latency can still beat zero delay. Reject a large
-            # jump from the training residual, allowing 0.25 Nm for noise.
-            or timing.validation_rmse_nm > max(0.25, 2 * min(timing.fit_rmse_nm))
-            or np.partition(timing.fit_rmse_nm, 1)[1] - min(timing.fit_rmse_nm) < 0.001
         ):
-            issues.append("Unreliable actuator alignment or poor held-out torque prediction")
+            issues.append(
+                f"Actuator alignment matched {timing.exact_matches}/{timing.recorded_commands} "
+                f"commands with {timing.policy_records} receipts and "
+                f"{timing.missing_sequences} missing sequences"
+            )
+        if timing.discontinuities_s:
+            issues.append(
+                f"Actuator alignment found {len(timing.discontinuities_s)} broken command intervals. "
+                f"First ends {timing.discontinuities_s[0]:.3f} s into the episode. "
+                f"Check receipt continuity and the {MAX_COMMAND_GAP_S * 1000:g} ms command gap limit"
+            )
+        for split, rows, excluded in (
+            ("fit", timing.fit_rows, timing.fit_excluded),
+            ("validation", timing.validation_rows, timing.validation_excluded),
+        ):
+            if rows < 100 or excluded > rows * 0.1:
+                issues.append(
+                    f"Insufficient actuator alignment data in {split}. "
+                    f"{rows} valid joint samples, {excluded} excluded"
+                )
+        curve = timing.fit_rmse_nm
+        if len(curve) != SOLVES or timing.effective_delay_s != int(np.argmin(curve)) / (
+            SOLVES * HZ
+        ):
+            issues.append("Actuator alignment differs from the minimum on the 2 ms delay grid")
+        elif np.partition(curve, 1)[1] - min(curve) < 0.001:
+            issues.append(
+                "Ambiguous actuator alignment. Check input excitation and 500 Hz feedback"
+            )
+        if curve:
+            # A changed latency can still beat zero delay. Limit the jump
+            # from the training residual, allowing 0.25 Nm for noise.
+            limit = min(timing.validation_baseline_rmse_nm + 1e-6, 1.0, max(0.25, 2 * min(curve)))
+            if timing.validation_rmse_nm > limit:
+                issues.append(
+                    f"Actuator alignment failed on held-out effort. "
+                    f"RMSE {timing.validation_rmse_nm:.3f} Nm exceeds {limit:.3f} Nm"
+                )
         return issues
 
     def delivery(self, layout: TableFixture, optics: OpticalNoise) -> KitchenConfig:
         if issues := self.issues():
             raise ValueError(", ".join(issues))
-        return KitchenConfig(
+        profile = KitchenConfig(
             scenario="delivery",
             layout=layout,
             calibration=self.rig,
@@ -167,27 +203,44 @@ class TransferFit(WorkspaceFit):
             delay_steps=round(self.effort.effective_delay_s * HZ * SOLVES),
             hand_delay_steps=self.hand_delay_steps,
         )
+        return self.observations.apply(profile) if self.observations else profile
 
     def export(self, output: Path, config: KitchenConfig) -> None:
         """Publish the fit, hardware calibration and the replayable simulation input together."""
         if config.layout is None or config.optics is None:
             raise ValueError("A delivery needs a reviewed layout and camera")
         fitted = self.delivery(config.layout, config.optics)
-        if (config.dynamics, config.calibration, config.delay_steps, config.hand_delay) != (
+        if (
+            config.dynamics,
+            config.calibration,
+            config.delay_steps,
+            config.hand_delay,
+            config.camera_hz,
+            config.camera_delay_ticks,
+        ) != (
             fitted.dynamics,
             fitted.calibration,
             fitted.delay_steps,
             fitted.hand_delay,
+            fitted.camera_hz,
+            fitted.camera_delay_ticks,
         ):
             raise ValueError("Simulation parameters disagree with the fit")
+        slow = self.observations.apply(config, slow=True) if self.observations else None
         output.mkdir(parents=True, exist_ok=False)
-        (output / "fit.json").write_text(self.model_dump_json(indent=2) + "\n")
-        (output / "delivery.json").write_text(
-            config.model_dump_json(indent=2, exclude={"output_root"}) + "\n"
-        )
+        (output / "fit.json").write_text(self.model_dump_json(indent=2, exclude_none=True) + "\n")
+        _write_deliveries(output, config, slow)
         (output / "rig.json").write_text(
             self.model_dump_json(indent=2, include=set(WorkspaceFit.model_fields)) + "\n"
         )
+
+
+def _write_deliveries(output: Path, profile: KitchenConfig, slow: KitchenConfig | None) -> None:
+    for name, config in (("delivery.json", profile), ("slow.json", slow)):
+        if config is not None:
+            (output / name).write_text(
+                config.model_dump_json(indent=2, exclude={"output_root"}) + "\n"
+            )
 
 
 def pd_demand(
@@ -226,7 +279,9 @@ def identify_workspace(data: WorkspaceEvidence) -> WorkspaceFit:
     )
 
 
-def identify_transfer(store: Store, data: TransferEvidence) -> TransferFit:
+def identify_transfer(
+    store: Store, data: TransferEvidence, *, observations: WorkspaceTiming | None = None
+) -> TransferFit:
     """Fit on calibration rows only. Validation never chooses an alternative grid point."""
     workspace = identify_workspace(data)
     timing = check_effort(
@@ -236,14 +291,27 @@ def identify_transfer(store: Store, data: TransferEvidence) -> TransferFit:
         fit=data.fit_s,
         validation=data.validation_s,
         delays_s=[step / (SOLVES * HZ) for step in range(SOLVES)],
-        max_command_gap_s=0.030,
+        max_command_gap_s=MAX_COMMAND_GAP_S,
         max_state_gap_s=0.010,
     )
+    check = None
+    if observations is None and (
+        data.rig.source == "measured" or "workspace_estimate" in store.list_streams()
+    ):
+        start = data.episode.start_ts
+        observations = WorkspaceTiming.measure(
+            store, interval=(start + data.fit_s[0], start + data.fit_s[1])
+        )
+        check = WorkspaceTiming.measure(
+            store, interval=(start + data.validation_s[0], start + data.validation_s[1])
+        )
     return TransferFit(
         **workspace.model_dump(),
         effort=timing,
         hand_delay_steps=data.hand_delay_steps,
         hand_delay_source=data.hand_delay_source,
+        observations=observations,
+        observation_check=check,
     )
 
 
@@ -259,12 +327,33 @@ def main() -> None:
     capture.add_argument("recording", type=Path)
     fit = modes.add_parser("fit", help="Identify the body response and prepare a simulation")
     fit.add_argument("recording", type=Path)
+    fit.add_argument(
+        "--observations",
+        type=Path,
+        help="Independent registered shadow recording for camera timing",
+    )
+    timing = modes.add_parser(
+        "timing", help="Apply observed camera timing to a previously calibrated delivery"
+    )
+    timing.add_argument("recording", type=Path)
+    timing.add_argument("delivery", type=Path)
+    timing.add_argument("output", type=Path)
     for mode in (capture, sensors, fit):
         mode.add_argument("measurements", type=Path)
         mode.add_argument("layout", type=Path)
         mode.add_argument("output", type=Path)
     fit.add_argument("--optics", type=Path)
     args = parser.parse_args()
+    if args.command == "timing":
+        profile = KitchenConfig.model_validate_json(args.delivery.read_bytes())
+        with SqliteStore(path=args.recording, read_only=True) as db:
+            timing_fit = WorkspaceTiming.measure(db)
+        typical = timing_fit.apply(profile)
+        slow = timing_fit.apply(profile, slow=True)
+        args.output.mkdir(parents=True, exist_ok=False)
+        (args.output / "timing.json").write_text(timing_fit.model_dump_json(indent=2) + "\n")
+        _write_deliveries(args.output, typical, slow)
+        return
     layout = TableFixture.model_validate_json(args.layout.read_bytes())
     raw = args.measurements.read_bytes()
     if args.command in ("sensors", "capture"):
@@ -290,8 +379,14 @@ def main() -> None:
         if args.optics
         else OpticalNoise()
     )
+    observations = None
+    if args.observations:
+        if args.recording.samefile(args.observations):
+            raise ValueError("Omit --observations to use disjoint windows of the body recording")
+        with SqliteStore(path=args.observations, read_only=True) as db:
+            observations = WorkspaceTiming.measure(db)
     with SqliteStore(path=args.recording, read_only=True) as db:
-        result = identify_transfer(db, evidence)
+        result = identify_transfer(db, evidence, observations=observations)
     result.export(args.output, result.delivery(layout, optics))
 
 

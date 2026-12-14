@@ -39,6 +39,7 @@ from dimos.evals.environments.lib.g1_transfer import (
     identify_transfer,
     identify_workspace,
 )
+from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming
 from dimos.evals.suites.g1_workspace import CAMERA, FIRST, MEASUREMENTS, SECOND
 from dimos.imitation.dataprep.schema import Episode
 from dimos.memory.store.sqlite import SqliteStore
@@ -120,8 +121,43 @@ def test_slow_camera_is_graded_only_against_matching_capture_times() -> None:
     assert workspace_metrics(config, samples, readings[:-1])["issues"]
 
 
+def _record_fixes(db: SqliteStore, *, damaged: str = "") -> None:
+    odom = db.stream("odom", Odometry, codec="lcm")
+    loads = db.stream("workspace_estimate", WorkspaceEstimate, codec="pickle")
+    for i in range(48):
+        stamp = 1.0 + i / 40
+        # The recorder sees the slower of the two topics 22 or 33 ms after capture.
+        # The later interval deliberately disagrees with that estimate.
+        delay = 0.051 if i >= 24 else 0.033 if i % 4 == 0 else 0.022
+        pose = Odometry(ts=stamp, frame_id="workspace", pose=Pose(position=[0, 0, 0.78]))
+        estimate = WorkspaceEstimate(
+            ts=stamp,
+            position_m=FIRST.destination(),
+            orientation_xyzw=(0, 0, 0, 1),
+            velocity_m_s=(0, 0, 0),
+            angular_speed_rad_s=0,
+            grip_n=(0, 0),
+            jaws_open=True,
+            clearance_m=0,
+            support="resting",
+            layout=SECOND if i and damaged == "survey" else FIRST,
+        )
+        if i != 0:
+            odom.append(pose, ts=stamp, tags={"reception_ts": stamp + (delay if i % 2 else 0.01)})
+        if i != 47:
+            arrived = stamp + (0.01 if i % 2 else delay)
+            if damaged == "clock":
+                arrived = stamp - 0.001
+            loads.append(estimate, ts=stamp, tags={"reception_ts": arrived})
+
+
 def _fit(
-    directory: Path, *, gap: bool = False, drift: bool = False, phase: int | None = None
+    directory: Path,
+    *,
+    gap: bool = False,
+    drift: bool = False,
+    phase: int | None = None,
+    observations: bool = False,
 ) -> TransferFit:
     data = MEASUREMENTS.model_copy(
         update={
@@ -134,6 +170,8 @@ def _fit(
     names = list(G1_JOINT_NAMES)
     n = len(names)
     with SqliteStore(path=directory / "recording.db") as db:
+        if observations:
+            _record_fixes(db)
         commands = db.stream("motor_command", MotorCommandArray, codec="pickle")
         metadata = db.stream("policy_command_record", PolicyCommandRecord, codec="pickle")
         states = db.stream("joint_state", JointState, codec="pickle")
@@ -206,6 +244,40 @@ def test_timing_and_bench_results_become_replay_parameters(tmp_path: Path) -> No
     assert not (tmp_path / "invalid").exists()
 
 
+def test_observation_latency_flows_to_replay_without_peeking_at_validation(tmp_path: Path) -> None:
+    fit = _fit(tmp_path, observations=True)
+    stats = fit.observations
+    assert stats is not None
+    assert stats.rate_hz == pytest.approx(40)
+    assert stats.median_s == pytest.approx(0.022)
+    assert stats.p95_s == pytest.approx(0.033)
+    assert fit.observation_check is not None
+    assert fit.observation_check.median_s == pytest.approx(0.051)
+    replay = fit.delivery(FIRST, CAMERA)
+    assert (replay.camera_hz, replay.camera_delay_ticks) == (40, 1)
+    output = tmp_path / "replay"
+    fit.export(output, replay)
+    slow = KitchenConfig.model_validate_json((output / "slow.json").read_bytes())
+    assert slow == replay.model_copy(update={"camera_delay_ticks": 2})
+    with pytest.raises(ValueError, match="disagree"):
+        fit.export(tmp_path / "tampered", slow)
+    with SqliteStore(path=tmp_path / "recording.db", read_only=True) as db:
+        full = WorkspaceTiming.measure(db)
+        assert (full.pairs, full.pelvis_only, full.load_only) == (46, 1, 1)
+        with pytest.raises(ValueError, match="matching pelvis"):
+            WorkspaceTiming.measure(db, interval=(1.04, 1.15))
+    with pytest.raises(ValueError, match="this survey"):
+        stats.apply(replay.model_copy(update={"layout": SECOND}))
+
+
+@pytest.mark.parametrize("defect", ["clock", "survey"])
+def test_observation_timing_rejects_mixed_clocks_or_survey(tmp_path: Path, defect: str) -> None:
+    with SqliteStore(path=tmp_path / "bad.db") as db:
+        _record_fixes(db, damaged=defect)
+        with pytest.raises(ValueError, match=defect):
+            WorkspaceTiming.measure(db)
+
+
 @pytest.mark.parametrize("phase", [0, 1])
 def test_decimating_joint_feedback_aliases_two_delay_candidates(tmp_path: Path, phase: int) -> None:
     fit = _fit(tmp_path, phase=phase)
@@ -219,7 +291,8 @@ def test_decimating_joint_feedback_aliases_two_delay_candidates(tmp_path: Path, 
 def test_failed_validation_blocks_identified_plant(tmp_path: Path, defect: str) -> None:
     fit = _fit(tmp_path, gap=defect == "gap", drift=defect == "drift")
     assert fit.effort.effective_delay_s == pytest.approx(0.006)
-    with pytest.raises(ValueError, match="alignment"):
+    reason = "broken command intervals" if defect == "gap" else "held-out effort"
+    with pytest.raises(ValueError, match=reason):
         fit.delivery(FIRST, CAMERA)
 
 
