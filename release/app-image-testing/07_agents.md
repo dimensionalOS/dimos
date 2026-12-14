@@ -24,7 +24,7 @@ segments, _ = model.transcribe(np.zeros(16000 * 2, dtype=np.float32))
 list(segments)
 print("whisper ran")
 
-photo = Image.from_file(str(get_data("cafe-smol.jpg")))
+photo = Image.from_file(str(get_data("dd0c1e5aa5e8ec856cb471c5ed256c2d/cafe-smol.jpg")))
 names = sorted(d.name for d in DFineDetector().process_image(photo).detections)
 print("detections", len(names), "person" in names, "chair" in names)
 PY
@@ -77,7 +77,7 @@ It proves that the D-FINE model of the image loads without network and finds obj
    # vm
    cd ~/work
    dimos log --all > log.txt 2>&1
-   echo "started=$(grep -cE "Replay started +source=go2_short .*loop=True" log.txt)"
+   echo "started=$(grep -cE "Replay started +source=8a19846a0adf5755815fd039492c0255/go2_short .*loop=True" log.txt)"
    echo "errors=$(grep -c "Traceback" log.txt)"
    ```
 

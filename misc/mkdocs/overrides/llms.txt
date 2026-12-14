@@ -28,3 +28,8 @@ Every page is also served as markdown at its docs/ path: `usage/modules/` is
 {%- endfor %}
 {%- endif %}
 {%- endfor %}
+
+## Related sites
+- [Dimensional site index](https://dimensional.org/llms.txt): Root index of Dimensional documentation, demos, research, and hardware programs
+- [Robot demos and capability guides](https://demos.dimensional.org/llms.txt): Verbatim engineering dispatches, public release notes, and capability guides (archive at https://demos.dimensional.org/archive)
+- [Research](https://research.dimensional.org/llms.txt): Benchmark evaluations and Markdown copies of published navigation and manipulation studies

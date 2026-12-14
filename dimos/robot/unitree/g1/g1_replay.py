@@ -20,6 +20,7 @@ from typing import Any
 
 from pydantic import Field
 
+from dimos.core.global_config import GlobalConfig
 from dimos.core.stream import Out
 from dimos.memory.replay_module import ReplayModule, ReplayModuleConfig
 from dimos.msgs.nav_msgs.Odometry import Odometry
@@ -28,12 +29,12 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 
-DEFAULT_G1_DATASET = "g1_sf_office.db"
+DEFAULT_G1_DATASET = "a9c3da0a657297ccbf96ed350ecd9c02/g1_sf_office.db"
 
 
 def _default_g1_dataset(model: dict[str, Any]) -> str:
     replay_db = str(getattr(model.get("g"), "replay_db", "") or "")
-    if replay_db in ("", "go2_short"):
+    if replay_db in ("", GlobalConfig.model_fields["replay_db"].default):
         return DEFAULT_G1_DATASET
     return replay_db
 
