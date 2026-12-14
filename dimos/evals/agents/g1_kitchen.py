@@ -54,6 +54,7 @@ from dimos.evals.environments.lib.g1_plant import DEX1_PADS
 from dimos.evals.environments.lib.gait import GaitObserver, GaitSample
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
@@ -401,6 +402,7 @@ class KitchenSubject(EvalSubject):
             io.stamp = stamp
             grading.clear()
             scene.observations.transport.publish(frame)
+            odometry: Odometry | None
             if camera is None:
                 odometry = plant.body.odometry(
                     np.r_[state.position, state.quat[[1, 2, 3, 0]]],
@@ -430,7 +432,8 @@ class KitchenSubject(EvalSubject):
                     if pending_frames and pending_frames[0][0] <= tick
                     else None
                 )
-                io.publish_sensors(joints, imu, arrived.odometry if arrived else None)
+                odometry = arrived.odometry if arrived else None
+                io.publish_sensors(joints, imu, odometry)
                 if arrived and arrived.load:
                     controller.workspace_estimate.transport.publish(arrived.load)
             if tick < HZ:
@@ -529,7 +532,9 @@ class KitchenSubject(EvalSubject):
             samples.append(sample)
             if issue:
                 return issue
-            if state.position[2] < 0.65:
+            # Even the early abort must use the localization delivered to
+            # the controller. An occlusion expires through its normal watchdog.
+            if odometry is not None and odometry.position.z < 0.65:
                 return "pelvis below 65 cm"
         return (
             None
