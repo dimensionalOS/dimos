@@ -220,6 +220,27 @@ def test_image_result_follows_as_a_tool_tagged_user_turn(mcp_client: Agent) -> N
     ]
 
 
+def test_an_mcp_image_result_reaches_the_model_as_an_image_url(mcp_client: Agent) -> None:
+    """McpServer sends images as MCP ``image`` blocks; chat models take ``image_url`` blocks."""
+    image = {"type": "image", "data": "AAAA", "mimeType": "image/png"}
+
+    def image_payload(body: dict[str, object]) -> dict[str, object]:
+        if body["method"] != "tools/call":
+            return _mock_payload(body)
+        return {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [image]}}
+
+    mcp_client._http_client = _mock_session(image_payload)
+    greet_tool = next(t for t in mcp_client._fetch_tools() if t.name == "greet")
+    assert greet_tool.func is not None
+    greet_tool.func(name="Alice")
+    msg: BaseMessage = mcp_client._artifacts.pop()
+    assert isinstance(msg.content, list)
+    assert msg.content[1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,AAAA"},
+    }
+
+
 def test_mcp_request_error_propagation(mcp_client: Agent) -> None:
     def error_payload(body: dict[str, object]) -> dict[str, object]:
         return {

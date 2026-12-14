@@ -20,6 +20,7 @@ import threading
 import time
 from typing import Any, Literal, TypeVar, cast, overload
 
+from dimos.agents.harness.runtime.constants import CONVERSATION_META
 from dimos.core.core import rpc
 from dimos.utils.logging_config import setup_logger
 
@@ -44,6 +45,18 @@ def current_skill_context() -> dict[str, Any] | None:
     "inside a skill that didn't get a token."
     """
     return getattr(_SKILL_CONTEXT, "context", None)
+
+
+def current_conversation() -> int | None:
+    """The harness conversation that made the current `@skill` call, if its MCP `_meta` said.
+
+    The agent harness puts its conversation id under `CONVERSATION_META`; other callers and
+    code outside a skill call get None.
+    """
+    conversation = (current_skill_context() or {}).get("meta", {}).get(CONVERSATION_META)
+    if isinstance(conversation, int) and not isinstance(conversation, bool):
+        return conversation
+    return None
 
 
 def _stamp_and_log(func_name: str, result: Any, elapsed_ms: float) -> Any:

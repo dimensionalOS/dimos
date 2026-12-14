@@ -26,6 +26,7 @@ from typing import Any
 
 import typer
 
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.experimental.isolated_python.module import IsolatedPythonModule, contract_rpc_names
 from dimos.protocol.encode.cbor import decode
 from dimos.spec.utils import _signatures_compatible
@@ -77,6 +78,18 @@ def validate_runtime(
             raise TypeError(f"{runtime.__name__}.{name} has an incompatible signature")
 
 
+def adopt_host_config(kwargs: dict[str, Any]) -> None:
+    """Take the parent's process-wide settings, as a Python worker does.
+
+    The module config carries the parent's GlobalConfig as ``g``. RPC and the transports read the
+    process-wide ``global_config`` (the zenoh domain, the transport), so a runtime that kept its
+    defaults would serve its RPCs where its parent never calls them.
+    """
+    host = kwargs.get("g")
+    if isinstance(host, dict):
+        global_config.update(**{k: v for k, v in host.items() if k in GlobalConfig.model_fields})
+
+
 def main(
     declaration: str = typer.Option(..., "--declaration"),
     implementation: str = typer.Option(..., "--implementation"),
@@ -93,6 +106,7 @@ def main(
             raise TypeError(f"{implementation!r} is not an IsolatedPythonModule subclass")
         validate_runtime(declaration_class, runtime_class)
         kwargs = decode(sys.stdin.buffer.read())
+        adopt_host_config(kwargs)
         kwargs["instance_name"] = instance_name
         # The child serves the private address passed by its parent. The config
         # it inherits contains the public address of the worker-side module.

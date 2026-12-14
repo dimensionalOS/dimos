@@ -25,6 +25,11 @@ then retry).
 Capabilities are plain strings. Today the only declared capability is
 `CAP_MOVEMENT`. New capabilities should be added as constants here so they are
 discoverable from one place.
+
+Work that does not run as a skill of its own can take a capability too: McpServer
+serves its registry as `CapabilitySpec` RPCs, so a module that moves the robot from
+inside another tool (the robot-use API under `python`, say) holds `CAP_MOVEMENT`
+while it moves and the movement skills wait for it.
 """
 
 from __future__ import annotations
@@ -32,9 +37,15 @@ from __future__ import annotations
 from collections.abc import Callable
 import threading
 import time
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
+
+from dimos.spec.utils import Spec
 
 CAP_MOVEMENT = "movement"
+
+# How long an acquire waits for a capability held by short, self-completing work
+# before refusing. Well under the MCP client's 120s HTTP timeout.
+CAP_ACQUIRE_TIMEOUT_S = 30.0
 
 
 class _Hold(NamedTuple):
@@ -137,3 +148,18 @@ class CapabilityRegistry:
         """Map of capability -> holding tool name (for logging/diagnostics)."""
         with self._cond:
             return {cap: h.tool_name for cap, h in self._holders.items()}
+
+
+class CapabilitySpec(Spec, Protocol):
+    """The module that referees capabilities (McpServer), for work that is not a skill call.
+
+    `acquire_capabilities` returns None once `holder` holds every one of `caps`, or the
+    `[capability, holder]` in the way after waiting up to `timeout` seconds for holders
+    that release on their own. Release with the same `token`.
+    """
+
+    def acquire_capabilities(
+        self, caps: list[str], holder: str, token: str, timeout: float
+    ) -> list[str] | None: ...
+
+    def release_capabilities(self, token: str) -> list[str]: ...

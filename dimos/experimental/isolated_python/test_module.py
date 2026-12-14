@@ -193,6 +193,23 @@ def test_host_build_prepares_and_builds_runtime(mocker: MockerFixture) -> None:
         module.stop()
 
 
+def test_forwarded_calls_use_the_module_s_rpc_timeouts(mocker: MockerFixture) -> None:
+    client = mocker.Mock()
+    client.rpc.rpc_timeouts = {}
+    client.rpc.default_rpc_timeout = 1.0
+    mocker.patch("dimos.experimental.isolated_python.module.RPCClient.remote", return_value=client)
+    module = Contract(rpc_timeouts={"value": 900.0}, default_rpc_timeout=7.0)
+    try:
+        module._runtime_name = "__isolated_python__/Contract/test"
+        module._connect_runtime()
+        timeouts, default = client.rpc.rpc_timeouts, client.rpc.default_rpc_timeout
+    finally:
+        module.stop()
+
+    assert timeouts == {"value": 900.0}
+    assert default == 7.0
+
+
 def test_runtime_build_skips_environment_preparation(mocker: MockerFixture) -> None:
     module = Contract(_isolated_python_runtime=True)
     prepare = mocker.patch.object(module, "_run_prepare")

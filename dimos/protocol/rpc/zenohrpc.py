@@ -26,7 +26,7 @@ from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.rpc_utils import deserialize_exception, serialize_exception
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, Args, RPCSpec
 from dimos.protocol.service.call_pool import CallPool
-from dimos.protocol.service.zenohservice import ZenohService
+from dimos.protocol.service.zenohservice import ZenohService, zenoh_prefix
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -75,11 +75,24 @@ class ZenohRPC(RPCSpec, ZenohService):
             return self.call_nowait(name, arguments)
         return self.call_cb(name, arguments, cb)
 
-    def call_cb(self, name: str, arguments: Args, cb: Callable[..., Any]) -> Callable[[], None]:
-        method = name.rsplit("/", 1)[-1]
-        timeout = self.rpc_timeouts.get(name) or self.rpc_timeouts.get(
-            method, self.default_rpc_timeout
-        )
+    def call_with_timeout(
+        self, name: str, arguments: Args, cb: Callable[[Any], None], timeout: float
+    ) -> Callable[[], None]:
+        return self.call_cb(name, arguments, cb, timeout=timeout)
+
+    def call_cb(
+        self,
+        name: str,
+        arguments: Args,
+        cb: Callable[..., Any],
+        timeout: float | None = None,
+    ) -> Callable[[], None]:
+        """Query ``name``; the query lives ``timeout`` seconds (default: the method's own)."""
+        if timeout is None:
+            method = name.rsplit("/", 1)[-1]
+            timeout = self.rpc_timeouts.get(name) or self.rpc_timeouts.get(
+                method, self.default_rpc_timeout
+            )
         # Encode before registering the callback: an unencodable argument raises
         # to the caller and leaves nothing pending.
         payload = encode(arguments)
@@ -147,8 +160,10 @@ class ZenohRPC(RPCSpec, ZenohService):
         )
 
     def call_address(self, name: str) -> dict[str, str]:
+        """Where RPC ``name`` is served: inside the run's zenoh domain, like its streams, so
+        two runs on one host with different domains never answer each other's calls."""
         # error_encoding marks a reply as a raised exception, for a process that answers without this class.
-        return {"key": f"dimos/rpc/{name}", "error_encoding": str(EXCEPTION_ENCODING)}
+        return {"key": f"{zenoh_prefix()}rpc/{name}", "error_encoding": str(EXCEPTION_ENCODING)}
 
     def serve_rpc(self, f: Callable[..., Any], name: str | None = None):  # type: ignore[no-untyped-def, override]
         rpc_name = name or f.__name__

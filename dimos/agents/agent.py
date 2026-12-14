@@ -39,6 +39,7 @@ from dimos.agents.base_agent import BaseAgent
 from dimos.agents.llm_trace import tracing_http_client
 from dimos.agents.mcp import tool_stream
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
+from dimos.agents.mcp.content import image_url_block
 from dimos.agents.mcp.mcp_adapter import McpError, checked_tool_content, tool_content_text
 from dimos.agents.mcp.spec import McpServerSpec
 from dimos.agents.system_prompt import SYSTEM_PROMPT
@@ -250,7 +251,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
                 if item.get("type") != "text":
                     uuid_ = str(uuid.uuid4())
                     text += f"Tool call started with UUID: {uuid_}. You will be updated with the result soon."
-                    _append_image_to_history(self, name, uuid_, item)
+                    _append_image_to_history(self, name, uuid_, image_url_block(item))
 
             return text
 

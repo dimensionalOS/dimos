@@ -469,6 +469,12 @@ def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
     }
 
 
+def test_zenoh_rpcs_are_served_inside_the_runs_domain(monkeypatch) -> None:
+    monkeypatch.setattr(native_module_mod.global_config, "zenoh_domain", "run-a")
+    rpc = _launch(monkeypatch, "zenoh", StubRpcModule, instance_name="gain")["rpc"]
+    assert rpc["calls"]["set_gain"]["key"] == "dimos-domains/run-a/rpc/gain/set_gain"
+
+
 class StubLifecycleModule(NativeModule):
     native_lifecycle = True
 

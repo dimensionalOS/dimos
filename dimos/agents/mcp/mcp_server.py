@@ -31,9 +31,10 @@ from starlette.responses import Response, StreamingResponse
 import uvicorn
 
 from dimos.agents.annotation import skill
-from dimos.agents.capabilities import CapabilityRegistry
+from dimos.agents.capabilities import CAP_ACQUIRE_TIMEOUT_S, CapabilityRegistry
 from dimos.agents.mcp import tool_stream
 from dimos.agents.mcp.constants import DEFAULT_MCP_PORT, mcp_url
+from dimos.agents.mcp.content import mcp_content
 from dimos.agents.skill_result import SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
@@ -51,10 +52,9 @@ logger = setup_logger()
 _SSE_KEEPALIVE_INTERVAL = 20.0  # seconds
 
 # How long a `tools/call` waits for a capability held by a short, self-completing
-# (instant) skill before refusing. Well under the MCP client's 120s HTTP timeout.
-# Background holders run until stopped, so they are never waited on (see
-# `_can_wait` in `_handle_tools_call`).
-DEFAULT_CAP_ACQUIRE_TIMEOUT = 30.0  # seconds
+# (instant) skill before refusing. Background holders run until stopped, so they
+# are never waited on (see `_can_wait`).
+DEFAULT_CAP_ACQUIRE_TIMEOUT = CAP_ACQUIRE_TIMEOUT_S
 
 app = FastAPI()
 app.add_middleware(
@@ -120,6 +120,15 @@ def _handle_tools_list(req_id: Any, skills: list[SkillInfo]) -> dict[str, Any]:
     return _jsonrpc_result(req_id, {"tools": tools})
 
 
+def _can_wait(holder: str) -> bool:
+    """Whether an acquire may wait on `holder`: only instant holders, which release
+    when they return. Background holders run until explicitly stopped, so an acquire
+    refuses instead of blocking until the timeout. A holder that is not a skill (a
+    module holding a capability over RPC) releases when its work ends."""
+    info = app.state.skills_by_name.get(holder)
+    return (info.lifecycle if info is not None else "instant") != "background"
+
+
 async def _handle_tools_call(
     req_id: Any, params: dict[str, Any], rpc_calls: dict[str, Any]
 ) -> dict[str, Any]:
@@ -142,14 +151,6 @@ async def _handle_tools_call(
     # teardown can't release a hold that a newer same-tool invocation took over.
     acquire_token = uuid.uuid4().hex
     if uses:
-
-        def _can_wait(holder: str) -> bool:
-            # Wait only on instant holders; they release when they return.
-            # Background holders run until explicitly stopped, so refuse instead
-            # of blocking until the timeout.
-            info = app.state.skills_by_name.get(holder)
-            return (info.lifecycle if info is not None else "instant") != "background"
-
         # Run the (possibly blocking) acquire off the event loop so waiting for a
         # busy capability doesn't stall the server.
         conflict = await asyncio.get_event_loop().run_in_executor(
@@ -225,7 +226,7 @@ async def _handle_tools_call(
     response = str(result)[:200]
 
     if isinstance(result, SkillResult):
-        content = result.agent_encode()
+        content = mcp_content(result.agent_encode())
         structured = result.to_json()
         logger.info("MCP tool done", tool=name, duration=duration, response=response)
         try:
@@ -239,7 +240,7 @@ async def _handle_tools_call(
 
     if hasattr(result, "agent_encode"):
         logger.info("MCP tool done", tool=name, duration=duration, response=response)
-        return _jsonrpc_result(req_id, {"content": result.agent_encode()})
+        return _jsonrpc_result(req_id, {"content": mcp_content(result.agent_encode())})
 
     logger.info("MCP tool done", tool=name, duration=duration, response=response)
     return _jsonrpc_result_text(req_id, str(result))
@@ -463,6 +464,27 @@ class McpServer(Module):
             return f"Message sent to agent: {message[:100]}"
         finally:
             transport.stop()
+
+    @rpc
+    def acquire_capabilities(
+        self, caps: list[str], holder: str, token: str, timeout: float
+    ) -> list[str] | None:
+        """Hold `caps` for `holder` (``CapabilitySpec``), as a skill call with `uses` does.
+
+        Returns None once held, or `[capability, holder]` in the way after waiting up to
+        `timeout` seconds for instant holders.
+        """
+        registry: CapabilityRegistry = app.state.cap_registry
+        conflict = registry.acquire(
+            list(caps), tool_name=holder, token=token, timeout=timeout, can_wait=_can_wait
+        )
+        return None if conflict is None else list(conflict)
+
+    @rpc
+    def release_capabilities(self, token: str) -> list[str]:
+        """Release what `acquire_capabilities` took with `token`; the capabilities freed."""
+        registry: CapabilityRegistry = app.state.cap_registry
+        return registry.release_by_token(token)
 
     @rpc
     def mcp_url(self) -> str:

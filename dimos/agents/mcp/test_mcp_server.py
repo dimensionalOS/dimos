@@ -17,12 +17,16 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from typing import Any
 from unittest.mock import MagicMock
 
+import numpy as np
+
 from dimos.agents.capabilities import CapabilityRegistry
-from dimos.agents.mcp.mcp_server import app, handle_request
+from dimos.agents.mcp.mcp_server import McpServer, app, handle_request
 from dimos.agents.skill_result import SkillResult
 from dimos.core.module import SkillInfo
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 
 def _make_rpc_calls(
@@ -375,6 +379,77 @@ def test_instant_holder_conflict_waits_then_runs() -> None:
         rpc_calls["secure_payload"].assert_called_once()
     finally:
         releaser.join()
+        app.state.skills_by_name = saved_skills
+        app.state.cap_registry = saved_registry
+        app.state.cap_acquire_timeout = saved_timeout
+
+
+def test_skill_images_go_as_mcp_image_blocks() -> None:
+    """``Image.agent_encode`` gives OpenAI ``image_url`` blocks; MCP clients get ``image`` blocks."""
+    skills = [
+        SkillInfo(class_name="Cam", func_name="snap", args_schema=json.dumps({"type": "object"}))
+    ]
+    image = Image(data=np.zeros((4, 4, 3), dtype=np.uint8), format=ImageFormat.RGB)
+    rpc_calls = _make_rpc_calls(skills, {"snap": image})
+    response = asyncio.run(
+        handle_request(
+            {"method": "tools/call", "id": 3, "params": {"name": "snap", "arguments": {}}},
+            skills,
+            rpc_calls,
+        )
+    )
+    assert response is not None
+    (block,) = response["result"]["content"]
+    assert block["type"] == "image" and block["mimeType"] == "image/jpeg"
+    # Typed as one image message, but it is a list of OpenAI blocks.
+    encoded: Any = image.agent_encode()
+    assert block["data"] == encoded[0]["image_url"]["url"].split(",", 1)[1]
+
+
+def test_a_module_holds_a_capability_over_rpc_as_a_skill_call_does() -> None:
+    """``acquire_capabilities`` (``CapabilitySpec``) holds a capability for work that is
+    not a skill call: a skill that needs it is refused while it is held and runs once
+    ``release_capabilities`` frees it; a capability a skill holds refuses the module."""
+    schema = json.dumps({"type": "object", "properties": {}})
+    mover = SkillInfo(
+        class_name="TestSkills",
+        func_name="move_to_pose",
+        args_schema=schema,
+        uses=("movement",),
+        lifecycle="instant",
+    )
+    rpc_calls = _make_rpc_calls([mover], {"move_to_pose": "moved"})
+    call = {"method": "tools/call", "id": 1, "params": {"name": "move_to_pose", "arguments": {}}}
+
+    saved_skills = app.state.skills_by_name
+    saved_registry = app.state.cap_registry
+    saved_timeout = app.state.cap_acquire_timeout
+    app.state.skills_by_name = {"move_to_pose": mover}
+    app.state.cap_registry = CapabilityRegistry()
+    app.state.cap_acquire_timeout = 0.0
+    server = McpServer()
+    try:
+        assert server.acquire_capabilities(["movement"], "robot.goto", "cell", 0.0) is None
+        refused = asyncio.run(handle_request(call, [mover], rpc_calls))
+        assert refused is not None
+        assert (
+            "capability 'movement' is held by 'robot.goto'"
+            in (refused["result"]["content"][0]["text"])
+        )
+        rpc_calls["move_to_pose"].assert_not_called()
+
+        assert server.release_capabilities("cell") == ["movement"]
+        ran = asyncio.run(handle_request(call, [mover], rpc_calls))
+        assert ran is not None
+        assert ran["result"]["content"][0]["text"] == "moved"
+
+        app.state.cap_registry.acquire(["movement"], tool_name="move_to_pose", token="skill")
+        assert server.acquire_capabilities(["movement"], "robot.goto", "cell", 0.0) == [
+            "movement",
+            "move_to_pose",
+        ]
+    finally:
+        server.stop()
         app.state.skills_by_name = saved_skills
         app.state.cap_registry = saved_registry
         app.state.cap_acquire_timeout = saved_timeout

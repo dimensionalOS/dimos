@@ -18,7 +18,7 @@ import asyncio
 from collections.abc import Callable, Iterable
 import functools
 import inspect
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, ParamSpec, Protocol, TypeVar
 
 from dimos.core.coordination.python_worker import Actor, MethodCallProxy
 from dimos.core.stream import RemoteOut, RemoteStream
@@ -31,6 +31,9 @@ if TYPE_CHECKING:
     from dimos.core.module import ModuleBase, SkillInfo
 
 logger = setup_logger()
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 
 class RpcCall:
@@ -103,6 +106,29 @@ class RpcCall:
         )
         self._unsub_fns.append(unsub_fn)
         return result
+
+    def with_timeout(self, rpc_timeout: float) -> Callable[..., Any]:
+        """This method, waiting up to ``rpc_timeout`` seconds for its reply instead of the
+        RPC client's timeout for it (``rpc_timeouts``, ``default_rpc_timeout``)."""
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            if not self._rpc:
+                raise RuntimeError("RPC client not initialized")
+            result, unsub_fn = self._rpc.call_sync(
+                f"{self._remote_name}/{self._name}", (args, kwargs), rpc_timeout=rpc_timeout
+            )
+            self._unsub_fns.append(unsub_fn)
+            return result
+
+        return call
+
+
+def with_rpc_timeout(method: Callable[P, R], rpc_timeout: float) -> Callable[P, R]:
+    """``method`` waiting up to ``rpc_timeout`` seconds for its reply when it is a module
+    proxy's RPC (a long motion, say); any other callable as it is."""
+    if isinstance(method, RpcCall):
+        return method.with_timeout(rpc_timeout)
+    return method
 
 
 class ModuleProxyProtocol(Protocol):

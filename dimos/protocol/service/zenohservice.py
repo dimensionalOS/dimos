@@ -27,7 +27,7 @@ from typing import Any, ClassVar
 from pydantic import Field, model_validator
 import zenoh
 
-from dimos.core.global_config import TransportBackend, ZenohMode, global_config
+from dimos.core.global_config import GlobalConfig, TransportBackend, ZenohMode, global_config
 from dimos.protocol.service.spec import Service, SessionConfig
 from dimos.protocol.service.zenoh_wire import (
     ALL_INTERFACES as ALL_INTERFACES,
@@ -55,6 +55,11 @@ ROBOT_ZENOH_PORT = 7447
 
 # Poll interval while waiting for connect endpoints to link.
 _CONNECT_POLL_INTERVAL = 0.05
+
+
+def zenoh_prefix(g: GlobalConfig = global_config) -> str:
+    """The zenoh key prefix of every stream and RPC: ``dimos/``, or ``dimos-domains/<domain>/``."""
+    return f"dimos-domains/{g.zenoh_domain}/" if g.zenoh_domain else "dimos/"
 
 
 def split_csv(value: str) -> list[str]:
