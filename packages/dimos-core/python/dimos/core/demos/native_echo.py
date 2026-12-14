@@ -25,24 +25,30 @@ import signal
 import sys
 import time
 
-print("this message goes to stdout")
-print("this message goes to stderr", file=sys.stderr)
 
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+def main() -> None:
+    print("this message goes to stdout")
+    print("this message goes to stderr", file=sys.stderr)
 
-parser = argparse.ArgumentParser()
-parser.add_argument("--output_file", default=None)
-parser.add_argument("--die_after", type=float, default=None)
-args, _ = parser.parse_known_args()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
-if args.output_file:
-    with open(args.output_file, "w") as f:
-        json.dump(sys.argv[1:], f)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output_file", default=None)
+    parser.add_argument("--die_after", type=float, default=None)
+    args, _ = parser.parse_known_args()
 
-print("my args:", json.dumps(sys.argv[1:]))
+    if args.output_file:
+        with open(args.output_file, "w") as f:
+            json.dump(sys.argv[1:], f)
 
-if args.die_after is not None:
-    time.sleep(args.die_after)
-    sys.exit(42)
+    print("my args:", json.dumps(sys.argv[1:]))
 
-signal.pause()
+    if args.die_after is not None:
+        time.sleep(args.die_after)
+        sys.exit(42)
+
+    signal.pause()
+
+
+if __name__ == "__main__":
+    main()
