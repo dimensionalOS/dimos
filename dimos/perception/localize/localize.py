@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 
     from dimos.memory.stream import Stream
     from dimos.models.embedding.base import EmbeddingModel
+    from dimos.msgs.sensor_msgs.Image import Image
     from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC
     from dimos.perception.localize.dandetect import Detector, Segmenter
 
@@ -367,6 +368,47 @@ def support_planes(
     return planes
 
 
+def detect_frame(
+    img: Image,
+    queries: list[str],
+    active: list[int],
+    detector: Detector,
+    floor: float,
+    boxes: list[list[float]] | None = None,
+) -> list[Detection2DBBox]:
+    """One detector pass over a frame: the boxes scoring ``floor`` or more for the
+    ``active`` queries (indices into ``queries``). A ``MaskDetector``'s masks are
+    kept with its boxes; only it takes ``boxes`` (pixels) to find instances like those."""
+    # dandetect imports this module, so its protocol comes in at call time.
+    from dimos.perception.localize.dandetect import MaskDetector
+
+    detections: list[Detection2DBBox] = []
+    if isinstance(detector, MaskDetector):
+        for found in detector.query_masks(img, queries, threshold=floor, boxes=boxes):
+            if found.class_id in active and found.confidence >= floor and found.is_valid():
+                found.track_id = len(detections)
+                detections.append(found)
+        return detections
+    if boxes is not None:
+        raise ValueError(f"{type(detector).__name__} is not a MaskDetector: it takes no boxes")
+    found_boxes, rows = detector.query_score_rows(img, queries, threshold=floor)
+    for j in active:
+        keep = rows[:, j] >= floor
+        for box, score in zip(found_boxes[keep], rows[keep, j], strict=True):
+            det = Detection2DBBox(
+                bbox=(float(box[0]), float(box[1]), float(box[2]), float(box[3])),
+                track_id=len(detections),
+                class_id=j,
+                confidence=float(score),
+                name=queries[j],
+                ts=img.ts,
+                image=img,
+            )
+            if det.is_valid():
+                detections.append(det)
+    return detections
+
+
 def detect(
     candidates: Stream[Any, Any],
     queries: list[str],
@@ -393,23 +435,7 @@ def detect(
             if not active:
                 continue
             img = rig.frame_at(obs)
-            boxes, rows = detector.query_score_rows(img, queries, threshold=floor)
-
-            detections: list[Detection2DBBox] = []
-            for j in active:
-                keep = rows[:, j] >= floor
-                for box, score in zip(boxes[keep], rows[keep, j], strict=True):
-                    det = Detection2DBBox(
-                        bbox=(float(box[0]), float(box[1]), float(box[2]), float(box[3])),
-                        track_id=len(detections),
-                        class_id=j,
-                        confidence=float(score),
-                        name=queries[j],
-                        ts=img.ts,
-                        image=img,
-                    )
-                    if det.is_valid():
-                        detections.append(det)
+            detections = detect_frame(img, queries, active, detector, floor)
             if detections:
                 yield obs.derive(data=ImageDetections2D(image=img, detections=detections))
 

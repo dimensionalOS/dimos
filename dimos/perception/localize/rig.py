@@ -12,7 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The camera rig behind a run: calibrated cameras, their tf poses, aligned depth or a lidar."""
+"""The camera rig behind a run: calibrated cameras, their tf poses, aligned depth or a lidar.
+
+A camera lifts its detections to 3D through its aligned depth, or without depth through
+the rig's lidar. A rig with neither (RGB only) lifts by silhouettes: one object's outlines
+from several cameras, each posed by :meth:`Rig.view`, carve its visual hull over a known
+support plane (``rgb``, ``hull``).
+"""
 
 from __future__ import annotations
 
@@ -23,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from dimos.memory.tf import StreamTF
+from dimos.perception.camera_view import CameraView
 from dimos.perception.detection.type.detection3d.imageDetections3DPC import ImageDetections3DPC
 from dimos.perception.detection.type.detection3d.pointcloud_filters import (
     range_cluster,
@@ -116,7 +123,7 @@ class RigCamera:
 
     info: CameraInfo
     color: Any  # color_image stream
-    depth: Any  # aligned depth stream; None lifts through the rig's lidar
+    depth: Any  # aligned depth stream; None lifts through the rig's lidar, or RGB-only
     hz: float | None = None
 
 
@@ -232,8 +239,21 @@ class Rig:
         ranges = [camera.color.get_time_range() for camera in self.cameras.values()]
         return min(lo for lo, _ in ranges), max(hi for _, hi in ranges)
 
-    def world_to_optical(self, ts: float, frame: str) -> Transform | None:
-        return self.tf.get(frame, self.world_frame, ts, TF_TOLERANCE)
+    def world_to_optical(
+        self, ts: float, frame: str, tolerance: float = TF_TOLERANCE
+    ) -> Transform | None:
+        return self.tf.get(frame, self.world_frame, ts, tolerance)
+
+    def view(self, frame: str, ts: float, tolerance: float = TF_TOLERANCE) -> CameraView | None:
+        """A camera posed at ``ts`` (None without a transform within ``tolerance`` s).
+
+        On a robot whose clock steps (a simulator in lockstep), pass about half a step, so a
+        pose from another step never stands in for the one asked for.
+        """
+        transform = self.world_to_optical(ts, frame, tolerance)
+        if transform is None:
+            return None
+        return CameraView.from_transform(self.cameras[frame].info, transform)
 
     def camera_pose(self, ts: float, frame: str) -> PoseStamped | None:
         """World pose of a camera's optical frame at ts."""
@@ -274,6 +294,8 @@ class Rig:
         """
         from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
+        if self.lidar is None:
+            return None
         if self._lidar_map is not None and self._lidar_map[0] == id(self.lidar):
             return self._lidar_map[1]
         parts: list[np.ndarray] = []
@@ -302,7 +324,11 @@ class Rig:
     def lift(
         self, detections: ImageDetections2D[Any], transform: Transform
     ) -> ImageDetections3DPC | None:
-        """A frame's detections as world clouds, through its camera's depth or the lidar."""
+        """A frame's detections as world clouds, through its camera's depth or the lidar.
+
+        None for an RGB-only camera: one frame cannot place an object; ``rgb.lift_views``
+        lifts several cameras' outlines of it at once.
+        """
         frame = detections.image.frame_id
         camera = self.cameras[frame]
         if camera.depth is not None:

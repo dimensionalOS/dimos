@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import hashlib
 from typing import TYPE_CHECKING, Any
@@ -39,6 +40,19 @@ from dimos.utils.decorators.decorators import simple_mcache
 
 Bbox = tuple[float, float, float, float]
 CenteredBbox = tuple[float, float, float, float]
+
+
+def box_iou(left: Sequence[float], right: Sequence[float]) -> float:
+    """Intersection over union of two ``(x1, y1, x2, y2)`` boxes; 0 when either is empty."""
+    x1 = max(left[0], right[0])
+    y1 = max(left[1], right[1])
+    x2 = min(left[2], right[2])
+    y2 = min(left[3], right[3])
+    intersection = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    left_area = max(0.0, left[2] - left[0]) * max(0.0, left[3] - left[1])
+    right_area = max(0.0, right[2] - right[0]) * max(0.0, right[3] - right[1])
+    union = left_area + right_area - intersection
+    return float(intersection / union) if union > 0.0 else 0.0
 
 
 def _hash_to_color(name: str) -> str:

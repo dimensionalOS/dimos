@@ -30,6 +30,8 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.perception.localize.hull import HullMeasurement
+from dimos.perception.localize.rgb import Sighted
 from dimos.perception.localize.rig import Rig
 from dimos.utils.transform_utils import pose_to_matrix
 
@@ -520,3 +522,116 @@ def test_an_object_box_reaches_down_to_the_table_under_a_top_face(localizer, moc
 
     localizer._surfaces[f"{SURFACE}/3"] = _surface(center=(1.5, 0.1, 0.20), size=(0.4, 0.4))
     assert localizer.object_box("c1").surface_top == pytest.approx(0.13)
+
+
+def _thing(label, center, size, yaw_deg=0.0, ts=1.0):
+    """A box measured elsewhere: its corners are its outline."""
+    center, size = np.asarray(center, dtype=float), np.asarray(size, dtype=float)
+    signs = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
+    c, s = np.cos(np.radians(yaw_deg)), np.sin(np.radians(yaw_deg))
+    rotation = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    corners = (signs * size / 2) @ rotation.T + center
+    measurement = HullMeasurement(
+        center=center,
+        size=size,
+        yaw_deg=yaw_deg,
+        top_z=float(center[2] + size[2] / 2),
+        bottom_z=float(center[2] - size[2] / 2),
+        points=corners,
+        views_used=["cam_head"],
+        single_view=False,
+        gap_m=None,
+        outline=corners,
+    )
+    return Sighted(label=label, score=1.0, measurement=measurement, ts=ts)
+
+
+@pytest.fixture
+def boxes(mocker):
+    """ManipulationLocalize with object_obstacles on a planner that names boxes as asked."""
+    module = ManipulationLocalize(object_obstacles=True)
+    for name in ("tf", "color_image", "depth_image", "lidar", "camera_info"):
+        mocker.patch.object(getattr(module, name), "subscribe", return_value=mocker.Mock())
+    module._obstacles = mocker.Mock()
+    module._obstacles.add_obstacle.side_effect = lambda name, *args: name
+    yield module
+    module.stop()
+
+
+def _planned(module):
+    """The object boxes in the planner: name to (pose, dimensions)."""
+    added = {
+        c.args[0]: (c.args[1], c.args[3]) for c in module._obstacles.add_obstacle.call_args_list
+    }
+    removed = {c.args[0] for c in module._obstacles.remove_obstacle.call_args_list}
+    return {name: box for name, box in added.items() if name not in removed}
+
+
+def test_remembered_objects_become_planner_boxes_and_a_label_starts_over(boxes):
+    block, cup, table = boxes.remember_objects(
+        [
+            _thing("block", [0.2, 0.1, 0.79], [0.06, 0.04, 0.05], 30.0),
+            _thing("cup", [-0.2, 0.0, 0.81], [0.08, 0.08, 0.09]),
+            _thing("table", [0.0, 0.0, 0.76], [1.4, 1.1, 0.01]),  # too big for an obstacle
+        ]
+    )
+
+    planned = _planned(boxes)
+    assert set(planned) == {f"scene/object/{block}", f"scene/object/{cup}"}
+    pose, size = planned[f"scene/object/{block}"]
+    assert size == pytest.approx([0.06, 0.04, 0.05])
+    assert [pose.position.x, pose.position.y, pose.position.z] == pytest.approx([0.2, 0.1, 0.79])
+    assert pose.orientation.to_euler().z == pytest.approx(np.radians(30.0))
+    assert boxes.get_id("block") == block
+
+    # Measured again, the block is where it is now; the cup stays.
+    (moved,) = boxes.remember_objects(
+        [_thing("block", [0.4, 0.1, 0.79], [0.06, 0.04, 0.05], ts=2.0)], ["block"]
+    )
+    assert set(_planned(boxes)) == {f"scene/object/{moved}", f"scene/object/{cup}"}
+    # One measured where another object was replaces it, whatever its label.
+    (mug,) = boxes.remember_objects([_thing("mug", [-0.2, 0.3, 0.81], [0.08, 0.08, 0.09])])
+    assert set(boxes._objects) == {moved, cup, table, mug}
+    (spot,) = boxes.remember_objects([_thing("mug", [-0.21, 0.0, 0.81], [0.08, 0.08, 0.09])])
+    assert set(boxes._objects) == {moved, table, mug, spot}
+
+
+def test_the_object_a_move_goes_to_leaves_the_planner_until_measured_again(boxes):
+    block, cup = boxes.remember_objects(
+        [
+            _thing("block", [0.2, 0.1, 0.79], [0.06, 0.04, 0.05], 30.0),
+            _thing("cup", [-0.2, 0.0, 0.81], [0.08, 0.08, 0.09]),
+        ]
+    )
+    assert boxes.clear_object_at([0.5, 0.5, 0.9]) == ""
+    # Above the block's top, inside its turned footprint.
+    assert boxes.clear_object_at([0.215, 0.11, 0.90]) == block
+    assert set(_planned(boxes)) == {f"scene/object/{cup}"}
+
+    # Held: no longer where it was seen.
+    boxes.forget(block)
+    assert block not in boxes._objects
+    # Put down and measured again, it is an obstacle again.
+    (placed,) = boxes.remember_objects([_thing("block", [0.0, 0.2, 0.79], [0.06, 0.04, 0.05])])
+    assert set(_planned(boxes)) == {f"scene/object/{cup}", f"scene/object/{placed}"}
+
+
+def test_a_measured_object_box_keeps_its_size_yaw_and_support(boxes):
+    (block,) = boxes.remember_objects([_thing("block", [0.2, 0.1, 0.79], [0.06, 0.04, 0.05], 30.0)])
+
+    box = boxes.object_box(block)
+
+    assert box.center == pytest.approx((0.2, 0.1, 0.79))
+    assert box.size == pytest.approx((0.06, 0.04, 0.05))
+    assert (box.yaw_deg, box.surface_top) == pytest.approx((30.0, 0.765))
+
+
+def test_of_a_stack_the_top_object_is_the_target(boxes):
+    low, high = boxes.remember_objects(
+        [
+            _thing("block", [0.2, 0.1, 0.79], [0.06, 0.06, 0.05]),
+            _thing("cube", [0.2, 0.1, 0.835], [0.04, 0.04, 0.04]),
+        ]
+    )
+    assert boxes.clear_object_at([0.2, 0.1, 0.9]) == high
+    assert boxes.clear_object_at([0.2, 0.1, 0.70]) == ""  # under the table: nothing

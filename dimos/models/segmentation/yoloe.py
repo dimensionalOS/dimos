@@ -25,7 +25,7 @@ from numpy.typing import NDArray
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.perception.detection.detectors.ultralytics_utils import detections_from_results
 from dimos.perception.detection.detectors.yoloe import Yoloe2DDetector, YoloePromptMode
-from dimos.perception.detection.type.detection2d.bbox import Bbox, Detection2DBBox
+from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox, box_iou
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
 from dimos.utils.logging_config import setup_logger
@@ -73,18 +73,6 @@ class _YoloeVisualPromptSegmentationDetector(Yoloe2DDetector):
         return self._apply_filters(image, detections)
 
 
-def _intersection_over_union(left: Bbox, right: Bbox) -> float:
-    x1 = max(left[0], right[0])
-    y1 = max(left[1], right[1])
-    x2 = min(left[2], right[2])
-    y2 = min(left[3], right[3])
-    intersection = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-    left_area = max(0.0, left[2] - left[0]) * max(0.0, left[3] - left[1])
-    right_area = max(0.0, right[2] - right[0]) * max(0.0, right[3] - right[1])
-    union = left_area + right_area - intersection
-    return intersection / union if union > 0.0 else 0.0
-
-
 class YoloeBoxSegmenter:
     """Turn external box detections into masks using YOLO-E visual prompts."""
 
@@ -123,7 +111,7 @@ class YoloeBoxSegmenter:
                 continue
             mask = max(
                 matches,
-                key=lambda candidate: _intersection_over_union(detection.bbox, candidate.bbox),
+                key=lambda candidate: box_iou(detection.bbox, candidate.bbox),
             )
             segmented.append(
                 replace(

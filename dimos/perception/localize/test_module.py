@@ -12,13 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
 import threading
+import time
 from typing import Any
 
 import numpy as np
 import pytest
 from reactivex.disposable import Disposable
+from reactivex.scheduler import ThreadPoolScheduler
 
+from dimos.core.stream import In
 from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.models.embedding.base import Embedding
@@ -30,7 +34,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.localize import dandetect
 from dimos.perception.localize.dandetect import NoSegmenter, Option
 from dimos.perception.localize.memento import Memento
-from dimos.perception.localize.module import PerceptionLocalize
+from dimos.perception.localize.module import LocalizeCamera, PerceptionLocalize
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -201,3 +205,89 @@ def test_localize_answers_from_a_recording_window(mocker, monkeypatch, tmp_path)
     assert lines[0] == "window 3.0s to 5.0s of 5.0s of feed, 3 frames"
     assert lines[1].startswith("'box' at (")
     assert detector.seen and min(detector.seen) >= 4.0
+
+
+class _TwoDepthCameras(PerceptionLocalize):
+    left_image: In[Image]
+    left_info: In[CameraInfo]
+    left_depth: In[Image]
+    right_image: In[Image]
+    right_info: In[CameraInfo]
+    right_depth: In[Image]
+
+
+def test_each_camera_of_a_rig_is_embedded_and_paired_with_its_own_depth(mocker, monkeypatch):
+    def fake_build(option: Option) -> Any:
+        if option is dandetect.EMBEDDERS["siglip"]:
+            return _SameEmbedder()
+        if option is dandetect.SEGMENTERS["none"]:
+            return NoSegmenter()
+        return _BoxDetector()
+
+    monkeypatch.setattr(dandetect, "_build", fake_build)
+    # Each camera's embedding and the depth pairing drain on threads of their own.
+    scheduler = ThreadPoolScheduler(max_workers=4)
+    monkeypatch.setattr("dimos.utils.threadpool.get_scheduler", lambda: scheduler)
+    module = _TwoDepthCameras(
+        segmenter="none",
+        cameras=[
+            LocalizeCamera(color=f"{side}_image", info=f"{side}_info", depth=f"{side}_depth")
+            for side in ("left", "right")
+        ],
+    )
+    for name in module.inputs:
+        mocker.patch.object(getattr(module, name), "subscribe", return_value=mocker.Mock())
+    module.start()
+    try:
+        module.color_image.subscribe.assert_not_called()
+        deliver = {
+            (side, kind): getattr(module, f"{side}_{kind}").subscribe.call_args.args[0]
+            for side in ("left", "right")
+            for kind in ("image", "info", "depth")
+        }
+        for side in ("left", "right"):
+            deliver[(side, "info")](
+                CameraInfo(
+                    frame_id=f"{side}_cam", height=40, width=40, K=[40.0, 0, 20, 0, 40, 20, 0, 0, 1]
+                )
+            )
+        # The feeds are tailed once every camera's calibration is in; a live feed keeps coming.
+        wait_until(lambda: module._stage.startswith("waiting for the first"), timeout=10.0)
+
+        def paired_both() -> bool:
+            return all(memory.count() >= 2 for memory in module._geometry_memories)
+
+        for step in range(40):
+            if module._ready.is_set() and paired_both():
+                break
+            ts = 1.0 + step
+            for k, side in enumerate(("left", "right")):
+                frame = f"{side}_cam"
+                module._tf_buffer.receive_transform(
+                    Transform(
+                        translation=Vector3(0.1 * k, 0.0, 0.0),
+                        frame_id="world",
+                        child_frame_id=frame,
+                        ts=ts,
+                    )
+                )
+                depth_mm = np.full((40, 40), 400 + 100 * k, dtype=np.uint16)
+                deliver[(side, "depth")](Image.from_numpy(depth_mm, ImageFormat.DEPTH16, frame, ts))
+                rgb = np.full((40, 40, 3), 150, dtype=np.uint8)
+                deliver[(side, "image")](Image.from_numpy(rgb, ImageFormat.RGB, frame, ts))
+            time.sleep(0.1)
+        assert module._ready.is_set() and paired_both()
+        cameras = {obs.tags["camera"] for obs in module.index}
+        depths = [{int(obs.data.as_numpy()[0, 0]) for obs in m} for m in module._geometry_memories]
+        assert set(module.rig.cameras) == {"left_cam", "right_cam"}
+        # The rig joins each camera to its own depth.
+        for frame, memory, mm in (("left_cam", 0, 400), ("right_cam", 1, 500)):
+            ts = max(obs.ts for obs in module._geometry_memories[memory])
+            depth = module.rig.depth_at(ts, frame)
+            assert depth is not None and depth.as_numpy()[0, 0] == mm
+    finally:
+        module.stop()
+        scheduler.executor.shutdown(wait=True)
+
+    assert cameras == {"left_cam", "right_cam"}
+    assert depths == [{400}, {500}]

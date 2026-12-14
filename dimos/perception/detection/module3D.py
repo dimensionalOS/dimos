@@ -22,7 +22,6 @@ from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.vision_msgs.Detection2DArray import Detection2DArray
@@ -74,32 +73,6 @@ class Detection3DModule(Detection2DModule):
 
         return ImageDetections3DPC(detections.image, detection3d_list)
 
-    def pixel_to_3d(
-        self,
-        pixel: tuple[int, int],
-        assumed_depth: float = 1.0,
-    ) -> Vector3:
-        """Unproject 2D pixel coordinates to 3D position in camera optical frame.
-
-        Args:
-            camera_info: Camera calibration information
-            assumed_depth: Assumed depth in meters (default 1.0m from camera)
-
-        Returns:
-            Vector3 position in camera optical frame coordinates
-        """
-        # Extract camera intrinsics
-        fx, fy = self.config.camera_info.K[0], self.config.camera_info.K[4]
-        cx, cy = self.config.camera_info.K[2], self.config.camera_info.K[5]
-
-        # Unproject pixel to normalized camera coordinates
-        x_norm = (pixel[0] - cx) / fx
-        y_norm = (pixel[1] - cy) / fy
-
-        # Create 3D point at assumed depth in camera optical frame
-        # Camera optical frame: X right, Y down, Z forward
-        return Vector3(x_norm * assumed_depth, y_norm * assumed_depth, assumed_depth)
-
     @skill
     def ask_vlm(self, question: str) -> str:
         """asks a visual model about the view of the robot, for example
@@ -149,7 +122,7 @@ class Detection3DModule(Detection2DModule):
             return detections3d[0].pose  # type: ignore[no-any-return]
         print("No 3d detections, projecting 2d")
 
-        center = detections[0].get_bbox_center()
+        center = detections[0].center_bbox
         return PoseStamped(
             ts=detections.image.ts,
             frame_id="world",

@@ -14,6 +14,7 @@
 from collections.abc import Callable, Sequence
 from typing import Annotated
 
+import numpy as np
 from pydantic.experimental.pipeline import validate_as
 from reactivex import operators as ops
 from reactivex.observable import Observable
@@ -28,6 +29,7 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, sharpness_barrier
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection2DArray import Detection2DArray
+from dimos.perception.camera_view import CameraView
 from dimos.perception.detection.detectors.base import Detector
 from dimos.perception.detection.type.detection2d.base import Filter2D
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
@@ -94,6 +96,12 @@ class Detection2DModule(Module):
     def detection_stream_2d(self) -> Observable[ImageDetections2D]:
         return backpressure(self.sharp_image_stream().pipe(ops.map(self.process_image_frame)))
 
+    def pixel_to_3d(self, pixel: tuple[float, float], assumed_depth: float = 1.0) -> Vector3:
+        """The point ``assumed_depth`` metres along the optical axis on a pixel's ray, in the
+        camera's optical frame (x right, y down, z forward), with the lens distortion undone."""
+        camera = CameraView(self.config.camera_info, np.eye(4))
+        return Vector3(*camera.at_depth(pixel, assumed_depth))
+
     def track(self, detections: ImageDetections2D) -> None:
         sensor_frame = self.tfbuffer.get("sensor", "camera_optical", detections.image.ts, 5.0)
 
@@ -114,11 +122,7 @@ class Detection2DModule(Module):
             if index < current_count:
                 # Active detection - compute real position
                 detection = detections.detections[index]
-                position_3d = self.pixel_to_3d(  # type: ignore[attr-defined]
-                    detection.center_bbox,
-                    self.config.camera_info,
-                    assumed_depth=1.0,
-                )
+                position_3d = self.pixel_to_3d(detection.center_bbox, assumed_depth=1.0)
             else:
                 # No detection at this index - publish zero transform
                 position_3d = Vector3(0.0, 0.0, 0.0)

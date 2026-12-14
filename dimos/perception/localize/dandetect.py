@@ -17,16 +17,19 @@
 ``localize`` sees three interfaces only: the embedder is any dimos
 ``EmbeddingModel`` (index frames and queries), a ``Detector`` scores every
 query against every box it proposes, a ``Segmenter`` turns those boxes into
-masks. Each stage takes a registry name, a ``module:attr`` path to a class
-or factory, or a built model. Enter once, query many times on warm weights;
-``stop()`` releases whatever loaded, after the live embedding that uses them.
+masks. A ``MaskDetector`` (text-prompted segmentation, such as SAM 3) gives
+its masks with its boxes. Each stage takes a registry name, a ``module:attr``
+path to a class or factory, or a built model. A registered stage that runs on
+a segmentation module (``Option.on_segmentation``, such as ``sam3``) is built
+on the module ref ``DanDetector`` is given. Enter once, query many times on warm
+weights; ``stop()`` releases whatever loaded, after the live embedding that uses them.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 import importlib
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from dimos.core.resource import Resource
 from dimos.memory.embed import EmbedImages
@@ -43,6 +46,7 @@ if TYPE_CHECKING:
     from dimos.models.embedding.base import EmbeddingModel
     from dimos.msgs.sensor_msgs.Image import Image
     from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
+    from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
     from dimos.perception.localize.localize import LocalizeTrace
     from dimos.perception.localize.memento import Memento, Span
     from dimos.perception.localize.rig import Rig
@@ -57,6 +61,36 @@ class Detector(Protocol):
         ...
 
     def stop(self) -> None: ...
+
+
+@runtime_checkable
+class MaskDetector(Detector, Protocol):
+    """A detector that segments as it detects: ``detect`` keeps its masks."""
+
+    def query_masks(
+        self,
+        image: Image,
+        queries: list[str],
+        threshold: float,
+        boxes: list[list[float]] | None = None,
+    ) -> ImageDetections2D[Detection2DSeg]:
+        """Every instance scoring ``threshold`` or more for a query, as masks; each
+        detection's ``class_id`` is its query's index. ``boxes`` (pixels), when given,
+        limit it to instances like the ones inside them."""
+        ...
+
+
+class NoEmbedder:
+    """For rigs that never embed (RGB-only, answered from the newest views): refuses to."""
+
+    def embed(self, *images: Any) -> Any:
+        raise RuntimeError("this localize runs without an embedder")
+
+    def embed_text(self, *texts: str) -> Any:
+        raise RuntimeError("this localize runs without an embedder")
+
+    def stop(self) -> None:
+        pass
 
 
 class Segmenter(Protocol):
@@ -87,15 +121,24 @@ def _owlv2() -> Detector:
 
 @dataclass(frozen=True)
 class Option:
-    """A registered model: how to build it, and the score deltas its scale shifts from OWLv2."""
+    """A registered model: how to build it, and the score deltas its scale shifts from OWLv2.
 
-    build: str | Callable[[], Any]  # "module:attr" of a class or factory, or the callable
+    Attributes:
+        build: ``"module:attr"`` of a class or factory, or the callable.
+        shift: Score deltas of its scale from OWLv2's.
+        on_segmentation: It runs on a segmentation module (a ``PromptedSegmentationSpec``
+            ref, such as the blueprint's ``Sam3Segmentation``): built as ``build(ref)``.
+    """
+
+    build: str | Callable[..., Any]
     shift: dict[str, float] = field(default_factory=dict)
+    on_segmentation: bool = False
 
 
 EMBEDDERS: dict[str, Option] = {
     "siglip": Option("dimos.models.embedding.siglip:SigLIPModel"),
     "clip": Option("dimos.models.embedding.clip:CLIPModel"),
+    "none": Option(NoEmbedder),
 }
 DETECTORS: dict[str, Option] = {
     "owlv2": Option(_owlv2),
@@ -107,10 +150,20 @@ DETECTORS: dict[str, Option] = {
         "dimos.perception.detection.detectors.grounding_dino:GroundingDinoDetector",
         {"candidate_floor": 0.10, "accept_score": 0.15},
     ),
+    # Untuned on recordings: the shift puts the default floor (0.25) at SAM 3's own default
+    # instance threshold, 0.40.
+    "sam3": Option(
+        "dimos.models.segmentation.sam3_detector:Sam3Detector",
+        {"candidate_floor": 0.15},
+        on_segmentation=True,
+    ),
 }
 SEGMENTERS: dict[str, Option] = {
     "edgetam": Option("dimos.models.segmentation.edge_tam:EdgeTAMImageSegmenter"),
     "yoloe": Option("dimos.models.segmentation.yoloe:YoloeBoxSegmenter"),
+    "sam3": Option(
+        "dimos.models.segmentation.sam3_detector:Sam3BoxSegmenter", on_segmentation=True
+    ),
     "none": Option(NoSegmenter),
 }
 
@@ -125,27 +178,61 @@ def _option(registry: dict[str, Option], spec: Any) -> Option:
     return Option(spec)
 
 
+def _factory(build: str | Callable[..., Any]) -> Callable[..., Any]:
+    if not isinstance(build, str):
+        return build
+    module, _, attr = build.partition(":")
+    factory: Callable[..., Any] = getattr(importlib.import_module(module), attr)
+    return factory
+
+
 def _build(option: Option) -> Any:
-    if not isinstance(option.build, str):
-        return option.build()
-    module, _, attr = option.build.partition(":")
-    return getattr(importlib.import_module(module), attr)()
+    return _factory(option.build)()
+
+
+def _on_segmentation(option: Option, segmentation: Any) -> Option:
+    """``option``, built on the ``segmentation`` module ref when it runs on one."""
+    if not option.on_segmentation:
+        return option
+    if segmentation is None:
+        raise ValueError(
+            f"{option.build} runs on a segmentation module: add one to the blueprint "
+            "(such as Sam3Segmentation)"
+        )
+
+    def build() -> Any:
+        return _factory(option.build)(segmentation)
+
+    return Option(build, option.shift)
 
 
 class DanDetector(Resource):
-    """One embedder, detector and segmenter; the HuggingFace models load on first use."""
+    """One embedder, detector and segmenter; the HuggingFace models load on first use.
+
+    Args:
+        embedder: A registry name, ``module:attr`` path, or built model.
+        detector: As ``embedder``.
+        segmenter: As ``embedder``.
+        segmentation: The segmentation module ref the ``on_segmentation`` stages run on;
+            such a stage without one raises ``ValueError``.
+    """
 
     embedder: EmbeddingModel
     detector: Detector
     segmenter: Segmenter
 
     def __init__(
-        self, embedder: Any = "siglip", detector: Any = "owlv2", segmenter: Any = "edgetam"
+        self,
+        embedder: Any = "siglip",
+        detector: Any = "owlv2",
+        segmenter: Any = "edgetam",
+        *,
+        segmentation: Any = None,
     ) -> None:
         specs = (embedder, detector, segmenter)
         self.names = tuple(s if isinstance(s, str) else type(s).__name__ for s in specs)
         self.options = tuple(
-            _option(registry, spec)
+            _on_segmentation(_option(registry, spec), segmentation)
             for registry, spec in zip((EMBEDDERS, DETECTORS, SEGMENTERS), specs, strict=True)
         )
 
