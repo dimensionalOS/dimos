@@ -17,14 +17,14 @@
 from collections.abc import Sequence
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from dimos.constants import CACHE_DIR
 from dimos.core.module import ModuleConfig
 from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.devices import HardwareSpec, meeting
 from dimos.sim2.scene import check_spawn_fits, overlay_usds
-from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.safe_thread_map import safe_thread_map
 from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
@@ -33,28 +33,24 @@ from dimos.utils.usd_utils.lfs import pull_usd_assets
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr, open_stage
 
 
-class HardwareSpec(Spec, Protocol):
-    """A running HardwareModule, as the world finds the hardware of a blueprint (hosted ones included)."""
-
-    def get_usd(self) -> str: ...
-    # A module can have a namespace without being mounted; this tells them apart.
-    def attached_to(self) -> str | None: ...
-
-
 class SceneConfig(ModuleConfig):
     # A supplied complete USD is useful for a physics test. Blueprints normally
     # leave this empty and contribute HardwareModules instead.
     scene: UsdModel | Path | None = None
 
 
+def fetched_usd(namespace: str) -> str:
+    """Resolve the hardware file service's verified assets on this host."""
+    local = fetch_hardware_files(namespace)
+    return resolve_usd_assets(local.read_text(), str(local.parent))
+
+
 def compose_scene(modules: Sequence[Any]) -> UsdModel:
-    required = set(get_protocol_method_signatures(HardwareSpec))
-    hardware = [module for module in modules if required <= set(module.rpcs)]
+    hardware = meeting(HardwareSpec, modules)
 
     def fetch(module: Any) -> tuple[str, str | None]:
         namespace = module.instance_name.rpartition("/")[0]
-        local = fetch_hardware_files(namespace)
-        return resolve_usd_assets(local.read_text(), str(local.parent)), module.attached_to()
+        return fetched_usd(namespace), module.attached_to()
 
     return compose_usds(safe_thread_map(hardware, fetch))
 

@@ -17,14 +17,20 @@
 SimModule calls every operation on its physics thread, between native steps.
 """
 
-from typing import Protocol
+from collections.abc import Mapping
+from typing import Protocol, runtime_checkable
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.state import Rows
+from dimos.sim2.devices import SimulatedRobot
+from dimos.sim2.state import Rows, validate_state
 
 
 class PhysicsBackend(Protocol):
@@ -53,3 +59,37 @@ class PhysicsBackend(Protocol):
     def reset(self) -> None: ...
     def place(self, body_id: str, pose: tuple[float, ...]) -> None: ...
     def close(self) -> None: ...
+
+
+@runtime_checkable
+class MountedBackend(Protocol):
+    """Backends with mounted, independently controlled articulated bodies."""
+
+    def configure_mounts(
+        self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
+    ) -> None: ...
+
+
+def capture(
+    backend: PhysicsBackend, header: SampleHeader, revision: str, joint_ids: tuple[str, ...] = ()
+) -> WorldState:
+    """Live and stepped evaluators sample the same detached full state."""
+    bodies = backend.read_bodies()
+    joints = backend.read_joints(joint_ids or backend.joint_ids)
+    cbor_observations = backend.read_cbor_observations()
+    sec, nsec = divmod(header.time_ns, 1_000_000_000)
+    joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
+    sample = WorldState(
+        header=header,
+        model_revision=revision,
+        body_ids_length=len(bodies),
+        body_ids=list(backend.body_ids),
+        body_values_length=bodies.size,
+        body_values=bodies.ravel().tolist(),
+        joint_truth=joints,
+        cbor_observations_length=len(cbor_observations),
+        cbor_observations=cbor_observations,
+    )
+
+    validate_state(sample)
+    return sample
