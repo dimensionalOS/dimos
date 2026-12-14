@@ -82,7 +82,9 @@ def _wire(connection, soft_start_seconds):
     )
     connection._crc = SimpleNamespace(Crc=lambda _cmd: 0)
     connection._mode_machine = 5
-    connection._low_state = SimpleNamespace()
+    connection._low_state = SimpleNamespace(
+        motor_state=[SimpleNamespace(q=0.1, dq=0.0) for _ in range(_NUM_MOTORS)]
+    )
     connection._state_received_at = time.monotonic()
     return connection._publisher
 
@@ -390,3 +392,167 @@ def test_sonic_explicit_gains_preserve_the_position_routes_dds_motor_values(conn
     assert legacy_frame == list(
         zip(positions, [0.0] * 29, SONIC_KP, SONIC_KD, [0.0] * 29, strict=True)
     )
+
+
+def _stand_command():
+    return {
+        f"{name}/{key}": value
+        for name in G1_JOINT_NAMES
+        for key, value in {"position": 0.1, "velocity": 0, "kp": 30, "kd": 2, "effort": 0}.items()
+    }
+
+
+def test_shadow_opens_only_feedback(connection, mocker, monkeypatch, motion_switcher):
+    channel = mocker.Mock()
+    for name in (
+        "unitree_sdk2py.core.channel",
+        "unitree_sdk2py.idl.default",
+        "unitree_sdk2py.idl.unitree_hg.msg.dds_",
+        "unitree_sdk2py.utils.crc",
+    ):
+        monkeypatch.setitem(sys.modules, name, channel)
+    start_feedback = mocker.patch.object(connection, "_start_feedback")
+    connection.config.commissioning = "shadow"
+    connection.config.release_sport_mode = False
+    connection.connect()
+    start_feedback.assert_called_once_with()
+    assert connection._command_thread is None
+    with pytest.raises(G1ControlError, match="Shadow"):
+        connection.write(_stand_command())
+    with pytest.raises(G1ControlError, match="stand commissioning"):
+        connection.prepare_supported_stand()
+    connection.halt()
+    connection.stop()
+    motion_switcher.CheckMode.assert_not_called()
+    motion_switcher.ReleaseMode.assert_not_called()
+    channel.ChannelSubscriber.assert_called_once()
+    channel.ChannelPublisher.assert_not_called()
+
+
+@pytest.mark.parametrize("owner", [(0, {"name": "sport"}), (11, None), (0, {}), (0, "unknown")])
+def test_supported_stand_never_takes_control_from_another_owner(connection, motion_switcher, owner):
+    connection.config.commissioning = "supported_stand"
+    connection.config.release_sport_mode = False
+    connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    publisher = _wire(connection, 3.0)
+    connection._mode_machine_verified = True
+    motion_switcher.CheckMode.return_value = owner
+    with pytest.raises(G1ControlError):
+        connection.prepare_supported_stand()
+    with pytest.raises(G1ControlError, match="expired stand activation"):
+        connection.write(_stand_command())
+    connection.halt()
+    assert not publisher.frames
+    motion_switcher.ReleaseMode.assert_not_called()
+
+
+def test_supported_stand_requires_fresh_grant_and_feedback_before_first_target(
+    connection,
+    motion_switcher,
+    mocker,
+):
+    now = mocker.patch("time.monotonic", return_value=10.0)
+    connection.config.commissioning = "supported_stand"
+    connection.config.release_sport_mode = False
+    connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    publisher = _wire(connection, 3.0)
+    motion_switcher.CheckMode.return_value = (0, {"name": ""})
+    with pytest.raises(G1ControlError, match="verified idle"):
+        connection.prepare_supported_stand()
+    connection._mode_machine_verified = True
+    connection.prepare_supported_stand()
+    assert not publisher.frames
+    now.return_value += 0.11
+    with pytest.raises(G1ControlError, match="expired stand activation"):
+        connection.write(_stand_command())
+    with pytest.raises(G1ControlError, match="verified idle"):
+        connection.prepare_supported_stand()
+    connection._state_received_at = now.return_value
+    connection.prepare_supported_stand()
+    connection.write(_stand_command())
+    assert len(publisher.frames) == 1
+    assert publisher.frames[0][0][2:] == (0, 2, 0)
+    connection.halt()
+    assert publisher.frames[-1][0] == (POS_STOP, 0, 0, DAMPING_KD, 0)
+    with pytest.raises(G1ControlError):
+        connection.write(_stand_command())
+    motion_switcher.ReleaseMode.assert_not_called()
+
+
+def test_rejected_dds_frame_is_never_retried_as_a_position_target(connection, mocker):
+    publisher = _wire(connection, 0)
+    mocker.patch.object(publisher, "Write", return_value=False)
+    with pytest.raises(G1ControlError, match="DDS writer rejected"):
+        connection.write(_command())
+    assert connection._command_frames_sent == 0
+    assert connection._targets is None
+    with pytest.raises(G1ControlError, match="publication failed"):
+        connection.write(_command())
+
+
+@pytest.mark.parametrize("value", ["imu", "torque", "clock", "mode"])
+def test_commissioning_rejects_bad_lowstate_without_refreshing_feedback(connection, value):
+    connection.config.commissioning = "supported_stand"
+    connection._mode_machine = 5
+    connection._last_feedback_tick = 77
+    sample = SimpleNamespace(
+        mode_machine=6 if value == "mode" else 5,
+        tick=76 if value == "clock" else 78,
+        motor_state=[
+            SimpleNamespace(q=0.1, dq=0, tau_est=float("nan") if value == "torque" else 0)
+            for _ in range(29)
+        ],
+        imu_state=SimpleNamespace(
+            quaternion=[0 if value == "imu" else 1, 0, 0, 0],
+            gyroscope=[0.0] * 3,
+            accelerometer=[0, 0, 9.81],
+        ),
+    )
+    connection._subscriber = SimpleNamespace(Read=lambda: sample)
+    try:
+        assert not connection._drain_low_state()
+        assert connection._fault_reason
+        assert connection._last_feedback_tick == 77
+        assert connection._low_state is None
+        assert connection._state_received_at == -float("inf")
+    finally:
+        connection._subscriber = None
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("position", 0.17), ("effort", 0.01), ("velocity", -0.1), ("kd", 0), ("kp", float("inf"))],
+)
+def test_first_stand_target_must_be_the_supported_posture(connection, motion_switcher, key, value):
+    publisher = _wire(connection, 3.0)
+    connection.config.commissioning = "supported_stand"
+    connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    connection._mode_machine_verified = True
+    motion_switcher.CheckMode.return_value = (0, {"name": ""})
+    connection.prepare_supported_stand()
+    command = _stand_command()
+    command[f"{G1_JOINT_NAMES[-1]}/{key}"] = value
+    with pytest.raises(G1ControlError, match="Unsafe supported"):
+        connection.write(command)
+    connection._publish_latest_command(time.monotonic())
+    assert not publisher.frames
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delta", [-0.01, 0, 0.07, float("nan")])
+async def test_stand_grant_cannot_be_consumed_by_a_queued_packet(
+    connection, motion_switcher, mocker, delta
+):
+    publisher = _wire(connection, 3.0)
+    connection.config.commissioning = "supported_stand"
+    connection._mode_machine_verified = True
+    motion_switcher.CheckMode.return_value = (0, {"name": ""})
+    now = mocker.patch("time.time", return_value=20.0)
+    connection.prepare_supported_stand()
+    now.return_value += 0.02
+    await connection.handle_motor_command(
+        MotorCommandArray(q=[0.1] * 29, kp=[30] * 29, kd=[2] * 29, timestamp=20 + delta)
+    )
+    assert "stale" in connection._fault_reason
+    connection._publish_latest_command(time.monotonic())
+    assert not publisher.frames

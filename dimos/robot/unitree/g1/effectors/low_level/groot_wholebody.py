@@ -26,7 +26,7 @@ import math
 import threading
 from threading import Thread
 import time
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -111,6 +111,7 @@ class G1WholeBodyConnectionConfig(ConnectionConfig):
     joint_velocity_limit: float = Field(default=JOINT_VELOCITY_LIMIT, gt=0.0, allow_inf_nan=False)
     network_interface: str = Field(default="")
     release_sport_mode: bool = True
+    commissioning: Literal["shadow", "supported_stand"] | None = None
     publish_rate_hz: float = Field(default=500.0, gt=0.0, allow_inf_nan=False)
     # DDS command refresh and feedback decoding have different timing needs.
     # Keep the writer at firmware rate without forcing Python to deserialize
@@ -182,6 +183,8 @@ class G1WholeBodyConnection(ConnectionModule):
         self._targets: tuple[float, ...] | None = None
         self._pd_values: tuple[tuple[float, float, float, float], ...] | None = None
         self._command_frames_sent = 0
+        self._stand_deadline = -math.inf
+        self._stand_command_stamp = math.inf
         self._command_received_at = float("-inf")
         self._fault_reason: str | None = None
         # Soft-start clock, armed by the first motor command after start().
@@ -191,7 +194,8 @@ class G1WholeBodyConnection(ConnectionModule):
     @rpc
     def start(self) -> None:
         super().start()
-
+        if self.config.commissioning:
+            return
         self.register_disposable(
             Disposable(
                 self.position_command.subscribe(
@@ -201,6 +205,19 @@ class G1WholeBodyConnection(ConnectionModule):
         )
 
     async def handle_motor_command(self, command: MotorCommandArray) -> None:
+        if self.config.commissioning == "shadow":
+            return
+        if self.config.commissioning == "supported_stand":
+            # A queued or replayed packet cannot claim the initial grant,
+            # or keep a previously accepted posture alive indefinitely.
+            with self._dds_lock:
+                if (
+                    not command.timestamp > self._stand_command_stamp
+                    or not 0 <= time.time() - command.timestamp <= 0.04
+                ):
+                    self._latch_fault_locked("Missing authorization or stale standing target")
+                    return
+                self._stand_command_stamp = command.timestamp
         self.command(motor_command_to_values(command, G1_JOINT_NAMES))
 
     def connect(self) -> None:
@@ -209,6 +226,16 @@ class G1WholeBodyConnection(ConnectionModule):
         self._stop_event.clear()
         self._state_received_at = float("-inf")
         self._mode_machine_verified = False
+        self._last_feedback_tick = None
+        self._stand_deadline = -math.inf
+        self._stand_command_stamp = math.inf
+        if self.config.commissioning and self.config.release_sport_mode:
+            raise G1ControlError("Commissioning cannot release the vendor controller")
+        if self.config.commissioning == "supported_stand" and (
+            self.config.soft_start_seconds < 3
+            or self.config.joint_commands != {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+        ):
+            raise G1ControlError("Supported standing requires 29 PD targets and a soft start")
         # Lazy SDK imports - file must import cleanly outside the [unitree-dds] extra.
         from unitree_sdk2py.core.channel import (
             ChannelFactoryInitialize,
@@ -230,8 +257,9 @@ class G1WholeBodyConnection(ConnectionModule):
             # Idempotent - already initialised by a sibling participant is fine.
             logger.debug(f"ChannelFactoryInitialize raised (likely already init'd): {e}")
 
-        self._publisher = ChannelPublisher("rt/lowcmd", LowCmd_)
-        self._publisher.Init()
+        if self.config.commissioning != "shadow":
+            self._publisher = ChannelPublisher("rt/lowcmd", LowCmd_)
+            self._publisher.Init()
 
         # Passive subscriber - Read() per tick from the publish loop.  The
         # callback variant (Init(self._on_low_state, 10)) doesn't fire
@@ -239,6 +267,10 @@ class G1WholeBodyConnection(ConnectionModule):
         # blocked here forever waiting for a first LowState.
         self._subscriber = ChannelSubscriber("rt/lowstate", LowState_)
         self._subscriber.Init(None, 0)
+        if self.config.commissioning == "shadow":
+            self._mode_machine = int(self.config.mode_machine)
+            self._start_feedback()
+            return
 
         # POS_STOP/VEL_STOP + zero gains so the robot can't twitch pre-command.
         self._low_cmd = unitree_hg_msg_dds__LowCmd_()
@@ -268,14 +300,40 @@ class G1WholeBodyConnection(ConnectionModule):
         self._soft_start_t0 = None
         self._soft_start_done = False
 
-        self._publish_thread = Thread(
-            target=self._publish_loop, name="g1-wholebody-pump", daemon=True
-        )
-        self._publish_thread.start()
+        self._start_feedback()
         self._command_thread = Thread(
             target=self._command_loop, name="g1-command-writer", daemon=True
         )
         self._command_thread.start()
+
+    def _start_feedback(self) -> None:
+        self._publish_thread = Thread(
+            target=self._publish_loop, name="g1-wholebody-pump", daemon=True
+        )
+        self._publish_thread.start()
+
+    @rpc
+    def prepare_supported_stand(self) -> None:
+        """Check exclusive ownership on operator activation, without releasing sport mode.
+
+        Accept the first complete posture command only within the connection
+        watchdog interval. No motor packet is sent by this call.
+        """
+        if self.config.commissioning != "supported_stand":
+            raise G1ControlError("Launch in supported stand commissioning mode first")
+        self._release_sport_mode(check_only=True)
+        with self._dds_lock:
+            now = time.monotonic()
+            if (
+                self._fault_reason
+                or self._low_state is None
+                or self._command_frames_sent
+                or not self._mode_machine_verified
+                or now - self._state_received_at >= self.config.feedback_timeout_s
+            ):
+                raise G1ControlError("Supported stand requires fresh, verified idle body feedback")
+            self._stand_deadline = now + min(0.1, self.config.deadman_timeout_s)
+            self._stand_command_stamp = time.time()
 
     @rpc
     def stop(self) -> None:
@@ -329,9 +387,12 @@ class G1WholeBodyConnection(ConnectionModule):
         with self._dds_lock:
             if fresh.tick == self._last_feedback_tick:
                 return False
-            self._last_feedback_tick = int(fresh.tick)
-            self._low_state = fresh
-            self._state_received_at = time.monotonic()
+            if self.config.commissioning and self._last_feedback_tick is not None:
+                # The firmware's unsigned tick wraps. Never re-stamp an older
+                # packet after a reset as a new independent measurement.
+                if (int(fresh.tick) - self._last_feedback_tick) % (1 << 32) >= 1 << 31:
+                    self._latch_fault_locked("G1 feedback clock went backwards")
+                    return False
             try:
                 check_joint_velocities(
                     [float(fresh.motor_state[i].dq) for i in range(_NUM_MOTORS)],
@@ -340,10 +401,24 @@ class G1WholeBodyConnection(ConnectionModule):
                 values = [float(fresh.motor_state[i].q) for i in range(_NUM_MOTORS)]
                 values.extend(fresh.imu_state.quaternion)
                 values.extend(fresh.imu_state.gyroscope)
+                if self.config.commissioning:
+                    if int(fresh.mode_machine) != self._mode_machine:
+                        raise G1ControlError(
+                            "Confirm the firmware mode_machine before commissioning"
+                        )
+                    values.extend(fresh.imu_state.accelerometer)
+                    values.extend(fresh.motor_state[i].tau_est for i in range(_NUM_MOTORS))
+                    if abs(math.hypot(*fresh.imu_state.quaternion) - 1) > 0.001:
+                        raise G1ControlError("Invalid standing IMU orientation")
                 if not all(math.isfinite(value) for value in values):
                     raise G1ControlError("non-finite robot feedback")
             except G1ControlError as error:
                 self._latch_fault_locked(str(error))
+                if self.config.commissioning:
+                    return False
+            self._last_feedback_tick = int(fresh.tick)
+            self._low_state = fresh
+            self._state_received_at = time.monotonic()
         self._verify_mode_machine_once(fresh)
         return True
 
@@ -464,6 +539,8 @@ class G1WholeBodyConnection(ConnectionModule):
         return scale
 
     def write(self, values: dict[str, float]) -> None:
+        if self.config.commissioning == "shadow":
+            raise G1ControlError("Shadow mode has no G1 command writer")
         keys = [f"{name}/position" for name in G1_JOINT_NAMES]
         if not all(key in values for key in keys):
             raise ValueError("G1 requires a complete 29-joint position command")
@@ -487,13 +564,35 @@ class G1WholeBodyConnection(ConnectionModule):
             if self._fault_reason is not None:
                 raise G1ControlError(self._fault_reason)
             if (
+                self.config.commissioning == "supported_stand"
+                and not self._command_frames_sent
+                and time.monotonic() >= self._stand_deadline
+            ):
+                raise G1ControlError("Missing or expired stand activation")
+            if (
                 self._low_state is None
                 or time.monotonic() - self._state_received_at > self.config.feedback_timeout_s
             ):
                 raise ValueError("G1 requires fresh measured low-state before commanding motors")
             if self._low_cmd is None or self._publisher is None or self._crc is None:
                 raise RuntimeError("G1 DDS is not connected")
-            self._targets = tuple(values[key] for key in keys)
+            targets = tuple(values[key] for key in keys)
+            if self.config.commissioning:
+                for i, (q, (dq, kp, kd, tau)) in enumerate(zip(targets, pd_values, strict=True)):
+                    measured = self._low_state.motor_state[i]
+                    if (
+                        not all(math.isfinite(x) for x in (q, dq, kp, kd, tau))
+                        or kp <= 0
+                        or kd <= 0
+                        or abs(measured.dq) > 0.5
+                        or abs(q - measured.q) > 0.45
+                        or (
+                            not self._command_frames_sent
+                            and (abs(q - measured.q) > 0.03 or dq != 0 or tau != 0)
+                        )
+                    ):
+                        raise G1ControlError(f"Unsafe supported-stand target at motor {i}")
+            self._targets = targets
             self._pd_values = pd_values
             self._command_received_at = time.monotonic()
             self._send_targets_locked(self._command_received_at)
@@ -515,7 +614,12 @@ class G1WholeBodyConnection(ConnectionModule):
             motor.q, motor.dq = target, velocity
             motor.kp, motor.kd, motor.tau = kp * scale, kd, effort * scale
         self._low_cmd.crc = self._crc.Crc(self._low_cmd)
-        self._publisher.Write(self._low_cmd)
+        try:
+            if self._publisher.Write(self._low_cmd) is False:
+                raise G1ControlError("DDS writer rejected G1 command")
+        except Exception:
+            self._latch_fault_locked("motor command publication failed")
+            raise
         self._command_frames_sent += 1
 
     def _publish_latest_command(self, now: float) -> None:
@@ -561,6 +665,8 @@ class G1WholeBodyConnection(ConnectionModule):
             self._report(f"G1 damping stop latched; restart required: {reason}")
 
     def _send_damping_locked(self) -> None:
+        if self.config.commissioning and not self._command_frames_sent:
+            return
         if self._low_cmd is None or self._crc is None or self._publisher is None:
             return
         for i in range(_NUM_MOTORS):
@@ -582,6 +688,7 @@ class G1WholeBodyConnection(ConnectionModule):
         with self._dds_lock:
             now = time.monotonic()
             return {
+                "commissioning": self.config.commissioning,
                 "configured_rate_hz": self.config.publish_rate_hz,
                 "feedback_rate_hz": self.config.feedback_rate_hz,
                 "frames_sent": self._command_frames_sent,
@@ -594,7 +701,7 @@ class G1WholeBodyConnection(ConnectionModule):
                 "fault_reason": self._fault_reason,
             }
 
-    def _release_sport_mode(self) -> None:
+    def _release_sport_mode(self, *, check_only: bool = False) -> None:
         """Loop ReleaseMode until MotionSwitcher reports no active controller.
 
         Bails early if the first CheckMode reports nothing active.  That
@@ -619,6 +726,10 @@ class G1WholeBodyConnection(ConnectionModule):
         status, result = msc.CheckMode()
         if status != 0:
             raise G1ControlError(f"Cannot verify Unitree controller ownership: CheckMode={status}")
+        if check_only:
+            if result is not None and (not isinstance(result, dict) or result.get("name") != ""):
+                raise G1ControlError("Cannot commission while another controller may be active")
+            return
         if not result or not result.get("name"):
             logger.info("Sport mode already released - skipping ReleaseMode")
             return
