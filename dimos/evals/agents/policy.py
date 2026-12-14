@@ -70,7 +70,6 @@ class PolicySubjectConfig(SubjectConfig):
     modules: tuple[str, ...] = (POLICY_MODULE,)
     policy_path: str = Field(min_length=1)
     joint_names: tuple[str, ...] = Field(min_length=1)
-    # None keeps the module's own value.
     fps: float | None = Field(default=None, gt=0)
     device: str | None = None
     robot_type: str | None = None
@@ -127,27 +126,27 @@ class PolicySubject(EvalSubject):
                     "error", ready["last_error"] or "policy preflight did not pass in time"
                 )
             deadline = time.monotonic() + timeout_s
-            self._roll_out(policy, deadline, statuses)
+            error, stop_problem = self._roll_out(policy, deadline, statuses)
         except Exception as exc:
-            # Any failure here is the case's result, not a crash of the whole suite.
             return ended("error", f"{type(exc).__name__}: {exc}")
         finally:
             if app is not None:
                 app.stop()
             run_dir.mkdir(parents=True, exist_ok=True)
             (run_dir / STATUS_FILE).write_text(
-                "".join(json.dumps({"time": t, **s}) + "\n" for t, s in statuses)
+                "".join(
+                    json.dumps({"time": polled_at, **status}) + "\n"
+                    for polled_at, status in statuses
+                )
             )
 
-        errors = [s["last_error"] for _, s in statuses if s["last_error"] and not s["active"]]
-        if errors:
-            return ended("error", errors[-1])
+        if error:
+            return ended("error", error)
         ended_by: EndedBy = "timeout" if time.monotonic() >= deadline else "answer"
         note = ""
-        if (last := statuses[-1][1])["active"]:
-            note = f"STOP NOT CONFIRMED: {last['last_error'] or 'the rollout is still active'}"
-            logger.warning("the policy did not confirm the stop", status=last)
-        # The runner's settle budget is the case time this run left over, which can be none.
+        if stop_problem:
+            note = f"STOP NOT CONFIRMED: {stop_problem}"
+            logger.warning("the policy did not confirm the stop", problem=stop_problem)
         time.sleep(self.config.settle_s)
         return ended(ended_by, note=note)
 
@@ -178,12 +177,10 @@ class PolicySubject(EvalSubject):
             try:
                 status = _call(check, ready_by - time.monotonic())
             except TimeoutError:
-                # The checkpoint is still loading in the module; wait for it, do not load it twice.
                 check = policy.rollout_status
                 continue
             if status["policy_ready"] and status["observations_ready"]:
                 return status
-            # With observations in, an error is the checkpoint's: waiting will not fix it.
             if status["observations_ready"] and status["last_error"] and check is preflight:
                 return status
             time.sleep(self.config.poll_s)
@@ -193,7 +190,8 @@ class PolicySubject(EvalSubject):
 
     def _roll_out(
         self, policy: RolloutControlSpec, deadline: float, statuses: list[Polled]
-    ) -> None:
+    ) -> tuple[str, str]:
+        """Roll out, then stop; return the rollout's error and the stop's problem, or ""."""
         end = deadline
         if self.config.rollout_s is not None:
             end = min(deadline, time.monotonic() + self.config.rollout_s)
@@ -212,9 +210,10 @@ class PolicySubject(EvalSubject):
                 try:
                     status = keep(_call(policy.rollout_status, left))
                 except TimeoutError:
-                    break  # a stalled status call must not hold back the stop
+                    break
         finally:
-            keep(_call(policy.stop_rollout, RPC_S))
+            stop_problem = _stop(policy, keep)
+        return status["last_error"] or "", stop_problem
 
     def _trajectory(
         self,
@@ -228,10 +227,15 @@ class PolicySubject(EvalSubject):
         now = _iso(time.time())
         steps = [Step(step_id=1, timestamp=_iso(started), source="user", message=inputs)]
         steps += [
-            Step(step_id=i, timestamp=_iso(t), source="system", message=json.dumps(s))
-            for i, (t, s) in enumerate(statuses, start=2)
+            Step(
+                step_id=step_id,
+                timestamp=_iso(polled_at),
+                source="system",
+                message=json.dumps(status),
+            )
+            for step_id, (polled_at, status) in enumerate(statuses, start=2)
         ]
-        chunks = max((s["chunks_accepted"] for _, s in statuses), default=0)
+        chunks = max((status["chunks_accepted"] for _, status in statuses), default=0)
         summary = f"rollout ended ({ended_by}) after {chunks} action chunks"
         steps.append(
             Step(
@@ -258,6 +262,15 @@ class PolicySubject(EvalSubject):
             ),
             extra=RunExtra(ended_by=ended_by, error=error),
         )
+
+
+def _stop(policy: RolloutControlSpec, keep: Callable[[RolloutStatus], RolloutStatus]) -> str:
+    """Stop the rollout; what went wrong, or "" when the policy confirms it stopped."""
+    try:
+        status = keep(_call(policy.stop_rollout, RPC_S))
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return status["last_error"] or ("the rollout is still active" if status["active"] else "")
 
 
 def _call(method: Callable[..., RolloutStatus], timeout_s: float, *args: str) -> RolloutStatus:
