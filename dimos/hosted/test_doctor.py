@@ -277,13 +277,13 @@ def test_doctor_checks_every_ipv4_on_an_interface_and_the_next_port(
     problems.insert(0 if reverse_endpoints else len(problems), other)
 
     assert doctor._port() == ", ".join(problems)
-    assert sorted(c.args[0] for c in bind.call_args_list) == [
+    assert sorted(call.args[0] for call in bind.call_args_list) == [
         (_FIRST, 7448),
         (_SECOND, 7447),
         (secondary, 7447),
     ]
     interfaces.assert_called_once_with()
-    ports_checked = sorted(c.args[0][-1] for c in lookup.call_args_list)
+    ports_checked = sorted(call.args[0][-1] for call in lookup.call_args_list)
     assert ports_checked == ["sport = :7447", "sport = :7448"]
 
 
@@ -295,7 +295,7 @@ def test_doctor_needs_a_bind_conflict_before_naming_a_wildcard_owner(
     error = OSError(code, "bind failed")
     bind.side_effect = error
     lookup.return_value = subprocess.CompletedProcess([], 0, _row("0.0.0.0"), "")
-    check = next(c for c in CHECKS if c.check is doctor._port)
+    check = next(check for check in CHECKS if check.check is doctor._port)
 
     (result,) = run([check])
 

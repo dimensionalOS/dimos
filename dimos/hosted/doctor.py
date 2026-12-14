@@ -147,7 +147,7 @@ def _port() -> str | None:
         return "Host needs a listen endpoint"
     local = machine.local_host()
     owned = local.listen if local else ()
-    owned_ports = {e.partition("#")[0].rpartition(":")[2] for e in owned}
+    owned_ports = {endpoint.partition("#")[0].rpartition(":")[2] for endpoint in owned}
     snapshots: dict[str, str] = {}
     interfaces = None
     problems = []
@@ -158,7 +158,9 @@ def _port() -> str | None:
         protocol, _, locator = address.partition("/")
         host, _, port = locator.rpartition(":")
         host = host or "0.0.0.0"
-        iface = dict(o.partition("=")[::2] for o in options.split(";") if o).get("iface")
+        iface = dict(option.partition("=")[::2] for option in options.split(";") if option).get(
+            "iface"
+        )
         try:
             number = int(port)
             hosts = [host]
