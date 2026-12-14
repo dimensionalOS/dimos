@@ -22,6 +22,7 @@ from pathlib import Path
 from dimos.codebase_checks.import_paths import is_type_checking, module_name, resolve_from
 from dimos.codebase_checks.sources import python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.core import packages
 from dimos.core.packages import REQUIRES, owner
 
 WHITELIST = Path(__file__).with_name("package_boundaries_whitelist.txt")
@@ -79,13 +80,46 @@ def crossings(files: list[tuple[Path, Path]], package: str | None = None) -> set
     return result
 
 
+def map_entry(module: str) -> str:
+    """The line of the map that gives a module its owner, or the module itself."""
+    prefix = module
+    while prefix:
+        if prefix in packages.MODULE_OWNERS:
+            return prefix
+        prefix = prefix.rpartition(".")[0]
+    return module
+
+
+def misplaced(files: list[tuple[Path, Path]], root: Path = DIMOS_PROJECT_ROOT) -> list[str]:
+    """Files that are not where their package keeps its code.
+
+    A member, `packages/<package>/python/`, holds only files of its package. Once a member
+    holds a file of a map line, the root tree holds no file of that line. So a file that a
+    pull request adds to the old place of moved code fails.
+    """
+    placed = [(path.relative_to(root), name, module_name(name)) for path, name in files]
+    members: dict[str, set[str]] = {}
+    for relative, _, module in placed:
+        if relative.parts[0] == "packages":
+            members.setdefault(map_entry(module), set()).add(relative.parts[1])
+    errors = []
+    for relative, name, module in placed:
+        package = owner(module)
+        if relative.parts[0] == "packages":
+            if relative.parts[1] != package:
+                errors.append(f"{relative}: the map gives it to {package}")
+        elif package in members.get(map_entry(module), ()):
+            errors.append(f"{relative}: move it to packages/{package}/python/{name.as_posix()}")
+    return errors
+
+
 def main() -> None:
-    packages = {name.removeprefix("dimos-"): name for name in REQUIRES}
+    names = {name.removeprefix("dimos-"): name for name in REQUIRES}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("package", choices=sorted(packages))
+    parser.add_argument("package", choices=sorted(names))
     parser.add_argument("--files", action="store_true", help="list owned files")
     args = parser.parse_args()
-    package = packages[args.package]
+    package = names[args.package]
     files = python_files()
     if args.files:
         for path, name in files:

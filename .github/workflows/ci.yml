@@ -438,7 +438,12 @@ jobs:
       - name: Install lint dependencies
         run: uv sync --only-group lint --frozen
       - name: Check declared dependencies
-        run: uv run --no-sync deptry dimos --config pyproject.toml --github-output
+        # Each tree against the pyproject.toml of its own project.
+        run: |
+          uv run --no-sync deptry dimos --config pyproject.toml --github-output
+          for member in packages/*/python; do
+            uv run --no-sync deptry "$member/dimos" --config "$member/pyproject.toml" --github-output
+          done
       - name: Mypy
         run: uv run mypy
 
@@ -868,7 +873,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --group tests --frozen
       - name: Run tests
-        run: uv run pytest --numprocesses=logical --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
+        run: uv run pytest --numprocesses=logical --cov=dimos/ --cov=packages/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
       # Serial and after the parallel run: it binds the livox SDK's fixed ports.
       - name: Native module e2e tests
         if: steps.native-marker.outcome == 'success'
@@ -1173,7 +1178,7 @@ jobs:
           for _ in $(seq 30); do pgrep -qf "$GITHUB_WORKSPACE/" || exit 0; sleep 0.1; done
           pkill -KILL -f "$GITHUB_WORKSPACE/" || true
       - name: Run tests
-        run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m '${{ matrix.markers }}'
+        run: uv run pytest --cov=dimos/ --cov=packages/ --junitxml=junit.xml -m '${{ matrix.markers }}'
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
@@ -1283,7 +1288,7 @@ jobs:
           UV_COMPILE_BYTECODE: "1"
       # The above skips dimos itself, as it's an editable install.
       - name: Compile the dimos bytecode
-        run: uv run python -m compileall -q -j 0 dimos
+        run: uv run python -m compileall -q -j 0 dimos packages
       - name: Fetch the replay database before the measured run
         run: uv run python -c "from dimos.utils.data import get_data; print(get_data('$GO2_SHORT_HASH/go2_short.db'))"
       - name: Precompile the numba kernels

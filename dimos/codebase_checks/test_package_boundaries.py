@@ -19,7 +19,7 @@ import pytest
 
 from dimos.codebase_checks import package_boundaries
 from dimos.codebase_checks.import_paths import module_name
-from dimos.codebase_checks.package_boundaries import WHITELIST, crossings
+from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, misplaced
 from dimos.codebase_checks.sources import python_files
 from dimos.core import packages
 from dimos.core.packages import owner
@@ -172,6 +172,56 @@ def test_crossings(
         (tmp_path / file).write_text(text)
     files = [(tmp_path / file, Path(file)) for file in sources]
     assert crossings(files) == {f"{name} -> {t}" for t in expected}
+
+
+@pytest.mark.parametrize(
+    "files, expected",
+    [
+        pytest.param(
+            ["packages/core/python/dimos/core/module.py", "dimos/core/new.py"],
+            ["dimos/core/new.py: move it to packages/core/python/dimos/core/new.py"],
+            id="a new file in the old place of moved code",
+        ),
+        pytest.param(
+            ["packages/core/python/dimos/core/module.py", "dimos/core/sub/new.py"],
+            ["dimos/core/sub/new.py: move it to packages/core/python/dimos/core/sub/new.py"],
+            id="a new folder in the old place of moved code",
+        ),
+        pytest.param(
+            ["packages/core/python/dimos/core/module.py", "dimos/mapping/models/grid.py"],
+            [],
+            id="a line of the map that has not moved yet",
+        ),
+        pytest.param(
+            ["packages/core/python/dimos/core/module.py", "dimos/mapping/voxels.py"],
+            [],
+            id="a package without a member",
+        ),
+        pytest.param(
+            ["packages/core/python/dimos/mapping/voxels.py"],
+            ["packages/core/python/dimos/mapping/voxels.py: the map gives it to mapping"],
+            id="a file in the member of another package",
+        ),
+    ],
+)
+def test_misplaced(
+    files: list[str], expected: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(packages, "MODULE_OWNERS", OWNERS)
+    # A member's files are imported from the path below packages/<package>/python.
+    sources = [
+        (
+            tmp_path / file,
+            Path(*Path(file).parts[3:]) if file.startswith("packages/") else Path(file),
+        )
+        for file in files
+    ]
+    assert misplaced(sources, tmp_path) == expected
+
+
+def test_files_sit_in_their_package() -> None:
+    errors = misplaced(python_files())
+    assert not errors, "\n".join(["", *errors, "See docs/development/packages.md."])
 
 
 def test_package_boundaries() -> None:
