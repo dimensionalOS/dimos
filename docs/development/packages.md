@@ -167,6 +167,47 @@ uv run deptry dimos --config pyproject.toml
 uv run deptry packages/dimos-core/python/dimos --config packages/dimos-core/python/pyproject.toml
 ```
 
+## What a pip user gets
+
+The workspace installs every member in editable mode, and `[tool.uv]` in the root repairs
+the metadata of other projects. A user gets wheels that pip resolves, with none of that.
+[`bin/check-packages`](/bin/check-packages) checks those wheels for every public package,
+the folders `packages/dimos-*/`. The `packages` job of CI runs it on each pull request.
+
+```bash
+bin/check-packages /tmp/dimos-packages
+```
+
+The folder has to be new or empty. It receives the sdists, the wheels and
+`wheel-files.json`, the files of each wheel. The script needs `uv` and the network. It
+takes about a minute once pip has the downloads in its cache.
+
+1. It builds each package with `uv build --no-sources`: the sdist, the wheel from the sdist
+   and the wheel from the tree. Both wheels must list the same files.
+2. No path is in two wheels. No wheel holds a test file, a second `__init__.py`, a `.lcm`
+   file, a crate or a docs page. The wheel of `dimos-core` holds the class of every message
+   definition.
+3. It installs each wheel with pip into a fresh virtual environment outside the checkout.
+   Sibling packages come from the built wheels, everything else from PyPI. `pip check` must
+   pass.
+4. It imports every module of the wheel, each in a process of its own. A module may fail
+   only when `optional_modules.txt` lists it with the module it misses, such as
+   `dimos.protocol.pubsub.impl.ddspubsub cyclonedds`. A listed module that imports fails
+   the check too, so the list stays true.
+5. An install of `dimos-core` alone holds no model library, no viewer and no robot SDK.
+6. It runs the smoke test of the package with the Python of that environment. The test is
+   the file `smoke.py` next to the `pyproject.toml`, such as
+   [`packages/dimos-core/python/smoke.py`](/packages/dimos-core/python/smoke.py). Every
+   public package has one.
+7. With `--previous <wheel-files.json>` it compares the wheels with those of the last
+   release (rule 10). A file that left a wheel may only sit in a wheel that requires its
+   old owner. The job takes the lists from the assets of the last release.
+
+When step 4 fails, the module imports something that the package does not declare. Declare
+the library in the `pyproject.toml` of the package, or import it inside the function that
+needs it, or add the module to `optional_modules.txt`. When the error is a missing data
+file, add its file type to `include` of the wheel target.
+
 ## Tests
 
 A test belongs to the highest package it needs (rule 2). The check reads the imports of
