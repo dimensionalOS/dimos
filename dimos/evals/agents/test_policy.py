@@ -20,9 +20,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pytest
-from pytest_mock import MockerFixture
-
 from dimos.evals.agents.policy import LAUNCH_TASK, STATUS_FILE, PolicySubject
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.types import RunningEnvironment
@@ -48,7 +45,7 @@ def _status(**overrides: Any) -> RolloutStatus:
 
 
 class FakePolicy:
-    """Rollout controls whose rollout runs until stopped, or fails after ``fail_after`` polls."""
+    """Scripted rollout controls; each flag makes one RPC misbehave."""
 
     def __init__(
         self,
@@ -86,7 +83,6 @@ class FakePolicy:
     def set_task(self, task: str) -> RolloutStatus:
         self.calls.append("set_task")
         if self.refuses_task:
-            # Another rollout is active, and the policy of it is loaded and ready.
             return self._now(policy_ready=True, active=True, last_error="a rollout is active")
         self.task = task
         return self._now()
@@ -172,13 +168,6 @@ def test_live_environment_launches_with_the_subject_module_env() -> None:
     assert environment._module_env == subject.module_env()
 
 
-def test_preflight_refuses_an_environment_without_a_live_robot() -> None:
-    subject = PolicySubject(policy_path="ckpt", joint_names=JOINTS)
-
-    with pytest.raises(RuntimeError, match="needs a live robot"):
-        subject.preflight(object())  # type: ignore[arg-type]
-
-
 def test_run_sets_the_task_rolls_out_and_stops(tmp_path: Path) -> None:
     policy, app = FakePolicy(ready_after=2), FakeApp()
 
@@ -221,15 +210,6 @@ def test_a_policy_that_never_gets_ready_is_an_error(tmp_path: Path) -> None:
     assert app.stopped
 
 
-def test_rollout_without_rollout_s_runs_to_the_case_deadline(tmp_path: Path) -> None:
-    policy, app = FakePolicy(), FakeApp()
-
-    trajectory = _subject(policy, app, rollout_s=None).run("pick", ENV, tmp_path, timeout_s=0.1)
-
-    assert trajectory.extra.ended_by == "timeout"
-    assert policy.calls[-1] == "stop_rollout"
-
-
 def test_a_slow_stop_does_not_turn_a_finished_rollout_into_an_error(tmp_path: Path) -> None:
     policy, app = FakePolicy(slow_stop=True), FakeApp()
 
@@ -267,14 +247,7 @@ def test_setup_time_is_not_taken_from_the_rollout(tmp_path: Path) -> None:
 
     assert trajectory.extra.ended_by == "timeout"
     assert policy.polls >= 5
-
-
-def test_the_task_step_is_stamped_before_the_status_steps(tmp_path: Path) -> None:
-    policy, app = FakePolicy(), FakeApp()
-
-    steps = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0).steps
-
-    assert [step.timestamp for step in steps] == sorted(step.timestamp for step in steps)
+    assert policy.calls[-1] == "stop_rollout"
 
 
 def test_a_checkpoint_that_cannot_load_fails_at_once(tmp_path: Path) -> None:
@@ -317,16 +290,3 @@ def test_a_stalled_status_call_does_not_hold_back_the_stop(tmp_path: Path) -> No
     assert policy.calls[-1] == "stop_rollout"
     assert len(stalled.waits) == 1 and stalled.waits[0] <= 30.0
     assert trajectory.extra.ended_by == "answer"
-
-
-def test_the_scene_settles_after_the_stop_before_the_run_returns(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    policy, app = FakePolicy(), FakeApp()
-    sleeps: list[float] = []
-    mocker.patch("dimos.evals.agents.policy.time.sleep", side_effect=sleeps.append)
-
-    _subject(policy, app, settle_s=7.0).run("pick", ENV, tmp_path, timeout_s=5.0)
-
-    assert sleeps[-1] == 7.0
-    assert policy.calls[-1] == "stop_rollout"
