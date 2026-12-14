@@ -77,7 +77,7 @@ def test_missing_runtime_reports_expected_path(tmp_path, monkeypatch, manifest):
 
 @pytest.mark.parametrize("installed", [False, True])
 def test_runtime_uses_shared_checkout(tmp_path, monkeypatch, installed):
-    checkout = tmp_path / "repo"
+    checkout = tmp_path / "repo-main"
     (checkout / ".git").mkdir(parents=True)
     (checkout / ".git" / "index").touch()  # a finished clone has an index
     project = checkout / Contract.project_dir
