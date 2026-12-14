@@ -33,18 +33,13 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_TF, G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.mujoco.drives import usd_drives
+from dimos.sim2.description import compose_usds, fetched_usd
 from dimos.sim2.odom_tf import OdomTf
-from dimos.sim2.sim import (
-    JointCommand,
-    WorldWriter,
-    compose_usds,
-    fetched_usd,
-    read_actions,
-)
+from dimos.sim2.physics.drives import usd_drives
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils.frames import applies_api
-from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import frame_name, layer_from, load_pxr
 
 SCENE = Path(__file__).parents[3] / "sim2" / "mujoco" / "assets" / "scene.usda"
 MOUNT = "scene/g1"
@@ -62,9 +57,9 @@ def g1() -> Any:
 def _providing_hardware_files(module: Any) -> str:
     """Wire ``module``'s hardware_file streams to the topics a blueprint gives them and answer on them; its namespace."""
     from dimos.core.transport_factory import make_transport
+    from dimos.hardware.hardware_file_client import hardware_file_topics
     from dimos.msgs.files.File import File
     from dimos.msgs.std_msgs.String import String
-    from dimos.sim2.hardware_file_client import hardware_file_topics
 
     request_topic, response_topic = hardware_file_topics(module.namespace)
     module.hardware_file_request.transport = make_transport(request_topic, String)
@@ -77,7 +72,7 @@ def test_its_usd_drives_every_joint_and_its_mounts_and_pelvis_imu_are_isaac_sim_
     g1: G1BodySim,
 ) -> None:
     usd = g1.config.usd
-    assert set(usd_drives(usd.usd, usd.asset_root)) == {
+    assert set(usd_drives(usd.usd, usd.asset_root, key=frame_name)) == {
         G1BodySim.usd_joint(name) for name in G1_JOINT_NAMES
     }
     pxr = load_pxr()
@@ -142,29 +137,30 @@ def test_a_position_command_drives_its_joints_with_groot_s_gains_once_the_world_
     knee = G1_JOINT_NAMES.index("g1/left_knee")
     command = JointState(name=[G1_JOINT_NAMES[knee]], position=[0.3])
     sent: list[Any] = []
-    g1.world_actions.publish = sent.append  # type: ignore[method-assign,assignment]
+    g1.actions.publish = sent.append  # type: ignore[method-assign,assignment]
     asyncio.run(g1.handle_position_command(command))
     assert sent == []
-    writer = WorldWriter()
-    writer.start_ns = 0
-    writer.add(MOUNT, model="g1.usda")
-    writer.add(f"{MOUNT}/left_knee_joint")
-    g1._world.apply(writer.end_frame(1.0))
+    g1._world.apply(
+        acquisition(
+            1.0,
+            {MOUNT: (0, 0, 1, 0, 0, 0, 1)},
+            robots=(MOUNT,),
+            joints={f"{MOUNT}/left_knee_joint": 0.0},
+        )
+    )
     asyncio.run(g1.handle_position_command(command))
 
-    assert [read_actions(action, writer) for action in sent] == [
-        [
-            JointCommand(
-                MOUNT,
-                ("left_knee_joint",),
-                position=(0.3,),
-                velocity=(0.0,),
-                effort=(0.0,),
-                kp=(G1_GROOT_KP[knee],),
-                kd=(G1_GROOT_KD[knee],),
-            )
-        ]
-    ]
+    assert len(sent) == 1
+    assert sent[0].apply_at_ns == 1_000_000_000
+    rows = {row.interface_name: row for row in sent[0].joint_commands}
+    assert all(list(row.joint_names) == [f"{MOUNT}/left_knee_joint"] for row in rows.values())
+    assert {k: list(row.values) for k, row in rows.items()} == {
+        "position": [0.3],
+        "velocity": [0.0],
+        "effort": [0.0],
+        "kp": [G1_GROOT_KP[knee]],
+        "kd": [G1_GROOT_KD[knee]],
+    }
 
 
 def test_its_static_tf_goes_out_through_its_checked_tf_port(

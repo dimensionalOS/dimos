@@ -41,30 +41,36 @@ Example usage::
 
 from __future__ import annotations
 
+from collections.abc import Collection
+import contextlib
 import enum
 import functools
 import json
 import os
 from pathlib import Path
+import queue
 import signal
 import subprocess
 import sys
 import threading
 import time
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any, ParamSpec, cast
 
 from pydantic import Field, model_validator
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTRATION_KIND, REGISTER_CHANNEL
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.transport_factory import session_config
+from dimos.core.transport_factory import make_transport, session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
 from dimos.utils.data import get_project_root
 from dimos.utils.logging_config import setup_logger
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 if sys.platform.startswith("linux"):
     import ctypes
@@ -84,6 +90,9 @@ if sys.version_info < (3, 13):
     from typing_extensions import TypeVar
 else:
     from typing import TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 logger = setup_logger()
 
@@ -231,8 +240,8 @@ class NativeModuleConfig(ModuleConfig):
             )
         return self
 
-    def _ignore_fields(self) -> set[str]:
-        return set(NativeModuleConfig.model_fields) - self.base_fields
+    def _ignore_fields(self, exclude: Collection[str] = ()) -> set[str]:
+        return (set(NativeModuleConfig.model_fields) | set(exclude)) - self.base_fields
 
     def to_config_dict(self) -> dict[str, Any]:
         """Module-specific config fields as a plain dict, for the stdin JSON."""
@@ -245,9 +254,9 @@ class NativeModuleConfig(ModuleConfig):
             if k not in ignore_fields and (v is not None or k in self.base_fields)
         }
 
-    def to_cli_args(self) -> list[str]:
-        """Convert subclass config fields to CLI args (--name value)."""
-        ignore_fields = self._ignore_fields()
+    def to_cli_args(self, exclude: Collection[str] = ()) -> list[str]:
+        """Convert subclass config fields to CLI args (--name value); ``exclude`` names fields sent elsewhere."""
+        ignore_fields = self._ignore_fields(exclude)
         args: list[str] = []
         for f in self.__class__.model_fields:
             if f in ignore_fields:
@@ -270,6 +279,22 @@ class NativeModuleConfig(ModuleConfig):
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
+# The forwarding stubs @native_rpc made, so a module can tell which of its rpcs its process serves.
+_native_rpc_stubs: set[Callable[..., Any]] = set()
+
+
+def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
+    """An RPC the native process serves; the stub's signature is its spec and calling it forwards to the process."""
+
+    @functools.wraps(fn)
+    def forward(self: NativeModule, *args: Any, **kwargs: Any) -> Any:
+        result, _ = self.rpc.call_sync(f"{self._rpc_address}/{fn.__name__}", (args, kwargs))
+        return result
+
+    _native_rpc_stubs.add(forward)
+    return rpc(cast("Callable[P, R]", forward))
+
+
 class NativeModule(Module):
     """
     Module that wraps a native executable as a managed subprocess.
@@ -287,12 +312,22 @@ class NativeModule(Module):
 
     The native process should parse whichever it uses and pub/sub on the given
     topics directly. On ``stop()``, the process receives SIGTERM.
+
+    With ``@native_rpc`` methods or ``native_lifecycle`` (Rust SDK only), the process
+    serves this module's ``start`` and ``stop`` rpcs itself, which run its start and
+    stop hooks. ``build()`` launches it and waits until it registers on
+    ``REGISTER_CHANNEL``, saying which rpcs it serves.
     """
 
     config: NativeModuleConfig
     warm_up_inputs = False  # the native process subscribes and decodes itself
+    native_lifecycle: bool = False
 
     _process: subprocess.Popen[bytes] | None = None
+    _registrations: queue.Queue[dict[str, Any] | None] | None = None
+    _registered: bool = False
+    # The channel the process registers on, set just before a launch that waits for it.
+    _register_channel: str | None = None
     _watchdog: threading.Thread | None = None
     _stopping: bool = False
     _stop_lock: threading.Lock
@@ -314,10 +349,32 @@ class NativeModule(Module):
             self._cwd, self._executable = self.config.resolve_paths()
             self.config.executable = self._executable
 
+    @property
+    def _rpc_address(self) -> str:
+        return self.config.rpc_name or self.config.instance_name or type(self).__name__
+
+    @classmethod
+    def native_rpc_names(cls) -> list[str]:
+        """The ``@native_rpc`` methods, which the native process serves."""
+        return sorted(name for name, fn in cls.rpcs.items() if fn in _native_rpc_stubs)
+
+    @property
+    def _serves_rpcs(self) -> bool:
+        """Whether the process serves rpcs, its start and stop among them."""
+        return self.native_lifecycle or bool(self.native_rpc_names())
+
+    @property
+    def rpcs_served_by_process(self) -> frozenset[str]:
+        """The rpcs the process serves at this module's address, so Python must not."""
+        lifecycle = ["start", "stop"] if self._serves_rpcs else []
+        return frozenset([*self.native_rpc_names(), *lifecycle])
+
     @rpc
     def build(self) -> None:
         super().build()
         self._prepare_native(force=True)
+        if self._serves_rpcs:
+            self._launch_serving_process()
 
     def _prepare_native(self, *, force: bool = False) -> None:
         if self._prepared and not force:
@@ -355,28 +412,83 @@ class NativeModule(Module):
         cmd = [self._executable]
         for name, topic_str in topics.items():
             cmd.extend([f"--{name}", topic_str])
-        cmd.extend(self.config.to_cli_args())
+        cmd.extend(self.config.to_cli_args(self._launch_section_fields()))
         cmd.extend(self.config.extra_args)
         return cmd
 
     def _stdin_blob(self, topics: dict[str, str]) -> bytes:
         """The JSON line the native process reads its launch from."""
-        config_dict = self.config.to_config_dict()
+        # Fields a launch section carries stay out of the config.
+        config_dict = {
+            k: v
+            for k, v in self.config.to_config_dict().items()
+            if k not in self._launch_section_fields()
+        }
         if "frame_id_prefix" in self.config.base_fields:
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
+        sections = self._launch_sections()
         blob: dict[str, Any] = {
+            "traits": list(sections),
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
+            "rpc": self._rpc_section(),
+            **sections,
         }
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
 
+    @property
+    def _sends_the_launch_line(self) -> bool:
+        """Whether the process gets the stdin launch line: when asked, and always for a module with a launch section, which reaches it no other way."""
+        return self.config.stdin_config or any(
+            "native_launch_section" in vars(base) for base in type(self).__mro__
+        )
+
+    def _launch_sections(self) -> dict[str, Any]:
+        """Each base's own ``native_launch_section`` (name -> section), most basic first; the names are the launch's traits, which its Rust ``#[module(traits(...))]`` must match."""
+        sections: dict[str, Any] = {}
+        for base in reversed(type(self).__mro__):
+            if "native_launch_section" in vars(base):
+                sections.update(vars(base)["native_launch_section"](self))
+        return sections
+
+    @classmethod
+    def _launch_section_fields(cls) -> frozenset[str]:
+        """The config fields a base's launch section carries (its ``native_launch_fields``), which leave the config."""
+        return frozenset().union(
+            *(vars(base).get("native_launch_fields", ()) for base in cls.__mro__)
+        )
+
+    def _rpc_section(self) -> dict[str, Any]:
+        """Where the process serves each rpc and registers, so it never has to know how Python names them."""
+
+        def address(method: str) -> dict[str, str]:
+            name = f"{self._rpc_address}/{method}"
+            return {"name": name, **self.rpc.call_address(name)}
+
+        section: dict[str, Any] = {"calls": {m: address(m) for m in self.native_rpc_names()}}
+        if self._serves_rpcs:
+            section["start"] = address("start")
+            section["stop"] = address("stop")
+            section["register"] = {
+                "channel": self._register_channel,
+                "kind": MODULE_REGISTRATION_KIND,
+                "name": self._rpc_address,
+            }
+        return section
+
     @rpc
     def start(self) -> None:
+        # Served only when the process serves no rpcs; otherwise the process answers start.
+        if self._serves_rpcs:
+            self._launch_serving_process()
+            timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
+            self.rpc.call_sync(f"{self._rpc_address}/start", ((), {}), rpc_timeout=timeout)
+            return
         self._prepare_native()
         super().start()
         if self._process is not None and self._process.poll() is None:
@@ -388,12 +500,55 @@ class NativeModule(Module):
             return
 
         topics = self._collect_topics()
-        cmd = self._argv(topics)
-
         # Built before the spawn: a config that cannot be serialized must fail
         # without leaving a child blocked on a stdin line it will never get.
-        stdin_blob = self._stdin_blob(topics) if self.config.stdin_config else None
+        stdin_blob = self._stdin_blob(topics) if self._sends_the_launch_line else None
+        self._registrations = None
+        self._launch(self._argv(topics), stdin_blob)
 
+    def _launch_serving_process(self) -> None:
+        """Launch the process and wait until it registers its rpcs; a running one is kept."""
+        if not self._sends_the_launch_line:
+            raise ValueError(
+                f"[{self._module_label}] has @native_rpc methods or native_lifecycle, whose "
+                "address only reaches the process on the stdin line; set stdin_config"
+            )
+        if self._process is not None and self._process.poll() is None:
+            return
+        self._prepare_native()
+        topics = self._collect_topics()
+        # Heard before the spawn, so the process cannot register before anyone listens.
+        register = make_transport(REGISTER_CHANNEL)
+        registrations: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self._registrations = registrations
+        self._registered = False
+
+        def heard(registration: dict[str, Any]) -> None:
+            # Every registration shares REGISTER_CHANNEL; keep only this module's.
+            if (
+                registration.get("kind") == MODULE_REGISTRATION_KIND
+                and registration.get("name") == self._rpc_address
+            ):
+                registrations.put(registration)
+
+        unsubscribe = register.subscribe(heard)
+        try:
+            self._register_channel = register.channel
+            stdin_blob = self._stdin_blob(topics)
+            self._launch(self._argv(topics), stdin_blob)
+            self._await_registration(registrations)
+        except BaseException:
+            # A process that failed its registration is never kept, so a retry relaunches it.
+            self._end_process()
+            with self._stop_lock:
+                # Only the process ended; the module's own stop() still has to run.
+                self._stopping = False
+            raise
+        finally:
+            unsubscribe()
+            register.stop()
+
+    def _launch(self, cmd: list[str], stdin_blob: bytes | None) -> None:
         env = self._spawn_env()
         cwd = self._cwd or str(Path(self._executable).resolve().parent)
 
@@ -434,16 +589,52 @@ class NativeModule(Module):
             self._watchdog = watchdog
         watchdog.start()
 
+    def _await_registration(self, registrations: queue.Queue[dict[str, Any] | None]) -> None:
+        """Wait for the process to register, and check it serves the @native_rpc methods."""
+        timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
+        try:
+            registration = registrations.get(timeout=timeout)
+        except queue.Empty:
+            raise TimeoutError(f"[{self._module_label}] did not register in {timeout}s") from None
+        if registration is None:
+            raise RuntimeError(f"[{self._module_label}] exited before it registered")
+        served = sorted(registration["rpcs"])
+        if served != self.native_rpc_names():
+            raise RuntimeError(
+                f"[{self._module_label}] serves rpcs {served}, "
+                f"but its @native_rpc methods are {self.native_rpc_names()}"
+            )
+        self._registered = True
+
     @rpc
     def stop(self) -> None:
+        if self._end_process():
+            super().stop()
+
+    def _end_process(self) -> bool:
+        """Stop the process; False when another stop is already doing it."""
         # Capture refs under lock, but signal/wait/join outside it to avoid
         # deadlocking with the watchdog's own stop() call.
         with self._stop_lock:
             if self._stopping:
-                return
+                return False
             self._stopping = True
             proc = self._process
             watchdog = self._watchdog
+
+        # Only a process that registered serves its stop rpc; any other gets SIGTERM at once.
+        if proc is not None and proc.poll() is None and self._registered:
+            # The stop hook runs, then the process exits; SIGTERM below only if it does not.
+            try:
+                self.rpc.call_sync(
+                    f"{self._rpc_address}/stop",
+                    ((), {}),
+                    rpc_timeout=self.config.shutdown_timeout,
+                )
+            except Exception as e:
+                logger.error("Native stop hook failed", module=self._module_label, error=str(e))
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=self.config.shutdown_timeout)
 
         if proc is not None and proc.poll() is None:
             logger.info(
@@ -482,8 +673,7 @@ class NativeModule(Module):
         with self._stop_lock:
             self._watchdog = None
             self._process = None
-
-        super().stop()
+        return True
 
     def _watch_process(self) -> None:
         proc = self._process
@@ -494,6 +684,9 @@ class NativeModule(Module):
         stdout_t = self._start_reader(proc.stdout, "info", pid)
         stderr_t = self._start_reader(proc.stderr, "warning", pid)
         rc = proc.wait()
+        if self._registrations is not None:
+            # Wakes a start() still waiting for the process to register.
+            self._registrations.put(None)
         stdout_t.join(timeout=self.config.shutdown_timeout)
         stderr_t.join(timeout=self.config.shutdown_timeout)
 

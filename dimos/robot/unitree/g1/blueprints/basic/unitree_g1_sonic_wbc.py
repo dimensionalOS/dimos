@@ -63,10 +63,13 @@ from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.sonic_coordinator import G1SonicCoordinator
 from dimos.sim2.camera import SimCamera
+from dimos.sim2.devices import on_mount
 from dimos.sim2.livox import LivoxSim
-from dimos.sim2.mujoco.sim import MujocoSim
+from dimos.sim2.module import SimModule
 from dimos.sim2.odom_tf import OdomTf
-from dimos.sim2.sim import on_mount
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.sensors.camera.render_module import CameraRenderModule
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.simulation.scenes.office_555.room import Office555
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
@@ -176,10 +179,37 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
         )
     sensors = (
         autoconnect(
+            CameraRenderModule.blueprint(
+                renderer=MujocoRenderer,
+                cameras=tuple(
+                    f"{mount}/simcamera"
+                    for mount in ("camera", "left_wrist_camera", "right_wrist_camera")
+                ),
+            ),
             on_mount(
-                SimCamera.blueprint(attached_to=body.mounts.camera.name),
+                SimCamera.blueprint(attached_to=body.mounts.camera.name, shared_renderer=True),
                 body.mounts.camera,
                 shared={"color_image", "camera_info"},
+            ),
+            *(
+                on_mount(
+                    SimCamera.blueprint(
+                        attached_to=getattr(body.mounts, f"{side}_wrist_camera").name,
+                        # Small nominal USB camera housing; physical mass/extrinsics
+                        # still require measurement. Rendering shares one Filament scene.
+                        mass_kg=0.02,
+                        size_m=(0.025, 0.025, 0.02),
+                        shared_renderer=True,
+                    ).remappings(
+                        [
+                            (SimCamera, "color_image", f"{side}_wrist_image"),
+                            (SimCamera, "camera_info", f"{side}_wrist_camera_info"),
+                        ]
+                    ),
+                    getattr(body.mounts, f"{side}_wrist_camera"),
+                    shared={f"{side}_wrist_image", f"{side}_wrist_camera_info"},
+                )
+                for side in ("left", "right")
             ),
             on_mount(
                 LivoxSim.blueprint(attached_to=body.mounts.lidar.name),
@@ -279,7 +309,7 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
     if simulation:
         robot = autoconnect(
             Office555.blueprint(),
-            MujocoSim.blueprint(),
+            SimModule.blueprint(backend=MujocoBackend),
             # Andrew's G1 mapper (#5640/#5641), registered to this scene's
             # actual TF root. Mapping does not require autonomous navigation.
             RayTracingVoxelMap.blueprint(

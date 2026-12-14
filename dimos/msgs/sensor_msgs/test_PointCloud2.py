@@ -25,7 +25,9 @@ from dimos.utils.testing.replay import SensorReplay
 @pytest.mark.self_hosted
 def test_lcm_encode_decode() -> None:
     """Test LCM encode/decode preserves pointcloud data."""
-    replay = SensorReplay("office_lidar", autocast=pointcloud2_from_webrtc_lidar)
+    replay = SensorReplay(
+        "f4958965334660c4765553afa38081f0/office_lidar", autocast=pointcloud2_from_webrtc_lidar
+    )
     lidar_msg: PointCloud2 = replay.load_one("lidar_data_021")
 
     binary_msg = lidar_msg.lcm_encode()
@@ -79,6 +81,15 @@ def test_lcm_round_trip_without_timestamp() -> None:
     assert decoded.ts is None
     assert decoded.frame_id == "world"
     np.testing.assert_array_equal(decoded.as_numpy()[0], points)
+
+
+@pytest.mark.parametrize("count", [0, 1])
+def test_lcm_round_trip_preserves_subsecond_timestamp(count):
+    cloud = PointCloud2.from_numpy(
+        np.zeros((count, 3), dtype=np.float32), frame_id="sensor", timestamp=0.125
+    )
+    decoded = PointCloud2.lcm_decode(cloud.lcm_encode())
+    assert decoded.ts == 0.125
 
 
 def test_lcm_intensity_round_trip() -> None:
@@ -173,8 +184,8 @@ def test_lcm_per_point_timing_round_trip() -> None:
 
 def test_lcm_decode_maps_ros_time_and_ring() -> None:
     """The L1's ROS-style `time` (f32 s) and `ring` (u16) land on offset_times and lines."""
-    from dimos_lcm.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
-    from dimos_lcm.sensor_msgs.PointField import PointField
+    from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+    from dimos.msgs.raw.sensor_msgs.PointField import PointField
 
     layout = np.dtype(
         {
@@ -332,7 +343,7 @@ def test_seq_round_trips_through_lcm_with_and_without_intensity_and_empty() -> N
 
 def test_flags_field_names_its_bits_and_decodes_by_name():
     """The flags field is named by its bits, so another writer's order still decodes to ours."""
-    from dimos_lcm.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+    from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 
     cloud = PointCloud2.from_numpy(
         np.zeros((2, 3), dtype=np.float32), timestamp=0.0, flags=np.array([1, 0], dtype=np.uint32)

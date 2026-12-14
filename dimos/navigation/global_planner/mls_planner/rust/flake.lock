@@ -199,6 +199,78 @@
         "type": "github"
       }
     },
+    "lcm-actionlib_msgs-GoalID": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-aMUnDmAnrRzReB8ofPDQR0Jk+jiOgJ0lcXePNzRXKCA=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/actionlib_msgs/GoalID.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/actionlib_msgs/GoalID.lcm"
+      }
+    },
+    "lcm-actionlib_msgs-GoalStatus": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-Zt9E6tbUK1+xgJTxULeYUhGFxUGIvztzvUx8WnhS40s=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/actionlib_msgs/GoalStatus.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/actionlib_msgs/GoalStatus.lcm"
+      }
+    },
+    "lcm-geometry_msgs-Point": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-sza6ZWKyqQp0rQZAHPuiHTWBGGVlvWro5HQKd6Rf6DQ=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Point.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Point.lcm"
+      }
+    },
+    "lcm-geometry_msgs-Pose": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-wejSpw8jn9Q2nyS8QAsaHgHoUXhUY86wUSdTblwJuN4=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Pose.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Pose.lcm"
+      }
+    },
+    "lcm-geometry_msgs-PoseStamped": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-p6Hbf2zgPaRVEWMC1it0qGWImyIn7lhYSiUwVEjlM3I=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseStamped.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseStamped.lcm"
+      }
+    },
+    "lcm-nav_msgs-Path": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-58RANpcgApkOiTMwzO8WxQKviCwqQuyJZnOkvesvIwE=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/Path.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/Path.lcm"
+      }
+    },
     "nix-filter": {
       "locked": {
         "lastModified": 1757882181,
@@ -292,6 +364,12 @@
       "inputs": {
         "crate2nix": "crate2nix",
         "flake-utils": "flake-utils",
+        "lcm-actionlib_msgs-GoalID": "lcm-actionlib_msgs-GoalID",
+        "lcm-actionlib_msgs-GoalStatus": "lcm-actionlib_msgs-GoalStatus",
+        "lcm-geometry_msgs-Point": "lcm-geometry_msgs-Point",
+        "lcm-geometry_msgs-Pose": "lcm-geometry_msgs-Pose",
+        "lcm-geometry_msgs-PoseStamped": "lcm-geometry_msgs-PoseStamped",
+        "lcm-nav_msgs-Path": "lcm-nav_msgs-Path",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }

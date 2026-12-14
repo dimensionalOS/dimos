@@ -138,7 +138,9 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     monkeypatch.setattr(global_config, "scene_package", None)
     # A composition needs the spawn name, not the multi-gigabyte scene asset.
     mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ]
@@ -180,7 +182,9 @@ def test_webxr_button_stream_stops_coordinator_publication(coordinator):
 def test_usb_wrist_images_have_distinct_recorded_topics_and_explicit_devices(monkeypatch, mocker):
     monkeypatch.setattr(global_config, "transport", "zenoh")
     mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ].solidify(choices={"backend": "real", "wrist_cameras": "usb"})

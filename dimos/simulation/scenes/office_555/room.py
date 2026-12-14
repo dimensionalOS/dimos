@@ -21,8 +21,8 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, scene_usd
 from dimos.utils.data import LfsPath
 
-# The layer and its meshes are one archive, data/.lfs/office_555_usd.tar.gz, fetched the first time it is read.
-SCENE = LfsPath("office_555_usd/scene.usda")
+# The layer and its meshes are one archive, stored by content hash, fetched the first time it is read.
+SCENE = LfsPath("9c3b99a59493ea0053b4963bef2f62a2/office_555_usd/scene.usda")
 
 
 class Office555Config(SimSceneConfig):

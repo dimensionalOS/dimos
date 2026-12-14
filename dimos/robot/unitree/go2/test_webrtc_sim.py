@@ -31,10 +31,11 @@ pytestmark = pytest.mark.self_hosted
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.robot.unitree.go2 import webrtc_sim
 from dimos.robot.unitree.go2.webrtc_sim import BODY, SERVOS, Go2WebRtcSim, Go2WebRtcSimConfig
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.mujoco.drives import usd_drives
+from dimos.sim2.description import compose_usds
+from dimos.sim2.devices import SimulatedRobot
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import JointTargets
 from dimos.sim2.scene import LOGISTICS, scene_usd
-from dimos.sim2.sim import JointCommand, SimulatedRobot, compose_usds
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -58,12 +59,8 @@ def _world() -> MujocoBackend:
 
 def _drive(backend: MujocoBackend, velocity: tuple[float, ...], seconds: float) -> Iterator[None]:
     """Steps the world with its servos commanded at `velocity`, yielding after every step."""
-    go2 = Go2WebRtcSimConfig().usd
-    gains = tuple(usd_drives(go2.usd, go2.asset_root)[name][1] for name in SERVOS)
     for _ in range(round(seconds / backend.model.opt.timestep)):
-        backend.apply([JointCommand(_SPOT, SERVOS, velocity=velocity, kp=(0.0,) * 3, kd=gains)])
-        backend._apply_pending()
-        mujoco.mj_step(backend.model, backend.data)
+        backend.advance(1, [JointTargets(_SPOT, SERVOS, velocity=velocity)])
         yield
 
 
@@ -141,8 +138,8 @@ def test_driven_it_sends_odometry_in_its_namespaced_frames_and_only_static_tf(
     monkeypatch.setattr(go2, "_tf", tfbuffer)
     monkeypatch.setattr(go2.tf, "publish", on_tf.append)
     monkeypatch.setattr(go2.odom, "publish", odometry.append)
-    monkeypatch.setattr(go2.world_actions, "publish", lambda action: None)
-    monkeypatch.setattr(webrtc_sim, "world_action", lambda world, command: None)
+    monkeypatch.setattr(go2.actions, "publish", lambda action: None)
+    monkeypatch.setattr(_DrivenWorld, "action", lambda world, command: None, raising=False)
     go2._world = _DrivenWorld()
     asyncio.run(go2._drive())
     assert on_tf == []

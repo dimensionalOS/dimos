@@ -239,6 +239,9 @@ class SqliteStore(Store):
                 for name in self._registry.list_streams()
             }
 
+    def raw_schemas(self) -> dict[str, str | None]:
+        return {}
+
     def delete_stream(self, name: str) -> None:
         super().delete_stream(name)
         with self._registry_lock:

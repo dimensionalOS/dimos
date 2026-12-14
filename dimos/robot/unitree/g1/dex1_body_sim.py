@@ -24,7 +24,7 @@ from scipy.spatial.transform import Rotation
 from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1_TORSO, G1BodySim, G1BodySimConfig
-from dimos.utils.data import get_data
+from dimos.robot.unitree.sim_assets import g1_usd
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 
@@ -45,7 +45,7 @@ def wrist_path(side: str) -> str:
 
 def g1_dex1_usd() -> UsdModel:
     """Derive the tool variant without changing Jeff's shared body asset."""
-    model = UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda")
+    model = g1_usd()
     pxr = load_pxr()
     layer = layer_from(pxr, model.usd, "G1 Dex1 variant", model.asset_root)
     stage = pxr.Usd.Stage.Open(layer)
@@ -80,6 +80,10 @@ def g1_dex1_usd() -> UsdModel:
         )
         mount = pxr.UsdGeom.Xform.Define(stage, f"{path}/dex1_mount")
         mount.AddTranslateOp().Set((0.0415, 0, 0))
+        # Simulation placement above the gripper, looking along wrist +x. This is
+        # a nominal mount, not a measured extrinsic for the physical USB cameras.
+        camera = pxr.UsdGeom.Xform.Define(stage, f"{path}/wrist_camera_mount")
+        camera.AddTranslateOp().Set((0.035, 0, 0.045))
     return UsdModel.from_layer(layer.ExportToString(), source_path=model.source_path)
 
 
@@ -93,4 +97,6 @@ class G1Dex1BodySim(G1BodySim):
         *G1BodySim.mounts,
         left_hand=f"{wrist_path('left')}/dex1_mount",
         right_hand=f"{wrist_path('right')}/dex1_mount",
+        left_wrist_camera=f"{wrist_path('left')}/wrist_camera_mount",
+        right_wrist_camera=f"{wrist_path('right')}/wrist_camera_mount",
     )

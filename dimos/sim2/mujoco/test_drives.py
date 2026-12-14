@@ -12,13 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
+
 import pytest
 
 pytest.importorskip("pxr")
 
 from pxr import Sdf, Usd
 
-from dimos.sim2.mujoco.drives import usd_drives, usd_with_mjc_servos
+from dimos.sim2.physics.drives import usd_drives, usd_with_mjc_servos
+from dimos.utils.usd_utils.pxr import frame_name, layer_from, load_pxr
 
 _DRIVEN_USDA = """#usda 1.0
 (
@@ -56,8 +59,8 @@ def Xform "arm" {
 
 def test_each_driven_joint_reads_back_its_gains_by_the_kind_of_drive_it_has() -> None:
     # A linear drive lives under a different schema instance, so the kind has to be guessed right.
-    assert usd_drives(_DRIVEN_USDA) == {
-        "elbow": pytest.approx((40.0, 2.0, 0.25)),
+    assert usd_drives(_DRIVEN_USDA, key=frame_name) == {
+        "elbow": pytest.approx((40.0, 2.0, math.radians(0.25))),
         "rail": pytest.approx((12.0, 0.5, 0.03)),
     }
 
@@ -101,3 +104,36 @@ def test_standard_usd_drives_create_force_limited_actuators_once() -> None:
     assert rail.GetAttribute("mjc:forceLimited").Get() == "true"
     assert rail.GetAttribute("mjc:forceRange:min").Get() == -20
     assert rail.GetAttribute("mjc:forceRange:max").Get() == 20
+
+
+def test_composed_drives_do_not_leak_between_equal_joint_names() -> None:
+    pxr = load_pxr()
+
+    def arm(name: str, stiffness: int) -> str:
+        return f'''def Xform "{name}" {{
+            def PhysicsRevoluteJoint "elbow" (prepend apiSchemas = ["PhysicsDriveAPI:angular"]) {{
+                float drive:angular:physics:stiffness = {stiffness}
+                float drive:angular:physics:targetPosition = 90
+            }}
+        }}'''
+
+    text = (
+        '#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" {\n'
+        + arm("a", 3)
+        + "\n"
+        + arm("b", 7)
+        + "\n}"
+    )
+    drives = usd_drives(text)
+    assert drives == {"world/a/elbow": (3, 0, math.pi / 2), "world/b/elbow": (7, 0, math.pi / 2)}
+    with pytest.raises(ValueError, match="ambiguous"):
+        usd_drives(text, key=frame_name)
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd_with_mjc_servos(text), "pair", None))
+    actual = {
+        str(prim.GetRelationship("mjc:target").GetTargets()[0]): prim.GetAttribute(
+            "mjc:gainPrm"
+        ).Get()[0]
+        for prim in stage.Traverse()
+        if prim.GetTypeName() == "MjcActuator"
+    }
+    assert actual == {"/world/a/elbow": 3.0, "/world/b/elbow": 7.0}

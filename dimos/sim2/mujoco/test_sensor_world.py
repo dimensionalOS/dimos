@@ -23,12 +23,14 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import compose_usds
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.sensor_world import WorldView, open_view, robot_ids
 from dimos.sim2.mujoco.view import MujocoView
 from dimos.sim2.mujoco.world import compile_world
+from dimos.sim2.projection import DeviceState
 from dimos.sim2.scene import TOY, layer_file
-from dimos.sim2.sim import ROBOT, WorldMirror, WorldWriter, compose_usds
+from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
@@ -89,29 +91,27 @@ def _view(
 
 class _World:
     def __init__(self) -> None:
-        self.writer, self.mirror = WorldWriter(), WorldMirror()
-        self.writer.start_ns = 0
-        self.writer.add("world")
-        self.writer.add("dog", **{ROBOT: True})
-        self.writer.add("dog/neck")
-        self.writer.add("crate")
-        self.writer.body_state("crate", [3.0, 0.0, 0.1, 0, 0, 0, 1], _STILL, _STILL)
+        self.mirror = DeviceState()
+        self.cat = False
 
-    def at(self, sim_time: float, x: float, neck: float, speed: float = 0.0) -> WorldMirror:
+    def at(self, sim_time: float, x: float, neck: float, speed: float = 0.0) -> DeviceState:
         """The dog at ``x``, moving along x at ``speed``, its neck at ``neck``."""
-        self.writer.body_state("dog", [x, 0.0, 1.0, 0, 0, 0, 1], [speed, 0, 0, 0, 0, 0], _STILL)
-        self.writer.joint("dog/neck", neck, 0.0, 0.0)
-        self.mirror.apply(self.writer.end_frame(sim_time))
+        bodies = {
+            "dog": [x, 0.0, 1.0, 0, 0, 0, 1, speed, 0, 0, 0, 0, 0],
+            "crate": [3.0, 0.0, 0.1, 0, 0, 0, 1],
+        }
+        joints = {"dog/neck": neck}
+        if self.cat:
+            bodies["cat"] = [9.0, 0.0, 1.0, 0, 0, 0, 1]
+            joints["cat/neck"] = np.pi / 2
+        self.mirror.apply(acquisition(sim_time, bodies, joints=joints, robots=("cat", "dog")))
         return self.mirror
 
 
 def test_a_view_follows_the_world_its_imu_and_raycasts_included(composed: Path) -> None:
     view = open_view(composed, ["cat", "dog"], SensorMount("imu", "dog/imu", "dog/imu"))
     world = _World()
-    world.writer.add("cat", **{ROBOT: True})
-    world.writer.add("cat/neck")
-    world.writer.body_state("cat", [9.0, 0.0, 1.0, 0, 0, 0, 1], _STILL, _STILL)
-    world.writer.joint("cat/neck", np.pi / 2, 0.0, 0.0)
+    world.cat = True
     mirror = world.at(1.0, 0.0, 0.0)
     assert robot_ids(mirror) == ["cat", "dog"]
     view.update(mirror)

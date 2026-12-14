@@ -25,9 +25,10 @@ from dimos.core.stream import Out
 from dimos.mapping.voxels.keys import KEY_OFFSET, pack_indices, unpack_keys
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.devices import SimSensorConfig
 from dimos.sim2.mujoco.sensor_mount import SensorMount
 from dimos.sim2.mujoco.sensor_world import WorldView, rotation_matrix
-from dimos.sim2.sim import ODOM_FRAME, SimSensorConfig
+from dimos.sim2.projection import ODOM_FRAME
 from dimos.sim2.view_sensor import ViewSensor
 from dimos.simulation.sensors.lidar import Raycaster
 from dimos.utils.usd_utils.frames import usd_frame_pose, world_frame_prims

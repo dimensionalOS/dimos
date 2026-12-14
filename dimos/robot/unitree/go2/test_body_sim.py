@@ -16,7 +16,6 @@ import asyncio
 import math
 from typing import Any
 
-import mujoco
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -28,9 +27,9 @@ pytestmark = pytest.mark.self_hosted
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.go2.body_sim import GO2_BODY, GO2_JOINT_NAMES, Go2BodySim
-from dimos.sim2.mujoco.backend import MujocoBackend
+from dimos.sim2.description import compose_usds
+from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.scene import LOGISTICS, scene_usd
-from dimos.sim2.sim import compose_usds, read_actions
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import applies_api
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -55,10 +54,8 @@ def _world(go2: Go2BodySim) -> MujocoBackend:
 
 
 def _step(backend: MujocoBackend, go2: Go2BodySim, seconds: float) -> None:
-    """Step ``seconds`` of the world, its body's frames reaching ``go2`` as world_observations would."""
-    for _ in range(round(seconds / backend.model.opt.timestep)):
-        backend._apply_pending()
-        mujoco.mj_step(backend.model, backend.data)
+    """Step ``seconds`` of the world, its body's frames reaching ``go2`` as observations would."""
+    backend.advance(round(seconds / backend.timestep))
     go2._world.apply(backend.frame())
 
 
@@ -80,29 +77,28 @@ def test_its_mounts_and_imu_are_isaac_sim_sites_and_its_odometry_holds_its_body(
     assert (go2.body_frame, f"{_SPOT}/camera") in static
 
 
-def test_held_at_its_standing_pose_by_world_actions_it_stands_and_reads_its_joints_and_gravity(
+def test_held_at_its_standing_pose_by_actions_it_stands_and_reads_its_joints_and_gravity(
     go2: Go2BodySim,
 ) -> None:
     backend = _world(go2)
     sent: list[Any] = []
-    go2.world_actions.publish = sent.append  # type: ignore[method-assign,assignment]
+    go2.actions.publish = sent.append  # type: ignore[method-assign,assignment]
     command = JointState(name=["go2/FL_calf"], position=[-1.2])
     asyncio.run(go2.handle_position_command(command))
     assert sent == [], "it commands nothing before the world shows it"
     go2._world.apply(backend.frame())
     asyncio.run(go2.handle_position_command(command))
     # A position command is a world action on its joints with its USD's gains.
-    [action] = read_actions(sent[0], backend.world)
-    assert action.entity == _SPOT
-    assert action.names == ("FL_calf_joint",)
-    assert action.position == (-1.2,)
-    assert (action.kp, action.kd) == ((20.0,), (0.5,))
+    rows = {r.interface_name: r for r in sent[0].joint_commands}
+    assert all(list(row.joint_names) == [f"{_SPOT}/FL_calf_joint"] for row in rows.values())
+    assert rows["position"].values == [-1.2]
+    assert (rows["kp"].values, rows["kd"].values) == ([20.0], [0.5])
 
     standing = JointState(
         name=list(GO2_JOINT_NAMES), position=[0.0, 0.8, -1.5] * 4, velocity=[0.0] * 12
     )
-    go2.world_actions.publish = lambda message: backend.apply(  # type: ignore[method-assign,assignment,func-returns-value]
-        read_actions(message, backend.world)
+    go2.actions.publish = lambda message: backend.apply_action(  # type: ignore[method-assign,assignment,func-returns-value]
+        message.joint_commands, message.cbor_commands
     )
     base = backend.model.body(f"{_SPOT}/base_link").id
     for _ in range(20):

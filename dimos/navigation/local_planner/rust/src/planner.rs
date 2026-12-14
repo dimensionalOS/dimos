@@ -1955,7 +1955,7 @@ pub struct Terrain<'a> {
 }
 
 /// How far from a soft point the body's center stands on it: the half-width, half a
-/// voxel since the point is a voxel's center, and the precision floor hard obstacles get.
+/// voxel since the point stands for a voxel, and the precision floor hard obstacles get.
 pub fn step_reach(emb: &Emb) -> f64 {
     emb.width / 2.0 + FINE + emb.precision
 }

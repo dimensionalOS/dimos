@@ -188,8 +188,8 @@ def xarm_model(
     return model.with_renamed_joints({joint: f"{robot}/{joint}" for joint in moving})
 
 
-XARM6_SIM_PATH = LfsPath("xarm6/scene.xml")
-XARM7_SIM_PATH = LfsPath("xarm7/scene.xml")
+XARM6_SIM_PATH = LfsPath("b02fd4d287dac0382ab0e170f55dcd55/xarm6/scene.xml")
+XARM7_SIM_PATH = LfsPath("a0b71cd27fee10127f52010b54628c55/xarm7/scene.xml")
 XARM7_SIM_HOME = [0.0, -0.247, 0.0, 0.909, 0.0, 1.15644, 0.0]
 # The sim scene stands the arm on a pedestal: xarm7.xml mounts link_base at
 # z=0.12. Place the planning model to match, or the planner solves poses 12cm

@@ -135,7 +135,7 @@ def livox() -> Iterator[Any]:
 def test_a_livox_cloud_cast_slower_than_its_stamp_tolerance_is_dropped_and_warned_once(
     stamp_tolerance: float, sent: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dimos.sim2 import sim as sim_protocol
+    from dimos.sim2 import devices as sim_protocol
     from dimos.sim2.livox import LivoxSim
 
     livox = LivoxSim(instance_name="left/livox", stamp_tolerance=stamp_tolerance)
@@ -416,9 +416,9 @@ L1_UP_MOUNT = f"{DOG}/toy/Geometry/base/l1_up"
 def _providing_hardware_files(sensor: Any) -> str:
     """Wire ``sensor``'s hardware_file streams to the topics a blueprint gives them and answer on them; its namespace."""
     from dimos.core.transport_factory import make_transport
+    from dimos.hardware.hardware_file_client import hardware_file_topics
     from dimos.msgs.files.File import File
     from dimos.msgs.std_msgs.String import String
-    from dimos.sim2.hardware_file_client import hardware_file_topics
 
     namespace: str = sensor.namespace
     request_topic, response_topic = hardware_file_topics(namespace)
@@ -433,15 +433,10 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     from pathlib import Path
 
     from dimos.robot.assets.model import UsdModel
+    from dimos.sim2.description import compose_usds, fetched_usd
+    from dimos.sim2.projection import DeviceState
     from dimos.sim2.scene import TOY, layer_file
-    from dimos.sim2.sim import (
-        ODOM_FRAME,
-        ROBOT,
-        WorldMirror,
-        WorldWriter,
-        compose_usds,
-        fetched_usd,
-    )
+    from dimos.sim2.test_projection import acquisition
     from dimos.utils.usd_utils.layers import usd_under_namespace
 
     scene = Path(__file__).parent / "mujoco" / "assets" / "scene.usda"
@@ -463,15 +458,15 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
             (fetched_usd(_providing_hardware_files(sensor)), mount),
         ]
     ).usd
-    writer, mirror = WorldWriter(), WorldMirror()
-    writer.start_ns = 0
-    writer.add("world")
-    writer.add(DOG, **{ROBOT: True, ODOM_FRAME: f"{DOG}/odom"})
-    still = [0.0] * 6
-    writer.body_state(
-        DOG, [*SPOT_XY, 0.3, 0, 0, np.sin(SPOT_YAW / 2), np.cos(SPOT_YAW / 2)], still, still
+    mirror = DeviceState()
+    mirror.apply(
+        acquisition(
+            1.0,
+            {DOG: [*SPOT_XY, 0.3, 0, 0, np.sin(SPOT_YAW / 2), np.cos(SPOT_YAW / 2)]},
+            robots=(DOG,),
+            odom={DOG: f"{DOG}/odom"},
+        )
     )
-    mirror.apply(writer.end_frame(1.0))
 
     async def ticks(rate_hz: float) -> AsyncIterator[float]:
         for _ in range(TICKS):
@@ -514,7 +509,7 @@ def test_an_l1_maps_in_the_odometry_of_the_robot_it_rides(monkeypatch: pytest.Mo
 def test_a_reading_off_wall_time_by_more_than_its_tolerance_is_dropped_and_warned_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from dimos.sim2 import sim as sim_protocol
+    from dimos.sim2 import devices as sim_protocol
     from dimos.sim2.imu import SimImu
 
     imu = SimImu(instance_name="dog/imu/simimu", attached_to="imu")

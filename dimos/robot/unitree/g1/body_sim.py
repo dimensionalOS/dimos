@@ -23,8 +23,8 @@ from dimos.hardware.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.sim_assets import g1_usd
 from dimos.sim2.body import SimBody, SimBodyConfig
-from dimos.utils.data import get_data
 
 # Its root link, the pelvis; named here so building a blueprint needs no USD read.
 G1_BODY = "g1_29dof_rev_1_0/Geometry/pelvis"
@@ -51,9 +51,7 @@ def _groot_task() -> ModuleType:
 
 class G1BodySimConfig(SimBodyConfig):
     # The G1: its Mid-360 (upside down) and D435 mounts (each x forward) and its pelvis IMU are Isaac Sim site prims of its USD.
-    usd: UsdModel = Field(
-        default_factory=lambda: UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda")
-    )
+    usd: UsdModel = Field(default_factory=g1_usd)
     joint_names: tuple[str, ...] = tuple(G1_JOINT_NAMES)
     # GR00T's gains, as the real G1 runs them, read on use so the body loads without onnxruntime.
     kp: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KP))

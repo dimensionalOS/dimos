@@ -17,32 +17,27 @@
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 
-from dimos_lcm.world_msgs import WorldAction, WorldObservations
-
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Base
-from dimos.sim2.sim import (
-    JointCommand,
-    SimulatedRobot,
-    SimulatedWorldSpec,
-    WorldMirror,
-    world_action,
-)
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.sim2.devices import SimulatedRobot, SimulatedWorldSpec
+from dimos.sim2.projection import DeviceState, JointTargets
 
 
 class Dex1Sim(Dex1Base):
     feedback_source: ClassVar[str] = "sim2"
     world: SimulatedWorldSpec
-    world_observations: In[WorldObservations]
-    world_actions: Out[WorldAction]
+    observations: In[WorldState]
+    actions: Out[ActionCommand]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._world = WorldMirror()
+        self._world = DeviceState()
 
     def connect(self) -> None:
-        # WorldMirror subscribes in main, once Module's event loop is running.
+        # DeviceState subscribes in main, once Module's event loop is running.
         pass
 
     @rpc
@@ -51,7 +46,7 @@ class Dex1Sim(Dex1Base):
 
     async def main(self) -> AsyncIterator[None]:
         self._world.on_frame(lambda _: self._read_motor())
-        self._world.subscribe(self.world_observations, self.world.snapshot)
+        self._world.subscribe(self.observations, self.world.snapshot)
         async for _ in super().main():
             yield
 
@@ -75,10 +70,9 @@ class Dex1Sim(Dex1Base):
         calibration = self.config.calibration
         # Work conservation: one motor drives two opposed fingers.
         scale = 2 * calibration.meters_per_radian**2
-        self.world_actions.publish(
-            world_action(
-                self._world,
-                JointCommand(
+        self.actions.publish(
+            self._world.action(
+                JointTargets(
                     self.namespace,
                     ("finger_1_joint", "finger_2_joint"),
                     position=(calibration.finger_position(q),) * 2,

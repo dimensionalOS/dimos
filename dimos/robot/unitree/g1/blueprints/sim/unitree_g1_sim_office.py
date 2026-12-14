@@ -19,14 +19,15 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.robot.unitree.g1.body_sim import G1_ODOM_TF, G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
 from dimos.sim2.camera import SimCamera
+from dimos.sim2.devices import on_mount, sim
 from dimos.sim2.livox import LivoxSim
-from dimos.sim2.mujoco.sim import MujocoSim
+from dimos.sim2.module import SimModule
 from dimos.sim2.odom_tf import OdomTf
-from dimos.sim2.sim import on_mount, sim
+from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.simulation.scenes.office_555.room import Office555
 
 unitree_g1_sim_office = autoconnect(
-    sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
+    sim({"mujoco": SimModule.blueprint(backend=MujocoBackend)}, default="mujoco"),
     Office555.blueprint(),
     on_mount(
         autoconnect(

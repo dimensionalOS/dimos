@@ -219,7 +219,7 @@ def _sky(pxr: Any, stage: Any, prim: Any, radiance: np.ndarray) -> NDArray[np.fl
         cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_REPLICATE,
     )
-    return (sampled * radiance).astype(np.float32)
+    return np.asarray(sampled * radiance, dtype=np.float32)
 
 
 def linear_to_srgb(light: NDArray[Any]) -> NDArray[Any]:
@@ -237,7 +237,7 @@ def _linear_image(path: Path) -> NDArray[np.float32] | None:
     color = raw[..., None].repeat(3, axis=2) if raw.ndim == 2 else raw[..., 2::-1]
     if np.issubdtype(color.dtype, np.floating):
         return np.ascontiguousarray(color, dtype=np.float32)
-    encoded = color.astype(np.float32) / np.iinfo(color.dtype).max
+    encoded = color.astype(np.float32) / np.iinfo(color.dtype.str).max
     # The sRGB transfer curve IEC 61966-2-1 defines, inverted.
     linear = np.where(encoded <= 0.04045, encoded / 12.92, ((encoded + 0.055) / 1.055) ** 2.4)
     return linear.astype(np.float32)
@@ -259,8 +259,9 @@ def _radiance(UsdLux: Any, light: Any) -> np.ndarray:
         color *= np.array(
             UsdLux.BlackbodyTemperatureAsRgb(_value(light.GetColorTemperatureAttr(), 6500.0))
         )
-    intensity = _value(light.GetIntensityAttr(), 1.0)
-    return color * intensity * 2.0 ** _value(light.GetExposureAttr(), 0.0)
+    intensity = float(_value(light.GetIntensityAttr(), 1.0))
+    exposure = float(_value(light.GetExposureAttr(), 0.0))
+    return np.asarray(color * intensity * 2.0**exposure)
 
 
 def render_settings(stage: Any) -> Any:

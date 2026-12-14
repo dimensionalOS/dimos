@@ -23,7 +23,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.sim2.mujoco.renders import RenderQuality
 from dimos.sim2.mujoco.sensor_mount import SensorMount
-from dimos.sim2.sim import ROBOT, WorldMirror
+from dimos.sim2.projection import ROBOT, DeviceState
 from dimos.simulation.sensors.lidar import Raycaster
 
 Vector = NDArray[np.float64]
@@ -34,7 +34,7 @@ class WorldView(Protocol):
     def time(self) -> float:
         pass
 
-    def update(self, world: WorldMirror) -> None:
+    def update(self, world: DeviceState) -> None:
         pass
 
     def pose(self, frame: str) -> tuple[Vector, Vector]:
@@ -70,7 +70,7 @@ def rotation_matrix(wxyz: Vector) -> Vector:
     return np.asarray(Rotation.from_quat(wxyz, scalar_first=True).as_matrix(), dtype=np.float64)
 
 
-def robot_ids(world: WorldMirror) -> list[str]:
+def robot_ids(world: DeviceState) -> list[str]:
     with world.lock:
         return sorted(entity.path for entity in world.entities.values() if ROBOT in entity.cbor)
 
