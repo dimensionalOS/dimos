@@ -20,6 +20,7 @@ does not assign metres, fabricate depth or install anything on the robot.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 import hashlib
 import importlib
 from pathlib import Path
@@ -32,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dimos.experimental.scene_cooking.landmarks import (
     CameraView,
+    MetricLength,
     MetricSurvey,
     Pixel,
     Reconstruction,
@@ -41,6 +43,7 @@ from dimos.experimental.scene_cooking.landmarks import (
 )
 from dimos.experimental.scene_cooking.tabletop import fit_table, project_fixture
 from dimos.manipulation.grasping.tote import TableFixture
+from dimos.perception.fiducial.marker_pose import create_aruco_detector
 
 if TYPE_CHECKING:
     import cv2
@@ -298,6 +301,69 @@ def _frame_pixels(folder: Path, frame: VideoFrame, camera: CameraView) -> NDArra
     if array is None or array.shape[:2] != (camera.height, camera.width):
         raise ValueError(f"Image resolution changed for {image}")
     return np.asarray(array, dtype=np.uint8)
+
+
+def marker_review(
+    folder: Path,
+    labels: Mapping[int, str],
+    *,
+    references: tuple[MetricLength, ...],
+    checks: tuple[MetricLength, ...],
+    check_views: Sequence[str],
+) -> Review:
+    """Draft the normal landmark review for a walkaround with labelled ArUco centres.
+
+    Select held-out images before detection. Never impute unseen centres
+    with projected points, estimate scale from tag area or overwrite a review.
+    """
+    if len(set(labels.values())) != len(labels) or any(
+        type(i) is not int or not 0 <= i < 50 for i in labels
+    ):
+        raise ValueError("Use distinct landmark names and integer DICT_4X4_50 IDs")
+    if not checks:
+        raise ValueError("Provide at least one independent check length")
+    digest = sha256(folder / "cameras.json")
+    model, indexed = _review_frames(folder, list(check_views), set())
+    if model.views.keys() - indexed.keys():
+        raise ValueError("Unrecognized frame in camera solution")
+    detector = create_aruco_detector("DICT_4X4_50")
+    params = detector.getDetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    detector.setDetectorParameters(params)
+    observations: dict[str, dict[str, Pixel]] = {label: {} for label in labels.values()}
+    held_out: dict[str, dict[str, Pixel]] = {name: {} for name in check_views}
+    for image, view in sorted(model.views.items()):
+        corners, ids, _ = detector.detectMarkers(_frame_pixels(folder, indexed[image], view))
+        if ids is None:
+            continue
+        seen: set[int] = set()
+        for quad, marker_id in zip(corners, ids.flat, strict=True):
+            key = int(marker_id)
+            if key not in labels:
+                continue
+            if key in seen:
+                raise ValueError(f"{image} contains multiple markers with ID {key}")
+            seen.add(key)
+            # OpenCV and COLMAP place the top-left pixel centre at 0 and
+            # 0.5 respectively. Save independent measurements in both sets.
+            point = view.quad_center(quad.reshape(4, 2).astype(np.float64) + 0.5)
+            name = labels[key]
+            if image in held_out:
+                held_out[image][name] = point
+            else:
+                observations[name][image] = point
+    for label, pixels in observations.items():
+        if len(pixels) < 3:
+            raise ValueError(f"{label} needs at least three registered views outside the checks")
+    if sha256(folder / "cameras.json") != digest:
+        raise ValueError("Camera solution changed during detection")
+    return Review(
+        camera_sha256=digest,
+        observations=observations,
+        references=references,
+        checks=checks,
+        image_checks=held_out,
+    )
 
 
 def review_sheet(

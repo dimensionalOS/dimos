@@ -134,6 +134,9 @@ camera never selects it. A calibration tied to another survey is rejected.
 
 Follow [measuring a task from video](/dimos/experimental/scene_cooking/VIDEO.md).
 The video needs scale, held-out distances and independently marked views.
+The kit's optional walkaround cards use IDs 20 to 34. Use them only
+to measure the stationary scene. The fixed camera and the moving bodies
+use different cards and a separate recording.
 Name the four worktop corners, floor contacts and tote rim as in that guide.
 Add `delivery_a`, `delivery_b`, `delivery_c`, `delivery_d` around the
 rectangle. Start at low X and low Y, then travel toward increasing X,

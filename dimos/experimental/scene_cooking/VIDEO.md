@@ -44,6 +44,53 @@ and [Schönberger and Frahm](https://www.cv-foundation.org/openaccess/content_cv
 
 ## Review scale and geometry
 
+### Optional marker pass
+
+If you can prepare the stationary workspace, mark the points with removable
+ArUco 4×4 markers from the 50-ID dictionary. Centre each marker on the
+physical feature to measure. A card on an edge can overhang the surface.
+Keep the centres in the same planes as the surfaces and measure the
+centre-to-centre distances independently. Use ordinary image annotations
+below for points that cannot be marked accurately. Record one walkaround
+before moving anything and reserve several registered views for checking.
+Remove the survey cards before calibrating the fixed RGB-D camera.
+
+The G1 survey sheets assign IDs 20 through 34 to the table, tote rim,
+floor, destination and landing in that order. The lookup is explicit
+so another installation can use other IDs. Choose actual image names
+and replace the example dimensions with measured lengths.
+
+```python
+from dimos.experimental.scene_cooking.landmarks import MetricLength
+from dimos.experimental.scene_cooking.tabletop import DELIVERY, FLOOR, RIM, TABLE
+from dimos.experimental.scene_cooking.video import marker_review
+
+markers = dict(enumerate((*TABLE, *RIM, *FLOOR, *DELIVERY), start=20))
+draft = marker_review(
+    folder,
+    markers,
+    references=(
+        MetricLength(start="near_left", end="far_left", length_m=1.430, source="tape"),
+    ),
+    checks=(
+        MetricLength(start="near_left", end="near_right", length_m=0.740, source="tape"),
+        MetricLength(start="delivery_a", end="delivery_b", length_m=1.230, source="tape"),
+    ),
+    check_views=("frame_00000021.jpg", "frame_00000067.jpg", "frame_00000098.jpg"),
+)
+(folder / "draft.json").write_text(draft.model_dump_json(indent=2))
+```
+
+Inspect the correspondences in the source images, correct any mistakes
+and save the approved file as `review.json`. Continue with `measure` below.
+The detector intersects marker diagonals after correcting for the camera
+lens. It checks every image hash, excludes reserved views from the fit
+and rejects ambiguous IDs. The printed size provides no metric scale.
+If a card cannot be placed on the intended point, annotate that feature
+by hand and keep the held-out images out of its fit.
+
+### Manual pass
+
 Use pixel coordinates (column, row) from the extracted JPEGs. Give each
 distinctive physical corner one label across at least three registered
 views. Favor five or more well-separated angles. Skip occluded corners.

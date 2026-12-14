@@ -28,6 +28,7 @@ from dimos.experimental.scene_cooking.video import (
     Clip,
     VideoFrame,
     extract_views,
+    marker_review,
     reconstruct,
     review_sheet,
     review_table,
@@ -60,15 +61,30 @@ def test_keep_best_frames_at_source_times_and_reject_mutated_views(tmp_path: Pat
         reconstruct(folder)
 
 
-def _review_clip(tmp_path: Path) -> tuple[Reconstruction, tuple[VideoFrame, ...]]:
+def _review_clip(
+    tmp_path: Path, markers: tuple[int, ...] = ()
+) -> tuple[Reconstruction, tuple[VideoFrame, ...]]:
     folder = tmp_path / "images"
     folder.mkdir()
     model = cameras()
     images = {f"frame_{i:08d}.jpg": view for i, view in enumerate(model.views.values())}
+    if markers:
+        # These squares are drawn directly in the raster without a lens.
+        images = {
+            key: view.model_copy(update={"intrinsics": (*view.intrinsics[:3], 0.0)})
+            for key, view in images.items()
+        }
     frames = []
     for i, name in enumerate(images):
         path = folder / name
-        assert cv2.imwrite(str(path), np.full((480, 640, 3), i * 20, np.uint8))
+        pixels = np.full((480, 640, 3), 255 if markers else i * 20, np.uint8)
+        for column, marker in enumerate(markers):
+            x = 56 + 144 * column
+            tag = cv2.aruco.generateImageMarker(
+                cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), marker, 96
+            )
+            pixels[192:288, x : x + 96] = tag[:, :, None]
+        assert cv2.imwrite(str(path), pixels)
         frames.append(
             VideoFrame(
                 image=name, sha256=sha256(path), frame_index=i, timestamp_s=i * 0.25, sharpness=0
@@ -88,6 +104,51 @@ def _review_clip(tmp_path: Path) -> tuple[Reconstruction, tuple[VideoFrame, ...]
     model = model.model_copy(update={"views": images, "clip_sha256": sha256(manifest)})
     (tmp_path / "cameras.json").write_text(model.model_dump_json())
     return model, clip.frames
+
+
+def test_marker_observations_keep_check_views_separate_and_require_original_images(
+    tmp_path: Path,
+) -> None:
+    _, frames = _review_clip(tmp_path, (17, 7, 23, 31))
+    withheld = (frames[0].image, frames[-1].image)
+
+    def detect() -> Review:
+        return marker_review(
+            tmp_path,
+            {17: "a", 7: "b", 23: "c"},
+            references=(MetricLength(start="a", end="b", length_m=0.5, source="ruler"),),
+            checks=(MetricLength(start="a", end="c", length_m=1.0, source="tape"),),
+            check_views=withheld,
+        )
+
+    draft = detect()
+    assert set(draft.observations) == {"a", "b", "c"}
+    assert set(draft.image_checks) == set(withheld)
+    for label, x in zip(("a", "b", "c"), (104, 248, 392), strict=True):
+        assert set(draft.observations[label]) == {f.image for f in frames[1:-1]}
+        np.testing.assert_allclose(draft.image_checks[withheld[0]][label], (x, 240), atol=0.2)
+    assert draft.camera_sha256 == sha256(tmp_path / "cameras.json")
+    assert not (tmp_path / "review.json").exists()
+    (tmp_path / "images" / frames[3].image).write_bytes(b"edited")
+    with pytest.raises(ValueError, match="bytes have changed"):
+        detect()
+
+
+@pytest.mark.parametrize(
+    ("markers", "reason"), [((3, 5, 5, 6), "multiple markers"), ((3, 5), "three registered views")]
+)
+def test_marker_review_refuses_conflicting_or_missing_labels(
+    tmp_path: Path, markers: tuple[int, ...], reason: str
+) -> None:
+    _, frames = _review_clip(tmp_path, markers)
+    with pytest.raises(ValueError, match=reason):
+        marker_review(
+            tmp_path,
+            {3: "front", 5: "back", 6: "foot"},
+            references=(MetricLength(start="front", end="back", length_m=1, source="ruler"),),
+            checks=(MetricLength(start="front", end="foot", length_m=0.7, source="tape"),),
+            check_views=(frames[-1].image,),
+        )
 
 
 @pytest.mark.parametrize("changed", ["anchor", "review", "clip"])

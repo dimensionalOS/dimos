@@ -61,6 +61,24 @@ class CameraView(BaseModel):
             raise ValueError("Point behind the camera")
         return np.asarray(pixel, dtype=np.float64)
 
+    def quad_center(self, pixels: Point) -> Pixel:
+        """Project the intersection of the diagonals of a planar marker in COLMAP pixels."""
+        if pixels.shape != (4, 2):
+            raise ValueError("A marker needs four ordered image corners")
+        # A centroid moves with viewing angle. Straight lines intersect at
+        # the same physical point only after undoing the lens distortion.
+        a, b, c, d = _normalize([self] * 4, pixels)
+        try:
+            s, t = np.linalg.solve(np.column_stack((c - a, b - d)), b - a)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError("Degenerate marker diagonals") from exc
+        if not (0 < s < 1 and 0 < t < 1):
+            raise ValueError("Marker diagonals do not intersect inside the square")
+        center = a + s * (c - a)
+        f, cx, cy, k = self.intrinsics
+        x, y = (cx, cy) + center * (f * (1 + k * (center @ center)))
+        return float(x), float(y)
+
 
 class Reconstruction(BaseModel):
     """An indexed subset of a COLMAP model. Distances are still unscaled."""
@@ -184,16 +202,9 @@ def _project(views: list[CameraView], xyz: Point) -> Point:
     return np.asarray(np.column_stack((cx, cy)) + normalized * gain[:, None], dtype=np.float64)
 
 
-def _fit(solution: Reconstruction, pixels: dict[str, Pixel]) -> _Fit:
-    if len(pixels) < 2:
-        raise ValueError("Locate the feature in two distinct views first")
-    if missing := pixels.keys() - solution.views.keys():
-        raise ValueError(f"Unregistered views {sorted(missing)}")
-    views = [solution.views[name] for name in pixels]
-    positions = np.array([v.center for v in views], dtype=np.float64)
-    rotations = np.array([v.camera_from_world for v in views])
+def _normalize(views: list[CameraView], samples: Point) -> Point:
+    """Undo SIMPLE_RADIAL distortion for one pixel per view."""
     dimensions = np.array([(v.width, v.height) for v in views])
-    samples = np.array(list(pixels.values()), dtype=np.float64)
     if not np.all((0 <= samples) & (samples < dimensions)):
         raise ValueError("Landmark lies outside an extracted image")
     focal, cx, cy, radial = np.array([v.intrinsics for v in views]).T
@@ -202,6 +213,19 @@ def _fit(solution: Reconstruction, pixels: dict[str, Pixel]) -> _Fit:
     normal = distorted.copy()
     for _ in range(12):
         normal = distorted / (1 + radial[:, None] * np.sum(normal**2, axis=1, keepdims=True))
+    return np.asarray(normal, dtype=np.float64)
+
+
+def _fit(solution: Reconstruction, pixels: dict[str, Pixel]) -> _Fit:
+    if len(pixels) < 2:
+        raise ValueError("Locate the feature in two distinct views first")
+    if missing := pixels.keys() - solution.views.keys():
+        raise ValueError(f"Unregistered views {sorted(missing)}")
+    views = [solution.views[name] for name in pixels]
+    positions = np.array([v.center for v in views], dtype=np.float64)
+    rotations = np.array([v.camera_from_world for v in views])
+    samples = np.array(list(pixels.values()), dtype=np.float64)
+    normal = _normalize(views, samples)
     rays = np.column_stack((normal, np.ones(len(views))))
     rays = np.einsum("ijk,ij->ik", rotations, rays)
     rays /= np.linalg.norm(rays, axis=1, keepdims=True)

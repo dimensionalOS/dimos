@@ -55,6 +55,22 @@ def cameras(baseline: float = 0.15) -> Reconstruction:
     )
 
 
+def test_oblique_marker_uses_the_diagonals_in_an_undistorted_view() -> None:
+    view = cameras().views["4"]
+    center = np.array([0.3, -0.1, 2.0])
+    right, up = np.array([0.34, 0.0, 0.36]), np.array([0.0, 0.35, 0.0])
+    pixels = np.array(
+        [view.project(center + a * right + b * up) for a, b in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+    )
+    expected = view.project(center)
+    assert np.linalg.norm(pixels.mean(axis=0) - expected) > 10
+    np.testing.assert_allclose(view.quad_center(pixels), expected, atol=1e-8, rtol=0)
+    with pytest.raises(ValueError, match="diagonals"):
+        view.quad_center(np.ones((4, 2)))
+    with pytest.raises(ValueError, match="outside"):
+        view.quad_center(pixels - 600)
+
+
 def project(model: Reconstruction, point: Vec3) -> dict[str, Pixel]:
     pixels = {}
     for name, camera in model.views.items():
