@@ -117,7 +117,7 @@ class BrokerProvider(AsyncProviderBase):
 
     def __init__(self, config: BrokerConfig | None = None) -> None:
         if not WEBRTC_AVAILABLE:
-            raise RuntimeError("aiortc and aiohttp required: pip install dimos[webrtc]")
+            raise RuntimeError("aiortc and aiohttp required: pip install 'dimos-core[webrtc]'")
         super().__init__()
         config = config or BrokerConfig()
         if not config.api_key:

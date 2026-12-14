@@ -113,7 +113,7 @@ dependencies = [
     "dimos-core==0.1.0",
     # dimos-core sets the range of a library that it imports too. Such a library is named
     # here without one.
-    "matplotlib", # control benchmark plots and mesh previews
+    "matplotlib", # control benchmark plots and mesh colours
     # Transport Protocols
     "lcm",
     "eclipse-zenoh",
