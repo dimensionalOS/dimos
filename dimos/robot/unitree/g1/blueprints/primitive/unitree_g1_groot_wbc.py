@@ -97,10 +97,10 @@ from dimos.visualization.vis_module import vis_module
 # Lazy data handles. LfsPath only triggers the LFS pull on first
 # str()/open(); using ``get_data(...)`` at import time would block the
 # whole CLI on a multi-GB download every time the module is imported.
-_GROOT_MODEL_DIR = LfsPath("groot")
-_MJCF_PATH = LfsPath("mujoco_sim/g1_gear_wbc.xml")
+_GROOT_MODEL_DIR = LfsPath("305ed4b8538cb8083d91518e687b184b/groot")
+_MJCF_PATH = LfsPath("4232d61e4af19dee0c0e3a8f55f2c1b4/mujoco_sim/g1_gear_wbc.xml")
 _ROBOT_ONLY_MJCF_PATH = Path(__file__).resolve().parents[2] / "assets" / "g1_29dof.xml"
-_ROBOT_MESHDIR = LfsPath("g1_urdf/meshes")
+_ROBOT_MESHDIR = LfsPath("c8e1ed990471461d54069876873b1fed/g1_urdf/meshes")
 
 _cmd_vel_topic = "/cmd_vel" if global_config.simulation else "/g1/cmd_vel"
 _MUJOCO_LIDAR_CAMERAS = (

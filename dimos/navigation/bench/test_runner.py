@@ -68,7 +68,7 @@ from dimos.simulation.go2_legged.policy import OnnxGo2Policy
 from dimos.simulation.go2_sim.world import GO2, SHAPE
 from dimos.simulation.scenes.procedural import Params, block, office
 from dimos.simulation.sim_world.world import display_xml
-from dimos.utils.data import get_data_dir
+from dimos.utils.data import published_data_dir
 
 T0 = 1000.0
 
@@ -466,7 +466,7 @@ def test_playback_poses_the_puppet_from_a_recording(tmp_path: Path) -> None:
     recorded = frames(tmp_path / "memory.db")
     assert [f.position[0] for f in recorded] == [1.0, 2.0, 3.0]
     robot = _go2_model(tmp_path)
-    assert str(get_data_dir()) not in robot.read_text()
+    assert str(published_data_dir()) not in robot.read_text()
     puppet = Puppet(office(1), robot)
     puppet.pose(recorded[-1])
     assert puppet.trunk_position() == pytest.approx([3.0, 2.0, 0.3])

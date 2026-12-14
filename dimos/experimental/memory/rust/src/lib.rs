@@ -293,8 +293,10 @@ impl Module for MemoryRecorder {
     type Config = RecorderConfig;
 
     fn build(builder: &mut Builder, config: Self::Config) -> Self {
-        let engine = RecorderEngine::start(config.clone())
-            .expect("failed to start memory recorder pipeline");
+        // No streams (replay, or nothing connected): never open the store, so its file stays untouched.
+        let engine = (!config.streams.is_empty()).then(|| {
+            RecorderEngine::start(config.clone()).expect("failed to start memory recorder pipeline")
+        });
         let inputs = config
             .streams
             .into_iter()
@@ -307,18 +309,18 @@ impl Module for MemoryRecorder {
             })
             .collect();
         Self {
-            engine: Some(engine),
+            engine,
             inputs,
             forwarders: JoinSet::new(),
         }
     }
 
     async fn setup(&mut self) {
-        let handle = self
-            .engine
-            .as_ref()
-            .expect("recorder engine is running")
-            .handle();
+        let Some(engine) = self.engine.as_ref() else {
+            info!("memory recorder has no streams; recording nothing");
+            return;
+        };
+        let handle = engine.handle();
         for RecorderInput { stream, mut input } in self.inputs.drain(..) {
             let handle = handle.clone();
             self.forwarders.spawn(async move {
@@ -332,11 +334,10 @@ impl Module for MemoryRecorder {
     }
 
     async fn handle(&mut self) {
-        let failure = self
-            .engine
-            .as_ref()
-            .expect("recorder engine is running")
-            .failure_receiver();
+        let Some(engine) = self.engine.as_ref() else {
+            return std::future::pending().await;
+        };
+        let failure = engine.failure_receiver();
         let message = tokio::task::spawn_blocking(move || failure.recv())
             .await
             .expect("pipeline failure monitor panicked")

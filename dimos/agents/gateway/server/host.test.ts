@@ -14,11 +14,13 @@ import { LifecycleContract } from "#dimos/agents/shared/protocol/lifecycle/contr
 import { agentPaths } from "#dimos/agents/gateway/config/paths.ts";
 import { createHost, webSocketLink } from "@earendil-works/chord";
 import { createServer } from "node:net";
+import { json } from "node:stream/consumers";
 import { unixSocket } from "#dimos/agents/sdk/node.ts";
 import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { GENERAL_PROFILE, profileIdentity } from "#dimos/agents/shared/protocol/profiles.ts";
 import { gatewayState, stopGateway } from "#dimos/agents/cli/process.ts";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { newActionRequest, newUserRequest } from "#dimos/agents/shared/protocol/actions/request.ts";
 import { once } from "node:events";
 import { parseJobName } from "#dimos/agents/harness/jobs/registry.ts";
@@ -41,6 +43,109 @@ type ClientPrincipal = { readonly kind: "gateway" };
 type Client = { readonly host: Host<ClientPrincipal>; readonly socket: WebSocketLike };
 
 type OwnerConversation = Extract<Ref<typeof ConversationContract>, { readonly variant: "owner" }>;
+
+test(
+  "profile edits and agent saves publish immediately while conversation identities stay frozen",
+  { timeout: 30_000 },
+  async (t) => {
+    const { root, paths, remove } = await scratch();
+    const scripted = scriptedModel();
+    const faux = scripted.models.getProvider("faux");
+    assert.ok(faux);
+    await startGateway(t, root, paths, faux, scripted.model);
+    t.after(remove);
+    const client = await connect(paths, randomUUID() as TerminalId, "profiles");
+    t.after(() => client.host.close());
+    const gateway = await client.host.get(GatewayContract, {});
+    assert.equal(gateway.variant, "owner");
+    if (gateway.variant !== "owner") return;
+    const options = await gateway.profileOptions({});
+    assert.ok(options.ok);
+    assert.ok(options.value.skills.some((skill) => skill.name === "dimensional"));
+    const { id: _id, ...general } = GENERAL_PROFILE;
+    const draft = { ...general, name: "Snack sorter", role: "SORT_SNACKS_BY_TYPE" };
+    const saved = await gateway.saveProfile({ profile: draft });
+    assert.ok(saved.ok);
+    const profile = saved.value;
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.id === profile.id));
+    assert.ok((await gateway.setDefaultProfile({ profile: profile.id })).ok);
+    const made = await gateway.createConversation({ request: newActionRequest(), cwd: root });
+    assert.ok(made.ok);
+    const row = await until(gateway.conversations, (rows) =>
+      rows.find((row) => row.id === made.value.conversation && row.profile?.id === profile.id),
+    );
+    assert.deepEqual(row.profile, profileIdentity(profile));
+    const conversation = await client.host.get(ConversationContract, { conversation: row.id, role: "owner" });
+    assert.equal(conversation.variant, "owner");
+    if (conversation.variant !== "owner") return;
+    assert.ok(
+      (await gateway.saveProfile({ profile: { ...profile, name: "Edited snack sorter", role: "NEW_ROLE" } })).ok,
+    );
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.name === "Edited snack sorter"));
+    const manifest = join(paths.profilesDir, "snack-sorter", "SKILL.md");
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace("NEW_ROLE", "Edited on disk."));
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.role === "Edited on disk."));
+    const renamed = await gateway.saveProfile({
+      edit: { id: profile.id, expected: { name: "Edited snack sorter" }, changes: { name: "Sorter" } },
+    });
+    assert.ok(renamed.ok);
+    assert.equal(renamed.value.role, "Edited on disk.");
+    const edit = { id: profile.id, expected: { role: "NEW_ROLE" }, changes: { role: "From the editor." } };
+    const conflict = await gateway.saveProfile({ edit });
+    assert.ok(!conflict.ok && conflict.refusal.code === "profile_changed");
+    assert.equal(conflict.refusal.current.role, "Edited on disk.");
+    assert.match(await readFile(manifest, "utf8"), /Edited on disk\./);
+
+    // A confirmation only covers the version the user was asked about.
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace("Edited on disk.", "Edited again."));
+    const changedAgain = await gateway.saveProfile({
+      edit: { ...edit, expected: { role: conflict.refusal.current.role } },
+    });
+    assert.ok(!changedAgain.ok && changedAgain.refusal.code === "profile_changed");
+    const confirmed = { ...edit, expected: { role: changedAgain.refusal.current.role } };
+    await writeFile(
+      manifest,
+      (await readFile(manifest, "utf8")).replace("displayName: Sorter", "displayName: Updated sorter"),
+    );
+    const overwritten = await gateway.saveProfile({ edit: confirmed });
+    assert.ok(overwritten.ok);
+    assert.equal(overwritten.value.name, "Updated sorter");
+    assert.equal(overwritten.value.role, "From the editor.");
+    assert.deepEqual(await gateway.saveProfile({ edit: confirmed }), overwritten);
+    assert.equal((await gateway.deleteProfile({ profile: GENERAL_PROFILE.id })).ok, false);
+    assert.ok((await gateway.deleteProfile({ profile: profile.id })).ok);
+    await until(gateway.profiles, (catalog) =>
+      catalog.profiles.length === 1 && catalog.defaultProfile === null ? catalog : undefined,
+    );
+    assert.equal((await gateway.saveProfile({ profile })).ok, false);
+    const fromAgent = { ...draft, name: "Agent-created" };
+    scripted.script([
+      (request) => {
+        assert.match(JSON.stringify(request.messages), /SORT_SNACKS_BY_TYPE/);
+        assert.doesNotMatch(JSON.stringify(request.messages), /NEW_ROLE/);
+        return fauxAssistantMessage([fauxToolCall("profile", { op: "save", profile: fromAgent })], {
+          stopReason: "toolUse",
+        });
+      },
+      fauxAssistantMessage("Saved the new profile."),
+    ]);
+    const sent = await conversation.send({
+      request: newUserRequest(),
+      text: "Save another profile.",
+      images: [],
+      whenBusy: "followUp",
+    });
+    assert.ok(sent.ok);
+    await until(conversation.outcomes, (rows) => rows.find((entry) => entry.submission === sent.value.submission));
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.name === fromAgent.name));
+    assert.deepEqual(
+      gateway.conversations.value.find((entry) => entry.id === row.id)?.profile,
+      profileIdentity(profile),
+    );
+    assert.equal(gateway.runs.value.filter((run) => run.alive).length, 0);
+    assert.equal(gateway.modules.value.length, 0);
+  },
+);
 
 /** A free TCP port nothing listens on, so the gateway's DimOS link stays down. */
 async function freePort(): Promise<number> {
@@ -161,6 +266,36 @@ async function startGateway(
     }
   }
 }
+
+test("sdk CLI prints JSON for successful requests and refused arguments", { timeout: 30_000 }, async (t) => {
+  const { root, paths, remove } = await scratch();
+  const scripted = scriptedModel();
+  const faux = scripted.models.getProvider("faux");
+  assert(faux);
+  await startGateway(t, root, paths, faux, scripted.model);
+  t.after(remove);
+
+  const call = (body: object, ...args: string[]) => {
+    const child = spawn(process.execPath, [join(PACKAGE, "cli/main.ts"), "sdk", ...args], {
+      env: { ...process.env, XDG_RUNTIME_DIR: dirname(paths.socket) },
+      stdio: ["pipe", "pipe", "inherit"],
+      signal: t.signal,
+    });
+    child.stdin.end(JSON.stringify(body));
+    return json(child.stdout);
+  };
+  assert.deepEqual(await call({}, "createConversation"), {
+    status: 400,
+    refusal: "invalid",
+    error: "createConversation: invalid arguments",
+  });
+  const created = (await call({ request: newActionRequest(), cwd: root }, "createConversation")) as {
+    value: { conversation: number };
+  };
+  assert.deepEqual(await call({}, "conversation", String(created.value.conversation)), {
+    value: { transcript: { items: [], omitted: 0 }, turn: null },
+  });
+});
 
 test("file and stream references reach the model as ordinary text", { timeout: 120_000 }, async (t) => {
   const { root, paths, remove } = await scratch();

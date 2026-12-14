@@ -104,7 +104,7 @@ actually do with one, watch the plan preview.
 ## The scene
 
 The scene is an enclosed 2.6 m by 3.0 m room. The xArm is bolted to the world
-origin. Unlike `data/xarm7`, this scene has no 12 cm pedestal, so the planning
+origin. Unlike the `xarm7` scene, this scene has no 12 cm pedestal, so the planning
 model overrides `base_pose` to match. The 38 cm by 60 cm desk is in front of the
 arm, with its work surface at `z=0.13 m`. Six household targets sit on it:
 
@@ -117,7 +117,7 @@ arm, with its work surface at `z=0.13 m`. Six household targets sit on it:
 | Blue marker | `(0.36, 0.00, 0.13)` | 3.2 cm | 14.0 × 3.2 × 3.2 cm |
 | Brown box | `(0.36, -0.21, 0.13)` | 10.0 cm | 14.0 × 10.0 × 7.5 cm |
 
-The canonical positions and geometry live in `data/xarm_grasp_sim/scene.xml`.
+The canonical positions and geometry live in `scene.xml` of the `xarm_grasp_sim` dataset.
 The visual meshes were cooked from the `dimos_office` scene package. Primitive
 geometry is used for contact. The table lists those contact dimensions, with
 the smaller horizontal dimension as the closing width for box shapes. Some
@@ -209,18 +209,24 @@ surface, since a part the camera has not seen is left out; `clear_surface` remov
 print(localize.add_surface(start=-30.0, duration=30.0))
 ```
 
-Picking with the arm directly, without `PickAndPlaceModule`, three skills keep the object
-out of the planner's voxel map. The gripper itself never enters it (`XARM_GRIPPER_MAP_CUT`):
+Picking with the arm directly, without `PickAndPlaceModule`, three planner calls keep the
+object out of the voxel map. The gripper itself never enters it (`XARM_GRIPPER_MAP_CUT`).
+While it is held, the planner carries the object as a box on the tool tip, so a move that
+would sweep it through the map or a surface is refused:
 
 ```python skip
-localize.ignore_object("<object_id>")   # before the approach
+box = localize.object_box("<object_id>")    # its box, down to the surface it stands on
+app.ManipulationModule.ignore_object(box)   # before the approach
 # ... plan to the grasp, close the gripper ...
-localize.hold_object("<object_id>")     # it now rides on link_tcp, out of the map
+app.ManipulationModule.hold_object(box)     # it rides on link_tcp: out of the map, in the planner
+localize.forget("<object_id>")              # it is no longer where it was seen
 # ... move, place, open the gripper, move up off it ...
-localize.release_object()               # the camera maps it where it now is
+app.ManipulationModule.release_object()     # the camera maps it where it now is
 ```
 
-Release after moving up off the object. A grasp generator sees only what the camera saw,
+Release after moving up off the object. The held box starts 1 cm above the surface, so
+setting the object down onto anything in the map needs `check_collision=False` for the
+last descent. A grasp generator sees only what the camera saw,
 from above mostly the top face, so check a grasp's height against the surface it stands on.
 
 `pick_object` generates the grasps itself, so there is no separate grasp call.

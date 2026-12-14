@@ -608,8 +608,16 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Fetch LFS data needed by doc code blocks
-        run: git lfs pull --include="data/.lfs/go2_bigoffice.db.tar.gz,data/.lfs/unitree_go2_bigoffice_map.pickle.tar.gz" --exclude=""
+      # get_data downloads the datasets that the code blocks name into ~/.cache/dimos/data.
+      # The key follows the references in the docs, so a new dataset makes a new cache.
+      - name: Hash the dataset references in the docs
+        id: datasets
+        run: echo "key=$(git grep -hoE '[0-9a-f]{32}/' -- docs README.md | sort -u | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - name: Cache the datasets needed by doc code blocks
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/dimos/data
+          key: dimos-data-docs-${{ steps.datasets.outputs.key }}
       # pyaudio needs portaudio.
       - name: Install system dependencies
         run: |
@@ -791,6 +799,9 @@ jobs:
       RUST_LOG: "zenoh::net::runtime::orchestrator=debug"
       # Needed because runner's Python does not include sqlite extensions.
       UV_PYTHON_PREFERENCE: only-managed
+      # get_data refuses to download a larger dataset from the data bucket, so tests can't
+      # pull big data on the standard runner. A test that needs it is marked self_hosted.
+      DIMOS_DATA_MAX_DOWNLOAD_BYTES: "1048576"
     permissions:
       contents: read  # For checkout
       id-token: write  # For codecov-action's OIDC upload
@@ -835,12 +846,6 @@ jobs:
           sudo sysctl -w kern.ipc.maxsockbuf=6291456
           sudo sysctl -w net.inet.udp.recvspace=2097152
           sudo sysctl -w net.inet.udp.maxdgram=65535
-      - name: Cap accidental LFS downloads at 1 MiB
-        if: startsWith(matrix.os, 'ubuntu')
-        run: |
-          sudo mv /usr/bin/git-lfs /usr/bin/git-lfs.orig
-          sudo install -m 0755 bin/git-lfs-guard /usr/bin/git-lfs
-          git config --global --unset-all filter.lfs.process || true
       # This leg only consumes the x86_64-linux marker, so the arm leg (and any
       # future macOS leg) skips provisioning and its binary-needing tests skip
       # too. cachix-build-linux-arm does publish arm paths now, for robot
@@ -1003,6 +1008,10 @@ jobs:
         # filesystem, making uv fall back to a minutes-long full copy.
         if: matrix.os == 'Linux'
         run: echo "UV_CACHE_DIR=$(dirname "$RUNNER_WORKSPACE")/uv-cache" >> "$GITHUB_ENV"
+      - name: Keep downloaded datasets on the workspace mount
+        # get_data unpacks them below ~/.cache by default, which is as ephemeral as
+        # the uv cache above, and `git clean` empties the checkout.
+        run: echo "DIMOS_DATA_CACHE=$(dirname "$RUNNER_WORKSPACE")/dimos-data" >> "$GITHUB_ENV"
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
@@ -1241,23 +1250,19 @@ jobs:
     timeout-minutes: 30
     # The hosted runner that exposes a PMU, for the instruction counts.
     runs-on: ubuntu-24.04-arm
+    env:
+      # The hash of the go2_short.db dataset that the replay reads, as in the code's reference.
+      GO2_SHORT_HASH: 8a19846a0adf5755815fd039492c0255
     permissions:  # Restricted to run untested code. Reporting in next job.
       contents: read  # For checkout
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Cache the replay dataset archive
+      - name: Cache the replay dataset
         uses: actions/cache@v6.1.0
         with:
-          path: data/.lfs/go2_short.db.tar.gz
-          key: lfs-go2-short-${{ hashFiles('data/.lfs/go2_short.db.tar.gz') }}
-      - name: Fetch the replay dataset from LFS if not cached
-        run: |
-          if git lfs pointer --check --file data/.lfs/go2_short.db.tar.gz; then
-            git lfs pull --include="data/.lfs/go2_short.db.tar.gz" --exclude=""
-          else
-            echo "archive already smudged"
-          fi
+          path: ~/.cache/dimos/data/${{ env.GO2_SHORT_HASH }}
+          key: dimos-data-${{ env.GO2_SHORT_HASH }}
       # pyaudio build needs portaudio.
       - name: Install system dependencies
         run: |
@@ -1291,8 +1296,8 @@ jobs:
       # The above skips dimos itself, as it's an editable install.
       - name: Compile the dimos bytecode
         run: uv run python -m compileall -q -j 0 dimos
-      - name: Pre-extract the replay database
-        run: uv run python -c "from dimos.utils.data import get_data; print(get_data('go2_short.db'))"
+      - name: Fetch the replay database before the measured run
+        run: uv run python -c "from dimos.utils.data import get_data; print(get_data('$GO2_SHORT_HASH/go2_short.db'))"
       - name: Precompile the numba kernels
         run: |
           uv run python -c "
