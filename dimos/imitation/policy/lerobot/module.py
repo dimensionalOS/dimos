@@ -144,5 +144,5 @@ class LeRobotPolicyModule(IsolatedPythonModule):
 
     @rpc
     def set_task(self, task: str) -> RolloutStatus:
-        """Replace the language instruction for the next rollout; refused while one runs."""
+        """Set the instruction for the next rollout."""
         raise NotImplementedError

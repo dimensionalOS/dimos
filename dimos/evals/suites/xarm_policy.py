@@ -14,19 +14,12 @@
 
 """One xArm7 pick for a trained policy, in MuJoCo and on the real arm.
 
-Both cases give the same instruction to the same checkpoint, so the two scores compare sim
-with hardware. Pick one with ``--tags``:
-
     dimos evals run dimos.evals.suites.xarm_policy --tags mujoco \
         --agent dimos.evals.agents.policy --set policy_path=<checkpoint> \
         --set 'joint_names=["arm/joint1", ..., "arm/joint7", "arm/drive_joint"]'
 
-    XARMCONNECTION__IP=192.168.1.185 dimos evals run dimos.evals.suites.xarm_policy \
+    XARMCONNECTION__IP=<arm ip> dimos evals run dimos.evals.suites.xarm_policy \
         --tags hardware --agent dimos.evals.agents.policy ... --set rollout_s=60
-
-The instruction is the short task text the policy was trained with, not a prompt for an LLM
-agent. In sim ``lifted`` grades the cylinder; on hardware the operator puts an orange
-cylinder on the table, confirms the scene, and says whether it was picked up.
 """
 
 from dimos.evals.environments.hardware import HardwareEnvironment
@@ -57,7 +50,6 @@ SUITE: Suite = [
         environment=HardwareEnvironment(
             blueprint=["xarm-policy"],
             task=TASK,
-            # No skills to halt with: the subject stops its rollout, and the arm holds still.
             stop_tool=None,
             settle_on_joints=True,
         ),
