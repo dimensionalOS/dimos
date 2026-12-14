@@ -2,15 +2,37 @@
 
 14 December 2026 · M4 Max · Python 3.12.13 · MuJoCo 4.0.1 · NumPy 2.3.5 · Zenoh 1.10.2
 
-**Use complete, ordered samples for local physics and sensors.** A compact full sample preserved all 5,850,000 numeric values checked on 5,200 kitchen frames. Its p95 time from starting observation capture to a usable result in a separate process was 0.396 ms with four readers. The #5778 incremental representation used less bandwidth. It was most useful when the world contained many stationary objects.
+## Integrated Sim2 stack
 
-## Kitchen results
+The [revised #5041](https://github.com/dimensionalOS/dimos/commit/210e0b7a767fa1ad0a36b67b63ef5e72f0a48b27) matched the original [value digest](verified_full.json) across all 5,200 kitchen frames, 54 bodies and 33 joints. That covers 5,850,000 doubles, including accelerations and efforts. The complete sample includes names. The median packet measured 12,349 bytes, close to the original 12,336. The flat arrays reduce construction cost while preserving a self-contained snapshot.
+
+| Scene | Moving props | Complete, bytes | Optional stream, bytes | Complete local median / p95, ms |
+|---|---:|---:|---:|---:|
+| Recorded kitchen | Recorded motion | 12,349 | 12,349 | 0.224 / 0.271 |
+| 128 props | 1% | 28,626 | 7,396 | 0.527 / 0.582 |
+| 2,048 props | 1% | 352,234 | 10,561 | 6.362 / 6.709 |
+| 2,048 props | 100% | 352,234 | 352,066 | 6.383 / 6.804 |
+
+These [results](integrated.jsonl) show median packet sizes on each stream and a single run on MuJoCo 4.0.1. The four synthetic cases also passed on the stack's locked MuJoCo 4.1.0. The optional stream runs alongside complete observations, so only a subscriber to the changes topic alone realizes those bandwidth savings. Use complete samples for local sensors. In the kitchen trace every numeric row changed, so the changes topic sent full packets. At 2,048 mostly stationary props the full capture still costs more than a 2 ms step budget.
+
+The [replay](demo_integrated.py) times capture, validation on the producer, encoding, decoding and extraction of all numeric rows after ten warmup frames. It excludes physics integration, transport, optional property acquisition and the extra work of producing and folding changes. It measures the numeric path without mounted-device metadata. The previous comparison below uses a different readout and interleaved trial protocol.
+
+A complete keyframe is sent every 100 publications. Dropping two packets in each 200-frame synthetic case forced two snapshot recoveries. Every delivered view matched the corresponding complete packet byte for byte. The kitchen missed 34 packets and recovered from subsequent complete frames without an RPC.
+
+To rerun from this directory, activate an environment with the integrated stack's sim dependencies and run the following commands. The synthetic scenes require no private inputs or legacy message package. Set `KITCHEN` to a directory with the matching private model and recording to include that workload. The binary model requires MuJoCo 4.0.1.
+
+```bash
+git fetch origin 210e0b7a767fa1ad0a36b67b63ef5e72f0a48b27
+./run_integrated.sh
+```
+
+## Original comparison and array prototype
 
 A subscriber decoded the message and produced the same 15 root pose, velocity and acceleration rows and 33 joint position, velocity and actuator effort rows in every case. The sender's coverage varies by design. The kitchen has 54 bodies, including 12 movable objects, and a G1 with Dex1 grippers. Body rows include pose, twist and acceleration.
 
 | Version | Local median, ms | Median payload, bytes | TCP p95, 4 readers, 200 Hz, ms |
 |---|---:|---:|---:|
-| Pim [#5041](https://github.com/dimensionalOS/dimos/pull/5041) | 0.586 | 12,336 | 0.889 |
+| Pim [018ef87f](https://github.com/dimensionalOS/dimos/commit/018ef87f6cd9503f529d05e1f83e3f4410e24d78) | 0.586 | 12,336 | 0.889 |
 | Jeff [#5778](https://github.com/dimensionalOS/dimos/pull/5778) | 0.211 | 2,180 | 0.492 |
 | Compact complete sample, experiment only | 0.147 | 9,181 | 0.396 |
 
@@ -19,7 +41,7 @@ These are the second, interleaved comparison runs in [control](control.jsonl) an
 ### Why the results differ
 
 - In the first sweep, sending every tracked entity through the #5778 codec took 0.215 ms locally versus 0.211 ms with unchanged entities suppressed. With four readers the corresponding p95s were 0.448 and 0.453 ms. The difference is too small to establish a kitchen latency advantage for suppression. The median payload fell from 3,620 to 2,180 bytes.
-- In the second sweep, The #5778 format with all 54 bodies took 0.509 ms. Sending the usual 15 roots without suppression took 0.214 ms. Most of the gain relative to the original 54-body export came from reducing exported body rows. Recovering other link poses from joints at a consumer would add work. The nested hand layout emits 37 joint rows for 33 unique joints on the Jeff path. The reader selects unique names.
+- In the second sweep, the #5778 format with all 54 bodies took 0.509 ms. Sending the usual 15 roots without suppression took 0.214 ms. Most of the gain relative to the original 54-body export came from reducing exported body rows. Recovering other link poses from joints at a consumer would add work. The nested hand layout emits 37 joint rows for 33 unique joints on the Jeff path. The reader selects unique names.
 - The compact experiment resolved the name-to-row layout once by model revision, cached joint indices, batched the numeric fields, and used DimOS's LCM generator. It preserved the acquisition header and revision. It uses a known layout and no optional CBOR values in this workload. A production version needs layout distribution, validation on changes, compatibility and sensor tests. No benchmark type was added to DimOS.
 
 ## Where changes-only delivery helps
