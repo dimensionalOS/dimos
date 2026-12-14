@@ -213,6 +213,7 @@ _ROBOPLAN_MODULES = (
     "dimos.manipulation.planning.world.roboplan_world",
     "dimos.manipulation.planning.planners.roboplan_planner",
     "dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer",
+    "dimos.manipulation.planning.backends.roboplan",
 )
 
 
