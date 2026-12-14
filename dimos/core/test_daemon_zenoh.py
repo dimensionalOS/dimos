@@ -66,7 +66,7 @@ def _sweep_leftover_daemons(state_dir: Path) -> None:
     "blueprint",
     [
         "demo-mcp-stress-test",
-        # Go2 replay needs go2_short.db, exceeding the standard CI LFS limit.
+        # Go2 replay needs go2_short.db, exceeding the CI download limit.
         pytest.param("unitree-go2-basic", marks=pytest.mark.self_hosted),
     ],
 )

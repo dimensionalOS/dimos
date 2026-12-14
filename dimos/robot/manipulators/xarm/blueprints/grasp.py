@@ -60,7 +60,7 @@ from dimos.visualization.rerun.bridge import RerunBridgeModule
 
 SIMULATED = bool(global_config.simulation)
 
-XARM_GRASP_SCENE_PATH = LfsPath("xarm_grasp_sim/scene.xml")
+XARM_GRASP_SCENE_PATH = LfsPath("3df2ec2eb76c1e5c91e6473aea6ee616/xarm_grasp_sim/scene.xml")
 # The stock xArm home points the narrow wrist-camera frustum between the widely
 # spaced targets. This collision-free top-down pose raises the camera enough to
 # put every mesh in one frame, without changing the configured base pose.
