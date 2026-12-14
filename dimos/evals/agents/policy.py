@@ -25,7 +25,7 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from pydantic import Field
 
@@ -45,9 +45,10 @@ from dimos.imitation.policy.lerobot.module import (
     RolloutControlSpec,
     RolloutStatus,
 )
+from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from dimos.evals.environments.base import Environment
     from dimos.evals.types import RunningEnvironment
@@ -59,6 +60,10 @@ POLICY_MODULE = "le-robot-policy-module"
 POLICY_INSTANCE = LeRobotPolicyModule.__name__
 LAUNCH_TASK = "set by the eval for each case"
 STATUS_FILE = "rollout_status.jsonl"
+RPC_S = 10.0
+MIN_RPC_S = 1.0
+
+logger = setup_logger()
 
 
 class PolicySubjectConfig(SubjectConfig):
@@ -73,6 +78,7 @@ class PolicySubjectConfig(SubjectConfig):
     image_height: int | None = Field(default=None, gt=0)
     rollout_s: float | None = Field(default=None, gt=0)
     ready_timeout_s: float = Field(default=300.0, gt=0)
+    settle_s: float = Field(default=2.0, ge=0)
     poll_s: float = Field(default=0.5, gt=0)
 
 
@@ -108,8 +114,8 @@ class PolicySubject(EvalSubject):
         statuses: list[Polled] = []
         app: Dimos | None = None
 
-        def ended(ended_by: EndedBy, error: str = "") -> Trajectory:
-            return self._trajectory(inputs, started, statuses, ended_by, error=error)
+        def ended(ended_by: EndedBy, error: str = "", note: str = "") -> Trajectory:
+            return self._trajectory(inputs, started, statuses, ended_by, error=error, note=note)
 
         try:
             ready_by = time.monotonic() + self.config.ready_timeout_s
@@ -133,11 +139,19 @@ class PolicySubject(EvalSubject):
                 "".join(json.dumps({"time": t, **s}) + "\n" for t, s in statuses)
             )
 
-        # An error while the rollout is still active is a slow stop, not a failed rollout.
         errors = [s["last_error"] for _, s in statuses if s["last_error"] and not s["active"]]
         if errors:
             return ended("error", errors[-1])
-        return ended("timeout" if time.monotonic() >= deadline else "answer")
+        ended_by: EndedBy = "timeout" if time.monotonic() >= deadline else "answer"
+        # The rollout is graded, but a stop that the policy did not confirm must be seen.
+        note = ""
+        last = statuses[-1][1]
+        if last["active"]:
+            note = f"STOP NOT CONFIRMED: {last['last_error'] or 'the rollout is still active'}"
+            logger.warning("the policy did not confirm the stop", status=last)
+        # The runner's settle budget is the case time this run left over, which can be none.
+        time.sleep(self.config.settle_s)
+        return ended(ended_by, note=note)
 
     def _connect(self, ready_by: float) -> tuple[Dimos, RolloutControlSpec]:
         from dimos.porcelain.dimos import Dimos
@@ -157,21 +171,26 @@ class PolicySubject(EvalSubject):
         raise TimeoutError(f"no {POLICY_INSTANCE} in the running dimos: {last_error}")
 
     def _prepare(self, policy: RolloutControlSpec, task: str, ready_by: float) -> RolloutStatus:
-        status = policy.set_task(task)
-        if status["last_error"]:
-            return status
+        refused = _call(policy.set_task, RPC_S, task)["last_error"]
+        if refused:
+            raise RuntimeError(f"the policy refused the task: {refused}")
         check = preflight = policy.preflight_rollout
         while True:
+            status: RolloutStatus | None = None
             try:
-                status = check()
+                status = _call(check, ready_by - time.monotonic())
             except TimeoutError:
                 # The checkpoint is still loading in the module; wait for it, do not load it twice.
                 check = policy.rollout_status
-            if status["policy_ready"] and status["observations_ready"]:
-                return status
-            # With observations in, an error is the checkpoint's: waiting will not fix it.
-            failed = status["observations_ready"] and status["last_error"] and check == preflight
-            if failed or time.monotonic() + self.config.poll_s >= ready_by:
+            if status is not None:
+                if status["policy_ready"] and status["observations_ready"]:
+                    return status
+                # With observations in, an error is the checkpoint's: waiting will not fix it.
+                if status["observations_ready"] and status["last_error"] and check is preflight:
+                    return status
+            if time.monotonic() + self.config.poll_s >= ready_by:
+                if status is None:
+                    raise TimeoutError("the policy did not answer before ready_timeout_s")
                 return status
             time.sleep(self.config.poll_s)
 
@@ -188,12 +207,17 @@ class PolicySubject(EvalSubject):
             return status
 
         try:
-            status = keep(policy.start_rollout())
-            while status["active"] and time.monotonic() < end:
-                time.sleep(min(self.config.poll_s, max(0.0, end - time.monotonic())))
-                status = keep(policy.rollout_status())
+            status = keep(_call(policy.start_rollout, RPC_S))
+            while status["active"] and (left := end - time.monotonic()) > 0:
+                time.sleep(min(self.config.poll_s, left))
+                if (left := end - time.monotonic()) <= 0:
+                    break
+                try:
+                    status = keep(_call(policy.rollout_status, left))
+                except TimeoutError:
+                    break  # a stalled status call must not hold back the stop
         finally:
-            keep(policy.stop_rollout())
+            keep(_call(policy.stop_rollout, RPC_S))
 
     def _trajectory(
         self,
@@ -203,6 +227,7 @@ class PolicySubject(EvalSubject):
         ended_by: EndedBy,
         *,
         error: str = "",
+        note: str = "",
     ) -> Trajectory:
         now = _iso(time.time())
         steps = [Step(step_id=1, timestamp=_iso(started), source="user", message=inputs)]
@@ -212,12 +237,13 @@ class PolicySubject(EvalSubject):
         ]
         chunks = max((s["chunks_accepted"] for _, s in statuses), default=0)
         summary = f"rollout ended ({ended_by}) after {chunks} action chunks"
+        summary = f"{summary}: {error}" if error else summary
         steps.append(
             Step(
                 step_id=len(steps) + 1,
                 timestamp=now,
                 source="agent",
-                message=f"{summary}: {error}" if error else summary,
+                message=f"{summary}; {note}" if note else summary,
                 model_name=self.config.policy_path,
             )
         )
@@ -237,6 +263,14 @@ class PolicySubject(EvalSubject):
             ),
             extra=RunExtra(ended_by=ended_by, error=error),
         )
+
+
+def _call(method: Callable[..., RolloutStatus], timeout_s: float, *args: str) -> RolloutStatus:
+    """Call a policy RPC and wait at most ``timeout_s`` for its answer."""
+    bounded = getattr(method, "call_with_timeout", None)
+    if bounded is None:
+        return method(*args)
+    return cast("RolloutStatus", bounded(max(timeout_s, MIN_RPC_S), *args))
 
 
 def _iso(epoch: float) -> str:
