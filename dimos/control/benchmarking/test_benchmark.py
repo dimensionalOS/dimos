@@ -164,7 +164,10 @@ def _recording(
     )
     rec.arrived = arrived
     rec.reason = reason
-    rec.ticks = [[i * 0.1, i * 0.1, y_offset, 0.0, speed, 0.0, 0.0] for i in range(20)]
+    rec.ticks = [
+        [tick_index * 0.1, tick_index * 0.1, y_offset, 0.0, speed, 0.0, 0.0]
+        for tick_index in range(20)
+    ]
     return rec
 
 
@@ -203,11 +206,13 @@ def test_failed_repeat(
     (row,) = opm.tolerance_inversion
     assert (row.max_speed, row.binding_path) == expected
     timed_out = reason == "timeout"
-    assert [(p.path, p.speed) for p in opm.points if not p.arrived] == (
+    assert [(point.path, point.speed) for point in opm.points if not point.arrived] == (
         [("straight_line", 0.5)] if timed_out else []
     )
-    assert all(math.isfinite(p.cte_rms) for p in opm.points)
-    assert [r["reason"] for r in runs if not r["arrived"]] == (["timeout"] if timed_out else [])
+    assert all(math.isfinite(point.cte_rms) for point in opm.points)
+    assert [run["reason"] for run in runs if not run["arrived"]] == (
+        ["timeout"] if timed_out else []
+    )
 
 
 @pytest.mark.parametrize("ticks", [[], [[0.0, math.nan, 0.0, 0.0, 0.5, 0.0, 0.0]]])
@@ -272,7 +277,7 @@ def test_operator_stopped_run_is_excluded_from_scores(tmp_path, mocker):
     assert [rec.reason for rec in recs] == ["goal+stop", "operator_stopped", "timeout"]
     opm, runs = score_recordings(recs, tolerances_cm=[10])
     assert opm == saved
-    assert [(p.speed, p.arrived) for p in opm.points] == [(0.5, True), (0.7, False)]
+    assert [(point.speed, point.arrived) for point in opm.points] == [(0.5, True), (0.7, False)]
     assert [run["reason"] for run in runs] == ["goal+stop", "timeout"]
     assert opm.speeds == [0.5, 0.7]
     (row,) = opm.tolerance_inversion
@@ -393,7 +398,7 @@ def test_empty_repeat_withholds_slower_speed_after_timeout(
         repeat.to_json(tmp_path / "empty.json")
 
     opm = score_dir(tmp_path, tolerances_cm=[10], plots=False)
-    assert sorted((p.speed, p.arrived) for p in opm.points) == [
+    assert sorted((point.speed, point.arrived) for point in opm.points) == [
         (0.3, True),
         (0.5, False),
         (0.5, True),
@@ -439,7 +444,10 @@ def test_battery_registry_selects_fullpose_paths():
 def test_square_scores_the_arrival_heading_at_the_shared_endpoint(start: PoseStamped) -> None:
     path = shift_path_to_start_at_pose(path_set()["square"], start)
     executed = ExecutedTrajectory(
-        ticks=[TrajectoryTick(i * 0.1, pose, Twist(), Twist()) for i, pose in enumerate(path.poses)]
+        ticks=[
+            TrajectoryTick(tick_index * 0.1, pose, Twist(), Twist())
+            for tick_index, pose in enumerate(path.poses)
+        ]
     )
     assert score_run(path, executed).heading_err_max == pytest.approx(0.0)
     executed.ticks[-1].pose = path.poses[0]
