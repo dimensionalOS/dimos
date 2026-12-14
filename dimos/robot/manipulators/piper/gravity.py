@@ -23,6 +23,7 @@ optional wrist payload (gripper, camera, and hand-guiding handles) attached to
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import math
 
@@ -92,21 +93,33 @@ _DEFAULT_FLOAT_KD = (0.05, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 def _rot_rpy(roll: float, pitch: float, yaw: float) -> NDArray[np.float64]:
-    cr, sr = math.cos(roll), math.sin(roll)
-    cp, sp = math.cos(pitch), math.sin(pitch)
-    cy, sy = math.cos(yaw), math.sin(yaw)
-    rx = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]], dtype=np.float64)
-    ry = np.array([[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]], dtype=np.float64)
-    rz = np.array([[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
-    return rz @ ry @ rx
+    cos_roll, sin_roll = math.cos(roll), math.sin(roll)
+    cos_pitch, sin_pitch = math.cos(pitch), math.sin(pitch)
+    cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
+    rot_x = np.array(
+        [[1.0, 0.0, 0.0], [0.0, cos_roll, -sin_roll], [0.0, sin_roll, cos_roll]],
+        dtype=np.float64,
+    )
+    rot_y = np.array(
+        [[cos_pitch, 0.0, sin_pitch], [0.0, 1.0, 0.0], [-sin_pitch, 0.0, cos_pitch]],
+        dtype=np.float64,
+    )
+    rot_z = np.array(
+        [[cos_yaw, -sin_yaw, 0.0], [sin_yaw, cos_yaw, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    return rot_z @ rot_y @ rot_x
 
 
 def _rot_axis_angle(axis: NDArray[np.float64], angle: float) -> NDArray[np.float64]:
-    k = axis / np.linalg.norm(axis)
-    c, s = math.cos(angle), math.sin(angle)
-    kx, ky, kz = float(k[0]), float(k[1]), float(k[2])
-    skew = np.array([[0.0, -kz, ky], [kz, 0.0, -kx], [-ky, kx, 0.0]], dtype=np.float64)
-    return np.eye(3, dtype=np.float64) + s * skew + (1.0 - c) * (skew @ skew)
+    unit_axis = axis / np.linalg.norm(axis)
+    cos_angle, sin_angle = math.cos(angle), math.sin(angle)
+    axis_x, axis_y, axis_z = float(unit_axis[0]), float(unit_axis[1]), float(unit_axis[2])
+    skew = np.array(
+        [[0.0, -axis_z, axis_y], [axis_z, 0.0, -axis_x], [-axis_y, axis_x, 0.0]],
+        dtype=np.float64,
+    )
+    return np.eye(3, dtype=np.float64) + sin_angle * skew + (1.0 - cos_angle) * (skew @ skew)
 
 
 @dataclass(frozen=True)
@@ -136,79 +149,98 @@ class PiperGravityModel:
 
     def __init__(self, config: PiperGravityConfig | None = None) -> None:
         self.config = config or PiperGravityConfig()
-        self._g = np.asarray(self.config.base_gravity, dtype=np.float64)
+        self._gravity = np.asarray(self.config.base_gravity, dtype=np.float64)
         self._scale = np.asarray(self.config.torque_scale, dtype=np.float64)
         self._bias = np.asarray(self.config.torque_bias_nm, dtype=np.float64)
         self._payload_com = np.asarray(self.config.payload_com_m, dtype=np.float64)
-        self._r_fixed = [_rot_rpy(*rpy) for _, rpy, _, _, _ in _JOINTS]
-        self._p_fixed = [np.asarray(xyz, dtype=np.float64) for xyz, _, _, _, _ in _JOINTS]
-        self._axes = [np.asarray(ax, dtype=np.float64) for _, _, ax, _, _ in _JOINTS]
-        self._masses = [mass for _, _, _, mass, _ in _JOINTS]
-        self._coms = [np.asarray(com, dtype=np.float64) for _, _, _, _, com in _JOINTS]
+        self._rot_fixed: list[NDArray[np.float64]] = []
+        self._pos_fixed: list[NDArray[np.float64]] = []
+        self._axes: list[NDArray[np.float64]] = []
+        self._masses: list[float] = []
+        self._coms: list[NDArray[np.float64]] = []
+        for xyz, rpy, axis, mass, com_local in _JOINTS:
+            self._rot_fixed.append(_rot_rpy(*rpy))
+            self._pos_fixed.append(np.asarray(xyz, dtype=np.float64))
+            self._axes.append(np.asarray(axis, dtype=np.float64))
+            self._masses.append(mass)
+            self._coms.append(np.asarray(com_local, dtype=np.float64))
 
     def _frames(
-        self, q: NDArray[np.float64]
+        self, joint_angles: NDArray[np.float64]
     ) -> tuple[list[NDArray[np.float64]], list[NDArray[np.float64]], list[NDArray[np.float64]]]:
-        r_cur = np.eye(3, dtype=np.float64)
-        p_cur = np.zeros(3, dtype=np.float64)
+        rot_cur = np.eye(3, dtype=np.float64)
+        pos_cur = np.zeros(3, dtype=np.float64)
         origins: list[NDArray[np.float64]] = []
-        axes_w: list[NDArray[np.float64]] = []
+        axes_world: list[NDArray[np.float64]] = []
         rotations: list[NDArray[np.float64]] = []
-        for i in range(6):
-            p_cur = p_cur + r_cur @ self._p_fixed[i]
-            r_cur = r_cur @ self._r_fixed[i]
-            ax_w = r_cur @ self._axes[i]
-            r_cur = r_cur @ _rot_axis_angle(self._axes[i], float(q[i]))
-            origins.append(p_cur.copy())
-            axes_w.append(ax_w)
-            rotations.append(r_cur.copy())
-        return origins, axes_w, rotations
+        for joint_index in range(6):
+            pos_cur = pos_cur + rot_cur @ self._pos_fixed[joint_index]
+            rot_cur = rot_cur @ self._rot_fixed[joint_index]
+            axis_world = rot_cur @ self._axes[joint_index]
+            rot_cur = rot_cur @ _rot_axis_angle(
+                self._axes[joint_index], float(joint_angles[joint_index])
+            )
+            origins.append(pos_cur.copy())
+            axes_world.append(axis_world)
+            rotations.append(rot_cur.copy())
+        return origins, axes_world, rotations
 
-    def potential_energy(self, q: NDArray[np.float64]) -> float:
+    def potential_energy(self, joint_angles: NDArray[np.float64] | Sequence[float]) -> float:
         """Gravitational potential energy U(q) in Joules (excluding torque scale/bias)."""
-        q_arr = np.asarray(q, dtype=np.float64)
-        origins, _, rotations = self._frames(q_arr)
+        angles = np.asarray(joint_angles, dtype=np.float64)
+        origins, _axes_world, rotations = self._frames(angles)
         energy = 0.0
-        for i in range(6):
-            com_w = origins[i] + rotations[i] @ self._coms[i]
-            energy -= self._masses[i] * float(np.dot(self._g, com_w))
+        for joint_index in range(6):
+            com_world = origins[joint_index] + rotations[joint_index] @ self._coms[joint_index]
+            energy -= self._masses[joint_index] * float(np.dot(self._gravity, com_world))
         if self.config.payload_mass_kg > 0.0:
-            payload_w = origins[5] + rotations[5] @ self._payload_com
-            energy -= self.config.payload_mass_kg * float(np.dot(self._g, payload_w))
+            payload_world = origins[5] + rotations[5] @ self._payload_com
+            energy -= self.config.payload_mass_kg * float(np.dot(self._gravity, payload_world))
         return energy
 
-    def raw_gravity_torque(self, q: NDArray[np.float64]) -> NDArray[np.float64]:
+    def raw_gravity_torque(
+        self, joint_angles: NDArray[np.float64] | Sequence[float]
+    ) -> NDArray[np.float64]:
         """Unscaled analytical gravity torque ``dU/dq`` in N·m for the 6 arm joints."""
-        q_arr = np.asarray(q, dtype=np.float64)
-        origins, axes_w, rotations = self._frames(q_arr)
-        tau = np.zeros(6, dtype=np.float64)
+        angles = np.asarray(joint_angles, dtype=np.float64)
+        origins, axes_world, rotations = self._frames(angles)
+        torques = np.zeros(6, dtype=np.float64)
         bodies: list[tuple[int, float, NDArray[np.float64]]] = [
-            (i, self._masses[i], origins[i] + rotations[i] @ self._coms[i]) for i in range(6)
+            (
+                link_index,
+                self._masses[link_index],
+                origins[link_index] + rotations[link_index] @ self._coms[link_index],
+            )
+            for link_index in range(6)
         ]
         if self.config.payload_mass_kg > 0.0:
             bodies.append(
                 (5, self.config.payload_mass_kg, origins[5] + rotations[5] @ self._payload_com)
             )
-        for link_idx, mass, com_w in bodies:
-            force = mass * self._g
-            for j in range(link_idx + 1):
-                r_vec = com_w - origins[j]
-                jac_col = np.cross(axes_w[j], r_vec)
-                tau[j] -= float(np.dot(force, jac_col))
-        return tau
+        for link_index, mass, com_world in bodies:
+            force = mass * self._gravity
+            for joint_index in range(link_index + 1):
+                lever_arm = com_world - origins[joint_index]
+                jacobian_col = np.cross(axes_world[joint_index], lever_arm)
+                torques[joint_index] -= float(np.dot(force, jacobian_col))
+        return torques
 
-    def gravity_torque(self, q: NDArray[np.float64]) -> NDArray[np.float64]:
+    def gravity_torque(
+        self, joint_angles: NDArray[np.float64] | Sequence[float]
+    ) -> NDArray[np.float64]:
         """Calibrated, safety-clamped gravity-compensation torque in N·m."""
-        tau = self.raw_gravity_torque(q) * self._scale + self._bias
-        lim = float(self.config.max_torque_nm)
-        return np.clip(tau, -lim, lim)
+        torques = self.raw_gravity_torque(joint_angles) * self._scale + self._bias
+        torque_limit = float(self.config.max_torque_nm)
+        return np.clip(torques, -torque_limit, torque_limit)
 
     def end_effector_pose(
-        self, q: NDArray[np.float64], tip_offset_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self,
+        joint_angles: NDArray[np.float64] | Sequence[float],
+        tip_offset_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return ``(position_m, rotation_3x3)`` of ``link6`` plus optional local ``tip_offset_m``."""
-        q_arr = np.asarray(q, dtype=np.float64)
-        origins, _, rotations = self._frames(q_arr)
+        angles = np.asarray(joint_angles, dtype=np.float64)
+        origins, _axes_world, rotations = self._frames(angles)
         rot = rotations[5]
         pos = origins[5] + rot @ np.asarray(tip_offset_m, dtype=np.float64)
         return pos, rot
