@@ -202,7 +202,7 @@ class OperatingPoint:
 @dataclass
 class ToleranceRow:
     tol_cm: float
-    max_speed: float | None  # None = no tested speed meets the tolerance
+    max_speed: float | None  # None = insufficient evidence or no speed passed on every path
     binding_path: str | None
 
 
@@ -739,12 +739,13 @@ def FopdtChannelParamsLike(dc: FopdtChannelDC) -> FopdtChannelParams:
 def invert_tolerance(
     points: list[OperatingPoint], tolerances_cm: list[float]
 ) -> list[ToleranceRow]:
-    """For each tolerance, the fastest speed that keeps every path within
-    ``cte_max <= tol`` *and* arrives.
+    """For each tolerance, the fastest speed where every scored run of every
+    path keeps ``cte_max <= tol`` *and* arrives.
 
-    A faster success does not imply that a slower run passed or was tested.
-    The binding path is one that ruled out the next faster speed, with ties
-    broken alphabetically. If all paths pass at the top speed, they tie.
+    A faster success does not imply that a slower run passed or was tested,
+    and a passing repeat does not override a failed run at the same path and
+    speed. The binding path is one that ruled out the next faster speed, with
+    ties broken alphabetically. If all paths pass at the top speed, they tie.
     """
     paths = {p.path for p in points}
     speeds = sorted({p.speed for p in points}, reverse=True)
@@ -752,13 +753,16 @@ def invert_tolerance(
     for tol in tolerances_cm:
         tol_m = tol / 100.0
         passed: dict[float, set[str]] = {speed: set() for speed in speeds}
+        failed: dict[float, set[str]] = {speed: set() for speed in speeds}
         for point in points:
             if point.arrived and point.cte_max <= tol_m:
                 passed[point.speed].add(point.path)
+            else:
+                failed[point.speed].add(point.path)
 
         binding_path = None
         for speed in speeds:
-            missing = paths - passed[speed]
+            missing = paths - (passed[speed] - failed[speed])
             if not missing:
                 rows.append(ToleranceRow(tol, speed, binding_path or min(paths)))
                 break

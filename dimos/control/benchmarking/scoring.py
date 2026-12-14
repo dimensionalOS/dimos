@@ -108,7 +108,7 @@ def nearest_segment(
 
     idx = int(np.argmin(dists))
     # At a crossing or a closed endpoint, argmin can jump back to the first visit.
-    if idx < previous:
+    if idx < previous and math.isfinite(dists[idx]):
         tied = np.flatnonzero(dists == dists[idx])
         idx = int(tied[np.argmin(np.abs(tied - previous))])
     return idx, float(dists[idx]), float(t[idx])
