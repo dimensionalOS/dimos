@@ -1,6 +1,6 @@
 {
-  "name": "rim_20u5a45",
-  "hypothesis": "Advance 20 mm along the two tool axes to leave room for the tote rim to migrate during transport. Lift the open approach by 5 mm to keep the palm clear of the rim. Advance the torso 45 mm at the scripted hover to keep wrist corrections within reach.",
+  "name": "small_tote_counter_15_steps",
+  "hypothesis": "Advance 20 mm along the two tool axes to leave room for the tote rim to migrate during transport. Lift the open approach by 5 mm to keep the palm clear of the rim. Advance the torso 45 mm at the scripted hover to keep wrist corrections within reach. Use shorter steps around the table and on arrival to keep both hands loaded and the torso clear of the counter.",
   "variant": "global_mocap",
   "grasp_x": 0.1021769298814561,
   "half_width": 0.0925,
@@ -40,6 +40,21 @@
   "lift_pivot_height": 0.075,
   "feedback": {},
   "walk": {
+    "approach": [
+      [0.03, 0.16, 166],
+      [0.08, 0.24, 154],
+      [0.12, 0.38, 141],
+      [0.12, 0.51, 130],
+      [0.04, 0.68, 124],
+      [-0.08, 0.86, 122],
+      [-0.21, 1.05, 122],
+      [-0.34, 1.24, 122],
+      [-0.47, 1.44, 122],
+      [-0.604, 1.63, 120],
+      [-0.7, 1.77, 116],
+      [-0.79, 1.89, 108],
+      [-0.877, 1.995, 99]
+    ],
     "step_seconds": 0.56,
     "swing_height": 0.106,
     "double_support": 0.14,

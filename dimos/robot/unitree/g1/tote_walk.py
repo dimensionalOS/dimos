@@ -52,6 +52,8 @@ _SETTLE_S = 1.25
 _ANKLE_HEIGHT_M = 0.035
 _STANCE_WIDTH_M = 0.205
 _TORSO_RISE_M = 0.012
+_MAX_PICKUP_REACH_M = 0.51
+_HIP_CLEARANCE_M = 0.11
 
 
 @dataclass(frozen=True)
@@ -116,12 +118,23 @@ class PickupSteps(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
     # Torso target in the table frame, relative to the tote base. Orientation
     # follows the table heading. The approach replaces the relative torso shift.
-    reach: FiniteFloat = Field(default=0.466, ge=0.43, le=0.51)
+    reach: FiniteFloat = Field(default=0.466, ge=0.43, le=_MAX_PICKUP_REACH_M)
     stance_width: FiniteFloat = Field(default=0.265, ge=0.20, le=0.30)
     heel_offset: FiniteFloat = Field(default=0.024, ge=0, le=0.06)
     sway: FiniteFloat = Field(default=0.036, ge=0.01, le=0.065)
     height: FiniteFloat = Field(default=0.105, ge=0.055, le=0.14)
     lead_foot: Literal["right", "left"] | None = None
+
+    @property
+    def max_depth(self) -> float:
+        """Maximum rim centre depth from the physical lip, in metres."""
+        return _MAX_PICKUP_REACH_M - _HIP_CLEARANCE_M
+
+    def reach_at(self, depth: float) -> float:
+        """Back the pelvis off for deeper items while keeping both wrists in range."""
+        if not 0 <= depth <= self.max_depth + 1e-8:
+            raise ValueError("No reaching stance clear of the support")
+        return max(self.reach, depth + _HIP_CLEARANCE_M)
 
     def stance(self, goal: KeypointPoses) -> PlantedFeet:
         heading = float(

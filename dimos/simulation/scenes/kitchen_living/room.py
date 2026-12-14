@@ -39,6 +39,7 @@ from dimos.simulation.scenes.kitchen_living.observations import (
 )
 from dimos.simulation.scenes.kitchen_living.table import (
     PICKUP_XY,
+    RIMMED_TOTES,
     SAGE_XY,
     SMALL_SIZE,
     TableFixture,
@@ -53,7 +54,7 @@ ToteScale = tuple[
     Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
     Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
 ]
-TOTES = ("tote_sand", "tote_sage", "tote_stack_lower", "tote_stack_upper")
+TOTES = tuple(RIMMED_TOTES)
 ORIGINAL_TOTE_SCALE: ToteScale = (1.0, 1.0, 1.0)
 _SCALE_ATTRIBUTE = "dimos:toteScale"
 
@@ -425,7 +426,7 @@ class KitchenLiving(SimScene):
         """Publish synchronised contacts for this scene from a live or stepped world."""
         self._radii, self._sizes = body_bounds(self.config.usd)
         sx, sy, sz = self.config.tote_scale
-        for name in ("tote_sand", "tote_sage"):
+        for name in TOTES:
             if name in self._radii:
                 self._sizes[name] = (0.4 * sx, 0.3 * sy, 0.2 * sz)
         _ = self._main_pose

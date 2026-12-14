@@ -17,8 +17,9 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing_extensions import Self
 
+from dimos.manipulation.surfaces import WorkSurface
 from dimos.sim2.contacts import ContactSnapshot
-from dimos.simulation.scenes.kitchen_living.table import TableFixture
+from dimos.simulation.scenes.kitchen_living.table import COUNTER, TABLE, TableFixture
 
 
 class NearbyBody(BaseModel):
@@ -49,6 +50,13 @@ class KitchenObject(BaseModel):
     # tuple is evidence that the scene contains no other movable bodies.
     neighbors: tuple[NearbyBody, ...] | None
     table_fixture: TableFixture | None = None
+
+    @property
+    def surface(self) -> WorkSurface | None:
+        """Known support below the object in scene coordinates, even while carried."""
+        patches = (self.table_fixture.surface,) if self.table_fixture else (TABLE, COUNTER)
+        point = self.snapshot.pose[:3]
+        return next((patch for patch in patches if patch.contains(point)), None)
 
     @field_validator("size")
     @classmethod

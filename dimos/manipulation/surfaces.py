@@ -17,7 +17,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any
+from math import cos, isfinite, sin
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -34,6 +35,55 @@ STANDING_LOW, STANDING_HIGH = 0.01, 0.30  # m - over a surface, what stands on i
 LEVEL_MAX_TILT_DEG = 5.0  # level mode takes nothing steeper as parallel
 MAX_TILT_DEG = 25.0  # nothing steeper is a surface
 SPAN_PERCENTILES = (1, 99)  # a surface's extent past its strays; runs about 2% short
+
+
+@dataclass(frozen=True)
+class WorkSurface:
+    """Usable rectangular patch in a level work frame, in metres.
+
+    The bounds describe the clear area. Only edges with standing room
+    behind them are available for an approach. A detected plane alone
+    does not establish access to any of its edges.
+    """
+
+    name: str
+    x: tuple[float, float]
+    y: tuple[float, float]
+    height: float
+    access: tuple[Literal["+x", "-x", "+y", "-y"], ...]
+    # Distance from clear-area boundary to the physical lip on each accessible side.
+    edge_inset: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not all(isfinite(v) for v in (*self.x, *self.y, self.height, self.edge_inset)):
+            raise ValueError("Work surface bounds must be finite")
+        if any(edge not in ("+x", "-x", "+y", "-y") for edge in self.access):
+            raise ValueError("Invalid work surface edge")
+        if self.edge_inset < 0:
+            raise ValueError("Surface inset must be nonnegative")
+        if self.x[0] >= self.x[1] or self.y[0] >= self.y[1]:
+            raise ValueError("Work surface must have positive area")
+
+    def contains(self, point: tuple[float, float, float], margin: float = 0.0) -> bool:
+        x, y, _ = point
+        return (
+            self.x[0] + margin <= x <= self.x[1] - margin
+            and self.y[0] + margin <= y <= self.y[1] - margin
+        )
+
+    def fits(
+        self, point: tuple[float, float, float], size: tuple[float, float, float], yaw: float
+    ) -> bool:
+        """Test the projected footprint about the object's base centre."""
+        x, y, _ = point
+        length, width, _ = size
+        c, s = abs(cos(yaw)), abs(sin(yaw))
+        dx, dy = (length * c + width * s) / 2, (length * s + width * c) / 2
+        return (
+            min(size) > 0
+            and self.x[0] + dx <= x <= self.x[1] - dx
+            and self.y[0] + dy <= y <= self.y[1] - dy
+        )
 
 
 @dataclass

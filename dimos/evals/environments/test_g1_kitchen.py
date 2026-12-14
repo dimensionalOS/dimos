@@ -15,6 +15,7 @@
 """Test the grader without an ONNX process, native gains, or a full physics episode."""
 
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -32,6 +33,7 @@ from dimos.evals.environments.g1_kitchen import (
     KitchenEnvironment,
     KitchenSample,
     _delivery_checks,
+    _repick_checks,
     kitchen_metrics,
 )
 from dimos.evals.environments.lib.gait import GaitSample
@@ -41,15 +43,126 @@ from dimos.robot.unitree.g1.tin_program import HEIGHT
 from dimos.spec.actions import Action, ActionResult, Possession
 
 
-def test_agent_selects_manual_locomotion_without_changing_the_drive_schedule():
+def test_agent_selects_manual_locomotion_without_changing_the_drive_schedule() -> None:
     environment = KitchenEnvironment(scenario="reverse")
     first = environment.config.stick_sample(0)
     KitchenSubject(locomotion="sonic").preflight(environment)
     assert environment.locomotion == "sonic"
     assert environment.config.stick_sample(0) == first
     KitchenSubject().preflight(environment)
-    assert environment.locomotion == "procedural"
+    assert str(environment.locomotion) == "procedural"
     assert environment.config.stick_sample(0) == first
+
+
+@pytest.fixture
+def repick() -> list[KitchenSample]:
+    tote = "tote_sand"
+    first, carry, place, align, second = (
+        ActionResult(
+            id=f"step_{index}",
+            action=Action(verb=verb, target=tote if verb == "pick" else "counter"),
+            state="succeeded",
+            phase="ready",
+            detail="",
+        )
+        for index, verb in enumerate(("pick", "carry", "place", "approach", "pick"))
+    )
+    table = ObjectObservation(
+        time=0.0,
+        object_position=(-0.47, 0.08, TABLE.height),
+        object_orientation=(1.0, 0.0, 0.0, 0.0),
+        finger_forces=(0.0, 0.0),
+        support_force=8,
+        robot_force=0,
+        clearance=0,
+    )
+    counter = replace(table, object_position=(-0.91, 2.56, COUNTER.height))
+    held = replace(
+        table,
+        object_position=(-0.47, 0.08, TABLE.height + 0.08),
+        support_force=0,
+        robot_force=40,
+        finger_forces=(10, 10),
+        clearance=0.08,
+    )
+    lift = replace(held, object_position=(-0.91, 2.56, COUNTER.height + 0.08))
+    rows: list[KitchenSample] = []
+    for receipt, obs in [
+        (first.model_copy(update={"state": "running"}), table),
+        (first, held),
+        (carry, held),
+        (place, counter),
+        (align, counter),
+        (second.model_copy(update={"state": "running"}), counter),
+        *[(second, lift)] * RELEASE,
+    ]:
+        now = len(rows) / HZ
+        pickup = first if len(rows) < 6 else second
+        possession = (
+            Possession(
+                pickup=pickup,
+                acquired_at=0.0,
+                observed_at=now,
+                state="held" if obs.support_force == 0 else "released",
+                gripper="both",
+                method="rim",
+                detail="",
+            )
+            if rows
+            else None
+        )
+        rows.append(
+            KitchenSample(
+                time=now,
+                pelvis=(0.0, 0.0, 0.76),
+                heading=0.0,
+                torso=(0.0, 0.0, 0.8),
+                feet=(),
+                objects={tote: replace(obs, time=now)},
+                receipt=receipt,
+                possession=possession,
+                foot_pitch_deg=(0.0, 0.0),
+                fixture_force_n=0.0,
+            )
+        )
+    return rows
+
+
+def test_repick_needs_two_distinct_lifts(repick: list[KitchenSample]) -> None:
+    assert _repick_checks(repick) == []
+    assert _repick_checks(repick[:-1]) == ["Missing sustained second lift"]
+    for i in range(5, len(repick)):
+        repick[i] = replace(repick[i], receipt=repick[1].receipt)
+    assert "distinct" in _repick_checks(repick)[0]
+
+
+@pytest.mark.parametrize(
+    ("index", "changes", "reason"),
+    [
+        (2, {"finger_forces": (19.0, 0.0)}, "bilateral contact"),
+        (3, {"support_force": 0.0}, "supported and free"),
+        (4, {"robot_force": 1.0}, "supported and free"),
+        (4, {"object_orientation": (0.0, 1.0, 0.0, 0.0)}, "supported and free"),
+        (4, {"object_position": (-0.84, 2.56, COUNTER.height)}, "supported and free"),
+        (5, {"object_position": (-0.47, 0.08, TABLE.height)}, "supported and free"),
+        (-1, {"clearance": 0.04}, "bilateral lift"),
+        (-1, {"time": 0.0}, "fresh tote evidence"),
+    ],
+)
+def test_successful_receipts_cannot_hide_a_lost_grip_or_a_disturbed_release(
+    repick: list[KitchenSample], index: int, changes: dict[str, Any], reason: str
+) -> None:
+    sample = repick[index]
+    bad = replace(sample.objects["tote_sand"], **changes)
+    repick[index] = replace(sample, objects={"tote_sand": bad})
+    assert reason in _repick_checks(repick)[0]
+
+
+def test_repick_rejects_a_single_collision(repick: list[KitchenSample]) -> None:
+    repick[2] = replace(repick[2], fixture_force_n=None)
+    assert "Missing fixture" in _repick_checks(repick)[0]
+    repick[2] = replace(repick[2], fixture_force_n=8.5)
+    assert "contact with a fixture" in _repick_checks(repick)[0]
 
 
 @pytest.fixture

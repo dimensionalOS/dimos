@@ -61,7 +61,13 @@ def tote_contract() -> bytes:
             "An episode reset is explicit. Confirmed separation can free the hands in the same "
             "episode. Every retry requires a new request."
         ),
-        "privileged_inputs": ["simulator object pose", "simulator root odometry"],
+        "privileged_inputs": [
+            "simulator object pose and velocity",
+            "simulator root odometry",
+            "authored object geometry and support patches",
+            "simulator neighboring bodies and bounds",
+            "solved pad, robot and world contact forces",
+        ],
         "feedback_inputs": "when enabled: continuous object pose, solved opposing-finger forces, support force, clearance; simulator only",
         "model": assets["models"]["global_mocap"],
         "source_files": {
@@ -75,6 +81,16 @@ def tote_contract() -> bytes:
                 "kitchen_actions.py",
                 "kitchen_workspace.py",
                 "whole_body_coordinator.py",
+            )
+        },
+        "geometry_sources": {
+            name: digest(Path(__file__).parents[3] / name)
+            for name in (
+                "manipulation/surfaces.py",
+                "manipulation/grasping/rim.py",
+                "simulation/scenes/kitchen_living/observations.py",
+                "simulation/scenes/kitchen_living/room.py",
+                "simulation/scenes/kitchen_living/table.py",
             )
         },
         "controller_sources": {

@@ -20,6 +20,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
 
+from dimos.manipulation.surfaces import WorkSurface
+
 Positive = Annotated[float, Field(gt=0)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
@@ -28,6 +30,25 @@ Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 PICKUP_XY = (-0.47, 0.08)
 SAGE_XY = (-1.94, 0.08)  # opposite end of the authored sorting table
 SMALL_SIZE = (0.30, 0.20, 0.15)
+
+# These instances share the hollow collision mesh and base-centred frame.
+# An arbitrary box with the same bounding dimensions has no verified rim.
+RIMMED_TOTES = {
+    "tote_sand": "Sand tote",
+    "tote_sage": "Sage tote",
+    "tote_stack_lower": "Lower tote",
+    "tote_stack_upper": "Upper tote",
+}
+
+
+# Usable patches of the authored collision tops, inset from the lips and
+# excluding the sink. Only these sides have space for a standing approach.
+TABLE = WorkSurface(
+    "Sorting table", (-2.20, -0.26), (-0.44, 0.34), 0.72, ("+x", "-x", "+y"), edge_inset=0.08
+)
+COUNTER = WorkSurface(
+    "Kitchen counter", (-1.64, -0.18), (2.33, 2.85), 0.9125, ("-y",), edge_inset=0.08
+)
 
 
 class TableObstacle(BaseModel):
@@ -130,3 +151,16 @@ class TableFixture(BaseModel):
     @property
     def top_center(self) -> tuple[float, float, float]:
         return PICKUP_XY[0] - self.pickup_m[0], PICKUP_XY[1] - self.pickup_m[1], self.table_m[2]
+
+    @property
+    def surface(self) -> WorkSurface:
+        """Reconstructed top in the survey's work frame. The approved patch is narrower."""
+        x, y, z = self.top_center
+        length, width, _ = self.table_m
+        return WorkSurface(
+            "Surveyed table",
+            (x - length / 2, x + length / 2),
+            (y - width / 2, y + width / 2),
+            z,
+            ("+x",),
+        )

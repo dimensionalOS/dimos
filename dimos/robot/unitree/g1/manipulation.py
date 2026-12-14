@@ -14,7 +14,7 @@
 
 """Finite G1 wrist and torso programs executed by the existing Holosoma control task."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 import uuid
 
@@ -22,7 +22,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses, keypoint_arrays
-from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet, ToteWalk
 
 MAX_TICK_GAP = 0.15
@@ -35,7 +35,7 @@ class ObjectObservation:
     """Current object/contact evidence in the program's clock and world frame.
 
     Forces are measured opposing-finger forces in N, clearance is the lowest
-    collision point above initial support in m. These are privileged simulator
+    collision point above the reference support in m. These are privileged simulator
     inputs until a real perception/contact binding is separately qualified.
     """
 
@@ -55,6 +55,18 @@ class PoseStage:
     duration: float
     opening: float
     object_goal: KeypointPoses | None = None
+
+    def from_pose(self, start: KeypointPoses, linear: float, angular: float) -> "PoseStage":
+        """Lengthen the move when a new start or work height needs more travel."""
+        move = WorldTrajectory(start, self.target.positions, self.target.orientations, 1.0)
+        return replace(
+            self,
+            duration=max(
+                self.duration,
+                move.peak_linear_speed / min(0.22, linear * 0.95),
+                move.peak_angular_speed / min(0.85, angular * 0.95),
+            ),
+        )
 
 
 @dataclass(frozen=True)

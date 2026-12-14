@@ -22,15 +22,20 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
-from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
+from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.manipulation.grasping.rim import RimApproach
+from dimos.manipulation.surfaces import WorkSurface
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage
 from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT, TASK_ROOT
 from dimos.robot.unitree.g1.tote_program import StageName
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
 from dimos.simulation.scenes.kitchen_living.table import (
+    COUNTER as COUNTER,
     PICKUP_XY,
+    RIMMED_TOTES,
     SAGE_XY,
     SMALL_SIZE,
+    TABLE as TABLE,
     TableFixture,
 )
 from dimos.spec.actions import ActionResult, Possession
@@ -41,38 +46,16 @@ HoldState = Literal["held", "unconfirmed", "lost", "released"]
 TABLE_DEPTH_M = 0.05
 
 
-@dataclass(frozen=True)
-class WorkSurface:
-    """Reviewed flat parts of the apartment. Bounds exclude the sink and edges."""
-
-    name: str
-    x: tuple[float, float]
-    y: tuple[float, float]
-    height: float
-
-    def contains(self, point: tuple[float, float, float], margin: float = 0.0) -> bool:
-        x, y, _ = point
-        return (
-            self.x[0] + margin <= x <= self.x[1] - margin
-            and self.y[0] + margin <= y <= self.y[1] - margin
-        )
-
-
-# Inset for a 67 mm tin, landing tolerance and margin at the lip.
-# Check the additional half-width for larger objects before offering a place.
-TABLE = WorkSurface("Sorting table", (-2.20, -0.26), (-0.44, 0.34), float(TASK_OBJECT[2]))
-COUNTER = WorkSurface("Kitchen counter", (-1.64, -0.18), (2.33, 2.85), float(TASK_COUNTER[2]))
 # Centre of the clear turning bay between the sorting table and counter.
 AISLE_TURN_Y = 1.21
 
 
 @dataclass(frozen=True)
 class PickupSite:
-    """Rigid task frame for a reviewed table edge, centred on its nominal pickup.
+    """Stable object identity and coordinates for previously saved table marks.
 
-    Sand uses the original apartment frame. On the far edge both the grasp
-    and the approach rotate by pi. The two rims are symmetric under this
-    rotation. No scale, translation error or observed yaw error is fitted out.
+    Only the original far-end marks use a half turn. The measured pose
+    and the current support decide if and where a new grasp is possible.
     """
 
     tote: str
@@ -81,7 +64,7 @@ class PickupSite:
     half_turn: bool = False
 
     def in_scene(self, point: FloatArray) -> FloatArray:
-        if self == SAND:
+        if not self.half_turn and self.center == PICKUP_XY:
             return point
         dx, dy = point[:2] - TASK_OBJECT[:2]
         x, y = self.center
@@ -90,7 +73,7 @@ class PickupSite:
         return np.array([x + dx, y + dy, point[2]])
 
     def in_task(self, point: FloatArray) -> FloatArray:
-        if self == SAND:
+        if not self.half_turn and self.center == PICKUP_XY:
             return point
         if self.half_turn:
             # A half turn about the midpoint is its own inverse.
@@ -112,8 +95,14 @@ class PickupSite:
         return key
 
 
-SAND = PickupSite("tote_sand", "Sand tote", PICKUP_XY)
-SAGE = PickupSite("tote_sage", "Sage tote", SAGE_XY, half_turn=True)
+TOTE_SITES = {
+    name: PickupSite(name, label, SAGE_XY, half_turn=True)
+    if name == "tote_sage"
+    else PickupSite(name, label, PICKUP_XY)
+    for name, label in RIMMED_TOTES.items()
+}
+SAND = TOTE_SITES["tote_sand"]
+SAGE = TOTE_SITES["tote_sage"]
 HALF_TURN = Rotation.from_quat([0, 0, 1, 0])
 COUNTER_QUAT = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
 
@@ -233,6 +222,8 @@ class Measurement:
     table_fixture: TableFixture | None = None
     # Sum per hand for pushing. An opposing grip uses the smaller pad force.
     pad_loads: tuple[float, float] = (0.0, 0.0)
+    # A geometric projection, independent of evidence of physical contact.
+    surface: WorkSurface | None = None
 
     @property
     def speed(self) -> float:
@@ -338,6 +329,7 @@ class Measurement:
             if other == "world":
                 support += max(0.0, up) * contact.normal_force_n
         x, y, z, qx, qy, qz, qw = sample.pose
+        surface = message.surface
         vx, vy, vz = sample.velocity[:3]
         attitude = Rotation.from_quat([qx, qy, qz, qw])
         nearby = message.neighbors
@@ -360,7 +352,11 @@ class Measurement:
             low = z - abs(zz) * message.size[2] / 2 - hypot(zx, zy) * message.size[0] / 2
         else:
             # The tote frame lies at the bottom centre. The evaluator uses actual mesh points.
-            low = z - abs(zx) * 0.15 - abs(zy) * 0.10 + min(0.0, zz) * 0.15
+            length, width, height = message.size
+            low = z - (abs(zx) * length + abs(zy) * width) / 2 + min(0.0, zz) * height
+        # Outside a support patch keep the reference table datum. This
+        # preserves negative clearance after a drop and during recovery.
+        datum = surface.height if surface is not None and z > 0.5 else TABLE.height
         l1, l2, r1, r2 = fingers.values()
         return cls(
             ObjectObservation(
@@ -369,14 +365,7 @@ class Measurement:
                 object_orientation=(qw, qx, qy, qz),
                 finger_forces=(min(l1, l2), min(r1, r2)),
                 support_force=support,
-                clearance=float(
-                    low
-                    - (
-                        message.table_fixture.table_m[2]
-                        if message.table_fixture
-                        else TASK_OBJECT[2]
-                    )
-                ),
+                clearance=float(low - datum),
                 robot_force=robot,
             ),
             robot,
@@ -386,6 +375,7 @@ class Measurement:
             nearby,
             message.table_fixture,
             (l1 + l2, r1 + r2),
+            surface,
         )
 
     def blocked(self, source: FloatArray, goal: FloatArray, *, yaw: float = 0.0) -> str | None:
@@ -442,18 +432,21 @@ class Station:
     counter: bool = False
 
     @classmethod
-    def table(cls, position: FloatArray, *, step_back: bool = False) -> "Station":
-        # Keep the original approach for small errors. Follow a changed row
-        # only within the surveyed reach. A dropped tote is never a waypoint.
-        advance = position[0] - TASK_OBJECT[0]
-        if abs(advance) <= 0.03:
-            advance = 0.0
-        x = (
-            TASK_ROOT[0]
-            + np.clip(advance, -TABLE_DEPTH_M, TABLE_DEPTH_M)
-            + (0.32 if step_back else 0)
+    def at_rim(cls, position: FloatArray, approach: RimApproach) -> "Station":
+        # Stand off before the final two-handed reaching steps. Both the
+        # stance and the withdrawal follow the current edge normal.
+        # On high worktops the relaxed grippers must clear the cabinet
+        # while rotating from the hanging pose to the grasp orientation.
+        high = bool(position[2] > TASK_ROOT[2])
+        distance = max(0.59, approach.depth + (0.37 if high else 0.30))
+        x, y = approach.offset(distance)
+        return cls(
+            np.array([position[0] + x, position[1] + y, TASK_ROOT[2]]), approach.yaw + np.pi, high
         )
-        return cls(np.array([x, float(position[1]), TASK_ROOT[2]]), np.pi)
+
+    def back(self, distance: float) -> "Station":
+        offset = Rotation.from_euler("z", self.heading).apply([-distance, 0, 0])
+        return Station(self.root + offset, self.heading, self.counter)
 
     @property
     def floor(self) -> FloatArray:
@@ -500,14 +493,15 @@ class Station:
         if evidence.spin > 0.1 or evidence.speed > 0.02:
             return "Wait for the tote to settle"
         _, angle = self.errors(root, quat)
-        x, y, z = root
+        z = root[2]
         vertical = Rotation.from_quat(quat, scalar_first=True).as_matrix()[2, 2]
         if abs(z - self.root[2]) > 0.10 or vertical < 0.94:
             return "An upright stance is required"
+        forward, side, _ = Rotation.from_euler("z", self.heading).inv().apply(root - self.root)
         if self.counter:
-            if abs(x - self.root[0]) > 0.22 or not 1.65 <= y <= 2.25 or angle > 0.5:
+            if abs(side) > 0.22 or not -0.21 <= forward <= 0.39 or angle > 0.5:
                 return f"Use the counter aisle. {self.guidance(quat)}"
-        elif not -0.08 <= x <= 1.05 or abs(y - self.root[1]) > 0.52 or angle > 1.15:
+        elif not -0.93 <= forward <= 0.20 or abs(side) > 0.52 or angle > 1.15:
             return f"Drive to the table aisle. {self.guidance(quat)}"
         return None
 
@@ -519,6 +513,7 @@ class Station:
         angular_limit: float,
         *,
         work_root: FloatArray | None = None,
+        rim_height: float | None = None,
     ) -> tuple[PoseStage, ...]:
         """Retreat clear of the rim before lowering the hands alongside the body."""
         rotation = Rotation.from_euler("z", self.heading)
@@ -533,15 +528,10 @@ class Station:
         positions, quats = start.positions.copy(), start.orientations.copy()
 
         def add(name: StageName, target: KeypointPoses) -> None:
-            segment = WorldTrajectory(
-                KeypointPoses(positions, quats), target.positions, target.orientations, 1.0
+            stage = PoseStage(name, target, 1.3, 1)
+            stages.append(
+                stage.from_pose(KeypointPoses(positions, quats), linear_limit, angular_limit)
             )
-            seconds = max(
-                1.3,
-                segment.peak_linear_speed / min(0.22, linear_limit * 0.95),
-                segment.peak_angular_speed / min(0.85, angular_limit * 0.95),
-            )
-            stages.append(PoseStage(name, target, seconds, 1))
             positions[indices] = target.positions
             quats[indices] = target.orientations
 
@@ -549,17 +539,29 @@ class Station:
         world_to_body = rotation.inv()
         # Measure extension from the work edge. A backward step moves the
         # destination root farther from that edge even with relaxed arms.
-        approach = (
-            work_root if work_root is not None else (self.root if self.counter else TASK_ROOT)
-        )
+        approach = work_root if work_root is not None else self.root
+        # Leave room for the open Dex1-1 fingers to rotate away from
+        # the rim. Without a rim observation use the tin clearance.
+        if rim_height is None:
+            clear_z = (COUNTER.height if self.counter else TABLE.height) + 0.385
+        else:
+            clear_z = rim_height + 0.28
         forward = world_to_body.apply(positions[4:6] - approach)[:, 0]
         if float(np.max(forward)) > 0.24:
             raised = positions[indices].copy()
-            raised[:2, 2] = np.maximum(
-                raised[:2, 2], (TASK_COUNTER[2] if self.counter else TASK_OBJECT[2]) + 0.385
-            )
+            raised[:2, 2] = np.maximum(raised[:2, 2], clear_z)
             if np.max(raised[:2, 2] - positions[4:6, 2]) > 0.005:
                 add("withdraw", KeypointPoses(raised, quats[indices]))
+            if rim_height is not None and self.counter:
+                # Folding the wrists while the tracker steps back can
+                # swing a fingertip into the near rim. Clear it with
+                # both arms first, without turning or moving the trunk.
+                extension = world_to_body.apply(raised[:2] - raised[2])[:, 0]
+                pull = float(np.clip(extension.min() - 0.13, 0.0, 0.19))
+                if pull > 0.005:
+                    clear = raised.copy()
+                    clear[:2] -= rotation.apply([pull, 0, 0])
+                    add("withdraw", KeypointPoses(clear, quats[indices]))
             ready = folded.positions.copy()
             ready[:2, 2] = raised[:2, 2]
             ready[:2] += rotation.apply([0.105, 0, 0])

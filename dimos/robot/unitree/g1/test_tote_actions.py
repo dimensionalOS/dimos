@@ -24,7 +24,7 @@ from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory, GlobalReference
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
-from dimos.robot.unitree.g1.kitchen_workspace import SAGE, SAND, Measurement, TaskFrame
+from dimos.robot.unitree.g1.kitchen_workspace import SAGE, SAND, Measurement, Station, TaskFrame
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.test_tin_actions import QUAT, tin_sample
 from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
@@ -659,7 +659,7 @@ def test_change_edges_requires_proximity_fresh_evidence_and_a_new_selection() ->
     assert actions.site == SAGE and menu.revision != original
     assert menu.resolve(second, menu.revision).position == pytest.approx((-1.94, 0.08, 0.72))
     line = menu.resolve(Action(verb="approach", target="tote_sage/table"), menu.revision)
-    assert line.position == pytest.approx((-2.53, 0.08, 0.0))
+    assert line.position == pytest.approx((-2.58, 0.08, 0.0))
     assert line.footprint and line.footprint[0] == pytest.approx((0.21, 0.0))
     assert all("counter" not in o.target for o in menu.offers)
     with pytest.raises(ValueError, match="expired"):
@@ -1086,3 +1086,334 @@ def test_walk_invalidates_the_table_plan_and_binds_the_new_landing() -> None:
     assert kitchen.drive_reason
     assert now.offers[0].position is not None
     np.testing.assert_allclose(area.destination, now.offers[0].position)
+
+
+def test_missing_tote_retires_its_marker_and_selection_until_a_fresh_observation() -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    root, quat = np.array([0.0, 0.0, 0.77]), np.array([1.0, 0.0, 0.0, 0.0])
+    pick = Action(verb="pick", target=SAND.tote)
+    kitchen.observe_frame(KitchenFrame(objects=(scene(),)), 1, 100, root)
+    before = kitchen.context(1, root, quat, None)
+    before.resolve(pick, before.revision)
+    partial = KitchenFrame(objects=(tin_sample(LEFT, 100.02),))
+    kitchen.observe_frame(partial, 1.02, 100.02, root)
+    missing = kitchen.context(1.02, root, quat, None)
+    assert all(o.target != SAND.tote for o in missing.objects)
+    assert all(o.reason and o.position is None for o in missing.offers)
+    kitchen.observe_frame(KitchenFrame(objects=(scene(100.04),)), 1.04, 100.04, root)
+    returned = kitchen.context(1.04, root, quat, None)
+    with pytest.raises(ValueError, match="expired"):
+        returned.resolve(pick, before.revision)
+    returned.resolve(pick, returned.revision)
+
+
+def test_missing_item_cannot_borrow_a_grasp_from_the_previous_frame() -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    for i in range(27):
+        t = i * 0.02
+        frame = KitchenFrame(objects=tuple(tin_sample(tin, t) for tin in (LEFT, RIGHT)))
+        kitchen.observe_frame(frame, t, t, EDGE.root)
+    pick = Action(verb="pick", target=RIGHT.name)
+    before = kitchen.context(0.52, EDGE.root, QUAT, None)
+    before.resolve(pick, before.revision)
+    # The last good observation is just one tick old, but the newer
+    # observation explicitly lacks the target.
+    partial = KitchenFrame(objects=(tin_sample(LEFT, 0.54),))
+    kitchen.observe_frame(partial, 0.54, 0.54, EDGE.root)
+    menu = kitchen.context(0.54, EDGE.root, QUAT, None)
+    assert all(o.target != RIGHT.name for o in menu.objects)
+    assert menu.revision != before.revision
+    with pytest.raises(ValueError, match="missing|unavailable"):
+        menu.resolve(pick, menu.revision)
+    # Reacquisition must establish stability again before either hand moves.
+    for i in range(28, 57):
+        t = i * 0.02
+        frame = KitchenFrame(objects=tuple(tin_sample(tin, t) for tin in (LEFT, RIGHT)))
+        kitchen.observe_frame(frame, t, t, EDGE.root)
+        if i == 28:
+            menu = kitchen.context(t, EDGE.root, QUAT, None)
+            assert all(o.reason for o in menu.offers if o.target == RIGHT.name and o.verb == "pick")
+    fresh = kitchen.context(1.12, EDGE.root, QUAT, None)
+    fresh.resolve(pick, fresh.revision)
+    with pytest.raises(ValueError, match="expired"):
+        fresh.resolve(pick, before.revision)
+
+
+def test_pickup_follows_a_tote_moved_beyond_the_original_grid() -> None:
+    actions = ToteActions()
+    measured = scene()
+    sample = measured.snapshot.model_copy(update={"pose": (-0.56, 0.02, 0.72, 0, 0, 0, 1)})
+    actions.observe(measured.model_copy(update={"snapshot": sample}), 1, 100)
+    start = standing()
+    menu = actions.context(1, start.positions[0], start.orientations[0], None)
+    offer = menu.resolve(Action(verb="approach", target="table"), menu.revision)
+    assert offer.position == pytest.approx((0.12, 0.02, 0.0))
+    aligned = standing()
+    aligned.positions[:, 1] += 0.06
+    aligned_menu = actions.context(1, aligned.positions[0], aligned.orientations[0], None)
+    pick = aligned_menu.resolve(Action(verb="pick", target=SAND.tote), aligned_menu.revision)
+    assert pick.position == pytest.approx(sample.pose[:3])
+    program = actions.prepare(aligned, 1)
+    assert not any(stage.name == "walk" for stage in program.stages)
+    assert not any(o.verb == "carry" and not o.reason for o in aligned_menu.offers)
+
+
+@pytest.mark.parametrize("state", ["placed", "set_down"])
+def test_after_release_align_at_the_current_surface_before_reaching_again(state: str) -> None:
+    actions = ToteActions()
+    actions.state = state
+    x = -1.14
+    spawn = (x, 1.88, 0.0, *Rotation.from_euler("z", np.pi / 2).as_quat())
+    actions.observe(at_counter(100, x=x).model_copy(update={"main_pose": spawn}), 1, 100)
+    start = standing()
+    menu = actions.context(1, start.positions[0], start.orientations[0], None)
+    # A release can leave both arms extended over the rim. Retire that pose
+    # with a separately requested action before offering the next pickup.
+    pick = Action(verb="pick", target=SAND.tote)
+    with pytest.raises(ValueError, match="Requires"):
+        menu.resolve(pick, menu.revision)
+    align = menu.resolve(Action(verb="approach", target="counter"), menu.revision)
+    assert align.position == pytest.approx((x, 1.88, 0))
+    neutral = standing()
+    neutral.positions[:, 2] -= 0.77
+    program = actions.prepare_move(align, start, neutral, 1, 0.25, 1)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
+    actions.start(align, run)
+    run.state = "completed"
+    actions.refresh(start)
+    fresh = actions.context(1, start.positions[0], start.orientations[0], None)
+    assert fresh.resolve(pick, fresh.revision).position == pytest.approx((x, 2.547, 0.913))
+    with pytest.raises(ValueError, match="expired"):
+        fresh.resolve(pick, menu.revision)
+
+
+@pytest.mark.parametrize("state", ["ready", "delivered", "retreated"])
+def test_counter_pick_uses_the_current_rims_without_replaying_the_route(state: str) -> None:
+    actions = ToteActions()
+    actions.state = state
+    x = -1.14
+    sample = at_counter(100, x=x)
+    # Odom origin at the new stance facing the counter.
+    spawn = (x, 1.88, 0.0, *Rotation.from_euler("z", np.pi / 2).as_quat())
+    actions.observe(sample.model_copy(update={"main_pose": spawn}), 1, 100)
+    measured = actions.fresh(1)
+    assert measured.surface
+    # Copying a measurement across a process boundary must leave the
+    # current approach unchanged.
+    actions.latest = replace(measured, surface=replace(measured.surface))
+    start = standing()
+    menu = actions.context(1, start.positions[0], start.orientations[0], None)
+    pick = menu.resolve(Action(verb="pick", target=SAND.tote), menu.revision)
+    assert pick.via == Action(verb="approach", target="counter")
+    assert pick.position == pytest.approx(sample.snapshot.pose[:3])
+    assert actions.fresh(1).observation.clearance == pytest.approx(0.0005)
+    program = actions.prepare(start, 1)
+    assert not any(stage.name == "walk" for stage in program.stages)
+    lower = next(stage.target for stage in program.stages if stage.name == "lower")
+    assert lower.positions[:2, 0] == pytest.approx(
+        [x - actions.candidate.half_width, x + actions.candidate.half_width]
+    )
+    assert lower.positions[:2, 2] == pytest.approx([0.913 + actions.candidate.grasp_height] * 2)
+    assert lower.positions[2, 2] < 0.88
+    assert not any(o.verb == "carry" or o.region == "pickup_table" for o in menu.offers)
+
+
+def test_tote_too_deep_for_an_approach_does_not_authorize_contact() -> None:
+    actions = ToteActions()
+    measured = scene()
+    sample = measured.snapshot.model_copy(update={"pose": (-1.10, 0.0, 0.72, 0, 0, 0, 1)})
+    actions.observe(measured.model_copy(update={"snapshot": sample}), 1, 100)
+    start = standing()
+    menu = actions.context(1, start.positions[0], start.orientations[0], None)
+    with pytest.raises(ValueError, match="reach"):
+        menu.resolve(Action(verb="pick", target=SAND.tote), menu.revision)
+    with pytest.raises(ValueError, match="reach"):
+        actions.prepare(start, 1)
+    align = next(o for o in menu.offers if o.verb == "approach")
+    assert align.reason and align.position is None and align.distance_m is None
+
+
+def counter_item(stamp: float, name: str, x: float = -1.14) -> KitchenObject:
+    sample = at_counter(stamp, x=x)
+    path = f"/apartment/{name}"
+    contacts = tuple(
+        force.model_copy(
+            update={field: path for field in ("body_a", "body_b") if getattr(force, field) == BODY}
+        )
+        for force in sample.snapshot.contacts
+    )
+    return sample.model_copy(
+        update={
+            "body_path": path,
+            "snapshot": sample.snapshot.model_copy(update={"entity": name, "contacts": contacts}),
+            "main_pose": (0, 0, 0, 0, 0, 0, 1),
+        }
+    )
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+@pytest.mark.parametrize("name", ["tote_sand", "tote_sage", "tote_stack_lower"])
+def test_focus_follows_the_observed_tote_across_surfaces_and_frame_order(
+    name: str, reverse: bool
+) -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    facing = Rotation.from_euler("z", np.pi / 2).as_quat(scalar_first=True)
+    robot = np.array([-1.14, 1.88, 0.77])
+    initial = "tote_sage" if name == "tote_sand" else "tote_sand"
+    waypoints = (np.array([-2.53 if initial == "tote_sage" else 0.12, 0.08, 0.77]), robot)
+    for i, root in enumerate(waypoints):
+        item = counter_item(100.0 + i, name)
+        other = scene(100.0 + i).model_copy(update={"main_pose": item.main_pose})
+        if initial == "tote_sage":
+            other = far_tote(other)
+        frame = KitchenFrame(objects=(other, item) if reverse else (item, other))
+        kitchen.observe_frame(frame, 1.0 + i, 100.0 + i, root)
+        if i == 0:
+            assert kitchen.totes.site.tote == initial
+            original = kitchen.totes.revision
+    context = kitchen.context(2, robot, facing, None)
+    assert kitchen.totes.site.tote == name and context.revision != original
+    pick = context.resolve(Action(verb="pick", target=name), context.revision)
+    assert pick.position == pytest.approx(item.snapshot.pose[:3])
+    assert {o.target for o in context.objects} == {name, initial}
+    assert not any(o.verb == "carry" or o.region for o in context.offers)
+    assert pick.via is not None
+    align = context.resolve(pick.via, context.revision)
+    assert align.position == pytest.approx((-1.14, 1.88, 0.0))
+    pose = standing()
+    rot = Rotation.from_euler("z", np.pi / 2)
+    start = KeypointPoses(
+        rot.apply(pose.positions) + np.array([*robot[:2], 0]), np.tile(facing, (6, 1))
+    )
+    program = kitchen.totes.prepare(start, 2)
+    lower = next(stage.target for stage in program.stages if stage.name == "lower")
+    world = kitchen.totes.fresh(2).frame.odom(lower)
+    assert world.positions[:, 0] == pytest.approx([-1.2325, -1.0475, -1.14])
+
+
+def test_a_same_size_box_without_the_authored_rim_profile_is_not_a_tote() -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    box = counter_item(100, "plain_box")
+    root = np.array([-1.14, 1.88, 0.77])
+    kitchen.observe_frame(KitchenFrame(objects=(box,)), 1, 100, root)
+    menu = kitchen.context(1, root, np.array([1.0, 0, 0, 0]), None)
+    assert not menu.objects and not any(o.reason is None for o in menu.offers)
+
+
+def test_initial_approach_is_not_a_marker_at_the_recorded_spawn() -> None:
+    actions = ToteActions()
+    pose = standing()
+    menu = actions.context(1, pose.positions[0], pose.orientations[0], None)
+    for offer in menu.offers:
+        if offer.verb in ("pick", "approach"):
+            assert offer.reason and offer.position is None and offer.distance_m is None
+
+
+def test_pickup_does_not_preselect_the_apartment_crossing() -> None:
+    actions = ToteActions()
+    actions.observe(scene(), 1, 100)
+    program = actions.prepare(standing(), 1)
+    assert actions.candidate.walk is not None
+    assert program.candidate.walk is None
+    assert program.stages[-1].name == "lift"
+    assert program.stop_after == "lift"
+    kitchen, run = lifted_tote()
+    assert run.program.waiting
+    kitchen.start(Action(verb="carry", target="counter"), run)
+    assert any(stage.name == "walk" for stage in run.program.stages)
+
+
+def test_no_manual_landing_is_drawn_between_worktops() -> None:
+    kitchen, run = lifted_tote()
+    assert kitchen.begin_walk()
+    pose = standing()
+    frame = scene(100.28, height=0.82, grip=15, support=0)
+    snapshot = frame.snapshot.model_copy(update={"pose": (-0.47, 1.0, 0.82, 0, 0, 0, 1)})
+    kitchen.observe(
+        frame.model_copy(update={"snapshot": snapshot}), 1.28, 100.28, pose.positions[0]
+    )
+    menu = kitchen.context(1.28, pose.positions[0], pose.orientations[0], None)
+    (spot,) = menu.offers
+    assert spot.position is None and spot.reason == "Move over a clear work surface"
+    with pytest.raises(ValueError, match="work surface"):
+        kitchen.start(spot, run, previous=pose)
+    assert run.program.waiting
+
+
+def test_choose_nearest_valid_tote_before_applying_hysteresis() -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    # Equidistant neighbours must not gain the 10 cm hysteresis of an
+    # established selection until the nearest one has actually won.
+    far = counter_item(100.0, "tote_sage", x=-0.80)
+    near = counter_item(100.0, "tote_stack_lower", x=-1.24)
+    robot = np.array([-1.085, 1.88, 0.77])
+    kitchen.observe_frame(KitchenFrame(objects=(far, near)), 1, 100, robot)
+    assert kitchen.totes.site.tote == "tote_stack_lower"
+    switched = kitchen.totes.revision
+    kitchen.observe_frame(
+        KitchenFrame(
+            objects=(
+                counter_item(100.1, "tote_stack_lower", x=-1.24),
+                counter_item(100.1, "tote_sage", x=-0.80),
+            )
+        ),
+        1.1,
+        100.1,
+        np.array([-0.96, 1.88, 0.77]),
+    )
+    assert kitchen.totes.revision == switched
+
+
+def test_far_table_identity_does_not_mirror_counter_retreat() -> None:
+    actions = ToteActions()
+    robot = np.array([-1.14, 1.88, 0.77])
+    obj = counter_item(100.0, "tote_sage")
+    actions.observe(obj, 1, 100, robot)
+    assert actions.site == SAGE
+    actions.state = "placed"
+    actions.destination = SAGE.in_task(np.array(obj.snapshot.pose[:3]))
+    actions.destination_quat = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
+    menu = actions.context(
+        1, robot, Rotation.from_euler("z", np.pi / 2).as_quat(scalar_first=True), None
+    )
+    retreat = menu.resolve(Action(verb="step_back", target="tote_sage/counter"), menu.revision)
+    assert retreat.position == pytest.approx((-1.14, 1.86, 0.0))
+
+
+def test_high_withdrawal_clears_the_rim_before_turning_the_wrists() -> None:
+    station = Station(np.array([-0.91, 1.86, 0.77]), np.pi / 2, True)
+    start = standing()
+    start.positions[1] = [-0.91, 2.14, 0.82]
+    start.positions[4:] = [[-1.0, 2.44, 1.19], [-0.82, 2.44, 1.19]]
+    up, pull, fold, align = station.move(start, standing(), 0.25, 1.0, rim_height=1.0625)
+    assert up.name == pull.name == fold.name == "withdraw"
+    assert align.name == "align"
+    np.testing.assert_allclose(up.target.positions[:2, :2], start.positions[4:, :2])
+    np.testing.assert_allclose(pull.target.orientations, up.target.orientations)
+    np.testing.assert_allclose(pull.target.positions[2], up.target.positions[2])
+    assert np.all(pull.target.positions[:2, 1] < up.target.positions[:2, 1] - 0.15)
+    assert np.all(pull.target.positions[:2, 2] >= 1.34)
+    assert pull.target.positions[2, 1] > fold.target.positions[2, 1]
+
+
+@pytest.mark.parametrize(("shortfall", "step_again"), [(0.01, False), (0.08, True)])
+def test_reach_rechecks_the_measured_feet(shortfall: float, step_again: bool) -> None:
+    actions = ToteActions()
+    actions.observe(scene(), 1, 100)
+    start = standing()
+    program = actions.prepare(start, 1)
+    program.index = next(i for i, s in enumerate(program.stages) if s.name == "approach")
+    program.goal = program.stages[program.index].target
+    steps = program.candidate.pickup_steps
+    assert steps
+    stance = steps.stance(program.goal)
+    start.positions[2:4, :2] = stance.targets - shortfall * stance.forward
+    program.correct(1.0, start)
+    update = program.step(
+        1.0,
+        KeypointPoses(start.positions[4:], start.orientations[4:]),
+        settled=True,
+        observation=actions.fresh(1).observation,
+    )
+    assert update and program.phase == "reach"
+    assert (update.walk is steps) == step_again

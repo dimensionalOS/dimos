@@ -24,7 +24,7 @@ SUITE = [
         environment=KitchenEnvironment(scenario=scenario, delay_steps=delay),
         grade=grade_kitchen,
         tags=frozenset({"g1", "kitchen", POLICY, scenario, f"delay_{delay * 2}ms"}),
-        timeout_s=450 if scenario == "clear_table" else 60,
+        timeout_s=450 if scenario in ("clear_table", "repick") else 60,
     )
     for scenario, delays in (
         ("reverse", (0, 8)),
@@ -35,6 +35,7 @@ SUITE = [
         ("sidestep", (0, 8, 9)),
         # Both heels rose on the right-hand approach at 4 ms.
         ("clear_table", (0, 2, 8)),
+        ("repick", (0, 2, 8)),
     )
     for delay in delays
 ]

@@ -306,16 +306,13 @@ class TinGrasp:
     def resolve(cls, tin: Tin, sample: Measurement, robot: FloatArray) -> "TinGrasp":
         obs = sample.observation
         point = obs.object_position
-        if COUNTER.contains(point):
-            surface = COUNTER
-        elif TABLE.contains(point):
-            surface = TABLE
-        else:
+        surface = sample.surface
+        if surface is None:
             raise ValueError("Outside a clear table or counter patch")
         if obs.object_orientation is None:
             raise ValueError("Inspect the cylinder axis before picking")
         axis = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
-        counter = surface is COUNTER
+        counter = surface == COUNTER
         heading = np.pi / 2 if counter else -np.pi / 2
         proposal = cylinder_grasp(
             point,

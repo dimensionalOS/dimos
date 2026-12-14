@@ -13,8 +13,10 @@
 # limitations under the License.
 
 import json
+from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma import models
@@ -23,11 +25,25 @@ from dimos.robot.unitree.g1.tote_artifact import (
     load_tote_candidate,
     open_tote_candidate,
     pack_tote_candidate,
+    tote_contract,
 )
 
 
+def test_action_contract_names_the_simulation_inputs_and_geometry() -> None:
+    contract = json.loads(tote_contract())
+    assert "solved pad, robot and world contact forces" in contract["privileged_inputs"]
+    for path in (
+        "manipulation/grasping/rim.py",
+        "manipulation/surfaces.py",
+        "simulation/scenes/kitchen_living/table.py",
+    ):
+        assert len(contract["geometry_sources"][path]) == 64
+
+
 @pytest.fixture
-def artifact(tmp_path, monkeypatch, mocker):
+def artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> tuple[Path, Path, Path]:
     # Model and distribution metadata here represent an installed wheel.
     # Editable refusal and source identity have separate artifact tests.
     mocker.patch(
@@ -61,7 +77,7 @@ def artifact(tmp_path, monkeypatch, mocker):
     return bundle, source, model
 
 
-def test_archive_runs_without_source_or_installed_model(artifact):
+def test_archive_runs_without_source_or_installed_model(artifact: tuple[Path, Path, Path]) -> None:
     bundle, source, model = artifact
     source.unlink()
     model.unlink()
@@ -72,7 +88,9 @@ def test_archive_runs_without_source_or_installed_model(artifact):
     assert not payload.exists()
 
 
-def test_live_actions_report_the_exact_archive_and_refuse_loose_config(artifact):
+def test_live_actions_report_the_exact_archive_and_refuse_loose_config(
+    artifact: tuple[Path, Path, Path],
+) -> None:
     bundle, source, model = artifact
     actions = ToteActions(bundle, model.parent)
     assert actions.candidate.name == "portable"
@@ -81,14 +99,16 @@ def test_live_actions_report_the_exact_archive_and_refuse_loose_config(artifact)
         ToteActions(source, model.parent)
 
 
-def test_live_binding_rejects_another_loaded_model(artifact):
+def test_live_binding_rejects_another_loaded_model(artifact: tuple[Path, Path, Path]) -> None:
     bundle, _, model = artifact
     model.write_bytes(b"different controller")
     with pytest.raises(ValueError, match="differs from the installed"):
         load_tote_candidate(bundle, model_directory=model.parent)
 
 
-def test_runtime_source_change_invalidates_old_contract(artifact, monkeypatch):
+def test_runtime_source_change_invalidates_old_contract(
+    artifact: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     bundle, _, _ = artifact
     monkeypatch.setattr(
         "dimos.robot.unitree.g1.tote_artifact.tote_contract", lambda: b"different semantics"

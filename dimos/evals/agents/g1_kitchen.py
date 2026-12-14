@@ -69,10 +69,22 @@ _CLEAR_TABLE = Routine(
 )
 
 
+_DELIVER_TOTE = Routine(
+    name="Deliver tote",
+    steps=(
+        Action(verb="pick", target="tote_sand"),
+        Action(verb="carry", target="counter"),
+        Action(verb="place", target="counter"),
+    ),
+)
+
+
 @dataclass
 class _Dispatch:
     """Bind the same reviewed targets once, then require each receipt before advancing."""
 
+    routine: Routine = _CLEAR_TABLE
+    revisit: Action | None = None
     pending: deque[Action] = field(default_factory=deque)
     current: ActionResult | None = None
     next_tick: int = SETTLE
@@ -80,9 +92,20 @@ class _Dispatch:
     def send(self, provider: ActionProvider) -> None:
         context = provider.action_context()
         if self.current is None:
-            selection = _CLEAR_TABLE.expand(context)
+            selection = self.routine.expand(context)
             selection.compile(context)
             self.pending.extend(selection.steps)
+        elif not self.pending and self.revisit:
+            # Resolve the current approach from the new observation. The
+            # old table approach is no longer a valid way to this object.
+            pick = self.revisit
+            offer = next(
+                (o for o in context.offers if o.verb == pick.verb and o.target == pick.target), None
+            )
+            if not offer or not offer.via:
+                raise ValueError(f"No measured approach to {pick.target} after delivery")
+            self.pending.extend((offer.via, pick))
+            self.revisit = None
         action = self.pending.popleft()
         context.resolve(action, context.revision)
         self.current = provider.start_action(action, context.revision)
@@ -102,7 +125,7 @@ class _Dispatch:
             )
         self.current = result
         self.next_tick = tick + HZ // 10
-        return not self.pending
+        return not self.pending and self.revisit is None
 
 
 class KitchenSubjectConfig(SubjectConfig):
@@ -168,7 +191,8 @@ class KitchenSubject(EvalSubject):
         task = controller.get_task(POLICY)
         if not isinstance(task, G1HolosomaTask) or task.kitchen is None:
             raise TypeError("Expected the kitchen-enabled global tracker")
-        tins = task.kitchen.tins
+        tins, totes = task.kitchen.tins, task.kitchen.totes
+        repick = settings.scenario == "repick"
         data.qpos[plant.joint_q] = task.default_q
         data.qvel[:] = 0
         mujoco.mj_forward(model, data)
@@ -182,16 +206,31 @@ class KitchenSubject(EvalSubject):
         poses = env.store.stream("poses", dict, codec="pickle")
         feet: list[GaitSample] = []
         loaded = False
+        fixture_load = 0.0
 
         # The G1 ankle links point along the sole. Each row-major
         # rotation's [2, 0] is the vertical component of that axis.
         def pitch_deg(body: int) -> float:
             return float(np.degrees(np.arcsin(np.clip(-data.xmat[body, 6], -1, 1))))
 
+        # Solver contacts with the static worktops include the torso,
+        # hips and hands. Exclude sole contacts on the floor and the load.
+        robot = np.array([model.body(i).name.startswith("main/") for i in range(model.nbody)])
+        wrench = np.zeros(6)
+
         def observe(start: float, state: mujoco.MjData) -> None:
+            nonlocal fixture_load
             feet.append(observer.sample(state, loaded=loaded, solve_start=start))
+            if repick:
+                for index in np.flatnonzero(state.contact.pos[:, 2] > 0.3):
+                    a, b = model.geom_bodyid[state.contact.geom[index]]
+                    if (a == 0 and robot[b]) or (b == 0 and robot[a]):
+                        mujoco.mj_contactForce(model, state, int(index), wrench)
+                        fixture_load = max(fixture_load, float(wrench[0]))
 
         dispatch = _Dispatch() if settings.scenario == "clear_table" else None
+        if repick:
+            dispatch = _Dispatch(_DELIVER_TOTE, revisit=_DELIVER_TOTE.steps[0])
         release = None if dispatch else SETTLE + settings.ticks
         origin = io.stamp
         for tick in range(SETTLE + settings.ticks + RELEASE):
@@ -236,7 +275,7 @@ class KitchenSubject(EvalSubject):
             if task.learned_active and task.learned and (pending := task.learned.future):
                 if not wait([pending], timeout=1.0).done:
                     return "reference planner inference timeout"
-            receipt = tins.current
+            receipt = totes.current if repick else tins.current
             if (
                 dispatch
                 and dispatch.current
@@ -251,6 +290,8 @@ class KitchenSubject(EvalSubject):
                 except ValueError as exc:
                     issue = str(exc)
             objects = {name: m.observation for name, m in tins.latest.items()}
+            if repick and totes.latest:
+                objects[totes.site.tote] = totes.latest.observation
             loaded = any(
                 max(o.finger_forces) >= 3 and o.support_force < 0.5 for o in objects.values()
             )
@@ -274,6 +315,7 @@ class KitchenSubject(EvalSubject):
                 },
                 ts=stamp,
             )
+            fixture_load = 0.0
             feet.clear()
             delay = settings.delay_steps
             if delay:
@@ -288,8 +330,9 @@ class KitchenSubject(EvalSubject):
                 tuple(feet),
                 objects,
                 receipt,
-                tins.possession,
+                totes.possession if repick else tins.possession,
                 foot_pitch,
+                fixture_load,
             )
             trace.append(sample, ts=stamp)
             samples.append(sample)

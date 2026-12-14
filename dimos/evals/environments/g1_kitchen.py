@@ -66,10 +66,11 @@ class KitchenSample:
     receipt: ActionResult | None
     possession: Possession | None
     foot_pitch_deg: tuple[float, float]  # left, right, in the same order as feet
+    fixture_force_n: float | None = None
 
 
 class KitchenConfig(EnvironmentConfig):
-    scenario: Literal["reverse", "pivot", "weave", "return", "sidestep", "clear_table"]
+    scenario: Literal["reverse", "pivot", "weave", "return", "sidestep", "clear_table", "repick"]
     delay_steps: int = Field(default=0, ge=0, lt=SOLVES)
     output_root: Path = STATE_DIR / "evals" / "kitchen-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
@@ -85,12 +86,13 @@ class KitchenConfig(EnvironmentConfig):
                 "return": 8,
                 "sidestep": 9,
                 "clear_table": 245,
+                "repick": 110,
             }[self.scenario]
         )
 
     def stick_sample(self, tick: int) -> tuple[float, float, float] | None:
         """Hold the last Twist between Desktop's 66 ms samples. Send releases immediately."""
-        if self.scenario == "clear_table":
+        if self.scenario in ("clear_table", "repick"):
             raise ValueError("The autonomous crossing owns its velocity")
         if tick > self.ticks:
             return None
@@ -145,6 +147,7 @@ class KitchenEnvironment(Environment):
             policy=POLICY,
             tote_scale=(0.75, 2 / 3, 0.75),
             locomotion=self.locomotion,
+            main_spawn="tote_approach" if self.config.scenario == "repick" else "tin_approach",
         )
         if abs(plant.backend.model.opt.timestep * HZ * SOLVES - 1) > 1e-8:
             raise ValueError("Kitchen evaluation requires 10 physics steps per 50 Hz tick")
@@ -219,29 +222,18 @@ def _counter_tip(samples: Sequence[KitchenSample]) -> float:
     )
 
 
-def _delivery_checks(samples: Sequence[KitchenSample]) -> list[str]:
-    """Cross-check the receipt chain, both pad forces and both final supports."""
-    steps = [
-        Action(verb=verb, target=tin if verb in ("approach", "pick") else f"{tin}/counter")
-        for tin in TINS
-        for verb in ("approach", "pick", "navigate", "place")
-    ]
+def _routine_runs(
+    samples: Sequence[KitchenSample], steps: Sequence[Action]
+) -> list[list[KitchenSample]]:
+    """One distinct, continuous receipt per requested action, including repeated picks."""
     if not samples or any(r.receipt is None for r in samples):
-        return ["Missing receipt during the routine"]
+        raise ValueError("Missing receipt during the routine")
     last = samples[-1].receipt
     if last and last.state in ("cancelled", "failed"):
         action = last.action
-        return [f"{action.verb} {action.target} {last.state} during {last.phase}. {last.detail}"]
-    for name in TINS:
-        start = samples[0].objects.get(name)
-        if (
-            start is None
-            or not TABLE.contains(start.object_position)
-            or abs(start.time - samples[0].time) >= 1 / HZ
-            or start.support_force < 1
-        ):
-            return [f"{name} did not start on the table"]
-
+        raise ValueError(
+            f"{action.verb} {action.target} {last.state} during {last.phase}. {last.detail}"
+        )
     runs = [
         list(group)
         for _, group in groupby(samples, key=lambda s: s.receipt.id if s.receipt else None)
@@ -249,8 +241,7 @@ def _delivery_checks(samples: Sequence[KitchenSample]) -> list[str]:
     if len(runs) != len(steps) or len({r[0].receipt.id for r in runs if r[0].receipt}) != len(
         steps
     ):
-        return [f"Expected {len(steps)} distinct steps, got {len(runs)}"]
-    pickup: ActionResult | None = None
+        raise ValueError(f"Expected {len(steps)} distinct steps, got {len(runs)}")
     for action, rows in zip(steps, runs, strict=True):
         receipt = rows[-1].receipt
         if (
@@ -263,7 +254,101 @@ def _delivery_checks(samples: Sequence[KitchenSample]) -> list[str]:
                 for row in rows
             )
         ):
-            return [f"Missing completion of {action}"]
+            raise ValueError(f"Missing completion of {action}")
+    return runs
+
+
+def _repick_checks(samples: Sequence[KitchenSample]) -> list[str]:
+    """Require two independent acquisitions, separated by an unloaded counter visit."""
+    pick = Action(verb="pick", target="tote_sand")
+    steps = [
+        pick,
+        *(Action(verb=v, target="counter") for v in ("carry", "place", "approach")),
+        pick,
+    ]
+    try:
+        first, carry, place, withdraw, second = _routine_runs(samples, steps)
+    except ValueError as exc:
+        return [str(exc)]
+    for row in samples:
+        obs = row.objects.get(pick.target)
+        if not obs or not abs(obs.time - row.time) < 1 / HZ:
+            return ["Missing fresh tote evidence"]
+        if row.fixture_force_n is None or not np.isfinite(row.fixture_force_n):
+            return ["Missing fixture contact evidence"]
+        if row.fixture_force_n > 0.5:
+            return [f"Robot contact with a fixture at {row.time:.2f} s"]
+    initial = first[0].objects[pick.target]
+    if not TABLE.contains(initial.object_position) or initial.support_force < 6:
+        return ["Tote did not start on the table"]
+    for row in carry:
+        obs = row.objects[pick.target]
+        if min(obs.finger_forces) < 1 or obs.support_force > 0.5:
+            return ["Tote lost bilateral contact during transport"]
+    released = place[-1].possession
+    if not released or released.state != "released" or released.pickup != first[-1].receipt:
+        return ["Missing release of the original pickup"]
+    resting = np.asarray(place[-1].objects[pick.target].object_position)
+    for row in (place[-1], *withdraw, second[0]):
+        obs = row.objects[pick.target]
+        if not (
+            obs.object_orientation is not None
+            and abs(np.linalg.norm(obs.object_orientation) - 1) < 1e-5
+            and Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[2, 2]
+            >= np.cos(np.deg2rad(5))
+            and np.linalg.norm(np.asarray(obs.object_position) - resting) < 0.01
+            and COUNTER.contains(obs.object_position, margin=0.15)
+            and abs(obs.object_position[2] - COUNTER.height) <= 0.015
+            and obs.support_force >= 6
+            and obs.robot_force is not None
+            and obs.robot_force <= 0.5
+        ):
+            return ["Tote was not supported and free on the counter"]
+    if len(second) < RELEASE or not all(
+        r.receipt and r.receipt.state == "succeeded" for r in second[-RELEASE:]
+    ):
+        return ["Missing sustained second lift"]
+    for row in (first[-1], *second[-RELEASE:]):
+        hold = row.possession
+        obs = row.objects[pick.target]
+        if not (
+            hold
+            and hold.pickup == row.receipt
+            and hold.state == "held"
+            and hold.gripper == "both"
+            and min(obs.finger_forces) >= 1
+            and obs.support_force <= 0.5
+            and obs.clearance >= 0.05
+        ):
+            return ["Missing measured bilateral lift"]
+    return []
+
+
+def _delivery_checks(samples: Sequence[KitchenSample]) -> list[str]:
+    """Cross-check the receipt chain, both pad forces and both final supports."""
+    steps = [
+        Action(verb=verb, target=tin if verb in ("approach", "pick") else f"{tin}/counter")
+        for tin in TINS
+        for verb in ("approach", "pick", "navigate", "place")
+    ]
+    try:
+        runs = _routine_runs(samples, steps)
+    except ValueError as exc:
+        return [str(exc)]
+    for name in TINS:
+        start = samples[0].objects.get(name)
+        if (
+            start is None
+            or not TABLE.contains(start.object_position)
+            or abs(start.time - samples[0].time) >= 1 / HZ
+            or start.support_force < 1
+        ):
+            return [f"{name} did not start on the table"]
+
+    pickup: ActionResult | None = None
+    for action, rows in zip(steps, runs, strict=True):
+        receipt = rows[-1].receipt
+        assert receipt is not None
         tin = action.target.split("/")[0]
         if action.verb == "pick":
             pickup = receipt
@@ -397,6 +482,13 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
         or metrics["peak_foot_force_n"] > 850
     ):
         checks.append("Unstable support or hard impact")
+    if config.scenario == "repick":
+        checks.extend(_repick_checks(motion))
+        metrics["peak_fixture_force_n"] = max(
+            (s.fixture_force_n for s in motion if s.fixture_force_n is not None), default=None
+        )
+        metrics["objects"] = {name: asdict(o) for name, o in motion[-1].objects.items()}
+        return metrics
     if config.scenario == "clear_table":
         checks.extend(_delivery_checks(motion))
         metrics["counter_tip_deg"] = _counter_tip(motion)

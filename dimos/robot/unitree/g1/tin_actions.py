@@ -426,17 +426,6 @@ class TinActions:
             m = Measurement.cylinder(
                 message, now - max(0.0, age), name, diameter=DIAMETER, height=HEIGHT
             )
-            if (
-                COUNTER.contains(m.observation.object_position)
-                and m.observation.object_position[2] > 0.5
-            ):
-                m = replace(
-                    m,
-                    observation=replace(
-                        m.observation,
-                        clearance=m.observation.clearance - (COUNTER.height - TABLE.height),
-                    ),
-                )
             previous = self.latest.get(name)
             site = _drop_site(m)
             if previous is not None and site != _drop_site(previous):
@@ -477,22 +466,32 @@ class TinActions:
                         )
                     self.selected = None
         except ValueError as exc:
-            if self.selected and self.selected.name == name:
-                self._separation = Separation()
-            self.settled.pop(name, None)
-            if self.execution and self.execution.running:
-                if (
-                    self.problem is None
-                    and self.possession
-                    and self.possession.state == "held"
-                    and self.transfer
-                ):
-                    # Freeze the first failing observation before another capture
-                    # can replace it between the stream callback and control tick.
-                    self.possession = self._evidence("unconfirmed", str(exc))
-                self.problem = self.problem or str(exc)
-            else:
-                self.invalid[name] = str(exc)
+            self.invalidate(name, str(exc))
+
+    def invalidate(self, name: str, reason: str) -> None:
+        """A missing or invalid observation breaks all continuous contact evidence."""
+        if (
+            name not in self.invalid
+            and name in self.latest
+            and not (self.execution and self.execution.running)
+        ):
+            self.revision = uuid.uuid4().hex
+        if self.selected and self.selected.name == name:
+            self._separation = Separation()
+        self.settled.pop(name, None)
+        if self.execution and self.execution.running:
+            if (
+                self.problem is None
+                and self.possession
+                and self.possession.state == "held"
+                and self.transfer
+            ):
+                # Freeze the first failing observation before another capture
+                # can replace it between the stream callback and control tick.
+                self.possession = self._evidence("unconfirmed", reason)
+            self.problem = self.problem or reason
+        else:
+            self.invalid[name] = reason
 
     def _watch(self, name: str, m: Measurement) -> None:
         start = self.initial[name]

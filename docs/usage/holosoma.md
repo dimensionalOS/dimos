@@ -9,10 +9,13 @@ waist and arm constraints. Both keep the same coordinator, grippers, recording
 bindings and shared stop. Physical-headset acceptance and hardware deployment
 remain pending.
 
-Install the optional library and explicitly download checkpoints:
+For the G1 simulation, use the repository lockfile. The meta-blueprint imports
+the Dex1 hardware driver while resolving the available choices. This requires
+the Unitree DDS package even when the selected hands run in MuJoCo.
+Install the checkpoints explicitly.
 
 ```bash
-uv sync --extra holosoma
+uv sync --frozen --extra holosoma --extra sim --extra cpu --extra agents --extra unitree-dds
 dimos-holosoma-models
 dimos-holosoma-models --check
 dimos-sonic-models --planner-only
@@ -121,8 +124,10 @@ loaded-carry acceptance. The full operator and tote workflow remains pending.
 Use the existing G1 blueprint with simulator-truth localization. The Global
 tracker runs the motor policy and keeps its native gains and history. Only the
 pinned SONIC motion planner runs from the NVIDIA bundle. For the interactive
-kitchen, seal the small tote program from this checkout. The default grasp
-is `rim_20u5a45`. Earlier table alignment experiments use a shallower grasp.
+kitchen, seal the small tote program from the same revision as the installed
+wheel. The default candidate is `small_tote_counter_15_steps`. Its approach
+to the counter is calibrated for this apartment. Packages made with an older
+geometry or contact contract are rejected. Regenerate the bundle when updating.
 
 ```bash
 WORK=$(mktemp -d)
@@ -154,9 +159,27 @@ wrist targets as Local.
 
 To try carrying, pick the offered tin with X and wait for lift to complete.
 Back away, turn and sidestep. For totes, start at `tote_approach` or
-`sage_approach`. During manual carry, Global tracks the torso, both wrists
-and both ankles. At the kitchen's loaded speed (0.13–0.14 m/s), the planner
-can slide both feet together. To elicit stepping, only the planner receives
+`sage_approach`. The current support, clear edges and graspable rim determine
+where to stand. **Line up** is a separate action. With a tote focused, press X
+to line up when offered, wait for the stance check, then press X again to pick.
+
+After the lift, choose **Put back** or move to another surface. Manual steering
+retires the saved route and binds **Place here** to the current spot. After
+release, line up again to pick the same tote on the new support. The recorded
+**Carry to counter** action is available only at its measured departure. It
+runs a fixed whole-body reference with two extra arrival steps. The operator
+chooses it separately from Pick. The SONIC planner handles manual steering.
+
+The simulation knows the dimensions and identity of four rimmed totes,
+the clear table and counter areas, body poses and solved contact forces.
+A tote on the floor, another object or an inaccessible part of a top can
+still appear in the scene. The controller checks reach, orientation, support
+and nearby clutter again before moving. These checks require simulation truth.
+For the evaluation protocol see [repeated kitchen actions](g1-tracker-evaluation.md#walking-and-repeated-kitchen-actions).
+
+During manual carry, Global tracks the torso, both wrists and both ankles.
+At the kitchen's loaded speed (0.13–0.14 m/s), the planner can slide both
+feet together. To elicit stepping, only the planner receives
 three times the linear speed. The load follows the original limited velocity
 and turn rate. The reference shortens the planned strides, uses relative ankle
 height to shift weight and eases foot landings on the flat kitchen floor.

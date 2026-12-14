@@ -4,24 +4,28 @@ These are deterministic, offline cases in the current `EvalCase` / `Environment`
 / `EvalSubject` framework. They compose the existing G1 meta-blueprint's apartment,
 Dex hands and camera masses, then use sim2's MuJoCo backend without starting module
 workers or connecting to a robot. Cameras are not rendered in this suite. Live
-Desktop/AVP controls, latency, camera performance and tote manipulation require
-separate acceptance cases.
+Desktop/AVP controls and camera performance require separate acceptance.
+The [kitchen cases](#walking-and-repeated-kitchen-actions) check the physical
+interaction under a prescribed motor delay.
 
-Install the simulation and CPU inference dependencies and download models explicitly:
+The G1 blueprint imports the Unitree DDS driver when loading its choices,
+including the simulation choices. Install the dependencies from the lockfile
+and download the models explicitly.
 
 ```bash
-uv sync --extra sim --extra cpu --extra holosoma
+uv sync --frozen --extra holosoma --extra sim --extra cpu --extra agents --extra unitree-dds
 dimos-holosoma-models
 dimos-humanoid-gpt-models
 dimos-sonic-models
 python -m dimos.evals.environments.g1_tracking
 ```
 
-The reference installer pins an upstream Git revision and SHA256; evaluation never
-downloads weights or motions. Scene assets use the existing `kitchen_living` scene
-and normal DimOS LFS archive; no absolute authoring-checkout path or saved world
-from an earlier live run is required. Upstream ownership of the authoring sources
-remains separate from the packaged runtime asset.
+The reference installer pins an upstream Git revision and SHA256. Evaluation
+uses the installed weights and motions. The `kitchen_living` scene reads
+`kitchen_living_usd/apartment.usda` from the DimOS data directory. For an
+installed package, `DIMOS_DATA_DIR` can point at the read-only directory of
+unpacked assets, including the G1 model and apartment. The scene composes
+a new world for the trial.
 
 Run the identical three-seed suite for each desired policy:
 
@@ -390,7 +394,7 @@ reference after entry is not a walking target. Recorded commands include gains,
 clipping, state, contacts, native model hashes and the transfer discontinuity.
 The normal report separates the two conditions and lists physical failures.
 
-The reference and protocol use the normal `get_data`/LFS package and checksums.
+The reference and protocol use the existing `get_data` resolver and checksums.
 No cached world path or diagnostic checkout is needed. The packaged generator
 records the reference's construction; it does not supply human tracking data.
 No cameras are rendered in this physics suite, so its timing is not live
@@ -584,13 +588,13 @@ dimos evals run dimos.evals.suites.g1_kitchen --agent dimos.evals.agents.g1_kitc
 ```
 
 Choose a scenario with `--tags reverse`, `--tags pivot`, `--tags weave`,
-`--tags return`, `--tags sidestep` or `--tags clear_table`.
+`--tags return`, `--tags sidestep`, `--tags clear_table` or `--tags repick`.
 Each case runs on the declared apartment plant, including the wrist and hand
 masses. The subject steps the coordinator and both Dex1 drivers at 50 Hz.
 Feedback comes from the body mount, ground truth odometry and the scene's
 object contact stream. Each scenario runs with 0 and 16 ms of motor delay.
-Clear table also runs at 4 ms. That intermediate delay caught a forward
-tip at the counter that both endpoint scores missed. Sidestep also runs at
+Clear table and the repeated pickup also run at 4 ms. That intermediate
+delay caught a forward tip at the counter that both endpoint scores missed. Sidestep also runs at
 18 ms to reproduce a loss of support on release. The delay applies from
 the first tick in 2 ms physics steps. Previous motor targets stay in force. This exercises the simulation
 boundary without rendering, workers or network traffic. Check keyboard,
@@ -604,6 +608,23 @@ headset and stop behaviour separately on the installed stack.
 | `return` | Hold S for 4 s, release for 200 ms, hold W for 3.8 s and release for 1 s | Back up 0.60–0.96 m, come forward 0.56–0.91 m and finish within 0.20 rad of the initial heading |
 | `sidestep` | Hold Q for 4 s, release for 1 s, hold E for 4 s and release for 1 s | Travel 0.45–0.75 m each way. Drift at most 0.1 m during the pause and finish within 0.15 m longitudinally and 0.2 rad of the initial heading |
 | `clear_table` | Expand the table collection once, approach each tin, pick, navigate and place on the counter | Eight distinct completions in order. Opposing contacts on the selected hand throughout each crossing. Both tins upright and supported, free of contact with the robot for a second after withdrawal. |
+| `repick` | Pick the sand tote, carry to the counter, release, line up and pick it again | Five distinct completions. Continuous bilateral contact during the crossing, a stable hands-free release and a second lift of at least 50 mm for one second. |
+
+Run the repeated pickup from the declared tote approach with the same
+operator action provider and its packaged small-tote candidate.
+
+```bash
+dimos evals run dimos.evals.suites.g1_kitchen --agent dimos.evals.agents.g1_kitchen --tags repick --set locomotion=sonic
+```
+
+The recorded carry follows the candidate's footfalls. This case does not
+exercise manual steering. After release the subject asks the provider for
+the current prerequisite of Pick. Reusing the table approach or the first
+lift receipt fails. The grader checks for fresh observations at 50 Hz,
+contact with static fixtures above 30 cm at every physics step, and an
+upright load that stays within 10 mm of the release position while the
+robot withdraws. All acceptance signals come from the simulated plant.
+Room observations and gripper contacts on hardware need independent validation.
 
 Use the same inputs, control rate, scene and delay when comparing versions.
 The velocity cases send a Twist every 66 ms, as in Spatial Desktop.

@@ -21,7 +21,7 @@ import uuid
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_walk import AisleWalk
-from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, SAGE, SAND, TaskFrame
+from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, SAGE, SAND, TOTE_SITES, TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import TinActions
 from dimos.robot.unitree.g1.tin_program import TINS, TinTransfer
@@ -134,11 +134,39 @@ class KitchenActions:
         self._capture = now - max(0.0, age) if age >= -0.005 else -float("inf")
         # One solve can both retire a dropped load and enable an unrelated
         # pickup. Never select using a mixture of the new and previous solve.
-        for obj in frame.objects:
-            if obj.snapshot.entity in TINS:
-                self.tins.observe(obj, now, wall)
-            else:
-                self.totes.observe(obj, now, wall, root)
+        observed = {obj.snapshot.entity: obj for obj in frame.objects}
+        for name in TINS:
+            if name in observed:
+                self.tins.observe(observed[name], now, wall)
+            elif name in self.tins.latest:
+                self.tins.invalidate(
+                    name, f"{TINS[name].label} missing from the current observation"
+                )
+        # Update the load in hand before considering any change of focus.
+        # A simultaneous release and another observation must give the
+        # same answer regardless of their order on the transport.
+        current = self.totes.site.tote
+        if current in observed:
+            self.totes.observe(observed[current], now, wall, root)
+        else:
+            self.totes.invalidate("Selected tote missing from the current observation")
+        if root is not None and self.unloaded:
+            # Apply focus hysteresis against the old selection once. Visiting
+            # candidates in registry order can lock onto a farther neighbour.
+            try:
+                frame_pose = TaskFrame.from_object(frame.objects[0])
+            except ValueError:
+                return
+            x, y, _ = frame_pose.rotation.apply(root) + frame_pose.origin
+            candidates = sorted(
+                (hypot(x - item.snapshot.pose[0], y - item.snapshot.pose[1]), key)
+                for key, item in observed.items()
+                if key != current and key in TOTE_SITES
+            )
+            for _, key in candidates:
+                self.totes.observe(observed[key], now, wall, root)
+                if self.totes.site.tote != current:
+                    break
         self._select(now, root)
 
     def aisle_observed(self, now: float) -> bool:
@@ -153,7 +181,7 @@ class KitchenActions:
                 for o in frame.objects
                 if o.body_path == f"/apartment/{o.snapshot.entity}"
             }
-            == {*TINS, SAND.tote, SAGE.tote}
+            >= {*TINS, SAND.tote, SAGE.tote}
         )
 
     def context(
@@ -189,7 +217,7 @@ class KitchenActions:
         observed = {obj.snapshot.entity: obj for obj in frame.objects}
         objects = []
         # A stable order matters when both tins can be moved in one run.
-        for key in (*TINS, SAND.tote, SAGE.tote):
+        for key in (*TINS, *TOTE_SITES):
             obj = observed.get(key)
             if obj is None or obj.body_path != f"/apartment/{key}":
                 continue
@@ -215,9 +243,9 @@ class KitchenActions:
                             if aisle:
                                 destinations["counter"] = f"{tin.name}/counter"
             else:
-                site = SAND if key == SAND.tote else SAGE
+                site = TOTE_SITES[key]
                 name = site.label
-                hint = "On the floor, out of reach" if pz < 0.5 else "Face this end of the table"
+                hint = "On the floor, out of reach" if pz < 0.5 else "Move closer to this tote"
                 if self.active is self.totes and self.totes.site is site:
                     hint = ""
             objects.append(
@@ -276,20 +304,7 @@ class KitchenActions:
             hypot(x - m.observation.object_position[0], y - m.observation.object_position[1])
             for m in samples
         )
-        sites = {site.tote: site.center for site in (SAND, SAGE)}
-        if self._frame and 0 <= now - self._capture <= MAX_AGE:
-            for obj in self._frame.objects:
-                key = obj.snapshot.entity
-                if key in sites:
-                    px, py, pz = obj.snapshot.pose[:3]
-                    if pz < 0.5:
-                        # A dropped tote must not reserve its former pickup station.
-                        del sites[key]
-                    else:
-                        sites[key] = (px, py)
-        tote_distance = min(
-            (hypot(x - px, y - py) for px, py in sites.values()), default=float("inf")
-        )
+        tote_distance = self.totes.distance(now, root)
         margin = 0.10 if self.active is self.tins else 0.0
         selected: WorkArea = (
             self.tins if nearest < min(1.05, tote_distance) + margin else self.totes
@@ -341,6 +356,10 @@ class KitchenActions:
         if action.verb in FREE_MOVES:
             return self.active.prepare_move(action, previous, neutral, now, linear, angular)
         if action.verb == "pick":
-            return self.active.prepare(actual, now)
+            program = self.active.prepare(actual, now)
+            start = self.active.fresh(now).frame.task(previous)
+            first, *rest = program.stages
+            program.stages = (first.from_pose(start, linear, angular), *rest)
+            return program
         # A carry or place resumes the original grasp with all corrections.
         return None

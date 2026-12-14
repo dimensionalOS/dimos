@@ -30,6 +30,7 @@ from typing_extensions import Self
 
 from dimos.control.holosoma.policy import KeypointPoses, keypoint_arrays
 from dimos.control.holosoma.reference import refine_wrist_poses
+from dimos.manipulation.grasping.rim import RimApproach
 from dimos.robot.unitree.g1.manipulation import (
     COUNTER_DURATION,
     ObjectObservation,
@@ -270,17 +271,17 @@ def placement_from_carry(
     return tuple(stages)
 
 
-def tote_stages(
+def pickup_stages(
     candidate: ToteCandidate,
     initial: KeypointPoses,
     object_pose: KeypointPoses,
-    destination_offset: NDArray[np.float64],
     *,
-    destination_orientation: NDArray[np.float64] | None = None,
+    approach: RimApproach | None = None,
 ) -> tuple[PoseStage, ...]:
     """Build finite wrist/torso goals from a frozen observation in one world frame.
 
-    The declared scenario faces the robot along world -x. Object pose noise is
+    The original experiment faces world -X. A local pickup can approach
+    either end of the rim pair from the selected support edge. Object pose is
     measured at preparation; it is not repeatedly chased during contact. A
     tilted lift rotates both wrists rigidly around the declared object-relative
     pivot and restores the original orientation for placement. Wrist references
@@ -288,10 +289,15 @@ def tote_stages(
     """
     keypoint_arrays(initial.positions, initial.orientations, (6,), "initial robot")
     keypoint_arrays(object_pose.positions, object_pose.orientations, (1,), "object")
-    if destination_offset.shape != (3,) or not np.isfinite(destination_offset).all():
-        raise ValueError("Destination must be a finite world translation")
     origin = object_pose.positions[0]
     object_rotation = Rotation.from_quat(object_pose.orientations[0], scalar_first=True)
+    if approach is not None and (candidate.walk or candidate.transport):
+        raise ValueError("An object-relative grasp cannot inherit a fixed carry route")
+    edge = Rotation.from_euler("z", approach.yaw if approach else 0.0)
+    if approach and approach.reverse:
+        # The two lips are symmetric. Swap ends in the wrist targets only.
+        # The observed object and its eventual release retain their real pose.
+        object_rotation = object_rotation * Rotation.from_euler("z", np.pi)
     grasp = origin + object_rotation.apply(
         [
             [candidate.grasp_x, -candidate.half_width, candidate.grasp_height],
@@ -311,24 +317,40 @@ def tote_stages(
         * Rotation.from_euler("y", candidate.torso_pitch)
     ).as_quat(scalar_first=True)
     clear = initial.positions[[4, 5, 1]].copy()
-    clear[:2, 2] = candidate.clear_height
-    clear[:2, 0] += candidate.clear_x_shift
-    advanced = clear + np.asarray(candidate.torso_shift)
+    clearance = candidate.clear_height
+    if approach:
+        clearance = max(clearance, float(grasp[:, 2].max()) + 0.13)
+    clear[:2, 2] = clearance
+    # The fingertips hang below a worktop in the neutral pose. An
+    # interactive approach raises them first, then extends over the edge.
+    if approach is None:
+        clear[:2] += edge.apply([candidate.clear_x_shift, 0, 0])
+    advanced = clear + edge.apply(candidate.torso_shift)
     if candidate.pickup_steps is not None:
-        # Keep the reach anchored to the measured tote when the operator
-        # walks up to a slightly different pose. The table faces -X.
-        desired = origin + np.array([candidate.pickup_steps.reach, 0, 0.09])
+        # Raise the arms for high surfaces. The torso stays within the
+        # standing reach of the legs, independent of worktop height.
+        reach = candidate.pickup_steps.reach
+        if approach:
+            # Leave clearance for the G1 hip at the physical lip.
+            reach = candidate.pickup_steps.reach_at(approach.depth)
+        desired = origin + edge.apply([reach, 0, 0.09])
+        if approach:
+            desired[2] = min(desired[2], 0.822)
         advanced += desired - advanced[2]
-        torso_orientation = Rotation.from_euler("ZY", [np.pi, candidate.torso_pitch]).as_quat(
-            scalar_first=True
-        )
+        torso_orientation = (
+            edge * Rotation.from_euler("ZY", [np.pi, candidate.torso_pitch])
+        ).as_quat(scalar_first=True)
+    if approach:
+        # Bring the raised grippers forward on the way in, with room for
+        # the tracker to settle before the descent onto the two rims.
+        advanced[:2] += edge.apply([candidate.clear_x_shift, 0, 0])
     above = advanced.copy()
     above[:2] = grasp
-    above[:2, 2] = candidate.clear_height
+    above[:2, 2] = clearance
     lowered = above.copy()
     lowered[:2] = grasp
     lifted = lowered.copy()
-    lifted[:2] += np.asarray(candidate.lift_shift)
+    lifted[:2] += edge.apply(candidate.lift_shift)
     lift_orientations = orientations.copy()
     if candidate.object_pitch_lift:
         turn = Rotation.from_euler("y", candidate.object_pitch_lift, degrees=True)
@@ -339,41 +361,72 @@ def tote_stages(
         lift_orientations[:2] = (
             turn * Rotation.from_quat(orientations[:2], scalar_first=True)
         ).as_quat(scalar_first=True)
-    carried = lifted + destination_offset
-    placed = lowered + destination_offset
-    retracted = placed.copy()
-    retracted[:2, 2] += 0.15
+    travel = float(np.max(np.linalg.norm(advanced - clear, axis=1)))
+    # Quintic interpolation peaks at 1.875 times the mean speed.
+    advance_seconds = max(3.0, travel * 1.875 / 0.235) if approach else 3.0
     definitions: list[tuple[StageName, NDArray[np.float64], float, float]] = [
         ("raise", clear, candidate.raise_seconds, 1),
-        ("approach", advanced, 3, 1),
+        ("approach", advanced, advance_seconds, 1),
         ("reach", above, 3, 1),
         ("lower", lowered, 2, 1),
         ("close", lowered, candidate.close_seconds, 0),
         ("lift", lifted, candidate.lift_seconds, 0),
-        ("carry", carried, 3, 0),
-        ("place", placed, 3, 0),
-        ("release", placed, candidate.release_seconds, 1),
-        ("retract", retracted, 3, 1),
-        ("settle", retracted, 1.5, 1),
     ]
     stages = []
     for name, positions, duration, opening in definitions:
-        quat = (lift_orientations if name in ("lift", "carry") else orientations).copy()
+        quat = (lift_orientations if name == "lift" else orientations).copy()
         if name != "raise":
             quat[2] = torso_orientation
         stages.append(PoseStage(name, KeypointPoses(positions.copy(), quat), duration, opening))
+    return tuple(stages)
+
+
+def _local_stages(
+    pickup: tuple[PoseStage, ...], offset: NDArray[np.float64], release_seconds: float
+) -> tuple[PoseStage, ...]:
+    """Append a transfer to the measured pickup, retaining the chosen stance."""
+    lift = pickup[-1].target
+    lower = next(stage.target for stage in pickup if stage.name == "lower")
+    carried = KeypointPoses(lift.positions + offset, lift.orientations)
+    placed = KeypointPoses(lower.positions + offset, lower.orientations)
+    raised = placed.positions.copy()
+    raised[:2, 2] += 0.15
+    clear = KeypointPoses(raised, placed.orientations)
+    return (
+        *pickup,
+        PoseStage("carry", carried, 3, 0),
+        PoseStage("place", placed, 3, 0),
+        PoseStage("release", placed, release_seconds, 1),
+        PoseStage("retract", clear, 3, 1),
+        PoseStage("settle", clear, 1.5, 1),
+    )
+
+
+def tote_stages(
+    candidate: ToteCandidate,
+    initial: KeypointPoses,
+    object_pose: KeypointPoses,
+    destination_offset: NDArray[np.float64],
+    *,
+    destination_orientation: NDArray[np.float64] | None = None,
+) -> tuple[PoseStage, ...]:
+    """Compose the requested offline transfer from the same pickup as the operator."""
+    if destination_offset.shape != (3,) or not np.isfinite(destination_offset).all():
+        raise ValueError("Destination must be a finite world translation")
+    pickup = pickup_stages(candidate, initial, object_pose)
+    origin = object_pose.positions[0]
     if candidate.walk is not None:
         if destination_orientation is None:
             raise ValueError("Walking to the counter requires its target orientation")
         destination = KeypointPoses(
             (origin + destination_offset)[None], destination_orientation[None]
         )
-        return _walking_stages(candidate.walk, tuple(stages), object_pose, destination)
-    if candidate.transport is not None:
-        return _transport_stages(
-            candidate.transport, tuple(stages), origin, origin + destination_offset
+        return _walking_stages(
+            candidate.walk, pickup, object_pose, destination, candidate.release_seconds
         )
-    return tuple(stages)
+    if candidate.transport is not None:
+        return _transport_stages(candidate.transport, pickup, origin, origin + destination_offset)
+    return _local_stages(pickup, destination_offset, candidate.release_seconds)
 
 
 def table_stages(
@@ -389,15 +442,26 @@ def table_stages(
     """
     if candidate.walk is not None or candidate.transport is not None or candidate.feedback is None:
         raise ValueError("Use a local table candidate with contact feedback")
-    if destination.shape != (3,):
-        raise ValueError("Table destination must be one point")
+    return _table_transfer(
+        candidate, pickup_stages(candidate, initial, source), source, destination
+    )
+
+
+def _table_transfer(
+    candidate: ToteCandidate,
+    pickup: tuple[PoseStage, ...],
+    source: KeypointPoses,
+    destination: NDArray[np.float64],
+) -> tuple[PoseStage, ...]:
+    if destination.shape != (3,) or not np.isfinite(destination).all():
+        raise ValueError("Table destination must be one finite point")
     offset = destination - source.positions[0]
-    base = tote_stages(candidate, initial, source, offset)
+    base = _local_stages(pickup, offset, candidate.release_seconds)
     if np.linalg.norm(offset) <= 0.035:
         return base
     if np.linalg.norm(offset[:2]) > 0.19 or abs(offset[2]) > 0.015:
         raise ValueError("Placement falls outside the pickup table strip")
-    lift = base[5].target
+    lift = pickup[-1].target
     # The torso translates halfway to the new spot. For a deeper reach
     # lean the shoulders (248 mm above the tracked torso) and share the
     # remaining bearing with the arms. Preserve both world wrist goals.
@@ -417,8 +481,9 @@ def table_stages(
             scalar_first=True
         )
     hover_height = 0.085
-    result = list(base[:6])
-    for stage in base[6:]:
+    result = list(pickup)
+    transfer = base[len(pickup) :]
+    for stage in transfer:
         adjusted = stage.target.orientations.copy()
         adjusted[2] = orientations[2]
         pos = stage.target.positions.copy()
@@ -434,7 +499,7 @@ def table_stages(
             # object travel. Re-align in free space before first contact.
             height = candidate.table_alignment_height
             intermediate = pos.copy()
-            intermediate[:2] += height / hover_height * (base[6].target.positions[:2] - pos[:2])
+            intermediate[:2] += height / hover_height * (transfer[0].target.positions[:2] - pos[:2])
             result.append(
                 PoseStage(
                     "preplace",
@@ -463,6 +528,7 @@ def _walking_stages(
     base: tuple[PoseStage, ...],
     pickup: KeypointPoses,
     destination: KeypointPoses,
+    release_seconds: float,
 ) -> tuple[PoseStage, ...]:
     """Rotate the calibrated grasp into the destination frame for final approach."""
     keypoint_arrays(destination.positions, destination.orientations, (1,), "destination")
@@ -471,19 +537,20 @@ def _walking_stages(
         Rotation.from_quat(destination.orientations[0], scalar_first=True)
         * Rotation.from_quat(pickup.orientations[0], scalar_first=True).inv()
     )
-    lower = base[3].target
+    lower = next(stage.target for stage in base if stage.name == "lower")
     wrists = turn.apply(lower.positions[:2] - pickup.positions[0]) + end
     torso = end + np.array([0.0, -0.465, 0.0])
     torso[2] = lower.positions[2, 2] + 0.012
     rotations = (turn * Rotation.from_quat(lower.orientations, scalar_first=True)).as_quat(
         scalar_first=True
     )
-    stages = list(base[:6])
+    lift = next(i for i, stage in enumerate(base) if stage.name == "lift")
+    stages = list(base[: lift + 1])
     approach: tuple[tuple[StageName, float, float, float], ...] = (
         ("walk", walk.hover_clearance, walk.duration, 0.0),
         ("carry", walk.hover_clearance, 2.5, 0.0),
         ("place", 0.0, walk.descent_seconds, 0.0),
-        ("release", 0.0, base[8].duration, 1.0),
+        ("release", 0.0, release_seconds, 1.0),
         ("retract", 0.15, 3.0, 1.0),
         ("settle", 0.15, 1.5, 1.0),
     )
@@ -517,10 +584,11 @@ def _transport_stages(
     destination: NDArray[np.float64],
 ) -> tuple[PoseStage, ...]:
     """Carry through the existing aisle, turn, lower, release and retract."""
-    stages = list(base[:6])
-    anchor = base[5].target.positions[2].copy()
-    current = base[5].target.positions.copy()
-    orientation = base[5].target.orientations.copy()
+    stages = list(base)
+    lift = stages[-1].target
+    anchor = lift.positions[2].copy()
+    current = lift.positions.copy()
+    orientation = lift.orientations.copy()
 
     def move(goal: NDArray[np.float64], seconds: float) -> None:
         nonlocal current
@@ -566,13 +634,14 @@ def _transport_stages(
     placed[:2] = destination + np.asarray(config.placement_wrist_offsets)
     placed[2, 1] += config.placement_torso_forward
     if config.restore_pickup_grasp:
-        placed = base[3].target.positions.copy()
+        lower = next(stage.target for stage in base if stage.name == "lower")
+        placed = lower.positions.copy()
         placed[:2] = destination + turn.apply(placed[:2] - source)
         placed[2, :2] = torso_xy
         placed[2, 2] = anchor[2]
-        orientation = (
-            turn * Rotation.from_quat(base[3].target.orientations, scalar_first=True)
-        ).as_quat(scalar_first=True)
+        orientation = (turn * Rotation.from_quat(lower.orientations, scalar_first=True)).as_quat(
+            scalar_first=True
+        )
     final_stages: tuple[tuple[StageName, float, float], ...] = (
         ("place", 5.0, 0.0),
         ("release", 2.0, 1.0),
@@ -615,6 +684,17 @@ class ToteProgram(PoseProgram):
         self._lost_since: float | None = None
         self.stop_after: StageName | None = None
         self.carried = False
+        self._short_approach = False
+
+    def correct(self, now: float, pose: KeypointPoses) -> ReferenceUpdate | None:
+        # Keep the feet in the reach reference when the tracker stopped
+        # short. Wrist feedback alone cannot correct a missed final step.
+        steps = self.candidate.pickup_steps
+        if self.phase == "approach" and self.goal and steps and now >= self.reference_end:
+            stance = steps.stance(self.goal)
+            ankles = pose.positions[2:4, :2].mean(axis=0)
+            self._short_approach = (stance.center - ankles) @ stance.forward > 0.06
+        return None
 
     @property
     def maximum_duration(self) -> float:
@@ -624,15 +704,52 @@ class ToteProgram(PoseProgram):
             else super().maximum_duration
         )
 
+    def carry_to(self, walk: ToteWalk, source: KeypointPoses, destination: KeypointPoses) -> None:
+        """Attach the separately selected route to the already verified grasp."""
+        if not self.waiting or self.phase != "lift" or self.carried:
+            raise ValueError("No verified load at the start of this route")
+        self.stages = _walking_stages(
+            walk, self.stages, source, destination, self.candidate.release_seconds
+        )
+        self.candidate = self.candidate.model_copy(update={"walk": walk})
+        self.resume(stop_after="carry")
+
+    def place_on_table(self, source: KeypointPoses, destination: NDArray[np.float64]) -> None:
+        """Continue the existing pickup at an adjacent reviewed mark."""
+        if not self.waiting or self.phase != "lift" or self.carried:
+            raise ValueError("The original grasp is no longer at the pickup stance")
+        self.stages = _table_transfer(
+            self.candidate, self.stages[: self.index + 1], source, destination
+        )
+        self.resume()
+
+    def put_back(self, source: KeypointPoses) -> None:
+        """Reverse the lift at the original stance, preserving its grasp corrections."""
+        if not self.waiting or self.phase != "lift" or self.carried:
+            raise ValueError("The original grasp is no longer at the pickup stance")
+        lower = next(stage.target for stage in self.stages if stage.name == "lower")
+        raised = lower.positions.copy()
+        raised[:2, 2] += 0.15
+        clear = KeypointPoses(raised, lower.orientations)
+        self.candidate = self.candidate.for_table()
+        self.stages = (
+            *self.stages[: self.index + 1],
+            PoseStage("place", lower, self.candidate.lift_seconds, 0, source),
+            PoseStage("release", lower, self.candidate.release_seconds, 1),
+            PoseStage("retract", clear, 3.0, 1),
+            PoseStage("settle", clear, 1.5, 1),
+        )
+        self.resume()
+
     def land(
         self,
         previous: KeypointPoses,
         observed: ObjectObservation,
         destination: KeypointPoses,
         *,
-        counter_aligned: bool,
+        descent: ToteWalk | None,
     ) -> None:
-        """Continue a manual carry from the last wrist targets, preserving the rim grasp."""
+        """Descend from the last issued wrist targets and the current measured grasp."""
         if not self.carried or not self.waiting or observed.object_orientation is None:
             raise ValueError("No suspended tote to place")
         goal, quat = destination.positions[0], destination.orientations[0]
@@ -647,13 +764,12 @@ class ToteProgram(PoseProgram):
         pos[:2] = goal + turn.apply(pos[:2] - origin)
         rot[:2] = (turn * Rotation.from_quat(rot[:2], scalar_first=True)).as_quat(scalar_first=True)
         height = self.candidate.table_alignment_height or 0.045
-        walk = self.candidate.walk
         drop = origin[2] - goal[2] - height
-        if counter_aligned and walk is not None and 0 < drop <= walk.hover_clearance:
+        if descent is not None and 0 < drop <= descent.hover_clearance:
             # The first descent to hover moves the tote forward before
             # feedback can centre it. Reuse the calibrated drift for this
             # part of the drop. Keep the operator's object goal fixed.
-            pos[:2, :2] += walk.descent_correction(np.array([0.0, 0.0, -drop]))
+            pos[:2, :2] += descent.descent_correction(np.array([0.0, 0.0, -drop]))
         raised = pos.copy()
         raised[:2, 2] += 0.15
         hover = pos.copy()
@@ -766,7 +882,13 @@ class ToteProgram(PoseProgram):
             if walk is not None and stage.name in ("place", "release", "retract", "settle"):
                 # Retain any yaw correction through finger withdrawal, as for both wrists.
                 rotation[2] = self.endpoint.orientations[2]
-            table = walk is None and stage.object_goal is not None
+            # A direct reversal of the lift already has the measured grasp
+            # correction. Correct a horizontal move only after a real transfer.
+            table = (
+                walk is None
+                and stage.object_goal is not None
+                and self.stages[self.index - 1].name != "lift"
+            )
             if stage.name == "place" and (
                 table or (walk is not None and walk.descent_drift_per_m is not None)
             ):
@@ -787,7 +909,9 @@ class ToteProgram(PoseProgram):
         return ReferenceUpdate(
             target,
             stage.duration,
-            walk=self.candidate.pickup_steps if stage.name == "approach" else None,
+            walk=self.candidate.pickup_steps
+            if stage.name == "approach" or (stage.name == "reach" and self._short_approach)
+            else None,
         )
 
     def _correct(

@@ -531,3 +531,13 @@ def test_continue_pickup_stance_without_reanchoring_to_slip(pickup: KeypointPose
     np.testing.assert_allclose(frames.positions[-1, [4, 5, 1]], down.positions)
     with pytest.raises(ValueError, match="bounded"):
         replace(update, duration=0.1).trajectory(shifted)
+
+
+def test_rim_depth_accounts_for_the_hip_without_extending_the_arm_limit() -> None:
+    steps = PickupSteps(reach=0.445)
+    assert steps.reach_at(0.28) == steps.reach
+    assert steps.reach_at(0.38) == pytest.approx(0.49)
+    assert steps.reach_at(steps.max_depth) == pytest.approx(0.51)
+    for depth in (steps.max_depth + 0.001, -0.02, float("nan")):
+        with pytest.raises(ValueError, match="support"):
+            steps.reach_at(depth)

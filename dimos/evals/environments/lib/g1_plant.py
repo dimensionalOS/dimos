@@ -271,6 +271,7 @@ def apartment_plant(
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE,
     table_fixture: Path | None = None,
     locomotion: Literal["procedural", "sonic"] = "procedural",
+    main_spawn: Literal["tin_approach", "tote_approach"] = "tin_approach",
 ) -> G1Plant:
     """Compose declared hardware, including Dex/camera masses, without workers.
 
@@ -294,7 +295,7 @@ def apartment_plant(
                 if table_fixture is not None:
                     overrides.update(main_spawn="tote_approach", table_fixture=table_fixture)
                 elif policy == "holosoma_global_mocap":
-                    overrides["main_spawn"] = "tin_approach"
+                    overrides["main_spawn"] = main_spawn
             part = atom.module(**{**atom.kwargs, **overrides})
             resources.callback(part.stop)
             parts.append(part)
