@@ -107,7 +107,7 @@ jobs:
         # skip at import here (no Playwright, no PyO3 extensions).
         env:
           DISPLAY: ":0"
-        run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m self_hosted_large --error-for-skips
+        run: uv run pytest --cov=dimos/ --cov=packages/ --junitxml=junit.xml -m self_hosted_large --error-for-skips
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:

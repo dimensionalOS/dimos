@@ -26,6 +26,8 @@ component_management:
       paths:
         - "dimos/**/test_*.py"
         - "dimos/**/conftest.py"
+        - "packages/**/test_*.py"
+        - "packages/**/conftest.py"
         - "dimos/e2e_tests/**"
 
 comment:
