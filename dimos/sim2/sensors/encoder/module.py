@@ -30,7 +30,8 @@ from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
 
 @dataclass(frozen=True)
 class EncoderConfig:
-    joints: tuple[str, ...]
+    # None selects the complete published set in scene order.
+    joints: tuple[str, ...] | None
     hz: float = 500
     offset: float = 0
     resolution: float = 0
@@ -55,8 +56,7 @@ class SimJointEncoderModule(Module):
         self._last: JointState | None = None
         self._last_header: SampleHeader | None = None
         if (
-            not c.joints
-            or len(set(c.joints)) != len(c.joints)
+            (c.joints is not None and (not c.joints or len(set(c.joints)) != len(c.joints)))
             or not np.isfinite((c.offset, c.resolution, c.noise_std)).all()
             or min(c.resolution, c.noise_std, c.seed) < 0
         ):
@@ -69,7 +69,10 @@ class SimJointEncoderModule(Module):
         if not self._sampling.due(truth.header):
             return None
         joints = truth.joint_truth
-        indices = [joints.name.index(n) for n in c.joints]
+        names = joints.name if c.joints is None else c.joints
+        indices = (
+            list(range(len(names))) if c.joints is None else [joints.name.index(n) for n in names]
+        )
         position = np.asarray(joints.position)[indices] + c.offset
         rng = np.random.default_rng([c.seed, truth.header.epoch, truth.header.time_ns])
         position += rng.normal(0, c.noise_std, len(indices))
@@ -77,7 +80,7 @@ class SimJointEncoderModule(Module):
             position = np.round(position / c.resolution) * c.resolution
         # Velocity is an explicitly ideal encoder channel; effort is NOT measured.
         sample = JointState(
-            name=list(c.joints),
+            name=list(names),
             position=position.tolist(),
             velocity=np.asarray(joints.velocity)[indices].tolist(),
             effort=[],

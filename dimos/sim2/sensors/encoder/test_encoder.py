@@ -58,3 +58,15 @@ async def test_rate_warning_counts_encoder_outputs_rather_than_input_observation
     assert warning.call_args.kwargs["requested_hz"] == 500
     assert warning.call_args.kwargs["actual_hz"] == 2
     assert warning.call_args.kwargs["published"] == 10
+
+
+def test_encoder_can_select_the_complete_runtime_layout(poses):
+    encoder = SimJointEncoderModule(sensor=EncoderConfig(joints=None))
+    try:
+        truth = poses()
+        measured = encoder.measure(truth)
+        assert measured.name == truth.joint_truth.name
+        assert measured.position == pytest.approx(truth.joint_truth.position)
+        assert measured.velocity == pytest.approx(truth.joint_truth.velocity)
+    finally:
+        encoder.dispose()

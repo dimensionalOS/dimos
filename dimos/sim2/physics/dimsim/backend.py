@@ -19,12 +19,13 @@ Use MuJoCo for articulated dynamics. Scheduling, observations and acquisition
 clocks are owned by the same module for both backends.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
 import subprocess
+import time
 from typing import Any
 
 import numpy as np
@@ -35,11 +36,13 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.physics.dimsim.scene import PURPOSES, is_guide, stage_bodies
+from dimos.sim2.projection import ACQUIRED, LAYOUT, property_row
 from dimos.sim2.state import BODY_WIDTH, Rows
 from dimos.utils.deno import ensure_deno
 from dimos.utils.usd_utils.frames import world_frame_prims
-from dimos.utils.usd_utils.pxr import load_pxr, open_stage
+from dimos.utils.usd_utils.pxr import frame_name, load_pxr, open_stage
 
 WORLD = Path(__file__).with_name("world.ts")
 
@@ -60,7 +63,24 @@ class DimSimBackend:
 
     def __init__(self, robots: tuple[str, ...] = ()) -> None:
         self._robots = robots
+        self._devices: dict[str, SimulatedRobot] = {}
+        self._layout: CborObservation | None = None
         self._world: subprocess.Popen[str] | None = None
+
+    def configure_mounts(
+        self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
+    ) -> None:
+        """Discover the same mounted velocity servos as MuJoCo, without emulating articulation."""
+        validate(devices)
+        if object_contact_rates or any(device.contact_rate_hz for device in devices):
+            raise ValueError("DimSim does not export solved contact forces")
+        if any(device.free or device.held_until_commanded for device in devices):
+            raise ValueError("DimSim requires a mounted planar base, use MuJoCo for free robots")
+        mounts = {device.robot_id: device for device in devices}
+        if self._robots and set(self._robots) != set(mounts):
+            raise ValueError("configured and discovered DimSim robot names differ")
+        self._devices = mounts
+        self._robots = tuple(mounts)
 
     def load(
         self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
@@ -85,6 +105,21 @@ class DimSimBackend:
         self.joint_ids = tuple(n for servo in self._servos.values() for n in servo.names)
         self.driven_joint_ids = self.joint_ids
         self.root_ids = tuple(b["name"] for b in bodies if "mass" in b)
+        if self._devices:
+            layout = [
+                [
+                    name,
+                    self.body_ids.index(servo.tip),
+                    [self.joint_ids.index(j) for j in servo.names],
+                    True,
+                    self._devices[name].odom_frame,
+                ]
+                for name, servo in self._servos.items()
+            ]
+            layout.extend(
+                [name, self.body_ids.index(name), [], False, None] for name in self.root_ids
+            )
+            self._layout = property_row("world", LAYOUT, layout)
         self._init = dict(
             op="init",
             timestep=dt_ns / 1e9,
@@ -209,7 +244,9 @@ class DimSimBackend:
         )
 
     def read_cbor_observations(self) -> list[CborObservation]:
-        return []
+        if self._layout is None:
+            return []
+        return [self._layout, property_row("world", ACQUIRED, time.time_ns())]
 
     def hold(self, joint_ids: tuple[str, ...]) -> None:
         self._drive(dict.fromkeys(joint_ids, 0.0))
@@ -288,8 +325,14 @@ class DimSimBackend:
         x_start, y_start, z_start = (float(v) for v in placed.ExtractTranslation())
         start = (x_start, y_start, z_start)
         start_yaw = _yaw(pxr, placed)
+
+        def joint_id(prim: Any) -> str:
+            return (
+                f"{robot_id}/{frame_name(prim)}" if robot_id in self._devices else self._name(prim)
+            )
+
         servos = PlanarServos(
-            names=(self._name(x), self._name(y), self._name(yaw)),
+            names=(joint_id(x), joint_id(y), joint_id(yaw)),
             mount_yaw=_yaw(pxr, mount),
             start=start,
             start_yaw=start_yaw,

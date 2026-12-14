@@ -15,6 +15,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -24,7 +25,8 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, normalize_legacy_lights
+from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # Requires an offscreen OpenGL context on the graphics-capable runner.
@@ -153,10 +155,15 @@ def test_two_views_retain_their_pixels(poses, renderer):
     )
     assert np.count_nonzero(np.any(left != right, axis=-1)) > 0.01 * 320 * 240
     saved = left.copy()
-    renderer.render(
-        sample, ("world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera",)
-    )
+    pid = renderer.pid
+    right_name = "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"
+    subset, depth = renderer.render(sample, (right_name,))[right_name]
+    assert pid is not None and renderer.pid == pid
     np.testing.assert_array_equal(left, saved)
+    np.testing.assert_array_equal(depth, images[right_name][1])
+    # Postprocessing can dither isolated edge pixels even on identical full batches.
+    error = np.abs(subset.astype(float) - right)
+    assert error.mean() < 1 and np.mean(error.max(axis=2) > 5) < 0.005
 
 
 def test_different_resolutions_keep_intrinsics_and_share_the_model(poses, make_renderer):
@@ -348,3 +355,76 @@ def test_cancel_stops_native_render_process_and_allows_reloading(world, poses):
         assert np.count_nonzero(depth > 0) > 100
     finally:
         renderer.close()
+
+
+def test_optical_frame_offset_under_an_articulated_housing_is_preserved():
+    text = """#usda 1.0
+    (defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+    def Xform "world" {
+        def Xform "camera" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {
+            bool physics:kinematicEnabled = true
+            float physics:mass = 1
+            float3 physics:diagonalInertia = (1, 1, 1)
+            def Xform "optics" {
+                double3 xformOp:translate = (0, 0, 0.4)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+        def Cube "target" {
+            double size = 1
+            double3 xformOp:translate = (0, 0, 2.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    """
+    scene = UsdModel.from_layer(usd_with_frame_names(text, "", {"world/camera/optics": "optical"}))
+    backend, renderer = MujocoBackend(), MujocoRenderer()
+    try:
+        backend.load(scene, 2_000_000)
+        rows = backend.read_bodies()
+        sample = WorldState(
+            header=SampleHeader(),
+            model_revision=scene_revision(scene),
+            body_ids_length=len(rows),
+            body_ids=list(backend.body_ids),
+            body_values_length=rows.size,
+            body_values=rows.ravel().tolist(),
+        )
+        config = CameraConfig("optical", width=80, height=60, cx=40, cy=30, fx=60, fy=60)
+        renderer.load(scene, (config,))
+        original = renderer.render(sample, ("optical",))["optical"][1]
+        assert original[30, 40] == pytest.approx(1.6, abs=1e-4)
+        sample.body_values[2] += 0.2
+        moved = renderer.render(sample, ("optical",))["optical"][1]
+        assert moved[30, 40] == pytest.approx(1.4, abs=1e-4)
+        assert original[30, 40] == pytest.approx(1.6, abs=1e-4)
+    finally:
+        renderer.close()
+        backend.close()
+
+
+def test_hdr_legacy_light_conversion_preserves_ratios_and_leaves_photometric_lights_unchanged():
+    model = mujoco.MjModel.from_xml_string("""<mujoco><worldbody>
+<light diffuse="64 32 16"/><light diffuse="8 4 2"/>
+</worldbody></mujoco>""")
+    assert normalize_legacy_lights(model) == 1 / 64
+    np.testing.assert_array_equal(model.light_diffuse, [[1, 0.5, 0.25], [0.125, 0.0625, 0.03125]])
+    model.light_intensity[0] = 100
+    model.light_diffuse[0] = [64, 32, 16]
+    assert normalize_legacy_lights(model) == 1
+    np.testing.assert_array_equal(model.light_diffuse[0], [64, 32, 16])
+
+
+def test_office_ceiling_panels_and_recessed_lights_share_one_renderer(poses, world, make_renderer):
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, world.usd, "office", None))
+    for name in ("RectLight", "DiskLight"):
+        prim = stage.DefinePrim(f"/world/{name}", name)
+        prim.GetAttribute("inputs:intensity").Set(200.0)
+    scene = UsdModel.from_layer(stage.GetRootLayer().ExportToString())
+    frame = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
+    renderer = make_renderer((CameraConfig(frame, depth=False),), scene)
+    sample = poses()
+    sample.model_revision = scene_revision(scene)
+    rgb, _ = renderer.render(sample, (frame,))[frame]
+    assert rgb.std() > 1.0

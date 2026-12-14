@@ -20,6 +20,7 @@ from dimos.sim2.description import SceneConfig, compose_scene, scene_revision
 
 @pytest.fixture
 def scene():
+    pytest.importorskip("pxr")
     return UsdModel.from_layer('#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" {}\n')
 
 
@@ -39,6 +40,7 @@ def test_composition_requires_a_root_hardware_module():
 
 
 def test_scene_identity_does_not_depend_on_a_consumers_cache_directory(tmp_path):
+    pytest.importorskip("pxr")
     scenes = []
     for host in ("physics", "renderer"):
         cache = tmp_path / host

@@ -142,3 +142,20 @@ def test_malformed_state_is_rejected(damage: str) -> None:
         x.base_sequence = x.header.sequence
     with pytest.raises(ValueError):
         WorldMirror().apply(x)
+
+
+def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
+    initial, moved, stopped = frame(2), frame(5, 0.6), frame(7, 0.6)
+    mirror = WorldMirror()
+    mirror.apply(wire(initial))
+    assert mirror.apply(wire(changes_from(moved, stopped))) is None
+    assert mirror.apply(wire(initial)) is None
+    assert mirror.apply(wire(moved)) is None
+    assert mirror.current is None
+    assert mirror.apply(wire(stopped)) is not None
+    reset, newer = frame(0), frame(1, 0.2)
+    reset.header.epoch = newer.header.epoch = 1
+    assert mirror.apply(wire(changes_from(reset, newer))) is None
+    assert mirror.apply(wire(frame(100))) is None
+    assert mirror.current is None
+    assert mirror.apply(wire(newer)) is not None
