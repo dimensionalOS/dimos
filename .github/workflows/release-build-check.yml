@@ -13,6 +13,7 @@ on:
       - .github/scripts/check_sdist.py
       - .github/scripts/wheel_smoke.py
       - pyproject.toml
+      - packages/*/python/pyproject.toml
       - setup.py
       - MANIFEST.in
       - web/cockpit/**
@@ -41,6 +42,14 @@ jobs:
         uses: pypa/cibuildwheel@v4.2.1
         with:
           only: cp314-manylinux_x86_64
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+      # The wheel requires them, and they are not on PyPI.
+      - name: Build the wheels of the workspace members
+        run: |
+          for member in packages/*/python; do
+            uv build --wheel --out-dir wheelhouse "$member"
+          done
       - name: Upload wheel
         uses: actions/upload-artifact@v7.0.2
         with:
