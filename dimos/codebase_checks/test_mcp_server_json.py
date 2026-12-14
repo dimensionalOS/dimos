@@ -19,7 +19,6 @@ import sys
 from typing import Any
 
 from packaging.requirements import Requirement
-from packaging.version import Version
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -28,6 +27,9 @@ else:
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.robot.all_blueprints import all_blueprints, all_modules
+
+# The last release of dimos before the split into packages. It is not on PyPI until it is cut.
+LAST_RELEASE = "0.0.17"
 
 
 def _server() -> Any:
@@ -41,10 +43,7 @@ def _project() -> Any:
 def test_server_json_matches_pyproject() -> None:
     server, project = _server(), _project()
     if "Private :: Do Not Upload" in project["classifiers"]:
-        # dimos is not released anymore, so server.json keeps its last release on PyPI.
-        assert Version(server["version"]) < Version(project["version"]), (
-            "server.json names the last release of dimos on PyPI"
-        )
+        assert server["version"] == LAST_RELEASE, "server.json names the last release of dimos"
     else:
         assert server["version"] == project["version"], "Set version in server.json to the release"
     (package,) = server["packages"]
