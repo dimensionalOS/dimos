@@ -21,7 +21,13 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.experimental.scene_cooking.landmarks import CameraView, Landmark, MetricSurvey
-from dimos.experimental.scene_cooking.tabletop import RIM, TABLE, fit_table, project_fixture
+from dimos.experimental.scene_cooking.tabletop import (
+    DELIVERY,
+    RIM,
+    TABLE,
+    fit_table,
+    project_fixture,
+)
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
 
 
@@ -60,6 +66,64 @@ def fitted(tmp_path: Path) -> TableFixture:
     return fit_table(
         path, clear_interval_m=(-0.15, 0.04), review="Clear front edge and approach checked"
     )
+
+
+def test_second_surface_and_landing_follow_the_reviewed_pickup_frame(
+    fitted: TableFixture, tmp_path: Path
+) -> None:
+    path = tmp_path / "survey.json"
+    survey = MetricSurvey.model_validate_json(path.read_bytes())
+    rotation = Rotation.from_euler("zyx", [0.4, 0.8, -1.2])
+    corners = [
+        (-0.4, 2.3, 0.9),
+        (0.8, 2.3, 0.9),
+        (0.8, 2.9, 0.9),
+        (-0.4, 2.9, 0.9),
+        (0.1, 2.6, 0.9),
+    ]
+    for key, corner in zip(DELIVERY, corners, strict=True):
+        survey.landmarks[key] = survey.landmarks["rim_a"].model_copy(
+            update={"position_m": np.add(rotation.apply(corner), [4, 3, -2]).tolist()}
+        )
+    path.write_text(survey.model_dump_json())
+    layout = fit_table(
+        path,
+        clear_interval_m=(-0.1, 0),
+        review="Aisle inspected",
+        delivery_name="Receiving bench",
+        crossing_review="Reviewed between both tables",
+    )
+    assert layout.delivery is not None
+    assert layout.delivery.goal == pytest.approx((-0.78, 2.58, 0.90))
+    assert layout.support(layout.delivery.goal) == layout.delivery.surface
+    assert layout.support((-0.45, 1.0, 0.9)) is None
+    assert layout.support((-0.47, 0.08, 0.708)) == fitted.surface
+    invalid = layout.delivery.model_dump() | {"landing_xy_m": (-0.78, 3.2)}
+    with pytest.raises(ValueError, match="clear space"):
+        TableFixture.model_validate(layout.model_dump() | {"delivery": invalid})
+
+    def from_edge(depth: float) -> TableFixture:
+        return fit_table(
+            path,
+            clear_interval_m=(-0.1, 0),
+            review="Aisle inspected",
+            delivery_name="Receiving bench",
+            crossing_review="Reviewed between both tables",
+            delivery_depth_m=depth,
+        )
+
+    with pytest.raises(ValueError, match="either two rear"):
+        from_edge(0.6)
+    for key in ("delivery_c", "delivery_d"):
+        del survey.landmarks[key]
+    path.write_text(survey.model_dump_json())
+    reviewed = from_edge(0.6).delivery
+    assert reviewed is not None
+    assert reviewed.reviewed_depth_m == pytest.approx(0.6)
+    assert reviewed.goal == pytest.approx(layout.delivery.goal)
+    assert reviewed.y_m == pytest.approx(layout.delivery.y_m)
+    with pytest.raises(ValueError, match="clear space"):
+        from_edge(0.36)
 
 
 def test_arbitrary_camera_world_fits_the_same_table_and_tote(fitted: TableFixture) -> None:

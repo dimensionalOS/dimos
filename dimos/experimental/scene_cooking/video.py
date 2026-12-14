@@ -40,7 +40,7 @@ from dimos.experimental.scene_cooking.landmarks import (
     review_regions,
 )
 from dimos.experimental.scene_cooking.tabletop import fit_table, project_fixture
-from dimos.simulation.scenes.kitchen_living.table import TableFixture
+from dimos.manipulation.grasping.tote import TableFixture
 
 if TYPE_CHECKING:
     import cv2
@@ -341,6 +341,10 @@ def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.
             clear_depth_m=fixture.clear_depth_m,
             review=fixture.review,
             obstacles_m={box.landmark: box.size_m for box in fixture.obstacles},
+            delivery_name=fixture.delivery.name if fixture.delivery else None,
+            delivery_depth_m=fixture.delivery.reviewed_depth_m if fixture.delivery else None,
+            crossing_review=fixture.delivery.review if fixture.delivery else "",
+            roles=fixture.roles,
         )
         != fixture
     ):
@@ -373,6 +377,20 @@ def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.
         x = 20 + col * min(235, frame.shape[1] // 3)
         cv2.line(legend, (x, 61), (x + 23, 61), color, 3, cv2.LINE_AA)
         _label(legend, name, (x + 33, 67), 0.53)
+    if fixture.delivery:
+        if projection.landing is None:
+            _label(legend, "Landing outside view", (frame.shape[1] - 223, 32), 0.5)
+        for outline, label in (
+            (projection.delivery, "Destination"),
+            (projection.landing, "Landing"),
+        ):
+            if outline is None:
+                continue
+            xy = np.rint((outline - 0.5) * 16).astype(np.int32)
+            cv2.polylines(frame, [xy], True, (34, 25, 16), 4, cv2.LINE_AA, shift=4)
+            cv2.polylines(frame, [xy], True, (125, 245, 147), 2, cv2.LINE_AA, shift=4)
+            x, y = np.min(outline, axis=0)
+            _label(frame, label, (max(0, int(x)), max(16, int(y) - 9)), 0.51)
     for label, faces in projection.obstacles.items():
         edges = np.rint((faces - 0.5) * 16).astype(np.int32)
         lines = [*edges, *edges.transpose(1, 0, 2).copy()]

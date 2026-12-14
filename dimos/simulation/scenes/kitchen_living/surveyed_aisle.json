@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "video_sha256": "b00e8f29a95d64f396c287b4d50413473991e207083e7d7e14c5254eb5e8741e",
+  "survey_sha256": "d2d77ec28203d2ce8057ff795ec966589906952f01bd57af92b018813a1daf96",
+  "table_m": [
+    2.109111018933631,
+    0.9377794379472632,
+    0.7178550359712568
+  ],
+  "rim_envelope_m": [
+    0.29821303514632796,
+    0.19791050671943108,
+    0.1578497493114492
+  ],
+  "pickup_m": [
+    0.7618517176623172,
+    0.13387225149068657
+  ],
+  "yaw_rad": 0.019062992873396956,
+  "clear_interval_m": [
+    -0.15,
+    0.06
+  ],
+  "clear_depth_m": [
+    -0.05,
+    0.05
+  ],
+  "delivery": {
+    "name": "Counter",
+    "x_m": [
+      -3.674802473294747,
+      -0.0865955592854819
+    ],
+    "y_m": [
+      2.2810245348270506,
+      2.881024534827051
+    ],
+    "height_m": 0.9036131986886667,
+    "landing_xy_m": [
+      -0.9235653433386904,
+      2.480443814026422
+    ],
+    "rear_edge": "reviewed_bound",
+    "review": "Use only the landing to the right of the sink after clearing the board and jars. Front lip and board contact triangulated. Rear partly occluded, restrict usable depth to 60 cm."
+  },
+  "review": "Simulated kitchen video. Single small rimmed tote, other movable objects removed for the test. The aisle and approach have been reviewed.",
+  "scale_sensitivity": 0.005921874374988505,
+  "landmark_sensitivity_m": 0.006311520598523122,
+  "fit_error_m": 0.007822754254580155
+}
