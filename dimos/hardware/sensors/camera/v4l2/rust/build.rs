@@ -38,10 +38,15 @@ fn main() {
     let mut build = cc::Build::new();
     build.file("csrc/capture.c").warnings(true);
     if Path::new(&api).exists() {
+        let jpeg_headers = if Path::new(&api).join("libjpeg-9f").is_dir() {
+            "libjpeg-9f"
+        } else {
+            "libjpeg-8b"
+        };
         build
             .define("DIMOS_JETSON_HW", None)
             .include(&api)
-            .include(format!("{api}/libjpeg-8b"));
+            .include(Path::new(&api).join(jpeg_headers));
         println!("cargo:rustc-link-search=native={libs}");
         // At runtime the libraries come from the JetPack install, whichever copy it was linked against.
         println!("cargo:rustc-link-arg=-Wl,-rpath,{JETSON_LIBS}");

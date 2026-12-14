@@ -16,11 +16,8 @@
 
 from collections import defaultdict, deque
 from contextlib import ExitStack
-from dataclasses import replace
 import uuid
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 import pytest
 
@@ -28,12 +25,15 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
     JOINT_IDS,
     LIDAR,
+    LIDAR_MODEL,
     unitree_g1_sim2,
 )
 from dimos.robot.unitree.g1.sim2_policy import G1PolicyModule
@@ -104,12 +104,12 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     assert cloud.ts is not None
     assert 0 <= cloud.ts <= sim.inspect().header.time_ns / 1e9
     raw = g1_measurements["lidar_raw"][-1]
-    assert raw.frame_id == TORSO + "/lidar_mount/mid360/lidar_link"
+    assert raw.frame_id == "lidar_mount/mid360/lidar_link"
     assert set(np.unique(raw.lines_u8())) == {0, 1, 2, 3}
-    assert g1_measurements["imu"][-1].frame_id == PELVIS + "/imu_mount/imu/imu"
+    assert g1_measurements["imu"][-1].frame_id == "imu_mount/imu/imu"
     wait_until(
         lambda: any(
-            transform.child_frame_id == TORSO + "/lidar_mount/mid360/lidar_link"
+            transform.child_frame_id == "lidar_mount/mid360/lidar_link"
             for message in list(g1_measurements["tf"])
             for transform in message.transforms
         ),
@@ -124,10 +124,10 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     for transform in transforms:
         parents[transform.child_frame_id].add(transform.frame_id)
     assert all(len(p) == 1 for p in parents.values()), dict(parents)
-    assert parents[TORSO + "/lidar_mount/mid360/lidar_link"] == {TORSO + "/lidar_mount/mid360"}
-    assert parents[TORSO + "/lidar_mount"] == {TORSO}
-    assert parents[TORSO + "/camera_mount/camera/camera"] == {TORSO + "/camera_mount/camera"}
-    assert parents[PELVIS + "/imu_mount/imu/imu"] == {PELVIS + "/imu_mount/imu"}
+    assert parents["lidar_mount/mid360/lidar_link"] == {"lidar_mount/mid360"}
+    assert parents["lidar_mount"] == {TORSO}
+    assert parents["camera_mount/camera/camera"] == {"camera_mount/camera"}
+    assert parents["imu_mount/imu/imu"] == {"imu_mount/imu"}
     before = sim.inspect()
     before_inferences = policy.status()["inferences"]
     assert poses_by_id(before)[PELVIS].position.z > 0.68
@@ -164,8 +164,9 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         backend.load(scene, 2_000_000)
         lidar = SimLidarModule(
             scene=scene,
-            usd=scene,
-            sensor=replace(LIDAR, frame_id=TORSO + "/lidar_mount/mid360/lidar_link"),
+            usd=LIDAR_MODEL,
+            instance_name="lidar_mount/lidar",
+            sensor=LIDAR,
             raycaster=MujocoRaycaster,
         )
         cleanup.callback(lidar.dispose)
@@ -176,8 +177,10 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             state = WorldState(
                 header=SampleHeader(clock_id="g1-mount-test", time_ns=tick * 2_000_000),
                 model_revision=scene_revision(scene),
-                bodies_length=len(bodies),
-                bodies=bodies,
+                body_ids_length=len(bodies),
+                body_ids=list(backend.body_ids),
+                body_values_length=bodies.size,
+                body_values=bodies.ravel().tolist(),
                 joint_truth=backend.read_joints(JOINT_IDS),
             )
             scan = lidar.measure(state)

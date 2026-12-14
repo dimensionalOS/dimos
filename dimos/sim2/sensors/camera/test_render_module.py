@@ -19,15 +19,15 @@ from contextlib import ExitStack
 from queue import Queue
 import uuid
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 import pytest
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.core.hardware_module import Mount, Mounts
+from dimos.hardware.hardware_module import Mounts
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
@@ -53,20 +53,15 @@ def mount(name):
 
 
 class CameraScene(SimHardwareModule):
-    mounts = Mounts(mount("left"), mount("right").replace("/camera", "/lidar"))
-
-
-# Mounts are named by their last segment. Use distinct existing mounts.
-def camera_mount(name):
-    return mount(name) if name == "left" else mount(name).replace("/camera", "/lidar")
+    mounts = Mounts(left=mount("left"), right=mount("right"))
 
 
 def device_name(name):
-    return camera_mount(name) + "/" + name
+    return f"{name}/{name}"
 
 
 def camera_frame(name):
-    return camera_mount(name) + "/camera/view"
+    return f"{name}/camera/view"
 
 
 def composed(deployment):
@@ -85,7 +80,7 @@ def camera_blueprint(world, request):
         color, depth = device is not SimDepthCameraModule, device is not SimColorCameraModule
         ports = [p for p, has in (("color_image", color), ("depth_image", depth)) if has]
         return device.attach(
-            Mount(camera_mount(name)),
+            getattr(CameraScene.mounts, name),
             instance_name=name,
             sensor=CameraConfig("view", hz=hz, color=color, depth=depth),
         ).remappings([(device, port, f"{name}/{port}") for port in (*ports, "camera_info")])
@@ -151,8 +146,10 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
                         clock_id="camera-test", time_ns=step * 100_000_000, frame_id="world"
                     ),
                     model_revision=scene_revision(scene),
-                    bodies_length=len(bodies),
-                    bodies=bodies,
+                    body_ids_length=len(bodies),
+                    body_ids=list(backend.body_ids),
+                    body_values_length=bodies.size,
+                    body_values=bodies.ravel().tolist(),
                 )
             )
             names = ("left", "right") if step % 2 == 0 else ("left",)
@@ -201,8 +198,10 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
             WorldState(
                 header=SampleHeader(clock_id="camera-test", time_ns=300_000_000, frame_id="world"),
                 model_revision=scene_revision(scene),
-                bodies_length=len(bodies),
-                bodies=bodies,
+                body_ids_length=len(bodies),
+                body_ids=list(backend.body_ids),
+                body_values_length=bodies.size,
+                body_values=bodies.ravel().tolist(),
             )
         )
         raw = messages["left/color_image"].get(timeout=10)
@@ -250,8 +249,10 @@ def test_a_camera_with_one_image_has_only_that_stream(cameras, camera_blueprint,
             WorldState(
                 header=SampleHeader(clock_id="camera-test", time_ns=300_000_000, frame_id="world"),
                 model_revision=scene_revision(scene),
-                bodies_length=len(bodies),
-                bodies=bodies,
+                body_ids_length=len(bodies),
+                body_ids=list(backend.body_ids),
+                body_values_length=bodies.size,
+                body_values=bodies.ravel().tolist(),
             )
         )
         image = messages[own[0]].get(timeout=10)

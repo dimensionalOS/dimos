@@ -12,14 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.control_msgs import CborCommand
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.pxr import frame_path, layer_from, load_pxr
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.drives import usd_with_drives
+from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 

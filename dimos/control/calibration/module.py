@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Calibrates one arm of a Damiao robot, in the same ``dimos run`` as its connection.
+"""Calibrates one arm of a robot driven in MIT mode, in the same ``dimos run`` as its connection.
 
 ``run`` starts the steps (``steps``) on one thread and returns. A motion streams one target per
 ``joint_state`` sample on ``position_command`` and the thread waits for it to end, failing the
@@ -53,8 +53,7 @@ from dimos.control.calibration.schema import (
 from dimos.control.calibration.spec import (
     ArmCalibrationSpec,
     arm_name,
-    motor_torque_limit_nm,
-    specs_from_damiao_robot,
+    specs_from_robot,
 )
 from dimos.control.calibration.step_analysis import RestNoise, StepMetrics
 from dimos.control.calibration.steps import (
@@ -66,12 +65,12 @@ from dimos.control.calibration.steps import (
     UnsettledError,
     plan,
 )
+from dimos.control.mit.robot import MitRobot
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.service.spec import BaseConfig
-from dimos.robot.manipulators.damiao.robot import DamiaoRobot
 from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
 
@@ -90,7 +89,7 @@ class CalibrationModuleConfig(ModuleConfig):
     """Which arm to calibrate, and how. These are all of the calibration's settings.
 
     Attributes:
-        arm: The arm ("left"), its bus ("left_arm") or its id; needed when the robot has several.
+        arm: The arm ("left"), its group ("left_arm") or its id; needed when the robot has several.
         floor_z_m: The table's height from the arm's base, m. Required, with ``min_x_m``.
         min_x_m: The fingertip stays in front of this x from the base, m.
         poses: How many gravity poses to visit.
@@ -189,7 +188,7 @@ class CalibrationModuleConfig(ModuleConfig):
             raise ValueError("step_deltas_deg needs a positive and a negative step")
         return self
 
-    def arm_spec(self, robot: DamiaoRobot) -> ArmCalibrationSpec:
+    def arm_spec(self, robot: MitRobot) -> ArmCalibrationSpec:
         """The arm's spec on the bench guard; refused without one or above its velocity limits."""
         if self.floor_z_m is None or self.min_x_m is None:
             raise ValueError("give the table height and the front line: floor_z_m and min_x_m")
@@ -205,22 +204,22 @@ class CalibrationModuleConfig(ModuleConfig):
         return spec
 
 
-def _choose_arm(robot: DamiaoRobot, arm: str | None) -> ArmCalibrationSpec:
-    """One arm of ``robot``, by arm ("left"), bus ("left_arm") or arm id; optional for one arm."""
-    specs = specs_from_damiao_robot(robot)
+def _choose_arm(robot: MitRobot, arm: str | None) -> ArmCalibrationSpec:
+    """One arm of ``robot``, by arm ("left"), group ("left_arm") or arm id; optional for one arm."""
+    specs = specs_from_robot(robot)
     names = [spec.arm_id.rsplit("/", 1)[-1] for spec in specs]
     if arm is None:
         if len(specs) != 1:
             raise ValueError(f"{robot.name} has several arms; choose one of {names}")
         return specs[0]
-    for spec, bus in zip(specs, robot.buses, strict=True):
-        if arm in (spec.arm_id, spec.arm_id.rsplit("/", 1)[-1], bus.name, arm_name(bus.name)):
+    for spec, group in zip(specs, robot.arm_joints, strict=True):
+        if arm in (spec.arm_id, spec.arm_id.rsplit("/", 1)[-1], group, arm_name(group)):
             return spec
     raise ValueError(f"{robot.name} has no arm {arm!r}; choose one of {names}")
 
 
 class ArmConfigSpec(Spec, Protocol):
-    """A Damiao connection deployed with ``config_writes``."""
+    """An MIT arm connection deployed with ``config_writes``."""
 
     def get_config(self) -> dict[str, Any]: ...
     def set_config(self, patch: dict[str, Any], save: bool = False) -> dict[str, Any]: ...
@@ -735,13 +734,13 @@ class Calibration:
 
 
 def bake_calibration(
-    robot: DamiaoRobot, urdf_path: str, out_path: str | None = None, root: Path = ARMS_STATE_DIR
+    robot: MitRobot, urdf_path: str, out_path: str | None = None, root: Path = ARMS_STATE_DIR
 ) -> str:
     """Bake the fitted links of every arm of ``robot`` with a calibration file under ``root`` into
     the URDF at ``urdf_path``, written to ``out_path`` (default: ``calibrated.urdf`` in the
     robot's directory there); says what it wrote and which arms have no file."""
     baked, missing = [], []
-    for spec in specs_from_damiao_robot(robot):
+    for spec in specs_from_robot(robot):
         path, arm = calibration_path(spec.arm_id, root), spec.arm_id.rsplit("/", 1)[-1]
         if path.exists():
             baked.append((arm, load_for_spec(spec, path)))
@@ -778,7 +777,7 @@ class CalibrationModule(Module):
     _calibration: Calibration | None = None
     _thread: threading.Thread | None = None
 
-    def __init__(self, robot: DamiaoRobot, **kwargs: Any) -> None:
+    def __init__(self, robot: MitRobot, **kwargs: Any) -> None:
         self.robot = robot
         self._connected = threading.Event()
         self._run_lock = threading.Lock()
@@ -788,9 +787,9 @@ class CalibrationModule(Module):
     def start(self) -> None:
         super().start()
         self._spec = self.config.arm_spec(self.robot)
-        motors = {m.name: m for bus in self.robot.buses for m in bus.arm}
+        frames = {joint.name: joint for joint in self.robot.mit_joints()}
         self._torque_limit = np.asarray(
-            [motor_torque_limit_nm(motors[name]) for name in self._spec.joint_names]
+            [frames[name].torque_limit_nm for name in self._spec.joint_names]
         )
         self._operator = Operator(self._spec.arm_id, plan(self.config.steps, self.robot.gravity))
         self.register_disposable(Disposable(self.joint_state.subscribe(self._feed)))

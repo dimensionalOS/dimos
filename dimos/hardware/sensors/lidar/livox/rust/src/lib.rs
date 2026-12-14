@@ -12,6 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(
+    dir = "../../../../../messages",
+    geometry_msgs::Quaternion,
+    geometry_msgs::Vector3,
+    sensor_msgs::Imu,
+    sensor_msgs::PointCloud2,
+    sensor_msgs::PointField,
+    std_msgs::Header,
+    std_msgs::Time
+);
+
 pub mod live;
 pub mod module;
 // The Livox SDK2 wire format, shared with the other Mid-360 modules.

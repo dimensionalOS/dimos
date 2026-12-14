@@ -14,7 +14,7 @@
 
 """``dimos --replay-db <memory.db> run replay``: every recorded stream back on the bus, with the viewer.
 
-``--replay-db`` is a recording path or a bare dataset name (data/, LFS), like ``--replay``.
+``--replay-db`` is a recording path, a data reference or a dataset name in data/, like ``--replay``.
 The ports are read from it when this module is imported by ``dimos run replay``. Elsewhere
 (the blueprint registry, workers, tests) ``Replay`` has no class-level ports; instances add
 them from ``dataset``.
@@ -37,7 +37,7 @@ from dimos.visualization.vis_module import vis_module
 
 # Resolve a bare dataset name only when this process is `dimos ... run replay`. Importing
 # the module anywhere else (blueprint registry, tests, forkserver workers) must not touch a
-# database or pull from LFS; workers get the resolved path through the blueprint kwargs.
+# database or download one; workers get the resolved path through the blueprint kwargs.
 _DATASET = dataset_path(global_config.replay_db, explicit="replay" in sys.argv[1:])
 if _DATASET:
     # Workers import this module with the default global config (CLI overrides are applied

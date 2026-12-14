@@ -23,9 +23,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.control_msgs import ActionCommand, JointCommand
-from dimos_lcm.std_msgs import Header, Time
 import numpy as np
 
 from dimos.control.components import make_humanoid_joints
@@ -40,6 +37,11 @@ from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
@@ -52,8 +54,8 @@ logger = setup_logger()
 
 JOINTS = tuple(n + "_joint" for n in make_humanoid_joints("g1"))
 POLICY = G1GrootWBCTaskConfig(
-    balance_onnx=LfsPath("groot/balance.onnx"),
-    walk_onnx=LfsPath("groot/walk.onnx"),
+    balance_onnx=LfsPath("305ed4b8538cb8083d91518e687b184b/groot/balance.onnx"),
+    walk_onnx=LfsPath("305ed4b8538cb8083d91518e687b184b/groot/walk.onnx"),
     joint_names=list(JOINTS[:15]),
     all_joint_names=list(JOINTS),
     auto_arm=True,

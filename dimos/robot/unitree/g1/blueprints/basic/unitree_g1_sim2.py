@@ -15,8 +15,8 @@
 """G1/GR00T and device-owned sensor USDs attached through HardwareModule."""
 
 from functools import partial
+from pathlib import Path
 
-from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.mapping.voxels.module import VoxelGridMapper
 from dimos.robot.assets.model import UsdModel
@@ -43,9 +43,14 @@ _PATHS = joint_paths(_MODEL)
 JOINT_IDS = tuple(_PATHS[name] for name in JOINTS)
 ENCODERS = EncoderConfig(JOINT_IDS, hz=50)
 CAMERA = CameraConfig("camera")
+LIDAR_MODEL = UsdModel.from_file(Path(__file__).parents[2] / "assets/mid360.usda")
 LIDAR = LidarConfig(
     "mid360/lidar_link",
-    pattern=partial(Mid360Scan, LfsPath("mid360_pattern/fourier.npz"), downsample=10),
+    pattern=partial(
+        Mid360Scan,
+        LfsPath("ffcf65673d32a4bdaa42db93e4de67bf/mid360_pattern/fourier.npz"),
+        downsample=10,
+    ),
     min_range=0.16,
     response=Mid360Returns,
     # The vendor head mesh seals the optical window. Until that asset has a
@@ -53,7 +58,7 @@ LIDAR = LidarConfig(
     # every other robot link and all physical collisions.
     excluded_bodies=(
         TORSO + "/head_body",
-        TORSO + "/lidar_mount/mid360/lidar_link/lidar_link_body",
+        "lidar_mount/mid360/lidar_link/lidar_link_body",
     ),
 )
 
@@ -67,7 +72,7 @@ _lidar = SimLidarModule.attach(
     instance_name="lidar",
     sensor=LIDAR,
     raycaster=MujocoRaycaster,
-    usd=UsdModel.from_file(DIMOS_PROJECT_ROOT / "assets/g1_desk/mid360.usda"),
+    usd=LIDAR_MODEL,
 ).remappings([(SimLidarModule, "lidar", "lidar_raw"), (SimLidarModule, "pointcloud", "pointcloud")])
 _scene = G1Desk.blueprint(instance_name="scene")
 

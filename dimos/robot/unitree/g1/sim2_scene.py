@@ -14,9 +14,10 @@
 
 """The G1 desk asset and the sensor mounts it exposes."""
 
-from dimos.core.hardware_module import Mounts
+from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.hardware import SimHardwareConfig, SimHardwareModule
+from dimos.sim2.scene import skeleton_scene
 from dimos.utils.data import LfsPath
 
 PELVIS = "world/g1_29dof_rev_1_0/Geometry/pelvis"
@@ -24,7 +25,9 @@ TORSO = PELVIS + "/waist_yaw_link/waist_roll_link/torso_link"
 
 
 class G1DeskConfig(SimHardwareConfig):
-    usd: UsdModel = UsdModel.from_file(LfsPath("sim2_g1_usd/world.usda"))
+    usd: UsdModel = skeleton_scene(
+        UsdModel.from_file(LfsPath("c21c92f4d76f2327ead5d01a98b1bca1/sim2_g1_usd/world.usda"))
+    )
 
 
 class G1Desk(SimHardwareModule):

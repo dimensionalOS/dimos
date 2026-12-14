@@ -10,6 +10,18 @@
 -#}
 {% extends "base.html" %}
 
+{% block extrahead %}
+  {{ super() }}
+  {% if page and page.canonical_url %}
+    {% set title = self.htmltitle() | striptags %}
+    {% set description = page.meta.description or config.site_description %}
+    <meta property="og:title" content="{{ title | e }}">
+    <meta property="og:description" content="{{ description | e }}">
+    <meta property="og:url" content="{{ page.canonical_url | e }}">
+    <meta name="twitter:card" content="summary">
+  {% endif %}
+{% endblock %}
+
 {% block content %}
   {% set markdown = page.file.src_uri | url %}
   <div class="md-content__button md-icon dim-markdown">

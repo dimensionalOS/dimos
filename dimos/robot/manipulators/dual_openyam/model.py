@@ -19,9 +19,7 @@ from pathlib import Path
 from dimos.robot.assets.model import RobotModel
 from dimos.utils.data import LfsPath
 
-# LFS extraction caches by directory name. Version revised artifacts so they cannot
-# silently reuse an obsolete extracted model.
-DUAL_OPENYAM_ARTIFACT = "dual_openyam_abc_box_v2"
+DUAL_OPENYAM_ARTIFACT = "f0c4802e4001a514054f01485828f7e6/dual_openyam_abc_box_v2"
 DUAL_OPENYAM_PACKAGE = LfsPath(DUAL_OPENYAM_ARTIFACT)
 DUAL_OPENYAM_MODEL_PATH = DUAL_OPENYAM_PACKAGE / "dual_openyam.urdf"
 DUAL_OPENYAM_PACKAGE_PATHS: dict[str, Path] = {

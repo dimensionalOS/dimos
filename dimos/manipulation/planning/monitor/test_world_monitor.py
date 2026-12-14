@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -22,7 +23,7 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.manipulation.planning import factory as planning_factory
+from dimos.manipulation.planning.backends.mock import MockMotionBackend
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.monitor import world_monitor as world_monitor_module
 from dimos.manipulation.planning.monitor.world_obstacle_monitor import WorldObstacleMonitor
@@ -46,123 +47,6 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.perception.experimental.object import Object
 from dimos.robot.assets.model import RobotModel
-
-
-class _ScratchContext:
-    def __enter__(self) -> str:
-        return "scratch"
-
-    def __exit__(self, exc_type: object, exc: object, traceback: object) -> bool:
-        return False
-
-
-class FakeWorld:
-    def __init__(self) -> None:
-        self.calls: list[tuple[Any, ...]] = []
-        self.config: RobotModelConfig | None = None
-
-    def load_model(self, config):
-        self.calls.append(("load_model", config))
-        self.config = config
-
-    def get_prepared_model(self):
-        return self.config
-
-    def add_obstacle(self, obstacle):
-        self.calls.append(("add_obstacle", obstacle))
-        return "obstacle-1"
-
-    def remove_obstacle(self, obstacle_id):
-        return True
-
-    def update_obstacle(self, obstacle):
-        self.calls.append(("update_obstacle", obstacle))
-        return True
-
-    def update_obstacle_pose(self, obstacle_id, pose):
-        return True
-
-    def clear_obstacles(self) -> None:
-        return None
-
-    def get_obstacles(self):
-        return []
-
-    def finalize(self) -> None:
-        self.calls.append(("finalize",))
-        return None
-
-    @property
-    def is_finalized(self):
-        return True
-
-    def get_live_context(self):
-        return None
-
-    def scratch_context(self):
-        self.calls.append(("scratch_context", None))
-        return _ScratchContext()
-
-    def sync_from_joint_state(self, joint_state) -> None:
-        return None
-
-    def set_joint_state(self, ctx, joint_state) -> None:
-        self.calls.append(("set_joint_state", ctx, joint_state))
-        return None
-
-    def get_joint_state(self, ctx):
-        if self.config is None:
-            return JointState()
-        return JointState(
-            name=self.config.joint_names, position=[0.0] * len(self.config.joint_names)
-        )
-
-    def is_collision_free(self, ctx):
-        return True
-
-    def get_min_distance(self, ctx):
-        return 0.0
-
-    def check_config_collision_free(self, joint_state):
-        return True
-
-    def check_edge_collision_free(self, start, end, step_size: float = 0.05):
-        return True
-
-    def get_ee_pose(self, ctx):
-        return None
-
-    def get_group_ee_pose(self, ctx, group_id):
-        self.calls.append(("get_group_ee_pose", ctx, group_id))
-        return PoseStamped(position=Vector3(1, 2, 3), orientation=Quaternion([0, 0, 0, 1]))
-
-    def get_link_pose(self, ctx, link_name):
-        return []
-
-    def get_jacobian(self, ctx):
-        return []
-
-    def get_group_jacobian(self, ctx, group_id):
-        self.calls.append(("get_group_jacobian", ctx, group_id))
-        return np.ones((6, 2))
-
-    def get_visualization_url(self):
-        return None
-
-    def initialize(self, session: VisualizationSession) -> None:
-        return None
-
-    def update_state(self, frame: VisualizationStateFrame) -> None:
-        return None
-
-    def animate_trajectory(self, trajectory, duration: float | None = None) -> None:
-        return None
-
-    def cancel_preview_animation(self) -> None:
-        return None
-
-    def close(self) -> None:
-        return None
 
 
 class FakeViz:
@@ -255,31 +139,38 @@ def _three_joint_reordered_group_config() -> RobotModelConfig:
     )
 
 
+def _box(name: str = "box") -> Obstacle:
+    return Obstacle(
+        name=name,
+        obstacle_type=ObstacleType.BOX,
+        pose=PoseStamped(position=Vector3(1, 0, 0)),
+        dimensions=(0.1, 0.1, 0.1),
+    )
+
+
 def test_world_monitor_load_model_records_scene_without_visualization_probe() -> None:
-    fake_world = FakeWorld()
+    backend = MockMotionBackend("world")
     fake_viz = FakeViz()
 
-    monitor = world_monitor_module.WorldMonitor(world=fake_world, visualization=fake_viz)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(backend, visualization=fake_viz)  # type: ignore[arg-type]
 
     config = _robot_config()
     monitor.load_model(config)
-    assert fake_world.calls[0][0] == "load_model"
+    assert backend.model is not None
+    assert backend.model.config is config
     assert fake_viz.calls == []
     assert monitor.planning_scene_info().model.config is config
 
 
 def test_world_monitor_syncs_planning_scene_to_visualization() -> None:
-    fake_world = FakeWorld()
     fake_viz = FakeViz()
 
-    monitor = world_monitor_module.WorldMonitor(world=fake_world, visualization=fake_viz)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"), visualization=fake_viz)  # type: ignore[arg-type]
     config = _robot_config()
     monitor.load_model(config)
     operator = object()
     monitor.finalize(fake_viz, operator=operator)  # type: ignore[arg-type]
-    monitor.add_obstacle(object())  # type: ignore[arg-type]
 
-    assert [call[0] for call in fake_world.calls] == ["load_model", "finalize", "add_obstacle"]
     assert fake_viz.calls[0][0] == "initialize"
     session = fake_viz.calls[0][1]
     assert session.operator is operator
@@ -291,7 +182,7 @@ def test_world_monitor_syncs_planning_scene_to_visualization() -> None:
 
 def test_world_monitor_forwards_raw_trajectory_preview_protocol() -> None:
     fake_viz = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(world=FakeWorld(), visualization=fake_viz)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"), visualization=fake_viz)  # type: ignore[arg-type]
     trajectory = JointTrajectory(joint_names=["j1"], points=[])
 
     assert isinstance(fake_viz, VisualizationSpec)
@@ -305,21 +196,42 @@ def test_world_monitor_forwards_raw_trajectory_preview_protocol() -> None:
     ]
 
 
-def test_world_monitor_forwards_successful_native_obstacle_id() -> None:
-    fake_world = FakeWorld()
-    fake_viz = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world, visualization=fake_viz)  # type: ignore[arg-type]
-    obstacle = object()
+def test_world_monitor_draws_a_carried_obstacle_where_the_robot_has_it() -> None:
+    visualization = FakeViz()
+    backend = MockMotionBackend("world")
+    monitor = world_monitor_module.WorldMonitor(backend, visualization=visualization)  # type: ignore[arg-type]
+    monitor.load_model(_robot_config())
+    backend.set_joint_state(JointState(name=["j1", "j2"], position=[0.0, 0.0]))
+    monitor.get_current_joint_state = lambda: None  # type: ignore[method-assign]
+    monitor.add_obstacle(_box("held"))
 
-    # The native fake returns its owned identifier; the monitor must not derive one.
-    assert monitor.add_obstacle(obstacle) == "obstacle-1"  # type: ignore[arg-type]
-    assert fake_viz.calls[-1] == ("add_vis_obstacle", "obstacle-1", obstacle)
+    def drawn() -> list[tuple[str, float]]:
+        return [
+            (call[1], call[2].position.x)
+            for call in visualization.calls
+            if call[0] == "update_vis_obstacle_pose"
+        ]
+
+    monitor.update_visualization_state()
+    assert drawn() == []
+
+    assert monitor.attach_obstacle("held", "ee")
+    backend.link_poses["ee"] = PoseStamped(position=Vector3(0.3, 0, 0))
+    monitor.update_visualization_state()
+    backend.link_poses["ee"] = PoseStamped(position=Vector3(0.5, 0, 0))
+    monitor.update_visualization_state()
+    # The box sat 1 m ahead of the link when it was attached.
+    assert drawn() == [("held", 1.3), ("held", 1.5)]
+
+    assert monitor.remove_obstacle("held")
+    monitor.update_visualization_state()
+    assert drawn() == [("held", 1.3), ("held", 1.5)]
 
 
 def test_obstacle_monitor_routes_mutations_through_parent_world_monitor(
     mocker: MockerFixture,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(world=FakeWorld())  # type: ignore[arg-type]
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     add_obstacle = mocker.patch.object(parent, "add_obstacle", return_value="parent-id")
     update_obstacle_pose = mocker.patch.object(parent, "update_obstacle_pose", return_value=True)
     remove_obstacle = mocker.patch.object(parent, "remove_obstacle", return_value=True)
@@ -348,43 +260,22 @@ def test_obstacle_monitor_routes_mutations_through_parent_world_monitor(
     remove_obstacle.assert_called_once_with("parent-id")
 
 
-def test_create_planning_specs_wraps_existing_world(mocker: MockerFixture) -> None:
-    fake_world = FakeWorld()
-    fake_kinematics = object()
-    fake_planner = object()
-    fake_parametrizer = object()
-
-    mocker.patch.object(planning_factory, "create_kinematics", return_value=fake_kinematics)
-    mocker.patch.object(planning_factory, "create_planner", return_value=fake_planner)
-    mocker.patch.object(
-        planning_factory,
-        "create_trajectory_parametrizer",
-        return_value=fake_parametrizer,
-    )
-
-    planning_specs = planning_factory.create_planning_specs(world=fake_world)  # type: ignore[arg-type]
-
-    assert planning_specs.world_monitor.world is fake_world
-    assert planning_specs.world_monitor.visualization is None
-    assert planning_specs.kinematics is fake_kinematics
-    assert planning_specs.planner is fake_planner
-    assert planning_specs.trajectory_parametrizer is fake_parametrizer
-
-
 def test_world_monitor_exposes_planning_groups_and_duplicate_names_do_not_mutate() -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
-    monitor.load_model(_robot_config())
+    backend = MockMotionBackend("world")
+    monitor = world_monitor_module.WorldMonitor(backend)
+    config = _robot_config()
+    monitor.load_model(config)
 
     assert [group.id for group in monitor.planning_groups.list()] == ["manipulator"]
     with pytest.raises(ValueError, match="already loaded"):
         monitor.load_model(_robot_config())
-    assert [call[0] for call in fake_world.calls].count("load_model") == 1
+    assert backend.model is not None
+    assert backend.model.config is config
 
 
 def test_world_monitor_invalid_duplicate_group_config_does_not_mutate_backend() -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
+    backend = MockMotionBackend("world")
+    monitor = world_monitor_module.WorldMonitor(backend)
     invalid_config = _robot_config_with_groups(
         [
             PlanningGroupDefinition(
@@ -399,12 +290,12 @@ def test_world_monitor_invalid_duplicate_group_config_does_not_mutate_backend() 
     with pytest.raises(ValueError, match="already registered"):
         monitor.load_model(invalid_config)
 
-    assert [call[0] for call in fake_world.calls].count("load_model") == 0
+    assert backend.model is None
 
 
 def test_world_monitor_invalid_group_joint_name_does_not_mutate_backend() -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
+    backend = MockMotionBackend("world")
+    monitor = world_monitor_module.WorldMonitor(backend)
     invalid_config = _robot_config_with_groups(
         [
             PlanningGroupDefinition(
@@ -419,12 +310,11 @@ def test_world_monitor_invalid_group_joint_name_does_not_mutate_backend() -> Non
     with pytest.raises(ValueError, match="unknown model joints"):
         monitor.load_model(invalid_config)
 
-    assert [call[0] for call in fake_world.calls].count("load_model") == 0
+    assert backend.model is None
 
 
 def test_current_group_joint_state_uses_public_names_in_group_order() -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     monitor.load_model(_three_joint_reordered_group_config())
     monitor.start_state_monitor()
     monitor.on_joint_state(JointState(name=["j1", "j2", "j3"], position=[0.1, 0.2, 0.3]))
@@ -436,8 +326,7 @@ def test_current_group_joint_state_uses_public_names_in_group_order() -> None:
 
 
 def test_current_model_joint_state_rejects_stale_state(mocker) -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     monitor.load_model(_three_joint_reordered_group_config())
     monitor.start_state_monitor()
     monitor.on_joint_state(JointState(name=["j1", "j2", "j3"], position=[1.0, 2.0, 3.0]))
@@ -450,8 +339,7 @@ def test_current_model_joint_state_rejects_stale_state(mocker) -> None:
 
 
 def test_current_group_joint_state_rejects_stale_state(mocker) -> None:
-    stale_world = FakeWorld()
-    stale_monitor = world_monitor_module.WorldMonitor(world=stale_world)  # type: ignore[arg-type]
+    stale_monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     stale_monitor.load_model(_three_joint_reordered_group_config())
     stale_monitor.start_state_monitor()
     stale_monitor.on_joint_state(JointState(name=["j1", "j2", "j3"], position=[0.1, 0.2, 0.3]))
@@ -461,20 +349,25 @@ def test_current_group_joint_state_rejects_stale_state(mocker) -> None:
         stale_monitor.current_group_joint_state("manipulator")
 
 
-def test_group_ee_pose_uses_current_state_when_no_joint_state_is_provided() -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
+def test_group_ee_pose_uses_current_state_when_no_joint_state_is_provided(
+    mocker: MockerFixture,
+) -> None:
+    backend = MockMotionBackend("world")
+    backend.link_poses["ee"] = PoseStamped(position=Vector3(1, 2, 3))
+    monitor = world_monitor_module.WorldMonitor(backend)
     monitor.load_model(_three_joint_reordered_group_config())
     monitor.start_state_monitor()
     monitor.on_joint_state(JointState(ts=123.5, name=["j1", "j2", "j3"], position=[0.1, 0.2, 0.3]))
+    link_pose = mocker.spy(backend, "get_link_pose")
 
     pose = monitor.get_group_ee_pose("manipulator")
 
-    set_calls = [call for call in fake_world.calls if call[0] == "set_joint_state"]
-    assert set_calls[0][2].name == ["j1", "j2", "j3"]
-    assert set_calls[0][2].position == [0.1, 0.2, 0.3]
+    link, state = link_pose.call_args.args
+    assert link == "ee"
+    assert state.name == ["j1", "j2", "j3"]
+    assert state.position == [0.1, 0.2, 0.3]
+    assert state.ts == 123.5
     assert pose.position.x == 1
-    assert pose.ts == 123.5
 
     snapshot = monitor.get_current_joint_state()
     assert snapshot is not None
@@ -486,8 +379,7 @@ def test_group_ee_pose_uses_current_state_when_no_joint_state_is_provided() -> N
 
 
 def test_group_ee_pose_without_joint_state_rejects_stale_state(mocker) -> None:
-    stale_world = FakeWorld()
-    stale_monitor = world_monitor_module.WorldMonitor(world=stale_world)  # type: ignore[arg-type]
+    stale_monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     stale_monitor.load_model(_three_joint_reordered_group_config())
     stale_monitor.start_state_monitor()
     stale_monitor.on_joint_state(JointState(name=["j1", "j2", "j3"], position=[0.1, 0.2, 0.3]))
@@ -497,141 +389,76 @@ def test_group_ee_pose_without_joint_state_rejects_stale_state(mocker) -> None:
         stale_monitor.get_group_ee_pose("manipulator")
 
 
-def test_group_kinematics_with_full_state_does_not_require_current_state() -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
+def test_group_kinematics_with_full_state_does_not_require_current_state(
+    mocker: MockerFixture,
+) -> None:
+    backend = MockMotionBackend("world")
+    backend.link_poses["ee"] = PoseStamped(position=Vector3(1, 2, 3))
+    monitor = world_monitor_module.WorldMonitor(backend)
     monitor.load_model(_three_joint_reordered_group_config())
+    link_pose = mocker.spy(backend, "get_link_pose")
 
     pose = monitor.get_group_ee_pose(
         "manipulator",
         JointState(name=["j1", "j2", "j3"], position=[0.1, 0.2, 0.3]),
     )
 
-    set_calls = [call for call in fake_world.calls if call[0] == "set_joint_state"]
-    assert set_calls[0][2].name == ["j1", "j2", "j3"]
-    assert set_calls[0][2].position == [0.1, 0.2, 0.3]
+    _, state = link_pose.call_args.args
+    assert state.name == ["j1", "j2", "j3"]
+    assert state.position == [0.1, 0.2, 0.3]
     assert pose.position.x == 1
-
-
-def test_group_kinematics_route_full_state_to_backend() -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
-    monitor.load_model(_three_joint_reordered_group_config())
-
-    pose = monitor.get_group_ee_pose(
-        "manipulator",
-        JointState(name=["j1", "j2", "j3"], position=[0.9, 0.8, 0.3]),
-    )
-    jacobian = monitor.get_group_jacobian(
-        "manipulator",
-        JointState(name=["j1", "j2", "j3"], position=[0.4, 0.3, 0.3]),
-    )
-
-    set_calls = [call for call in fake_world.calls if call[0] == "set_joint_state"]
-    assert set_calls[0][2].name == ["j1", "j2", "j3"]
-    assert set_calls[0][2].position == [0.9, 0.8, 0.3]
-    assert set_calls[1][2].name == ["j1", "j2", "j3"]
-    assert set_calls[1][2].position == [0.4, 0.3, 0.3]
-    assert pose.position.x == 1
-    assert jacobian.shape == (6, 2)
-    assert ("get_group_ee_pose", "scratch", "manipulator") in fake_world.calls
-    assert ("get_group_jacobian", "scratch", "manipulator") in fake_world.calls
-
-
-def test_convenience_wrappers_fail_for_no_pose_and_ambiguous_pose_groups() -> None:
-    fake_world = FakeWorld()
-    monitor = world_monitor_module.WorldMonitor(world=fake_world)  # type: ignore[arg-type]
-    monitor.load_model(
-        _robot_config_with_groups(
-            [PlanningGroupDefinition(name="base", joint_names=("j1",), base_link="base")]
-        )
-    )
-    with pytest.raises(ValueError, match="no unique pose-targetable"):
-        monitor.get_ee_pose(JointState(name=["j1", "j2"], position=[0.0, 0.0]))
-
-    fake_world2 = FakeWorld()
-    monitor2 = world_monitor_module.WorldMonitor(world=fake_world2)  # type: ignore[arg-type]
-    monitor2.load_model(
-        _robot_config_with_groups(
-            [
-                PlanningGroupDefinition(
-                    name="a", joint_names=("j1",), base_link="base", tip_link="ee1"
-                ),
-                PlanningGroupDefinition(
-                    name="b", joint_names=("j2",), base_link="base", tip_link="ee2"
-                ),
-            ]
-        )
-    )
-    with pytest.raises(ValueError, match="pose-targetable planning groups"):
-        monitor2.get_jacobian(JointState(name=["j1", "j2"], position=[0.0, 0.0]))
 
 
 def test_world_monitor_obstacle_mutations_cover_failure_and_visualization_errors(
     mocker: MockerFixture,
 ) -> None:
-    world = FakeWorld()
     viz = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(world=world, visualization=viz)  # type: ignore[arg-type]
-    obstacle = object()
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"), visualization=viz)  # type: ignore[arg-type]
+    obstacle = _box()
 
-    mocker.patch.object(world, "add_obstacle", return_value="")
-    assert monitor.add_obstacle(obstacle) == ""  # type: ignore[arg-type]
-    assert viz.calls == []
-
-    mocker.patch.object(world, "add_obstacle", return_value="accepted")
     mocker.patch.object(viz, "add_vis_obstacle", side_effect=RuntimeError("renderer unavailable"))
-    assert monitor.add_obstacle(obstacle) == "accepted"  # type: ignore[arg-type]
+    assert monitor.add_obstacle(obstacle) == "box"
+    assert monitor.add_obstacle(obstacle) == ""
 
-    remove = mocker.patch.object(world, "remove_obstacle", side_effect=[False, True])
     mocker.patch.object(
         viz, "remove_vis_obstacle", side_effect=RuntimeError("renderer unavailable")
     )
     assert monitor.remove_obstacle("missing") is False
-    assert monitor.remove_obstacle("accepted") is True
-    assert remove.call_count == 2
+    assert monitor.remove_obstacle("box") is True
+    assert monitor.get_obstacles() == []
 
 
-def test_world_monitor_updates_obstacle_pose_with_backend_result(mocker: MockerFixture) -> None:
-    world = FakeWorld()
+def test_obstacle_changes_reach_the_viewer_only_after_the_backend_accepts_them() -> None:
+    backend = MockMotionBackend("world")
     viz = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(world=world, visualization=viz)  # type: ignore[arg-type]
-    pose = PoseStamped(position=Vector3(1, 2, 3), orientation=Quaternion([0, 0, 0, 1]))
-    update = mocker.patch.object(world, "update_obstacle_pose", side_effect=[True, False])
+    monitor = world_monitor_module.WorldMonitor(backend, visualization=viz)  # type: ignore[arg-type]
+    monitor.load_model(_robot_config())
+    box = _box()
+    monitor.add_obstacle(box)
+    viz.calls.clear()
 
-    assert monitor.update_obstacle_pose("obstacle-id", pose) is True
-    assert monitor.update_obstacle_pose("obstacle-id", pose) is False
-    assert update.call_args_list == [
-        mocker.call("obstacle-id", pose),
-        mocker.call("obstacle-id", pose),
-    ]
-    assert viz.calls == [("update_vis_obstacle_pose", "obstacle-id", pose)]
+    with pytest.raises(ValueError, match="positive"):
+        monitor.update_obstacle(replace(box, dimensions=(-1.0, 1.0, 1.0)))
+    [kept] = monitor.get_obstacles()
+    assert kept == box
+    assert viz.calls == []
 
+    pose = PoseStamped(position=Vector3(2, 0, 0))
+    assert monitor.update_obstacle_pose("box", pose) is True
+    [moved] = monitor.get_obstacles()
+    assert moved.pose == pose
+    assert moved.dimensions == box.dimensions
+    assert backend.obstacles["box"] == moved
+    assert viz.calls == [("update_vis_obstacle_pose", "box", pose)]
+    assert monitor.update_obstacle_pose("missing", pose) is False
 
-def test_world_monitor_forwards_only_successful_complete_updates(
-    mocker: MockerFixture,
-) -> None:
-    world = FakeWorld()
-    viz = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(world=world, visualization=viz)  # type: ignore[arg-type]
-    obstacle = Obstacle(
-        name="box",
-        obstacle_type=ObstacleType.BOX,
-        pose=PoseStamped(),
-        dimensions=(1.0, 1.0, 1.0),
-    )
-    update = mocker.patch.object(world, "update_obstacle", side_effect=[True, False])
-
-    assert monitor.update_obstacle(obstacle) is True
-    assert monitor.update_obstacle(obstacle) is False
-    assert update.call_count == 2
-    assert viz.calls == [("update_vis_obstacle", obstacle)]
+    assert monitor.get_link_pose("no_such_link", JointState(name=["j1", "j2"])) is None
 
 
 def test_obstacle_monitor_routes_complete_and_rejects_incomplete_updates(
     mocker: MockerFixture,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(world=FakeWorld())  # type: ignore[arg-type]
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     add = mocker.patch.object(parent, "add_obstacle", return_value="world-id")
     full_update = mocker.patch.object(parent, "update_obstacle", return_value=True)
     pose_update = mocker.patch.object(parent, "update_obstacle_pose", return_value=True)
@@ -680,7 +507,7 @@ def test_obstacle_monitor_routes_complete_and_rejects_incomplete_updates(
 def test_obstacle_monitor_adds_complete_unknown_update_and_stops_on_failed_updates(
     mocker: MockerFixture,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(world=FakeWorld())  # type: ignore[arg-type]
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     add = mocker.patch.object(parent, "add_obstacle", return_value="world-id")
     full_update = mocker.patch.object(parent, "update_obstacle", return_value=False)
     pose_update = mocker.patch.object(parent, "update_obstacle_pose", return_value=False)
@@ -720,9 +547,9 @@ def test_obstacle_monitor_adds_complete_unknown_update_and_stops_on_failed_updat
 def test_world_monitor_clear_updates_world_tracking_and_survives_visualization_error(
     mocker: MockerFixture,
 ) -> None:
-    world = FakeWorld()
+    backend = MockMotionBackend("world")
     viz = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(world=world, visualization=viz)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(backend, visualization=viz)  # type: ignore[arg-type]
     monitor.start_obstacle_monitor()
     obstacle_monitor = monitor.obstacle_monitor
     assert obstacle_monitor is not None
@@ -745,21 +572,21 @@ def test_world_monitor_clear_updates_world_tracking_and_survives_visualization_e
     )
     obstacle_monitor.on_detections([detection])  # type: ignore[arg-type]
     assert obstacle_monitor.get_obstacle_count() == 2
-    clear_world = mocker.patch.object(world, "clear_obstacles")
     mocker.patch.object(
         viz, "clear_vis_obstacles", side_effect=RuntimeError("renderer unavailable")
     )
 
     monitor.clear_obstacles()
 
-    clear_world.assert_called_once_with()
+    assert backend.obstacles == {}
+    assert monitor.get_obstacles() == []
     assert obstacle_monitor.get_obstacle_count() == 0
 
 
 def test_world_monitor_routes_obstacle_sources_and_empty_monitor_operations(
     mocker: MockerFixture,
 ) -> None:
-    monitor = world_monitor_module.WorldMonitor(world=FakeWorld())  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     detections = [object()]
     objects = [object()]
 
@@ -794,7 +621,7 @@ def test_world_monitor_routes_obstacle_sources_and_empty_monitor_operations(
 def test_world_obstacle_monitor_rejects_invalid_add_and_handles_update_and_callbacks(
     mocker: MockerFixture,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(world=FakeWorld())  # type: ignore[arg-type]
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     parent.start_obstacle_monitor()
     obstacle_monitor = parent.obstacle_monitor
     assert obstacle_monitor is not None
@@ -831,7 +658,7 @@ def test_world_obstacle_monitor_detection_add_update_and_stale_cleanup(
     mocker: MockerFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(world=FakeWorld())  # type: ignore[arg-type]
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     parent.start_obstacle_monitor()
     obstacle_monitor = parent.obstacle_monitor
     assert obstacle_monitor is not None
@@ -883,7 +710,7 @@ def test_mesh_obstacle_is_placed_at_the_hull_centroid_without_the_bbox_rotation(
     mocker: MockerFixture,
 ) -> None:
     monkeypatch.setattr(mesh_utils, "_CACHE_DIR", tmp_path / "derived" / "drake_meshes")
-    parent = world_monitor_module.WorldMonitor(world=FakeWorld())  # type: ignore[arg-type]
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     add_obstacle = mocker.patch.object(parent, "add_obstacle", return_value="parent-id")
 
     points = _tilted_box_cloud()

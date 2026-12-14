@@ -34,7 +34,14 @@ INTROSPECT_TIMEOUT_S = 180.0
 INTROSPECT_CACHE_S = 600.0
 
 # watchers: a run that crashed leaves its registry file behind, so no file event says it ended; this finds it
+# TODO(core): drop this poll once a run announces its end on the bus (e.g. a coordinator liveliness token the gateway
+# subscribes to): a crash then ends the token, no timer needed
 STALE_RUN_CHECK_S = 5.0
+# modules: how often the running blueprint's module list is compared with the last one (a `modules` event per change);
+# the coordinator tells no outside process when one is deployed or removed
+# TODO(core): drop this poll once the coordinator publishes its module set on the bus when it changes (in
+# _send_on_system_modules, which runs after every load, unload and restart); events.watch_modules then just forwards it
+MODULES_CHECK_S = 1.0
 # watchers: file changes are grouped into one batch for at most this long (awatch's default)
 FILE_EVENT_DEBOUNCE_MS = 1_600
 
@@ -78,3 +85,12 @@ ACCOUNT_CACHE_S = 20.0
 # cloud account: reading the login touches the OS keyring, which can stall; past this the request
 # answers with an error instead of never answering at all
 ACCOUNT_TIMEOUT_S = 15.0
+
+# choices: up to this many options show side by side as buttons, more in a dropdown (annotations.yaml can say either)
+MOST_BUTTONS = 4
+
+# a saved scan in an older format reads as never scanned (2: modules carry rpcs, not skills; 3: blueprints carry choices)
+SCAN_FORMAT = 3
+
+# choices: options that read as a yes/no switch show as a checkbox
+SWITCHES = ({"off", "on"}, {"false", "true"})
