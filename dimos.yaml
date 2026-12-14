@@ -722,9 +722,12 @@ provides:
     /active/modules/{id}/rpcs/{name}:
       post:
         description: >-
-          Call the RPC with {args?, kwargs?}: {ok, result, error}. Any RPC the instance has, including the base-class
-          ones (get_config, ...) its listing leaves out. For buttons: called directly, not through MCP, so skills'
-          capability holds don't apply; agents use the python API.
+          Call the RPC with {args?, kwargs?, timeout?}: {ok, result, error}. Any RPC the instance has, including the
+          base-class ones (get_config, ...) its listing leaves out. For buttons: called directly, not through MCP, so
+          skills' capability holds don't apply; agents use the python API. With Content-Type application/cbor the body
+          is dimos's CBOR (dimos/protocol/encode/cbor.py) of {args?, kwargs?, timeout?} and the answer its CBOR of
+          {result, error}: messages travel as their LCM bytes, and error is null or {type_name, type_module, args,
+          traceback}.
         parameters:
           - name: id
             in: path
@@ -743,6 +746,10 @@ provides:
               application/json:
                 schema:
                   $ref: '#/components/schemas/CallResult'
+              application/cbor:
+                schema:
+                  type: string
+                  format: binary
           '422':
             description: Validation Error
             content:
@@ -1510,27 +1517,6 @@ provides:
         - global
         - modules
         title: BlueprintSchema
-      CallRequest:
-        properties:
-          args:
-            items:
-              $ref: '#/components/schemas/JsonValue'
-            type: array
-            title: Args
-            default: []
-          kwargs:
-            additionalProperties:
-              $ref: '#/components/schemas/JsonValue'
-            type: object
-            title: Kwargs
-            default: {}
-          timeout:
-            anyOf:
-            - type: number
-            - type: 'null'
-            title: Timeout
-        type: object
-        title: CallRequest
       CallResult:
         properties:
           ok:
