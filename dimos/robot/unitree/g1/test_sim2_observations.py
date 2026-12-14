@@ -51,6 +51,7 @@ pytestmark = pytest.mark.self_hosted
 
 @pytest.fixture
 def deployed_g1(tmp_path, monkeypatch):
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     blueprint = unitree_g1_sim2.global_config(zenoh_domain="sim2-g1-" + uuid.uuid4().hex).solidify()
