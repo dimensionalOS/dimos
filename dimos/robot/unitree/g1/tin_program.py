@@ -681,7 +681,7 @@ class TinTransfer(PoseProgram):
         delta = np.asarray(obs.object_position) - self.destination
         if np.linalg.norm(delta[:2]) > 0.065:
             raise ValueError("Tin no longer above the selected landing")
-        if obs.support_force >= 0.4:
+        if obs.measured_support >= 0.4:
             return None
         if self._adjustments >= 24 or self._bias[2] < -0.32:
             raise ValueError("Unable to reach sustained support. Holding the tin")
@@ -787,7 +787,7 @@ class TinTransfer(PoseProgram):
 
     def _on_pickup_spot(self, reading: ObjectObservation) -> bool:
         return bool(
-            1 <= reading.support_force <= 2.7
+            1 <= reading.measured_support <= 2.7
             and abs(reading.clearance) <= 0.003
             and np.linalg.norm(np.asarray(reading.object_position) - self.pickup) <= 0.003
         )
@@ -1063,7 +1063,7 @@ class TinTransfer(PoseProgram):
                 and 0.011 < abs(side) <= 0.020
                 and 0.170 <= x <= 0.198
                 and 0.145 <= depth <= 0.164
-                and 1 <= reading.support_force <= 2.7
+                and 1 <= reading.measured_support <= 2.7
                 and abs(reading.clearance) <= 0.003
                 and np.linalg.norm(np.subtract(reading.object_position, self.pickup)) <= 0.004
             ):
@@ -1093,7 +1093,7 @@ class TinTransfer(PoseProgram):
                     or abs(side) > 0.011
                     or reading.robot_force is None
                     or not 0 <= reading.robot_force < 0.15
-                    or not 1 <= reading.support_force <= 2.7
+                    or not 1 <= reading.measured_support <= 2.7
                     or abs(reading.clearance) > 0.003
                 ):
                     edge = "palm" if depth < 0.152 else "fingertip edge"
@@ -1177,7 +1177,7 @@ class TinTransfer(PoseProgram):
             or abs(across) > 0.012
             or reading.robot_force is None
             or not 0 <= reading.robot_force < 0.15
-            or not 1.0 <= reading.support_force <= 2.7
+            or not 1.0 <= reading.measured_support <= 2.7
             or abs(reading.clearance) > 0.003
         ):
             raise ValueError(
@@ -1209,13 +1209,13 @@ class TinTransfer(PoseProgram):
         minimum = 6.0 if self.phase == "close" else 3.0
         pinched = reading.finger_forces[self.tin.hand] >= minimum
         if self.phase in ("lift", "move") or (
-            self.phase == "place" and reading.support_force < 0.4
+            self.phase == "place" and reading.measured_support < 0.4
         ):
             if not pinched:
                 raise ValueError("Opposing tin contacts lost. Holding the last pose")
-        if self.phase == "move" and (reading.support_force > 0.4 or reading.clearance < 0.018):
+        if self.phase == "move" and (reading.measured_support > 0.4 or reading.clearance < 0.018):
             raise ValueError("Tin lost clearance during transport")
-        if self.waiting and (reading.support_force > 0.4 or reading.clearance < 0.018):
+        if self.waiting and (reading.measured_support > 0.4 or reading.clearance < 0.018):
             raise ValueError("Tin lost clearance during the hold")
         self._held_since = (
             (self._held_since if self._held_since is not None else reading.time)
@@ -1224,7 +1224,7 @@ class TinTransfer(PoseProgram):
         )
         supported = (
             self.phase == "place"
-            and reading.support_force >= 0.4
+            and reading.measured_support >= 0.4
             and abs(reading.clearance) <= 0.003
         )
         self._support_since = (
@@ -1281,7 +1281,7 @@ class TinTransfer(PoseProgram):
                     raise ValueError("Cannot verify 150 ms of continuous pinch before lift")
                 return None
         elif self.phase == "lift" and self.destination is None:
-            if observation.clearance < 0.025 or observation.support_force > 0.4:
+            if observation.clearance < 0.025 or observation.measured_support > 0.4:
                 raise ValueError("Pinch did not lift the tin 25 mm clear of the table")
             self.waiting = True
             return None
@@ -1311,13 +1311,13 @@ class TinTransfer(PoseProgram):
                 raise ValueError("Tin missed the selected spot. Holding the grasp")
             if self._final_depth is not None:
                 depth, self._final_depth = self._final_depth, None
-                if observation.support_force < 0.15 and observation.clearance > 0.001:
+                if observation.measured_support < 0.15 and observation.clearance > 0.001:
                     self._lowering = depth
                     self._support_since = None
                     return self._update(now, 2.7, correction=True)
             if (
                 not self.carried
-                and 0.1 < observation.support_force < 0.8
+                and 0.1 < observation.measured_support < 0.8
                 and abs(observation.clearance) <= 0.003
                 and self._lowering < 0.007
             ):
@@ -1330,7 +1330,7 @@ class TinTransfer(PoseProgram):
                 # Close a residual gap progressively while maintaining the
                 # pinch. Never open in the air or extend the reach endlessly.
                 if (
-                    observation.support_force < 0.15
+                    observation.measured_support < 0.15
                     and (
                         0.001 < observation.clearance <= 0.016
                         or (now > self.reference_end + 0.65 and 0 < observation.clearance <= 0.001)
@@ -1345,7 +1345,7 @@ class TinTransfer(PoseProgram):
                     raise ValueError("No sustained table support. Holding the grasp")
                 return None
         elif self.phase == "release":
-            if observation.robot_force is None or observation.support_force < 1:
+            if observation.robot_force is None or observation.measured_support < 1:
                 raise ValueError("Tin has not separated onto the table")
             # A relaxed wrist can leave just a few millimetres between the
             # rim and one pad, even at zero contact force. Centre once with

@@ -24,6 +24,7 @@ from scipy.spatial.transform import Rotation
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory
 from dimos.manipulation.grasping.rim import RimApproach
+from dimos.manipulation.grasping.tote import TransferRoles
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage
 from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT, TASK_ROOT
@@ -62,6 +63,11 @@ class PickupSite:
     label: str
     center: tuple[float, float]
     half_turn: bool = False
+    roles: TransferRoles | None = None
+
+    @classmethod
+    def surveyed(cls, roles: TransferRoles) -> "PickupSite":
+        return cls(roles.item, roles.item_name, PICKUP_XY, roles=roles)
 
     def in_scene(self, point: FloatArray) -> FloatArray:
         if not self.half_turn and self.center == PICKUP_XY:
@@ -84,11 +90,21 @@ class PickupSite:
     def target(self, key: str) -> str:
         # Preserve existing routine IDs. An old action must never pick or
         # place another tote just because the operator walked around the table.
+        if self.roles:
+            if key == "table":
+                return self.roles.source
+            if key == "counter":
+                return self.roles.destination
         return key if self == SAND else f"{self.tote}/{key}"
 
     def key(self, target: str) -> str:
         if target == self.tote:
             return target
+        if self.roles:
+            if target == self.roles.source:
+                return "table"
+            if target == self.roles.destination:
+                return "counter"
         key = target.rsplit("/", 1)[-1]
         if not key or key.startswith("tote_") or self.target(key) != target:
             raise ValueError("This target belongs to another pickup")
@@ -228,6 +244,24 @@ class Measurement:
     @property
     def speed(self) -> float:
         return hypot(*self.velocity)
+
+    @property
+    def destination(self) -> WorkSurface | None:
+        if self.table_fixture is None:
+            return COUNTER
+        return self.table_fixture.delivery.surface if self.table_fixture.delivery else None
+
+    @property
+    def at_destination(self) -> bool:
+        return self.surface is not None and self.surface == self.destination
+
+    @property
+    def landing(self) -> FloatArray:
+        if self.table_fixture is None:
+            return TASK_COUNTER
+        if not self.table_fixture.delivery:
+            raise ValueError("This survey has no reviewed delivery surface")
+        return np.asarray(self.table_fixture.delivery.goal)
 
     def evidence(
         self,
@@ -396,9 +430,9 @@ class Measurement:
         # counter, away from the sink and jars. Do not reuse the delivery test
         # for this decision, or use these bounds to declare a delivery.
         return bool(
-            self.table_fixture is None
-            and np.all(np.abs(position - TASK_COUNTER) <= (0.08, 0.06, 0.012))
-            and obs.support_force >= 6.0
+            self.at_destination
+            and np.all(np.abs(position - self.landing) <= (0.08, 0.06, 0.012))
+            and obs.supported(6)
             and self.released_at(position, COUNTER_QUAT, hands_clear=False)
             and not self.blocked(position, position)
         )
@@ -415,8 +449,8 @@ class Measurement:
             < 0.15
             and self.speed <= 0.02
             and self.spin <= 0.1
-            and (not hands_clear or self.robot_force <= 0.5)
-            and obs.support_force >= 1.0
+            and (not hands_clear or (self.robot_force <= 0.5 and obs.released))
+            and obs.supported()
         )
 
 
@@ -486,9 +520,9 @@ class Station:
     def admission(
         self, root: FloatArray, quat: FloatArray, evidence: Measurement, *, releasing: bool = False
     ) -> str | None:
-        if releasing and evidence.observation.support_force < 6:
+        if releasing and not evidence.observation.supported(6):
             return "Cannot release until the tote is resting on the support"
-        if (not releasing and evidence.robot_force > 0.5) or evidence.observation.support_force < 1:
+        if (not releasing and evidence.robot_force > 0.5) or not evidence.observation.supported():
             return "Step requires clear hands and a supported tote"
         if evidence.spin > 0.1 or evidence.speed > 0.02:
             return "Wait for the tote to settle"

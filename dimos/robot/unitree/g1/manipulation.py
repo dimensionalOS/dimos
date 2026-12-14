@@ -34,18 +34,50 @@ COUNTER_DURATION = 150.0
 class ObjectObservation:
     """Current object/contact evidence in the program's clock and world frame.
 
-    Forces are measured opposing-finger forces in N, clearance is the lowest
-    collision point above the reference support in m. These are privileged simulator
-    inputs until a real perception/contact binding is separately qualified.
+    For contact instrumentation, forces are in N. The RGB-D path estimates pad
+    loading from motor effort. It can classify support from height and motion,
+    but cannot measure table force. None is never treated as zero force.
     """
 
     time: float
     object_position: tuple[float, float, float]
     finger_forces: tuple[float, float]
-    support_force: float
+    support_force: float | None
     clearance: float
     object_orientation: tuple[float, float, float, float] | None = None
     robot_force: float | None = None
+    visual_support: Literal["resting", "clear", "unknown"] = "unknown"
+    jaws_open: bool | None = None
+
+    @property
+    def released(self) -> bool:
+        """A low motor effort alone is ambiguous during motion or an empty closure."""
+        if self.robot_force is not None:
+            return 0 <= self.robot_force <= 0.5
+        return self.jaws_open is True and max(self.finger_forces) <= 0.5
+
+    @property
+    def measured_support(self) -> float:
+        """Force-specific tasks and the independent grader require a force reading."""
+        if self.support_force is None:
+            raise ValueError("This operation requires measured support force")
+        return self.support_force
+
+    def supported(self, minimum_n: float = 1.0) -> bool:
+        if self.support_force is None:
+            return self.visual_support == "resting"
+        return self.support_force >= minimum_n
+
+    def clear_of_support(self) -> bool:
+        if self.support_force is None:
+            return self.visual_support == "clear"
+        return self.support_force <= 0.5
+
+    @property
+    def support_detail(self) -> str:
+        if self.support_force is None:
+            return f"{self.visual_support} (vision)"
+        return f"{self.support_force:.1f} N"
 
 
 @dataclass(frozen=True)

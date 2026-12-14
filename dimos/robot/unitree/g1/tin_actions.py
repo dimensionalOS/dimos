@@ -82,7 +82,10 @@ def _tilted(m: Measurement, degrees: float, sideways: bool = False) -> bool:
 def _supported(m: Measurement) -> bool:
     obs = m.observation
     return (
-        1.0 <= obs.support_force <= 2.7 and m.speed < 0.02 and m.spin < 0.22 and m.robot_force < 0.2
+        1.0 <= obs.measured_support <= 2.7
+        and m.speed < 0.02
+        and m.spin < 0.22
+        and m.robot_force < 0.2
     )
 
 
@@ -139,7 +142,8 @@ def _detached(m: Measurement) -> bool:
         # Bound both centre and rim speeds. A cylinder rolling at 14 mm/s
         # already exceeds the angular limit for an upright placement.
         return (
-            1.0 <= m.observation.support_force <= 2.7 and max(m.speed, m.spin * DIAMETER / 2) < 0.02
+            1.0 <= m.observation.measured_support <= 2.7
+            and max(m.speed, m.spin * DIAMETER / 2) < 0.02
         )
     return _supported(m)
 
@@ -403,7 +407,7 @@ class TinActions:
             return False
         return (
             abs(m.observation.clearance) < 0.003
-            and 1 <= m.observation.support_force <= 6
+            and 1 <= m.observation.measured_support <= 6
             and m.robot_force - m.pad_loads[tin.hand] <= 0.2
             and m.speed < 0.02
             and m.spin < 0.22
@@ -533,13 +537,13 @@ class TinActions:
             phase = self.execution.program.phase
             if blocked := self._withdrawal_obstacle(self.selected, m):
                 raise ValueError(blocked)
-            if phase == "prepare" and m.observation.support_force < 1:
+            if phase == "prepare" and m.observation.measured_support < 1:
                 raise ValueError("Support changed before releasing the tin")
             if phase == "unload":
                 if (
                     m.observation.finger_forces[hand] > 0.2
                     or m.robot_force > 3
-                    or not 1 <= m.observation.support_force <= 6
+                    or not 1 <= m.observation.measured_support <= 6
                     or abs(m.observation.clearance) > 0.003
                     or np.linalg.norm(delta) > 0.004
                     or _tilted(m, 4)
@@ -579,14 +583,14 @@ class TinActions:
             elif np.linalg.norm(delta) > 0.006:
                 raise ValueError("Tin moved before finger contact")
         if transfer:
-            if m.observation.support_force > 12:
+            if m.observation.measured_support > 12:
                 raise ValueError(
-                    f"Support load {m.observation.support_force:.1f} N exceeded 12 N during {transfer.phase}"
+                    f"Support load {m.observation.measured_support:.1f} N exceeded 12 N during {transfer.phase}"
                 )
             if transfer.carried or (transfer.place_here and transfer.destination is not None):
                 if transfer.waiting:
                     grip = m.observation.finger_forces[hand]
-                    support = m.observation.support_force
+                    support = m.observation.measured_support
                     if grip < 3:
                         raise ValueError(f"Grasp interrupted. Opposing grip {grip:.2f} N below 3 N")
                     if support > 0.4:
@@ -730,7 +734,7 @@ class TinActions:
                 if (
                     reading.finger_forces[held.tin.hand] < 3
                     or reading.clearance < 0.018
-                    or reading.support_force > 0.4
+                    or reading.measured_support > 0.4
                 ):
                     reason = reason or "A suspended tin with opposing finger contact is required"
             elif not self._stable():
@@ -1428,8 +1432,8 @@ class TinActions:
             return "Checking stance and hand clearance"
         if self.transfer:
             obs = self.latest[self.selected.name].observation
-            return f"{self.selected.label} · {obs.clearance * 1000:.0f} mm clear · {obs.finger_forces[self.selected.hand]:.1f} N grip · {obs.support_force:.1f} N support"
-        return f"{self.selected.label} · {self._displacement() * 100:.1f} cm · {self.latest[self.selected.name].observation.support_force:.1f} N support"
+            return f"{self.selected.label} · {obs.clearance * 1000:.0f} mm clear · {obs.finger_forces[self.selected.hand]:.1f} N grip · {obs.measured_support:.1f} N support"
+        return f"{self.selected.label} · {self._displacement() * 100:.1f} cm · {self.latest[self.selected.name].observation.measured_support:.1f} N support"
 
     def _result(self, actual: KeypointPoses | None) -> str | None:
         assert self.execution and self.current

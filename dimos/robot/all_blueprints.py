@@ -482,6 +482,7 @@ all_modules = {
     "web-xr-teleop-module": "dimos.teleop.webxr.module.WebXRTeleopModule",
     "webcam-module": "dimos.hardware.sensors.camera.module.WebcamModule",
     "websocket-vis-module": "dimos.web.websocket_vis.websocket_vis_module.WebsocketVisModule",
+    "workspace-localizer": "dimos.robot.unitree.g1.workspace_localizer.WorkspaceLocalizer",
     "world-belief-module": "dimos.experimental.world_belief.worldbelief_module.WorldBeliefModule",
     "world-belief-recorder": "dimos.experimental.world_belief.worldbelief_recorder.WorldBeliefRecorder",
     "wrist-camera": "dimos.teleop.hosted.blueprints.cloudflare.WristCamera",
