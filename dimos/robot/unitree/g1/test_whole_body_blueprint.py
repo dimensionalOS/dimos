@@ -263,8 +263,16 @@ def test_hardware_measurements_do_not_mix_with_head_camera_or_activate_hands(sta
         [
             "--realsensecamera.serial-number=12345678",
             "--overhead-realsensecamera.serial-number=98765432",
+            "--g1sonicrecorder.record-workspace-images=true",
+            "--workspacelocalizer.table-fixture=/tmp/office/layout.json",
+            "--workspacelocalizer.calibration-file=/tmp/office/registration/rig.json",
         ],
         global_overrides={"transport": "zenoh"},
     )
     assert parsed.module_kwargs("realsensecamera")["serial_number"] == "12345678"
     assert parsed.module_kwargs(overhead)["serial_number"] == "98765432"
+    assert parsed.module_kwargs("g1sonicrecorder")["record_workspace_images"]
+    localizer = parsed.module_kwargs("workspacelocalizer")
+    assert str(localizer["table_fixture"]) == "/tmp/office/layout.json"
+    assert str(localizer["calibration_file"]) == "/tmp/office/registration/rig.json"
+    assert atoms["workspacelocalizer"].kwargs["allow_unregistered_capture"] == (stage == "shadow")

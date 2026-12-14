@@ -6,8 +6,14 @@ meta-blueprint has three simulation choices:
 are simulation configurations. Global supports native sparse wrist/torso targets
 and an optional SONIC motion planner. Local uses the shared planner with continuous
 waist and arm constraints. Both keep the same coordinator, grippers, recording
-bindings and shared stop. Physical-headset acceptance and hardware deployment
-remain pending.
+bindings and shared stop.
+
+For **pick, carry and place using camera feedback**, start with the
+[surveyed workspace experiment](/docs/usage/g1-workspace.md). The kitchen
+GlobalMocap configuration defaults to this path. It uses a fixed RGB-D view
+and a reviewed small tote. The same blueprint has a Linux hardware branch
+for feedback-only commissioning and an explicitly gated supported stand.
+Physical deployment and headset acceptance remain pending.
 
 For the G1 simulation, use the repository lockfile. The meta-blueprint imports
 the Dex1 hardware driver while resolving the available choices. This requires
@@ -35,8 +41,8 @@ The package dependency temporarily pins the
 The packaging fix makes `evdev` Linux-only, uses pinned native dependencies for wheel builds
 and prevents recursive copies from the build machine's system library tree.
 It does not replace the inference implementation. Remove the fork dependency
-when an upstream release includes these fixes. Linux wheel/robot qualification
-is still pending.
+when an upstream release includes these fixes. A Linux arm64 install has
+been exercised in a VM. The target robot still needs qualification.
 
 `dimos.control.holosoma.policy.Tracker` uses the upstream in-process `Policy`
 API. It has no robot transport or control thread. The existing dedicated coordinator owns
@@ -121,7 +127,13 @@ loaded-carry acceptance. The full operator and tote workflow remains pending.
 
 ## Trying the SONIC planner with Global
 
-Use the existing G1 blueprint with simulator-truth localization. The Global
+The [surveyed workspace](/docs/usage/g1-workspace.md) uses SONIC for manual
+driving. The autonomous loaded crossing supplies a finite five-point reference
+to GlobalMocap. The checkpoint tracks it at 50 Hz.
+
+### Privileged apartment comparison
+
+This comparison explicitly selects simulator-truth localization. The Global
 tracker runs the motor policy and keeps its native gains and history. Only the
 pinned SONIC motion planner runs from the NVIDIA bundle. For the interactive
 kitchen, seal the small tote program from the same revision as the installed
@@ -175,7 +187,7 @@ the clear table and counter areas, body poses and solved contact forces.
 A tote on the floor, another object or an inaccessible part of a top can
 still appear in the scene. The controller checks reach, orientation, support
 and nearby clutter again before moving. These checks require simulation truth.
-For the evaluation protocol see [repeated kitchen actions](g1-tracker-evaluation.md#walking-and-repeated-kitchen-actions).
+For the evaluation protocol see [repeated kitchen actions](/docs/usage/g1-tracker-evaluation.md#walking-and-repeated-kitchen-actions).
 
 During manual carry, Global tracks the torso, both wrists and both ankles.
 At the kitchen's loaded speed (0.13–0.14 m/s), the planner can slide both

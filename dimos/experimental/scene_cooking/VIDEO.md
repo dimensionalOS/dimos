@@ -168,6 +168,11 @@ toward the back and 5 cm toward the operator. Inspect the complete sweep
 including fingers, neighbouring objects and clearance in that volume.
 All numbers here are examples for the synthetic kitchen.
 
+For a transfer between two surfaces, also mark the four corners of the
+destination and the landing centre. See [binding a reconstructed
+workspace](/docs/usage/g1-workspace.md#bind-a-reconstructed-workspace)
+for the point names, semantic roles and the registration procedure.
+
 When preparing a new evaluation, derive the target from that same survey.
 
 ```python

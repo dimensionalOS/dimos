@@ -1,0 +1,320 @@
+# G1 workspace transfer
+
+This is one instrumented task. Pick a small rimmed tote, carry it along
+a reviewed aisle and place it on another worktop. The G1 implementation
+uses GlobalMocap, the two Dex1-1 grippers and a fixed RGB-D view. This
+procedure has three distinct results.
+
+* The simulator experiment measures delivery, grip and posture under
+  controlled perturbations. A separate observer scores physical contacts.
+* The interactive blueprint exercises the same provider with wall-clock
+  streams and operator input.
+* The hardware configuration qualifies observation and command delivery
+  for a stationary supported stand. **A passing simulation does not enable
+  the transport or qualify the robot to carry anything.**
+
+## Run the experiment
+
+From the repository root with the locked environment and the model files
+available, choose a new output directory. The long simulation uses the
+standard eval runner, MuJoCo, offscreen rendering and native inference.
+It can run without a Desktop session, robot or camera.
+
+```bash
+uv sync --locked --extra g1-holosoma --extra scene-video --no-default-groups
+source .venv/bin/activate
+dimos-holosoma-models --variant global_mocap
+dimos-sonic-models --planner-only
+python -m dimos.control.holosoma.preflight
+python -m dimos.evals.suites.g1_workspace ./workspace-run
+```
+
+The two model commands download assets. Add `--check` to verify local copies.
+See [Holosoma](/docs/usage/holosoma.md) for the upstream source revision,
+checkpoint licensing and grip model. The checked-in USD station contains
+only the task geometry, so the complete apartment archive is unnecessary.
+
+Read `index.json` for the individual recording, manifest and metrics paths.
+Compare `identified/fit.json` with the initial plant manifest. The blind
+check uses separate measurements and a later segment of the body recording.
+`identified/delivery.json` carries the resulting camera, load, friction and
+delay parameters into the next rollout. To repeat that rollout separately,
+
+```bash
+python -m dimos.evals.suites.g1_workspace ./replay-run \
+  --delivery ./workspace-run/identified/delivery.json
+```
+
+The suite reacquires registration targets in both development workspaces.
+It performs an initial transfer, identifies and replays the plant, and
+evaluates another layout, changed dynamics, the combination, and a third
+reconstructed work area. In that final case the physical geometry is
+authored separately from the geometry recovered from the video. A synthetic
+survey is a development fixture even if the estimates look very accurate.
+
+A successful action receipt alone is insufficient. Inspect each case's
+`issues`, `perception`, `carry_contacts`, `peak_foot_force_n`, `unsupported_s`,
+`landing_error_m` and `peak_fixture_force_n`. The grip diagnostic samples
+every 2 ms solve. It can expose short losses between the 50 Hz grading
+samples. A failed gate stays in the results.
+
+## Try it in Spatial Desktop
+
+The existing G1 blueprint uses one physics owner and one camera renderer.
+The normal native module installation must include `voxel_ray_tracing`
+for the map. A source build uses the flake under
+`dimos/mapping/ray_tracing/rust`. Install the model files above first.
+
+```bash
+dimos --simulation mujoco --transport zenoh --viewer none run unitree-g1-sonic-wbc \
+  --choice backend=mujoco --choice policy=holosoma_global_mocap \
+  --choice scene=kitchen_living --choice localization=workspace \
+  --choice locomotion=sonic --choice recording=on
+```
+
+In Control, arm the inputs. The simulated controller starts automatically.
+Wait for the camera to recover the stationary load and show Pick. Select
+the offered tote, then Carry and Place. Check the named destination on
+each offer. The provider rechecks the measurement at execution time.
+W/S and the stick use the learned planner for free driving. The autonomous
+crossing uses a retargeted five-point trajectory. A manual drive, gripper
+takeover or competing control mode can interrupt a running action.
+The shared E-stop latches until the stack is restarted.
+
+To substitute a reviewed layout at the **same simulated camera installation**,
+give the same file to the scene and the localizer.
+
+```bash
+  --kitchenliving.table-fixture=/absolute/path/layout.json \
+  --main-workspacelocalizer.table-fixture=/absolute/path/layout.json
+```
+
+These two flags bind the geometry. The eval runner's `--delivery` is the
+entry point for testing an identified plant, different camera installation,
+noise, delay or an independently authored physical scene. A reconstruction
+that puts a marker outside the view needs a different camera installation.
+
+## What the controller sees
+
+| Input | Meaning | Failure handling |
+| --- | --- | --- |
+| Registered color, depth and intrinsics | Synchronized metre depth or millimetre depth aligned to the color pixels | Reject invalid projection, unmatched times and expired frames |
+| Torso marker, pelvis IMU and waist joints | Position from the marker mount and forward kinematics, attitude from the aligned IMU | Check torso orientation, velocity, capture clock and gyro continuity |
+| Load markers and depth planes | Current 6-DoF rim pose, speed, support and clearance | Require a fresh compatible track and an observed support |
+| Left and right Dex1 states | Jaw opening and calibrated shaft effort in each hand | Refuse progress on stale, asymmetric or missing evidence |
+
+`WorkspaceLocalizer` is a dedicated DimOS module. `WorkspaceVision` uses
+the same depth-fiducial detector, support fit and body reconstruction in
+evaluation. `odom` represents the pelvis in the surveyed frame, with twist
+in the child frame. The tracker converts linear velocity to world axes.
+`workspace_estimate` contains the load observation. The task receives
+neither world bodies nor a contact stream on this path. Its observation
+cannot prove that a finger grips the intended part of a rim. That is why
+the independent grader also checks contact at the pads.
+
+`comparison_odom` is for recording. Only the simulator sensors and the
+evaluation observer access plant state. The explicit `localization=truth`
+apartment comparison is a separate, privileged configuration. A lost
+camera never selects it. A calibration tied to another survey is rejected.
+
+## Bind a reconstructed workspace
+
+Follow [measuring a task from video](/dimos/experimental/scene_cooking/VIDEO.md).
+The video needs scale, held-out distances and independently marked views.
+Name the four worktop corners, floor contacts and tote rim as in that guide.
+Add `delivery_a`, `delivery_b`, `delivery_c`, `delivery_d` around the
+rectangle. Start at low X and low Y, then travel toward increasing X,
+then increasing Y. Mark a separate point named `landing`. Inspect the aisle, the whole
+sweep and the clear area around the intended touchdown. Use a new survey
+when geometry changes.
+
+```python
+from pathlib import Path
+from dimos.experimental.scene_cooking.tabletop import fit_table
+from dimos.manipulation.grasping.tote import TransferRoles
+
+folder = Path("review")
+layout = fit_table(
+    folder / "survey.json",
+    clear_interval_m=(-0.10, 0.09),
+    clear_depth_m=(-0.045, 0.045),
+    review="Checked the isolated tray and the clear strip at the front edge.",
+    delivery_name="Dispatch desk",
+    crossing_review="Checked all four corners, landing footprint and the clear aisle.",
+    roles=TransferRoles(
+        item="parts_tray", item_name="Parts tray", source="assembly",
+        source_name="Assembly bench", destination="dispatch",
+    ),
+)
+(folder / "layout.json").write_text(layout.model_dump_json(indent=2) + "\n")
+```
+
+The clearances in the example are measurements for one scene. Replace
+them with the reviewed intervals. X points out of the pickup edge, Y to
+the operator's right and Z up. The nominal pickup fixes the origin
+convention. Current object pose comes from the live observation. A
+surface ID and the task's semantic target survive a change of USD names.
+
+This skill assumes one registered 30 × 20 × 15 cm rigid rimmed load, two
+level worktops and a clear aisle on the destination side. The proxy checks
+the measured envelope to within 15 mm per dimension. Different handles,
+flexible rims, obstructed approaches, arbitrary floor pickups and unseen
+clutter require independent work. The path validator rejects shifts beyond
+45 cm from the qualified stance and steps outside the tested bounds.
+
+## Commission sensors and fit the plant
+
+Hardware commissioning is restricted to GlobalMocap. The Linux arm64
+qualification used Python 3.11.14, the matching Cyclone DDS 11.1.0 C library
+and a native RealSense executable. Follow [DDS installation](/docs/usage/transports/dds.md)
+and install the native modules with the corresponding DimOS revision.
+`g1-holosoma` includes the Python runtime, sparse tracker and camera
+dependencies. A Python wheel alone does not supply the DDS system library
+or the RealSense executable. Verify the pinned device image with the actual
+cameras and robot before relying on any timing figure measured in a VM.
+
+```bash
+uv sync --locked --extra g1-holosoma --no-default-groups --no-editable --python 3.11.14
+source .venv/bin/activate
+dimos-holosoma-models --variant global_mocap
+python -m dimos.control.holosoma.preflight
+```
+
+Preflight exercises the detector, loads the checkpoint, checks its input
+layout and gains, and times a stationary series without opening robot I/O.
+Report first-tick and warm behavior separately. Zero-padded Global history
+can produce a large initial target. A latency check alone cannot authorize
+motion.
+
+### Feedback-only acquisition
+
+Use a fixed overhead RGB-D camera with optical intrinsics, synchronized
+body feedback and a surveyed view of both worktops. The default `stream`
+choice accepts the existing typed streams `workspace_color`,
+`workspace_depth` and `workspace_camera_info` under the G1 transport prefix.
+Check capture clocks on all publishers. The optional local RealSense uses
+1280 × 720 color, color-aligned depth at 30 Hz, millimetre device units
+and a compatible projection. The head and workspace cameras need different
+serial numbers. Only the body IMU feeds the pelvis input.
+
+For initial registration use shadow with lossless workspace recording.
+Substitute the two actual serial numbers. The wrist cameras are separate
+USB inputs. Short image captures limit disk and transport load.
+
+```bash
+dimos --transport zenoh --viewer none run unitree-g1-sonic-wbc \
+  --choice backend=real --choice policy=holosoma_global_mocap \
+  --choice commissioning=shadow --choice workspace_camera=realsense \
+  --choice recording=on \
+  --realsensecamera.serial-number="$HEAD_SERIAL" \
+  --overhead-realsensecamera.serial-number="$WORKSPACE_SERIAL" \
+  --g1sonicrecorder.record-workspace-images=true
+```
+
+Shadow creates no body or hand command publisher. It never requests a
+vendor mode release. Without a fitted camera it records the inputs and
+reports unregistered. It cannot provide a pelvis fix. Record a short board
+view before attaching moving markers, then close the recording. Keep
+the camera fixed throughout the subsequent trials.
+
+For the supplied marker kit use the OpenCV 4×4 dictionary with 50 IDs.
+Print at actual size. Measure the black outside edges and the marker
+centres in metres. The white border is outside the marker size.
+
+| IDs | Nominal black edge | Measurement |
+| --- | ---: | --- |
+| 0, 1, 2, 3 | 135 mm | Fit from known fixed centres across both surfaces |
+| 5, 6 | 135 mm | Independent check centres excluded from the fit |
+| 8 | 80 mm | Measured centre offset on a rigid mount relative to the torso |
+| 13, 14 | 80 mm | Two centre offsets on the rigid load, with known orientation |
+
+All tag axes must match their declared link or load axes. The simulated
+mount dimensions are examples. Measure the actual brackets, marker sizes,
+torso orientation, load offsets and yaw between the IMU and the survey.
+Use the same load, pad material and hand calibration throughout.
+
+Use the complete `workspace-run/assembly/board.json` generated by the
+experiment as the template for `BoardCapture`. The [assembly marker
+file](/dimos/evals/suites/g1_workspace_data/assembly_board.json) contains
+only the `markers` field. Enter actual measured values in a new file.
+Copy the reviewed layout's `survey_sha256` into `rig.survey_sha256`.
+Use `rig.source=measured`
+only for a physical acquisition. The synthetic example is rejected on
+hardware. Provide independent `bench` and `bench_check` captures, each with
+mass readings in kg, sliding normal and tangential force in N, and a
+per-hand sweep of known force against signed shaft torque in N·m.
+Registration uses the measured camera info and synchronized image pairs.
+It rejects reused check markers and a changed lens.
+
+```bash
+python -m dimos.evals.environments.lib.g1_transfer capture \
+  "$BOARD_RECORDING" board.json review/layout.json registration
+```
+
+Inspect the held-out residuals in `registration/rig.json`. To verify live
+poses in shadow, repeat the same launch with raw image recording off
+and the following two flags. Check `WorkspaceLocalizer.status` for current
+pelvis and object ages, accepted counts and the last rejection.
+
+```bash
+  --workspacelocalizer.table-fixture=/absolute/path/review/layout.json \
+  --workspacelocalizer.calibration-file=/absolute/path/registration/rig.json
+```
+
+### Supported stand
+
+The physical controller requires current validated HG packets, all 29
+joints in hardware order, pelvis-frame IMU, pelvis position and velocity
+in the surveyed frame, and the checkpoint's standing alignment. The
+software checks orientation and joint modes, state checksums, timestamps,
+estimated pose continuity, posture, predicted effort and inference time.
+It cannot sense whether the robot is physically supported.
+
+Only a separately launched `commissioning=supported_stand` configuration
+can request a stationary output. In Control, Arm enables the operator
+inputs. Start Preview collects stationary predictions while dry-run
+remains on. After 50 consecutive valid samples the operator can explicitly
+select Activate. Ownership is checked again with the body connection.
+An active or unknown vendor controller blocks output. The first target
+matches measured joints and blends toward the warm prediction over three
+seconds. Walking, manipulation, hand commands, controller switching and
+clip playback remain unavailable in this stage. Disarm or E-stop cancels
+pending ownership checks. A latched fault requires a stack restart and
+new operator input. The Desktop stop is software. Independent physical
+stop equipment and operator supervision remain necessary.
+
+### Identify and replay
+
+A board recording and a shadow preview do not measure the effect of
+motor commands. Use a separate approved recording with actual command
+receipts and sufficiently excited measured feedback. Keep disjoint fit
+and check intervals inside its episode. Add `episode`, `fit_s`,
+`validation_s`, `hand_delay_steps` and `hand_delay_source` to the generated
+measurements in a new file. [Example input](/dimos/evals/suites/g1_workspace_data/measurements.json)
+uses synthetic data. Episode bounds are absolute timestamps in seconds.
+Fit and check intervals are seconds relative to the episode start.
+
+```bash
+python -m dimos.evals.environments.lib.g1_transfer fit \
+  "$BODY_RECORDING" transfer.json review/layout.json identified
+python -m dimos.evals.suites.g1_workspace ./identified-replay \
+  --delivery identified/delivery.json
+```
+
+For each of ten 2 ms offsets, the estimator joins checksummed command records
+to the corresponding 29 joint positions, speeds and efforts. It compares
+the PD prediction against measured effort, selects the fit minimum and
+then evaluates the frozen offset on the check interval. Incomplete command
+receipts, timing discontinuities, ambiguous minima or poor held-out
+residuals reject the fit. Use 500 Hz feedback. Decimation to 250 Hz can
+make adjacent offsets indistinguishable. A separately measured hand delay
+uses the same 2 ms units. The body sweep cannot infer it.
+
+The simulation applies the load mass with proportional inertia scaling,
+the measured sliding coefficient on both sides of the grasp, separate
+body and hand delays, the optical registration and per-hand force scales.
+Check physical geometry, observation quality and the held-out residuals
+after each change. Keep calibration captures separate from evaluation
+recordings. These are identified parameters for this load and installation.
+They leave unmodelled joint friction, compliance, balance under external
+disturbances and the actual hardware contact dynamics to qualify.
