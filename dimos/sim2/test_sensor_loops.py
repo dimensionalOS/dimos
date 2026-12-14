@@ -130,7 +130,7 @@ def livox() -> Iterator[Any]:
     sensor.stop()
 
 
-@pytest.mark.self_hosted  # the Mid-360 scan pattern is Git LFS data
+@pytest.mark.self_hosted  # uses the published Mid-360 scan pattern
 @pytest.mark.parametrize(("stamp_tolerance", "sent"), [(0.5, 0), (2.0, TICKS - 1)])
 def test_a_livox_cloud_cast_slower_than_its_stamp_tolerance_is_dropped_and_warned_once(
     stamp_tolerance: float, sent: int, monkeypatch: pytest.MonkeyPatch
@@ -262,7 +262,7 @@ def l1(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     sensor.stop()
 
 
-@pytest.mark.self_hosted  # the Mid-360 scan pattern is Git LFS data
+@pytest.mark.self_hosted  # uses the published Mid-360 scan pattern
 def test_a_livox_cloud_is_stamped_with_the_world_it_was_cast_in(
     livox: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -303,7 +303,7 @@ def test_an_l1_does_not_map_the_body_it_is_mounted_on(
     ("sensor", "loop", "stream"),
     [
         ("l1", "_map", "lidar"),
-        # the Mid-360 scan pattern is Git LFS data
+        # uses the published Mid-360 scan pattern
         pytest.param("livox", "_scan", "lidar", marks=pytest.mark.self_hosted),
         ("livox", "_read_imu", "imu"),
     ],
@@ -335,7 +335,7 @@ class _Clock(_World):
 SECONDS = 1.0
 
 
-@pytest.mark.self_hosted  # the Mid-360 scan pattern is Git LFS data
+@pytest.mark.self_hosted  # uses the published Mid-360 scan pattern
 def test_a_livox_opens_one_view_for_its_lidar_and_imu_and_reads_both_at_their_rates(
     livox: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -367,8 +367,9 @@ def test_a_livox_opens_one_view_for_its_lidar_and_imu_and_reads_both_at_their_ra
         )
 
 
-@pytest.mark.self_hosted  # the Mid-360 scan pattern is Git LFS data
+@pytest.mark.self_hosted  # uses the published Mid-360 scan pattern
 def test_a_livox_in_its_housing_sees_past_it_and_its_lidar_and_imu_share_one_real_view(
+    mujoco_usd: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from dimos.sim2.livox import LivoxSim
@@ -478,7 +479,9 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     return mirror
 
 
-def test_an_l1_maps_in_the_odometry_of_the_robot_it_rides(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_l1_maps_in_the_odometry_of_the_robot_it_rides(
+    mujoco_usd: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from dimos.sim2.l1 import SimL1
 
     clouds = {}

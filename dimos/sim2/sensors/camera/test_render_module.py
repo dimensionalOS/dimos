@@ -105,7 +105,7 @@ def camera_blueprint(world, request):
 
 
 @pytest.fixture
-def cameras(camera_blueprint, tmp_path, monkeypatch):
+def cameras(mujoco_usd, camera_blueprint, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     blueprint = camera_blueprint.solidify()

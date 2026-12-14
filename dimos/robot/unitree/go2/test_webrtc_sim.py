@@ -66,6 +66,7 @@ def _drive(backend: MujocoBackend, velocity: tuple[float, ...], seconds: float) 
 
 def test_driven_its_body_tracks_its_servos_stays_up_and_stops_nose_first_at_a_wall() -> None:
     """Its body moves at its commanded velocities without falling or rising; then, driven nose first into the logistics room's north wall 5 m off, it stops there and its camera stays beyond its near plane."""
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     backend = _world()
     servo = {name: backend.data.joint(f"{_SPOT}/{name}") for name in SERVOS}
     base, camera = (

@@ -79,7 +79,7 @@ def _compose(housed: bool = False) -> Path:
 
 
 @pytest.fixture
-def composed() -> Path:
+def composed(mujoco_usd: None) -> Path:
     return _compose()
 
 
@@ -164,7 +164,7 @@ def test_the_view_renders_from_a_camera_frame(composed: Path, renders: None) -> 
     view.close()
 
 
-def test_a_sensor_does_not_see_the_housing_it_is_mounted_in() -> None:
+def test_a_sensor_does_not_see_the_housing_it_is_mounted_in(mujoco_usd: None) -> None:
     view = _view(_compose(housed=True))
     view.update(_World().at(0.0, 0.0, 0.0))
     origin, _ = view.pose("dog/lidar")

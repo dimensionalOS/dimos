@@ -21,7 +21,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 pytest.importorskip("pxr")
-# Its USD names its Git LFS meshes, over the hosted runner's pull cap.
+# Uses the full published Go2 USD and meshes.
 pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -80,6 +80,7 @@ def test_its_mounts_and_imu_are_isaac_sim_sites_and_its_odometry_holds_its_body(
 def test_held_at_its_standing_pose_by_actions_it_stands_and_reads_its_joints_and_gravity(
     go2: Go2BodySim,
 ) -> None:
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     backend = _world(go2)
     sent: list[Any] = []
     go2.actions.publish = sent.append  # type: ignore[method-assign,assignment]

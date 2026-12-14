@@ -58,8 +58,14 @@ def world() -> UsdModel:
     return UsdModel.from_file(Path(__file__).parent / "fixtures" / "pushers.usda")
 
 
+@pytest.fixture(scope="session")
+def mujoco_usd() -> None:
+    """Only native scene compilation needs this optional MuJoCo extension."""
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
+
+
 @pytest.fixture
-def backend(world):
+def backend(mujoco_usd, world):
     backend = MujocoBackend()
     backend.load(world, 2_000_000)
     try:
@@ -96,7 +102,7 @@ def poses(backend, world):
 
 
 @pytest.fixture
-def make_sim(world, tmp_path, monkeypatch):
+def make_sim(mujoco_usd, world, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     with ExitStack() as cleanup:
