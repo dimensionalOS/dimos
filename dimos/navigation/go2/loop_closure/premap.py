@@ -238,7 +238,7 @@ class Premap:
 
     @classmethod
     def load(cls, name: str | Path) -> Premap:
-        """Read a nonempty keyframe premap by path, stem, or LFS name without modifying it."""
+        """Read a nonempty keyframe premap by path, stem, or data reference without modifying it."""
         path = resolve_named_path(name, MAP_SUFFIX)
         with SqliteStore(path=str(path), read_only=True) as store:
             streams = store.list_streams()

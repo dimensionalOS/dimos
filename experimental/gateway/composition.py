@@ -28,7 +28,61 @@ from typing import Any
 
 from experimental.gateway import constants
 
+# every stored field of dimos/core/coordination/blueprints.py's dataclasses (and TransportSpec), and where the tree shows it
+FIELDS: dict[str, dict[str, str]] = {
+    "StreamRef": {"name": "streams key", "type": "streams.type", "direction": "streams.direction"},
+    "ModuleRef": {
+        "name": "module_refs key",
+        "spec": "module_refs.spec",
+        "optional": "module_refs.optional",
+    },
+    "HostedPlacement": {
+        "module_names": "hosted call (modules, when not the whole node)",
+        "host": "hosted.host",
+        "tags": "hosted.tags",
+        "local": "hosted.local",
+        "prefer": "hosted.prefer",
+        "minimum": "hosted.minimum",
+    },
+    "BlueprintAtom": {
+        "kwargs": "kwargs",
+        "module": "module",
+        "streams": "streams",
+        "module_refs": "module_refs",
+        "instance_name": "name, and the namespace calls that prefixed it",
+    },
+    "Blueprint": {
+        "blueprints": "a module node (or blueprint.modules for several)",
+        "disabled_modules_tuple": "disabled_modules call",
+        "transport_map": "transports call",
+        "global_config_overrides": "global_config call",
+        "remapping_map": "remappings and namespace calls",
+        "requirement_checks": "requirements call",
+        "configurator_checks": "configurators call",
+        "hosted_placements": "hosted calls",
+    },
+    "ChoiceAtom": {"name": "choice", "choices": "choices", "default": "default"},
+    "MetaBlueprint": {"blueprints": "autoconnect", "_operations": "calls"},
+    "_BlueprintOperation": {"method": "calls key", "args": "calls value", "kwargs": "calls value"},
+    "TransportSpec": {
+        "cls": "transport.$type",
+        "args": "transport.args",
+        "kwargs": "transport.kwargs",
+    },
+}
 ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
+
+
+class UnsupportedError(TypeError):
+    """The blueprint holds something this serializer doesn't know (a node kind, a call, a field or a value): it needs explicit support."""
+
+
+def _check_fields(item: Any) -> None:
+    """Raise when a blueprint dataclass stores a field FIELDS doesn't name: a field dimos added that isn't served yet."""
+    known = set(FIELDS.get(type(item).__name__, {}))
+    unknown = sorted({field.name for field in dataclasses.fields(item)} - known)
+    if unknown:
+        raise UnsupportedError(f"no serialization for {type(item).__name__}'s {', '.join(unknown)}")
 
 
 def _path(kind: Any) -> str:
@@ -47,30 +101,37 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
     """Any value as JSON: plain JSON as is, the rest tagged with its type ($type, $class, $function); a secret key's value as •••."""
     from pydantic import BaseModel
 
-    if value is None or isinstance(value, (bool, int, str)):
+    if isinstance(value, enum.Enum):
+        return {"$type": _path(type(value)), "value": tagged(value.value, within)}
+    if value is None or type(value) in (bool, int, str):
         return value
-    if isinstance(value, float):
+    if type(value) is float:
         return value if math.isfinite(value) else {"$type": "float", "repr": repr(value)}
+    plain = next((kind for kind in (bool, int, float, str) if isinstance(value, kind)), None)
+    if plain is not None:
+        # a subclass of a JSON type (numpy's float64, a str-based name): its type, and its plain value
+        return {"$type": _path(type(value)), "value": tagged(plain(value), within)}
     # a value inside itself is shown by its repr
     if id(value) in within:
         return {"$type": _path(type(value)), "repr": ADDRESS.sub("", repr(value))}
     deeper = functools.partial(tagged, within=within | {id(value)})
 
+    def fields(items: Mapping[Any, Any]) -> dict[str, Any]:
+        return {
+            str(key): constants.HIDDEN if _secret(key) else deeper(item)
+            for key, item in items.items()
+        }
+
     if isinstance(value, type):
         return {"$class": _path(value)}
-    if isinstance(value, enum.Enum):
-        return {"$type": _path(type(value)), "value": deeper(value.value)}
     if isinstance(value, Path):
         from experimental.gateway.introspect import catalog_value
 
-        # a packaged (LFS) path by its name: reading it would fetch the file
-        return {"$type": _path(type(value)), "value": str(catalog_value(value)[0])}
+        # a packaged (LFS) path by its name: reading it would fetch the file; as code writes the type (its class moves between Python versions)
+        return {"$type": "pathlib.Path", "value": str(catalog_value(value)[0])}
     if isinstance(value, Mapping):
         if all(isinstance(key, str) for key in value):
-            return {
-                key: constants.HIDDEN if _secret(key) else deeper(item)
-                for key, item in value.items()
-            }
+            return fields(value)
         return {
             "$type": "dict",
             "items": [[deeper(key), deeper(item)] for key, item in value.items()],
@@ -90,18 +151,18 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
             "kwargs": deeper(value.keywords),
         }
     if isinstance(value, BaseModel):
-        return {"$type": _path(type(value)), "fields": deeper(dict(value))}
+        return {"$type": _path(type(value)), "fields": fields(dict(value))}
     if dataclasses.is_dataclass(value):
         return {
             "$type": _path(type(value)),
-            "fields": deeper(
+            "fields": fields(
                 {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
             ),
         }
     encode = getattr(value, "cbor_encode", None)
     if callable(encode):
         # transports and configurators cross processes as these plain fields
-        return {"$type": _path(type(value)), "fields": deeper(dict(encode()))}
+        return {"$type": _path(type(value)), "fields": fields(encode())}
     if callable(value) and hasattr(value, "__qualname__"):
         return {"$function": f"{getattr(value, '__module__', '')}.{value.__qualname__}"}
     if type(value).__module__ == "numpy" or type(value).__module__.startswith("numpy."):
@@ -109,16 +170,20 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
     attributes = _attributes(value)
     if attributes:
         # a plain object (a message, a pose): its public attributes
-        return {"$type": _path(type(value)), "fields": deeper(attributes)}
-    return {"$type": _path(type(value)), "repr": ADDRESS.sub("", repr(value))}
+        return {"$type": _path(type(value)), "fields": fields(attributes)}
+    raise UnsupportedError(
+        f"no serialization for a {_path(type(value))} value: {ADDRESS.sub('', repr(value))}"
+    )
 
 
 def _attributes(value: Any) -> dict[str, Any]:
     """An object's public data attributes, from its __slots__ (every class's) and its __dict__."""
-    names: list[str] = []
-    for cls in type(value).__mro__:
-        slots = getattr(cls, "__slots__", ())
-        names += [slots] if isinstance(slots, str) else list(slots)
+    names = [
+        name
+        for cls in type(value).__mro__
+        for slots in [getattr(cls, "__slots__", ())]
+        for name in ([slots] if isinstance(slots, str) else slots)
+    ]
     names += list(getattr(value, "__dict__", {}))
     found = {}
     for name in dict.fromkeys(names):
@@ -132,13 +197,10 @@ def _attributes(value: Any) -> dict[str, Any]:
 
 @functools.cache
 def _config_fields(module: type) -> dict[str, Any]:
-    """The module's config fields: type, default, description, whether secret (a secret's default as •••)."""
+    """The module's config fields: type, default, description, whether secret (a secret's default as •••); unreadable ones raise."""
     from experimental.gateway.introspect import module_args
 
-    try:
-        found = module_args(module)
-    except Exception as error:  # a config class is the module's own code
-        return {"error": f"{type(error).__name__}: {error}"}
+    found = module_args(module)
     return {
         name: entry | {"default": constants.HIDDEN} if entry.get("secret") else entry
         for name, entry in found.items()
@@ -216,8 +278,7 @@ def _call(operation: Any) -> dict[str, Any]:
         return {method: _namespace(args[0], kwargs.get("shared", ()), kwargs.get("share_tf", True))}
     if method in ("requirements", "configurators"):
         return {method: tagged(args)}
-    # a call this gateway doesn't know yet: its arguments as given
-    return {method: {"args": tagged(args), "kwargs": tagged(kwargs)}}
+    raise UnsupportedError(f"no serialization for the blueprint call .{method}(): serialize it")
 
 
 def _peel_namespaces(
@@ -369,15 +430,22 @@ class _Tree:
 
         blueprint_kind, choice_kind = _kinds()
         if isinstance(fragment, blueprint_kind):
+            _check_fields(fragment)
+            for atom in fragment.blueprints:
+                _check_fields(atom)
             return self.leaf(fragment)
         if choice_kind is not None and isinstance(fragment, choice_kind):
+            _check_fields(fragment)
             return {
                 "choice": fragment.name,
                 "default": fragment.default,
                 "choices": {value: self.node(option) for value, option in fragment.choices.items()},
             }
+        if type(fragment).__name__ != "MetaBlueprint":
+            raise UnsupportedError(f"no serialization for a {_path(type(fragment))} in a blueprint")
+        _check_fields(fragment)
         found: dict[str, Any] = {"autoconnect": [self.node(child) for child in fragment.blueprints]}
-        calls = [_call(each) for each in getattr(fragment, "_operations", ())]
+        calls = [_call(each) for each in fragment._operations]
         return {**found, "calls": calls} if calls else found
 
 
@@ -467,5 +535,4 @@ def to_yaml(tree: Any) -> str:
 
     Dumper.add_representer(list, short_list)
     Dumper.add_representer(dict, mapping)
-    # never wrapped: a line breaks only where the tree does, as code writes it
-    return str(yaml.dump(shared(tree, None), Dumper=Dumper, sort_keys=False, width=math.inf))
+    return str(yaml.dump(shared(tree, None), Dumper=Dumper, sort_keys=False))

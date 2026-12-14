@@ -74,6 +74,8 @@ class RayTracingVoxelMapConfig(NativeModuleConfig):
     # Fixed frame clouds are registered and published in. Each cloud is placed
     # by the tf lookup world_frame -> cloud frame_id at the cloud stamp.
     world_frame: str = "odom"
+    # Odometry frame under a world_frame link moved only by occasional corrections: clouds take the latest correction and match their stamp from here down ("" = whole chain at the stamp).
+    odom_frame: str = ""
     # Max stamp gap between a cloud and the transform used to register it (s).
     tf_match_tolerance_s: float = TF_MATCH_TOLERANCE_S
     # Skip clouds this much (s) older than the newest transform for their frame, so a map that fell behind catches up; 0 keeps all.

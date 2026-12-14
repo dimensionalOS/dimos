@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import enum
 from functools import partial
 import json
 from pathlib import Path
@@ -25,16 +27,54 @@ from fastapi.testclient import TestClient
 import pytest
 import yaml
 
+from dimos.core.coordination import blueprints
 from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import In, Out
+from dimos.core.stream import In, Out, TransportSpec
 from dimos.core.transport import LCMTransport
 from dimos.protocol.service.system_configurator.base import SystemConfigurator
 from dimos.spec.utils import Spec
 from experimental.gateway import constants
-from experimental.gateway.composition import composition, tagged, to_yaml
-from experimental.gateway.introspect import type_name
+from experimental.gateway.composition import (
+    FIELDS,
+    UnsupportedError,
+    composition,
+    tagged,
+    to_yaml,
+)
 from experimental.gateway.state import State
+
+# every BlueprintProtocol method, each a call the serializer writes on a node
+OPERATIONS = (
+    "remappings",
+    "namespace",
+    "transports",
+    "global_config",
+    "disabled_modules",
+    "hosted",
+    "requirements",
+    "configurators",
+)
+
+CLASSES = {
+    **{name: getattr(blueprints, name) for name in FIELDS if hasattr(blueprints, name)},
+    "TransportSpec": TransportSpec,
+}
+
+
+def test_every_stored_field_is_served() -> None:
+    assert set(CLASSES) == set(FIELDS)
+    for name, cls in CLASSES.items():
+        assert {field.name for field in dataclasses.fields(cls)} == set(FIELDS[name]), name
+
+
+def test_every_blueprint_operation_is_served() -> None:
+    methods = {
+        name
+        for name, member in vars(blueprints.BlueprintProtocol).items()
+        if callable(member) and not name.startswith("_")
+    }
+    assert methods == set(OPERATIONS)
 
 
 class SnapSpec(Spec, Protocol):
@@ -128,10 +168,7 @@ def test_the_tree_reads_as_the_code_wrote_it() -> None:
     # Camera.blueprint(...), its class's streams and config, and every call made on it in the order the code makes them
     assert (camera["module"], camera["name"]) == (f"{__name__}.Camera", "camera")
     assert camera["kwargs"]["mode"] == "video"
-    assert camera["kwargs"]["calibration"] == {
-        "$type": type_name(type(Path())),
-        "value": "front.yaml",
-    }
+    assert camera["kwargs"]["calibration"] == {"$type": "pathlib.Path", "value": "front.yaml"}
     assert camera["kwargs"]["api_key"] == constants.HIDDEN
     assert camera["streams"] == {
         "image": {"direction": "out", "type": "int"},
@@ -246,6 +283,8 @@ def test_a_value_json_cant_hold_is_tagged_with_its_type_and_data() -> None:
         "inner": {"password": constants.HIDDEN, "ok": 1},
     }
     assert tagged(float("nan")) == {"$type": "float", "repr": "nan"}
+    shade = enum.Enum("Shade", {"DARK": "dark"})
+    assert tagged(shade.DARK) == {"$type": f"{__name__}.Shade", "value": "dark"}
     assert tagged(needs_ip) == {"$function": f"{__name__}.needs_ip"}
 
 
@@ -253,3 +292,54 @@ def test_a_value_inside_itself_is_shown_once_then_by_its_repr() -> None:
     looped: list[Any] = [1]
     looped.append(looped)
     assert tagged(looped) == [1, {"$type": "list", "repr": "[1, [...]]"}]
+
+
+def test_a_node_call_field_or_value_it_doesnt_know_raises_instead_of_passing_through() -> None:
+    class Opaque:
+        __slots__ = ()
+
+    with pytest.raises(UnsupportedError, match="Opaque"):
+        composition(Camera.blueprint(mode=Opaque()), {})
+
+    def teleport(blueprint: Any) -> Any:
+        return blueprint
+
+    unknown_call = dataclasses.replace(EVERYTHING._operations[0], method=teleport)
+    with pytest.raises(UnsupportedError, match="teleport"):
+        composition(dataclasses.replace(EVERYTHING, _operations=(unknown_call,)), {})
+
+    @dataclasses.dataclass(frozen=True)
+    class NewKind:
+        blueprints: tuple[Any, ...] = ()
+
+    with pytest.raises(UnsupportedError, match="NewKind"):
+        composition(autoconnect(NewKind()), {})  # type: ignore[arg-type]
+
+    @dataclasses.dataclass(frozen=True)
+    class Grown(blueprints.Blueprint):
+        priority: int = 0
+
+    grown = Grown(blueprints=Camera.blueprint().blueprints)
+    with pytest.raises(UnsupportedError, match="priority"):
+        composition(grown, {})
+
+
+def test_every_registered_blueprint_serializes() -> None:
+    """A blueprint that imports serializes; only a missing optional dependency (the scan records it) is skipped."""
+    from dimos.robot.all_blueprints import all_blueprints
+    from dimos.robot.get_all_blueprints import get_by_name
+
+    failed = {}
+    for name in sorted(all_blueprints):
+        try:
+            blueprint = get_by_name(name)
+        except ImportError:
+            continue
+        try:
+            # as built, before any JSON round trip: YAML's safe writer refuses anything but plain JSON types
+            tree = composition(blueprint)
+            json.dumps(tree, allow_nan=False)
+            to_yaml(tree)
+        except Exception as error:
+            failed[name] = f"{type(error).__name__}: {error}"
+    assert not failed

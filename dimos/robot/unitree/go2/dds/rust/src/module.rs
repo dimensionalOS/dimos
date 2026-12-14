@@ -1179,6 +1179,8 @@ impl DdsLoop {
             }
             std::thread::sleep(POLL);
         }
+        // Lie down on the way out, as the Python wrapper used to on stop.
+        request(&mut sport, topics::sport::STAND_DOWN, "{}");
     }
 }
 
