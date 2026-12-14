@@ -363,6 +363,42 @@ def test_physical_localizer_rejects_missing_simulated_or_wrong_survey(
 
 
 @pytest.mark.asyncio
+async def test_live_loss_is_attributed_even_when_the_load_stays_visible_and_root_recovers(
+    camera: OverheadCamera, layout: TableFixture, mocker: MockerFixture
+) -> None:
+    now = mocker.patch("dimos.robot.unitree.g1.workspace_localizer.time.time")
+    local = WorkspaceLocalizer(simulation=True, pelvis_frame="base_link", table_fixture=REHEARSAL)
+    with ExitStack() as stack:
+        stack.callback(local.stop)
+        for port in ("odom", "workspace_estimate"):
+            local.set_transport(port, LocalTransport())
+        rig = simulated_calibration(layout)
+        marks = targets(WorkspaceTracker(rig, layout, "base_link"))
+        visible_load = {k: v for k, v in marks.items() if k != rig.torso.marker_id}
+        await local.handle_workspace_camera_info(camera.info)
+        for i in range(5):
+            ts = 20 + i / 40
+            now.return_value = ts + 0.02
+            color, depth = camera.capture(ts, i, marks if i in (0, 4) else visible_load)
+            await local.handle_left_motor_state(motor("left", ts))
+            await local.handle_right_motor_state(motor("right", ts))
+            imu, joints = posture(ts)
+            await local.handle_imu(imu)
+            await local.handle_joint_state(joints)
+            await local.handle_workspace_color(color)
+            await local.handle_workspace_depth(depth)
+            if i == 3:
+                assert local.status()["missed_pelvis_fixes"] == 3
+        report = local.status()
+        assert report["pelvis"] == 2 and report["objects"] == 5
+        assert report["missed_pelvis_fixes"] == 0
+        assert report["reason"] is None
+        assert report["last_rejection"] == "No torso tag"
+        assert report["rejections"] == {"No torso tag": 3}
+        assert report["max_pelvis_gap_s"] == pytest.approx(0.1)
+
+
+@pytest.mark.asyncio
 async def test_live_pairing_rejects_replay_and_intrinsics_change(
     camera: OverheadCamera, layout: TableFixture, mocker: MockerFixture
 ) -> None:

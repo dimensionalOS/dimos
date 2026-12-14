@@ -15,7 +15,7 @@
 
 """Capture-time RGB-D localization for the G1 and an independently tracked load."""
 
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 import time
 from typing import Any, ClassVar
@@ -36,6 +36,9 @@ from dimos.robot.unitree.g1.workspace import (
     WorkspaceVision,
     simulated_calibration,
 )
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 
 class WorkspaceLocalizerConfig(ModuleConfig):
@@ -108,6 +111,10 @@ class WorkspaceLocalizer(Module):
         self._seen = self._roots = self._loads = 0
         self._reason = "Waiting for registered camera info"
         self._invalid_intrinsics = False
+        self._rejections: Counter[str] = Counter()
+        self._missed_roots = 0
+        self._longest_gap = 0.0
+        self._last_rejection: str | None = None
 
     async def handle_workspace_camera_info(self, msg: CameraInfo) -> None:
         if self._layout is None or self._rig is None:
@@ -161,6 +168,20 @@ class WorkspaceLocalizer(Module):
     async def handle_right_motor_state(self, msg: JointState) -> None:
         self._right.append(msg)
 
+    def _reject(self, reason: str, stamp: float, *, missing_root: bool = True) -> None:
+        """Retain the cause of an outage even after the next good frame."""
+        self._reason = self._last_rejection = reason
+        self._rejections[reason] += 1
+        if missing_root:
+            self._missed_roots += 1
+            if self._missed_roots == 3:
+                logger.warning(
+                    "Workspace camera has missed three pelvis fixes",
+                    reason=reason,
+                    capture=stamp,
+                    last_fix=self._root_ts or None,
+                )
+
     def _drain(self) -> None:
         color, depth = self._color, self._depth
         if (
@@ -177,7 +198,7 @@ class WorkspaceLocalizer(Module):
             self._reason = "Missing synchronized depth or color"
             return
         if not -0.005 <= time.time() - stamp <= 0.065:
-            self._reason = "Expired image pair or clocks out of sync"
+            self._reject("Expired image pair or clocks out of sync", stamp)
             self._color = self._depth = None
             return
         imu = min(self._imu, key=lambda msg: abs(msg.ts - stamp))
@@ -193,14 +214,19 @@ class WorkspaceLocalizer(Module):
         try:
             reading = self._vision.observe(color, depth, imu, joints, left, right)
         except ValueError as exc:
-            self._reason = str(exc)
+            self._reject(str(exc), stamp)
             return
         if time.time() - reading.ts > 0.085:
-            self._reason = "Detection exceeded the capture age budget"
+            self._reject("Detection exceeded the capture age budget", stamp)
             return
         self._reason = ", ".join(reading.rejected)
+        if self._reason:
+            self._reject(self._reason, stamp, missing_root=reading.odometry is None)
         if reading.odometry is not None:
             self.odom.publish(reading.odometry)
+            if self._root_ts:
+                self._longest_gap = max(self._longest_gap, stamp - self._root_ts)
+            self._missed_roots = 0
             self._roots += 1
             self._root_ts = stamp
         if reading.load is not None:
@@ -217,6 +243,10 @@ class WorkspaceLocalizer(Module):
             "captures": self._seen,
             "pelvis": self._roots,
             "objects": self._loads,
+            "rejections": dict(self._rejections),
+            "last_rejection": self._last_rejection,
+            "missed_pelvis_fixes": self._missed_roots,
+            "max_pelvis_gap_s": self._longest_gap,
             "pelvis_age_s": now - self._root_ts if self._root_ts else None,
             "object_age_s": now - self._load_ts if self._load_ts else None,
             "reason": self._reason or None,
