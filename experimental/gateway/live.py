@@ -26,10 +26,31 @@ from fastapi.encoders import jsonable_encoder
 import psutil
 
 from dimos.core.run_registry import RunEntry
+from dimos.protocol.encode import cbor
+from dimos.protocol.rpc.rpc_utils import RemoteError, SerializedException, serialize_exception
 from experimental.gateway.errors import ApiError
 
 # ModuleConfig fields the coordinator sets for its own wiring, not for editing
 INFRASTRUCTURE_FIELDS = frozenset({"rpc_transport", "g", "instance_name", "rpc_name"})
+
+
+class RpcRaisedError(Exception):
+    """The called RPC raised `error`."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+def raised_exception(error: Exception) -> SerializedException:
+    """`error` as dimos's RPC exception reply carries it, with the module's own type and traceback when it has them."""
+    serialized = serialize_exception(error)
+    remote = error if isinstance(error, RemoteError) else error.__cause__
+    if isinstance(remote, RemoteError):
+        type_module, _, type_name = remote.remote_type.rpartition(".")
+        serialized["type_name"], serialized["type_module"] = type_name, type_module
+        serialized["traceback"] = remote.remote_traceback
+    return serialized
 
 
 class NothingRunningError(ApiError):
@@ -224,6 +245,53 @@ class Live:
         kwargs: dict[str, Any],
         timeout: float | None = None,
     ) -> dict[str, Any]:
+        try:
+            result = self.invoke(scanned, module_id, name, args, kwargs, timeout)
+        except RpcRaisedError as raised:
+            error = raised.error
+            return {"ok": False, "result": None, "error": f"{type(error).__name__}: {error}"}
+        try:
+            encoded = jsonable_encoder(result)
+        except ValueError:  # jsonable_encoder's error for a value with no fields it can read (no __dict__, not iterable)
+            encoded = str(result)
+        return {"ok": True, "result": encoded, "error": None}
+
+    def call_cbor(
+        self, scanned: dict[str, Any] | None, module_id: str, name: str, body: bytes
+    ) -> bytes:
+        """`call` in dimos's CBOR: `{args, kwargs, timeout}` in, `{result, error}` out, messages as their LCM bytes."""
+        try:
+            request = cbor.decode(body) if body else {}
+        except cbor.CborDecodeError as error:
+            raise ApiError(HTTPStatus.BAD_REQUEST, f"the body isn't dimos CBOR: {error}")
+        if not isinstance(request, dict) or not set(request) <= {"args", "kwargs", "timeout"}:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "the body is a map of args, kwargs and timeout")
+        args, kwargs, timeout = (
+            request.get("args", []),
+            request.get("kwargs", {}),
+            request.get("timeout"),
+        )
+        if not isinstance(args, list | tuple) or not isinstance(kwargs, dict):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "args is an array and kwargs a map")
+        try:
+            result = self.invoke(scanned, module_id, name, list(args), kwargs, timeout)
+        except RpcRaisedError as raised:
+            return cbor.encode({"result": None, "error": raised_exception(raised.error)})
+        try:
+            return cbor.encode({"result": result, "error": None})
+        except TypeError as error:
+            return cbor.encode({"result": None, "error": raised_exception(error)})
+
+    def invoke(
+        self,
+        scanned: dict[str, Any] | None,
+        module_id: str,
+        name: str,
+        args: list[Any],
+        kwargs: dict[str, Any],
+        timeout: float | None,
+    ) -> Any:
+        """What the instance's RPC returns; RpcRaisedError (the exception as its cause) when the method raised."""
         module = self.module(scanned, module_id)
         # every RPC the instance has, including the base-class ones (get_config, ...) that modules() leaves out of its list
         callable_rpcs = sorted(
@@ -237,16 +305,11 @@ class Live:
             raise ApiError(404, f"{module_id} has no RPC {name} (its RPCs: {listed})")
         handle = self._handle(module_id, module)
         try:
-            result = getattr(handle, name).call_with_timeout(timeout, *args, **kwargs)
+            return getattr(handle, name).call_with_timeout(timeout, *args, **kwargs)
         except TimeoutError:
             raise ApiError(500, f"{module_id}/{name} didn't answer in time")
         except Exception as error:
-            return {"ok": False, "result": None, "error": f"{type(error).__name__}: {error}"}
-        try:
-            encoded = jsonable_encoder(result)
-        except ValueError:  # jsonable_encoder's error for a value with no fields it can read (no __dict__, not iterable)
-            encoded = str(result)
-        return {"ok": True, "result": encoded, "error": None}
+            raise RpcRaisedError(error) from error
 
     def _handle(self, module_id: str, module: dict[str, Any]) -> Any:
         # porcelain takes a namespaced instance's key, or an un-namespaced one's class name

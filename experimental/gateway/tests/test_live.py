@@ -29,8 +29,10 @@ from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
 from dimos.core.module import PeekNotFound
 from dimos.core.run_registry import RunEntry
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.porcelain.dimos import Dimos
 from dimos.porcelain.module_handle import RemoteModuleProxy
+from dimos.protocol.encode import cbor
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, RPCClient
 from experimental.gateway import launches, live
 from experimental.gateway.state import State
@@ -257,6 +259,36 @@ def test_an_rpc_call_waits_the_timeout_it_asks_for(
         "/active/modules/robot0:speaker/rpcs/speak", json={"kwargs": {"text": "hi"}, "timeout": 3}
     )
     assert dimos["apps"][-1].timeouts == [None, 3.0]
+
+
+def test_an_rpc_called_in_cbor_answers_in_cbor_with_messages_as_messages(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    def post(id: str, name: str, request: Any) -> Any:
+        answer = client.post(
+            f"/active/modules/{id}/rpcs/{name}",
+            content=cbor.encode(request),
+            headers={"content-type": "application/cbor"},
+        )
+        assert answer.headers["content-type"] == "application/cbor"
+        return cbor.decode(answer.content)
+
+    point = Vector3(1.0, 2.0, 3.0)
+    said = post("robot1:speaker", "speak", {"kwargs": {"text": point}, "timeout": 3})
+    assert said["error"] is None
+    assert isinstance(said["result"]["said"], Vector3) and said["result"]["said"] == point
+    assert dimos["apps"][-1].timeouts == [3.0]
+    failed = post("robot0:speaker", "speak", {"kwargs": {"text": "explode"}})
+    assert failed["result"] is None
+    assert failed["error"]["type_name"] == "RuntimeError"
+    assert failed["error"]["args"] == ("speaker on fire",)
+    assert "speaker on fire" in failed["error"]["traceback"]
+    bad = client.post(
+        "/active/modules/robot0:speaker/rpcs/speak",
+        content=b"not cbor",
+        headers={"content-type": "application/cbor"},
+    )
+    assert bad.status_code == 400
 
 
 def test_restart_and_stop_go_by_instance_not_class(

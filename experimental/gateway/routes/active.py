@@ -19,8 +19,9 @@ import difflib
 from functools import partial
 from typing import Any
 
-from fastapi import APIRouter
-from pydantic import BaseModel, JsonValue
+from fastapi import APIRouter, Request, Response
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from experimental.gateway import catalog, launches, responses
 from experimental.gateway.launches import LaunchConfig
@@ -211,11 +212,43 @@ async def module_rpcs(state: GatewayState, id: str) -> dict[str, Any]:
     return {"rpcs": found["rpcs"]}
 
 
-@router.post("/modules/{id}/rpcs/{name}", response_model=responses.CallResult)
-async def call(
-    state: GatewayState, id: str, name: str, request: CallRequest | None = None
-) -> dict[str, Any]:
-    request = request or CallRequest()
+CBOR = "application/cbor"
+
+
+@router.post(
+    "/modules/{id}/rpcs/{name}",
+    response_model=responses.CallResult,
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "args": {"type": "array", "items": {}},
+                            "kwargs": {"type": "object"},
+                            "timeout": {"type": ["number", "null"]},
+                        },
+                    }
+                },
+                CBOR: {"schema": {"type": "string", "format": "binary"}},
+            }
+        }
+    },
+    responses={200: {"content": {CBOR: {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def call(state: GatewayState, id: str, name: str, http: Request) -> Any:
+    """Call an RPC. With `Content-Type: application/cbor`, the body and the answer are dimos's CBOR (messages as LCM)."""
+    body = await http.body()
+    if http.headers.get("content-type", "").partition(";")[0].strip() == CBOR:
+        answer = await asyncio.to_thread(
+            state.live.call_cbor, state.scanner.cache(), id, name, body
+        )
+        return Response(answer, media_type=CBOR)
+    try:
+        request = CallRequest.model_validate_json(body) if body else CallRequest()
+    except ValidationError as error:
+        raise RequestValidationError(error.errors(include_url=False))
     return await asyncio.to_thread(
         state.live.call,
         state.scanner.cache(),
