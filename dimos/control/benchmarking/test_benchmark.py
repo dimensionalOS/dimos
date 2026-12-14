@@ -27,6 +27,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.control.benchmarking.benchmark import (
     BATTERIES,
@@ -213,6 +214,28 @@ def test_failed_repeat(
     assert [run["reason"] for run in runs if not run["arrived"]] == (
         ["timeout"] if timed_out else []
     )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_score_dir_logs_exact_speed(tmp_path: Path, mocker: MockerFixture, reverse: bool) -> None:
+    recordings = [
+        _recording(path, speed) for path in ("straight_line", "bend") for speed in (0.375, 0.38)
+    ]
+    failed = _recording("straight_line", 0.38, arrived=False, reason="timeout")
+    recordings.append(failed)
+    if reverse:
+        recordings.reverse()
+    for index, recording in enumerate(recordings):
+        recording.to_json(tmp_path / f"{index}.json")
+    log = mocker.patch("dimos.control.benchmarking.score.logger.info")
+
+    score_dir(tmp_path, tolerances_cm=[10], plots=False)
+    saved = json.loads((tmp_path / "go2_benchmark_scores.json").read_text())
+    (row,) = saved["tolerance_inversion"]
+    assert row["max_speed"] == 0.375
+    (recommendation,) = [call.args[0] for call in log.call_args_list if "run at " in call.args[0]]
+    assert f"run at {row['max_speed']} m/s" in recommendation
+    assert f"run at {failed.speed} m/s" not in recommendation
 
 
 @pytest.mark.parametrize("ticks", [[], [[0.0, math.nan, 0.0, 0.0, 0.5, 0.0, 0.0]]])

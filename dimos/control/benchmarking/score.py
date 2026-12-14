@@ -152,7 +152,7 @@ def score_recordings(
         elif row.max_speed is None:
             result = "no tested speed passed on every path"
         else:
-            result = f"run at {row.max_speed:.2f} m/s (binding path: {row.binding_path})"
+            result = f"run at {row.max_speed} m/s (binding path: {row.binding_path})"
         logger.info(f"  tolerance {row.tol_cm:g} cm: {result}")
     return OperatingPointMap(speeds=speeds, points=points, tolerance_inversion=inversion), runs
 

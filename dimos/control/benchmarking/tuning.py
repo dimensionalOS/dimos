@@ -747,8 +747,8 @@ def invert_tolerance(
     speed. The binding path is one that ruled out the next faster speed, with
     ties broken alphabetically. If all paths pass at the top speed, they tie.
     """
-    paths = {p.path for p in points}
-    speeds = sorted({p.speed for p in points}, reverse=True)
+    paths = {point.path for point in points}
+    speeds = sorted({point.speed for point in points}, reverse=True)
     rows: list[ToleranceRow] = []
     for tol in tolerances_cm:
         tol_m = tol / 100.0
