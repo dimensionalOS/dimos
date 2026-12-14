@@ -29,7 +29,8 @@ from dimos.robot.galaxea.r1pro._connection_test_fakes import LocalTransport
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_quest_teleop import quest_teleop_blueprint
 from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
 from dimos.robot.galaxea.r1pro.joylo import TORSO, UPPER
-from dimos.robot.galaxea.r1pro.quest_teleop import R1ProQuestTeleop
+from dimos.robot.galaxea.r1pro.quest_teleop import HOME_SPEED, R1ProQuestTeleop
+from dimos.teleop.joystick import JoystickTeleopMapper
 from dimos.teleop.webxr.controller_types import Hand
 
 # The operator faces the headset world's +y (robot axes): 90 deg left of its forward.
@@ -54,13 +55,17 @@ class Operator:
             s: {"trigger": 0.0, "grip": 0.0, "stick": 0, "stick_y": 0.0, "x": 0, "y": 0}
             for s in SHOULDER
         }
+        self.joints = dict(JOINTS)  # what the robot reports, rad
+        self.joy_offset = 0.0  # the headset's clock minus the robot's, s
 
     def tick(self, count: int = 1) -> None:
         m = self.m
         for _ in range(count):
             self.clock += 0.02
             m._on_feedback(
-                JointState(ts=time.time(), name=list(JOINTS), position=list(JOINTS.values()))
+                JointState(
+                    ts=time.time(), name=list(self.joints), position=list(self.joints.values())
+                )
             )
             for side, (position, turn) in self.hands.items():
                 # Back to the browser's axes, undoing the module's +-90 deg grip turn.
@@ -78,7 +83,7 @@ class Operator:
                 pressed = [j["trigger"] > 0.5, j["grip"] > 0.5, 0, j["stick"], j["x"], j["y"]]
                 m._on_joy(
                     Joy(
-                        ts=time.time(),
+                        ts=time.time() + self.joy_offset,
                         frame_id=side,
                         axes=[0.0, j["stick_y"], j["trigger"], j["grip"]],
                         buttons=[int(b) for b in pressed],
@@ -105,6 +110,11 @@ class Operator:
     def drive_bit(self) -> bool:
         """The right stick bit the coordinator passes chassis and torso commands on."""
         return bool(self.m.teleop_buttons.transport.sent[-1].right_thumbstick)
+
+    def arms(self) -> dict[str, float]:
+        """The last arm joint targets sent, rad by joint name."""
+        command = self.m.webxr_arm_command.transport.sent[-1]
+        return dict(zip(command.name, command.position, strict=True))
 
     def torso(self) -> list[float]:
         """The last torso target sent: joints 1-4 in rad."""
@@ -286,31 +296,82 @@ def test_sticks_move_the_body_only_while_chassis_control_is_on(operator):
     assert op.status()["drive"] == "off" and not op.drive_bit()
     assert not op.m.webxr_torso_command.transport.sent
     op.joy["right"]["stick"] = 0
-    op.joy["right"]["y"] = 1  # B
+    op.joy["right"]["y"] = 1  # B is the arms' home, not chassis control
+    op.tick()
+    op.joy["right"]["y"] = 0
+    op.tick()
+    assert op.status()["drive"] == "off" and not op.drive_bit()
+    op.joy["left"]["y"] = 1  # Y
     op.tick()
     assert op.status()["drive"] == "on: torso lift" and op.drive_bit()
     assert op.m.webxr_torso_command.transport.sent
     op.silence()
     assert op.status()["drive"] == "off" and not op.drive_bit()
-    # Input returns with B still held and the stick still forward: nothing until B is tapped again.
+    # Input returns with Y still held and the stick still forward: nothing until Y is tapped again.
     sent = len(op.m.webxr_torso_command.transport.sent)
     op.tick(3)
     assert op.status()["drive"] == "off" and not op.drive_bit()
     assert len(op.m.webxr_torso_command.transport.sent) == sent
-    op.joy["right"]["y"] = 0
+    op.joy["left"]["y"] = 0
     op.tick()
-    op.joy["left"]["y"] = 1  # Y does what B does
+    op.joy["left"]["y"] = 1
     op.tick()
     assert op.status()["drive"] == "on: torso lift" and op.drive_bit()
+
+
+def test_sticks_stamped_by_a_headset_clock_far_from_the_robots_still_drive(operator):
+    op = operator
+    mapper = JoystickTeleopMapper(enable_button=None)  # as R1ProWebXRJoystick in the entry
+    joys = {"left_joy": op.m.left_joy.transport, "right_joy": op.m.right_joy.transport}
+    for name in (*mapper.inputs, *mapper.outputs):
+        mapper.set_transport(name, joys.get(name) or LocalTransport())
+    mapper.start()
+    try:
+        op.joy_offset = -5.0
+        op.joy["left"]["stick_y"] = -1.0  # left stick forward
+        op.tick()
+        twist = mapper.base_twist.transport.sent[-1]
+        assert twist.linear.x == pytest.approx(mapper.config.base_linear_speed)
+    finally:
+        mapper.stop()
+
+
+def test_b_held_brings_the_arms_home_and_letting_go_stops_them(operator):
+    op = operator
+    j1, j4 = "r1pro/left_arm_joint1", "r1pro/left_arm_joint4"
+    op.joints[j1] += 0.5
+    op.joints[j4] -= 0.2
+    step = HOME_SPEED * 0.02  # the farthest joint's move per 20 ms tick, rad
+    op.joy["right"]["y"] = 1  # B held
+    op.tick()
+    assert (op.status()["left"], op.status()["right"]) == ("moving home", "at home")
+    assert len(op.m.driver_resume.transport.sent) == 1
+    # From the measured joints, the farthest at HOME_SPEED and the others in step with it.
+    assert op.arms()[j1] == pytest.approx(op.joints[j1] - step)
+    assert op.arms()[j4] == pytest.approx(op.joints[j4] + 0.4 * step)
+    op.tick(4)
+    assert op.arms()[j1] == pytest.approx(op.joints[j1] - 5 * step)
+    op.joy["right"]["y"] = 0
+    sent = len(op.m.webxr_arm_command.transport.sent)
+    op.tick(3)
+    assert len(op.m.webxr_arm_command.transport.sent) == sent
+    assert op.status()["left"] != "moving home"
+    # Held again: from the measured joints again, then on to home, where it stays.
+    op.joy["right"]["y"] = 1
+    op.tick()
+    assert op.arms()[j1] == pytest.approx(op.joints[j1] - step)
+    op.tick(80)
+    assert op.status()["left"] == "at home"
+    assert op.arms()[j1] == JOINTS[j1] and op.arms()[j4] == JOINTS[j4]
 
 
 def test_right_stick_click_switches_torso_lift_and_tilt(operator):
     op = operator
     rates, (l1, l2) = op.m._torso_config, op.m.config.torso_link_lengths
-    op.tick()  # B is seen released first; a B held at the first sample is not a tap
-    op.joy["right"]["y"] = 1
+    op.tick()  # Y is seen released first; a Y held at the first sample is not a tap
+    op.joy["left"]["y"] = 1
     op.tick()  # chassis control on: the torso target starts at the measured torso, straight up
-    op.joy["right"]["y"] = 0
+    op.joy["left"]["y"] = 0
     op.joy["right"]["stick_y"] = 1.0  # back: lower
     op.tick(10)
     a, b, c, yaw = op.torso()

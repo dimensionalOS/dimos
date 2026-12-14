@@ -76,6 +76,7 @@ _WEBXR_PORTS = frozenset(
         "lift_rate",
         "webxr_twist_command",
         "webxr_torso_command",
+        "webxr_arm_command",
         "webxr_left_gripper",
         "webxr_right_gripper",
     )
@@ -474,6 +475,9 @@ class R1ProTeleopCoordinator(TeleopInputs, R1ProJoyloCoordinator):
 class R1ProTeleopMotorCoordinator(TeleopInputs, R1ProJoyloMotorCoordinator):
     """The teleop coordinator for arms on a spring: the headset IK sets the spring's targets."""
 
+    # Arm joint targets (rad) from a headset module, for the arm spring.
+    webxr_arm_command: In[JointState]
+
     def _setup_from_config(self) -> None:
         super()._setup_from_config()
         ik = self._tasks[R1PRO_VR_TASK_NAME]
@@ -481,3 +485,5 @@ class R1ProTeleopMotorCoordinator(TeleopInputs, R1ProJoyloMotorCoordinator):
             raise TypeError(f"{R1PRO_VR_TASK_NAME!r} must be an r1pro_spring_teleop_ik task")
         (spring,) = (task for task in self._tasks.values() if isinstance(task, JointImpedanceTask))
         ik.spring = spring
+        with self._task_lock:
+            self._register_routes(spring, "joint_impedance", {"joint_command": "webxr_arm_command"})

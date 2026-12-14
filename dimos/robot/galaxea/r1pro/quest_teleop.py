@@ -45,7 +45,8 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.model import JointDescription, RobotModel
-from dimos.robot.galaxea.r1pro.joylo import TORSO, JoyloConfig, torso_step
+from dimos.robot.galaxea.r1pro.config import r1pro_home_joints
+from dimos.robot.galaxea.r1pro.joylo import ARMS, TORSO, JoyloConfig, torso_step
 from dimos.teleop.joycon.mapping import apply_deadzone
 from dimos.teleop.webxr.arm_calibration import (
     INPUT_MAX_AGE_S,
@@ -71,6 +72,11 @@ POSE_MIN_SAMPLES = 3
 FOLLOWING = ("following", "fine")
 # Chassis control, as the status shows it: off, or on with what right stick up/down does.
 DRIVE_OFF, DRIVE_LIFT, DRIVE_TILT = "off", "on: torso lift", "on: torso tilt"
+# While B is held each arm goes to its home pose, its farthest joint at HOME_SPEED (rad/s).
+HOME_SPEED = 0.35
+ARM_JOINTS: dict[Side, tuple[str, ...]] = {"left": ARMS[:7], "right": ARMS[7:]}
+HOME = {side: np.array(r1pro_home_joints(joints)) for side, joints in ARM_JOINTS.items()}
+MOVING_HOME, AT_HOME = "moving home", "at home"
 
 
 class R1ProQuestTeleopConfig(WebXRTeleopConfig):
@@ -137,12 +143,15 @@ class R1ProQuestTeleop(ArmTeleopModule):
     arm from where the tool is; X/A held is fine motion, the trigger moves the jaw.
     Sends both tool targets in base_frame while any grip is held, as the IK wants.
 
-    Y or B tapped switches chassis control on or off; it starts off, and goes off
+    Y tapped switches chassis control on or off; it starts off, and goes off
     when the controller input is lost or reset. While on, the left stick drives and
     right stick sideways turns (both through R1ProWebXRJoystick), and right stick
     up/down lifts the torso, or tilts it after a right stick click. The right stick
     bit of teleop_buttons is chassis control: the coordinator passes the headset's
     chassis and torso commands only while it is set.
+
+    B held brings both arms to their home pose in joint space, through the arm
+    spring; letting go stops them where they are.
     """
 
     config: R1ProQuestTeleopConfig
@@ -154,6 +163,8 @@ class R1ProQuestTeleop(ArmTeleopModule):
     webxr_joy_observed: Out[Joy]
     # Torso joint targets (rad), sent each tick while chassis control is on.
     webxr_torso_command: Out[JointState]
+    # Arm joint targets (rad), sent each tick while B is held.
+    webxr_arm_command: Out[JointState]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -185,9 +196,11 @@ class R1ProQuestTeleop(ArmTeleopModule):
         self._status_text = ""
         self._status_at = -math.inf
         self._drive = DRIVE_OFF
-        # Whether Y/B and the right stick click were down last tick; True until seen released.
+        # Whether Y and the right stick click were down last tick; True until seen released.
         self._drive_buttons = (True, True)
         self._torso: list[float] | None = None  # torso target (rad) while chassis control is on
+        # Each arm's joint targets (rad) while B is held; None while it is not.
+        self._home: dict[Side, NDArray[np.float64]] | None = None
         self._torso_config = JoyloConfig(torso_link_lengths=self.config.torso_link_lengths)
         joints = {j.name: j for j in self._torso_config.model.load().joints}
         self._torso_limits: list[tuple[float, float]] = []
@@ -274,7 +287,9 @@ class R1ProQuestTeleop(ArmTeleopModule):
             samples.append((now, position, orientation))
 
     def _on_joy(self, msg: Joy) -> bool:
-        valid = super()._on_joy(msg)
+        # The headset stamps by its own clock; the stick mapper judges age by the robot's.
+        arrived = Joy(ts=time.time(), frame_id=msg.frame_id, axes=msg.axes, buttons=msg.buttons)
+        valid = super()._on_joy(arrived)
         if valid:
             self.webxr_joy_observed.publish(msg)
         return valid
@@ -337,12 +352,13 @@ class R1ProQuestTeleop(ArmTeleopModule):
         arm.hand_ref = wrist
 
     def _handle_engage(self) -> None:
-        """Run calibration, chassis control, the torso and each arm's rules once per loop tick."""
+        """Run calibration, chassis control, the torso, B's homing and each arm's rules once a tick."""
         now = time.monotonic()
         left, right = self._controllers[Hand.LEFT], self._controllers[Hand.RIGHT]
         self._step_calibration(now, left, right)
         self._step_drive(left, right)
         self._step_torso(right)
+        self._step_home(right)
         self._body, tools = self._measured()
         for hand in Hand:
             side = _side(hand)
@@ -383,7 +399,14 @@ class R1ProQuestTeleop(ArmTeleopModule):
             arm.hand_ref, arm.fine = mapped[0], controller.primary
             arm.scale = self.config.fine_scale if arm.fine else 1.0
         target = None
-        if self._calibration is None:
+        if self._home is not None:
+            goal = self._home.get(side)
+            if goal is None:
+                state = "waiting for robot feedback"
+            else:
+                state = AT_HOME if np.array_equal(goal, HOME[side]) else MOVING_HOME
+            arm.need_release = True  # a grip held through B starts the arm only on a new press
+        elif self._calibration is None:
             state = "not calibrated"
         elif self._calibration_step or not grip or arm.need_release or mapped is None:
             state = "holding"
@@ -409,7 +432,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
     def _step_drive(
         self, left: WebXRControllerState | None, right: WebXRControllerState | None
     ) -> None:
-        """A tap of Y or B switches chassis control; a right stick click switches lift and tilt.
+        """A tap of Y switches chassis control; a right stick click switches lift and tilt.
 
         Chassis control needs both controllers: without either it goes off, and a
         button held across the gap counts as pressed only after it is let go.
@@ -419,7 +442,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
             toggle = click = True
             drive = DRIVE_OFF
         else:
-            toggle, click = left.secondary or right.secondary, right.thumbstick_press
+            toggle, click = left.secondary, right.thumbstick_press
             if toggle and not self._drive_buttons[0]:
                 drive = DRIVE_LIFT if drive == DRIVE_OFF else DRIVE_OFF
             elif click and not self._drive_buttons[1] and drive != DRIVE_OFF:
@@ -456,6 +479,40 @@ class R1ProQuestTeleop(ArmTeleopModule):
         self.webxr_torso_command.publish(
             JointState(ts=time.time(), name=list(TORSO), position=self._torso)
         )
+
+    def _step_home(self, right: WebXRControllerState | None) -> None:
+        """While B is held, step each arm's joint targets toward home and send them.
+
+        Each move starts from the measured joints; an arm's joints arrive together,
+        the one with the farthest to go at HOME_SPEED. Letting go of B, losing the
+        right controller or starting calibration ends the move where it is.
+        """
+        if right is None or not right.secondary or self._calibration_step:
+            self._home = None
+            return
+        home, fresh = dict(self._home or {}), self._fresh_feedback()
+        step = HOME_SPEED / self.config.control_loop_hz
+        names: list[str] = []
+        positions: list[float] = []
+        for side, joints in ARM_JOINTS.items():
+            goal = home.get(side)
+            if goal is None:
+                if any(name not in fresh for name in joints):
+                    continue
+                goal = np.array([fresh[name] for name in joints])
+            to_go = HOME[side] - goal
+            farthest = float(np.max(np.abs(to_go)))
+            home[side] = HOME[side] if farthest <= step else goal + to_go * (step / farthest)
+            names += joints
+            positions += home[side].tolist()
+        if names and not self._home:
+            # The arm driver holds after a gap in targets and moves again only on resume.
+            self.driver_resume.publish(Header.now())
+        self._home = home
+        if names:
+            self.webxr_arm_command.publish(
+                JointState(ts=time.time(), name=names, position=positions)
+            )
 
     def _publish_safe_command(self) -> None:
         # A controller silent for input_timeout_s, or the page connecting or closing.
