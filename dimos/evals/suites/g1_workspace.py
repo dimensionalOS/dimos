@@ -21,12 +21,14 @@ with a new sensor seed and transfers to a reconstructed assembly bench.
 """
 
 import argparse
+from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 import json
 from pathlib import Path
 
 import mujoco
+import numpy as np
 
 from dimos.evals.agents.g1_kitchen import KitchenSubject
 from dimos.evals.cli import run_provenance
@@ -277,7 +279,65 @@ def assembly_trial(output: Path, fitted: KitchenConfig) -> KitchenConfig:
     return config
 
 
-def run(output: Path, delivery: Path | None = None) -> list[EvalResult]:
+def validation_profiles(sites: Sequence[KitchenConfig], seed: int) -> list[KitchenConfig]:
+    """Draw independent sensor seeds, then balance three delays across each workplace.
+
+    These perturbations describe the small empty test load and benches only.
+    Keep the survey, physical installation and separate hand timing unchanged.
+    """
+    rng = np.random.default_rng(seed)
+
+    def offset(limit_m: float) -> tuple[float, float]:
+        x, y = rng.uniform(-limit_m, limit_m, size=2)
+        return float(x), float(y)
+
+    profiles = []
+    for batch in range(4):
+        for index, site in enumerate(sites):
+            if site.optics is None or site.feedback_noise is None:
+                raise ValueError("Validation needs both camera and body sensor profiles")
+            optics = site.optics.model_copy(update={"seed": int(rng.integers(10_000_000))})
+            body = site.feedback_noise.model_copy(update={"seed": int(rng.integers(10_000_000))})
+            dynamics, delay, setup = site.dynamics, site.delay_steps, site.setup_error
+            if batch:
+                dynamics = LoadDynamics(
+                    mass_kg=round(float(rng.uniform(0.897, 0.942)), 4),
+                    sliding_coefficient=round(float(rng.uniform(0.870, 0.916)), 4),
+                )
+                setup = SetupError(
+                    source_height_m=float(rng.uniform(-0.009, 0.009)),
+                    destination_height_m=float(rng.uniform(-0.009, 0.009)),
+                    destination_xy_m=offset(0.005),
+                    load_xy_m=offset(0.008),
+                    load_yaw_rad=float(rng.uniform(-0.02, 0.02)),
+                )
+                optics = optics.model_copy(
+                    update={
+                        "missing_fraction": float(rng.uniform(0.0625, 0.115)),
+                        "jitter_px": float(rng.uniform(0.075, 0.16)),
+                    }
+                )
+                delay = (index + batch - 1) % 3 + 1
+            profiles.append(
+                KitchenConfig.model_validate(
+                    {
+                        **site.model_dump(),
+                        "record_actuators": False,
+                        "hand_delay_steps": site.hand_delay,
+                        "feedback_noise": body,
+                        "dynamics": dynamics,
+                        "delay_steps": delay,
+                        "setup_error": setup,
+                        "optics": optics,
+                    }
+                )
+            )
+    return profiles
+
+
+def run(
+    output: Path, delivery: Path | None = None, *, validation_seed: int | None = None
+) -> list[EvalResult]:
     """Keep calibration and evaluation recordings distinct, including on failure."""
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -310,7 +370,7 @@ def run(output: Path, delivery: Path | None = None) -> list[EvalResult]:
     )
     measured = TransferEvidence.model_validate({**MEASUREMENTS.model_dump(), **first.model_dump()})
     (output / "measurements.json").write_text(measured.model_dump_json(indent=2) + "\n")
-    initial, *checks = experiment(measured, second)
+    initial, shifted, *checks = experiment(measured, second)
     results = runner.run([staged(initial)], subject, provenance=provenance)
     if results[0].error or initial.id not in artifacts:
         raise RuntimeError(f"Calibration recording unavailable: {results[0].error}")
@@ -321,21 +381,41 @@ def run(output: Path, delivery: Path | None = None) -> list[EvalResult]:
     )
     fit.export(output / "identified", replay)
     frozen = KitchenConfig.model_validate_json((output / "identified/delivery.json").read_bytes())
-    checks.insert(0, case("identified", frozen))
-    checks.append(case("assembly", assembly_trial(output / "assembly", frozen)))
+    checks = [case("identified", frozen), shifted, *checks]
+    assembly = assembly_trial(output / "assembly", frozen)
+    checks.append(case("assembly", assembly))
+    if validation_seed is not None:
+        # Freeze the entire batch before evaluating any of its members.
+        assert isinstance(initial.environment, KitchenEnvironment)
+        assert isinstance(shifted.environment, KitchenEnvironment)
+        sites = [initial.environment.config, shifted.environment.config, assembly]
+        destination = output / f"validation-{validation_seed}"
+        destination.mkdir()
+        for i, profile in enumerate(validation_profiles(sites, validation_seed), 1):
+            path = destination / f"{i:02}.json"
+            path.write_text(profile.model_dump_json(indent=2, exclude={"output_root"}) + "\n")
+            checks.append(
+                case(f"validation_{i:02}", KitchenConfig.model_validate_json(path.read_bytes()))
+            )
     return results + runner.run([staged(check) for check in checks], subject, provenance=provenance)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument(
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument(
+        "--validation-seed",
+        type=int,
+        help="Freeze and run twelve extra validation trials across the three reconstructed sites.",
+    )
+    options.add_argument(
         "--delivery",
         type=Path,
         help="Replay one exported delivery.json instead of fitting the synthetic suite",
     )
     args = parser.parse_args()
-    scores = run(args.output, args.delivery)
+    scores = run(args.output, args.delivery, validation_seed=args.validation_seed)
     for result in scores:
         print(result.case_id, "pass" if result.passed else "fail", result.error)
     raise SystemExit(0 if all(r.passed for r in scores) else 1)

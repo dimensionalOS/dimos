@@ -59,6 +59,19 @@ grader requires at least 1 N at each of the four pads on every 2 ms
 physics step, including the time between the 50 Hz observations.
 A failed gate stays in the results.
 
+To compare two controllers on identical trials, run the full experiment with
+an integer `--validation-seed`. After calibration this writes twelve replay
+files under `validation-<seed>/` before evaluating the first of them.
+Keep that directory. Use the same files with `--delivery` for the second
+controller. A seed alone cannot reproduce a different camera calibration.
+
+The first three trials resample the RGB-D and body sensors at each station.
+Three more per station balance 2, 4 and 6 ms body delays and vary the empty
+load mass (897–942 g), sliding coefficient (0.870–0.916), depth dropout,
+pixel jitter and setup errors. Camera installation, hand delay and marker
+calibration stay fixed. These ranges describe this fixture. Use different
+measurements to characterize another setup.
+
 ## Try it in Spatial Desktop
 
 The existing G1 blueprint uses one physics owner and one camera renderer.

@@ -1,0 +1,50 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Frozen repetitions must change the plant and sensor draws, never the acquired calibration."""
+
+import pytest
+
+from dimos.evals.environments.g1_kitchen import KitchenEnvironment
+from dimos.evals.suites.g1_workspace import SUITE, validation_profiles
+
+
+def test_repeated_profiles_are_paired_independent_and_replayable() -> None:
+    sites = []
+    for case in SUITE[:2]:
+        assert isinstance(case.environment, KitchenEnvironment)
+        sites.append(case.environment.config)
+    sources = [site.model_dump_json() for site in sites]
+    profiles = validation_profiles(sites, 91)
+    assert profiles == validation_profiles(sites, 91)
+    assert profiles != validation_profiles(sites, 92)
+    assert sources == [site.model_dump_json() for site in sites]
+    assert len(profiles) == 8
+    for i, site in enumerate(sites):
+        first, *varied = profiles[i::2]
+        assert first.dynamics == site.dynamics and first.setup_error == site.setup_error
+        assert first.delay_steps == site.delay_steps
+        assert sorted(p.delay_steps for p in varied) == [1, 2, 3]
+        assert all(
+            p.setup_error != site.setup_error and p.dynamics != site.dynamics for p in varied
+        )
+        for profile in (first, *varied):
+            assert profile.scene == site.scene and profile.calibration == site.calibration
+            assert profile.hand_delay == site.hand_delay and not profile.record_actuators
+            assert profile.camera_hz == site.camera_hz
+    assert len({p.optics.seed for p in profiles if p.optics}) == len(profiles)
+    assert len({p.feedback_noise.seed for p in profiles if p.feedback_noise}) == len(profiles)
+    with pytest.raises(ValueError, match="body sensor"):
+        validation_profiles([sites[0].model_copy(update={"feedback_noise": None})], 91)
