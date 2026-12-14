@@ -181,6 +181,8 @@ ends as `done` when a reply has no tool call; whoever drives the conversation de
 The `python` tool ([tools/lib/cells.ts](/dimos/agents/harness/tools/lib/cells.ts)) runs cells in
 [CellsModule](/docs/usage/agent/runtime.md#python-cells-cellsmodule). The harness offers it whenever McpServer lists
 both `python` and `python_wait`, and waits through `python_wait` itself, so the model sees one call per cell.
+[Robot use](/docs/usage/agent/robot_use.md) describes the stack the [robot-use profile](/dimos/agents/robot_use/profile/SKILL.md)
+drives.
 
 ## API
 

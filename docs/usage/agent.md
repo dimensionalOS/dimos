@@ -6,6 +6,7 @@ The agent has two parts. The gateway is one Node process that hosts every conver
 
 For API details, see the [Python runtime](/docs/usage/agent/runtime.md), [agent harness](/docs/usage/agent/harness.md),
 [gateway](/docs/usage/agent/gateway.md), [client SDK](/docs/usage/agent/sdk.md), and [CLI](/docs/usage/agent/cli.md) guides.
+[Robot use](/docs/usage/agent/robot_use.md) describes the agent driving two X5 arms.
 The [agent development guide](/docs/development/agent/index.md) covers the architecture and contributor documentation.
 
 ## Set up and start the agent
@@ -97,7 +98,7 @@ The chat header and conversation listings identify the loaded profile. A CLI ove
 
 Selecting a custom profile automatically loads its `SKILL.md` as a skill. Its instructions and the other always-loaded skills arrive together in conversation context before the first response. Available skills supply a name and description; the agent reads their instructions with its `profile` tool when needed. Profile skill instructions are captured when the conversation starts and survive later skill-file edits. Skill names come from `SKILL.md` frontmatter in the bundled or user skill directories.
 
-A profile can also narrow its conversations with optional fields under `dimos`, which the menu does not edit: `tools` offers exactly the named tools, `withoutExtensions` leaves out harness extensions such as `dimos-prompt` (the dimOS agent prompt) or `dimos-runtime` (the runtime facts), and `contextPolicy` sets `pictures: {maxImages, keepImages}` (past `maxImages` pictures in a request, the oldest are left out until `keepImages` remain) and `maxReplies` (the run ends with the tool round that reaches that many replies). Guidance about tools the profile does not offer, such as the profile workspace and its modules, is left out of its context.
+A profile can also narrow its conversations with optional fields under `dimos`, which the menu does not edit: `tools` offers exactly the named tools, `withoutExtensions` leaves out harness extensions such as `dimos-prompt` (the dimOS agent prompt) or `dimos-runtime` (the runtime facts), and `contextPolicy` sets `pictures: {maxImages, keepImages}` (past `maxImages` pictures in a request, the oldest are left out until `keepImages` remain) and `maxReplies` (the run ends with the tool round that reaches that many replies). Guidance about tools the profile does not offer, such as the profile workspace and its modules, is left out of its context. The [robot-use profile](/dimos/agents/robot_use/profile/SKILL.md) uses all three.
 
 Profiles record the expected blueprints. Start them with the existing `dimos run` commands. Loading, browsing, saving, or setting a default profile does not start dimOS. The preview shows the profile's definition. Disconnected conversations can still help with planning and setup. All conversations share the robot runtime, and module notices continue to reach the conversation that owns the module.
 
