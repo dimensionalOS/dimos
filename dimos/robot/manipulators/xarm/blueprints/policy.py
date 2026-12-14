@@ -30,14 +30,11 @@ xarm_sim_policy = autoconnect(
             **make_xarm7_sim_module_kwargs(XARM7_SIM_PATH),
             "base_frame_id": "world",
         },
-        publish_frame_poses=True,
     ),
 )
 
 xarm_policy = autoconnect(
     xarm_coordinator("xarm7"),
-    # The policy module's default image size; change both with REALSENSECAMERA__WIDTH/HEIGHT
-    # and the subject's image_width/image_height.
     RealSenseCamera.blueprint(
         width=LeRobotPolicyModuleConfig.model_fields["image_width"].default,
         height=LeRobotPolicyModuleConfig.model_fields["image_height"].default,
