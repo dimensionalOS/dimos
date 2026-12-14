@@ -125,6 +125,8 @@ def test_place_and_configured_gravity() -> None:
 
 @pytest.mark.parametrize("kind", [DimSimBackend, MujocoBackend])
 def test_one_mounted_velocity_command_works_through_both_engines(kind, room: UsdModel) -> None:
+    if kind is MujocoBackend:
+        pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     robot = SimulatedRobot(BOT, UsdModel.from_file(FIXTURES / "planar_bot.usda"), free=False)
     engine = kind()
     engine.configure_mounts([robot], {})
