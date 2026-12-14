@@ -323,9 +323,9 @@ class KitchenSubject(EvalSubject):
         carrying = False
         wrench = np.zeros(6)
         if settings.record_actuators:
-            commands = env.store.stream("motor_command", MotorCommandArray, codec="pickle")
+            commands = env.store.stream("motor_command", MotorCommandArray, codec="lcm")
             records = env.store.stream("policy_command_record", PolicyCommandRecord, codec="pickle")
-            states = env.store.stream("joint_state", JointState, codec="pickle")
+            states = env.store.stream("joint_state", JointState, codec="lcm")
             stack.callback(
                 controller.g1_motor_command.subscribe(
                     lambda command: commands.append(command, ts=command.timestamp)

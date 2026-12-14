@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 from dimos.control.policy_record import PolicyCommandRecord
 from dimos.imitation.dataprep.schema import Episode
 from dimos.memory.store.base import Store
+from dimos.msgs.sensor_msgs.JointState import sec_nsec
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 
@@ -134,12 +135,22 @@ def check_effort(
     breaks = np.r_[0, np.cumsum(bad)]
 
     states = []
+    state_stamps = []
     for row in store.streams["joint_state"].time_range(a, b):
         state = row.data
-        if row.ts != state.ts or tuple(state.name) != tuple(G1_JOINT_NAMES):
+        # A recorder indexes the original stamp before JointState encodes
+        # it as integer seconds and nanoseconds. Accept only that exact
+        # projection or the original stamp, keeping the index for alignment.
+        if not np.isfinite(row.ts):
+            raise ValueError("Nonfinite joint recording timestamp")
+        sec, nsec = sec_nsec(row.ts)
+        if state.ts not in (row.ts, sec + nsec / 1_000_000_000) or tuple(state.name) != tuple(
+            G1_JOINT_NAMES
+        ):
             raise ValueError("G1 joint clock or order differs from the control contract")
         states.append(state)
-    t = np.array([x.ts - a for x in states])
+        state_stamps.append(row.ts)
+    t = np.asarray(state_stamps) - a
     _clock(t, "joint_state")
     joints = np.array([(x.position, x.velocity, x.effort) for x in states], dtype=np.float64)
     targets = np.array([(c.q, c.dq, c.kp, c.kd, c.tau) for c in cmds], dtype=np.float64)

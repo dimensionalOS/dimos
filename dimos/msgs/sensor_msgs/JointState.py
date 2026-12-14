@@ -26,7 +26,7 @@ JointStateConvertable: TypeAlias = dict[str, list[str] | list[float]] | LCMJoint
 _FIELDS = ("ts", "frame_id", "name", "position", "velocity", "effort")
 
 
-def sec_nsec(ts):  # type: ignore[no-untyped-def]
+def sec_nsec(ts: float) -> list[int]:
     s = int(ts)
     return [s, int((ts - s) * 1_000_000_000)]
 
@@ -96,7 +96,7 @@ class JointState(Timestamped):
 
     def lcm_encode(self) -> bytes:
         lcm_msg = LCMJointState()
-        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)  # type: ignore[no-untyped-call]
+        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)
         lcm_msg.header.frame_id = self.frame_id
         lcm_msg.name_length = len(self.name)
         lcm_msg.name = self.name

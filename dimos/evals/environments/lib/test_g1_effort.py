@@ -36,9 +36,9 @@ def _check(tmp_path: Path, defect: str = "", validation_start: float = 0.15) -> 
     size = len(G1_JOINT_NAMES)
     zeros = [0.0] * size
     with SqliteStore(path=tmp_path / "test.db") as store:
-        commands = store.stream("motor_command", MotorCommandArray, codec="pickle")
+        commands = store.stream("motor_command", MotorCommandArray, codec="lcm")
         metadata = store.stream("policy_command_record", PolicyCommandRecord, codec="pickle")
-        states = store.stream("joint_state", JointState, codec="pickle")
+        states = store.stream("joint_state", JointState, codec="lcm")
         for i in range(16):
             ts = 1 + i * 0.02
             # Keep validation targets distinct. In one test an extra
@@ -74,7 +74,7 @@ def _check(tmp_path: Path, defect: str = "", validation_start: float = 0.15) -> 
             state = JointState(
                 ts=ts, name=names, position=zeros, velocity=zeros, effort=[observed] * size
             )
-            states.append(state, ts=ts)
+            states.append(state, ts=ts + 3e-9 if defect == "stamp" and i == 19 else ts)
         return check_effort(
             store,
             Episode(id="sim", start_ts=1, end_ts=1.31),
@@ -94,6 +94,11 @@ def test_known_delay_evaluates_only_a_frozen_alignment(tmp_path: Path) -> None:
     assert result.fit_rows == 105 and result.validation_rows == 150
     assert result.recorded_commands == result.policy_records == result.exact_matches == 16
     assert result.discontinuities_s == ()
+
+
+def test_joint_clock_rejects_even_small_offsets_beyond_wire_encoding(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="joint clock"):
+        _check(tmp_path, "stamp")
 
 
 def test_later_clock_change_cannot_refit_on_validation(tmp_path: Path) -> None:
