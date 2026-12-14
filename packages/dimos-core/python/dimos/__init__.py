@@ -17,15 +17,13 @@ import pkgutil
 import sys
 
 # The CLI needs the installation location before .env sets the XDG directories.
-# A checkout holds this folder at <repo>/dimos or at <repo>/packages/dimos-core/python/dimos.
-# Only these two exact places are tried: a search upward would take a virtual
-# environment inside somebody else's repository for a checkout.
+# A checkout holds this folder at <repo>/dimos or at <repo>/packages/dimos-core/python/dimos,
+# and so does a copy without .git, such as the evals image. Only these two exact places are
+# tried: a search upward would take a virtual environment inside somebody else's repository
+# for a checkout.
 _package_dir = Path(__file__).parent
 DIMOS_PROJECT_ROOT = _package_dir.parent
-if (
-    _package_dir.parts[-4:-1] == ("packages", "dimos-core", "python")
-    and (_package_dir.parents[3] / ".git").exists()
-):
+if _package_dir.parts[-4:-1] == ("packages", "dimos-core", "python"):
     DIMOS_PROJECT_ROOT = _package_dir.parents[3]
 IS_CHECKOUT = (DIMOS_PROJECT_ROOT / ".git").exists()
 
