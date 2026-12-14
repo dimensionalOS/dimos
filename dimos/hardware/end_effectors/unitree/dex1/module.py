@@ -14,14 +14,18 @@
 
 """Unitree DDS transport for the Dex1 hardware module."""
 
+from __future__ import annotations
+
 from typing import Any
 
-from unitree_sdk2py.core.channel import (
-    ChannelFactoryInitialize,
-    ChannelPublisher,
-    ChannelSubscriber,
-)
-from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorCmd_, MotorCmds_, MotorStates_
+try:
+    from unitree_sdk2py.core import channel
+    from unitree_sdk2py.idl.unitree_go.msg import dds_
+except ModuleNotFoundError as error:
+    # Simulation and blueprint discovery share this module without the hardware extra.
+    if error.name != "unitree_sdk2py":
+        raise
+    channel = dds_ = None
 
 from dimos.core.core import rpc
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Base
@@ -30,18 +34,20 @@ from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Base
 class Dex1(Dex1Base):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._publisher: ChannelPublisher | None = None
-        self._subscriber: ChannelSubscriber | None = None
+        self._publisher: channel.ChannelPublisher | None = None
+        self._subscriber: channel.ChannelSubscriber | None = None
 
     def connect(self) -> None:
         if self._publisher is not None or self._subscriber is not None:
             raise RuntimeError("Dex1 transport is already connected")
-        ChannelFactoryInitialize(self.config.domain_id, self.config.network_interface)
+        if channel is None or dds_ is None:
+            raise RuntimeError("Dex1 hardware requires the unitree-dds extra")
+        channel.ChannelFactoryInitialize(self.config.domain_id, self.config.network_interface)
         prefix = f"rt/dex1/{self.config.side}"
         try:
-            self._publisher = ChannelPublisher(f"{prefix}/cmd", MotorCmds_)
+            self._publisher = channel.ChannelPublisher(f"{prefix}/cmd", dds_.MotorCmds_)
             self._publisher.Init()
-            self._subscriber = ChannelSubscriber(f"{prefix}/state", MotorStates_)
+            self._subscriber = channel.ChannelSubscriber(f"{prefix}/state", dds_.MotorStates_)
             self._subscriber.Init(self._receive, 1)
         except Exception:
             self._close_channels()
@@ -57,7 +63,7 @@ class Dex1(Dex1Base):
             if publisher is not None:
                 publisher.Close()
 
-    def _receive(self, message: MotorStates_) -> None:
+    def _receive(self, message: dds_.MotorStates_) -> None:
         if len(message.states) == 1:
             motor = message.states[0]
             self.receive_motor(float(motor.q), float(motor.dq), float(motor.tau_est))
@@ -67,8 +73,8 @@ class Dex1(Dex1Base):
             if kp or kd:
                 raise RuntimeError("Dex1 transport is not connected")
             return
-        message = MotorCmds_(
-            cmds=[MotorCmd_(mode=1, q=q, dq=0.0, tau=0.0, kp=kp, kd=kd, reserve=[0, 0, 0])]
+        message = dds_.MotorCmds_(
+            cmds=[dds_.MotorCmd_(mode=1, q=q, dq=0.0, tau=0.0, kp=kp, kd=kd, reserve=[0, 0, 0])]
         )
         if not self._publisher.Write(message):
             raise RuntimeError("Dex1 DDS command write failed")

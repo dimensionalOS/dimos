@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import sys
 import time
 from types import SimpleNamespace
 
@@ -89,11 +90,14 @@ def _command():
 
 
 @pytest.fixture
-def motion_switcher(mocker):
+def motion_switcher(mocker, monkeypatch):
     mocker.patch("dimos.robot.unitree.g1.effectors.low_level.groot_wholebody.time.sleep")
-    client = mocker.patch(
-        "unitree_sdk2py.comm.motion_switcher.motion_switcher_client.MotionSwitcherClient"
-    ).return_value
+    client = mocker.Mock()
+    monkeypatch.setitem(
+        sys.modules,
+        "unitree_sdk2py.comm.motion_switcher.motion_switcher_client",
+        SimpleNamespace(MotionSwitcherClient=mocker.Mock(return_value=client)),
+    )
     client.ReleaseMode.return_value = (0, None)
     return client
 

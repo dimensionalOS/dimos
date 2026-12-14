@@ -53,6 +53,11 @@ software stop, not an electrical power disconnect.
 
 ## Onboard startup
 
+The G1 hardware modules validate their frames against USD at startup.
+JetPack 5 uses Python 3.11 and the ARM64 wheel of `usd-core` 26.11.
+The JetPack 6 installer still selects a Python 3.10 GPU wheel. That combination
+has no compatible ARM64 USD wheel, so it cannot start this hardware blueprint.
+
 Desktop, `dex1_gripper.service`, and `dimos-jetson-clocks.service` may start at
 boot. Keep body control explicitly launched: starting the hardware blueprint
 releases Unitree's controller and begins measured-pose holding, even though
@@ -67,7 +72,7 @@ Do not launch this hold state on an unsupported standing robot.
    `sudo /unitree/sbin/mscli stopservice video_hub_pc4`. This leaves the motion
    controller, chest camera, master service and Dex1 service alone. See the
    [upstream camera ownership issue](https://github.com/unitreerobotics/xr_teleoperate/issues/299).
-   After stopping DimOS, `sudo /unitree/sbin/mscli startservice video_hub_pc4`
+   After stopping dimOS, `sudo /unitree/sbin/mscli startservice video_hub_pc4`
    restores the factory head-camera stream.
 3. With the robot supported, launch the existing `unitree-g1-sonic-wbc` with
    `backend=real`, transport `zenoh`, and viewer `none`. Check the `sonic` task's

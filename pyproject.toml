@@ -356,7 +356,9 @@ cuda = [
 ]
 
 sim = [
+    # HardwareModule reads USD on the robot even without the MuJoCo USD importer.
     "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    "usd-core>=26.11; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version >= '3.11'",
     # Simulation
     "mujoco>=3.3.4",
     # Native USD import is available on Python 3.11–3.13 where usd-core has wheels.
@@ -419,7 +421,8 @@ apriltag = [
 scene = [
     "trimesh>=4.0.0",
     "coacd>=1.0.0",
-    "usd-core>=23.11",
+    "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    "usd-core>=26.11; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version >= '3.11'",
 ]
 
 all = [
@@ -489,7 +492,7 @@ tests = [
     # the real packages are needed at test time, stubs cover mypy.
     "dimos[apriltag,mapping,drone,cpu,learning]",
     # Scene-cooking tests need these two from the `scene` extra. The full
-    # extra can't be included: usd-core ships no linux-aarch64 wheel.
+    # extra can't be included: usd-core has no Python 3.10 linux-aarch64 wheel.
     "coacd>=1.0.0",
     "trimesh>=4.0.0",
     # RoboPlan 0.7 splits its bindings into packages. The roboplan meta-package
@@ -943,6 +946,10 @@ ignore = [
     "*/Cargo.lock",
     # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
     "dimos/robot/*/*/assets/*.usda",
+    # Wheel resources needed offline. Unitree's pinned shared Dex1 mesh and
+    # the fixed AgX transform used to decode rendered sensor colors.
+    "dimos/hardware/end_effectors/unitree/dex1/assets/base_visual.usdc",
+    "dimos/sim2/mujoco/assets/agx_base_srgb.npz",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",

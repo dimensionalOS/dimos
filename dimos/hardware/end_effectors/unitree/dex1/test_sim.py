@@ -16,8 +16,12 @@
 
 import mujoco
 import numpy as np
-from pxr import Sdf, Usd, UsdPhysics
 import pytest
+
+pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd")
+
+from pxr import Sdf, Usd, UsdPhysics
 
 from dimos.hardware.end_effectors.unitree.dex1.model import DEX1_USD
 from dimos.robot.assets.model import UsdModel

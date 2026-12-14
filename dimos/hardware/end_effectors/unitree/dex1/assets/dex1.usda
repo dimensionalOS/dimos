@@ -30,7 +30,7 @@ def Xform "dex1"
             assetInfo = {
                 string version = "sha256:5b1957bf3923a21a755a4a19826ce55453a2c9e48f8f905da84eccc188c98041"
             }
-            prepend references = @base_collision.usdc@
+            prepend references = @base_visual.usdc@
         )
         {
             uniform token physics:approximation = "convexHull"
