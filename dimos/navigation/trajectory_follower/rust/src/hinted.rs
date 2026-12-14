@@ -29,6 +29,11 @@ pub struct HintedParams {
     pub walk_slip: f64,
     /// Below this the slip correction fades to zero, so a stop stays a stop.
     pub slip_ramp: f64,
+    /// The slowest intended ground speed driven. A slower one is raised to it, or is a stop
+    /// within `stop_radius` of the target, so the gait never marches in place.
+    pub min_walk_speed: f64,
+    /// How close to a turn's spot, or to a target the floor would overshoot, counts as there.
+    pub stop_radius: f64,
 }
 
 /// The command for a ground speed of `want`: inverse of `ground ~= gain * cmd - slip`.
@@ -38,15 +43,12 @@ pub fn walk_command(want: f64, gain: f64, slip: f64, ramp: f64) -> f64 {
     if want <= 0.0 {
         return 0.0;
     }
-    let correction = (gain * want + slip) - want;
+    let correction = (want + slip) / gain - want;
     want + correction * (want / ramp).min(1.0)
 }
 
 /// How far ahead in heading the body is led through a turn in place, in `fan_yaw_done`s.
 const TURN_LEAD: f64 = 2.0;
-
-/// How far off a turn's spot the body may stand and still turn, in tracking precisions.
-const TURN_SPOT: f64 = 1.0;
 
 /// The turn in place the carrot would reach within `look` of arc: its spot and the heading to
 /// hold next. The body walks to the spot facing the way it is, then turns the way the path
@@ -58,6 +60,7 @@ fn turn_ahead(
     i: usize,
     look: f64,
     cfg: &Params,
+    stop_radius: f64,
 ) -> Option<([f64; 2], f64)> {
     let n = path.len();
     let turns = |k: usize| {
@@ -78,7 +81,7 @@ fn turn_ahead(
     // Where the body is in the turn: the pose nearest its heading, the first on a tie.
     let at = (first..=last).fold(first, |at, k| if off(k) < off(at) { k } else { at });
     let spot = [path[first][0], path[first][1]];
-    if (spot[0] - px).hypot(spot[1] - py) > TURN_SPOT * cfg.speed_floor_clearance {
+    if (spot[0] - px).hypot(spot[1] - py) > stop_radius {
         return Some((spot, path[at][2]));
     }
     let (mut to, mut turned) = (at, 0.0);
@@ -124,7 +127,7 @@ pub fn update(
     let headway = base.lookahead / base.max_speed.max(1e-6);
     let look = (vmax * headway).max(vmax / base.k_pos.abs().max(1e-6));
 
-    let (target_xy, target_yaw) = turn_ahead(pose, path, &arcs, i, look, base)
+    let (target_xy, target_yaw) = turn_ahead(pose, path, &arcs, i, look, base, cfg.stop_radius)
         .or_else(|| fan_target(path, &arcs, i, pyaw, base))
         .unwrap_or_else(|| carrot_lerp(path, &arcs, i, look));
 
@@ -134,6 +137,13 @@ pub fn update(
     if speed > 1e-12 {
         // `want` is the intended ground speed; `cmd` is what the gait must be asked for
         let want = speed.min(vmax);
+        let want = if want >= cfg.min_walk_speed {
+            want
+        } else if bx.hypot(by) <= cfg.stop_radius {
+            0.0
+        } else {
+            cfg.min_walk_speed.min(vmax)
+        };
         let cmd = walk_command(want, cfg.walk_gain, cfg.walk_slip, cfg.slip_ramp);
         vx = vx / speed * cmd;
         vy = vy / speed * cmd;

@@ -27,5 +27,7 @@ pub fn hinted_params(emb: &Emb) -> HintedParams {
         walk_gain: emb.walk_gain,
         walk_slip: emb.walk_slip,
         slip_ramp: emb.walk_slip_ramp,
+        min_walk_speed: emb.min_speed,
+        stop_radius: emb.precision,
     }
 }
