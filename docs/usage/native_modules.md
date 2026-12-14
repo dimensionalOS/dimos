@@ -354,11 +354,13 @@ the virtual environment. Without one it is in `~/.local/share/dimos/` (Linux) or
 `~/Library/Application Support/dimos/` (macOS). An upgrade makes a new clone and
 leaves the old one alone. A clone is never updated.
 
-A version that has no release tag (a development build) clones `main` and logs a
-warning, because `main` may not match the installed code. Git and network access
-are needed for the first build. The clone skips LFS files. Datasets do not come
-from the clone. They are [downloaded](/docs/development/large_file_management.md)
-on first use.
+A version that has no release tag (a development build) uses one shared clone of
+`main` in `repo-main`, and logs a warning because `main` may not match the
+installed code. It looks for its tag again on every start, and clones the tag once
+it exists. Without network access it keeps using the clone of `main`. Git and
+network access are needed for the first build. The clone skips LFS files. Datasets
+do not come from the clone. They are
+[downloaded](/docs/development/large_file_management.md) on first use.
 
 0.0.16 and older releases clone `main` instead of their tag. `main` no longer has
 their datasets, and its native sources may not match them. Run them from a
