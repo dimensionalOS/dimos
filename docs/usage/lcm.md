@@ -9,6 +9,8 @@ The message definitions live in `packages/dimos-core/msgs/`. Building `dimos-cor
 
 `uv sync` and `uv run` write the classes again when a `.lcm` file is added or edited. They do not notice a removed `.lcm` file or a deleted class. Run `uv sync --inexact --reinstall-package dimos-core` then.
 
+A checkout from before the classes moved still holds them in `dimos/msgs/raw/`, which git ignores too. Delete that folder. Python imports from it as well, so a message type that was removed since stays importable.
+
 Rust modules use the types in `dimos_module::lcm_msgs`, such as `dimos_module::lcm_msgs::geometry_msgs::PoseStamped`, which dimos-module generates from the same files at compile time (see [packages/dimos-core/crates](/packages/dimos-core/crates/README.md)).
 
 A Rust module can define its own messages too: put e.g. `package my_robot_msgs; struct Waypoint { std_msgs.Header header; double tolerance; }` in `msgs/Waypoint.lcm` next to its crate, and list the file in `dimos_module::messages!("msgs/Waypoint.lcm");`, which gives `crate::lcm_msgs::my_robot_msgs::Waypoint`. Paths are relative to the crate's `Cargo.toml`, and its fields can use any dimos message (see [packages/dimos-core/crates](/packages/dimos-core/crates/README.md#your-own-messages)).
