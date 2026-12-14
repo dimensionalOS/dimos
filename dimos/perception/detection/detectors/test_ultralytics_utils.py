@@ -22,11 +22,15 @@ import numpy as np
 import pytest
 
 from dimos.models.segmentation.yoloe import YoloeBoxSegmenter
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.detection.detectors import ultralytics_utils
 from dimos.perception.detection.detectors.person.yolo import YoloPersonDetector
 from dimos.perception.detection.detectors.yolo import Yolo2DDetector
 from dimos.perception.detection.detectors.yoloe import Yoloe2DDetector
+from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
+from dimos.perception.detection.type.detection3d.imageDetections3DPC import ImageDetections3DPC
 
 
 @pytest.mark.parametrize(
@@ -115,7 +119,7 @@ def test_interrupted_checkpoint_download_is_retried(
 
 @pytest.mark.self_hosted
 @pytest.mark.parametrize(
-    ("image_shape", "mask_shape", "mask_box", "box"),
+    ("image_shape", "mask_shape", "mask_box", "foreground"),
     [
         ((360, 640), (384, 640), (40, 12, 60, 32), (40, 0, 60, 20)),
         # 1084 rows scale to 361.33, rounded to 361, with 11 padding rows above and 12 below.
@@ -125,6 +129,8 @@ def test_interrupted_checkpoint_download_is_retried(
         ((705, 1280), (352, 640), (600, 100, 630, 140), (1200, 200, 1260, 280)),
         # An exported model with a fixed 384x640 input: 64 padding columns on each side.
         ((480, 640), (384, 640), (104, 200, 144, 240), (50, 250, 100, 300)),
+        # The last mask cell reaches column 191, beyond the source crop ending at 190.
+        ((126, 192), (64, 96), (88, 0, 96, 8), (176, 0, 190, 16)),
     ],
     ids=[
         "padded",
@@ -132,13 +138,14 @@ def test_interrupted_checkpoint_download_is_retried(
         "portrait",
         "resized-without-padding",
         "rectangular-input",
+        "mask-past-fractional-box",
     ],
 )
 def test_segmentation_mask_excludes_letterbox_padding(
     image_shape: tuple[int, int],
     mask_shape: tuple[int, int],
     mask_box: tuple[int, int, int, int],
-    box: tuple[int, int, int, int],
+    foreground: tuple[int, int, int, int],
 ) -> None:
     # The self-hosted job installs the optional yolo extra.
     import torch
@@ -147,11 +154,25 @@ def test_segmentation_mask_excludes_letterbox_padding(
     image = Image(np.zeros((*image_shape, 3), dtype=np.uint8), format=ImageFormat.BGR)
     # The mask has the size of the letterboxed model input, but boxes use source coordinates.
     x1, y1, x2, y2 = mask_box
-    masks = torch.zeros((1, *mask_shape), dtype=torch.uint8)
+    masks = torch.zeros((2, *mask_shape), dtype=torch.uint8)
     masks[0, y1:y2, x1:x2] = 1
-    boxes = torch.tensor([[*box, 0.9, 0]])
+    # The box includes background on the left. The second mask is empty.
+    left, top, right, bottom = foreground
+    boxes = torch.tensor([[left - 4.5, top, right + 0.75, bottom, 0.9, 0]] * 2)
     result = Results(image.data, "frame", {0: "cup"}, boxes=boxes, masks=masks)
 
-    det = ultralytics_utils.seg_from_result(result, 0, image)
+    detections = ultralytics_utils.detections_from_results(image, [result])
+    # Stay inside the 10 cm depth gap so clustering cannot hide a background sample.
+    data = np.full(image_shape, 2050, dtype=np.uint16)
+    data[top:bottom, left:right] = 2000
+    depth = Image(data, format=ImageFormat.DEPTH16, ts=image.ts)
+    camera = CameraInfo.from_intrinsics(500, 500, 0, 0, image.width, image.height)
+    lifted = ImageDetections3DPC.from_depth(detections, depth, camera, Transform.identity(), [])
+    assert len(lifted) == 1
+    points, _ = lifted.detections[0].pointcloud.as_numpy()
+    np.testing.assert_allclose(points[:, 2], 2.0)
+
+    det = detections.detections[0]
+    assert isinstance(det, Detection2DSeg)
     rows, cols = np.nonzero(det.mask)
-    assert (cols.min(), rows.min(), cols.max() + 1, rows.max() + 1) == box
+    assert (cols.min(), rows.min(), cols.max() + 1, rows.max() + 1) == foreground

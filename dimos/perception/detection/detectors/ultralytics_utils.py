@@ -334,7 +334,7 @@ def seg_from_result(result: Results, idx: int, image: Image) -> Detection2DSeg:
 
     # Extract mask
     mask = np.zeros((image.height, image.width), dtype=np.uint8)
-    if result.masks is not None and idx < len(result.masks.data):
+    if result.masks is not None and idx < len(result.masks.data) and np.isfinite(bbox_array).all():
         mask_tensor = result.masks.data[idx]
         mask_np = mask_tensor.cpu().numpy()
 
@@ -356,8 +356,11 @@ def seg_from_result(result: Results, idx: int, image: Image) -> Detection2DSeg:
                 interpolation=cv2.INTER_LINEAR,
             )
 
-        # Binarize mask
-        mask = (mask_np > 0.5).astype(np.uint8) * 255
+        # A resized mask cell can straddle the source box. Use the same half-open
+        # pixel crop as Detection2DBBox.cropped_image(padding=0) and box-only depth.
+        x_min, y_min, x_max, y_max = (max(0, int(edge)) for edge in bbox)
+        region = slice(y_min, y_max), slice(x_min, x_max)
+        mask[region] = (mask_np[region] > 0.5).astype(np.uint8) * 255
 
     return Detection2DSeg(
         bbox=bbox,
