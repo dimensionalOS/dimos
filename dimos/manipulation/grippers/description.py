@@ -23,9 +23,13 @@ from pathlib import Path
 from dimos.control.contract.limits import MOVABLE_JOINT_TYPES
 from dimos.manipulation.planning.spec.gripper import GripperConfig
 from dimos.robot.assets.model import RobotModel
+from dimos.robot.assets.source import RobotDescriptionSource
 
-GRIPPERS = Path(__file__).parent
-PGI_140_80_URDF = GRIPPERS / "pgi_140_80/pgi_140_80.urdf"
+_SOURCE = RobotDescriptionSource(
+    url="https://github.com/dimensionalOS/dim_description",
+    ref="e979caf047501879171ff78bde39e84a95079b5a",
+)
+PGI_140_80_URDF = _SOURCE / "pgi_140_80" / "pgi_140_80.urdf"
 
 
 @dataclass(frozen=True)

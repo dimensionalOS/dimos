@@ -30,6 +30,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 
+from pydantic import Field
 from reactivex.disposable import Disposable
 
 from dimos.control.coordinator import TaskConfig
@@ -121,7 +122,8 @@ class FR5ManipulationConfig(ManipulationModuleConfig):
         gripper_mount_m: From the flange's face to the gripper's root link, metres.
     """
 
-    gripper_urdf: Path | None = PGI_140_80_URDF
+    # A factory, so that defining the class does not fetch the description.
+    gripper_urdf: Path | None = Field(default_factory=lambda: PGI_140_80_URDF)
     gripper_mount_m: float = FR5_GRIPPER_MOUNT_M
 
 
