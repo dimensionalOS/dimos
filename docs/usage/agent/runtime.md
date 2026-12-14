@@ -173,7 +173,7 @@ Recording follows the system's normal topic selection and retention; the count d
 
 ### Files on disk
 
-The paths are defined in [constants.py](/dimos/agents/harness/runtime/constants.py) and the shared [dimOS constants](/dimos/constants.py).
+The paths are defined in [constants.py](/dimos/agents/harness/runtime/constants.py) and the shared [dimOS constants](/packages/dimos-core/python/dimos/constants.py).
 
 | Path | Contents |
 | --- | --- |

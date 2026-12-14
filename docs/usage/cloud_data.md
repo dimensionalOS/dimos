@@ -77,7 +77,7 @@ These fields belong to [`CloudConfig`](/dimos/cloud/config.py). Prefix the upper
 | `http_timeout` | `60.0` | Seconds per API request |
 | `staging_dir` | `None` | Archive, compression, and decode staging; defaults beside the source or destination. Directory uploads fall back to the source directory's parent if the configured location is inside the source tree. |
 
-Implementation: [`dimos/cloud/data.py`](/dimos/cloud/data.py); codec table in [`dimos/constants.py`](/dimos/constants.py).
+Implementation: [`dimos/cloud/data.py`](/dimos/cloud/data.py); codec table in [`dimos/constants.py`](/packages/dimos-core/python/dimos/constants.py).
 
 ## Organizations
 
