@@ -20,7 +20,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.std_msgs import String
 import numpy as np
 from numpy.typing import NDArray
 
@@ -31,6 +30,7 @@ from dimos.core.stream import In, Out
 from dimos.models.qwen.video_query import get_bbox_from_qwen_frame
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.std_msgs.String import String
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.drone.drone_visual_servoing_controller import (
     DroneVisualServoingController,
