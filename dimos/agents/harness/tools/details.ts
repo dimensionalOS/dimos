@@ -27,7 +27,7 @@ export function isAgentToolName(name: string): name is AgentToolName {
 }
 
 export function isRuntimeToolName(name: string): name is RuntimeToolName {
-  return name === "inventory" || name === "stream_get" || name === "agent_module";
+  return name === "inventory" || name === "stream_get" || name === "agent_module" || name === "python";
 }
 
 /** Checks stored `details` against the schema of the tool named on the result. Only the gateway's view calls it. */

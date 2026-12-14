@@ -4,6 +4,7 @@ import { GENERAL_PROFILE, type ProfileDraft } from "#dimos/agents/shared/protoco
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openAgent } from "#dimos/agents/harness/main.ts";
 import { boundProfile } from "#dimos/agents/harness/profiles/context.ts";
+import { readProfile, validateProfile } from "#dimos/agents/harness/profiles/files.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { dirname, join } from "node:path";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -271,4 +272,46 @@ test("profile skill edits and new module files are picked up only by new convers
   assert.deepEqual(h.profiles.catalog().profiles, [GENERAL_PROFILE]);
   assert.equal(await readFile(example, "utf8"), "# My local changes.\n");
   assert.deepEqual(await h.snapshot(id), original);
+});
+
+test("a profile's optional limits are read from its frontmatter and checked", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "dimos-profile-limits-"));
+  try {
+    const path = join(dir, "SKILL.md");
+    await writeFile(
+      path,
+      [
+        "---",
+        "name: limited",
+        "description: A profile that narrows its conversations.",
+        "dimos:",
+        "  id: limited",
+        "  displayName: Limited",
+        "  tools: [python]",
+        "  withoutExtensions: [dimos-prompt, dimos-runtime]",
+        "  contextPolicy:",
+        "    pictures: {maxImages: 20, keepImages: 14}",
+        "    maxReplies: 100",
+        "---",
+        "Use the python tool.",
+        "",
+      ].join("\n"),
+    );
+    const { profile } = readProfile(path);
+    assert.deepEqual(
+      [profile.id, profile.tools, profile.withoutExtensions, profile.contextPolicy],
+      [
+        "limited",
+        ["python"],
+        ["dimos-prompt", "dimos-runtime"],
+        { pictures: { maxImages: 20, keepImages: 14 }, maxReplies: 100 },
+      ],
+    );
+    assert.throws(
+      () => validateProfile({ ...profile, contextPolicy: { pictures: { maxImages: 4, keepImages: 4 } } }),
+      /fewer pictures/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

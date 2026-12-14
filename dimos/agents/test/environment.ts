@@ -30,6 +30,15 @@ type TestDimos = {
 
 const SERVE = "from dimos.agents.harness.runtime.test_runtime import serve_system; serve_system()";
 
+type FixtureOptions = {
+  /** Python run with `-c` to serve the system; default `serve_system()` of test_runtime.py. */
+  readonly serve?: string;
+  /** Whether `dimos agent load` runs after McpServer answers; default true. */
+  readonly load?: boolean;
+  /** A tool whose presence in `tools/list` means the system is up; default: `echo` answers "up". */
+  readonly ready?: string;
+};
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -120,9 +129,11 @@ function run(
  * already set wins over it. DIMOS_ROOT is an empty scratch directory. It waits until McpServer answers, runs
  * `dimos agent load`, and waits until `tools/list` has `inventory`. `after` stops the process and removes the scratch
  * directory.
+ * `options` serve another system instead (`serve`), skip `dimos agent load` (`load: false`) and wait for one of its
+ * tools (`ready`), for a system that carries McpServer and HarnessRuntime itself.
  * The returned function gives the running system, or null when the checkout has no .venv, so the test skips.
  */
-export function dimosFixture(): () => TestDimos | null {
+export function dimosFixture(options: FixtureOptions = {}): () => TestDimos | null {
   let system: TestDimos | null = null;
   let child: ChildProcess | null = null;
   let scratch = "";
@@ -146,6 +157,10 @@ export function dimosFixture(): () => TestDimos | null {
 
   const answers = async (): Promise<true | null> => {
     try {
+      if (options.ready !== undefined) {
+        const listed = (await rpc(mcpUrl, "tools/list", {})) as { tools?: { name: string }[] };
+        return listed.tools?.some((tool) => tool.name === options.ready) ? true : null;
+      }
       const result = (await rpc(mcpUrl, "tools/call", { name: "echo", arguments: { text: "up" } })) as {
         content?: { text?: string }[];
       };
@@ -156,7 +171,11 @@ export function dimosFixture(): () => TestDimos | null {
   };
 
   const start = async (): Promise<void> => {
-    child = spawn(python, ["-c", SERVE], { cwd: scratch, env, stdio: ["ignore", "inherit", "inherit"] });
+    child = spawn(python, ["-c", options.serve ?? SERVE], {
+      cwd: scratch,
+      env,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
     await until(answers, "McpServer to answer", 60_000);
   };
 
@@ -199,16 +218,18 @@ export function dimosFixture(): () => TestDimos | null {
       await mkdir(join(scratch, "runtime"), { recursive: true, mode: 0o700 });
       await mkdir(join(scratch, "root"));
       await start();
-      const loaded = await run(env["DIMOS_CLI"] ?? "", ["agent", "load"], scratch, env, 120_000);
-      if (!loaded.includes("HarnessRuntime")) throw new Error(`dimos agent load printed ${JSON.stringify(loaded)}`);
-      await until(
-        async () => {
-          const result = (await rpc(mcpUrl, "tools/list", {})) as { tools?: { name: string }[] };
-          return result.tools?.some((tool) => tool.name === "inventory") ? true : null;
-        },
-        "the harness tools",
-        20_000,
-      );
+      if (options.load !== false) {
+        const loaded = await run(env["DIMOS_CLI"] ?? "", ["agent", "load"], scratch, env, 120_000);
+        if (!loaded.includes("HarnessRuntime")) throw new Error(`dimos agent load printed ${JSON.stringify(loaded)}`);
+        await until(
+          async () => {
+            const result = (await rpc(mcpUrl, "tools/list", {})) as { tools?: { name: string }[] };
+            return result.tools?.some((tool) => tool.name === "inventory") ? true : null;
+          },
+          "the harness tools",
+          20_000,
+        );
+      }
       system = {
         install: parseDimosInstall(env),
         env,

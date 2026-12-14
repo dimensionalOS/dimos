@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { agentPaths } from "#dimos/agents/gateway/config/paths.ts";
 import type { Command, CommandContext } from "#dimos/agents/cli/commands/base.ts";
+import { runAbort } from "#dimos/agents/cli/commands/abort.ts";
 import { runConversations } from "#dimos/agents/cli/commands/conversations.ts";
 import { runSdk } from "#dimos/agents/cli/commands/sdk.ts";
 import { profileInputs } from "#dimos/agents/gateway/config/profile-inputs.ts";
@@ -15,7 +16,9 @@ import { ensureGateway } from "#dimos/agents/cli/process.ts";
 
 const USAGE = `dimos agent [--profile NAME | --conversation ID] [--view] [--cwd DIR] open a terminal (a new conversation without --conversation)
 dimos agent run [--profile NAME | --conversation ID] [--cwd DIR] [--json] PROMPT submit one input and print the answer, as JSON lines with --json
+    [--image FILE]...                                             image files sent with the input
 dimos agent sdk OPERATION [CONVERSATION_ID]                       read a JSON request from stdin and print the reply
+dimos agent abort --conversation ID                               stop the conversation's run and withdraw its queued inputs
 dimos agent profile-inputs DIRECTORY                              print the files needed to stage a profile in an eval
 dimos agent conversations                                         list conversations, newest first
 dimos agent gateway [--daemon]                                    run the gateway, in the background with --daemon
@@ -30,6 +33,7 @@ const commands: ReadonlyMap<string, Command> = new Map([
   ["version", runVersion],
   ["conversations", runConversations],
   ["run", printRun],
+  ["abort", runAbort],
   [
     "profile-inputs",
     async ({ args, paths, bundledSkillsDir }) => {
@@ -62,6 +66,7 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
       json: { type: "boolean", default: false },
       daemon: { type: "boolean", default: false },
       cwd: { type: "string" },
+      image: { type: "string", multiple: true, default: [] },
       help: { type: "boolean", default: false },
     },
   });
@@ -86,6 +91,7 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
     view: values.view,
     json: values.json,
     daemon: values.daemon,
+    images: values.image.map((path) => resolve(path)),
     args,
     // Both cli/main.ts and dist/cli.js are one directory below the package root.
     bundledSkillsDir: join(dirname(fileURLToPath(import.meta.url)), "..", "harness", "skills"),

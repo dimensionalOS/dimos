@@ -1,7 +1,12 @@
 import type { SkillFile } from "#dimos/agents/harness/skills/catalog.ts";
 import type { BoundSkill } from "#dimos/agents/harness/profiles/context.ts";
 import type { Profile } from "#dimos/agents/shared/protocol/profiles.ts";
-import { GENERAL_PROFILE, ProfileSchema, profileSelections } from "#dimos/agents/shared/protocol/profiles.ts";
+import {
+  GENERAL_PROFILE,
+  ProfileSchema,
+  profileLimits,
+  profileSelections,
+} from "#dimos/agents/shared/protocol/profiles.ts";
 import { Value } from "typebox/value";
 import { Document, parseDocument } from "yaml";
 import { dirname, join } from "node:path";
@@ -43,6 +48,10 @@ export function readProfile(path: string): ProfileFile {
     blueprints: data?.dimos?.blueprints ?? [],
     availableSkills: data?.dimos?.availableSkills ?? [],
     alwaysLoadedSkills: data?.dimos?.alwaysLoadedSkills ?? [],
+    // Absent limits stay absent: the stored profile is JSON, which has no undefined.
+    ...Object.fromEntries(
+      profileLimits.flatMap((field) => (data?.dimos?.[field] === undefined ? [] : [[field, data.dimos[field]]])),
+    ),
   };
   if (typeof data?.name !== "string" || !data.name.trim()) throw new ProfileError("Missing skill name.");
   validateProfile(profile);
@@ -56,6 +65,9 @@ export function validateProfile(profile: unknown): asserts profile is Profile {
     throw new ProfileError("General agent is built in. Create a new profile to customize it.");
   if (profile.availableSkills.some((name) => profile.alwaysLoadedSkills.includes(name)))
     throw new ProfileError("A skill must be available or always loaded, not both.");
+  const pictures = profile.contextPolicy?.pictures;
+  if (pictures !== undefined && pictures.keepImages >= pictures.maxImages)
+    throw new ProfileError("contextPolicy.pictures must keep fewer pictures than its maxImages.");
 }
 
 /** IDs and case-insensitive display names are each unique within a catalog. */
@@ -96,6 +108,11 @@ function manifest(profile: Profile, header: Document, previous?: Profile): strin
   if (profile.name !== previous?.name) header.setIn(["dimos", "displayName"], profile.name);
   for (const field of profileSelections)
     if (!Value.Equal(profile[field], previous?.[field])) header.setIn(["dimos", field], profile[field]);
+  for (const field of profileLimits) {
+    if (Value.Equal(profile[field], previous?.[field])) continue;
+    if (profile[field] === undefined) header.deleteIn(["dimos", field]);
+    else header.setIn(["dimos", field], profile[field]);
+  }
   return `---\n${header.toString()}---\n${profile.role}\n`;
 }
 

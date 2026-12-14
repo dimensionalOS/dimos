@@ -43,6 +43,7 @@ function renderOf(result: ToolResult): RenderDetails | null {
     case "job":
     case "profile":
     case "background":
+    case "python":
     case null:
       return null;
   }

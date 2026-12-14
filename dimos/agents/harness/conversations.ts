@@ -4,8 +4,9 @@ import type { Facts } from "#dimos/agents/shared/protocol/runtime/context.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { RuntimeClient } from "#dimos/agents/harness/dimos/client.ts";
 import type { Profiles } from "#dimos/agents/harness/profiles/catalog.ts";
-import { BoundProfileDoc } from "#dimos/agents/harness/profiles/context.ts";
-import { defineDoc } from "@earendil-works/pi-durable";
+import { AgentDoc, defineDoc } from "@earendil-works/pi-durable";
+import { BoundProfileDoc, profileAgent } from "#dimos/agents/harness/profiles/context.ts";
+import { leavesOutRuntime } from "#dimos/agents/harness/context/observer.ts";
 import { writeBaseline } from "#dimos/agents/harness/context/baseline.ts";
 
 /** Read at each creation, so a changed default model applies to the next conversation. */
@@ -59,9 +60,9 @@ export class Conversations {
   }
 
   /**
-   * Takes the runtime snapshot and the gateway's facts first, then creates the conversation with its agent and
-   * baseline in one commit, recorded under `request`; a repeated request returns the conversation it made, and one in
-   * flight is joined.
+   * Takes the runtime snapshot and the gateway's facts first (a profile without the runtime context takes neither),
+   * then creates the conversation with its agent, profile and baseline in one commit, recorded under `request`; a
+   * repeated request returns the conversation it made, and one in flight is joined.
    */
   start(cwd: string | null, request: string, context: Context, profile?: string | null): Promise<ConversationId> {
     const flying = this.inFlight.get(request);
@@ -70,7 +71,10 @@ export class Conversations {
       const done = await this.created(request, context);
       if (done !== null) return done;
       const bound = await this.options.profiles.resolve(profile, context);
-      const [system, gateway] = await Promise.all([this.snapshot(), this.options.gatewayFacts(context)]);
+      const agent = profileAgent(bound.profile);
+      const [system, gateway] = leavesOutRuntime(agent)
+        ? [{}, {}]
+        : await Promise.all([this.snapshot(), this.options.gatewayFacts(context)]);
       const { model, thinkingLevel, workspace } = this.options.defaults();
       const conversation = await this.options.harness.createConversation(
         {
@@ -78,6 +82,7 @@ export class Conversations {
           agent: { model, thinkingLevel, cwd: cwd ?? workspace },
           init: async (tx, id) => {
             Object.assign(await tx.doc(BoundProfileDoc, id), bound);
+            Object.assign(await tx.doc(AgentDoc, id), agent);
             await writeBaseline(tx, id, { ...system, ...gateway });
             const doc = await tx.doc(CreatedDoc);
             doc.created[request] = id;
