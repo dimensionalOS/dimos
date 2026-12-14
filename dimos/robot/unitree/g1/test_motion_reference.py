@@ -76,6 +76,29 @@ def test_nearly_aligned_wrist_does_not_corrupt_the_other_arm(reference):
     np.testing.assert_array_equal(solver.previous, result)
 
 
+def test_preview_tracks_full_solve_without_advancing_the_current_pose(reference):
+    solver, initial, positions, quaternions = reference
+    preview = MotionWristRetargeter(preview=True)
+    held = solver.previous.copy()
+    full = MotionWristRetargeter()
+    full.reset(held)
+    preview.reset(held)
+    previous = held
+    positions[0, 2] += 0.065
+    positions[1, 1] -= 0.045
+    for frame in range(1, 10):
+        planned = initial.copy()
+        planned[0] += 0.01 * frame
+        planned[12] += 0.005 * frame
+        target = full.solve(planned, positions, quaternions)
+        actual = preview.solve(planned, positions, quaternions)
+        np.testing.assert_array_equal(actual[:12], planned[:12])
+        np.testing.assert_allclose(actual[12:], target[12:], atol=1e-4, rtol=0)
+        assert np.max(np.abs(actual[12:] - previous[12:])) <= 0.040000001
+        previous = actual
+    np.testing.assert_array_equal(solver.previous, held)
+
+
 def test_unreachable_pose_reports_delivered_error_without_a_joint_jump(reference):
     solver, joints, positions, quaternions = reference
     positions[:, 0] += 2

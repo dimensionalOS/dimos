@@ -47,7 +47,7 @@ class LearnedMotionStream:
     def __init__(self, path: Path, *, cpu_simulation: bool) -> None:
         self.planner = SonicMotionPlanner(path, cpu_simulation=cpu_simulation)
         self.wrists = MotionWristRetargeter()
-        self.preview = MotionWristRetargeter()
+        self.preview = MotionWristRetargeter(preview=True)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="g1-reference")
         self.future: Future[NDArray[np.float32]] | None = None
         self.epoch = 0

@@ -41,7 +41,8 @@ class MotionWristRetargeter:
     continuity only at an explicit reference initialization, never on a clutch.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, preview: bool = False) -> None:
+        self._preview = preview
         self.model = pin.buildModelFromXML(G1_JOINT_MODEL.load().xml)
         self.data = self.model.createData()
         self.q_indices = np.array(
@@ -159,9 +160,15 @@ class MotionWristRetargeter:
                 q[upper] = previous[12:]
                 break
             candidate = np.clip(q[upper] + np.clip(update, -0.1, 0.1), lo, hi)
-            if np.max(np.abs(candidate - q[upper])) < 1e-8:
+            increment = np.max(np.abs(candidate - q[upper]))
+            if increment < 1e-8:
                 break
             q[upper] = candidate
+            # Nine future poses share a 20 ms tick with the current solve and
+            # policy inference. Keep the final bounded step, then stop refining
+            # a prediction once every joint has changed by less than 0.1 mrad.
+            if self._preview and increment < 1e-4:
+                break
         pin.framesForwardKinematics(self.model, self.data, q)
         for index in range(2):
             actual = self.data.oMf[self.frames[index]]
