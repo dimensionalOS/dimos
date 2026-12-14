@@ -35,6 +35,7 @@ TASK_EXPOSES = {
     "g1_holosoma": [
         "start",
         "activate",
+        "engage_policy",
         "arm",
         "disarm",
         "set_dry_run",

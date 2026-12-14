@@ -46,6 +46,7 @@ from dimos.control.holosoma.reference import (
     GlobalReference,
     WorldTrajectory,
 )
+from dimos.control.holosoma.stand import StandRamp
 from dimos.control.sonic.sonic_pipeline import DEFAULT_HEIGHT
 from dimos.control.task import (
     BaseControlTask,
@@ -130,7 +131,6 @@ class G1HolosomaTask(BaseControlTask):
         self.fault_reason: str | None = None
         self.reason: str | None = None
         self.dry_run = config.auto_dry_run
-        self.preview = StandPreview(config.commissioning) if config.commissioning else None
         self.tracker: Tracker | None = None
         self.reference: ReferenceMotion | None = None
         self.kinematics: KeypointKinematics | None = None
@@ -180,6 +180,16 @@ class G1HolosomaTask(BaseControlTask):
             raise ValueError("G1 learned PD commands require bounded velocity targets")
         self.velocity_bounds = np.array([[b.lo, b.hi] for b in velocities], dtype=np.float64)
         self.position_bounds = np.column_stack((self.lower, self.upper))
+        self.preview = (
+            StandPreview(
+                config.commissioning,
+                self.connection.ready_for_control,
+                self.localization.problem,
+                self.effort_bounds[:, 1],
+            )
+            if config.commissioning
+            else None
+        )
 
     @property
     def control_rate_hz(self) -> float:
@@ -201,6 +211,8 @@ class G1HolosomaTask(BaseControlTask):
             )
             order = [self.tracker.contract.dof_names.index(name) for name in JOINT_NAMES]
             self.default_q = np.asarray(self.tracker.contract.default_joint_pos)[order]
+            if self.preview:
+                self.preview.stand = StandRamp(self.default_q)
             self.kp = np.asarray(self.tracker.native.joint_kp)
             self.kd = np.asarray(self.tracker.native.joint_kd)
             if self.config.variant != "local" or self.config.learned_reference:
@@ -311,26 +323,27 @@ class G1HolosomaTask(BaseControlTask):
                 duration = (
                     self.config.default_ramp_seconds if ramp_seconds is None else ramp_seconds
                 )
-                self.reason = self.preview.authorize(
+                self.reason = self.preview.activate(
                     duration,
                     armed=self.dry_run and self.phase == "control" and self.fault_reason is None,
-                    body_ready=self.connection.ready_for_control,
-                    root_problem=self.localization.problem,
+                    measured=self.current_q,
                 )
                 if self.reason:
                     return False
-                # The Global checkpoint zero-pads history on reset. Restarting
-                # it here would send the cold-start transient we just screened
-                # out in the passive preview. Keep its time, history and anchor.
-                self.ramp_at = None
-                self.ramp_seconds = duration
-                self.ramp_start = self.current_q.copy()
                 self.dry_run = False
                 self.reason = None
                 return True
             if not self.connection.ready_for_control() or not self.arm(ramp_seconds):
                 return False
             self.dry_run = False
+            return True
+
+    def engage_policy(self) -> bool:
+        """Switch the supported hold to stationary tracking on a second operator action."""
+        with self.lock:
+            if not self.preview or not self.can_command() or not self.preview.engage():
+                return False
+            self.reason = None
             return True
 
     def disarm(self) -> bool:
@@ -1549,47 +1562,31 @@ class G1HolosomaTask(BaseControlTask):
                         self._arm_return.apply_command(
                             self.learned.frame - 1, target, velocities, efforts
                         )
-                self.last_targets = finite(target, (29,), "motor target").tolist()
                 self.last_control_state = state
-                if self.preview:
+                if self.preview and (policy_output or not self.dry_run):
                     if (
-                        self.mode != "hold"
-                        or self.global_reference is not None
+                        not policy_output
+                        or self.mode != "hold"
+                        or self.global_reference
                         or self.world_trajectory
                     ):
                         raise G1ControlError("Only a stationary hold is permitted in commissioning")
-                    if policy_output or not self.dry_run:
-                        assert root is not None
-                        torque = kp * (target - self.current_q) + kd * (velocities - dq) + efforts
-                        self.preview.check(
-                            now=observed_now,
-                            root_height=float(root.position[2]),
-                            quaternion_wxyz=quat,
-                            linear_velocity=root.velocity,
-                            gyro=gyro,
-                            joint_speed=dq,
-                            posture_error=self.default_q - self.current_q,
-                            target_error=target - self.current_q,
-                            torque_fraction=float(
-                                np.max(np.abs(torque) / self.effort_bounds[:, 1])
-                            ),
-                            inference_ms=self.inference_ms if policy_output else 0.0,
-                        )
-                    if self.dry_run:
-                        return None
-                    if self.preview.reason:
-                        raise G1ControlError(self.preview.reason)
-                    if problem := self.localization.problem(time.perf_counter()):
-                        raise G1ControlError(problem)
-                    if self.ramp_at is None:
-                        self.ramp_at = state.t_now
-                    u = np.clip((state.t_now - self.ramp_at) / self.ramp_seconds, 0.0, 1.0)
-                    alpha = u**3 * (10 + u * (-15 + 6 * u))
-                    self.last_targets = (
-                        self.ramp_start + alpha * (target - self.ramp_start)
-                    ).tolist()
-                    velocities = alpha * velocities
-                    efforts = alpha * efforts
+                    assert root is not None
+                    safe = self.preview.command(
+                        MotorTargets(target, velocities, efforts, kp, kd),
+                        observed_now,
+                        self.current_q,
+                        root,
+                        quat,
+                        gyro,
+                        dq,
+                        self.inference_ms,
+                    )
+                    target, velocities, efforts = safe.q, safe.dq, safe.tau
+                    kp, kd = safe.kp, safe.kd
+                self.last_targets = finite(target, (29,), "motor target").tolist()
+                if self.preview and self.dry_run:
+                    return None
                 body_command = JointCommandOutput(
                     joint_names=list(G1_JOINT_NAMES),
                     positions=self.last_targets,

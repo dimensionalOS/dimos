@@ -295,13 +295,29 @@ It cannot sense whether the robot is physically supported.
 
 Only a separately launched `commissioning=supported_stand` configuration
 can request a stationary output. In Control, Arm enables the operator
-inputs. Start Preview collects stationary predictions while dry-run
-remains on. After 50 consecutive valid samples the operator can explicitly
-select Activate. Ownership is checked again with the body connection.
-An active or unknown vendor controller blocks output. The first target
-matches measured joints and blends toward the warm prediction over three
-seconds. Walking, manipulation, hand commands, controller switching and
-clip playback remain unavailable in this stage. Disarm or E-stop cancels
+inputs. Each step requires a separate operator action.
+
+1. **Start Preview** collects stationary predictions with output disabled.
+   The initial zero-padded predictions can be large. The preview needs 50
+   consecutive valid samples before allowing motor activation.
+2. **Activate Hold** (`activate`) checks ownership with the body connection.
+   An active or unknown vendor controller blocks activation. This starts
+   motor output. The first target matches measured joints. The target
+   then moves to the checkpoint standing pose over the pinned Global
+   preset's 1,000 intervals at 50 Hz with its startup gains. The driver
+   ramps stiffness independently. The policy keeps running in shadow.
+3. **Start Policy** (`engage_policy`) requires 50 more consecutive valid
+   predictions **after** alignment, with fresh measured feedback. The
+   controller holds the standing pose until this action. DimOS blends the
+   two PD commands over at least three seconds, weighting the position
+   and velocity targets by their gains to preserve the intended torque.
+   This transition is a DimOS adaptation. Only stationary tracking runs.
+
+The support apparatus is part of the experiment. A simulated pelvis
+cradle with both feet planted can pass where a vertical tether fails.
+Do not treat simulated support as qualification of a physical rig.
+Walking, manipulation, hand commands, controller switching and clip
+playback remain unavailable in this stage. Disarm or E-stop cancels
 pending ownership checks. A latched fault requires a stack restart and
 new operator input. The Desktop stop is software. Independent physical
 stop equipment and operator supervision remain necessary.

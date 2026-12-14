@@ -103,12 +103,18 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
     elif task.learned_active and task.reference is not None and actual is not None:
         anchor = task.reference.anchor_pos_w(task.last_reference_frame).tolist()
     preview = task.preview
+    stand = preview.stand if preview else None
     return {
         "control_state": task.phase,
         "simulation": task.config.simulation,
         "commissioning": preview.mode if preview else None,
         "motor_output_enabled": task.can_command(),
         "preview": {
+            "stage": "fault" if task.fault_reason else stand.stage,
+            "posture_steps": stand.steps,
+            "posture_step": min(stand.step, stand.steps),
+            "policy_output_enabled": task.can_command() and stand.blend_step is not None,
+            "engagement_blocked": preview.engagement_blocked(now),
             "samples": preview.samples,
             "checking_ownership": preview.checking,
             "max_target_error_rad": preview.max_target_error_rad,
@@ -116,7 +122,7 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
             "rejection": preview.reason,
             "activation_blocked": preview.blocked(now) if task.dry_run else None,
         }
-        if preview
+        if preview and stand
         else None,
         "armed": task.phase == "control",
         "arming": task.phase == "initializing",

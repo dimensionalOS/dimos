@@ -256,6 +256,7 @@ def test_commissioning_preview_cannot_move_the_g1(
     assert loop is not None
     assert not task.can_command()
     assert not sent and not task.activate()
+    assert not c.task_invoke("holosoma", "engage_policy")
     body = task.preview.body = mocker.Mock()
     stationary = MotorTargets(q, np.zeros(29), np.zeros(29), task.kp, task.kd)
     step = mocker.patch.object(tracker, "step", return_value=stationary)
@@ -292,6 +293,7 @@ def test_commissioning_preview_cannot_move_the_g1(
         reset.assert_not_called()
         body.prepare_supported_stand.assert_called_once_with()
         assert not sent and task.can_command()
+        assert not c.task_invoke("holosoma", "engage_policy")
         for i in range(206, 364):
             clock.return_value = 10 + i / 50
             feedback(c, q, stamp=1 + i / 50, speed=0.0)
@@ -390,7 +392,7 @@ def test_native_stand_keeps_zero_padding_transient_off_the_wire(
     task.preview.body = mocker.Mock()
     assert c.task_invoke("holosoma", "arm")
     errors = []
-    for i in range(1, 391):
+    for i in range(1, 1531):
         clock.return_value = 10 + i / 50
         feedback(c, q, stamp=1 + i / 50, speed=0.0)
         loop._tick()
@@ -400,14 +402,26 @@ def test_native_stand_keeps_zero_padding_transient_off_the_wire(
             errors.append(np.max(np.abs(np.array(task.last_targets) - q)))
         if i == 230:
             assert c.task_invoke("holosoma", "activate"), task.status()
+        if i == 1280:
+            assert task.status()["preview"]["samples"] == 49
+            assert not c.task_invoke("holosoma", "engage_policy")
+        if i == 1281:
+            status = task.status()["preview"]
+            assert status["stage"] == "holding" and status["engagement_blocked"] is None
+            assert c.task_invoke("holosoma", "engage_policy")
+            assert not c.task_invoke("holosoma", "engage_policy")
     assert max(errors) > 0.45
-    assert len(sent) == 160
+    assert task.status()["preview"]["stage"] == "tracking"
+    assert len(sent) == 1300
     assert np.allclose(sent[0].q, q)
+    assert np.allclose(sent[1050].q, q)
+    assert not np.allclose(sent[-1].q, q)
     assert np.max(np.abs(np.diff([cmd.q for cmd in sent], axis=0))) < 0.01
     assert np.max(np.abs(sent[-1].q - q)) < 0.45
     c.set_estop(True)
     assert not task.can_command()
     assert not task.activate()
+    assert not task.engage_policy()
 
 
 @pytest.mark.self_hosted

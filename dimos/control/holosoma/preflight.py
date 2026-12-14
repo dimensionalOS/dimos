@@ -37,6 +37,7 @@ from dimos.control.holosoma.policy import (
     Tracker,
     finite,
 )
+from dimos.control.holosoma.stand import StandRamp
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.perception.fiducial.rgbd import DepthFiducials
@@ -52,6 +53,7 @@ class Preflight(BaseModel):
     observation_dim: int
     modes: tuple[str, ...]
     rate_hz: float
+    posture_steps: int
     samples: int
     first_ms: float
     p99_ms: float
@@ -105,6 +107,7 @@ def preflight(directory: Path = MODEL_DIR) -> Preflight:
         raise ValueError("Install the pinned Holosoma library with sparse keypoint support")
     index = [tracker.contract.dof_names.index(name) for name in JOINT_NAMES]
     q = np.asarray(tracker.contract.default_joint_pos)[index]
+    stand = StandRamp(q)
     root = RootState(np.array([0.0, 0.0, 0.79]), np.zeros(3))
     quat = np.array([1.0, 0.0, 0.0, 0.0])
     points = KeypointKinematics().world(q, root.position, quat)
@@ -162,6 +165,7 @@ def preflight(directory: Path = MODEL_DIR) -> Preflight:
         observation_dim=tracker.contract.observation_dim,
         modes=tuple(tracker.native.sparse_modes),
         rate_hz=CONTROL_RATE,
+        posture_steps=stand.steps,
         samples=len(elapsed),
         first_ms=elapsed[0],
         p99_ms=float(np.percentile(elapsed[1:], 99)),

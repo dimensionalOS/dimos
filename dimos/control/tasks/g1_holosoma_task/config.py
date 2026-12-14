@@ -94,6 +94,7 @@ class HolosomaConfig(BaseConfig):
             raise ValueError("Point-LIO control is currently a Global simulation qualification")
         if self.commissioning and (
             self.simulation
+            or self.variant != "global_mocap"
             or self.root_source != "workspace"
             or self.auto_arm
             or not self.auto_dry_run
@@ -102,7 +103,7 @@ class HolosomaConfig(BaseConfig):
             or self.root_timeout > 0.075
         ):
             raise ValueError(
-                "Commissioning requires measured workspace localization, a 75 ms or shorter "
+                "Commissioning requires GlobalMocap, measured workspace localization, a 75 ms or shorter "
                 "root deadline, operator activation, dry run and at least a three-second ramp"
             )
         return self
