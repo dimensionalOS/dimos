@@ -346,13 +346,25 @@ autoconnect(
 
 ## Native sources in pip installations
 
-An editable checkout uses its local sources. An installed wheel uses the same
-`get_project_root()` checkout as data downloads: clone `main` on first use,
-then reuse the existing checkout without automatically updating it. This checkout
-can differ from the installed Python version. Git and network access are needed
-on first use; the clone skips LFS assets.
+An editable checkout builds from its own sources. A wheel has no native sources,
+so an installed dimOS clones the repository the first time it builds a module. It
+clones the tag of its release, such as `v0.0.17`, into a folder named after its
+version, such as `repo-0.0.17`. The folder is in `site-packages/dimos/data/` of
+the virtual environment. Without one it is in `~/.local/share/dimos/` (Linux) or
+`~/Library/Application Support/dimos/` (macOS). An upgrade makes a new clone and
+leaves the old one alone. A clone is never updated.
 
-Source builds declare `source_dir` relative to the shared checkout and an
+A version that has no release tag (a development build) clones `main` and logs a
+warning, because `main` may not match the installed code. Git and network access
+are needed for the first build. The clone skips LFS files. Datasets do not come
+from the clone. They are [downloaded](/docs/development/large_file_management.md)
+on first use.
+
+0.0.16 and older releases clone `main` instead of their tag. `main` no longer has
+their datasets, and its native sources may not match them. Run them from a
+checkout of their tag.
+
+Source builds declare `source_dir` relative to the repository root and an
 `executable` relative to that directory. Configuration rejects absolute source
 paths, absolute build executables, and artifact paths that
 escape the checkout. Cargo workspace outputs can use `../` within the checkout.

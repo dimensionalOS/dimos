@@ -52,8 +52,8 @@ run.
 
 The engine automatically prepares `dimos-transport-recorder` through the shared
 [native source workflow](/docs/usage/native_modules.md#native-sources-in-pip-installations).
-This works from pip installations and editable checkouts; a cache miss builds
-from source. Sources come from the shared `get_project_root()` checkout (initially `main`).
+This works from pip installations and editable checkouts. A cache miss builds
+from source, in the checkout or in the clone that an installed dimOS makes.
 With `DIMOS_NATIVE_DIR` set, the engine runs the
 [prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
