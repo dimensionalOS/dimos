@@ -63,6 +63,8 @@ class MotionWristRetargeter:
         self.previous: NDArray[np.float64] | None = None
         self.position_error_m = np.zeros(2)
         self.orientation_error_rad = np.zeros(2)
+        # Lifetime count. The preview solver is re-seeded on every control tick.
+        self.rejected_solves = 0
 
     def reset(self, joints: NDArray[Any]) -> None:
         """Start continuity at an explicitly supplied 29-joint reference pose."""
@@ -128,19 +130,38 @@ class MotionWristRetargeter:
         # Position/orientation units are explicit: 0.2 m/rad for wrists, a softer
         # torso prior. The learned root and leg references are not optimization DOFs.
         weights = np.array([1, 1, 1, 0.2, 0.2, 0.2] * 2 + [0.25] * 3 + [0.1] * 3)
+        damping = 1e-4 * np.eye(len(upper))
         for _ in range(12):
             pin.computeJointJacobians(self.model, self.data, q)
             pin.updateFramePlacements(self.model, self.data)
             errors, jacobians = [], []
-            for frame, target in zip(self.frames, targets, strict=True):
-                delta = self.data.oMf[frame].actInv(target)
-                errors.append(pin.log6(delta).vector)
-                jacobian = pin.getFrameJacobian(self.model, self.data, frame, pin.LOCAL)
-                jacobians.append((-pin.Jlog6(delta.inverse()) @ jacobian)[:, self.v_indices])
-            error = np.concatenate(errors) * weights
-            jacobian = np.vstack(jacobians) * weights[:, None]
-            update = -np.linalg.solve(jacobian.T @ jacobian + 1e-4 * np.eye(17), jacobian.T @ error)
-            q[upper] = np.clip(q[upper] + np.clip(update, -0.1, 0.1), lo, hi)
+            try:
+                for frame, target in zip(self.frames, targets, strict=True):
+                    delta = self.data.oMf[frame].actInv(target)
+                    residual = pin.log6(delta)
+                    errors.append(residual.vector)
+                    local = pin.getFrameJacobian(self.model, self.data, frame, pin.LOCAL)
+                    # Jlog6(delta.inverse()) can be NaN near identity in Pinocchio
+                    # 4.1. Differentiate the inverse map instead: Jexp6(-log(delta))
+                    # is the inverse of that Jacobian, including translation coupling.
+                    jacobians.append(
+                        np.linalg.solve(pin.Jexp6(-residual), -local[:, self.v_indices])
+                    )
+                error = np.concatenate(errors) * weights
+                jacobian = np.vstack(jacobians) * weights[:, None]
+                update = -np.linalg.solve(jacobian.T @ jacobian + damping, jacobian.T @ error)
+                if not np.isfinite(update).all():
+                    raise FloatingPointError("Non-finite wrist update")
+            except (FloatingPointError, np.linalg.LinAlgError):
+                # Discard this solve only. Keep planner legs and the last delivered
+                # upper body, including in lookahead. Retry on the next sample.
+                self.rejected_solves += 1
+                q[upper] = previous[12:]
+                break
+            candidate = np.clip(q[upper] + np.clip(update, -0.1, 0.1), lo, hi)
+            if np.max(np.abs(candidate - q[upper])) < 1e-8:
+                break
+            q[upper] = candidate
         pin.framesForwardKinematics(self.model, self.data, q)
         for index in range(2):
             actual = self.data.oMf[self.frames[index]]

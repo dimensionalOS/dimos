@@ -1302,6 +1302,37 @@ def test_webxr_drive_and_wrists_use_dense_reference_without_history_reset(
     assert len(sent) == before
 
 
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
+def test_r3_from_three_point_walks_with_finite_held_wrists(coordinator, webxr, mocker):
+    c, sent, _, tracker, _ = coordinator
+    reference = mocker.spy(tracker, "set_reference")
+    xr_frame(coordinator, webxr, l3=1)
+    xr_frame(coordinator, webxr, reach=0.04)
+    task = c._tasks["holosoma"]
+    assert task.mode == "three_point"
+    positions, orientations = (value.copy() for value in task.learned.wrist_targets)
+    before = len(sent)
+    for tick in range(24):
+        xr_frame(coordinator, webxr, r3=int(tick < 2), forward=0.4, reach=0.08)
+        assert task.fault_reason is None
+        assert task.mode == "walk"
+        assert len(sent) == before + tick + 1
+        assert np.isfinite(sent[-1].q).all()
+        motion = reference.call_args.args[0]
+        for offset in tracker.native.lookahead_offsets:
+            assert np.isfinite(motion.joint_pos(offset)).all()
+            assert np.isfinite(motion.joint_vel(offset)).all()
+    assert task.learned.command[0] > 0
+    np.testing.assert_array_equal(task.learned.wrist_targets[0], positions)
+    np.testing.assert_array_equal(task.learned.wrist_targets[1], orientations)
+    xr_frame(coordinator, webxr)
+    np.testing.assert_array_equal(task.learned.command, np.zeros(3))
+    xr_frame(coordinator, webxr, l3=1)
+    assert task.mode == "three_point"
+    assert task.fault_reason is None
+
+
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
 @pytest.mark.parametrize(
     "coordinator", [{"learned_reference": True, "initial_yaw": np.pi / 2}], indirect=True

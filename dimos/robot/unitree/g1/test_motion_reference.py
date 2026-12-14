@@ -59,6 +59,23 @@ def test_wrist_targets_follow_while_waist_and_legs_remain_animated(reference):
     assert np.linalg.norm(result[15:] - initial[15:]) > 0.1
 
 
+def test_nearly_aligned_wrist_does_not_corrupt_the_other_arm(reference):
+    solver, joints, positions, quaternions = reference
+    # Finite FK target that produced a non-finite Jlog6 on Pinocchio 4.1 (arm64).
+    # A tiny rotation on the left must not suppress a real reach on the right.
+    orientation = Rotation.from_quat(quaternions, scalar_first=True)
+    target = orientation * Rotation.from_rotvec([1.51e-8, 0.0, 1.51e-8])
+    positions[1, 0] += 0.025
+    result = solver.solve(joints, positions, target.as_quat(scalar_first=True))
+
+    assert np.isfinite(result).all()
+    assert solver.rejected_solves == 0
+    assert solver.position_error_m[1] < 0.025
+    np.testing.assert_array_equal(result[:12], joints[:12])
+    assert np.max(np.abs(result[12:] - joints[12:])) <= 0.040000001
+    np.testing.assert_array_equal(solver.previous, result)
+
+
 def test_unreachable_pose_reports_delivered_error_without_a_joint_jump(reference):
     solver, joints, positions, quaternions = reference
     positions[:, 0] += 2

@@ -293,6 +293,8 @@ class LearnedMotionStream:
             "last_plan_latency_ms": self.planner_ms,
             "planned_velocity": self.planned_command.tolist(),
             "bounded_plans": self.bounded_plans,
+            "rejected_wrist_solves": self.wrists.rejected_solves,
+            "rejected_preview_wrist_solves": self.preview.rejected_solves,
             "last_projection": self.last_projection,
             "remaining_frames": max(0, self.plan_start + len(self.plan) - self.frame)
             if self.plan is not None

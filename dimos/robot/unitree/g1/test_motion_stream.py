@@ -235,6 +235,49 @@ def test_straight_drive_refreshes_reference_at_the_dense_cohort_cadence(stream):
     assert jobs[1][2]["mode"] == 1
 
 
+@pytest.mark.parametrize("bad_frame", [0, 1])
+def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(stream, mocker, bad_frame):
+    reference, _ = stream
+    solver = reference.wrists
+    q = pin.neutral(solver.model)
+    q[solver.q_indices] = DEFAULT_QPOS[7:]
+    pin.framesForwardKinematics(solver.model, solver.data, q)
+    poses = [solver.data.oMf[i].copy() for i in solver.frames[:2]]
+    positions = np.array([p.translation for p in poses])
+    orientations = Rotation.from_matrix([p.rotation for p in poses]).as_quat(scalar_first=True)
+    reference.set_wrists(positions, orientations)
+    reference.plan[:, 7] += np.arange(len(reference.plan)) * 0.001
+
+    # At the exact FK target each frame needs one increment. Corrupt only
+    # that increment, after the planner and the input poses passed validation.
+    solve = np.linalg.solve
+    count = 0
+
+    def fail_once(a, b):
+        nonlocal count
+        if a.shape == (17, 17):
+            count += 1
+            if count == bad_frame + 1:
+                return np.full_like(b, np.nan)
+        return solve(a, b)
+
+    mocker.patch.object(np.linalg, "solve", fail_once)
+    window = reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.0)
+    assert np.isfinite(window).all()
+    np.testing.assert_array_equal(window[:, :19], reference.plan[: len(window), :19])
+    np.testing.assert_allclose(window[:, 19:], reference.plan[: len(window), 19:], atol=1e-8)
+    status = reference.status(10.0)
+    assert status["rejected_wrist_solves"] == int(bad_frame == 0)
+    assert status["rejected_preview_wrist_solves"] == int(bad_frame == 1)
+
+    positions[:, 0] += 0.03
+    reference.set_wrists(positions, orientations)
+    next_window = reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.02)
+    assert np.isfinite(next_window).all()
+    assert np.max(np.abs(next_window[0, 19:] - window[0, 19:])) > 0.001
+    np.testing.assert_array_equal(solver.previous, next_window[0, 7:])
+
+
 def test_lookahead_does_not_advance_current_wrist_history_and_stop_keeps_goals(stream):
     reference, _ = stream
     solver = reference.wrists
