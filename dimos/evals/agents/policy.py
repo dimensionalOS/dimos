@@ -14,7 +14,7 @@
 
 """A trained LeRobot policy as an eval subject.
 
-dimos evals run dimos.evals.suites.mujoco_xarm_policy --agent dimos.evals.agents.policy \
+dimos evals run dimos.evals.suites.xarm_policy --tags mujoco --agent dimos.evals.agents.policy \
     --set policy_path=outputs/pick/checkpoints/last/pretrained_model \
     --set 'joint_names=["arm/joint1", ..., "arm/drive_joint"]'
 
