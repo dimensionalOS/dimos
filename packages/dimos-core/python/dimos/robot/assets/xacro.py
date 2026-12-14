@@ -130,7 +130,7 @@ def expand_xacro(path: Path, package_paths: dict[str, Path], xacro_args: dict[st
     except ImportError:
         msg = (
             "xacro is required for processing .xacro files. "
-            "Install the manipulation extra: pip install dimos[manipulation]"
+            "Install the xacro extra: pip install 'dimos-core[xacro]'"
         )
         raise ImportError(msg)
     import xacro

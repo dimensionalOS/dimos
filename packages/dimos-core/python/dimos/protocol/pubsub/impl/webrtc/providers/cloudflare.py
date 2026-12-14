@@ -99,7 +99,7 @@ class CloudflareProvider(AsyncProviderBase):
 
     def __init__(self, config: CloudflareConfig | None = None) -> None:
         if not WEBRTC_AVAILABLE:
-            raise RuntimeError("aiortc and aiohttp required: pip install dimos[webrtc]")
+            raise RuntimeError("aiortc and aiohttp required: pip install 'dimos-core[webrtc]'")
         super().__init__()
         config = config or CloudflareConfig()
         if not config.app_id or not config.app_secret:
