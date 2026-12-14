@@ -67,7 +67,7 @@ Each sensor, joint, and reference point has its own frame.
 
 ## The Transform Class
 
-The `Transform` class at [`msgs/geometry_msgs/Transform.py`](/dimos/msgs/geometry_msgs/Transform.py#L21) represents a spatial transformation with:
+The `Transform` class at [`msgs/geometry_msgs/Transform.py`](/packages/dimos-core/python/dimos/msgs/geometry_msgs/Transform.py#L21) represents a spatial transformation with:
 
 - `frame_id` - The parent frame name
 - `child_frame_id` - The child frame name
@@ -163,7 +163,7 @@ print(matrix)
 
 ## Frame IDs in Modules
 
-Modules in dimOS automatically get a `frame_id` property. This is controlled by two config options in [`core/module.py`](/dimos/core/module.py#L78):
+Modules in dimOS automatically get a `frame_id` property. This is controlled by two config options in [`core/module.py`](/packages/dimos-core/python/dimos/core/module.py#L78):
 
 - `frame_id` - The base frame name (defaults to the class name)
 - `frame_id_prefix` - Optional prefix for namespacing
@@ -195,7 +195,7 @@ With prefix: robot1/sensor_link
 
 ## The tf Topic
 
-Transforms travel on an ordinary stream named `tf` carrying [`TFMessage`](/dimos/msgs/tf2_msgs/TFMessage.py)s. A module declares the port like any other stream, choosing the direction it actually uses:
+Transforms travel on an ordinary stream named `tf` carrying [`TFMessage`](/packages/dimos-core/python/dimos/msgs/tf2_msgs/TFMessage.py)s. A module declares the port like any other stream, choosing the direction it actually uses:
 
 - `tf: Out[TFMessage]`: publishes transforms
 - `tf: In[TFMessage]`: consumes transforms
@@ -203,7 +203,7 @@ Transforms travel on an ordinary stream named `tf` carrying [`TFMessage`](/dimos
 
 The coordinator wires every port named `tf` onto one shared `/tf` transport, so all modules see one transform tree.
 
-For lookups, use `self.tfbuffer`, a lazy [`TF`](/dimos/protocol/tf/tf.py) buffer view over the module's `tf` port that subscribes to the stream, buffers what it sees, and answers `get()` queries (including chained and inverse lookups). It is built on first touch and disposed with the module. Outside modules, construct the view explicitly: `TF(stream)` accepts any port or raw transport.
+For lookups, use `self.tfbuffer`, a lazy [`TF`](/packages/dimos-core/python/dimos/protocol/tf/tf.py) buffer view over the module's `tf` port that subscribes to the stream, buffers what it sees, and answers `get()` queries (including chained and inverse lookups). It is built on first touch and disposed with the module. Outside modules, construct the view explicitly: `TF(stream)` accepts any port or raw transport.
 
 ### Multi-Module Transform Example
 

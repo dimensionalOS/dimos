@@ -33,7 +33,7 @@ MUJOCO_GL=glfw dimos --viewer none run xarm-grasp-graspgenx \
 ```
 
 In another terminal, use `dimos shell` and follow [Driving it](#driving-it) to scan
-objects and request grasps. See the [isolated-runtime development guide](/dimos/experimental/isolated_python/README.md#runtime-development)
+objects and request grasps. See the [isolated-runtime development guide](/packages/dimos-core/python/dimos/experimental/isolated_python/README.md#runtime-development)
 for test and type-check commands.
 
 What differs between the arm and the sim is decided at import time: the arm's

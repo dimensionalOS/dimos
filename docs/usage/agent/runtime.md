@@ -101,7 +101,7 @@ dimos mcp call agent_module --arg op=delete --arg name=reporter
 
 ## API reference
 
-Results are [SkillResult](/dimos/agents/skill_result.py) objects, which McpServer sends as one JSON object in both `content`
+Results are [SkillResult](/packages/dimos-core/python/dimos/agents/skill_result.py) objects, which McpServer sends as one JSON object in both `content`
 and `structuredContent`. The runtime's data is the object's `metadata`. The module and RPC forms of `inventory` return
 plain text. A call that raises, such as one naming an unknown module, sets `isError`. An `agent_module` operation that
 ran reports a failure in its outcome instead. A caller can put an integer conversation ID in

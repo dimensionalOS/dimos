@@ -170,4 +170,4 @@ To create a new message type:
 2. Create a Python overlay that subclasses the LCM type
 3. Add `lcm_encode()` and `lcm_decode()` methods if custom serialization is needed
 
-See [`msgs/sensor_msgs/PointCloud2.py`](/dimos/msgs/sensor_msgs/PointCloud2.py) and [`msgs/geometry_msgs/Vector3.py`](/dimos/msgs/geometry_msgs/Vector3.py) for examples.
+See [`msgs/sensor_msgs/PointCloud2.py`](/packages/dimos-core/python/dimos/msgs/sensor_msgs/PointCloud2.py) and [`msgs/geometry_msgs/Vector3.py`](/packages/dimos-core/python/dimos/msgs/geometry_msgs/Vector3.py) for examples.

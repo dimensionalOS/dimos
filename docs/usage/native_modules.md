@@ -11,7 +11,7 @@ Python module **never touches the pubsub data**. It just passes configuration an
 To learn how to communicate with the rest of dimOS over LCM, read our [LCM intro](/docs/usage/lcm.md).
 
 An experimental Python runtime with an isolated dependency environment is
-available in [`dimos/experimental/isolated_python/README.md`](/dimos/experimental/isolated_python/README.md).
+available in [`dimos/experimental/isolated_python/README.md`](/packages/dimos-core/python/dimos/experimental/isolated_python/README.md).
 
 ## Defining a native module
 

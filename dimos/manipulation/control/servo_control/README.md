@@ -413,7 +413,7 @@ dimos/manipulation/control/
 
 ## Related Modules
 
-- [simple_controller.py](/dimos/utils/simple_controller.py) - PID implementation
+- [simple_controller.py](/packages/dimos-core/python/dimos/utils/simple_controller.py) - PID implementation
 
 ## License
 

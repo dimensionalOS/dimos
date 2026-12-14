@@ -44,7 +44,7 @@ jobs:
           : "${PRE_COMMIT_FROM_REF:?Missing base SHA}"
           : "${PRE_COMMIT_TO_REF:?Missing head SHA}"
           policy_ref="$PRE_COMMIT_FROM_REF"
-          # The same two places as the commit-msg hook in .pre-commit-config.yaml.
+          # A base commit from before core moved has the file in the second place.
           policy_path=""
           for candidate in packages/dimos-core/python/dimos/utils/commit_message.py dimos/utils/commit_message.py; do
             if git cat-file -e "${policy_ref}:${candidate}" 2>/dev/null; then
@@ -450,7 +450,7 @@ jobs:
       # The deno-fmt pre-commit hook needs deno on PATH.
       - name: Extract Deno version
         id: deno-version
-        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
 
       - name: Install Deno
         uses: denoland/setup-deno@v2.0.5
@@ -699,7 +699,7 @@ jobs:
 
       - name: Extract Deno version
         id: deno-version
-        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
 
       - name: Install Deno
         uses: denoland/setup-deno@v2.0.5
@@ -830,7 +830,7 @@ jobs:
           python-version: ${{ matrix.pyver }}
       - name: Extract Deno version
         id: deno-version
-        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
       # No setup-deno cache here: its post step fails when DENO_DIR does not exist,
       # and nothing creates it until the relay tests first run deno.
       - name: Install Deno

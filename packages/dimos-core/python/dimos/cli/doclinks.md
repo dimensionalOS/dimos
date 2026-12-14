@@ -16,7 +16,7 @@ Running `doclinks` resolves these to actual paths:
 
 <!-- doclinks-ignore-start -->
 ```markdown
-See [`service/spec.py`](/dimos/protocol/service/spec.py) for the implementation.
+See [`service/spec.py`](/packages/dimos-core/python/dimos/protocol/service/spec.py) for the implementation.
 ```
 <!-- doclinks-ignore-end -->
 

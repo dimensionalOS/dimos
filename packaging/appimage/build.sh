@@ -83,8 +83,8 @@ data_path() { echo "$APPDIR"/opt/data/*/"$1"; }
 stage_web() {
   log "web: Deno, SDK and cockpit builds"
   local version zip
-  version="$(sed -n 's/^DENO_VERSION = "\(.*\)"$/\1/p' "$REPO/dimos/utils/deno.py")"
-  [[ -n "$version" ]] || die "no DENO_VERSION in dimos/utils/deno.py"
+  version="$(sed -n 's/^DENO_VERSION = "\(.*\)"$/\1/p' "$REPO/packages/dimos-core/python/dimos/utils/deno.py")"
+  [[ -n "$version" ]] || die "no DENO_VERSION in packages/dimos-core/python/dimos/utils/deno.py"
   zip="$CACHE/deno-$version-$ARCH.zip"
   download "https://github.com/denoland/deno/releases/download/$version/deno-$ARCH-unknown-linux-gnu.zip" "$zip"
   mkdir -p "$APPDIR/usr/bin"
@@ -220,8 +220,8 @@ stage_syslibs() {
 stage_data() {
   log "data: the reviewed archives of the data bucket"
   local url hashes sha256 archive
-  url="$(sed -n 's/^DATA_URL = "\(.*\)"$/\1/p' "$REPO/dimos/utils/data.py")"
-  [[ -n "$url" ]] || die "no DATA_URL in dimos/utils/data.py"
+  url="$(sed -n 's/^DATA_URL = "\(.*\)"$/\1/p' "$REPO/packages/dimos-core/python/dimos/utils/data.py")"
+  [[ -n "$url" ]] || die "no DATA_URL in packages/dimos-core/python/dimos/utils/data.py"
   hashes="$("$PY" "$HERE/check_data.py" --build-inputs)"
   rm -rf "$APPDIR/opt/data"
   while read -r sha256; do

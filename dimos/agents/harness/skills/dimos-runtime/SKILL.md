@@ -15,7 +15,7 @@ Discovery goes from summary to detail. Read only what the task needs:
 
 `inventory` with no arguments describes the whole system, its agent modules, and `environment.relay`, which is null or `{url, robot}`. Discovery is live on every call.
 
-If inventory lacks a capability, check `all_modules` in `$DIMOS_ROOT/dimos/robot/all_blueprints.py` for built-in modules that provide it. Search the corresponding source under `$DIMOS_ROOT/dimos` and read it directly to avoid loading module dependencies during discovery. Consult the module's vendor SDK if the source leaves a command, unit or argument unclear. When the task needs the module, use `app.run(key)` on a connected `Dimos` client and check inventory for its RPCs and streams.
+If inventory lacks a capability, check `all_modules` in the files of `$DIMOS_ROOT/dimos/registry/` and `$DIMOS_ROOT/packages/*/python/dimos/registry/` for built-in modules that provide it. Search the corresponding source under `$DIMOS_ROOT/dimos` and `$DIMOS_ROOT/packages/*/python/dimos` and read it directly to avoid loading module dependencies during discovery. Consult the module's vendor SDK if the source leaves a command, unit or argument unclear. When the task needs the module, use `app.run(key)` on a connected `Dimos` client and check inventory for its RPCs and streams.
 
 An RPC is a module's Python API, and a `@skill` is an RPC too. A `Dimos.connect()` client calls it as `app.get_module(MODULE).RPC(...)`, and a module calls it through an attribute typed with that module's Spec. A stream is read once with `stream_get`, or continuously by a module with an `In` port of the same name and type.
 

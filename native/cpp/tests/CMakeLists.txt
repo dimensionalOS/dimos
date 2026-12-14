@@ -26,7 +26,7 @@ target_link_libraries(dimos_native_tests PRIVATE
 )
 target_compile_options(dimos_native_tests PRIVATE -Wall -Wextra -Werror)
 # fixtures/ is a copy of packages/dimos-core/crates/dimos-module/tests/fixtures, which owns the wire
-# shape alongside dimos/protocol/service/test_zenoh_wire.py; that test keeps the two
+# shape alongside packages/dimos-core/python/dimos/protocol/service/test_zenoh_wire.py; that test keeps the two
 # identical. A copy, because a nix build of this directory sees nothing outside it.
 target_compile_definitions(dimos_native_tests PRIVATE
   DIMOS_NATIVE_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
