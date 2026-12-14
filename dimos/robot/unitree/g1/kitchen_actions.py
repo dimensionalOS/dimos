@@ -55,8 +55,10 @@ def _check_path(
 
 
 class KitchenActions:
-    def __init__(self, bundle: Path | None, model_directory: Path) -> None:
-        self.totes = ToteActions(bundle, model_directory)
+    def __init__(
+        self, bundle: Path | None, model_directory: Path, *, surveyed: bool = False
+    ) -> None:
+        self.totes = ToteActions(bundle, model_directory, surveyed=surveyed)
         self.tins = TinActions()
         self.active: WorkArea = self.totes
         self._last_owner: WorkArea | None = None
@@ -182,6 +184,41 @@ class KitchenActions:
                 if o.body_path == f"/apartment/{o.snapshot.entity}"
             }
             >= {*TINS, SAND.tote, SAGE.tote}
+        )
+
+    def surveyed_context(
+        self, context: ActionContext, root: FloatArray | None, frame_id: str
+    ) -> ActionContext:
+        """Attach only the currently visible, registered item to the action menu."""
+        tote = self.totes
+        objects: tuple[ActionObject, ...] = ()
+        if (
+            root is not None
+            and tote.latest
+            and not tote.problem
+            and context.age_s is not None
+            and 0 <= context.age_s <= MAX_AGE
+        ):
+            pt = tote.latest.observation.object_position
+            objects = (
+                ActionObject(
+                    target=tote.site.tote,
+                    name=tote.site.label,
+                    position=pt,
+                    distance_m=hypot(root[0] - pt[0], root[1] - pt[1]),
+                    hint="Surveyed RGB-D and estimated grip",
+                    destinations={
+                        "source": tote.site.target("table"),
+                        "destination": tote.site.target("counter"),
+                    },
+                ),
+            )
+        return context.model_copy(
+            update={
+                "frame_id": frame_id,
+                "source": "rgbd_dex1",
+                "objects": objects,
+            }
         )
 
     def context(

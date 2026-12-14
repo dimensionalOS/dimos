@@ -81,6 +81,32 @@ def test_stance_is_stationary_during_every_swing_and_wrists_are_rigid(
     np.testing.assert_allclose(lookahead.positions, path.positions[[-3, -1, -1, -1, -1]])
 
 
+@pytest.mark.parametrize("reach", [0.435, 0.45, 0.465, 0.5])
+def test_arrival_stance_is_measured_from_the_landing(pickup: KeypointPoses, reach: float) -> None:
+    walk = ToteWalk(landing_reach_m=reach)
+    landing = np.array([-0.84, 2.60, 0.902])
+    stance = walk.stance_at(landing)
+    path = walk.reference(pickup, stance)
+    feet = path.positions[-1, 2:4, :2].mean(axis=0)
+    np.testing.assert_allclose(landing[:2] - feet, [0, reach], atol=0.001)
+    np.testing.assert_allclose(walk.route(stance)[0], walk.approach[0])
+
+
+def test_departure_clearance_changes_only_the_initial_pair(pickup: KeypointPoses) -> None:
+    views = [
+        ToteWalk(departure_swing_height=h, smoothing_seconds=0.07).reference(
+            pickup, np.array([-0.91, 2.095])
+        )
+        for h in (0.145, 0.115)
+    ]
+    delta = views[0].positions - views[1].positions
+    assert np.max(delta[:, 2, 2]) == pytest.approx(0.03, abs=0.001)
+    assert np.max(delta[:, 3, 2]) == pytest.approx(0.03, abs=0.001)
+    assert np.allclose(delta[np.argmax(delta[:, 3, 2]) + 15 :], 0)
+    assert np.allclose(delta[:, [0, 1, 4, 5]], 0)
+    assert np.allclose(delta[:, :, :2], 0)
+
+
 def test_wrong_entry_never_generates_a_path(pickup: KeypointPoses) -> None:
     pickup.positions[2, 2] += 0.06
     with pytest.raises(ValueError, match="pickup stance"):
@@ -210,6 +236,41 @@ def test_descent_outside_measured_range_is_rejected() -> None:
         walk.descent_correction(np.array([0.0, -0.02, -0.08]))
     with pytest.raises(ValueError, match="retain"):
         ToteCandidate(walk=walk, feedback=ToteFeedback())
+
+
+@pytest.mark.parametrize(("offset", "reach"), [(0.01, 0.008), (-0.01, -0.008), (0.06, 0.035)])
+def test_observed_hover_adjusts_bounded_torso_reach_through_descent(
+    pickup: KeypointPoses, offset: float, reach: float
+) -> None:
+    candidate = ToteCandidate(
+        walk=ToteWalk(torso_position_gain=0.8),
+        feedback=ToteFeedback(),
+        feedback_gain=1,
+        max_corrections=1,
+        persistent_feedback=True,
+        max_offset=0.1,
+    )
+    target = KeypointPoses(pickup.positions[[4, 5, 1]], pickup.orientations[[4, 5, 1]])
+    goal = KeypointPoses(np.array([[-0.38, 0.0, 0.92]]), np.array([[1.0, 0, 0, 0]]))
+    stages = (
+        PoseStage("carry", target, 1, 0, goal),
+        PoseStage("place", target, 2, 0, goal),
+    )
+    program = ToteProgram(candidate, stages, object_position=tuple(goal.positions[0]))
+    wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
+    sample = ObjectObservation(0, (-0.38, -offset, 0.92), (16, 18), 0, 0.2, (1.0, 0, 0, 0))
+    program.step(0, wrists, settled=True, observation=sample)
+    corrected = program.step(1.4, wrists, settled=True, observation=replace(sample, time=1.4))
+    assert corrected is not None
+    expected = target.positions[2] + [0, reach, 0]
+    np.testing.assert_allclose(corrected.target.positions[2], expected)
+    np.testing.assert_allclose(
+        corrected.target.positions[:2] - target.positions[:2], [[0, offset, 0]] * 2
+    )
+    aligned = replace(sample, time=3.0, object_position=tuple(goal.positions[0]))
+    descent = program.step(3.0, wrists, settled=True, observation=aligned)
+    assert descent is not None and program.phase == "place"
+    np.testing.assert_allclose(descent.target.positions[2], expected)
 
 
 def test_torso_shares_only_the_bounded_yaw_of_the_grasp_correction(pickup: KeypointPoses) -> None:
@@ -376,6 +437,20 @@ def test_bounded_route_adds_a_pair_of_steps(pickup: KeypointPoses) -> None:
     ]:
         with pytest.raises(ValueError, match="Invalid stance"):
             ToteWalk(approach=invalid)
+
+
+def test_new_destination_changes_arrival_only_after_clearing_source() -> None:
+    walk = ToteWalk(departure_steps=6)
+    baseline = np.asarray(walk.approach)
+    delta = np.array([0.06, 0.045])
+    route = walk.route(np.asarray(walk.stance_xy_m) + delta)
+    np.testing.assert_array_equal(route[:6], baseline[:6])
+    np.testing.assert_array_equal(route[:, 2], baseline[:, 2])
+    np.testing.assert_allclose(route[-1, :2] - baseline[-1, :2], delta)
+    with pytest.raises(ValueError, match="Invalid stance"):
+        ToteWalk(departure_steps=len(walk.approach))
+    with pytest.raises(ValueError, match="stride"):
+        walk.route(np.asarray(walk.stance_xy_m) + np.array([0.0, 0.44]))
 
 
 def test_touchdown_relief_preserves_physical_goal(pickup: KeypointPoses) -> None:

@@ -18,7 +18,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage
+from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage, ReferenceUpdate
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteFeedback,
@@ -66,7 +66,7 @@ def test_loaded_placement_preserves_both_grasps_until_release() -> None:
 
 
 @pytest.mark.parametrize("field", ["mass", "friction", "seed", "spawn_xy", "lift_clearance_m"])
-def test_candidate_cannot_change_physics_initial_conditions_or_grading(field):
+def test_candidate_cannot_change_physics_initial_conditions_or_grading(field: str) -> None:
     with pytest.raises(ValidationError):
         ToteCandidate.model_validate({field: 0.1})
 
@@ -74,12 +74,14 @@ def test_candidate_cannot_change_physics_initial_conditions_or_grading(field):
 @pytest.mark.parametrize(
     "settings", [{"grasp_x": float("nan")}, {"max_offset": 0.2}, {"torso_shift": [0.4, 0, 0]}]
 )
-def test_invalid_or_unbounded_candidate_is_rejected(settings):
+def test_invalid_or_unbounded_candidate_is_rejected(
+    settings: dict[str, float | list[float]],
+) -> None:
     with pytest.raises(ValidationError):
         ToteCandidate.model_validate(settings)
 
 
-def test_late_feedback_correction_finishes_before_the_next_stage():
+def test_late_feedback_correction_finishes_before_the_next_stage() -> None:
     target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
     observed = KeypointPoses(np.full((2, 3), 0.015), target.orientations[:2].copy())
     candidate = ToteCandidate(feedback_gain=0.7, max_corrections=1, feedback_stages=("lower",))
@@ -90,7 +92,8 @@ def test_late_feedback_correction_finishes_before_the_next_stage():
             PoseStage("close", target, 2.0, 0.0),
         ),
     )
-    assert program.step(0.0, observed, settled=False).duration == 2.0
+    first = program.step(0.0, observed, settled=False)
+    assert first and first.duration == 2.0
     assert program.step(2.4, observed, settled=False) is None
     correction = program.step(2.49, observed, settled=True)
     assert correction is not None and correction.correction
@@ -103,7 +106,7 @@ def test_late_feedback_correction_finishes_before_the_next_stage():
 
 
 @pytest.mark.parametrize("pivot_height", [0.075, 0.1])
-def test_tilt_preserves_grasp_transform_and_place_restores_orientation(pivot_height):
+def test_tilt_preserves_grasp_transform_and_place_restores_orientation(pivot_height: float) -> None:
     initial = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
     object_pose = KeypointPoses(np.array([[-0.47, 0.08, 0.72]]), np.array([[1.0, 0, 0, 0]]))
     candidate = ToteCandidate(
@@ -136,7 +139,7 @@ def test_tilt_preserves_grasp_transform_and_place_restores_orientation(pivot_hei
 
 
 @pytest.fixture
-def feedback_program():
+def feedback_program() -> tuple[ToteProgram, KeypointPoses]:
     target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
     program = ToteProgram(
         ToteCandidate(feedback=ToteFeedback()),
@@ -147,11 +150,55 @@ def feedback_program():
     return program, wrists
 
 
-def _observation(now, forces=(2.0, 2.0), clearance=0.1, support=0.0):
+def _observation(
+    now: float,
+    forces: tuple[float, float] = (2.0, 2.0),
+    clearance: float = 0.1,
+    support: float = 0.0,
+) -> ObjectObservation:
     return ObjectObservation(now, (0, 0, 0), forces, support, clearance)
 
 
-def test_clock_completion_cannot_advance_without_a_grasp(feedback_program):
+@pytest.mark.parametrize("converges", [True, False])
+def test_unsettled_wrist_cannot_skip_rim_alignment(converges: bool) -> None:
+    target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
+    wrists = KeypointPoses(np.array([[0, 0.016, 0.022], [0, 0, 0]]), target.orientations[:2])
+    program = ToteProgram(
+        ToteCandidate(
+            feedback=ToteFeedback(seating_tolerance_m=0.01), feedback_gain=0.7, max_corrections=1
+        ),
+        (PoseStage("lower", target, 2, 1), PoseStage("close", target, 2, 0)),
+        object_position=(0, 0, 0),
+    )
+
+    def update(now: float, settled: bool) -> ReferenceUpdate | None:
+        return program.step(
+            now,
+            wrists,
+            settled=settled,
+            observation=_observation(now, forces=(0, 0), clearance=0, support=8),
+        )
+
+    update(0, False)
+    assert update(2.5, False) is None
+    assert "Seat both jaws" in (program.wait_reason or "")
+    assert program.phase == "lower" and program.opening == 1
+    correction = update(2.6, True)
+    assert correction and correction.correction
+    assert update(4.12, True) is None
+    if converges:
+        wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
+        assert update(4.14, True) is not None
+        assert program.phase == "close" and program.opening == 0
+    else:
+        with pytest.raises(ValueError, match="Seat both jaws"):
+            update(6.7, True)
+        assert program.phase == "lower" and program.opening == 1
+
+
+def test_clock_completion_cannot_advance_without_a_grasp(
+    feedback_program: tuple[ToteProgram, KeypointPoses],
+) -> None:
     program, wrists = feedback_program
     for now in (0, 1, 1.5, 2.0):
         program.step(now, wrists, settled=True, observation=_observation(now, forces=(0, 0)))
@@ -161,7 +208,9 @@ def test_clock_completion_cannot_advance_without_a_grasp(feedback_program):
     assert program.opening == 0
 
 
-def test_lift_requires_clearance_and_lost_contact_stops_carry(feedback_program):
+def test_lift_requires_clearance_and_lost_contact_stops_carry(
+    feedback_program: tuple[ToteProgram, KeypointPoses],
+) -> None:
     program, wrists = feedback_program
     program.step(0, wrists, settled=True, observation=_observation(0))
     program.step(1.6, wrists, settled=True, observation=_observation(1.6))
@@ -176,7 +225,9 @@ def test_lift_requires_clearance_and_lost_contact_stops_carry(feedback_program):
     assert program.opening == 0
 
 
-def test_feedback_cannot_run_without_current_observations(feedback_program):
+def test_feedback_cannot_run_without_current_observations(
+    feedback_program: tuple[ToteProgram, KeypointPoses],
+) -> None:
     program, wrists = feedback_program
     with pytest.raises(ValueError, match="fresh object/contact"):
         program.step(1, wrists, settled=True)
@@ -184,7 +235,7 @@ def test_feedback_cannot_run_without_current_observations(feedback_program):
         program.step(1, wrists, settled=True, observation=_observation(0))
 
 
-def test_placement_support_can_take_the_load_without_a_false_lost_grasp():
+def test_placement_support_can_take_the_load_without_a_false_lost_grasp() -> None:
     target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
     program = ToteProgram(
         ToteCandidate(feedback=ToteFeedback()),
@@ -204,7 +255,7 @@ def test_placement_support_can_take_the_load_without_a_false_lost_grasp():
     assert program.opening == 1
 
 
-def test_displaced_object_requires_a_fresh_plan():
+def test_displaced_object_requires_a_fresh_plan() -> None:
     target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
     program = ToteProgram(
         ToteCandidate(feedback=ToteFeedback()),

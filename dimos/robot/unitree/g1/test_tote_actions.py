@@ -30,6 +30,7 @@ from dimos.robot.unitree.g1.test_tin_actions import QUAT, tin_sample
 from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
 from dimos.robot.unitree.g1.tote_actions import ToteActions
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
+from dimos.robot.unitree.g1.tote_program import ToteProgram
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import (
@@ -156,8 +157,7 @@ def test_hand_choice_waits_for_evidence_and_does_not_open_on_loss() -> None:
     assert not program.opening
 
 
-@pytest.mark.parametrize("gap", [False, True])
-def test_release_verdict_is_latched_before_the_next_observation(gap: bool) -> None:
+def _settling() -> tuple[ToteActions, ProgramExecution, ToteProgram]:
     actions = ToteActions()
     actions.observe(scene(), 1, 100)
     start = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
@@ -170,6 +170,52 @@ def test_release_verdict_is_latched_before_the_next_observation(gap: bool) -> No
     actions.start(Action(verb="place", target="source"), run)
     program.index = len(program.stages) - 1
     assert program.phase == "settle"
+    return actions, run, program
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_settle_restarts_dwell_after_one_uncertain_capture(recovers: bool) -> None:
+    actions, _, program = _settling()
+    program.reference_end = 1.65
+    target = program.stages[-1].target
+    wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
+
+    def update(i: int) -> None:
+        now = 1 + i * 0.02
+        stamp = now + 99
+        reading = scene(stamp, support=0 if i == 42 or (i > 65 and not recovers) else 8)
+        actions.observe(reading, now, stamp)
+        program.step(
+            now, wrists, settled=True, observation=Measurement.read(reading, now).observation
+        )
+
+    for i in range(1, 66):
+        update(i)
+    assert not program.done
+    assert "Confirming hands-free support" in (program.wait_reason or "")
+    if recovers:
+        for i in range(66, 94):
+            update(i)
+        assert program.done
+    else:
+        with pytest.raises(ValueError, match="Physical progress gate timed out"):
+            for i in range(66, 240):
+                update(i)
+
+
+def test_invalid_capture_cancels_the_programs_release_confirmation() -> None:
+    actions, _, program = _settling()
+    for i in range(1, 62):
+        stamp = 100 + i * 0.02
+        actions.observe(scene(stamp), stamp - 99, stamp)
+    assert program.release_dwell_s is not None and program.release_dwell_s >= 1.0
+    actions.invalidate("camera disconnected")
+    assert program.release_dwell_s == 0.0
+
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_release_verdict_is_latched_before_the_next_observation(gap: bool) -> None:
+    actions, run, _ = _settling()
     for i in range(1, 62):
         if gap and i in (38, 39, 40):
             continue

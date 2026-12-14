@@ -19,10 +19,10 @@ and the ordinary G1 actuators move the robot. The tote remains a free body.
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
 from scipy.interpolate import PchipInterpolator
 from scipy.linalg import solve_banded
 from scipy.ndimage import gaussian_filter1d
@@ -265,7 +265,7 @@ class SupportPreview(BaseModel):
 
 
 class ToteWalk(BaseModel):
-    """Bounded gait and placement parameters for a small tote and the right counter.
+    """Bounded gait and placement parameters for a small tote crossing.
 
     The foot and hand references share a phase clock. A larger anticipatory
     weight transfer is applied during the first two side steps. Only a
@@ -278,11 +278,17 @@ class ToteWalk(BaseModel):
     approach: tuple[tuple[FiniteFloat, FiniteFloat, FiniteFloat], ...] = Field(
         default=_APPROACH, min_length=9, max_length=23
     )
+    # The final stance belongs to this reference. A new counter location
+    # changes the arrival, while the departure clears the same pickup edge.
+    stance_xy_m: tuple[FiniteFloat, FiniteFloat] = (-0.91, 2.095)
+    landing_reach_m: FiniteFloat = Field(default=0.465, ge=0.435, le=0.50)
+    departure_steps: int = Field(default=2, ge=2)
     step_seconds: FiniteFloat = Field(default=0.50, ge=0.42, le=0.60)
     # Temporal standard deviation of a symmetric filter on the planned
     # centreline, heading and weight transfer. Zero replays the original plan.
     smoothing_seconds: FiniteFloat = Field(default=0, ge=0, le=0.16)
     preview: SupportPreview | None = None
+    departure_swing_height: FiniteFloat = Field(default=0.145, ge=0.08, le=0.15)
     swing_height: FiniteFloat = Field(default=0.11, ge=0.08, le=0.15)
     double_support: FiniteFloat = Field(default=0.08, ge=0.06, le=0.22)
     # The support preview replaces this fixed sinusoidal sway. The wrists
@@ -293,6 +299,7 @@ class ToteWalk(BaseModel):
     hover_clearance: FiniteFloat = Field(default=0.055, ge=0.035, le=0.10)
     torso_advance: FiniteFloat = Field(default=0.03, ge=0, le=0.07)
     torso_yaw_gain: FiniteFloat = Field(default=0, ge=0, le=1)
+    torso_position_gain: FiniteFloat = Field(default=0, ge=0, le=1)
     # Predicted object drift (task-frame dx, dy) per metre of vertical descent.
     # None preserves the original straight down reference.
     descent_drift_per_m: tuple[FiniteFloat, FiniteFloat] | None = None
@@ -338,17 +345,15 @@ class ToteWalk(BaseModel):
             raise ValueError("Predicted touchdown correction exceeds 8 cm")
         return correction
 
-    @field_validator("approach")
-    @classmethod
-    def check_approach(
-        cls, route: tuple[tuple[float, float, float], ...]
-    ) -> tuple[tuple[float, float, float], ...]:
+    @model_validator(mode="after")
+    def check_approach(self) -> Self:
         # This family approaches from the table in the declared aisle.
         # It always starts and finishes with a right-foot swing.
-        path = np.array([(0.0, 0.10, 180.0), *route, (-0.91, 2.095, 90.0)])
+        path = np.array([(0.0, 0.10, 180.0), *self.approach, (*self.stance_xy_m, 90.0)])
         delta = np.diff(path, axis=0)
         if (
-            len(route) % 2 == 0
+            len(self.approach) % 2 == 0
+            or self.departure_steps >= len(self.approach)
             or np.any(delta[:, 1] <= 0)
             or np.any(np.linalg.norm(delta[:, :2], axis=1) > 0.30)
             or np.any(np.abs(delta[:, 2]) > 30)
@@ -357,13 +362,36 @@ class ToteWalk(BaseModel):
             or np.any(path[:, 2] < 65)
             or np.any(path[:, 2] > 195)
         ):
-            raise ValueError("Invalid stance order, turn or step length for the apartment aisle")
-        return route
+            raise ValueError("Invalid stance order, turn or step length for the crossing")
+        return self
 
     @property
     def duration(self) -> float:
         seconds = _PREPARE_S + (len(self.approach) + 2) * self.step_seconds + _SETTLE_S
         return round(seconds * CONTROL_RATE) / CONTROL_RATE
+
+    def stance_at(self, landing: FloatArray) -> FloatArray:
+        """Stance at the -Y edge, measured back from the requested object centre."""
+        return np.array([landing[0], landing[1] - self.landing_reach_m])
+
+    def route(self, goal_xy: FloatArray) -> FloatArray:
+        """Retarget the loaded turn without stretching the table departure.
+
+        Blend the change in destination into the centreline after clearing
+        the source. Keep zero endpoint speed and revalidate each stride.
+        """
+        if goal_xy.shape != (2,) or not np.isfinite(goal_xy).all():
+            raise ValueError("Expected a finite landing stance")
+        shift = goal_xy - self.stance_xy_m
+        if np.linalg.norm(shift) > 0.45:
+            raise ValueError("Landing beyond the evaluated loaded turn")
+        route = np.array(self.approach)
+        arrival = route[self.departure_steps - 1 :, :2]
+        arrival += minimum_jerk(np.linspace(0, 1, len(arrival)))[:, None] * shift
+        delta = np.diff(np.vstack((route[:, :2], goal_xy)), axis=0)
+        if np.any(delta[:, 1] <= 0) or np.any(np.linalg.norm(delta, axis=1) > 0.30):
+            raise ValueError("Survey would reverse or overextend a loaded stride")
+        return route
 
     def reference(self, start: KeypointPoses, goal_xy: FloatArray) -> FivePointTrajectory:
         """Start from measured feet and last issued wrists/torso in native order.
@@ -377,7 +405,6 @@ class ToteWalk(BaseModel):
         centre = pos[2:4, :2].mean(axis=0)
         if (
             goal_xy.shape != (2,)
-            or np.linalg.norm(goal_xy - [-0.91, 2.095]) > 0.05
             or np.linalg.norm(centre - [0.0, 0.10]) > 0.10
             or np.max(np.abs(pos[2:4, 2] - _ANKLE_HEIGHT_M)) > 0.02
             or abs(heading - np.pi) > 0.2
@@ -385,7 +412,7 @@ class ToteWalk(BaseModel):
             raise ValueError("Walk requires the apartment pickup stance and right counter")
         steps = len(self.approach) + 2
         route = np.array(
-            [(*centre, np.rad2deg(heading)), *self.approach, (*goal_xy, 91), (*goal_xy, 90)]
+            [(*centre, np.rad2deg(heading)), *self.route(goal_xy), (*goal_xy, 91), (*goal_xy, 90)]
         )
         route[:, 2] = np.deg2rad(route[:, 2])
         path = PchipInterpolator(np.arange(steps + 1), route)
@@ -420,7 +447,7 @@ class ToteWalk(BaseModel):
             swing = np.clip((phase - i - self.double_support / 2) / (1 - self.double_support), 0, 1)
             alpha = minimum_jerk(swing)[:, None]
             poses[:, foot] += alpha * (landing - poses[:, foot])
-            height = 0.145 if i < 2 else self.swing_height
+            height = self.departure_swing_height if i < 2 else self.swing_height
             # A cubic zero at each end gives zero height, velocity and
             # acceleration at both contacts. No filtering across stance.
             arc = (

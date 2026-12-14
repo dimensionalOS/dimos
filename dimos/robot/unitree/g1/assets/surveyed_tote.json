@@ -1,0 +1,165 @@
+{
+  "name": "surveyed_rim_transfer",
+  "hypothesis": "Carry with shorter, lower steps and limited wrist sway. Share measured hover error with the torso to correct for differences in the last step without changing the landing target.",
+  "variant": "global_mocap",
+  "grasp_x": 0.10642,
+  "half_width": 0.0925,
+  "grasp_height": 0.24442,
+  "pitch": 45,
+  "clear_height": 1.1,
+  "clear_x_shift": -0.18,
+  "torso_shift": [
+    -0.12,
+    0,
+    0
+  ],
+  "torso_pitch": 0,
+  "lift_shift": [
+    0,
+    0,
+    0.131
+  ],
+  "feedback_gain": 0.7,
+  "max_corrections": 2,
+  "settle_seconds": 0.5,
+  "close_seconds": 2,
+  "release_seconds": 1,
+  "max_offset": 0.12,
+  "max_angle_offset": 0.4,
+  "persistent_feedback": true,
+  "feedback_stages": [
+    "lower",
+    "carry",
+    "preplace",
+    "place"
+  ],
+  "correction_seconds": 1,
+  "object_pitch_lift": 0,
+  "object_lift_z": 0.17,
+  "transport": null,
+  "lift_pivot_height": 0.075,
+  "feedback": {
+    "seating_tolerance_m": 0.01
+  },
+  "walk": {
+    "stance_xy_m": [
+      -0.9235653433386904,
+      2.015443814026422
+    ],
+    "departure_steps": 6,
+    "approach": [
+      [
+        0.03,
+        0.16,
+        166
+      ],
+      [
+        0.08,
+        0.24,
+        154
+      ],
+      [
+        0.11,
+        0.36,
+        142
+      ],
+      [
+        0.106,
+        0.49,
+        132
+      ],
+      [
+        0.061,
+        0.618,
+        126
+      ],
+      [
+        -0.0164,
+        0.7256,
+        125
+      ],
+      [
+        -0.09379,
+        0.8332,
+        124
+      ],
+      [
+        -0.17119,
+        0.94081,
+        123
+      ],
+      [
+        -0.24858,
+        1.04841,
+        122
+      ],
+      [
+        -0.32598,
+        1.15601,
+        121
+      ],
+      [
+        -0.40338,
+        1.26361,
+        120
+      ],
+      [
+        -0.48077,
+        1.37121,
+        119
+      ],
+      [
+        -0.55817,
+        1.47882,
+        118
+      ],
+      [
+        -0.63556,
+        1.58642,
+        117
+      ],
+      [
+        -0.71296,
+        1.69402,
+        116
+      ],
+      [
+        -0.8034768174937782,
+        1.8109629883963931,
+        108
+      ],
+      [
+        -0.8905653433386904,
+        1.915443814026422,
+        99
+      ]
+    ],
+    "step_seconds": 0.54,
+    "swing_height": 0.094,
+    "double_support": 0.16,
+    "hand_sway_fraction": 0.28,
+    "counter_rise": 0.14,
+    "hover_clearance": 0.078,
+    "torso_advance": 0.06,
+    "descent_drift_per_m": [
+      0.3,
+      0.9
+    ],
+    "torso_yaw_gain": 0.35,
+    "smoothing_seconds": 0.07,
+    "touchdown_relief": 0,
+    "departure_swing_height": 0.115,
+    "sway": 0.025,
+    "landing_reach_m": 0.465,
+    "torso_position_gain": 0.6
+  },
+  "pickup_steps": {
+    "reach": 0.445,
+    "stance_width": 0.24,
+    "heel_offset": 0,
+    "sway": 0.05,
+    "height": 0.14
+  },
+  "table_alignment_height": 0.055,
+  "table_reach_fraction": 1
+}

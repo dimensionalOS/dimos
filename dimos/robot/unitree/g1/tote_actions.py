@@ -30,6 +30,7 @@ from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.manipulation.grasping.rim import RimApproach, rim_approach
+from dimos.manipulation.grasping.tote import SMALL_SIZE
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.robot.unitree.g1.kitchen_workspace import (
     COUNTER,
@@ -43,6 +44,7 @@ from dimos.robot.unitree.g1.kitchen_workspace import (
     TABLE_DEPTH_M,
     TOTE_SITES,
     Measurement,
+    PickupSite,
     Separation,
     Station,
     TaskFrame,
@@ -51,8 +53,8 @@ from dimos.robot.unitree.g1.manipulation import PoseStage, ProgramExecution
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT
 from dimos.robot.unitree.g1.tote_program import ToteProgram, pickup_stages
+from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
-from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE
 from dimos.spec.actions import (
     Action,
     ActionContext,
@@ -63,6 +65,7 @@ from dimos.spec.actions import (
 )
 
 SMALL_TOTE = Path(__file__).parent / "assets" / "small_tote.json"
+SURVEYED_TOTE = SMALL_TOTE.with_name("surveyed_tote.json")
 
 
 def _point(vector: FloatArray) -> Position:
@@ -130,10 +133,16 @@ class _PickupStance:
 class ToteActions:
     """Bind the same candidate to single actions and a continuous transfer."""
 
-    def __init__(self, bundle: Path | None = None, model_directory: Path = MODEL_DIR) -> None:
+    def __init__(
+        self,
+        bundle: Path | None = None,
+        model_directory: Path = MODEL_DIR,
+        *,
+        surveyed: bool = False,
+    ) -> None:
         if bundle is not None and bundle.suffix != ".zip":
             raise ValueError("Select a validated action bundle (.zip)")
-        path = bundle or SMALL_TOTE
+        path = bundle or (SURVEYED_TOTE if surveyed else SMALL_TOTE)
         self.digest = digest(path)
         self.candidate = load_tote_candidate(path, model_directory=model_directory)
         if self.digest != digest(path):
@@ -227,7 +236,7 @@ class ToteActions:
         feedback = self.candidate.feedback
         assert feedback is not None
         obs = self.latest.observation
-        if min(obs.finger_forces) < feedback.grasp_force or obs.support_force > 0.5:
+        if min(obs.finger_forces) < feedback.grasp_force or not obs.clear_of_support():
             return "A free, bilateral grasp is required"
         return None
 
@@ -264,8 +273,8 @@ class ToteActions:
                 planar[0] = min(planar[0], max(0.0, (west - 0.145 - x) / 0.18))
         if west - 0.12 < x < east + 0.18 and y >= north:
             planar[1] = max(planar[1], min(0.0, (north + 0.155 - y) / 0.18))
-            if not sample.table_fixture:
-                lip = COUNTER.y[0] - COUNTER.edge_inset
+            if sample.destination:
+                lip = sample.destination.y[0] - sample.destination.edge_inset
                 planar[1] = min(planar[1], max(0.0, (lip - 0.13 - y) / 0.18))
         velocity[:2] = facing.inv().apply(planar)[:2]
 
@@ -273,8 +282,11 @@ class ToteActions:
         # apartment coordinates even for a pickup from the opposite edge.
         scene_y = self.site.in_scene(np.asarray(obs.object_position))[1]
         height = 0.82
-        if not sample.table_fixture:
-            height += 0.18 * float(np.clip((scene_y - 1.05) / 0.72, 0, 1))
+        if sample.destination:
+            lift = sample.destination.height - 0.7325
+            height += lift * float(
+                np.clip((scene_y - (sample.destination.y[0] - 1.28)) / 0.72, 0, 1)
+            )
         rise = float(np.clip(1.7 * (height - obs.object_position[2]), -0.075, 0.11)) * dt
         total = float(np.clip(self._rise + rise, -0.26, 0.28))
         rise = total - self._rise
@@ -311,7 +323,8 @@ class ToteActions:
             gap,
             detached=(
                 m.robot_force == 0
-                and m.observation.support_force >= 6
+                and m.observation.released
+                and m.observation.supported(6)
                 and m.speed <= 0.02
                 and m.spin <= 0.1
             ),
@@ -328,7 +341,7 @@ class ToteActions:
             )
         # Preserve the measured retreat option at the counter. Elsewhere
         # let the next approach use the current object and robot poses.
-        if m.observation.object_position[2] < TASK_COUNTER[2] - 0.05:
+        if not m.at_destination:
             self.state = "ready"
             self.pickup = None
             self.station = None
@@ -399,6 +412,25 @@ class ToteActions:
             self._last_sample = None
             self._separation = Separation()
             self._detached = False
+        self._accept(measurement, capture)
+
+    def observe_estimate(self, update: WorkspaceEstimate, now: float, wall: float) -> None:
+        """Only sensor estimates reach this entry point. Never reuse an earlier hold."""
+        if update.ts <= self.last_capture:
+            return
+        age = wall - update.ts
+        if not -0.005 <= age <= MAX_AGE:
+            self.invalidate("Expired workspace observation or clocks out of sync")
+            return
+        if self.latest and self.latest.table_fixture != update.layout:
+            self.invalidate("Workspace survey changed during the session")
+            return
+        if update.layout.roles and not self.site.roles:
+            self.site = PickupSite.surveyed(update.layout.roles)
+            self.revision = uuid.uuid4().hex
+        self._accept(update.measurement(now - max(age, 0.0)), update.ts)
+
+    def _accept(self, measurement: Measurement, capture: float) -> None:
         self.latest, self.last_capture, self.problem = measurement, capture, None
         # A dropped sample cannot extend the measured release dwell.
         gap = capture - self._last_sample if self._last_sample is not None else float("inf")
@@ -426,6 +458,12 @@ class ToteActions:
                 self._released_since = capture
         else:
             self._released_since = None
+        if self.execution and isinstance(self.execution.program, ToteProgram):
+            program = self.execution.program
+            if program.release_dwell_s is not None:
+                program.release_dwell_s = (
+                    0.0 if self._released_since is None else capture - self._released_since
+                )
 
     def invalidate(self, reason: str) -> None:
         """Never bridge a gap in support or separation with a previous sample."""
@@ -434,6 +472,10 @@ class ToteActions:
         self.problem = reason
         self._separation = Separation()
         self._resting_since = self._released_since = None
+        if self.execution and isinstance(self.execution.program, ToteProgram):
+            program = self.execution.program
+            if program.release_dwell_s is not None:
+                program.release_dwell_s = 0.0
         self._preview = None
 
     def _counter_retreat(self) -> Station:
@@ -441,6 +483,8 @@ class ToteActions:
         # along its normal, without crossing back to the scripted marker.
         # An interrupted transfer still needs the surveyed recovery area.
         stand = COUNTER_STAND.copy()
+        if self.latest and self.latest.destination:
+            stand[:2] += self.latest.landing[:2] - TASK_COUNTER[:2]
         if self.state == "placed":
             stand[0] = self.site.in_scene(self.destination)[0]
         heading = -np.pi / 2 if self.site.half_turn else np.pi / 2
@@ -468,9 +512,13 @@ class ToteActions:
             raise ValueError("Below table height. Floor pickup unavailable")
         if surface is None:
             raise ValueError("No accessible work surface below the tote")
-        if obs.support_force < 1 or measured.speed > 0.02 or measured.spin > 0.1:
+        if not obs.supported() or measured.speed > 0.02 or measured.spin > 0.1:
             raise ValueError("Wait for the tote to settle on the surface")
-        if measured.table_fixture and not measured.table_fixture.contains(pos[0], pos[1]):
+        if (
+            measured.table_fixture
+            and not measured.at_destination
+            and not measured.table_fixture.contains(pos[0], pos[1])
+        ):
             raise ValueError("Outside the surveyed clear patch")
         rotation = Rotation.from_quat(obs.object_orientation, scalar_first=True)
         if rotation.as_matrix()[2, 2] < np.cos(PICKUP_ANGLE_RAD):
@@ -504,13 +552,39 @@ class ToteActions:
         return edge
 
     def _route_available(self, position: FloatArray, orientation: FloatArray) -> bool:
-        """The archived walk is only valid at its measured departure, with its heading."""
+        """Check the selected crossing against both measured supports before offering it."""
+        measured, walk = self.latest, self.candidate.walk
+        if not measured or not walk or not measured.destination:
+            return False
+        if self.site is not SAND and self.site.roles is None:
+            return False
+        layout = measured.table_fixture
+        if layout is not None:
+            goal = measured.landing
+            if (
+                not 0.19 <= goal[1] - measured.destination.y[0] <= 0.30
+                or not 0.84 <= goal[2] <= 0.96
+                or not 0.68 <= layout.table_m[2] <= 0.77
+                or layout.obstacles
+                or measured.neighbors is None
+                or measured.neighbors
+            ):
+                return False
+            try:
+                stance = walk.stance_at(goal)
+                route = np.vstack((walk.route(stance)[:, :2], stance))
+            except ValueError:
+                return False
+            # Screen a disk about each planned stance against both physical
+            # tops. Arm, object and heel clearances are graded in the rollout.
+            for surface in (layout.surface, measured.destination):
+                bounds = np.array([surface.x, surface.y])
+                nearest = np.clip(route, bounds[:, 0], bounds[:, 1])
+                if np.any(np.linalg.norm(route - nearest, axis=1) < 0.15):
+                    return False
+        origin = TASK_OBJECT if layout is None else np.array(layout.destination())
         return bool(
-            self.candidate.walk is not None
-            and self.site is SAND
-            and self.latest
-            and self.latest.table_fixture is None
-            and np.max(np.abs(position - TASK_OBJECT)) <= 0.035
+            np.max(np.abs(position - origin)) <= 0.035
             and Rotation.from_quat(orientation, scalar_first=True).magnitude() <= PICKUP_ANGLE_RAD
         )
 
@@ -542,11 +616,15 @@ class ToteActions:
         rot = Rotation.from_euler("z", heading * angle)
         landing = KeypointPoses(goal[None], rot.as_quat(scalar_first=True)[None])
         reason = self._grasp_issue()
-        if m.table_fixture:
+        if m.table_fixture and not m.at_destination:
             if not m.table_fixture.contains(goal[0], goal[1]) or rot.magnitude() > PICKUP_ANGLE_RAD:
                 reason = "Keep the tote aligned over the reviewed table patch"
         elif not surface.fits(_point(self.site.in_scene(goal)), SMALL_SIZE, heading * angle):
             reason = f"Move the whole tote over the {surface.name.lower()}"
+        elif (
+            m.table_fixture and m.at_destination and np.linalg.norm(goal[:2] - m.landing[:2]) > 0.06
+        ):
+            reason = "Align the tote over the reviewed landing area"
         if m.speed > 0.055 or m.spin > 0.30 or (rot.inv() * attitude).magnitude() > 0.13:
             reason = reason or "Let the tote settle level before placing"
         if not 0.03 <= position[2] - height <= 0.17:
@@ -555,7 +633,7 @@ class ToteActions:
         return f"here_cm_{ix}_{iy}_{heading}", surface, landing, reason
 
     def _marks(self) -> dict[str, FloatArray]:
-        if self.site not in (SAND, SAGE):
+        if self.site not in (SAND, SAGE) and self.site.roles is None:
             return {}
         if self.pickup is not None:
             # These saved coordinates use the original table approach.
@@ -658,7 +736,7 @@ class ToteActions:
             elif not obj.released_at(self.destination, self.destination_quat):
                 back_reason = back_reason or "Need a stable, released tote at the counter"
             left, right = obs.finger_forces
-            detail = f"Grip L {left:.1f} N · R {right:.1f} N · Support {obs.support_force:.1f} N"
+            detail = f"Grip L {left:.1f} N · R {right:.1f} N · Support {obs.support_detail}"
         station = stance.station
         reading = reason or detail
         if self.current and self.current.state == "running":
@@ -719,7 +797,8 @@ class ToteActions:
             if self.pickup is not None and self.state in ("lifted", "at_counter")
             else position
         )
-        at_counter = bool(obj and obj.surface == COUNTER)
+        at_counter = bool(obj and obj.at_destination)
+        destination_name = obj.destination.name if obj and obj.destination else COUNTER.name
         approach_key = "counter" if at_counter else "table"
         surface_name = obj.surface.name if obj and obj.surface else "Work surface"
         footprint = None
@@ -733,26 +812,25 @@ class ToteActions:
             )
             footprint = _footprint(orientation)
             route = self._route_available(source, orientation)
-        # Only the archived departure has a calibrated route. This never
-        # removes manual landing or disables the observed grasp.
+        # A local grasp remains possible without a reviewed crossing.
         crossing = (
             (
                 offer(
                     "carry",
                     "counter",
-                    "Carry to counter",
-                    "Kitchen counter",
-                    TASK_COUNTER,
+                    f"Carry to {destination_name.lower()}",
+                    destination_name,
+                    obj.landing if obj else None,
                     ("lifted",),
                     "at_counter",
-                    method="Follow the counter route while checking both grips",
+                    method="Follow the reviewed crossing while checking both grips",
                 ),
                 offer(
                     "place",
                     "counter",
                     "Place here",
-                    "Kitchen counter",
-                    TASK_COUNTER,
+                    destination_name,
+                    obj.landing if obj else None,
                     ("at_counter",),
                     "placed",
                     method="Lower, release and verify counter support",
@@ -797,7 +875,7 @@ class ToteActions:
                     "recover",
                     "counter",
                     "Release and retreat" if releasing else "Back away",
-                    "Kitchen counter",
+                    destination_name,
                     retreat,
                     ("interrupted",),
                     "retreated",
@@ -883,7 +961,7 @@ class ToteActions:
                 "step_back",
                 "counter",
                 "Step back",
-                "Kitchen counter",
+                destination_name,
                 retreat,
                 ("placed",),
                 "delivered",
@@ -901,7 +979,7 @@ class ToteActions:
                 for o in offers
                 if not (o.verb == "step_back" and o.target == self.site.target("table"))
             )
-        elif (obj and obj.table_fixture) or (not route and self.state != "interrupted"):
+        elif (obj and not obj.destination) or (not route and self.state != "interrupted"):
             offers = tuple(o for o in offers if o.target != self.site.target("counter"))
         possession = self.possession
         if possession and self.current and last and possession.state == "held":
@@ -946,7 +1024,7 @@ class ToteActions:
                         surface.name,
                         landing.positions[0],
                         (self.state,),
-                        "placed" if surface == COUNTER else "set_down",
+                        "placed" if obj and surface == obj.destination else "set_down",
                         blocked,
                         footprint=_footprint(landing.orientations[0]),
                         method="Lower both hands and verify support before releasing",
@@ -980,10 +1058,10 @@ class ToteActions:
         measurement = self.fresh(now)
         position = measurement.observation.object_position
         target = self.site.key(action.target)
-        support_key = "counter" if measurement.surface == COUNTER else "table"
+        support_key = "counter" if measurement.at_destination else "table"
         axis = None
-        if target == "counter" and action.verb != "approach" and not measurement.table_fixture:
-            if measurement.surface != COUNTER:
+        if target == "counter" and action.verb != "approach" and measurement.destination:
+            if not measurement.at_destination:
                 raise ValueError("No matching approach in the current workspace")
             station = self._counter_retreat()
         elif target == support_key:
@@ -1001,7 +1079,7 @@ class ToteActions:
             if reason := self._counter_recovery():
                 raise ValueError(reason)
         if action.verb == "recover" and (station.counter or measurement.robot_force > 0.5):
-            if measurement.observation.support_force < 6:
+            if not measurement.observation.supported(6):
                 raise ValueError("A suspended tote cannot be released")
             previous_target = KeypointPoses(
                 start.positions[[4, 5, 1]], start.orientations[[4, 5, 1]]
@@ -1087,7 +1165,7 @@ class ToteActions:
                 self.latest.observation,
                 goal,
                 descent=self.candidate.walk
-                if surface == COUNTER
+                if surface == self.latest.destination
                 and not self.site.half_turn
                 and (reference.inv() * desired).magnitude() <= PICKUP_ANGLE_RAD
                 else None,
@@ -1101,9 +1179,11 @@ class ToteActions:
                 or not self._route_available(self.pickup.positions[0], self.pickup.orientations[0])
             ):
                 raise ValueError("No carry route from this grasp")
-            goal = KeypointPoses(TASK_COUNTER[None], COUNTER_QUAT[None])
+            assert self.latest is not None
+            landing = self.latest.landing
+            goal = KeypointPoses(landing[None], COUNTER_QUAT[None])
             execution.program.carry_to(walk, self.pickup, goal)
-            self.destination, self.destination_quat = TASK_COUNTER, COUNTER_QUAT
+            self.destination, self.destination_quat = landing, COUNTER_QUAT
             execution.maximum_duration = execution.program.maximum_duration
         elif action.verb == "place" and (target == "source" or target in TABLE_MARKS):
             assert self.pickup is not None
@@ -1121,6 +1201,11 @@ class ToteActions:
             execution.program.resume()
         else:
             raise ValueError("Unknown placement target")
+        if action.verb == "place":
+            assert isinstance(execution.program, ToteProgram)
+            # Keep the settled pose within the existing bounded gate timeout
+            # if a missing or ambiguous sample interrupted confirmation.
+            execution.program.release_dwell_s = 0.0
         self._released_since = None
         self._separation = Separation()
         self._detached = False
@@ -1215,7 +1300,7 @@ class ToteActions:
                 self.finish(
                     "succeeded",
                     "Stable support measured after release",
-                    "placed" if self.latest and self.latest.surface == COUNTER else "set_down",
+                    "placed" if self.latest and self.latest.at_destination else "set_down",
                 )
         elif current.phase != run.program.phase:
             self.current = current.model_copy(update={"phase": run.program.phase})

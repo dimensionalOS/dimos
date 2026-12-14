@@ -91,7 +91,7 @@ class ToteTransport(BaseModel):
 
 
 class ToteFeedback(BaseModel):
-    """Required physical evidence for phase changes; presently a simulator binding."""
+    """Physical evidence required before advancing a transfer."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
     grasp_force: FiniteFloat = Field(default=1.0, gt=0, le=10)
@@ -100,6 +100,9 @@ class ToteFeedback(BaseModel):
     lost_grasp_timeout: FiniteFloat = Field(default=0.15, ge=0.1, le=0.5)
     lift_clearance: FiniteFloat = Field(default=0.05, ge=0.03, le=0.1)
     displaced_target: FiniteFloat = Field(default=0.03, ge=0.01, le=0.05)
+    # A rim needs both open jaws seated before closing. Older exploratory
+    # candidates did not qualify their wrist placement and remain replayable.
+    seating_tolerance_m: FiniteFloat | None = Field(default=None, ge=0.005, le=0.02)
 
 
 class ToteCandidate(BaseModel):
@@ -539,8 +542,7 @@ def _walking_stages(
     )
     lower = next(stage.target for stage in base if stage.name == "lower")
     wrists = turn.apply(lower.positions[:2] - pickup.positions[0]) + end
-    torso = end + np.array([0.0, -0.465, 0.0])
-    torso[2] = lower.positions[2, 2] + 0.012
+    torso = np.r_[walk.stance_at(end), lower.positions[2, 2] + 0.012]
     rotations = (turn * Rotation.from_quat(lower.orientations, scalar_first=True)).as_quat(
         scalar_first=True
     )
@@ -682,6 +684,9 @@ class ToteProgram(PoseProgram):
         self.object_position = object_position
         self._holding_since: float | None = None
         self._lost_since: float | None = None
+        # Set only on a Place action. The action owner measures elapsed
+        # support from distinct camera captures, never from policy ticks.
+        self.release_dwell_s: float | None = None
         self.stop_after: StageName | None = None
         self.carried = False
         self._short_approach = False
@@ -840,6 +845,17 @@ class ToteProgram(PoseProgram):
             return None
         if self.candidate.feedback is not None:
             self.wait_reason = self._unmet(now, observation)
+            tolerance = self.candidate.feedback.seating_tolerance_m
+            if self.phase == "lower" and tolerance is not None and not self.wait_reason:
+                # Feedback may arrive too late for the nominal settling window.
+                # Continue to offer corrections while waiting, never close on
+                # elapsed time alone, and charge this to the same gate timeout.
+                wrist_error = self._wrist_error(observed_wrists)
+                if wrist_error > tolerance:
+                    self.wait_reason = (
+                        f"Seat both jaws before closing. Wrist error {wrist_error * 1000:.1f} mm, "
+                        f"limit {tolerance * 1000:g} mm"
+                    )
             if self.wait_reason:
                 if now > self.reference_end + self.candidate.feedback.gate_timeout:
                     raise ValueError(
@@ -880,7 +896,8 @@ class ToteProgram(PoseProgram):
             )
             walk = self.candidate.walk
             if walk is not None and stage.name in ("place", "release", "retract", "settle"):
-                # Retain any yaw correction through finger withdrawal, as for both wrists.
+                # Retain the adjusted reach and yaw until the fingers are clear.
+                position[2, :2] = self.endpoint.positions[2, :2]
                 rotation[2] = self.endpoint.orientations[2]
             # A direct reversal of the lift already has the measured grasp
             # correction. Correct a horizontal move only after a real transfer.
@@ -914,6 +931,10 @@ class ToteProgram(PoseProgram):
             else None,
         )
 
+    def _wrist_error(self, wrists: KeypointPoses) -> float:
+        assert self.goal is not None
+        return float(np.max(np.linalg.norm(wrists.positions - self.goal.positions[:2], axis=1)))
+
     def _correct(
         self, wrists: KeypointPoses, observation: ObjectObservation | None
     ) -> KeypointPoses | None:
@@ -921,7 +942,9 @@ class ToteProgram(PoseProgram):
         obj = self.stages[self.index].object_goal
         gain = self.candidate.feedback_gain
         if obj is None:
-            if np.max(np.linalg.norm(wrists.positions - self.goal.positions[:2], axis=1)) <= 0.01:
+            feedback = self.candidate.feedback
+            tolerance = feedback.seating_tolerance_m if feedback and self.phase == "lower" else None
+            if self._wrist_error(wrists) <= (tolerance or 0.01):
                 return None
             return refine_wrist_poses(
                 self.goal,
@@ -934,10 +957,10 @@ class ToteProgram(PoseProgram):
         # While holding the tote, use the observed object error. Correcting
         # each wrist independently can pry the grippers off opposite rims.
         assert observation is not None
-        if self.phase == "place" and observation.support_force >= 1.0:
+        if self.phase == "place" and observation.supported():
             return None
         if self.phase == "preplace" and (
-            observation.support_force > 0.5 or observation.clearance < MIN_ALIGNMENT_CLEARANCE
+            not observation.clear_of_support() or observation.clearance < MIN_ALIGNMENT_CLEARANCE
         ):
             return None
         delta, rotation = self._object_error(obj, observation)
@@ -963,6 +986,13 @@ class ToteProgram(PoseProgram):
             raise ValueError("Placement correction exceeds configured grasp bounds")
         quat[:2] = proposed.as_quat(scalar_first=True)
         walk = self.candidate.walk
+        if walk is not None and walk.torso_position_gain and self.phase == "carry":
+            # The same wrist target can be out of reach after a short final
+            # stride or overshoot after a long one. Share the observed error
+            # with the torso, bounded relative to the original hover.
+            origin = self.goal.positions[2, :2]
+            offset = pos[2, :2] - origin + walk.torso_position_gain * gain * delta[:2]
+            pos[2, :2] = origin + offset / max(1.0, float(np.linalg.norm(offset)) / 0.035)
         if walk is not None and walk.torso_yaw_gain and self.phase == "carry":
             # Share a bounded fraction of the heading correction with the torso.
             heading = (proposed * desired.inv()).as_rotvec()[0, 2]
@@ -995,7 +1025,7 @@ class ToteProgram(PoseProgram):
         values = (
             *observation.object_position,
             *observation.finger_forces,
-            observation.support_force,
+            *((observation.support_force,) if observation.support_force is not None else ()),
             observation.clearance,
         )
         if (
@@ -1021,7 +1051,7 @@ class ToteProgram(PoseProgram):
         if (
             (self.waiting and self.phase == "lift")
             or self.phase in ("walk", "carry", "preplace")
-            or (self.phase == "place" and observation.support_force < 1.0)
+            or (self.phase == "place" and not observation.supported())
         ):
             self._lost_since = (
                 None if holding else now if self._lost_since is None else self._lost_since
@@ -1035,7 +1065,7 @@ class ToteProgram(PoseProgram):
         else:
             self._lost_since = None
         if self.phase == "clear_rim":
-            if observation.support_force < 6 or max(observation.finger_forces) > 0.5:
+            if not observation.supported(6) or max(observation.finger_forces) > 0.5:
                 raise ValueError("Support or open grip lost while clearing the rim")
             if (
                 np.linalg.norm(np.asarray(observation.object_position) - self.object_position)
@@ -1053,11 +1083,17 @@ class ToteProgram(PoseProgram):
         """One source of truth for both the transition gate and the operator's reason."""
         config = self.candidate.feedback
         assert config is not None and observation is not None
+        if (
+            self.phase == "settle"
+            and self.release_dwell_s is not None
+            and self.release_dwell_s < 1.0
+        ):
+            return f"Confirming hands-free support ({self.release_dwell_s:.2f} of 1.00 s)"
         holding = (
             self._holding_since is not None and now - self._holding_since >= config.grasp_dwell
         )
         if self.phase in ("open_grip", "clear_rim"):
-            if observation.support_force < 6:
+            if not observation.supported(6):
                 return "Need stable support before withdrawing the hands"
             if max(observation.finger_forces) > 0.5:
                 return "Waiting for both grippers to stop pinching the tote"
@@ -1067,9 +1103,11 @@ class ToteProgram(PoseProgram):
                 and self.stages[self.index + 1].name == "clear_rim"
             )
             force = observation.robot_force
-            if force is None or not np.isfinite(force) or force < 0:
+            if force is None and observation.jaws_open is None:
                 return "Waiting for contact observations"
-            if force > 0.5 and not easing:
+            if force is not None and (not np.isfinite(force) or force < 0):
+                return "Waiting for contact observations"
+            if not observation.released and not easing:
                 return "Waiting for both hands to clear the tote"
         goal = self.stages[self.index].object_goal if self.index >= 0 else None
         loaded = self.phase in ("walk", "lift", "preplace") or (
@@ -1080,8 +1118,8 @@ class ToteProgram(PoseProgram):
             return f"Grip L {left:.1f} N, R {right:.1f} N. Need {config.grasp_force:g} N each for {config.grasp_dwell:.2f} s"
         if self.phase == "lift" and observation.clearance < config.lift_clearance:
             return f"Clearance {observation.clearance * 1000:.0f} mm below {config.lift_clearance * 1000:.0f} mm minimum"
-        if loaded and observation.support_force > 0.5:
-            return f"Still supported by {observation.support_force:.1f} N, limit 0.5 N"
+        if loaded and not observation.clear_of_support():
+            return f"Still supported ({observation.support_detail}), waiting for clearance"
         if self.phase == "preplace" and observation.clearance < MIN_ALIGNMENT_CLEARANCE:
             return "Tote corner too close to the support for alignment"
         if goal is not None:
@@ -1093,6 +1131,6 @@ class ToteProgram(PoseProgram):
                 return f"Orientation error {rotation.magnitude():.3f} rad, limit 0.14 rad"
             if self.phase in ("carry", "preplace") and abs(error[2]) > 0.025:
                 return f"Height error {1000 * abs(error[2]):.1f} mm, limit 25 mm"
-        if self.phase == "place" and observation.support_force < 1.0:
-            return f"Support {observation.support_force:.1f} N below 1 N minimum"
+        if self.phase == "place" and not observation.supported():
+            return f"Waiting for support, currently {observation.support_detail}"
         return None
