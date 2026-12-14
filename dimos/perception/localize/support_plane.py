@@ -49,6 +49,35 @@ class SupportPlane:
         return heights
 
 
+def refine_level_support(points: NDArray[np.float64], surveyed_z: float) -> SupportPlane:
+    """Measure a reviewed level worktop from registered depth within its footprint.
+
+    The normal and an approximate height are known here. Require spatial
+    extent in two directions and reject sloping or displaced supports.
+    """
+    if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(surveyed_z):
+        raise ValueError("Expected metric XYZ points and a surveyed height")
+    near = points[np.isfinite(points).all(axis=1) & (np.abs(points[:, 2] - surveyed_z) <= 0.04)]
+    if len(near) < 80:
+        raise ValueError("Insufficient depth on the surveyed worktop")
+    center = np.median(near[:, 2])
+    inliers = near[np.abs(near[:, 2] - center) < PLANE_DISTANCE]
+    if len(inliers) < max(80, 0.70 * len(near)):
+        raise ValueError("Ambiguous support height")
+    centered = inliers - inliers.mean(axis=0)
+    if np.linalg.eigvalsh(centered[:, :2].T @ centered[:, :2] / len(inliers))[0] < 0.05**2:
+        raise ValueError("Support depth covers too little of the worktop")
+    slope = np.linalg.lstsq(centered[:, :2], centered[:, 2], rcond=None)[0]
+    measured = float(np.median(inliers[:, 2]))
+    if (
+        np.linalg.norm(slope) > 0.01
+        or np.std(inliers[:, 2]) > 0.004
+        or abs(measured - surveyed_z) > 0.015
+    ):
+        raise ValueError("Depth disagrees with the surveyed level support")
+    return SupportPlane((0, 0, 1, -measured))
+
+
 def window_points(
     rig: Rig, keyframes: list[Observation[Image]], frame: str, frames: int = 5
 ) -> NDArray[np.float64] | None:
