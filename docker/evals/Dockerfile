@@ -2,7 +2,7 @@
 # Build from the repo root after `git lfs pull --include="misc/DimSim/**"`.
 FROM ubuntu:26.04
 
-# Keep in sync with dimos/utils/deno.py (DENO_VERSION) and
+# Keep in sync with packages/dimos-core/python/dimos/utils/deno.py (DENO_VERSION) and
 # dimos/simulation/dimsim/deno_utils.py (playwright version).
 ARG DENO_VERSION=v2.9.8
 ARG PLAYWRIGHT_VERSION=1.61.0

@@ -55,7 +55,7 @@ class TestFileIndex:
         assert "protocol/service/spec.py" in file_index
         candidates = file_index["protocol/service/spec.py"]
         assert len(candidates) == 1
-        assert candidates[0] == Path("dimos/protocol/service/spec.py")
+        assert candidates[0] == Path("packages/dimos-core/python/dimos/protocol/service/spec.py")
 
     def test_service_spec_unique(self, file_index):
         """service/spec.py should uniquely match one file."""
@@ -79,7 +79,7 @@ class TestFileIndex:
 class TestSymbolLookup:
     def test_find_configurable_in_spec(self):
         """Should find Configurable class in service/spec.py."""
-        spec_path = REPO_ROOT / "dimos/protocol/service/spec.py"
+        spec_path = REPO_ROOT / "packages/dimos-core/python/dimos/protocol/service/spec.py"
         line = find_symbol_line(spec_path, "Configurable")
         assert line is not None
         assert line > 0
@@ -91,7 +91,7 @@ class TestSymbolLookup:
 
     def test_find_nonexistent_symbol(self):
         """Should return None for symbols that don't exist."""
-        spec_path = REPO_ROOT / "dimos/protocol/service/spec.py"
+        spec_path = REPO_ROOT / "packages/dimos-core/python/dimos/protocol/service/spec.py"
         line = find_symbol_line(spec_path, "NonExistentSymbol12345")
         assert line is None
 
@@ -132,7 +132,7 @@ class TestProcessMarkdown:
 
         assert len(errors) == 0
         assert len(changes) == 1
-        assert "/dimos/protocol/service/spec.py" in new_content
+        assert "/packages/dimos-core/python/dimos/protocol/service/spec.py" in new_content
 
     def test_auto_links_symbol(self, file_index):
         """Should auto-add line number for symbol on same line."""
@@ -257,7 +257,10 @@ class TestProcessMarkdown:
             github_ref="main",
         )
 
-        assert "https://github.com/org/repo/blob/main/dimos/protocol/service/spec.py" in new_content
+        assert (
+            "https://github.com/org/repo/blob/main/packages/dimos-core/python/dimos/protocol/service/spec.py"
+            in new_content
+        )
 
     def test_relative_mode(self, file_index):
         """Should generate relative paths in relative mode."""
@@ -275,7 +278,7 @@ class TestProcessMarkdown:
         )
 
         assert new_content.startswith("See [`service/spec.py`](../../")
-        assert "dimos/protocol/service/spec.py" in new_content
+        assert "packages/dimos-core/python/dimos/protocol/service/spec.py" in new_content
 
 
 class TestDocIndex:
@@ -494,8 +497,8 @@ class TestIgnoreRegions:
 
         # Verify the processed regions have resolved links
         lines = new_content.split("\n")
-        assert "/dimos/protocol/service/spec.py" in lines[0]
-        assert "/dimos/protocol/service/spec.py" in lines[-1]
+        assert "/packages/dimos-core/python/dimos/protocol/service/spec.py" in lines[0]
+        assert "/packages/dimos-core/python/dimos/protocol/service/spec.py" in lines[-1]
 
     def test_ignores_doc_links_in_region(self, file_index, doc_index):
         """Doc links inside ignore region should not be processed."""
@@ -716,7 +719,7 @@ class TestLinkResolution:
 
     def test_validates_absolute_py_link(self, file_index, doc_index):
         """Valid absolute .py link (without backticks) should be left unchanged."""
-        content = "[spec](/dimos/protocol/service/spec.py)"
+        content = "[spec](/packages/dimos-core/python/dimos/protocol/service/spec.py)"
         new_content, changes, errors = self._process(content, file_index, doc_index)
 
         assert len(errors) == 0

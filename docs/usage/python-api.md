@@ -211,7 +211,7 @@ app.unload(SomeModule)            # stop and remove it; the rest keeps running
 Strings and registered Module classes take a name-based fast path. Other
 Module classes and `Blueprint` objects are encoded and rebuilt on the
 daemon, so their module classes must be importable there and all kwargs must
-be encodable by the RPC codec ([cbor.py](/dimos/protocol/encode/cbor.py)).
+be encodable by the RPC codec ([cbor.py](/packages/dimos-core/python/dimos/protocol/encode/cbor.py)).
 A `MetaBlueprint` is solidified with its default choices before it is sent.
 
 The daemon and its workers also import from `dimos.constants.RUNTIME_MODULES_DIR`
