@@ -408,6 +408,7 @@ all_modules = {
     "semantic-search": "dimos.memory.semantic_search.SemanticSearch",
     "sim-go2-world": "dimos.simulation.go2_sim.world.SimGo2World",
     "sim-hardware-module": "dimos.sim2.hardware.SimHardwareModule",
+    "sim-imu-module": "dimos.sim2.sensors.imu.module.SimImuModule",
     "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
     "sim-module": "dimos.sim2.module.SimModule",
     "sim-scene": "dimos.sim2.scene.SimScene",
