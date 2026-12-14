@@ -222,6 +222,30 @@ def cbor_action(command):
     return make
 
 
+def test_actions_from_independent_devices_cannot_replace_one_another(make_sim, cbor_action):
+    sim, actions = make_sim(backend_type=CommandMujocoBackend, with_actions=True)
+    sample = sim.inspect().header
+    actions.publish(cbor_action(sample))
+    wait_until(lambda: sim.status()["accepted_commands"] == 1, timeout=3)
+
+    # A single physics tick can receive several independently sequenced
+    # actions. The command queue, not the module's async LATEST mailbox,
+    # must arbitrate them. Count real backend side effects as well.
+    devices = ("body", "left", "right")
+    rounds = 24
+    sample = sim.inspect().header
+    for sequence in range(rounds):
+        for device in devices:
+            action = cbor_action(sample)
+            action.header.source_id = device
+            action.header.sequence = sequence
+            actions.publish(action)
+    total = 1 + rounds * len(devices)
+    wait_until(lambda: sim.status()["accepted_commands"] == total, timeout=3)
+    assert sim.status()["rejected_commands"] == 0
+    assert cbor2.loads(bytes(sim.inspect().cbor_observations[0].value)) == total
+
+
 def test_cbor_stream_executes_once_while_physics_keeps_advancing(make_sim, cbor_action):
     sim, actions = make_sim(backend_type=CommandMujocoBackend, with_actions=True)
     first = sim.inspect()

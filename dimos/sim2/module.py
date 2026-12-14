@@ -24,6 +24,8 @@ import time
 from typing import Any, ClassVar, cast
 import uuid
 
+from reactivex.disposable import Disposable
+
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
@@ -116,6 +118,11 @@ class SimModule(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        # Body and end effectors share this stream. Module.handle_* keeps
+        # only the latest unprocessed packet across *all* sources, which
+        # can discard one device's target every tick. Use the existing
+        # bounded physics queue directly, without blocking the receiver.
+        self.register_disposable(Disposable(self.actions.subscribe(self._enqueue_action)))
         if self.config.scene is not None:
             self._scene = (
                 UsdModel.from_file(self.config.scene)
@@ -165,8 +172,13 @@ class SimModule(Module):
     def submit(self, command: ActionCommand) -> None:
         self._commands.put_nowait(command)
 
-    async def handle_actions(self, command: ActionCommand) -> None:
-        self.submit(command)
+    def _enqueue_action(self, command: ActionCommand) -> None:
+        try:
+            self.submit(command)
+        except Full:
+            with self._status_lock:
+                self._status["rejected_commands"] += 1
+                self._status["last_rejection"] = "Simulation command queue full"
 
     @rpc
     def inspect(self) -> WorldState:
