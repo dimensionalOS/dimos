@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 import subprocess
 import tarfile
-from threading import Barrier
+from threading import Barrier, Event
 from typing import Any
 
 from filelock import FileLock, Timeout
@@ -511,7 +511,7 @@ def test_project_root_serializes_concurrent_clone(tmp_path, mocker):
         return data_dir
 
     def clone(*args, **kwargs):
-        with pytest.raises(Timeout), FileLock(data_dir / "repo.lock", timeout=0):
+        with pytest.raises(Timeout), FileLock(data_dir / "repo-main.lock", timeout=0):
             pass
         (data_dir / "repo-main" / ".git").mkdir(parents=True)
         (data_dir / "repo-main" / ".git" / "index").touch()
@@ -609,16 +609,82 @@ def test_upgrade_clones_the_new_tag_and_leaves_older_clones_alone(
     run.assert_not_called()  # an existing clone needs no network
 
 
-def test_version_without_a_tag_clones_main_and_says_so(
+def test_version_without_a_tag_uses_the_clone_of_main_until_its_tag_exists(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
+    data_dir = tmp_path / "data"
+    tags: set[str] = set()
     _install(tmp_path, mocker, "1.2.3")
-    run = mocker.patch.object(data.subprocess, "run", side_effect=_git(set()))
+    run = mocker.patch.object(data.subprocess, "run", side_effect=_git(tags))
     logger = mocker.patch.object(data, "logger")
 
-    assert data.get_project_root.__wrapped__() == tmp_path / "data" / "repo-1.2.3"
+    assert data.get_project_root.__wrapped__() == data_dir / "repo-main"
     assert run.call_args.args[0][5] == "main"
     logger.warning.assert_called_once_with(mocker.ANY, tag="v1.2.3")
+
+    tags.add("v1.2.3")  # the release workflow pushes the tag after the upload to PyPI
+    assert data.get_project_root.__wrapped__() == data_dir / "repo-1.2.3"
+    assert run.call_args.args[0][5] == "v1.2.3"
+    assert data._is_clone(data_dir / "repo-main")
+
+
+def _unreachable(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(command, 128, stderr="fatal: unable to access\n")
+
+
+def _stalled(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+
+@pytest.mark.parametrize(
+    ("git", "reason"),
+    [(_unreachable, "fatal: unable to access"), (_stalled, "timed out after 30 seconds")],
+)
+def test_installed_version_uses_the_clone_of_main_when_it_cannot_look_up_its_tag(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    git: Callable[..., subprocess.CompletedProcess[str]],
+    reason: str,
+) -> None:
+    main_dir = tmp_path / "data" / "repo-main"
+    _install(tmp_path, mocker, "1.2.3")
+    mocker.patch.object(data.subprocess, "run", side_effect=git)
+    logger = mocker.patch.object(data, "logger")
+
+    with pytest.raises(RuntimeError, match=f"needs the DimOS repository.*{reason}"):
+        data.get_project_root.__wrapped__()
+
+    (main_dir / ".git").mkdir(parents=True)
+    (main_dir / ".git" / "index").touch()
+    assert data.get_project_root.__wrapped__() == main_dir
+    assert logger.warning.call_args.kwargs["tag"] == "v1.2.3"
+    assert reason in logger.warning.call_args.kwargs["error"]
+
+
+def test_a_clone_does_not_block_other_versions(tmp_path: Path, mocker: MockerFixture) -> None:
+    data_dir = tmp_path / "data"
+    (data_dir / "repo-1.0" / ".git").mkdir(parents=True)
+    (data_dir / "repo-1.0" / ".git" / "index").touch()
+    cloning, resume = Event(), Event()
+    git = _git({"v1.0", "v1.1", "v2.0"})
+
+    def slow_git(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if command[1:2] == ["clone"] and "v2.0" in command:
+            cloning.set()
+            assert resume.wait(timeout=5)
+        return git(command, **kwargs)
+
+    mocker.patch.object(data.subprocess, "run", side_effect=slow_git)
+    _install(tmp_path, mocker, "2.0")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        upgrade = pool.submit(data.get_project_root.__wrapped__)
+        assert cloning.wait(timeout=5)
+        _install(tmp_path, mocker, "1.0")
+        assert data.get_project_root.__wrapped__() == data_dir / "repo-1.0"
+        _install(tmp_path, mocker, "1.1")
+        assert data.get_project_root.__wrapped__() == data_dir / "repo-1.1"
+        resume.set()
+        assert upgrade.result() == data_dir / "repo-2.0"
 
 
 def test_source_tree_without_git_clones_main_without_asking_for_a_tag(
