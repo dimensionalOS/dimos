@@ -42,8 +42,9 @@ artifacts = ["dimos/msgs/raw/**/*.py"]
 "../msgs" = "msgs"
 
 [tool.uv]
-# Rebuild, so that hatch_build.py writes dimos/msgs/raw/ again, when a definition changes
-# and when the generated files are gone.
+# Rebuild, so that hatch_build.py writes dimos/msgs/raw/ again, when a definition changes.
+# The last key does the same for deleted classes, but not for classes that the last build
+# wrote itself: uv records the key from before a build.
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "hatch_build.py" },
