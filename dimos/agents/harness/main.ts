@@ -5,9 +5,10 @@ import type { ConversationDefaults } from "#dimos/agents/harness/conversations.t
 import type { DimosInstall } from "#dimos/agents/harness/dimos/install.ts";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { JobFiringDeps } from "#dimos/agents/harness/jobs/fire.ts";
+import type { Live } from "#dimos/agents/shared/protocol/status.ts";
 import type { Models } from "@earendil-works/pi-ai";
 import type { RuntimeToolSchemas } from "#dimos/agents/harness/tools/runtime-catalog.ts";
-import type { SkillSummary } from "#dimos/agents/shared/protocol/skills.ts";
+import { skillSummary, type SkillSummary } from "#dimos/agents/shared/protocol/skills.ts";
 import type { Storage } from "@earendil-works/pi-durable";
 import { ContextBudget } from "#dimos/agents/harness/limit/budget.ts";
 import { ConversationHistory } from "#dimos/agents/harness/history/forks.ts";
@@ -28,6 +29,7 @@ import { RuntimeLoader } from "#dimos/agents/harness/dimos/loader.ts";
 import { RuntimeObserver } from "#dimos/agents/harness/context/observer.ts";
 import { RuntimeToolCatalog } from "#dimos/agents/harness/tools/runtime-catalog.ts";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { Status } from "#dimos/agents/shared/protocol/status.ts";
 import { TrajectorySender } from "#dimos/agents/harness/trajectory/sender.ts";
 import { bashTool } from "#dimos/agents/harness/tools/bash.ts";
 import { contextExtension } from "#dimos/agents/harness/context/extension.ts";
@@ -39,10 +41,14 @@ import { jobFacts } from "#dimos/agents/harness/jobs/registry.ts";
 import { backgroundTool } from "#dimos/agents/harness/tools/background.ts";
 import { jobTool } from "#dimos/agents/harness/tools/job.ts";
 import { jobsExtension } from "#dimos/agents/harness/jobs/extension.ts";
-import { loadSkills, skillsExtension } from "#dimos/agents/harness/skills/catalog.ts";
+import { watchSkills } from "#dimos/agents/harness/skills/catalog.ts";
 import { mayChangeSystem, toolsExtension } from "#dimos/agents/harness/tools/extension.ts";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { promptExtension } from "#dimos/agents/harness/prompt.ts";
+import { dirname, join } from "node:path";
+import { Profiles } from "#dimos/agents/harness/profiles/catalog.ts";
+import { profileExtension } from "#dimos/agents/harness/profiles/context.ts";
+import { profileTool } from "#dimos/agents/harness/tools/profile.ts";
 import { readTool } from "#dimos/agents/harness/tools/read.ts";
 import { runtimeTools } from "#dimos/agents/harness/tools/runtime.ts";
 import { writeTool } from "#dimos/agents/harness/tools/write.ts";
@@ -58,6 +64,8 @@ type AgentOptions = {
   readonly renderCacheDir: string;
   /** The bundled `harness/skills/`, then `~/.local/share/dimos/agent/skills/`. */
   readonly skillRoots: readonly string[];
+  /** Custom profile skills. Embedded callers default to profiles/ beside their store. */
+  readonly profilesDir?: string;
   readonly defaults: () => ConversationDefaults;
   readonly gatewayEnv: NodeJS.ProcessEnv;
   readonly report: (error: unknown) => void;
@@ -70,12 +78,13 @@ type AgentOptions = {
  * terminal. The gateway feeds a Chord cell from each status source.
  */
 export type Agent = {
+  readonly profiles: Profiles;
   /** pi-durable, for watching, aborting and configuring conversations. Inputs go through `inputs`, never `submit()`. */
   readonly harness: Harness;
   /** The store's scan of a conversation's submissions, settled ones included, which the harness does not offer. */
   readonly storage: Pick<Storage, "scanSubmissions">;
   readonly inputs: InputGate;
-  readonly skills: readonly SkillSummary[];
+  readonly skills: Live<readonly SkillSummary[]>;
   readonly conversations: Conversations;
   readonly history: ConversationHistory;
   readonly runtime: RuntimeClient;
@@ -91,6 +100,7 @@ export type Agent = {
 };
 
 type ToolTableDeps = {
+  readonly profile: AgentTool<"profile">;
   readonly install: DimosInstall;
   readonly gatewayEnv: NodeJS.ProcessEnv;
   readonly images: ImageProcessor;
@@ -116,6 +126,7 @@ type ToolTableDeps = {
  */
 export async function openAgent(options: AgentOptions, context: Context): Promise<Agent> {
   const { install, gatewayEnv, report } = options;
+  const profilesDir = options.profilesDir ?? join(dirname(options.storePath), "profiles");
   const db = await openNodeSqliteDatabase(options.storePath);
   await db.exec("PRAGMA synchronous = FULL");
   await db.exec("PRAGMA locking_mode = EXCLUSIVE");
@@ -133,6 +144,13 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     },
     context,
   );
+  const profiles = await Profiles.open(
+    { harness, profilesDir, skillRoots: options.skillRoots, report, install, env: gatewayEnv },
+    context,
+  ).catch(async (error: unknown) => {
+    await harness.close(context);
+    throw error;
+  });
   const connection = new DimosConnection({
     url: install.mcpUrl,
     connectTimeoutMs: 30_000,
@@ -157,8 +175,16 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     timeoutMs: 3_000,
     report,
   });
-  const skills = await loadSkills(options.skillRoots, report);
-  const inputs = new InputGate({ harness, observer, limiter, skills });
+  const skillCatalog = await watchSkills(options.skillRoots, report);
+  const skills = new Status<readonly SkillSummary[]>([], report);
+  const inputs = new InputGate({
+    harness,
+    observer,
+    limiter,
+    get skills() {
+      return skillCatalog.skills.value;
+    },
+  });
   const detacher = new Detacher(inputs, report);
   const firing: JobFiringDeps = { inputs, connection, skillTimeoutMs: 120_000 };
   const jobTask = createJobTask(firing);
@@ -171,7 +197,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
       install,
       gatewayEnv,
       images,
-      skillRoots: options.skillRoots,
+      skillRoots: [...options.skillRoots, profilesDir],
       renderer,
       connection,
       runtime,
@@ -179,11 +205,15 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
       schemas: catalog.schemas.value,
       job: jobTool(jobs),
       background: backgroundTool(detacher),
+      profile: profileTool(profiles),
     });
     registry.install(toolsExtension(table, limiter, detacher));
   };
   registry.install(promptExtension(install));
-  registry.install(skillsExtension(skills));
+  registry.install(profileExtension(skillCatalog.skills));
+  skillCatalog.skills.subscribe((entries) => {
+    skills.set(entries.map(skillSummary));
+  });
   registry.install(contextExtension({ inputs, mayChangeSystem: (name) => mayChangeSystem(table)(name) }));
   catalog.schemas.subscribe(installTools);
   registry.install(budget.extension());
@@ -232,6 +262,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
   const kicker = new QueueKicker({ harness, inputs, backoffMs: (n) => Math.min(60_000 * 2 ** n, 1_800_000), report });
   kicker.start();
   const conversations = new Conversations({
+    profiles,
     harness,
     runtime,
     gatewayFacts: (c) => observer.gatewayFacts(c),
@@ -241,10 +272,11 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
   const history = new ConversationHistory(harness, inputs, options.models);
 
   return {
+    profiles,
     harness,
     storage,
     inputs,
-    skills: skills.map(({ name, description }) => ({ name, description })),
+    skills,
     conversations,
     history,
     runtime,
@@ -255,6 +287,8 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     runs,
     stateDir: install.stateDir,
     close: async (closeContext) => {
+      profiles.close();
+      skillCatalog.close();
       clearInterval(refreshTimer);
       stopRuntimeRefresh();
       kicker.stop();
@@ -285,5 +319,6 @@ function toolTable(deps: ToolTableDeps): AgentToolTable {
     }),
     job: deps.job,
     background: deps.background,
+    profile: deps.profile,
   };
 }

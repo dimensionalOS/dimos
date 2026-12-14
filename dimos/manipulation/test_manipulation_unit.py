@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 from threading import Event
-from unittest.mock import ANY, DEFAULT, MagicMock, call
+from unittest.mock import DEFAULT, MagicMock, call
 
 import numpy as np
 import pytest
@@ -44,6 +44,7 @@ from dimos.manipulation.manipulation_spec import (
     OperationStatus,
     PlanStatus,
 )
+from dimos.manipulation.planning.backends.mock import MockMotionBackend
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
 from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
@@ -61,14 +62,13 @@ from dimos.manipulation.planning.spec.models import (
     GeneratedPlan,
     IKResult,
     Obstacle,
-    PlanningResult,
 )
 from dimos.manipulation.planning.spec.validation import PreparedRobotModel
 from dimos.manipulation.planning.trajectory_generator.config import (
     SimpleTrapezoidParametrizationConfig,
 )
-from dimos.manipulation.planning.trajectory_generator.simple_parametrizer import (
-    SimpleTrapezoidParametrizer,
+from dimos.manipulation.planning.trajectory_generator.parametrizer import (
+    TrajectoryParametrizationError,
 )
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -262,9 +262,15 @@ def _make_trajectory(*points: tuple[float, list[float]]) -> JointTrajectory:
     )
 
 
-def _enable_simple_parametrization(module: ManipulationModule) -> None:
-    module._trajectory_parametrizer = SimpleTrapezoidParametrizer(
-        SimpleTrapezoidParametrizationConfig()
+def _mock_backend(config: RobotModelConfig) -> MockMotionBackend:
+    backend = MockMotionBackend("world")
+    backend.load_model(_prepared_model(config))
+    return backend
+
+
+def _failed_plan(status: PlanningStatus, message: str) -> GeneratedPlan:
+    return GeneratedPlan(
+        group_ids=("manipulator",), trajectory=JointTrajectory(), status=status, message=message
     )
 
 
@@ -381,7 +387,7 @@ class TestObstacleUpdates:
         pose = PoseStamped(position=Vector3(0.4, 0.1, 0.2))
         obstacle = Obstacle(name="object-1", pose=pose, obstacle_type=ObstacleType.BOX)
         module._world_monitor.refresh_obstacles.return_value = [{"object_id": "object-1"}]
-        module._world_monitor.world.get_obstacles.return_value = [obstacle]
+        module._world_monitor.get_obstacles.return_value = [obstacle]
 
         await module.handle_objects([detected])
         count = module.refresh_obstacles()
@@ -528,32 +534,6 @@ class TestStateMachine:
         assert module._error_message == ""
 
 
-class PlanningInitializationHarness:
-    def __init__(self, mocker: MockerFixture) -> None:
-        self.mock_world = MagicMock()
-        self.mock_world_monitor = MagicMock(spec=WorldMonitor)
-        self.planning_specs = MagicMock(
-            world_monitor=self.mock_world_monitor,
-            planner=MagicMock(),
-            kinematics=MagicMock(),
-            trajectory_parametrizer=MagicMock(),
-        )
-        self.mock_planning_specs = mocker.patch(
-            "dimos.manipulation.manipulation_module.create_planning_specs",
-            return_value=self.planning_specs,
-        )
-        mocker.patch(
-            "dimos.manipulation.manipulation_module.create_world",
-            return_value=self.mock_world,
-        )
-        mocker.patch("dimos.manipulation.manipulation_module.create_manipulation_visualization")
-
-
-@pytest.fixture
-def planning_initialization(mocker: MockerFixture) -> PlanningInitializationHarness:
-    return PlanningInitializationHarness(mocker)
-
-
 class TestPlanningInitialization:
     """Test planning backend configuration wiring."""
 
@@ -614,30 +594,6 @@ class TestPlanningInitialization:
         finally:
             module.stop()
 
-    def test_kinematics_config_is_passed_to_factory(
-        self,
-        robot_config,
-        planning_initialization: PlanningInitializationHarness,
-        module_factory,
-    ):
-        """ManipulationModule config selects the requested IK backend."""
-        module = module_factory()
-        kinematics = PinkKinematicsConfig(max_iterations=100, dt=0.02)
-        module.config = ManipulationModuleConfig(
-            model=robot_config,
-            kinematics=kinematics,
-        )
-
-        ManipulationModule._initialize_planning(module)
-
-        planning_initialization.mock_planning_specs.assert_called_once_with(
-            world=planning_initialization.mock_world,
-            world_backend="roboplan",
-            planner=module.config.planner,
-            kinematics=kinematics,
-            trajectory_parametrization=ANY,
-        )
-
     def test_nested_kinematics_config_parses_cli_override_shape(self, robot_config) -> None:
         """Pydantic parses the nested shape used by dynamic CLI overrides."""
         config = ManipulationModuleConfig(
@@ -657,14 +613,13 @@ class TestPlanningInitialization:
 
     @pytest.mark.parametrize("operation_state", [OperationStatus.IDLE, OperationStatus.EXECUTING])
     def test_inverse_kinematics_uses_current_seed_without_planning(
-        self, robot_config, module_factory, operation_state
+        self, robot_config, module_factory, operation_state, mocker: MockerFixture
     ):
         """IK returns the backend result without changing operation or plan state."""
         module = module_factory()
         module.config.model = robot_config
+        module._backend = _mock_backend(robot_config)
         module._world_monitor = MagicMock()
-        module._world_monitor.world = MagicMock()
-        module._world_monitor.world.get_prepared_model.return_value = _prepared_model(robot_config)
         module._world_monitor.planning_groups = PlanningGroupRegistry(robot_config.planning_groups)
         current = JointState(name=robot_config.joint_names, position=[0.0, 0.0, 0.0])
         current_model_state = JointState(
@@ -680,8 +635,8 @@ class TestPlanningInitialization:
             iterations=3,
             message="ok",
         )
-        module._kinematics = MagicMock()
-        module._kinematics.solve_pose_targets.return_value = expected
+        module._backend.ik_result = expected
+        solve_ik = mocker.spy(module._backend, "solve_ik")
 
         pose = PoseStamped(
             frame_id="world", position=Vector3(x=0.45, y=0.0, z=0.25), orientation=Quaternion()
@@ -689,32 +644,30 @@ class TestPlanningInitialization:
         module._state = operation_state
         result = module.inverse_kinematics({"manipulator": pose})
 
-        assert result is expected
+        assert result == expected
         assert module._state == operation_state
         assert module._pending_plan is None
-        module._kinematics.solve_pose_targets.assert_called_once()
-        _, kwargs = module._kinematics.solve_pose_targets.call_args
-        assert kwargs["world"] is module._world_monitor.world
+        solve_ik.assert_called_once()
+        kwargs = solve_ik.call_args.kwargs
+        assert kwargs["selection"].group_ids == ("manipulator",)
         assert kwargs["seed"].name == current_model_state.name
         assert kwargs["seed"].position == current.position
         assert kwargs["check_collision"] is True
-        [(group, target_pose)] = kwargs["pose_targets"].items()
-        assert group.id == "manipulator"
-        assert target_pose.frame_id == "world"
-        assert target_pose.position.x == 0.45
+        assert kwargs["pose_targets"] == {"manipulator": pose}
 
     def test_inverse_kinematics_returns_failure_without_joint_state(
-        self, robot_config, module_factory
+        self, robot_config, module_factory, mocker: MockerFixture
     ):
         """IK reports failure when no seed state is available."""
         module = module_factory()
         module.config.model = robot_config
+        module._backend = _mock_backend(robot_config)
+        solve_ik = mocker.spy(module._backend, "solve_ik")
         module._world_monitor = MagicMock()
         module._world_monitor.planning_groups = PlanningGroupRegistry(robot_config.planning_groups)
         module._world_monitor.current_model_joint_state.return_value = JointState(
             name=[], position=[]
         )
-        module._kinematics = MagicMock()
 
         pose = PoseStamped(
             frame_id="world", position=Vector3(x=0.45, y=0.0, z=0.25), orientation=Quaternion()
@@ -724,17 +677,16 @@ class TestPlanningInitialization:
         assert result.status == IKStatus.NO_SOLUTION
         assert result.message == "No joint state"
         assert module._state == OperationStatus.IDLE
-        module._kinematics.solve_pose_targets.assert_not_called()
+        solve_ik.assert_not_called()
 
     def test_inverse_kinematics_accepts_explicit_seed_without_current_state(
-        self, robot_config, module_factory
+        self, robot_config, module_factory, mocker: MockerFixture
     ):
         """IK accepts an explicit seed without reading current telemetry."""
         module = module_factory()
         module.config.model = robot_config
+        module._backend = _mock_backend(robot_config)
         module._world_monitor = MagicMock()
-        module._world_monitor.world = MagicMock()
-        module._world_monitor.world.get_prepared_model.return_value = _prepared_model(robot_config)
         module._world_monitor.planning_groups = PlanningGroupRegistry(robot_config.planning_groups)
         module._world_monitor.current_model_joint_state.return_value = None
         explicit_seed = JointState(name=robot_config.joint_names, position=[0.2, 0.1, 0.0])
@@ -747,19 +699,18 @@ class TestPlanningInitialization:
         module._pending_plan = pending_plan
         module._state = OperationStatus.HAS_PLAN
         expected = IKResult(status=IKStatus.SUCCESS, joint_state=explicit_seed)
-        module._kinematics = MagicMock()
-        module._kinematics.solve_pose_targets.return_value = expected
+        module._backend.ik_result = expected
+        solve_ik = mocker.spy(module._backend, "solve_ik")
 
         pose = PoseStamped(
             frame_id="world", position=Vector3(x=0.45, y=0.0, z=0.25), orientation=Quaternion()
         )
         result = module.inverse_kinematics({"manipulator": pose}, seed=explicit_seed)
 
-        assert result is expected
+        assert result == expected
         assert module._pending_plan is pending_plan
         assert module._state == OperationStatus.HAS_PLAN
-        _, kwargs = module._kinematics.solve_pose_targets.call_args
-        assert kwargs["seed"] is explicit_seed
+        assert solve_ik.call_args.kwargs["seed"] is explicit_seed
         module._world_monitor.current_model_joint_state.assert_not_called()
 
 
@@ -781,83 +732,45 @@ class TestPlanningGroupApis:
         assert info["planning_groups"] == list(groups)
         assert info["planning_groups"][0].tip_frame == "link_tcp"
 
-    def test_generate_joint_plan_stores_generated_plan(self, robot_config, module_factory):
+    def test_generate_joint_plan_stores_generated_plan(
+        self, robot_config, module_factory, mocker: MockerFixture
+    ):
         module = module_factory()
         module.config.model = robot_config
-        registry = PlanningGroupRegistry(robot_config.planning_groups)
-        _enable_simple_parametrization(module)
+        module._backend = _mock_backend(robot_config)
+        plan_to_joints = mocker.spy(module._backend, "plan_to_joints")
         module._world_monitor = MagicMock()
-        module._world_monitor.world = MagicMock()
-        module._world_monitor.world.get_prepared_model.return_value = _prepared_model(robot_config)
-        module._world_monitor.planning_groups = registry
+        module._world_monitor.planning_groups = PlanningGroupRegistry(robot_config.planning_groups)
         module._world_monitor.current_model_joint_state.return_value = JointState(
             name=["joint1", "joint2", "joint3"],
             position=[0.0, 0.0, 0.0],
         )
-        result_path = [
-            JointState(
-                name=["joint1", "joint2", "joint3"],
-                position=[0.0, 0.0, 0.0],
-            ),
-            JointState(
-                name=["joint1", "joint2", "joint3"],
-                position=[0.1, 0.2, 0.3],
-            ),
-        ]
-        module._planner = MagicMock()
-        module._planner.plan_selected_joint_path.return_value = PlanningResult(
-            status=PlanningStatus.SUCCESS,
-            path=result_path,
-            planning_time=0.01,
-            path_length=0.3,
-            iterations=4,
-            message="ok",
-        )
+        target = {
+            "manipulator": JointState(name=robot_config.joint_names, position=[0.1, 0.2, 0.3])
+        }
 
-        plan = module.generate_plan_to_joint_targets(
-            {
-                "manipulator": JointState(
-                    name=robot_config.joint_names,
-                    position=[0.1, 0.2, 0.3],
-                )
-            }
-        )
+        plan = module.generate_plan_to_joint_targets(target)
 
         assert plan is not None
-        assert module._pending_plan is not None
-        assert module._pending_plan.group_ids == ("manipulator",)
-        assert module._pending_plan.path == result_path
-        assert module._pending_plan.trajectory.points[-1].positions == [0.1, 0.2, 0.3]
-        module._planner.plan_selected_joint_path.assert_called_once()
-        _, kwargs = module._planner.plan_selected_joint_path.call_args
+        assert module._pending_plan is plan
+        assert plan.group_ids == ("manipulator",)
+        assert [state.position for state in plan.path] == [[0.0, 0.0, 0.0], [0.1, 0.2, 0.3]]
+        assert plan.trajectory.points[-1].positions == pytest.approx([0.1, 0.2, 0.3])
+        kwargs = plan_to_joints.call_args.kwargs
         assert kwargs["selection"].group_ids == ("manipulator",)
-        assert kwargs["goal"].name == [
-            "joint1",
-            "joint2",
-            "joint3",
-        ]
+        assert kwargs["goal"].name == ["joint1", "joint2", "joint3"]
 
-        plan = module.generate_plan_to_joint_targets(
-            {
-                "manipulator": JointState(
-                    name=robot_config.joint_names,
-                    position=[0.1, 0.2, 0.3],
-                )
-            }
-        )
+        assert module.generate_plan_to_joint_targets(target) is not None
+        assert plan_to_joints.call_count == 2
 
-        assert plan is not None
-        assert module._planner.plan_selected_joint_path.call_count == 2
-
-    def test_generate_pose_plan_uses_group_ik_and_selected_path(self, robot_config, module_factory):
+    def test_generate_pose_plan_uses_group_ik_and_selected_path(
+        self, robot_config, module_factory, mocker: MockerFixture
+    ):
         module = module_factory()
         module.config.model = robot_config
-        registry = PlanningGroupRegistry(robot_config.planning_groups)
-        _enable_simple_parametrization(module)
+        module._backend = _mock_backend(robot_config)
         module._world_monitor = MagicMock()
-        module._world_monitor.world = MagicMock()
-        module._world_monitor.world.get_prepared_model.return_value = _prepared_model(robot_config)
-        module._world_monitor.planning_groups = registry
+        module._world_monitor.planning_groups = PlanningGroupRegistry(robot_config.planning_groups)
         module._world_monitor.current_model_joint_state.return_value = JointState(
             name=["joint1", "joint2", "joint3"],
             position=[0.0, 0.0, 0.0],
@@ -866,52 +779,32 @@ class TestPlanningGroupApis:
             name=["joint1", "joint2", "joint3"],
             position=[0.1, 0.2, 0.3],
         )
-        module._kinematics = MagicMock()
-        module._kinematics.solve_pose_targets.return_value = IKResult(
-            status=IKStatus.SUCCESS,
-            joint_state=ik_goal,
-        )
-        module._planner = MagicMock()
-        module._planner.plan_selected_joint_path.return_value = PlanningResult(
-            status=PlanningStatus.SUCCESS,
-            path=[
-                JointState(
-                    name=["joint1", "joint2", "joint3"],
-                    position=[0.0, 0.0, 0.0],
-                ),
-                ik_goal,
-            ],
-        )
+        module._backend.ik_result = IKResult(status=IKStatus.SUCCESS, joint_state=ik_goal)
+        solve_ik = mocker.spy(module._backend, "solve_ik")
+        plan_to_joints = mocker.spy(module._backend, "plan_to_joints")
         pose = Pose(position=Vector3(x=0.45, y=0.0, z=0.25), orientation=Quaternion())
 
         plan = module.generate_plan_to_pose_targets({"manipulator": pose})
 
         assert plan is not None
-        module._kinematics.solve_pose_targets.assert_called_once()
-        _, ik_kwargs = module._kinematics.solve_pose_targets.call_args
-        target_groups = list(ik_kwargs["pose_targets"].keys())
-        assert [group.id for group in target_groups] == ["manipulator"]
-        target_pose = ik_kwargs["pose_targets"][target_groups[0]]
+        ik_kwargs = solve_ik.call_args.kwargs
+        [(group_id, target_pose)] = ik_kwargs["pose_targets"].items()
+        assert group_id == "manipulator"
         assert target_pose.position.x == 0.45
         assert ik_kwargs["seed"].name == [
             "joint1",
             "joint2",
             "joint3",
         ]
-        _, planner_kwargs = module._planner.plan_selected_joint_path.call_args
-        assert planner_kwargs["goal"] is ik_goal
+        assert plan_to_joints.call_args.kwargs["goal"] == ik_goal
 
     def test_failed_plan_materialization_clears_generated_plan(self, robot_config, module_factory):
         module = module_factory()
         module.config.model = robot_config
         registry = PlanningGroupRegistry(robot_config.planning_groups)
+        module._backend = _mock_backend(robot_config)
         module._world_monitor = MagicMock()
-        module._world_monitor.world = MagicMock()
         module._world_monitor.planning_groups = registry
-        module._world_monitor.current_model_joint_state.return_value = JointState(
-            name=["joint1", "joint2", "joint3"],
-            position=[0.0, 0.0, 0.0],
-        )
         module._world_monitor.current_model_joint_state.return_value = None
         module._pending_plan = GeneratedPlan(
             trajectory=_generated_plan_trajectory(
@@ -930,16 +823,6 @@ class TestPlanningGroupApis:
                     name=["joint1", "joint2", "joint3"],
                     position=[0.2, 0.2, 0.2],
                 ),
-            ],
-        )
-        module._planner = MagicMock()
-        module._planner.plan_selected_joint_path.return_value = PlanningResult(
-            status=PlanningStatus.SUCCESS,
-            path=[
-                JointState(
-                    name=["joint1", "joint2", "joint3"],
-                    position=[0.1, 0.2, 0.3],
-                )
             ],
         )
 
@@ -1093,15 +976,14 @@ class TestPlanningGroupApis:
         """IK diagnostics include the backend's human-readable failure message."""
         module = module_factory()
         module.config.model = robot_config
+        module._backend = _mock_backend(robot_config)
         module._world_monitor = MagicMock()
-        module._world_monitor.world = MagicMock()
         module._world_monitor.planning_groups = PlanningGroupRegistry(robot_config.planning_groups)
         module._world_monitor.current_model_joint_state.return_value = JointState(
             name=robot_config.joint_names,
             position=[0.0, 0.0, 0.0],
         )
-        module._kinematics = MagicMock()
-        module._kinematics.solve_pose_targets.return_value = IKResult(
+        module._backend.ik_result = IKResult(
             status=IKStatus.NO_SOLUTION, message="target is outside the workspace"
         )
 
@@ -1114,19 +996,23 @@ class TestPlanningGroupApis:
 
 
 class TestPlanningDiagnostics:
-    def test_planner_failure_preserves_backend_detail(self, robot_config, module_factory):
+    def test_planner_failure_preserves_backend_detail(
+        self, robot_config, module_factory, mocker: MockerFixture
+    ):
         """Planning diagnostics include the backend message."""
         module = module_factory()
         module.config.model = robot_config
+        module._backend = _mock_backend(robot_config)
         module._world_monitor = MagicMock()
         module._world_monitor.planning_groups = PlanningGroupRegistry(robot_config.planning_groups)
         module._world_monitor.current_model_joint_state.return_value = JointState(
             name=robot_config.joint_names,
             position=[0.0, 0.0, 0.0],
         )
-        module._planner = MagicMock()
-        module._planner.plan_selected_joint_path.return_value = PlanningResult(
-            status=PlanningStatus.TIMEOUT, message="planner timed out"
+        mocker.patch.object(
+            module._backend,
+            "plan_to_joints",
+            return_value=_failed_plan(PlanningStatus.TIMEOUT, "planner timed out"),
         )
         result = module.plan_to_joints(
             {
@@ -1191,28 +1077,34 @@ def _cancelled(coordinator) -> list[str]:
 @pytest.fixture
 def state_module(module_factory, mocker):
     module = module_factory()
-    _install_generated_plan(module, _one_joint_config(), [0.0], [0.1])
-    plan = module._pending_plan
-    planner = mocker.patch.object(module, "_planner")
-    planner.plan_selected_joint_path.return_value = PlanningResult(
-        status=PlanningStatus.SUCCESS, path=plan.path
-    )
-    parametrizer = mocker.patch.object(module, "_trajectory_parametrizer")
-    parametrizer.materialize_plan.return_value = plan
+    config = _one_joint_config()
+    _install_generated_plan(module, config, [0.0], [0.1])
+    backend = _mock_backend(config)
+    # Tests swap side_effect to hold or fail a plan, then put this real call back.
+    mocker.patch.object(backend, "plan_to_joints", side_effect=backend.plan_to_joints)
+    module._backend = backend
     return module
 
 
-@pytest.mark.parametrize("failure", ["planner", "materializer", None])
-def test_planning_always_finishes_and_can_retry(state_module, failure):
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        (RuntimeError("request failed"), "Planning failed: request failed"),
+        (
+            TrajectoryParametrizationError("request failed"),
+            "Failed to materialize plan: request failed",
+        ),
+        (None, ""),
+    ],
+    ids=["planning", "timing", "none"],
+)
+def test_planning_always_finishes_and_can_retry(state_module, failure, message):
     module = state_module
     target = {"manipulator": JointState(name=["j0"], position=[0.1])}
-    boundary = (
-        module._planner.plan_selected_joint_path
-        if failure == "planner"
-        else module._trajectory_parametrizer.materialize_plan
-    )
+    plan_to_joints = module._backend.plan_to_joints
+    real = plan_to_joints.side_effect
     if failure is not None:
-        boundary.side_effect = RuntimeError("request failed")
+        plan_to_joints.side_effect = failure
 
     result = module.plan_to_joints(target)
 
@@ -1224,9 +1116,9 @@ def test_planning_always_finishes_and_can_retry(state_module, failure):
         assert module.has_planned_path()
     else:
         assert result.status is PlanStatus.FAILED
-        assert "request failed" in result.message
+        assert result.message == message
         assert not module.has_planned_path()
-        boundary.side_effect = None
+        plan_to_joints.side_effect = real
         assert module.plan_to_joints(target).succeeded
 
 
@@ -1265,14 +1157,14 @@ def test_rejected_requests_preserve_workflow_and_plan(state_module, state, comma
 def test_old_planning_result_cannot_replace_new_plan(state_module, invalidate):
     module = state_module
     entered, release = Event(), Event()
-    original = module._planner.plan_selected_joint_path.return_value
+    real = module._backend.plan_to_joints.side_effect
 
     def plan(**kwargs):
         entered.set()
         assert release.wait(3)
-        return original
+        return real(**kwargs)
 
-    module._planner.plan_selected_joint_path.side_effect = plan
+    module._backend.plan_to_joints.side_effect = plan
     target = {"manipulator": JointState(position=[0.1])}
     with ThreadPoolExecutor(max_workers=1) as pool:
         old = pool.submit(module.plan_to_joints, target)
@@ -1281,7 +1173,7 @@ def test_old_planning_result_cannot_replace_new_plan(state_module, invalidate):
             getattr(module, invalidate)()
             if invalidate == "stop":
                 module.start()
-            module._planner.plan_selected_joint_path.side_effect = None
+            module._backend.plan_to_joints.side_effect = real
             replacement = module.plan_to_joints(target)
             assert replacement.succeeded
             pending = module._pending_plan
@@ -1335,6 +1227,7 @@ def test_cancel_waits_for_dispatch_but_not_execution(state_module, mocker):
 def test_blocking_wait_does_not_prevent_cancel_or_overwrite_new_planning(state_module, mocker):
     module = state_module
     waiting, release, planning, finish_plan = Event(), Event(), Event(), Event()
+    real = module._backend.plan_to_joints.side_effect
 
     def wait(timeout):
         waiting.set()
@@ -1344,7 +1237,7 @@ def test_blocking_wait_does_not_prevent_cancel_or_overwrite_new_planning(state_m
     def plan(**kwargs):
         planning.set()
         assert finish_plan.wait(3)
-        return module._planner.plan_selected_joint_path.return_value
+        return real(**kwargs)
 
     mocker.patch.object(
         module._execution_manager, "execute", return_value=ExecutionResult(ExecutionStatus.ACCEPTED)
@@ -1353,7 +1246,7 @@ def test_blocking_wait_does_not_prevent_cancel_or_overwrite_new_planning(state_m
     cancel = mocker.patch.object(
         module._execution_manager, "cancel", return_value=ExecutionResult(ExecutionStatus.ABORTED)
     )
-    module._planner.plan_selected_joint_path.side_effect = plan
+    module._backend.plan_to_joints.side_effect = plan
     with ThreadPoolExecutor(max_workers=2) as pool:
         old = pool.submit(module.execute)
         try:
@@ -1375,7 +1268,7 @@ def test_planning_admission_follows_cancel_without_holding_state_lock(state_modu
     module = state_module
     cancelling, release, attempted = Event(), Event(), Event()
     calls = []
-    outcome = module._planner.plan_selected_joint_path.return_value
+    real = module._backend.plan_to_joints.side_effect
 
     def cancel():
         cancelling.set()
@@ -1385,14 +1278,14 @@ def test_planning_admission_follows_cancel_without_holding_state_lock(state_modu
 
     def plan(**kwargs):
         calls.append("planning")
-        return outcome
+        return real(**kwargs)
 
     def request_plan():
         attempted.set()
         return module.plan_to_joints({"manipulator": JointState(position=[0.1])})
 
     mocker.patch.object(module._execution_manager, "cancel", side_effect=cancel)
-    module._planner.plan_selected_joint_path.side_effect = plan
+    module._backend.plan_to_joints.side_effect = plan
     with ThreadPoolExecutor(max_workers=2) as pool:
         cancellation = pool.submit(module.cancel)
         try:
@@ -1435,8 +1328,9 @@ def test_wait_timeout_keeps_execution_and_invalid_wait_does_not_finish_it(state_
 )
 def test_planning_rejection_reports_its_own_reason(state_module, targets, speed, reason):
     module = state_module
-    module._planner.plan_selected_joint_path.return_value = PlanningResult(
-        status=PlanningStatus.TIMEOUT, message="previous planner timeout"
+    module._backend.plan_to_joints.side_effect = None
+    module._backend.plan_to_joints.return_value = _failed_plan(
+        PlanningStatus.TIMEOUT, "previous planner timeout"
     )
     previous = module.plan_to_joints({"manipulator": JointState(position=[0.1])})
     assert previous.status is PlanStatus.FAILED
@@ -1451,7 +1345,7 @@ def test_planning_rejection_reports_its_own_reason(state_module, targets, speed,
     assert "previous planner timeout" not in result.message
     assert module._pending_plan is pending
     assert module.get_error() == diagnostic
-    assert module._planner.plan_selected_joint_path.call_count == 1
+    assert module._backend.plan_to_joints.call_count == 1
 
 
 def test_next_plan_refreshes_finished_nonblocking_execution(state_module, mocker):
@@ -1504,7 +1398,7 @@ def test_new_plan_cannot_replace_still_active_execution(state_module, mocker):
     assert result.status is PlanStatus.FAILED
     assert "EXECUTING" in result.message
     assert module._state is OperationStatus.EXECUTING
-    module._planner.plan_selected_joint_path.assert_not_called()
+    module._backend.plan_to_joints.assert_not_called()
 
 
 def test_plan_lifecycle_has_one_pending_state(state_module, mocker):

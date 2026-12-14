@@ -23,7 +23,9 @@ from dimos.utils.data import get_data
 
 
 def test_inflation(occupancy) -> None:
-    expected = cv2.imread(get_data("inflation_simple.png"), cv2.IMREAD_COLOR)
+    expected = cv2.imread(
+        get_data("658ed8cafc24ac7dc610b7e5ae484f23/inflation_simple.png"), cv2.IMREAD_COLOR
+    )
 
     og = simple_inflate(occupancy, 0.2)
 

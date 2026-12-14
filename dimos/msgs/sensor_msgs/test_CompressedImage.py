@@ -18,8 +18,6 @@ import pytest
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
-pytestmark = pytest.mark.skipif_no_turbojpeg
-
 
 @pytest.fixture()
 def rgb_image():

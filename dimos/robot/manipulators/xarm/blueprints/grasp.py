@@ -46,6 +46,7 @@ from dimos.robot.manipulators.common.blueprints import manipulation_mapping
 from dimos.robot.manipulators.xarm.blueprints.basic import xarm_coordinator
 from dimos.robot.manipulators.xarm.config import (
     XARM_ARMS,
+    XARM_GRIPPER_MAP_CUT,
     XARM_HEURISTIC_AIM,
     XArmType,
     make_xarm7_sim_module_kwargs,
@@ -59,7 +60,7 @@ from dimos.visualization.rerun.bridge import RerunBridgeModule
 
 SIMULATED = bool(global_config.simulation)
 
-XARM_GRASP_SCENE_PATH = LfsPath("xarm_grasp_sim/scene.xml")
+XARM_GRASP_SCENE_PATH = LfsPath("3df2ec2eb76c1e5c91e6473aea6ee616/xarm_grasp_sim/scene.xml")
 # The stock xArm home points the narrow wrist-camera frustum between the widely
 # spaced targets. This collision-free top-down pose raises the camera enough to
 # put every mesh in one frame, without changing the configured base pose.
@@ -182,6 +183,7 @@ def _grasp_modules(arm: XArmType, simulated: bool) -> tuple[Blueprint | MetaBlue
             self_filter_model=xarm_model(arm, robot="arm"),
             voxel_size=XARM_GRASP_VOXEL_SIZE,
             workspace_radius_m=XARM_GRASP_WORKSPACE_RADIUS,
+            riding_boxes=[XARM_GRIPPER_MAP_CUT],
         ),
         RerunBridgeModule.blueprint(),
         control,

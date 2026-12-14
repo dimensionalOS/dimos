@@ -14,18 +14,17 @@
 
 """A module whose tf frames are declared in its config, so a blueprint can namespace and check them."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from functools import cached_property
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, TypeAlias, TypeVar, cast, get_type_hints
 
 from pydantic import Field, model_validator
 
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import IO
-from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.protocol.tf.tf import TF, refuse_undeclared_edges
+from dimos.protocol.tf.tf import TF
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -62,29 +61,55 @@ class TfModuleConfig(ModuleConfig):
         return self
 
 
+_ModuleClass = TypeVar("_ModuleClass", bound=type[Module])
+
+
+def mixed_in(
+    cls: _ModuleClass, base: type[Module], config_base: type[ModuleConfig]
+) -> _ModuleClass:
+    """``cls`` with ``base`` mixed in after its own bases, under the same name (so pickling finds it); its config must already have ``config_base``'s fields."""
+    config = get_type_hints(cls).get("config")
+    if not (isinstance(config, type) and issubclass(config, config_base)):
+        raise TypeError(
+            f"{cls.__name__}'s config must subclass {config_base.__name__} to be a {base.__name__}"
+        )
+    if issubclass(cls, base):
+        return cls
+    namespace = {
+        "__module__": cls.__module__,
+        "__qualname__": cls.__qualname__,
+        "__doc__": cls.__doc__,
+    }
+    return cast("_ModuleClass", type(cls.__name__, (cls, base), namespace))
+
+
+def native_tf_module(cls: _ModuleClass) -> _ModuleClass:
+    """Make a NativeModule a TfModule: its process gets its frames and edges in the launch line's tf section (Rust ``TF_MODULE`` in ``#[module(traits(...))]``)."""
+    return mixed_in(cls, TfModule, TfModuleConfig)
+
+
 class TfModule(Module):
     """Its ``tf`` port and ``tfbuffer`` publish only the edges in ``tf_edges``, unless ``skip_tf_checks``."""
 
     config: TfModuleConfig
     tf: IO[TFMessage]
+    # A native process gets these in its launch line's tf section, not its config.
+    native_launch_fields: ClassVar[frozenset[str]] = frozenset(TfModuleConfig.model_fields)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        if self.config.skip_tf_checks:
-            return
-        # The port stays the plain IO Module bound; only its publish is wrapped with the edge check.
-        publish = self.tf.publish
+        if not self.config.skip_tf_checks:
+            self.tf = _DeclaredEdgesIO(TFMessage, "tf", self)
 
-        def checked_publish(msg: TFMessage) -> None:
-            refuse_undeclared_edges(self.tf_edge_ids, self.tf_owner_name, msg.transforms)
-            publish(msg)
-
-        self.tf.publish = checked_publish  # type: ignore[method-assign]
-
-    @property
-    def tf_owner_name(self) -> str:
-        """The name tf errors give for this module."""
-        return self.config.instance_name or type(self).__name__
+    def native_launch_section(self) -> dict[str, Any]:
+        """A native process's tf section (Rust ``TF_MODULE`` in ``#[module(traits(...))]``): its frames, edges and whether to check them."""
+        return {
+            "tf": {
+                "frames": self.tf_frames,
+                "edges": sorted(self.tf_edge_ids),
+                "skip_tf_checks": self.config.skip_tf_checks,
+            }
+        }
 
     @cached_property
     def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
@@ -97,6 +122,21 @@ class TfModule(Module):
         """Every role -> frame id, local (under the namespace) and global together."""
         return _frame_ids(self.config.tf_frames_local, self.config.tf_frames_global, self.namespace)
 
+    @classmethod
+    def frame_ids_of(cls, atom: "BlueprintAtom") -> dict[str, str]:
+        """A blueprint atom's role -> frame id, as the module it builds will have them (``tf_frames``)."""
+        return _frame_ids(
+            atom.kwargs["tf_frames_local"],
+            atom.kwargs["tf_frames_global"],
+            atom.name.rpartition("/")[0],
+        )
+
+    @classmethod
+    def edge_ids_of(cls, atom: "BlueprintAtom") -> set[tuple[str, str]]:
+        """A blueprint atom's tf edges as frame ids, every one the module it builds will publish."""
+        frames = cls.frame_ids_of(atom)
+        return {(frames[parent], frames[child]) for parent, child in atom.kwargs["tf_edges"]}
+
     @cached_property
     def frame(self) -> SimpleNamespace:
         """Frame ids by role, local and global together: ``self.frame.body``."""
@@ -104,60 +144,53 @@ class TfModule(Module):
 
     @staticmethod
     def blueprint_checks(atoms: "list[BlueprintAtom]") -> None:
-        """Refuse declared edges that close a loop, so there is one path between any two frames; warn on an edge with two owners or several trees. Modules with skip_tf_checks are left out.
-
-        A frame may have several parents: lookups search the tree both ways, so only a loop makes a lookup ambiguous.
-        """
-        owners: dict[tuple[str, str], list[str]] = defaultdict(list)
+        """Refuse a frame with two parents or declared edges that form a cycle; warn on an edge with two owners or several trees. Modules with skip_tf_checks are left out."""
+        publishers: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
         for atom in atoms:
             if not _is_checked(atom):
                 continue
-            frames = _frame_ids(
-                atom.kwargs["tf_frames_local"],
-                atom.kwargs["tf_frames_global"],
-                atom.name.rpartition("/")[0],
-            )
-            for parent_role, child_role in atom.kwargs["tf_edges"]:
-                owners[frames[parent_role], frames[child_role]].append(atom.name)
-
-        if not owners:
+            for parent, child in cast("type[TfModule]", atom.module).edge_ids_of(atom):
+                publishers[child][parent].append(atom.name)
+        if not publishers:
             return
 
         errors = []
-        for (parent, child), names in sorted(owners.items()):
-            if len(names) > 1:
-                logger.warning(
-                    f"tf edge '{parent}' -> '{child}' is declared by several modules "
-                    f"({', '.join(names)}); only one module should own an edge"
+        for child, parents in sorted(publishers.items()):
+            if len(parents) > 1:
+                listed = ", ".join(
+                    f"{parent} (from {', '.join(names)})"
+                    for parent, names in sorted(parents.items())
                 )
+                errors.append(f"    - '{child}' has several parents: {listed}")
+            for parent, names in parents.items():
+                if len(names) > 1:
+                    logger.warning(
+                        f"tf edge '{parent}' -> '{child}' is declared by several modules "
+                        f"({', '.join(names)}); only one module should own an edge"
+                    )
 
-        # Union-find over the declared edges, undirected: an edge between two frames already joined closes a loop.
+        # Union-find over the declared edges: one component per tree.
         component: dict[str, str] = {}
-        neighbours: dict[str, set[str]] = defaultdict(set)
 
         def root_of(frame: str) -> str:
             while component.setdefault(frame, frame) != frame:
                 frame = component[frame]
             return frame
 
-        for parent, child in sorted(owners):
-            if root_of(parent) == root_of(child):
-                path = _path_between(neighbours, child, parent)
-                errors.append(
-                    f"    - frames {sorted(path)} form a cycle: '{parent}' -> '{child}' closes "
-                    f"the loop {' -> '.join([*path, parent])}"
-                )
-                continue
-            component[root_of(child)] = root_of(parent)
-            neighbours[parent].add(child)
-            neighbours[child].add(parent)
+        for child, parents in publishers.items():
+            for parent in parents:
+                component[root_of(child)] = root_of(parent)
         trees: dict[str, set[str]] = defaultdict(set)
         for frame in list(component):
             trees[root_of(frame)].add(frame)
+        for tree in trees.values():
+            if not tree - publishers.keys():
+                errors.append(f"    - frames {sorted(tree)} form a cycle (none of them is a root)")
 
         if len(trees) > 1:
-            children = {child for _, child in owners}
-            roots = sorted(sorted(tree - children) or sorted(tree)[:1] for tree in trees.values())
+            roots = sorted(
+                sorted(tree - publishers.keys()) or sorted(tree)[:1] for tree in trees.values()
+            )
             # Only a warning: separate robots' odometry stays disconnected until something localizes them.
             undeclared_publishers = sorted(
                 atom.name
@@ -180,54 +213,34 @@ class TfModule(Module):
             )
 
     def _create_tfbuffer(self, port: Any) -> TF:
-        buffer = TF(
-            port,
-            edges=None if self.config.skip_tf_checks else self.tf_edge_ids,
-            module_name=self.tf_owner_name,
-        )
         if self.config.skip_tf_checks:
-            return buffer
-        # Its lookups name only declared frames, so a typo fails loudly instead of waiting on a frame nothing publishes.
-        get = buffer.get
+            return TF(port, module_name=self.config.instance_name or type(self).__name__)
+        return TF(
+            port,
+            edges=self.tf_edge_ids,
+            frames=self.tf_frames.values(),
+            module_name=self.config.instance_name or type(self).__name__,
+        )
 
-        def checked_get(
-            parent_frame: str, child_frame: str, *args: Any, **kwargs: Any
-        ) -> Transform | None:
-            declared = set(self.tf_frames.values())
-            for frame in (parent_frame, child_frame):
-                if frame not in declared:
-                    raise ValueError(
-                        f"{self.tf_owner_name} looks up undeclared tf frame {frame!r} "
-                        f"(declared: {sorted(declared)}); add it to tf_frames_local or tf_frames_global"
-                    )
-            return get(parent_frame, child_frame, *args, **kwargs)
 
-        buffer.get = checked_get  # type: ignore[method-assign]
-        return buffer
+class _DeclaredEdgesIO(IO[TFMessage]):
+    """A TfModule's ``tf`` port: publishing an edge outside its ``tf_edges`` raises."""
+
+    owner: TfModule
+
+    def publish(self, msg: TFMessage) -> None:
+        for t in msg.transforms:
+            if (t.frame_id, t.child_frame_id) not in self.owner.tf_edge_ids:
+                raise ValueError(
+                    f"{self.owner.config.instance_name or type(self.owner).__name__} publishes undeclared tf edge ({t.frame_id!r}, {t.child_frame_id!r}); add it to tf_edges"
+                )
+        super().publish(msg)
 
 
 def _frame_ids(local: dict[str, str], shared: dict[str, str], prefix: str) -> dict[str, str]:
     if prefix:
         local = {role: f"{prefix}/{frame}" for role, frame in local.items()}
     return {**shared, **local}
-
-
-def _path_between(neighbours: dict[str, set[str]], start: str, end: str) -> list[str]:
-    """The frames from ``start`` to ``end`` along edges already joined (a tree, so the one path)."""
-    came_from: dict[str, str | None] = {start: None}
-    queue = deque([start])
-    while queue:
-        frame = queue.popleft()
-        for neighbour in neighbours[frame]:
-            if neighbour not in came_from:
-                came_from[neighbour] = frame
-                queue.append(neighbour)
-    path: list[str] = []
-    step: str | None = end
-    while step is not None:
-        path.append(step)
-        step = came_from[step]
-    return path
 
 
 def _is_checked(atom: "BlueprintAtom") -> bool:

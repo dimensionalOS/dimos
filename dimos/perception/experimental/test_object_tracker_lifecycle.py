@@ -26,7 +26,6 @@ from pytest_mock import MockerFixture
 from dimos.msgs.vision_msgs.Detection2DArray import Detection2DArray
 from dimos.perception.experimental.object_tracker import ObjectTracking
 from dimos.perception.experimental.object_tracker_2d import ObjectTracker2D
-from dimos.perception.experimental.object_tracker_3d import ObjectTracker3D
 from dimos.protocol.rpc.spec import RPCSpec
 
 pytestmark = pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
@@ -36,7 +35,7 @@ class MockRPC(MagicMock, RPCSpec):
     """A mock that satisfies the module config's RPC transport type check."""
 
 
-@pytest.fixture(params=[ObjectTracker2D, ObjectTracker3D, ObjectTracking])
+@pytest.fixture(params=[ObjectTracker2D, ObjectTracking])
 def tracker_module(request: pytest.FixtureRequest) -> Iterator[ObjectTracker2D | ObjectTracking]:
     module = request.param(rpc_transport=MockRPC)
     module._latest_rgb_frame = np.random.default_rng(0).integers(

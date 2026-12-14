@@ -27,17 +27,21 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.utils.nvidia_env import l4t_release
 
 
-def has_nvidia_gpu() -> bool:
-    """A Jetson (JetPack), or a PC with the NVIDIA driver loaded."""
-    return Path("/etc/nv_tegra_release").exists() or Path("/proc/driver/nvidia/version").exists()
+def supports_tensorrt_build() -> bool:
+    """The ARM TensorRT package targets JetPack 6 (L4T r36). Later releases run the CPU build."""
+    release = l4t_release()
+    if release is not None:
+        return release == 36
+    return Path("/proc/driver/nvidia/version").exists()
 
 
 class Depth2DepthCloudConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/perception/depth2depth_cloud/rust"
     executable: str = "result/bin/depth2depth_cloud"
-    # Builds for the CPU (Metal on a Mac); with an NVIDIA GPU it becomes path:.#tensorrt (see below).
+    # The default uses the CPU (Metal on a Mac). Supported NVIDIA hosts select TensorRT.
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
     # frame_id is also a NativeModuleConfig field; listed so it still crosses to the Rust config.
@@ -93,7 +97,12 @@ class Depth2DepthCloudConfig(NativeModuleConfig):
 
     @model_validator(mode="after")
     def _tensorrt_on_nvidia(self) -> Depth2DepthCloudConfig:
-        if self.build_command == "nix build -L path:." and has_nvidia_gpu():
+        # An install runs the variant it ships, whatever this machine would ask for.
+        if (
+            self.build_command == "nix build -L path:."
+            and self.prebuilt_executable() is None
+            and supports_tensorrt_build()
+        ):
             self.build_command = "nix build -L path:.#tensorrt"
         return self
 
