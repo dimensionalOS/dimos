@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-05T13:47:40.388264Z"
+exclude-newer = "2026-12-07T21:37:23.108955Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -2656,7 +2656,7 @@ all = [
     { name = "trimesh" },
     { name = "unitree-webrtc-connect" },
     { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
     { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
     { name = "uvicorn" },
     { name = "uvloop" },
@@ -2849,7 +2849,7 @@ scene = [
     { name = "coacd" },
     { name = "trimesh" },
     { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
     { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
 ]
 sim = [
@@ -3339,8 +3339,9 @@ requires-dist = [
     { name = "ultralytics", marker = "extra == 'yolo'", specifier = ">=8.3.70" },
     { name = "unitree-sdk2py-dimos", marker = "extra == 'unitree-dds'", specifier = ">=1.0.4" },
     { name = "unitree-webrtc-connect", marker = "extra == 'unitree'", specifier = ">=2.1.2" },
+    { name = "usd-core", marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'scene'", specifier = ">=26.11" },
+    { name = "usd-core", marker = "(platform_machine != 'aarch64' and extra == 'scene') or (sys_platform != 'linux' and extra == 'scene')", specifier = ">=23.11" },
     { name = "usd-core", marker = "(platform_machine != 'aarch64' and extra == 'sim') or (sys_platform != 'linux' and extra == 'sim')", specifier = ">=23.11" },
-    { name = "usd-core", marker = "extra == 'scene'", specifier = ">=23.11" },
     { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.34.0" },
     { name = "uvloop", marker = "extra == 'web'", specifier = ">=0.21" },
     { name = "viser", extras = ["urdf"], marker = "extra == 'planning'", specifier = ">=1.0.29" },
@@ -14127,7 +14128,6 @@ resolution-markers = [
     "python_full_version < '3.11' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform != 'darwin' and sys_platform != 'win32'",
     "python_full_version < '3.11' and platform_machine == 'aarch64' and sys_platform == 'win32'",
     "python_full_version < '3.11' and platform_machine == 'aarch64' and sys_platform != 'linux' and sys_platform != 'win32'",
-    "python_full_version < '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'",
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9b/a0/639e148c16a0ec201cc4848aa3da4aba8805e17a2d9e2398eec399fd3051/usd_core-26.5-cp310-none-macosx_10_15_universal2.whl", hash = "sha256:d6a3a567e313841b7390ea7a930bf5aef08bdb912974c725becd725d83edb0f9", size = 39723088, upload-time = "2026-04-24T20:17:23.663Z" },

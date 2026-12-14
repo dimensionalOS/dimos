@@ -14,6 +14,8 @@
 
 import os
 from pathlib import Path
+import subprocess
+import sys
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -25,7 +27,12 @@ from dimos.core.global_config import GlobalConfig
 from dimos.core.run_registry import RunEntry
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.robot.external_blueprints import list_external_blueprint_names
-from experimental.gateway import annotations as annotation_file, catalog, constants, launches
+from experimental.gateway import (
+    annotations as annotation_file,
+    catalog,
+    constants,
+    launches,
+)
 from experimental.gateway.__main__ import serve
 from experimental.gateway.state import API_VERSION, ApiError, State
 
@@ -124,6 +131,9 @@ def test_openapi_lists_the_routes(client: TestClient) -> None:
         "/catalog/blueprints/{name}/graph",
         "/catalog/modules/{name}",
         "/catalog/modules/{name}/config",
+        "/catalog/modules/{name}/base_usd",
+        "/catalog/modules/{name}/hardware_files",
+        "/catalog/modules/{name}/hardware_files/{path}",
     }
     assert not any(
         path.startswith(("/blueprints", "/skills", "/robots", "/global-config")) for path in routes
@@ -340,6 +350,58 @@ def test_a_blueprint_has_the_abilities_of_the_modules_it_runs() -> None:
     assert by_name == {"pgo-voxel-mapper": ["loop-closure", "mapping"], "cost-mapper": []}
 
 
+def test_a_blueprint_with_modes_has_every_modes_abilities_and_each_option_its_own() -> None:
+    notes = {
+        "robots": {},
+        "abilities": {"lidar-odometry": {}, "navigation": {}, "arm-control": {}},
+        "module_abilities": {
+            "fastlio": ["lidar-odometry"],
+            "planner": ["navigation"],
+            "arm": ["arm-control"],
+        },
+    }
+
+    def module(name: str) -> dict[str, str]:
+        return {"name": name, "class": f"x.{name}", "module": name}
+
+    def option(value: str, modules: list[str], choices: list[Any] | None = None) -> dict[str, Any]:
+        modules_added = [module(name) for name in modules]
+        return {"value": value, "label": value, "description": None} | {
+            "modules": modules_added,
+            "choices": choices or [],
+        }
+
+    arm = {
+        "id": "arm",
+        "label": "arm",
+        "description": None,
+        "display": "checkbox",
+        "default": "off",
+    }
+    arm["options"] = [option("off", []), option("on", ["arm"])]
+    mode = {"id": "mode", "label": "mode", "description": None, "display": "buttons"}
+    mode |= {"default": "coordinator"}
+    mode["options"] = [option("coordinator", []), option("nav", ["planner"], [arm])]
+    cache = {
+        "results": {"r1pro": {"name": "r1pro", "modules": [module("fastlio")], "choices": [mode]}}
+    }
+    found = catalog.blueprints([{"name": "r1pro"}], cache, notes)[0]
+    assert found["abilities"] == ["lidar-odometry", "navigation", "arm-control"]
+    by_value = {
+        option["value"]: option["abilities"]
+        for choice in found["choices"]
+        for picked in [choice]
+        + [nested for parent_option in choice["options"] for nested in parent_option["choices"]]
+        for option in picked["options"]
+    }
+    assert by_value == {
+        "coordinator": [],
+        "nav": ["navigation", "arm-control"],
+        "off": [],
+        "on": ["arm-control"],
+    }
+
+
 def test_every_registered_blueprint_is_annotated() -> None:
     source = annotation_file.load()
     annotated = {name for robot in source["robots"].values() for name in robot["blueprints"]}
@@ -353,7 +415,6 @@ def test_every_registered_blueprint_is_annotated() -> None:
 
 def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> None:
     manifest = yaml.safe_load((Path(__file__).parents[3] / "dimos.yaml").read_text())
-    assert manifest["provides"]["info"]["version"] == API_VERSION
     routes = client.get("/openapi.json").json()["paths"]
     served = {
         f"{method.upper()} {path.lstrip('/')}" for path, ops in routes.items() for method in ops
@@ -364,6 +425,13 @@ def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> N
         for method in ops
     }
     assert declared == served
+    # each operation's responses and the schemas they name are the app's own, as a running gateway (not pytest's) answers
+    environment = {key: value for key, value in os.environ.items() if key != "PYTEST_VERSION"}
+    check = [sys.executable, "-m", "experimental.gateway.provides", "--check"]
+    rewrite = "python -m experimental.gateway.provides"
+    assert subprocess.run(check, env=environment, cwd=Path(__file__).parents[3]).returncode == 0, (
+        rewrite
+    )
 
 
 def test_serve_refuses_a_socket_path_too_long_to_bind(tmp_path: Path) -> None:
