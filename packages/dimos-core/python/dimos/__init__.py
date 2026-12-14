@@ -35,13 +35,16 @@ for _entry in sys.path:
     if _spec is None or _spec.loader is not None:
         continue
     for _location in _spec.submodule_search_locations or ():
-        # A member's folder is <root>/packages/<name>/python/dimos.
-        _member = Path(_location).parent
-        _packages = _member.parent.parent
-        if IS_CHECKOUT and _member.name == "python" and _packages.name == "packages":
-            _root = _packages.parent
-            if (_root / ".git").exists() and _root.resolve() != DIMOS_PROJECT_ROOT.resolve():
-                continue
+        # A member's folder is <root>/packages/<name>/python/dimos, the root tree's <root>/dimos.
+        _root = Path(_location).parent
+        if _root.name == "python" and _root.parent.parent.name == "packages":
+            _root = _root.parent.parent.parent
+        if (
+            IS_CHECKOUT
+            and (_root / ".git").exists()
+            and _root.resolve() != DIMOS_PROJECT_ROOT.resolve()
+        ):
+            continue
         if _location not in __path__:
             __path__.append(_location)
 
