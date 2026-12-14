@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Rust types for .lcm files, byte-compatible with lcm-gen: every dimos message for dimos-module, and `messages!("msgs/Waypoint.lcm", ...)` for a crate's own files.
+//! Expands .lcm files into structs, byte-compatible with lcm-gen: every file of dimos/messages for dimos-module, and the given files for `messages!`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -34,7 +34,7 @@ fn dimos_source(package: &str, name: &str) -> Option<&'static str> {
         .map(|i| ALL_FILES[i].1)
 }
 
-/// `messages!`: the types of the calling crate's own .lcm files.
+/// `messages!`: expands the given .lcm files into structs under `lcm_msgs`.
 pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let files = Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated
         .parse2(input)
@@ -78,7 +78,7 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     Ok(tokens)
 }
 
-/// dimos-module's own call: the types of every dimos message.
+/// `__dimos_module_messages!`: expands every .lcm file of dimos/messages into structs under `lcm_msgs`.
 pub fn expand_all() -> syn::Result<TokenStream2> {
     let mut registry = Registry::default();
     for (key, _) in ALL_FILES {

@@ -19,7 +19,7 @@ use syn::{parse_macro_input, Data, DeriveInput, Field, Fields, Ident, Path, Type
 
 mod messages;
 
-/// `messages!("msgs/Waypoint.lcm", ...)`: `pub mod lcm_msgs` with one `pub mod <pkg>` per package of the calling crate's own .lcm files, whose fields may use any dimos message. Call it once per crate.
+/// Expands the given .lcm files into structs under `lcm_msgs`.
 #[proc_macro]
 pub fn messages(input: TokenStream) -> TokenStream {
     match messages::expand(input.into()) {
@@ -28,7 +28,7 @@ pub fn messages(input: TokenStream) -> TokenStream {
     }
 }
 
-/// dimos-module's `lcm_msgs`: one `pub mod <pkg>` per package of dimos/messages, holding every type.
+/// Expands every .lcm file of dimos/messages into structs under `lcm_msgs`.
 #[doc(hidden)]
 #[proc_macro]
 pub fn __dimos_module_messages(_input: TokenStream) -> TokenStream {
