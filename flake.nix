@@ -73,14 +73,36 @@
               done
             fi
             '';
-          } // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isDarwin && lib.any (dep: lib.hasPrefix "cmeel" dep.name) (lockPackage name).dependencies or [ ]) {
-            # cmeel wheels (pin, eigenpy, coal) find each other's dylibs in one shared cmeel.prefix/lib, which nix splits per package
-            postFixup = (old.postFixup or "") + ''
+          } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+            postFixup = (old.postFixup or "")
+              # cmeel wheels (pin, eigenpy, coal) find each other's dylibs in one shared cmeel.prefix/lib, which nix splits per package
+              + lib.optionalString (lib.any (dep: lib.hasPrefix "cmeel" dep.name) (lockPackage name).dependencies or [ ]) ''
               find $out \( -name '*.so' -o -name '*.dylib' \) -type f | while read -r file; do
                 changed=""
                 for dir in ${lib.concatMapStringsSep " " (dep: "${final.${dep}}/${python.sitePackages}/cmeel.prefix/lib") (pythonDepsOf final name)}; do
                   # fails (and is skipped) for files that aren't Mach-O
                   if [ -d "$dir" ] && install_name_tool -add_rpath "$dir" "$file" 2>/dev/null; then changed=1; fi
+                done
+                if [ -n "$changed" ]; then ${pkgs.darwin.sigtool}/bin/codesign -f -s - "$file"; fi
+              done
+            ''
+              # a wheel's @loader_path link into a dependency's folder (drake's ../../mosek/libmosek64.dylib) points at nothing
+              # once nix gives each package its own store path, so it's pointed at that dependency's copy
+              + lib.optionalString (pythonDepsOf final name != [ ]) ''
+              site=$out/${python.sitePackages}
+              find $out \( -name '*.so' -o -name '*.dylib' \) -type f | while read -r file; do
+                changed=""
+                for ref in $(otool -L "$file" 2>/dev/null | awk 'NR > 1 && $1 ~ /^@loader_path\// { print $1 }'); do
+                  target="$(dirname "$file")/''${ref#@loader_path/}"
+                  if [ -e "$target" ]; then continue; fi
+                  under_site=$(realpath -m --relative-to="$site" "$target")
+                  for dep_site in ${lib.concatMapStringsSep " " (dep: "${final.${dep}}/${python.sitePackages}") (pythonDepsOf final name)}; do
+                    if [ -e "$dep_site/$under_site" ]; then
+                      install_name_tool -change "$ref" "$dep_site/$under_site" "$file"
+                      changed=1
+                      break
+                    fi
+                  done
                 done
                 if [ -n "$changed" ]; then ${pkgs.darwin.sigtool}/bin/codesign -f -s - "$file"; fi
               done
