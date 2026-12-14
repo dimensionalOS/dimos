@@ -61,7 +61,8 @@
             depsOf name [ ];
 
           dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
-          lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
+          lock = builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"));
+          lockPackages = lock.package;
           lockNames = map (p: p.name) lockPackages;
           lockPackage = name: lib.findFirst (p: p.name == name) { } lockPackages;
 
@@ -165,7 +166,12 @@
 
           # DIMOS_-prefixed so the checkout path survives dimos's env scrubbing in child processes
           editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; };
-          editableSet = pythonSet.overrideScope editableOverlay;
+          # the workspace members build with hatchling, whose editable build imports editables (the root builds with setuptools)
+          editablesOverlay = final: prev: lib.genAttrs (lib.remove "dimos" lock.manifest.members) (name:
+            prev.${name}.overrideAttrs (old: {
+              nativeBuildInputs = old.nativeBuildInputs ++ final.resolveBuildSystem { editables = [ ]; };
+            }));
+          editableSet = pythonSet.overrideScope (lib.composeManyExtensions [ editableOverlay editablesOverlay ]);
         in
         {
           inherit python pythonSet workspace;
