@@ -42,8 +42,8 @@ only-include = []
 
 [tool.hatch.build.targets.wheel.force-include]
 "../../LICENSE" = "dimos_topic_runtime-LICENSE"
-"../../dimos/__init__.py" = "dimos/__init__.py"
-"../../dimos/constants.py" = "dimos/constants.py"
+"../../packages/dimos-core/python/dimos/__init__.py" = "dimos/__init__.py"
+"../../packages/dimos-core/python/dimos/constants.py" = "dimos/constants.py"
 "../../dimos/utils/logging_config.py" = "dimos/utils/logging_config.py"
 "../../dimos/web/relay_bridge/manifest.py" = "dimos/web/relay_bridge/manifest.py"
 "../../dimos/web/relay_bridge/protocol.py" = "dimos/web/relay_bridge/protocol.py"
