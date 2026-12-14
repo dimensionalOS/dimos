@@ -41,6 +41,23 @@ from dimos.robot.unitree.g1.workspace import WorkspaceReading
 from dimos.spec.actions import Action, ActionContext, ActionObject, ActionOffer, ActionResult
 
 
+def test_one_package_must_span_all_replays(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate.zip"
+    subject = g1_kitchen.KitchenSubject(tote_action_bundle=bundle)
+    environment = KitchenEnvironment(scenario="reverse")
+    with pytest.raises(ValueError, match="existing tote action bundle"):
+        subject.preflight(environment)
+    # This gate only pins identity. The coordinator verifies the contract
+    # and contents when it loads the package.
+    bundle.write_bytes(b"first")
+    subject.preflight(environment)
+    subject.preflight(environment)
+    bundle.write_bytes(b"second")
+    with pytest.raises(ValueError, match="changed between cases"):
+        subject.preflight(environment)
+    g1_kitchen.KitchenSubject(tote_action_bundle=bundle).preflight(environment)
+
+
 @pytest.mark.self_hosted
 def test_observer_cannot_move_or_stop_the_surveyed_robot(
     tmp_path: Path, mocker: MockerFixture

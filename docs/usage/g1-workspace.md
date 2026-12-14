@@ -104,6 +104,29 @@ pixel jitter and setup errors. Camera installation, hand delay and marker
 calibration stay fixed. These ranges describe this fixture. Use different
 measurements to characterize another setup.
 
+### Try another grasp on the same recorded conditions
+
+The evaluation runner and interactive blueprint both select the candidate
+through the G1 coordinator. Package a reviewed program in a non-editable
+installation at the revision that produced it. The package includes the
+weights and the runtime contract. Keep it with the experiment locally.
+
+```bash
+uv sync --locked --extra g1-holosoma --extra scene-video --no-default-groups --no-editable
+python -m dimos.robot.unitree.g1.tote_artifact program.json candidate.zip \
+  --source-revision "$(git rev-parse HEAD)" --lockfile uv.lock
+python -m dimos.evals.suites.g1_workspace ./alternative \
+  --delivery ./workspace-run/identified/delivery.json \
+  --tote-action-bundle "$PWD/candidate.zip"
+```
+
+The same flag applies to the complete suite. Each trial manifest contains
+the program and SHA-256 digest that the controller loaded. If the bundle
+changes during the suite, the run rejects the change. To try that exact
+package in Desktop, add `--main-controlcoordinator.tote-action-bundle="$PWD/candidate.zip"`
+to the simulation command below. Rebuild the package if its runtime
+contract changes.
+
 ## Try it in Spatial Desktop
 
 The existing G1 blueprint uses one physics owner and one camera renderer.

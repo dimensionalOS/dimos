@@ -336,17 +336,26 @@ def validation_profiles(sites: Sequence[KitchenConfig], seed: int) -> list[Kitch
 
 
 def run(
-    output: Path, delivery: Path | None = None, *, validation_seed: int | None = None
+    output: Path,
+    delivery: Path | None = None,
+    *,
+    validation_seed: int | None = None,
+    tote_action_bundle: Path | None = None,
 ) -> list[EvalResult]:
     """Keep calibration and evaluation recordings distinct, including on failure."""
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     runner = EvalRunner(out_dir=output, strict=True)
-    subject = KitchenSubject(locomotion="sonic")
+    subject = KitchenSubject(
+        locomotion="sonic",
+        tote_action_bundle=tote_action_bundle.resolve() if tote_action_bundle else None,
+    )
     provenance = run_provenance(
         {"kind": "suite_module", "value": "dimos.evals.suites.g1_workspace"},
         KitchenSubject.__module__,
-        {"locomotion": "sonic"},
+        subject.config.model_dump(
+            mode="json", include={"locomotion", "tote_action_bundle"}, exclude_none=True
+        ),
     )
     artifacts: dict[str, dict[str, str]] = {}
 
@@ -403,6 +412,11 @@ def run(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--tote-action-bundle",
+        type=Path,
+        help="Select one packaged tote candidate (.zip) for all cases through the G1 coordinator.",
+    )
     options = parser.add_mutually_exclusive_group()
     options.add_argument(
         "--validation-seed",
@@ -415,7 +429,12 @@ if __name__ == "__main__":
         help="Replay one exported delivery.json instead of fitting the synthetic suite",
     )
     args = parser.parse_args()
-    scores = run(args.output, args.delivery, validation_seed=args.validation_seed)
+    scores = run(
+        args.output,
+        args.delivery,
+        validation_seed=args.validation_seed,
+        tote_action_bundle=args.tote_action_bundle,
+    )
     for result in scores:
         print(result.case_id, "pass" if result.passed else "fail", result.error)
     raise SystemExit(0 if all(r.passed for r in scores) else 1)

@@ -18,7 +18,7 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import wait
 from contextlib import ExitStack
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from itertools import pairwise
 import json
 from pathlib import Path
@@ -205,10 +205,18 @@ class KitchenSubjectConfig(SubjectConfig):
 
 class KitchenSubject(EvalSubject):
     config: KitchenSubjectConfig
+    _bundle_sha256: str | None = None
 
     def preflight(self, environment: Environment) -> None:
         if not isinstance(environment, KitchenEnvironment) or self.config.modules:
             raise ValueError("KitchenSubject requires isolated KitchenEnvironment")
+        if bundle := self.config.tote_action_bundle:
+            if bundle.suffix != ".zip" or not bundle.is_file():
+                raise ValueError("Select an existing tote action bundle (.zip)")
+            selected = digest(bundle)
+            if self._bundle_sha256 is not None and selected != self._bundle_sha256:
+                raise ValueError("The selected action bundle changed between cases")
+            self._bundle_sha256 = selected
         environment.locomotion = self.config.locomotion
 
     def run(
@@ -249,12 +257,8 @@ class KitchenSubject(EvalSubject):
         options = dict(plant.control.kwargs)
         bundle = self.config.tote_action_bundle
         if bundle:
-            options["tasks"] = [
-                replace(task, params={**task.params, "tote_action_bundle": bundle})
-                if task.name == POLICY
-                else task
-                for task in options["tasks"]
-            ]
+            # Use the same selection and compatibility checks as the operator.
+            options["tote_action_bundle"] = bundle
         controller = plant.control.module(**options)
         if not isinstance(controller, G1Dex1MotorCoordinator):
             raise TypeError("Expected the paired G1 coordinator")
@@ -281,7 +285,12 @@ class KitchenSubject(EvalSubject):
         manifest = json.loads(manifest_path.read_text())
         manifest["candidate_sha256"] = totes.digest
         manifest["candidate"] = totes.candidate.model_dump(mode="json")
-        if totes.digest != digest(bundle or (SURVEYED_TOTE if settings.optics else SMALL_TOTE)):
+        expected = (
+            self._bundle_sha256
+            if bundle
+            else digest(SURVEYED_TOTE if settings.optics else SMALL_TOTE)
+        )
+        if totes.digest != expected:
             raise ValueError("The controller did not load the selected transfer candidate")
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
         repick = settings.scenario in ("repick", "delivery")
