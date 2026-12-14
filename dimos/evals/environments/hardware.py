@@ -99,8 +99,11 @@ class HardwareEnvironment(LiveEnvironment):
                         if self.config.stop_rpc is not None:
                             module, method = self.config.stop_rpc.split(".")
                             status = getattr(app.get_module(module), method)()
-                            if isinstance(status, dict) and status.get("active"):
-                                raise RuntimeError(f"{self.config.stop_rpc} left it active")
+                            if isinstance(status, dict) and (
+                                status.get("active") or status.get("last_error")
+                            ):
+                                problem = status.get("last_error") or "still active"
+                                raise RuntimeError(f"{self.config.stop_rpc}: {problem}")
                     finally:
                         app.stop()
                 except Exception as e:

@@ -871,7 +871,6 @@ def test_suites_and_agents_importable() -> None:
         "dimos_agent",
         "policy",
     }
-    # A policy subject has no default checkpoint.
     required = {"dimos.evals.agents.policy": ["policy_path=unused", 'joint_names=["j0"]']}
     for module_name in agents:
         assert callable(load_agent(module_name, required.get(module_name, [])).run), module_name

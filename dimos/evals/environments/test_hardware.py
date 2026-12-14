@@ -69,9 +69,13 @@ def test_stop_halts_a_stack_without_skills_through_its_rpc(mocker):
     app.stop.assert_called_once()
 
 
-def test_a_halt_that_leaves_the_rollout_active_warns_the_operator(mocker):
+@pytest.mark.parametrize(
+    "status",
+    [{"active": True}, {"active": False, "last_error": "Failed to cancel policy trajectory"}],
+)
+def test_a_halt_the_policy_does_not_confirm_warns_the_operator(mocker, status):
     app = MagicMock()
-    app.get_module.return_value.stop_rollout.return_value = {"active": True}
+    app.get_module.return_value.stop_rollout.return_value = status
     mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
     mocker.patch.object(LiveEnvironment, "stop")
     error = mocker.patch("dimos.evals.environments.hardware.logger.error")

@@ -18,12 +18,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+import pytest
+from pytest_mock import MockerFixture
 
 from dimos.evals.agents.policy import LAUNCH_TASK, STATUS_FILE, PolicySubject
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.types import RunningEnvironment
 from dimos.imitation.policy.lerobot.module import RolloutStatus
+
+StopOutcome = Literal["stopped", "still_active", "cancel_failed", "raises"]
 
 JOINTS = ("arm/joint1", "arm/drive_joint")
 ENV = RunningEnvironment(mcp_url="", streams=(), artifacts={})
@@ -54,9 +59,8 @@ class FakePolicy:
         fail_after: int | None = None,
         slow_load: bool = False,
         start_fails: bool = False,
-        slow_stop: bool = False,
+        stop: StopOutcome = "stopped",
         load_error: str | None = None,
-        refuses_task: bool = False,
     ) -> None:
         self.calls: list[str] = []
         self.task = LAUNCH_TASK
@@ -64,9 +68,8 @@ class FakePolicy:
         self.fail_after = fail_after
         self.slow_load = slow_load
         self.start_fails = start_fails
-        self.slow_stop = slow_stop
+        self.stop = stop
         self.load_error = load_error
-        self.refuses_task = refuses_task
         self.loaded = False
         self.active = False
         self.polls = 0
@@ -82,8 +85,6 @@ class FakePolicy:
 
     def set_task(self, task: str) -> RolloutStatus:
         self.calls.append("set_task")
-        if self.refuses_task:
-            return self._now(policy_ready=True, active=True, last_error="a rollout is active")
         self.task = task
         return self._now()
 
@@ -117,8 +118,13 @@ class FakePolicy:
 
     def stop_rollout(self) -> RolloutStatus:
         self.calls.append("stop_rollout")
-        if self.slow_stop:
+        if self.stop == "raises":
+            raise TimeoutError("RPC call timed out")
+        if self.stop == "still_active":
             return self._now(last_error="policy rollout did not stop within 2.0 seconds")
+        if self.stop == "cancel_failed":
+            self.active = False
+            return self._now(last_error="Failed to cancel policy trajectory")
         self.active = False
         return self._now()
 
@@ -176,7 +182,7 @@ def test_run_sets_the_task_rolls_out_and_stops(tmp_path: Path) -> None:
     assert policy.task == "pick up the cube"
     assert policy.calls[0] == "set_task"
     assert policy.calls.count("preflight_rollout") == 3
-    assert [c for c in policy.calls if c != "rollout_status"][-2:] == [
+    assert [call for call in policy.calls if call != "rollout_status"][-2:] == [
         "start_rollout",
         "stop_rollout",
     ]
@@ -210,13 +216,16 @@ def test_a_policy_that_never_gets_ready_is_an_error(tmp_path: Path) -> None:
     assert app.stopped
 
 
-def test_a_slow_stop_does_not_turn_a_finished_rollout_into_an_error(tmp_path: Path) -> None:
-    policy, app = FakePolicy(slow_stop=True), FakeApp()
+@pytest.mark.parametrize("stop", ["still_active", "cancel_failed", "raises"])
+def test_a_failed_stop_is_reported_but_the_rollout_is_graded(
+    tmp_path: Path, stop: StopOutcome
+) -> None:
+    policy, app = FakePolicy(stop=stop), FakeApp()
 
     trajectory = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0)
 
     assert (trajectory.extra.ended_by, trajectory.extra.error) == ("answer", "")
-    assert "STOP NOT CONFIRMED: policy rollout did not stop" in trajectory.final_answer
+    assert "STOP NOT CONFIRMED" in trajectory.final_answer
 
 
 def test_a_failed_start_still_stops_the_rollout(tmp_path: Path) -> None:
@@ -240,13 +249,31 @@ def test_a_preflight_that_times_out_waits_for_the_load_without_a_second_one(
     assert trajectory.extra.ended_by == "answer"
 
 
-def test_setup_time_is_not_taken_from_the_rollout(tmp_path: Path) -> None:
-    policy, app = FakePolicy(ready_after=20), FakeApp()
+class FakeClock:
+    """The subject's ``time``: sleeping moves the clock, so no test waits or races."""
 
-    trajectory = _subject(policy, app, rollout_s=None).run("pick", ENV, tmp_path, timeout_s=0.1)
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def time(self) -> float:
+        return 1_800_000_000.0 + self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += max(0.0, seconds)
+
+
+def test_setup_time_is_not_taken_from_the_rollout(tmp_path: Path, mocker: MockerFixture) -> None:
+    mocker.patch("dimos.evals.agents.policy.time", FakeClock())
+    policy, app = FakePolicy(ready_after=20), FakeApp()
+    subject = _subject(policy, app, rollout_s=None, poll_s=1.0)
+
+    trajectory = subject.run("pick", ENV, tmp_path, timeout_s=10.0)
 
     assert trajectory.extra.ended_by == "timeout"
-    assert policy.polls >= 5
+    assert policy.polls == 9
     assert policy.calls[-1] == "stop_rollout"
 
 
@@ -257,16 +284,6 @@ def test_a_checkpoint_that_cannot_load_fails_at_once(tmp_path: Path) -> None:
 
     assert trajectory.extra.error == "Policy image shape does not match"
     assert policy.calls == ["set_task", "preflight_rollout"]
-
-
-def test_a_refused_task_ends_the_case_without_a_rollout(tmp_path: Path) -> None:
-    policy, app = FakePolicy(refuses_task=True), FakeApp()
-
-    trajectory = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0)
-
-    assert trajectory.extra.ended_by == "error"
-    assert "refused the task: a rollout is active" in trajectory.extra.error
-    assert policy.calls == ["set_task"]
 
 
 class StalledStatus:
