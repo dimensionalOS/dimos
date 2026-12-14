@@ -24,6 +24,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # The test imports dimos.constants, which sits in the core member, not in the root tree.
+    env:
+      PYTHONPATH: ${{ github.workspace }}/packages/dimos-core/python
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.0.1
