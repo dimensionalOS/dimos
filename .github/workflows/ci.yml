@@ -1191,7 +1191,7 @@ jobs:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/sim2-venv
         run: >-
           uv run --frozen --python 3.12 --extra sim pytest --no-cov --error-for-skips
-          -m self_hosted dimos/sim2
+          -m self_hosted dimos/sim2 dimos/robot/unitree/g1/test_sim2_observations.py
       - name: Run tests
         run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m '${{ matrix.markers }}'
       - name: Re-run the failing tests with maximum verbosity
