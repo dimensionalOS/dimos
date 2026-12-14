@@ -104,6 +104,7 @@ struct Config {
     frame_id: String,
     frame_id_prefix: Nullable<String>,
     align_depth_to_color: bool,
+    require_metric_rgbd: bool,
     enable_depth: bool,
     enable_color: bool,
     color_auto_exposure_priority: bool,
@@ -415,6 +416,36 @@ fn image<K>(
     }
 }
 
+/// A consumer using OpenCV and millimetre 16UC1 needs stronger guarantees
+/// than the shared CameraInfo and Image encodings provide on their own.
+fn check_metric_rgbd(
+    aligned: bool,
+    depth_scale: f32,
+    color: Option<&Rs2Intrinsics>,
+) -> Result<(), &'static str> {
+    if !aligned {
+        return Err("enable both streams and align depth to color");
+    }
+    if !depth_scale.is_finite() || (depth_scale - 0.001).abs() > 1e-9 {
+        return Err("verify Depth Units is 0.001 metres per Z16 count");
+    }
+    let intrinsics = color.ok_or("color intrinsics unavailable")?;
+    // Modified and inverse Brown-Conrady projections aren't plumb_bob.
+    // An undistorted stream from one of those devices is still usable.
+    let coeffs = intrinsics.0.coeffs;
+    let supported = match intrinsics.distortion().model {
+        Rs2DistortionModel::BrownConrady => coeffs.iter().all(|c| c.is_finite()),
+        Rs2DistortionModel::None
+        | Rs2DistortionModel::BrownConradyModified
+        | Rs2DistortionModel::BrownConradyInverse => coeffs == [0.0; 5],
+        _ => false,
+    };
+    if !supported {
+        return Err("use rectified color or a standard Brown-Conrady projection");
+    }
+    Ok(())
+}
+
 fn camera_info(intrinsics: &Rs2Intrinsics, frame_id: &str) -> CameraInfo {
     let (fx, fy) = (intrinsics.fx() as f64, intrinsics.fy() as f64);
     let (cx, cy) = (intrinsics.ppx() as f64, intrinsics.ppy() as f64);
@@ -609,7 +640,11 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
     }
 
     // The IR imagers are the depth sensor, and it owns the emitter option.
-    let mut depth_scale = 0.001f32;
+    let mut depth_scale = if cfg.require_metric_rgbd {
+        f32::NAN
+    } else {
+        0.001
+    };
     if cfg.stream_depth() || cfg.enable_infrared {
         let sensors = pipeline.profile().device().sensors();
         if let Some(mut depth_sensor) = sensors
@@ -662,6 +697,14 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
     } else {
         None
     };
+    if cfg.require_metric_rgbd {
+        check_metric_rgbd(
+            align.is_some() && cfg.enable_color && cfg.enable_depth,
+            depth_scale,
+            color_intrinsics.as_ref(),
+        )
+        .unwrap_or_else(|e| fail("metric RGB-D", e));
+    }
     let color_info = color_intrinsics
         .as_ref()
         .map(|i| camera_info(i, &cfg.color_optical_frame()));
@@ -1389,6 +1432,29 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metric_depth_needs_known_units_and_a_forward_projection() {
+        let mut lens = Rs2Intrinsics(realsense_sys::rs2_intrinsics {
+            width: 1280,
+            height: 720,
+            ppx: 640.0,
+            ppy: 360.0,
+            fx: 860.0,
+            fy: 859.0,
+            model: realsense_sys::rs2_distortion_RS2_DISTORTION_INVERSE_BROWN_CONRADY,
+            coeffs: [0.0; 5],
+        });
+        assert!(check_metric_rgbd(true, 0.001, Some(&lens)).is_ok());
+        assert!(check_metric_rgbd(true, 0.001, None).is_err());
+        assert!(check_metric_rgbd(false, 0.001, Some(&lens)).is_err());
+        assert!(check_metric_rgbd(true, f32::NAN, Some(&lens)).is_err());
+        assert!(check_metric_rgbd(true, 0.0001, Some(&lens)).is_err());
+        lens.0.coeffs[0] = 0.001;
+        assert!(check_metric_rgbd(true, 0.001, Some(&lens)).is_err());
+        lens.0.model = realsense_sys::rs2_distortion_RS2_DISTORTION_BROWN_CONRADY;
+        assert!(check_metric_rgbd(true, 0.001, Some(&lens)).is_ok());
+    }
 
     #[test]
     fn pairer_interpolates_accel_at_gyro_time() {

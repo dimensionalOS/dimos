@@ -49,6 +49,9 @@ class RealSenseCameraConfig(NativeModuleConfig, DepthCameraConfig):
     # it with `_link` dropped: d435_link -> d435_color_optical_frame.
     frame_id: str | None = "camera_link"
     align_depth_to_color: bool = True
+    # Require aligned metric depth and an OpenCV-compatible color projection.
+    # Unchecked cameras can expose arbitrary Z16 units and inverse distortion.
+    require_metric_rgbd: bool = False
     enable_depth: bool = True
     enable_color: bool = True
     # On, auto-exposure halves the color frame rate to lengthen exposure.
