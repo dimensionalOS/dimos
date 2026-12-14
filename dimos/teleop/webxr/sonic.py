@@ -22,6 +22,7 @@ from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.teleop.webxr.body_tracking import BodyTrackingMode
 from dimos.teleop.webxr.controller_types import Hand, WebXRControllerState
 from dimos.teleop.webxr.extensions import VideoArmTeleopConfig, VideoArmTeleopModule
@@ -77,6 +78,25 @@ class SonicWebXRTeleopModule(VideoArmTeleopModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._was_moving = False
+
+    def _on_joy(self, msg: Joy) -> bool:
+        """Forward stick transitions even when a whole click fits between control ticks."""
+        with self._lock:
+            hand = self._resolve_hand(msg.frame_id)
+            previous = self._controllers[hand]
+            if not super()._on_joy(msg):
+                return False
+            current = self._controllers[hand]
+            was_pressed = previous is not None and previous.thumbstick_press
+            if current is None or current.thumbstick_press == was_pressed:
+                return True
+
+            # Use the same lease and button packing as the periodic heartbeat.
+            self._expire_stale_state(time.monotonic())
+            left, right = self._controllers[Hand.LEFT], self._controllers[Hand.RIGHT]
+            if left is not None and right is not None:
+                self._publish_button_state(left, right)
+            return True
 
     def _publish_button_state(
         self, left: WebXRControllerState | None, right: WebXRControllerState | None

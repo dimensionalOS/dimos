@@ -88,6 +88,50 @@ def test_sonic_sticks_publish_movement_and_one_stop_then_leave_desktop_uncontest
         module.stop()
 
 
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("binary", [False, True], ids=["stream", "websocket"])
+def test_stick_click_between_control_ticks(
+    side: str, binary: bool, mocker: pytest_mock.MockerFixture
+) -> None:
+    module = SonicWebXRTeleopModule()
+    publish = mocker.patch.object(module.teleop_buttons, "publish")
+    mocker.patch.object(module.tele_cmd_vel, "publish")
+
+    def send(hand: str, pressed: bool) -> None:
+        packet = Joy(
+            ts=1.0,
+            frame_id=hand,
+            axes=[0.0, 0.0, 0.0, 0.0],
+            buttons=[0, 0, 0, int(pressed), 0, 0, 0],
+        )
+        if binary:
+            assert module._dispatch_binary_message(packet.lcm_encode())
+        else:
+            module._on_stream_message(packet)
+
+    try:
+        send("left", False)
+        send("right", False)
+        # One complete click between samples, including a repeated held packet.
+        send(side, True)
+        send(side, True)
+        send(side, False)
+        module._publish_button_state(
+            module._controllers[Hand.LEFT], module._controllers[Hand.RIGHT]
+        )
+        mask = 1 << Buttons.BITS[f"{side}_thumbstick"]
+        assert [call.args[0].data for call in publish.call_args_list] == [mask, 0, 0]
+
+        publish.reset_mock()
+        # A click must never refresh an expired pair or resurrect a cached button.
+        module._last_controller_update[Hand.LEFT if side == "right" else Hand.RIGHT] = None
+        send(side, True)
+        send(side, False)
+        publish.assert_not_called()
+    finally:
+        module.stop()
+
+
 def test_sonic_controller_input_survives_subsecond_gap_then_expires(mocker):
     module = SonicWebXRTeleopModule()
     publish = mocker.patch.object(module, "_publish_buttons")
