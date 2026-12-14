@@ -53,7 +53,7 @@ from dimos.core.transport import (
     pLCMTransport,
     pZenohTransport,
 )
-from dimos.core.transport_factory import make_transport, zenoh_prefix
+from dimos.core.transport_factory import make_transport, transport_topic, zenoh_prefix
 from dimos.spec.utils import (
     is_spec,
     spec_annotation_compliance,
@@ -904,9 +904,12 @@ def _coerce_transport_to_backend(transport: Transport[Any]) -> Transport[Any]:
     if not mismatched and not outside:
         return transport
 
-    # Strip the zenoh namespace back to the logical name; the factory re-applies the right one.
+    # Changing a Zenoh domain only changes the key. Keep the explicit
+    # delivery settings, including the subscriber's bounded queue.
     logical = next((raw[len(p) :] for p in (prefix, "dimos/") if raw.startswith(p)), raw)
-    return make_transport(logical, msg_type, qos=is_zenoh and transport.cbor_encode()["qos"])
+    if outside:
+        return type(transport)(**{**transport.cbor_encode(), "topic": transport_topic(logical)})
+    return make_transport(logical, msg_type)
 
 
 def _materialize_transports(

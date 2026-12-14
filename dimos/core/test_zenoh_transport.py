@@ -273,6 +273,24 @@ def test_coerce_rescopes_a_plain_zenoh_transport_into_the_run(use_zenoh, mocker)
     assert _coerce_transport_to_backend(jpeg) is jpeg
 
 
+@pytest.mark.parametrize(
+    "transport",
+    [
+        ZenohTransport("dimos/imu", Image, qos=QOS_LATEST_WINS, queue_capacity=16),
+        pZenohTransport("dimos/estimate", qos=QOS_NEVER_DROP, queue_capacity=1),
+    ],
+)
+def test_scoping_zenoh_changes_only_the_key(use_zenoh, mocker, transport) -> None:
+    mocker.patch.object(global_config, "zenoh_domain", "bench")
+    original = transport.cbor_encode()
+    scoped = _coerce_transport_to_backend(transport)
+    assert type(scoped) is type(transport)
+    expected = original["topic"].replace("dimos/", "dimos-domains/bench/")
+    assert scoped.cbor_encode() == {**original, "topic": expected}
+    assert transport.cbor_encode() == original
+    assert _coerce_transport_to_backend(scoped) is scoped
+
+
 def test_without_a_domain_a_custom_zenoh_key_is_left_alone(use_zenoh) -> None:
     t = ZenohTransport("rt/cmd_vel", Image)
     assert _coerce_transport_to_backend(t) is t
