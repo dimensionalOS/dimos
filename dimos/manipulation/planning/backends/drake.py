@@ -194,11 +194,12 @@ class DrakeBackend(MotionBackend):
         start: JointState,
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         speed_scale: float = 1.0,
+        check_collision: bool = True,
     ) -> GeneratedPlan:
         wrong_frame = find_wrong_frame(self._world_frame, pose_targets)
         if wrong_frame is not None:
             return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
-        ik = self.solve_ik(selection, start, pose_targets)
+        ik = self.solve_ik(selection, start, pose_targets, check_collision=check_collision)
         if not ik.is_success() or ik.joint_state is None:
             status = _IK_FAILURES.get(ik.status, PlanningStatus.NO_SOLUTION)
             return _failed(selection, status, f"IK failed: {ik.status.name}: {ik.message}")

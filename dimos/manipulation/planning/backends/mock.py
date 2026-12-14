@@ -215,11 +215,13 @@ class MockMotionBackend(MotionBackend):
         start: JointState,
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         speed_scale: float = 1.0,
+        check_collision: bool = True,
     ) -> GeneratedPlan:
         wrong_frame = find_wrong_frame(self.world_frame, pose_targets)
         if wrong_frame is not None:
             return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
-        # plan_to_joints reports a collision, as COLLISION_AT_START.
+        # The IK answer is the start, so plan_to_joints reports its collision (as
+        # COLLISION_AT_START) whatever ``check_collision`` says.
         ik = self.solve_ik(selection, start, pose_targets, check_collision=False)
         if not ik.is_success() or ik.joint_state is None:
             return _failed(selection, PlanningStatus.NO_SOLUTION, f"IK failed: {ik.message}")

@@ -70,13 +70,20 @@ def rpc(mocker):
             ),
         },
     )
-    proxy.plan_to_joints.return_value = PlanResult(
-        PlanStatus.SUCCEEDED, plan=GeneratedPlan(("arm",), JointTrajectory())
+    proxy.move_to_joints.return_value = MoveResult(
+        PlanResult(PlanStatus.SUCCEEDED, plan=GeneratedPlan(("arm",), JointTrajectory())),
+        ExecutionResult(ExecutionStatus.COMPLETED),
+        (0.0, 0.0, 0.0),
+        True,
+        path="joints",
     )
-    proxy.plan_to_poses.return_value = PlanResult(
-        PlanStatus.SUCCEEDED, plan=GeneratedPlan(("arm",), JointTrajectory())
+    proxy.move_to_pose.return_value = MoveResult(
+        PlanResult(PlanStatus.SUCCEEDED, plan=GeneratedPlan(("arm",), JointTrajectory())),
+        ExecutionResult(ExecutionStatus.COMPLETED),
+        (0.0, 0.0, 0.0),
+        True,
+        path="free",
     )
-    proxy.execute.return_value = ExecutionResult(ExecutionStatus.COMPLETED)
     proxy.move_linear.return_value = MoveResult(
         PlanResult(PlanStatus.SUCCEEDED),
         ExecutionResult(ExecutionStatus.COMPLETED),
@@ -200,17 +207,14 @@ def test_disappeared_group_raises(arm, rpc):
         arm.state()
 
 
-def test_joint_inputs_plan_before_blocking_execution(arm, rpc):
+def test_joint_inputs_move_in_one_blocking_call(arm, rpc):
     arm.move_joints(np.array([0.3, 0.4]), speed_scale=0.2, timeout=10.0)
 
-    target = rpc.plan_to_joints.call_args.args[0]["arm"]
+    (target, group), kwargs = rpc.move_to_joints.call_args
+    assert group == "arm"
     assert target.name == ["j0", "j1"]
     assert target.position == [0.3, 0.4]
-    assert rpc.plan_to_joints.call_args.kwargs == {"speed_scale": 0.2}
-    assert [call[0] for call in rpc.method_calls][-2:] == ["plan_to_joints", "execute"]
-    rpc.execute.assert_called_once_with(
-        blocking=True, timeout=10.0, plan_id=rpc.plan_to_joints.return_value.plan.plan_id
-    )
+    assert kwargs == {"speed_scale": 0.2, "timeout": 10.0}
 
 
 @pytest.mark.parametrize("positions", [[0.0], [[0.0, 0.1]], [0.0, np.nan], [np.inf, 0], [1j, 0]])
@@ -218,27 +222,24 @@ def test_invalid_joint_inputs_never_plan_or_execute(arm, rpc, positions):
     with pytest.raises(ValueError):
         arm.move_joints(positions)
 
-    rpc.plan_to_joints.assert_not_called()
-    rpc.execute.assert_not_called()
+    rpc.move_to_joints.assert_not_called()
 
 
 def test_pose_preserves_current_orientation(arm, rpc):
     arm.move_pose([0.5, 0.1, 0.4], speed_scale=0.3, timeout=20.0)
 
-    target = rpc.plan_to_poses.call_args.args[0]["arm"]
+    (target, group), kwargs = rpc.move_to_pose.call_args
+    assert group == "arm"
     assert target.frame_id == "world"
     np.testing.assert_array_equal(target.position.to_numpy(), [0.5, 0.1, 0.4])
     assert target.orientation.to_tuple() == (0.0, 1.0, 0.0, 0.0)
-    assert rpc.plan_to_poses.call_args.kwargs == {"speed_scale": 0.3}
-    rpc.execute.assert_called_once_with(
-        blocking=True, timeout=20.0, plan_id=rpc.plan_to_poses.return_value.plan.plan_id
-    )
+    assert kwargs == {"path": "free", "speed_scale": 0.3, "timeout": 20.0}
 
 
 def test_explicit_orientation_needs_no_state_read(arm, rpc):
     arm.move_pose([0.4, 0.0, 0.3], orientation=(0.0, 0.0, 0.0, 1.0))
 
-    target = rpc.plan_to_poses.call_args.args[0]["arm"]
+    target = rpc.move_to_pose.call_args.args[0]
     assert target.orientation.to_tuple() == (0.0, 0.0, 0.0, 1.0)
     rpc.get_state.assert_not_called()
 
@@ -257,25 +258,23 @@ def test_invalid_pose_inputs_never_plan_or_execute(arm, rpc, kwargs):
     with pytest.raises(ValueError):
         arm.move_pose(**kwargs)
 
-    rpc.plan_to_poses.assert_not_called()
-    rpc.execute.assert_not_called()
+    rpc.move_to_pose.assert_not_called()
 
 
 def test_zero_quaternion_never_plans_or_executes(arm, rpc):
     with pytest.raises(ValueError, match="orientation must have nonzero norm"):
         arm.move_pose([0.4, 0.0, 0.3], orientation=[0.0, 0.0, 0.0, 0.0])
 
-    rpc.plan_to_poses.assert_not_called()
-    rpc.execute.assert_not_called()
+    rpc.move_to_pose.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "method,rpc_method", [("move_joints", "plan_to_joints"), ("move_pose", "plan_to_poses")]
+    "method,rpc_method", [("move_joints", "move_to_joints"), ("move_pose", "move_to_pose")]
 )
 @pytest.mark.parametrize("status", [PlanStatus.FAILED, PlanStatus.SUCCEEDED])
 def test_missing_plan_never_executes(arm, rpc, method, rpc_method, status):
     failure = PlanResult(status, "no plan snapshot")
-    getattr(rpc, rpc_method).return_value = failure
+    getattr(rpc, rpc_method).return_value = MoveResult(failure, None, (0.0, 0.0, 0.0), True)
     target = [0.1, 0.2] if method == "move_joints" else [0.1, 0.2, 0.3]
 
     with pytest.raises(MotionError, match="no plan snapshot") as error:
@@ -283,7 +282,6 @@ def test_missing_plan_never_executes(arm, rpc, method, rpc_method, status):
 
     assert error.value.operation == method
     assert error.value.result is failure
-    rpc.execute.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -298,28 +296,25 @@ def test_missing_plan_never_executes(arm, rpc, method, rpc_method, status):
 )
 def test_noncompleted_execution_raises_without_retry_or_cancel(arm, rpc, status):
     result = ExecutionResult(status)
-    rpc.execute.return_value = result
+    rpc.move_to_joints.return_value = replace(rpc.move_to_joints.return_value, execution=result)
 
     with pytest.raises(MotionError) as error:
         arm.move_joints([0.2, 0.3])
 
     assert error.value.result is result
-    rpc.execute.assert_called_once_with(
-        blocking=True, timeout=None, plan_id=rpc.plan_to_joints.return_value.plan.plan_id
-    )
-    assert rpc.plan_to_joints.call_count == 1
+    assert rpc.move_to_joints.call_count == 1
     rpc.cancel.assert_not_called()
 
 
 def test_transport_timeout_is_preserved_without_retry(arm, rpc):
     failure = TimeoutError("transport timed out")
-    rpc.execute.side_effect = failure
+    rpc.move_to_joints.side_effect = failure
 
     with pytest.raises(TimeoutError) as error:
         arm.move_joints([0.2, 0.3])
 
     assert error.value is failure
-    assert rpc.execute.call_count == 1
+    assert rpc.move_to_joints.call_count == 1
     rpc.cancel.assert_not_called()
 
 
@@ -339,8 +334,7 @@ def test_linear_delegates_directly_and_preserves_collision_default(arm, rpc, opt
     )
     assert result is rpc.move_linear.return_value
     rpc.plan_to_joints.assert_not_called()
-    rpc.plan_to_poses.assert_not_called()
-    rpc.execute.assert_not_called()
+    rpc.move_to_pose.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -424,11 +418,8 @@ def test_home_uses_server_preset_and_preserves_names(arm, rpc):
 
     result = arm.home(speed_scale=0.2, timeout=10.0)
 
-    rpc.plan_to_joints.assert_called_once_with({"arm": target}, speed_scale=0.2)
-    rpc.execute.assert_called_once_with(
-        blocking=True, timeout=10.0, plan_id=rpc.plan_to_joints.return_value.plan.plan_id
-    )
-    assert result is rpc.execute.return_value
+    rpc.move_to_joints.assert_called_once_with(target, "arm", speed_scale=0.2, timeout=10.0)
+    assert result is rpc.move_to_joints.return_value.execution
 
 
 def test_init_preset_is_fetched_fresh_each_time(arm, rpc):
@@ -442,11 +433,8 @@ def test_init_preset_is_fetched_fresh_each_time(arm, rpc):
     arm.move_to_preset("init")
     arm.move_to_preset("init")
 
-    assert (
-        rpc.plan_to_joints.call_args_list[0].args[0]["arm"]
-        is first.groups["arm"].joint_presets["init"]
-    )
-    assert rpc.plan_to_joints.call_args_list[1].args[0]["arm"] is new_target
+    assert rpc.move_to_joints.call_args_list[0].args[0] is first.groups["arm"].joint_presets["init"]
+    assert rpc.move_to_joints.call_args_list[1].args[0] is new_target
 
 
 def test_missing_preset_lists_available_without_moving(arm, rpc):

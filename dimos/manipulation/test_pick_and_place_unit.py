@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +21,13 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from dimos.manipulation.grasp_verification import GripperSettle
+from dimos.manipulation.grasp_verification import (
+    GraspVerificationConfig,
+    GripperSettle,
+    grasp_failure,
+    open_failure,
+    stopped_on_object,
+)
 from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.manipulation_spec import (
     CommandResult,
@@ -46,11 +52,15 @@ from dimos.utils.transform_utils import pose_to_matrix
 PLANNED = PlanResult(PlanStatus.SUCCEEDED)
 NO_PATH = PlanResult(PlanStatus.FAILED, "unreachable")
 COMPLETED = ExecutionResult(ExecutionStatus.COMPLETED)
-ACCEPTED = CommandResult(CommandStatus.SUCCEEDED)
 
 
 def _linear_move(execution: ExecutionResult = COMPLETED) -> MoveResult:
     return MoveResult(PLANNED, execution, (0.0, 0.0, 0.0), False)
+
+
+def _move(plan: PlanResult = PLANNED, execution: ExecutionResult | None = COMPLETED) -> MoveResult:
+    """A collision-checked ``move_to_pose``: planned and run, or what stopped it."""
+    return MoveResult(plan, execution if plan.succeeded else None, (0.0, 0.0, 0.0), True)
 
 
 @pytest.fixture
@@ -67,16 +77,16 @@ def module() -> Iterator[PickAndPlaceModule]:
         groups={
             "arm/tool": SimpleNamespace(
                 gripper_position=0.5,
+                gripper_holding=False,
                 end_effector_pose=PoseStamped(
                     frame_id="world", orientation=Quaternion.from_euler(Vector3(0, 0, 0.7))
                 ),
             )
         }
     )
-    instance._manipulation.plan_to_poses.return_value = PLANNED
-    instance._manipulation.execute.return_value = COMPLETED
+    instance._manipulation.move_to_pose.return_value = _move()
     instance._manipulation.move_linear.return_value = _linear_move()
-    instance._manipulation.set_gripper_position.return_value = ACCEPTED
+    _settles_at(instance, _half_closed)
     instance._scene.get_id.side_effect = _resolved
     # The cup's points: a 4 cm cube centred on the grasp at (0.1, 0.0, 0.2).
     instance._scene.get_pointcloud.side_effect = _localized(
@@ -94,13 +104,51 @@ def module() -> Iterator[PickAndPlaceModule]:
     instance.stop()
 
 
-@pytest.fixture(autouse=True)
-def settled_gripper(monkeypatch: pytest.MonkeyPatch) -> None:
-    def settle(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
-        position = 0.5 if target == config.closed_position else target
-        return GripperSettle(True, position, True, 0.1)
+def _half_closed(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
+    """Jaws that close on the cup halfway and open fully."""
+    position = 0.5 if target == config.closed_position else target
+    return GripperSettle(True, position, True, 0.1)
 
-    monkeypatch.setattr("dimos.manipulation.pick_and_place_module.await_gripper_settle", settle)
+
+def _settles_at(module: PickAndPlaceModule, outcome: Callable[..., GripperSettle]) -> None:
+    """``module``'s gripper commands settle as ``outcome(None, target, config)`` says, and
+    ManipulationModule's default grasp verification judges them."""
+    config = GraspVerificationConfig()
+
+    def command(position: float, planning_group: Any = None, settle: bool = False) -> CommandResult:
+        settled = outcome(None, position, config)
+        holding = (
+            settled.position is not None
+            and settled.settled
+            and stopped_on_object(position, settled.position, config)
+        )
+        problem = _problem(position, settled, config)
+        if problem is None or position < config.open_position:
+            _hold(module, holding)
+        return CommandResult(
+            CommandStatus.SUCCEEDED, settle=settled, holding=holding, problem=problem
+        )
+
+    manipulation: Any = module._manipulation
+    manipulation.set_gripper_position.side_effect = command
+
+
+def _hold(module: PickAndPlaceModule, holding: bool = True) -> None:
+    """ManipulationModule's held record: whether the arm's gripper holds an object."""
+    manipulation: Any = module._manipulation
+    manipulation.get_state.return_value.groups["arm/tool"].gripper_holding = holding
+
+
+def _held(module: PickAndPlaceModule) -> bool:
+    manipulation: Any = module._manipulation
+    return bool(manipulation.get_state.return_value.groups["arm/tool"].gripper_holding)
+
+
+def _problem(target: float, settle: GripperSettle, config: GraspVerificationConfig) -> str | None:
+    """What ManipulationModule says of a settled gripper command (``CommandResult.problem``)."""
+    if target <= config.closed_position:
+        return grasp_failure(settle, config)
+    return open_failure(settle, config) if target >= config.open_position else None
 
 
 def _resolved(asked: str) -> str:
@@ -167,7 +215,7 @@ def test_pick_falls_through_to_the_next_reachable_candidate(
     module._grasp_generator.propose_grasps.return_value = GraspCandidateArray(
         Header(1.0, "world"), [_candidate(0.1, score=0.9), _candidate(0.3, score=0.4)]
     )
-    manipulation.plan_to_poses.side_effect = [NO_PATH, PLANNED, PLANNED, PLANNED]
+    manipulation.move_to_pose.side_effect = [_move(NO_PATH), _move(), _move(), _move()]
 
     result = module.pick_object("cup-1")
 
@@ -182,7 +230,9 @@ def test_pick_stops_walking_candidates_on_a_drive_fault(module: PickAndPlaceModu
     module._grasp_generator.propose_grasps.return_value = GraspCandidateArray(
         Header(1.0, "world"), [_candidate(0.1), _candidate(0.3)]
     )
-    manipulation.execute.return_value = ExecutionResult(ExecutionStatus.FAULT, "drive fault")
+    manipulation.move_to_pose.return_value = _move(
+        execution=ExecutionResult(ExecutionStatus.FAULT, "drive fault")
+    )
 
     result = module.pick_object("cup-1")
 
@@ -190,8 +240,8 @@ def test_pick_stops_walking_candidates_on_a_drive_fault(module: PickAndPlaceModu
         "Move to grasp candidate 0 for object cup-1 did not complete; "
         "execution returned FAULT: drive fault"
     )
-    assert manipulation.plan_to_poses.call_count == 1
-    assert not module._holding_object
+    assert manipulation.move_to_pose.call_count == 1
+    assert not _held(module)
 
 
 def test_pick_reports_no_reachable_candidate_when_every_attempt_fails(
@@ -201,7 +251,7 @@ def test_pick_reports_no_reachable_candidate_when_every_attempt_fails(
     module._grasp_generator.propose_grasps.return_value = GraspCandidateArray(
         Header(1.0, "world"), [_candidate(0.1), _candidate(0.3)]
     )
-    manipulation.plan_to_poses.return_value = NO_PATH
+    manipulation.move_to_pose.return_value = _move(NO_PATH)
 
     result = module.pick_object("cup-1")
 
@@ -209,7 +259,7 @@ def test_pick_reports_no_reachable_candidate_when_every_attempt_fails(
         "The planner found no path to any of the 2 grasp candidate(s) tried for object cup-1; "
         "last planner result FAILED: unreachable."
     )
-    assert not module._holding_object
+    assert not _held(module)
 
 
 def test_proposals_reach_the_viewer_as_they_are_generated(module: PickAndPlaceModule) -> None:
@@ -241,14 +291,14 @@ def test_place_uses_local_axis_and_clears_held_state(module: PickAndPlaceModule)
         frame_id="world",
         orientation=Quaternion.from_euler(Vector3(-3.141592653589793, 0.0, 0.0)),
     )
-    module._holding_object = True
+    _hold(module)
 
     result = module.place_at(0.4, 0.0, 0.2)
 
     assert result.message == "Place complete"
-    preplace = manipulation.plan_to_poses.call_args_list[0].args[0]["arm/tool"]
+    preplace = manipulation.move_to_pose.call_args_list[0].args[0]
     assert preplace.position.z == pytest.approx(0.3)
-    assert not module._holding_object
+    assert not _held(module)
     assert module._selected_grasp is None
 
 
@@ -260,7 +310,7 @@ def test_place_with_given_orientation_approaches_along_its_axis(
         frame_id="world",
         orientation=Quaternion.from_euler(Vector3(-3.141592653589793, 0.0, 0.0)),
     )
-    module._holding_object = True
+    _hold(module)
     # The tool's z axis along world +x; given twice as long, so it must be normalized.
     sideways = Quaternion.from_euler(Vector3(0.0, 3.141592653589793 / 2, 0.0))
 
@@ -269,28 +319,28 @@ def test_place_with_given_orientation_approaches_along_its_axis(
     )
 
     assert result.message == "Place complete"
-    preplace = manipulation.plan_to_poses.call_args_list[0].args[0]["arm/tool"]
+    preplace = manipulation.move_to_pose.call_args_list[0].args[0]
     assert preplace.position.x == pytest.approx(0.3)
     assert preplace.position.z == pytest.approx(0.2)
     assert preplace.orientation.w == pytest.approx(sideways.w)
     assert preplace.orientation.y == pytest.approx(sideways.y)
-    assert not module._holding_object
+    assert not _held(module)
 
 
 def test_place_refuses_an_orientation_that_is_not_a_rotation(module: PickAndPlaceModule) -> None:
     module._selected_grasp = PoseStamped(frame_id="world")
-    module._holding_object = True
+    _hold(module)
 
     result = module.place_at(0.4, 0.0, 0.2, orientation=[0.0, 0.0, 0.0, 0.0])
 
     assert "is not a rotation" in result.message
-    module._manipulation.plan_to_poses.assert_not_called()
-    assert module._holding_object
+    module._manipulation.move_to_pose.assert_not_called()
+    assert _held(module)
 
 
 def test_pick_rejects_when_already_holding(module: PickAndPlaceModule) -> None:
     manipulation: Any = module._manipulation
-    module._holding_object = True
+    _hold(module)
     module._selected_object_id = "cup-0"
     module._selected_grasp = PoseStamped(frame_id="world")
 
@@ -330,7 +380,7 @@ def test_pick_retains_held_state_when_retract_fails(module: PickAndPlaceModule) 
         "Retract after grasping object cup-1 did not complete; "
         "execution returned FAULT: retract failed"
     )
-    assert module._holding_object
+    assert _held(module)
 
 
 def test_final_grasp_leg_skips_collision_checking(module: PickAndPlaceModule) -> None:
@@ -343,60 +393,54 @@ def test_final_grasp_leg_skips_collision_checking(module: PickAndPlaceModule) ->
         assert call.kwargs["check_collision"] is False
 
 
-def test_empty_grasp_reopens_before_failing(
-    module: PickAndPlaceModule, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_empty_grasp_reopens_before_failing(module: PickAndPlaceModule) -> None:
     manipulation: Any = module._manipulation
 
     def settle(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
         position = 0.0 if target == config.closed_position else target
         return GripperSettle(True, position, True, 0.1)
 
-    monkeypatch.setattr("dimos.manipulation.pick_and_place_module.await_gripper_settle", settle)
+    _settles_at(module, settle)
 
     result = module.pick_object("cup-1")
 
     assert result.message == (
         "Closed the gripper on object cup-1. Final gripper position 0.00. Reopened the gripper."
     )
-    assert not module._holding_object
+    assert not _held(module)
     assert manipulation.set_gripper_position.call_args_list[-1].args[0] == 1.0
 
 
-def test_pick_rejects_jaws_that_never_closed(
-    module: PickAndPlaceModule, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_pick_rejects_jaws_that_never_closed(module: PickAndPlaceModule) -> None:
     manipulation: Any = module._manipulation
 
     def settle(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
         position = config.open_position if target == config.closed_position else target
         return GripperSettle(True, position, True, 0.1)
 
-    monkeypatch.setattr("dimos.manipulation.pick_and_place_module.await_gripper_settle", settle)
+    _settles_at(module, settle)
 
     result = module.pick_object("cup-1")
 
     assert result.message == "Closed the gripper on object cup-1. Final gripper position 1.00."
-    assert not module._holding_object
+    assert not _held(module)
     # Jaws that never closed are not reopened; the last command was the close.
     assert manipulation.set_gripper_position.call_args_list[-1].args[0] == 0.0
 
 
-def test_empty_grasp_raises_when_the_recovery_open_is_rejected(
-    module: PickAndPlaceModule, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_empty_grasp_raises_when_the_recovery_open_is_rejected(module: PickAndPlaceModule) -> None:
     manipulation: Any = module._manipulation
+    opened = GripperSettle(True, 1.0, True, 0.1)
+    empty = GripperSettle(True, 0.0, True, 0.1)
     manipulation.set_gripper_position.side_effect = [
-        ACCEPTED,
-        ACCEPTED,
+        CommandResult(CommandStatus.SUCCEEDED, settle=opened),
+        CommandResult(
+            CommandStatus.SUCCEEDED,
+            settle=empty,
+            problem=grasp_failure(empty, GraspVerificationConfig()),
+        ),
         CommandResult(CommandStatus.FAILED, "recovery open failed"),
     ]
-
-    def settle(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
-        position = 0.0 if target == config.closed_position else target
-        return GripperSettle(True, position, True, 0.1)
-
-    monkeypatch.setattr("dimos.manipulation.pick_and_place_module.await_gripper_settle", settle)
 
     with pytest.raises(RuntimeError, match="recovery open failed"):
         module.pick_object("cup-1")
@@ -404,6 +448,7 @@ def test_empty_grasp_raises_when_the_recovery_open_is_rejected(
 
 def test_pick_raises_when_gripper_command_is_rejected(module: PickAndPlaceModule) -> None:
     manipulation: Any = module._manipulation
+    manipulation.set_gripper_position.side_effect = None
     manipulation.set_gripper_position.return_value = CommandResult(
         CommandStatus.FAILED, "controller unavailable"
     )
@@ -412,32 +457,28 @@ def test_pick_raises_when_gripper_command_is_rejected(module: PickAndPlaceModule
         module.pick_object("cup-1")
 
 
-def test_pick_raises_when_gripper_feedback_is_unavailable(
-    module: PickAndPlaceModule, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_pick_raises_when_gripper_feedback_is_unavailable(module: PickAndPlaceModule) -> None:
     def settle(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
         if target == config.closed_position:
             return GripperSettle(False, None, False, config.timeout)
         return GripperSettle(True, target, True, 0.1)
 
-    monkeypatch.setattr("dimos.manipulation.pick_and_place_module.await_gripper_settle", settle)
+    _settles_at(module, settle)
 
     with pytest.raises(RuntimeError, match="No gripper position readback"):
         module.pick_object("cup-1")
 
-    assert not module._holding_object
+    assert not _held(module)
 
 
-def test_place_retains_held_state_when_release_fails(
-    module: PickAndPlaceModule, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_place_retains_held_state_when_release_fails(module: PickAndPlaceModule) -> None:
     module._selected_grasp = PoseStamped(frame_id="world")
-    module._holding_object = True
+    _hold(module)
 
     def settle(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
         return GripperSettle(True, 0.5, True, 0.1)
 
-    monkeypatch.setattr("dimos.manipulation.pick_and_place_module.await_gripper_settle", settle)
+    _settles_at(module, settle)
 
     result = module.place_at(0.4, 0.0, 0.2)
 
@@ -445,7 +486,7 @@ def test_place_retains_held_state_when_release_fails(
         "Commanded the gripper open to release the object. Final gripper position 0.50. "
         "The arm stayed at the place pose."
     )
-    assert module._holding_object
+    assert _held(module)
     assert module._selected_grasp is not None
 
 
@@ -472,12 +513,12 @@ def _boxes(box_filter: Any) -> list[tuple[Any, ...]]:
     return [c.args[1:] for c in calls]
 
 
-def _close_on_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+def _close_on_nothing(module: PickAndPlaceModule) -> None:
     def settle(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
         position = 0.0 if target == config.closed_position else target
         return GripperSettle(True, position, True, 0.1)
 
-    monkeypatch.setattr("dimos.manipulation.pick_and_place_module.await_gripper_settle", settle)
+    _settles_at(module, settle)
 
 
 def test_pick_leaves_the_target_out_of_the_map_then_carries_it(
@@ -512,7 +553,7 @@ def test_pick_leaves_the_target_out_of_the_map_then_carries_it(
 
 def test_a_failed_pick_makes_the_target_an_obstacle_again(module: PickAndPlaceModule) -> None:
     box_filter: Any = module._box_filter
-    module._manipulation.plan_to_poses.return_value = NO_PATH
+    module._manipulation.move_to_pose.return_value = _move(NO_PATH)
 
     result = module.pick_object("cup-1")
 
@@ -525,6 +566,7 @@ def test_a_pick_that_raises_makes_the_target_an_obstacle_again(
     module: PickAndPlaceModule,
 ) -> None:
     box_filter: Any = module._box_filter
+    module._manipulation.set_gripper_position.side_effect = None
     module._manipulation.set_gripper_position.return_value = CommandResult(
         CommandStatus.FAILED, "controller unavailable"
     )
@@ -539,7 +581,7 @@ def test_release_makes_the_placed_object_an_obstacle_again(module: PickAndPlaceM
     manipulation: Any = module._manipulation
     box_filter: Any = module._box_filter
     module._selected_grasp = PoseStamped(frame_id="world")
-    module._holding_object = True
+    _hold(module)
     order: list[str] = []
 
     def servo(*args: Any, **kwargs: Any) -> MoveResult:
@@ -559,7 +601,7 @@ def test_a_release_whose_retract_stops_still_clears_the_box(module: PickAndPlace
     manipulation: Any = module._manipulation
     box_filter: Any = module._box_filter
     module._selected_grasp = PoseStamped(frame_id="world")
-    module._holding_object = True
+    _hold(module)
     manipulation.move_linear.side_effect = [
         _linear_move(),
         _linear_move(ExecutionResult(ExecutionStatus.FAULT, "retract failed")),
@@ -585,11 +627,11 @@ def test_an_empty_target_cloud_sets_no_box(module: PickAndPlaceModule) -> None:
 
 
 def test_an_empty_close_backs_out_before_the_target_is_an_obstacle_again(
-    module: PickAndPlaceModule, monkeypatch: pytest.MonkeyPatch
+    module: PickAndPlaceModule,
 ) -> None:
     manipulation: Any = module._manipulation
     box_filter: Any = module._box_filter
-    _close_on_nothing(monkeypatch)
+    _close_on_nothing(module)
     order: list[str] = []
 
     def servo(*args: Any, **kwargs: Any) -> MoveResult:
@@ -611,11 +653,11 @@ def test_an_empty_close_backs_out_before_the_target_is_an_obstacle_again(
 
 
 def test_an_empty_close_reports_a_back_out_that_did_not_complete(
-    module: PickAndPlaceModule, monkeypatch: pytest.MonkeyPatch
+    module: PickAndPlaceModule,
 ) -> None:
     manipulation: Any = module._manipulation
     box_filter: Any = module._box_filter
-    _close_on_nothing(monkeypatch)
+    _close_on_nothing(module)
     manipulation.move_linear.side_effect = [
         _linear_move(),
         _linear_move(ExecutionResult(ExecutionStatus.FAULT, "retract failed")),
@@ -627,7 +669,7 @@ def test_an_empty_close_reports_a_back_out_that_did_not_complete(
         "Closed the gripper on object cup-1. Final gripper position 0.00. Reopened the gripper. "
         "Retract to the pre-grasp pose did not complete; execution returned FAULT: retract failed"
     )
-    assert not module._holding_object
+    assert not _held(module)
     box_filter.clear_box.assert_called_once_with(TARGET_BOX)
 
 
@@ -672,7 +714,7 @@ def test_a_given_grasp_rotation_is_made_unit_length(module: PickAndPlaceModule) 
 
     assert result.message == "Pick complete"
     manipulation: Any = module._manipulation
-    pregrasp = manipulation.plan_to_poses.call_args_list[0].args[0]["arm/tool"]
+    pregrasp = manipulation.move_to_pose.call_args_list[0].args[0]
     # The configured 10 cm above the top-down grasp at z = 0.2.
     assert pregrasp.position.to_tuple() == pytest.approx((0.12, 0.0, 0.3))
 
@@ -690,26 +732,26 @@ def test_a_given_grasp_with_no_path_is_reported_and_no_other_is_tried(
 ) -> None:
     manipulation: Any = module._manipulation
     grasp_generator: Any = module._grasp_generator
-    manipulation.plan_to_poses.return_value = NO_PATH
+    manipulation.move_to_pose.return_value = _move(NO_PATH)
 
     result = module.pick_object("cup-1", grasp=_given(0.5, generator="HeuristicGraspModule"))
 
     assert result.message.startswith("The planner found no path to any of the 1 grasp")
     assert result.metadata["no_path"] is True
     assert result.metadata["source"] == "HeuristicGraspModule"
-    assert manipulation.plan_to_poses.call_count == 1
+    assert manipulation.move_to_pose.call_count == 1
     grasp_generator.propose_grasps.assert_not_called()
-    assert not module._holding_object
+    assert not _held(module)
 
 
 def test_a_given_grasp_that_does_not_hold_says_where_it_came_from(
-    module: PickAndPlaceModule, monkeypatch: pytest.MonkeyPatch
+    module: PickAndPlaceModule,
 ) -> None:
     def settle(read: Any, target: float, config: Any, **_: Any) -> GripperSettle:
         position = 0.0 if target == config.closed_position else target
         return GripperSettle(True, position, True, 0.1)
 
-    monkeypatch.setattr("dimos.manipulation.pick_and_place_module.await_gripper_settle", settle)
+    _settles_at(module, settle)
 
     result = module.pick_object("cup-1", grasp=_given(0.12, generator="GraspGenXModule", rank=1))
 

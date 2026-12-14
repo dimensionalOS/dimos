@@ -66,8 +66,17 @@ class WorldMonitor:
         self,
         backend: MotionBackend,
         visualization: VisualizationSpec | None = None,
+        state_max_age: float = 1.0,
     ) -> None:
+        """
+        Args:
+            backend: The motion backend fed the state and obstacles.
+            visualization: A viewer to mirror them in, if any.
+            state_max_age: How old (seconds, wall clock) the joint state may be before it is
+                stale. A stepped simulator's last reading stays valid while it waits: inf.
+        """
         self._backend = backend
+        self._state_max_age = state_max_age
         self._visualization = visualization
         self._lock = threading.RLock()
         # Keep renderer mutations and periodic publishes ordered.  Cancellation is
@@ -386,14 +395,14 @@ class WorldMonitor:
         with self._lock:
             return JointState(self._latest_joint_state) if self._latest_joint_state else None
 
-    def current_model_joint_state(self, max_age: float = 1.0) -> JointState:
-        """Return the fresh canonical model state."""
+    def current_model_joint_state(self, max_age: float | None = None) -> JointState:
+        """Return the fresh canonical model state (empty when stale)."""
         if self._state_monitor is not None and self.is_state_stale(max_age):
             return JointState()
         return self.get_current_joint_state() or JointState()
 
     def current_group_joint_state(
-        self, group_id: PlanningGroupID, max_age: float = 1.0
+        self, group_id: PlanningGroupID, max_age: float | None = None
     ) -> JointState:
         """Return current joint state scoped and ordered for one planning group."""
         group = self._planning_groups.get(group_id)
@@ -437,10 +446,11 @@ class WorldMonitor:
             return self._state_monitor.wait_for_state(timeout)
         return False
 
-    def is_state_stale(self, max_age: float = 1.0) -> bool:
-        """Check if state is stale."""
+    def is_state_stale(self, max_age: float | None = None) -> bool:
+        """Check if state is stale: older than ``max_age`` (default: the monitor's own)."""
         if self._state_monitor is not None:
-            return self._state_monitor.is_state_stale(max_age)
+            age = self._state_max_age if max_age is None else max_age
+            return self._state_monitor.is_state_stale(age)
         return True
 
     # Collision Checking

@@ -148,8 +148,10 @@ class Arm:
         speed_scale: float | None,
         timeout: float | None,
     ) -> ExecutionResult:
-        plan = self.rpc.plan_to_joints({self.info.id: target}, speed_scale=speed_scale)
-        return self._execute(operation, plan, timeout)
+        result = self.rpc.move_to_joints(
+            target, self.info.id, speed_scale=speed_scale, timeout=timeout
+        )
+        return self._completed(operation, result)
 
     def move_pose(
         self,
@@ -173,16 +175,20 @@ class Arm:
         if math.hypot(*rotation.to_tuple()) == 0.0:
             raise ValueError("orientation must have nonzero norm")
         target = PoseStamped(frame_id="world", position=xyz, orientation=rotation)
-        plan = self.rpc.plan_to_poses({self.info.id: target}, speed_scale=speed_scale)
-        return self._execute("move_pose", plan, timeout)
+        result = self.rpc.move_to_pose(
+            target, self.info.id, path="free", speed_scale=speed_scale, timeout=timeout
+        )
+        return self._completed("move_pose", result)
 
-    def _execute(self, operation: str, plan: PlanResult, timeout: float | None) -> ExecutionResult:
-        if not plan.succeeded or plan.plan is None:
-            raise MotionError(operation, plan)
-        result = self.rpc.execute(blocking=True, timeout=timeout, plan_id=plan.plan.plan_id)
-        if result.status is not ExecutionStatus.COMPLETED:
-            raise MotionError(operation, result)
-        return result
+    @staticmethod
+    def _completed(operation: str, result: MoveResult) -> ExecutionResult:
+        """The move's execution; raise ``MotionError`` with the failing result unless it
+        completed."""
+        failure = _unfinished(result)
+        if failure is not None:
+            raise MotionError(operation, failure)
+        assert result.execution is not None
+        return result.execution
 
     def move_linear(
         self,
@@ -209,11 +215,7 @@ class Arm:
             blocking=True,
             timeout=timeout,
         )
-        if (
-            not result.plan.succeeded
-            or result.execution is None
-            or result.execution.status is not ExecutionStatus.COMPLETED
-        ):
+        if _unfinished(result) is not None:
             raise MotionError("move_linear", result)
         return result
 
@@ -267,3 +269,13 @@ class Arm:
         return self._move_joint_target(
             f"move_to_preset({name!r})", presets[name], speed_scale, timeout
         )
+
+
+def _unfinished(result: MoveResult) -> PlanResult | ExecutionResult | None:
+    """Why a blocking move did not complete: its ``failure``, or an execution that
+    succeeded without completing; None when it completed."""
+    failure = result.failure
+    if failure is None and result.execution is not None:
+        if result.execution.status is not ExecutionStatus.COMPLETED:
+            return result.execution
+    return failure

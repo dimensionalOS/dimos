@@ -84,7 +84,6 @@ def _operator() -> tuple[ManipulationOperator, MagicMock, MagicMock]:
     )
     module.generate_plan_to_joint_targets.return_value = _plan()
     module.generate_plan_to_pose_targets.return_value = _plan()
-    module.generate_cartesian_plan.return_value = _plan()
     module.preview_plan.return_value = CommandResult(CommandStatus.SUCCEEDED)
     module._execute_generated_plan.return_value = True
     module.cancel.return_value = ExecutionResult(ExecutionStatus.NO_EXECUTION)
@@ -174,11 +173,13 @@ def test_planning_and_actions_return_exact_generated_plan() -> None:
     assert operator.clear_plan()
 
 
-def test_cartesian_planning_uses_current_group_pose() -> None:
-    operator, module, monitor = _operator()
+def test_cartesian_planning_plans_straight_lines_to_the_targets() -> None:
+    operator, module, _monitor = _operator()
     target = PoseStamped(frame_id="world")
     config = RoboPlanCartesianPathConfig()
     result = operator.plan_cartesian(CartesianTargetRequest({"left_arm": target}, config))
-    assert result is module.generate_cartesian_plan.return_value
-    targets = module.generate_cartesian_plan.call_args.args[0]
-    assert targets["left_arm"] == (monitor.get_group_ee_pose.return_value, target)
+    assert result is module.generate_plan_to_pose_targets.return_value
+    call = module.generate_plan_to_pose_targets.call_args
+    assert call.args[0] == {"left_arm": target}
+    assert call.kwargs["path"] == "line"
+    assert call.kwargs["cartesian_path"] is config

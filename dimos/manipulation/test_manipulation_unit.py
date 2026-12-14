@@ -37,6 +37,7 @@ from dimos.manipulation.manipulation_module import (
     VOXEL_MAP_OBSTACLE_ID,
     ManipulationModule,
     ManipulationModuleConfig,
+    _measured_links,
 )
 from dimos.manipulation.manipulation_spec import (
     ExecutionResult,
@@ -780,23 +781,20 @@ class TestPlanningGroupApis:
             position=[0.1, 0.2, 0.3],
         )
         module._backend.ik_result = IKResult(status=IKStatus.SUCCESS, joint_state=ik_goal)
-        solve_ik = mocker.spy(module._backend, "solve_ik")
+        plan_to_poses = mocker.spy(module._backend, "plan_to_poses")
         plan_to_joints = mocker.spy(module._backend, "plan_to_joints")
         pose = Pose(position=Vector3(x=0.45, y=0.0, z=0.25), orientation=Quaternion())
 
         plan = module.generate_plan_to_pose_targets({"manipulator": pose})
 
         assert plan is not None
-        ik_kwargs = solve_ik.call_args.kwargs
-        [(group_id, target_pose)] = ik_kwargs["pose_targets"].items()
+        pose_kwargs = plan_to_poses.call_args.kwargs
+        [(group_id, target_pose)] = pose_kwargs["pose_targets"].items()
         assert group_id == "manipulator"
         assert target_pose.position.x == 0.45
-        assert ik_kwargs["seed"].name == [
-            "joint1",
-            "joint2",
-            "joint3",
-        ]
-        assert plan_to_joints.call_args.kwargs["goal"] == ik_goal
+        assert pose_kwargs["start"].name == ["joint1", "joint2", "joint3"]
+        assert pose_kwargs["check_collision"] is True
+        assert plan_to_joints.call_args.args[2] == ik_goal
 
     def test_failed_plan_materialization_clears_generated_plan(self, robot_config, module_factory):
         module = module_factory()
@@ -1190,7 +1188,7 @@ def test_cancel_waits_for_dispatch_but_not_execution(state_module, mocker):
     calls = []
 
     def dispatch(*args, **kwargs):
-        assert kwargs == {"blocking": False}
+        assert kwargs == {"blocking": False, "guards": None}
         calls.append("dispatch")
         dispatched.set()
         assert release.wait(3)
@@ -1508,3 +1506,36 @@ def test_restart_preserves_unconfirmed_motion_until_cancel_confirms(state_module
     assert module.plan_to_joints({"manipulator": JointState(position=[0.1])}).succeeded
     assert module.execute(blocking=False).status is ExecutionStatus.ACCEPTED
     assert len(dispatches) == 2
+
+
+_TWO_FINGER_URDF = """\
+<robot name="two_finger">
+  <link name="base"/><link name="arm"/><link name="finger_a"/><link name="finger_b"/>
+  <joint name="j1" type="revolute"><parent link="base"/><child link="arm"/><axis xyz="0 0 1"/>
+    <limit lower="-1" upper="1" effort="1" velocity="1"/></joint>
+  <joint name="finger_a" type="prismatic"><parent link="arm"/><child link="finger_a"/>
+    <axis xyz="0 1 0"/><limit lower="0" upper="0.04" effort="1" velocity="1"/></joint>
+  <joint name="finger_b" type="prismatic"><parent link="arm"/><child link="finger_b"/>
+    <axis xyz="0 -1 0"/><limit lower="0" upper="0.04" effort="1" velocity="1"/>
+    <mimic joint="finger_a" multiplier="2.0" offset="0.001"/></joint>
+</robot>
+"""
+
+
+def test_a_finger_that_mimics_a_measured_one_follows_its_reading(tmp_path: Path) -> None:
+    path = tmp_path / "two_finger.urdf"
+    path.write_text(_TWO_FINGER_URDF)
+    config = RobotModelConfig(
+        model=RobotModel.from_file(path),
+        joint_names=["j1"],
+        base_link="base",
+        tf_measured_joints={"finger_a": "gripper"},
+    )
+
+    links = _measured_links(config)
+
+    assert set(links) == {"finger_a", "finger_b"}
+    follower = links["finger_b"]
+    assert (follower.joint.name, follower.source) == ("finger_b", "gripper")
+    assert (follower.multiplier, follower.offset) == (2.0, 0.001)
+    assert (links["finger_a"].multiplier, links["finger_a"].offset) == (1.0, 0.0)

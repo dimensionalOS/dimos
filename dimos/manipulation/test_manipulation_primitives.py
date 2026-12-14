@@ -16,12 +16,16 @@
 
 from collections.abc import Iterator
 from dataclasses import replace
+import math
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.control.tasks.trajectory_task.trajectory_task import GuardStop, StopReason
+from dimos.manipulation.grasp_verification import GraspVerificationConfig
 from dimos.manipulation.manipulation_module import HELD, TARGET
 from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.manipulation_spec import (
@@ -30,6 +34,7 @@ from dimos.manipulation.manipulation_spec import (
     ExecutionResult,
     ExecutionStatus,
     ManipulationSpec,
+    MoveResult,
     ObjectBox,
     PlanningGroupInfo,
     PlanResult,
@@ -43,7 +48,6 @@ from dimos.manipulation.planning.spec.models import GeneratedPlan
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
-from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
@@ -92,32 +96,43 @@ def _set_groups(module, model: RobotModelConfig) -> None:
     module._world_monitor.planning_groups = PlanningGroupRegistry(model.planning_groups)
 
 
-def test_move_linear_uses_world_relative_target_and_default_speed(
+def test_move_linear_is_a_line_move_to_the_moved_tip_pose(
     module_factory,
     mocker: MockerFixture,
 ) -> None:
     module = module_factory()
     _set_groups(module, _model())
-    generated = _plan()
-    generate = mocker.patch.object(module, "generate_cartesian_plan", return_value=generated)
-    execute = mocker.patch.object(
-        module,
-        "execute",
-        return_value=ExecutionResult(ExecutionStatus.ACCEPTED),
+    start = PoseStamped(
+        frame_id="world",
+        position=Vector3(0.3, 0.1, 0.5),
+        orientation=Quaternion(0.0, 0.0, 0.6, 0.8),
     )
+    module._world_monitor.get_group_ee_pose.return_value = start
+    moved = MoveResult(
+        PlanResult(PlanStatus.SUCCEEDED, "", _plan()),
+        ExecutionResult(ExecutionStatus.ACCEPTED),
+        (0.0199999, 0.0, -0.0100001),
+        True,
+        path="line",
+    )
+    move = mocker.patch.object(module, "move_to_pose", return_value=moved)
 
     result = module.move_linear(dx=0.02, dz=-0.01, blocking=False)
 
     assert result.succeeded
-    targets, config = generate.call_args.args
-    start, relative = targets["tool"]
-    assert start == Transform.identity()
-    assert relative.translation.x == pytest.approx(0.02)
-    assert relative.translation.y == pytest.approx(0.0)
-    assert relative.translation.z == pytest.approx(-0.01)
-    assert generate.call_args.kwargs["check_collision"] is True
-    assert generate.call_args.kwargs["speed_scale"] == pytest.approx(0.5)
-    execute.assert_called_once_with(blocking=False, timeout=None, plan_id=generated.plan_id)
+    assert result.delta == (0.02, 0.0, -0.01)
+    (target, group), kwargs = move.call_args
+    assert group == "tool"
+    position = [target.position.x, target.position.y, target.position.z]
+    assert position == pytest.approx([0.32, 0.1, 0.49])
+    assert target.orientation == start.orientation
+    assert kwargs == {
+        "path": "line",
+        "speed_scale": pytest.approx(0.5),
+        "check_collision": True,
+        "blocking": False,
+        "timeout": None,
+    }
 
 
 def test_get_state_returns_every_group_with_presets(module_factory) -> None:
@@ -303,12 +318,125 @@ def test_release_object_lets_the_held_and_ignored_boxes_go(module_factory) -> No
     module._box_filter.clear_box.assert_called_with(TARGET)
 
 
-def test_holding_needs_the_filters_and_one_gripper(module_factory) -> None:
+def test_holding_needs_the_planner_and_a_gripper_arm(module_factory) -> None:
     module = module_factory()
     _set_groups(module, _model())
+    assert "exactly one arm with a gripper, not 0" in module.hold_object(BLOCK)
+    assert "no arm 'manipulator' with a gripper" in module.hold_object(BLOCK, "manipulator")
+    module._world_monitor = None
     assert "needs a motion planner" in module.hold_object(BLOCK)
+
+
+def test_without_a_voxel_map_the_planner_alone_carries_the_object(module_factory) -> None:
+    module = _gripping(module_factory)
+    module._box_filter = module._riding = None
+
+    answer = module.hold_object(BLOCK)
+
+    assert answer == "holding the object: the planner keeps it clear of obstacles"
+    assert module._world_monitor.attach_obstacle.call_args.args[:2] == (HELD, "link_tcp")
+    module._world_monitor.remove_obstacle.reset_mock()
+    module._world_monitor.remove_obstacle.return_value = True
+    assert module.release_object() == "released"
+    module._world_monitor.remove_obstacle.assert_called_with(HELD)
+
+
+def test_a_turned_object_is_carried_and_cut_turned(module_factory) -> None:
+    module = _gripping(module_factory)
+
+    module.hold_object(replace(BLOCK, yaw_deg=90.0))
+
+    held = module._world_monitor.add_obstacle.call_args.args[0]
+    assert held.pose.orientation.to_euler().z == pytest.approx(math.pi / 2)
+    _, cut, _ = module._box_filter.set_box.call_args.args
+    assert cut.orientation.to_euler().z == pytest.approx(math.pi / 2)
+
+
+def _two_grippers(module_factory):
+    """Both arms of the dual OpenYAM have a gripper; each tip is over BLOCK."""
+    module = module_factory()
+    _set_groups(module, dual_openyam_model_config())
+    module.config.gripper_tasks = {"left_manipulator": "clamp_a", "right_manipulator": "clamp_b"}
     module._box_filter, module._riding = MagicMock(), MagicMock()
-    assert "exactly one arm with a gripper" in module.hold_object(BLOCK)
+    module._world_monitor.get_link_pose.return_value = PoseStamped(
+        position=Vector3(0.5, 0.1, 0.16), orientation=Quaternion(1.0, 0.0, 0.0, 0.0)
+    )
+    module._world_monitor.add_obstacle.side_effect = lambda obstacle: obstacle.name
+    module._world_monitor.attach_obstacle.return_value = True
+    return module
+
+
+def test_with_two_grippers_each_arm_holds_its_own_object(module_factory) -> None:
+    module = _two_grippers(module_factory)
+    left, right = "left_manipulator", "right_manipulator"
+
+    assert "name the planning_group" in module.hold_object(BLOCK)
+    assert module.hold_object(BLOCK, left).startswith(f"holding the object in {left}: ")
+    module.hold_object(BLOCK, right)
+
+    assert [c.args[0] for c in module._riding.ride_box.call_args_list] == [
+        f"{HELD}/{left}",
+        f"{HELD}/{right}",
+    ]
+    assert [c.args[0] for c in module._box_filter.set_box.call_args_list] == [
+        f"{TARGET}/{left}",
+        f"{TARGET}/{right}",
+    ]
+    module._riding.drop_box.reset_mock()
+    module._box_filter.clear_box.reset_mock()
+    module._riding.drop_box.return_value = True
+
+    assert module.release_object(left) == "released"
+    module._riding.drop_box.assert_called_once_with(f"{HELD}/{left}")
+    module._box_filter.clear_box.assert_called_once_with(f"{TARGET}/{left}")
+    assert module.release_object(left) == "nothing held or ignored"
+
+    module._box_filter.clear_box.reset_mock()
+    assert module.release_object() == "released"
+    assert [c.args[0] for c in module._box_filter.clear_box.call_args_list] == [
+        f"{TARGET}/{right}",
+        TARGET,
+    ]
+
+
+def test_holding_what_was_ignored_moves_its_cut_to_the_arm(module_factory) -> None:
+    module = _two_grippers(module_factory)
+    left = "left_manipulator"
+    module.ignore_object(BLOCK)
+
+    module.hold_object(BLOCK, left)
+
+    module._box_filter.clear_box.assert_called_once_with(TARGET)
+    assert module._box_filter.set_box.call_args.args[0] == f"{TARGET}/{left}"
+
+
+def test_a_dropped_object_leaves_the_planner_and_the_map(module_factory) -> None:
+    module = _gripping(module_factory)
+    module._set_holding("manipulator", True, 0.3)
+    module.hold_object(BLOCK)
+    module._drop_watched = {"gripper": "manipulator"}
+    module._world_monitor.remove_obstacle.reset_mock()
+
+    stop = GuardStop(StopReason.WATCH, False, {}, ("gripper",))
+
+    assert module._stop_reason(stop) is StopReason.DROPPED
+    module._world_monitor.remove_obstacle.assert_called_once_with(HELD)
+    module._riding.drop_box.assert_called_once_with(HELD)
+    module._box_filter.clear_box.assert_called_once_with(TARGET)
+    assert module._held == {}
+
+
+def test_letting_go_keeps_the_boxes_until_release(module_factory) -> None:
+    module = _gripping(module_factory)
+    module._set_holding("manipulator", True, 0.3)
+    module.hold_object(BLOCK)
+
+    module._set_holding("manipulator", False, 0.9)
+
+    record = module._held["manipulator"]
+    assert (record.holding, record.width, record.carried) == (False, None, HELD)
+    module.release_object("manipulator")
+    assert module._held == {}
 
 
 def test_multiple_grippers_route_commands_and_feedback_by_group(module_factory) -> None:
@@ -426,14 +554,135 @@ def test_legacy_skill_adapter_delegates_to_primitive_rpcs(
     manipulation.list_planning_groups.return_value = (
         PlanningGroupInfo("tool", ("j0",), "base", "tcp", False),
     )
-    manipulation.plan_to_joints.return_value = PlanResult(PlanStatus.SUCCEEDED, plan=_plan())
-    manipulation.execute.return_value = ExecutionResult(ExecutionStatus.COMPLETED)
+    manipulation.move_to_joints.return_value = MoveResult(
+        PlanResult(PlanStatus.SUCCEEDED, plan=_plan()),
+        ExecutionResult(ExecutionStatus.COMPLETED),
+        (0.0, 0.0, 0.0),
+        True,
+        path="joints",
+    )
     skills.manipulation = manipulation
 
     result = skills.move_to_joints("0.25")
 
     assert "COMPLETED" in result.message
-    target = manipulation.plan_to_joints.call_args.args[0]["tool"]
+    target, group = manipulation.move_to_joints.call_args.args
+    assert group == "tool"
     assert target.name == ["j0"]
     assert target.position == [0.25]
-    manipulation.execute.assert_called_once_with(blocking=True)
+    manipulation.plan_to_joints.assert_not_called()
+    manipulation.execute.assert_not_called()
+
+
+def test_the_pose_skill_moves_in_one_call(
+    skills: ManipulationSkills, mocker: MockerFixture
+) -> None:
+    manipulation = mocker.Mock(spec=ManipulationSpec)
+    manipulation.list_planning_groups.return_value = (
+        PlanningGroupInfo("tool", ("j0",), "base", "tcp", False),
+    )
+    manipulation.get_state.return_value = SimpleNamespace(
+        groups={"tool": SimpleNamespace(end_effector_pose=PoseStamped(frame_id="world"))}
+    )
+    manipulation.move_to_pose.return_value = MoveResult(
+        PlanResult(PlanStatus.FAILED, "unreachable"), None, (0.0, 0.0, 0.0), True
+    )
+    skills.manipulation = manipulation
+
+    result = skills.move_to_pose(0.3, 0.0, 0.2)
+
+    assert result.message == "No plan; planner returned FAILED: unreachable"
+    (target, group), kwargs = manipulation.move_to_pose.call_args
+    assert group == "tool" and kwargs == {"path": "free"}
+    assert [target.position.x, target.position.y, target.position.z] == [0.3, 0.0, 0.2]
+    manipulation.plan_to_poses.assert_not_called()
+    manipulation.execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("method", "args", "position"),
+    [("set_gripper", (0.4,), 0.4), ("open_gripper", (), 1.0), ("close_gripper", (), 0.0)],
+)
+def test_gripper_skills_wait_until_the_gripper_settles(
+    skills: ManipulationSkills,
+    mocker: MockerFixture,
+    method: str,
+    args: tuple[float, ...],
+    position: float,
+) -> None:
+    manipulation = mocker.Mock(spec=ManipulationSpec)
+    manipulation.set_gripper_position.return_value = CommandResult(
+        CommandStatus.SUCCEEDED, "Gripper settled at 40% open, holding"
+    )
+    skills.manipulation = manipulation
+
+    result = getattr(skills, method)(*args)
+
+    assert result.message == "Gripper settled at 40% open, holding"
+    manipulation.set_gripper_position.assert_called_once_with(position, None, settle=True)
+
+
+def test_a_group_without_a_tip_moves_to_joints(module_factory, mocker: MockerFixture) -> None:
+    module = module_factory()
+    _set_groups(
+        module,
+        _model(
+            groups=(
+                PlanningGroupDefinition("tool", ("j0",), "base", "tcp"),
+                PlanningGroupDefinition("lift", ("j1",), "base"),
+            )
+        ),
+    )
+    plan = PlanResult(PlanStatus.SUCCEEDED, plan=_plan())
+    mocker.patch.object(module, "plan_to_joints", return_value=plan)
+    execute = mocker.patch.object(
+        module, "execute", return_value=ExecutionResult(ExecutionStatus.COMPLETED)
+    )
+
+    result = module.move_to_joints(JointState(name=["j1"], position=[0.2]), "lift")
+
+    assert result.succeeded and result.path == "joints"
+    assert result.end_pose is None and result.position_error is None
+    execute.assert_called_once_with(
+        blocking=True, timeout=None, plan_id=plan.plan.plan_id, guards=None
+    )
+    module._world_monitor.get_group_ee_pose.assert_not_called()
+
+
+def _polled_gripper(module, readback: float | None) -> None:
+    """A gripper task without its own settle tracking whose readback stays at ``readback``."""
+    module.config.gripper_tasks = {"tool": "arm_gripper"}
+    module.config.grasp_verification = GraspVerificationConfig(timeout=0.3, poll_interval=0.01)
+
+    def invoke(task: str, method: str, args: dict | None = None) -> object:
+        if method == "set_normalized":
+            return True
+        if method == "get_normalized":
+            return None if readback is None else [readback]
+        return None  # no "settled": the readback is polled
+
+    module._control_coordinator.task_invoke.side_effect = invoke
+
+
+def test_an_open_that_rests_short_of_the_stop_has_settled(module_factory) -> None:
+    module = module_factory()
+    _set_groups(module, _model())
+    _polled_gripper(module, 0.9)  # within open_tolerance of fully open
+
+    result = module.set_gripper_position(1.0, "tool", settle=True)
+
+    assert result.succeeded and result.settle is not None
+    assert result.settle.settled and result.settle.position == pytest.approx(0.9)
+    assert not result.holding
+
+
+def test_a_gripper_without_readback_is_commanded_but_reports_no_settle(module_factory) -> None:
+    module = module_factory()
+    _set_groups(module, _model())
+    _polled_gripper(module, None)
+
+    result = module.set_gripper_position(0.0, "tool", settle=True)
+
+    assert result.succeeded and "no position readback" in result.message
+    assert result.settle is not None and result.settle.position is None
+    assert not result.settle.settled and not result.holding

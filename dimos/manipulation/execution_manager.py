@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 import math
 import threading
 import time
@@ -26,10 +27,12 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     JOINT_TRAJECTORY_TASK_NAME,
+    GuardStop,
     TrajectoryCancellationResult,
     TrajectoryCancellationStatus,
     TrajectoryExecutionResult,
     TrajectoryExecutionStatus,
+    TrajectoryGuards,
 )
 from dimos.core.rpc_client import RPCClient
 from dimos.manipulation.manipulation_spec import ExecutionResult, ExecutionStatus
@@ -82,6 +85,7 @@ class PlanExecutionManager:
         self._active = False
         self._latest_result: ExecutionResult | None = None
         self._running_tasks: tuple[str, ...] = tuple(task for task, _ in self._bindings)
+        self._guarded = False
         self._cancelled_tasks: set[str] = set()
         self._run_id = 0
         self._run_done = threading.Event()
@@ -112,8 +116,12 @@ class PlanExecutionManager:
         *,
         blocking: bool = True,
         timeout: float | None = None,
+        guards: TrajectoryGuards | None = None,
     ) -> ExecutionResult:
-        """Dispatch a plan and optionally poll until it reaches a terminal state."""
+        """Dispatch a plan and optionally poll until it reaches a terminal state.
+
+        ``guards`` go with every part, each keeping the weights of its own joints.
+        """
         with self._operation_lock:
             with self._state_lock:
                 if self._active:
@@ -138,7 +146,7 @@ class PlanExecutionManager:
             result: TrajectoryExecutionResult | None = None
             started: list[str] = []
             for task, part in parts:
-                outcome = self._start_part(task, part, current_positions)
+                outcome = self._start_part(task, part, current_positions, guards)
                 if not isinstance(outcome, TrajectoryExecutionResult):
                     failed = [task for task in started if not self._cancel_task(task)]
                     if failed:
@@ -164,6 +172,7 @@ class PlanExecutionManager:
                     self._run_id += 1
                     run_id = self._run_id
                     self._running_tasks = tuple(started)
+                    self._guarded = guards is not None
                     self._run_done = threading.Event()
                     run_done = self._run_done
                 self._store(accepted, active=True)
@@ -297,6 +306,7 @@ class PlanExecutionManager:
                     return self._latest_result
                 run_id = self._run_id
                 running = self._running_tasks
+                guarded = self._guarded
             statuses: dict[str, TrajectoryStatus] = {}
             for task in running:
                 status = self._get_status(task, run_id=run_id)
@@ -310,8 +320,32 @@ class PlanExecutionManager:
                 if run_id != self._run_id or not self._active:
                     return self._latest_result or ExecutionResult(ExecutionStatus.IDLE)
             result = self._combine(statuses)
+            if guarded and result.status in _FINISHED:
+                result = replace(result, guard_stop=self._guard_stop(running))
             self._store(result, active=result.status not in _FINISHED, run_id=run_id)
             return result
+
+    def _guard_stop(self, tasks: Sequence[str]) -> GuardStop | None:
+        """Why a guarded run's tasks stopped, as one stop: the first failed reason (else the
+        first task's), every task's end positions and tripped joints."""
+        stops: list[GuardStop] = []
+        for task in tasks:
+            try:
+                stop = self._call_coordinator("task_invoke", task, "get_guard_stop", {})
+            except Exception:
+                logger.exception(f"{task} get_guard_stop RPC failed")
+                continue
+            if isinstance(stop, GuardStop):
+                stops.append(stop)
+        if not stops:
+            return None
+        first = next((stop for stop in stops if not stop.succeeded), stops[0])
+        return GuardStop(
+            reason=first.reason,
+            succeeded=all(stop.succeeded for stop in stops),
+            end_positions={k: v for stop in stops for k, v in stop.end_positions.items()},
+            tripped=tuple(joint for stop in stops for joint in stop.tripped),
+        )
 
     def _combine(self, statuses: dict[str, TrajectoryStatus]) -> ExecutionResult:
         if len(statuses) == 1:
@@ -353,16 +387,24 @@ class PlanExecutionManager:
             self._poll(run_id)
 
     def _start_part(
-        self, task: str, trajectory: JointTrajectory, current_positions: Mapping[str, float]
+        self,
+        task: str,
+        trajectory: JointTrajectory,
+        current_positions: Mapping[str, float],
+        guards: TrajectoryGuards | None = None,
     ) -> TrajectoryExecutionResult | ExecutionResult:
         """Dispatch one part of a plan to the task that owns its joints."""
-        try:
-            result = self._call_coordinator(
-                "task_invoke",
-                task,
-                "execute",
-                {"trajectory": trajectory, "current_positions": current_positions},
+        arguments: dict[str, Any] = {
+            "trajectory": trajectory,
+            "current_positions": current_positions,
+        }
+        if guards is not None:
+            own = set(trajectory.joint_names)
+            arguments["guards"] = guards.model_copy(
+                update={"weights": {j: w for j, w in guards.weights.items() if j in own}}
             )
+        try:
+            result = self._call_coordinator("task_invoke", task, "execute", arguments)
         except Exception as exc:
             logger.exception(f"{task} execute RPC failed")
             self._cancel_task(task)

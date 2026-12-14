@@ -22,6 +22,7 @@ from dimos.manipulation.planning.kinematics.config import (
     DrakeOptimizationKinematicsConfig,
     JacobianKinematicsConfig,
     ManipulationKinematicsConfig,
+    MultiStartKinematicsConfig,
     PinkKinematicsConfig,
     kinematics_config_from_name,
 )
@@ -79,7 +80,8 @@ def create_motion_backend(
         world_frame: Frame that link poses carry and pose targets must be in.
         planner: Joint planner settings. RoboPlan plans only with "roboplan",
             Drake only with "rrt_connect".
-        kinematics: IK solver settings. RoboPlan solves IK only with "pink".
+        kinematics: IK solver settings. RoboPlan solves IK only with "pink" (or
+            "multistart", Pink keeping its least-travel solution).
         trajectory_parametrization: How plans are timed. None uses the world's
             default; Drake times only with "simple_trapezoid".
         planning_timeout: Longest a joint-space plan may search, in seconds.
@@ -93,13 +95,16 @@ def create_motion_backend(
                 f'world_backend="roboplan" plans only with planner.backend="roboplan", '
                 f'not "{planner.backend}"'
             )
-        if not isinstance(kinematics, PinkKinematicsConfig):
+        if not isinstance(kinematics, PinkKinematicsConfig | MultiStartKinematicsConfig):
             raise ValueError(
-                f'world_backend="roboplan" solves IK only with kinematics.backend="pink", '
-                f'not "{kinematics.backend}"'
+                f'world_backend="roboplan" solves IK only with kinematics.backend="pink" or '
+                f'"multistart", not "{kinematics.backend}"'
             )
+        pink = (
+            kinematics.pink() if isinstance(kinematics, MultiStartKinematicsConfig) else kinematics
+        )
         return RoboPlanBackend(
-            world_frame, planner, kinematics, trajectory_parametrization, planning_timeout
+            world_frame, planner, pink, trajectory_parametrization, planning_timeout
         )
     if world_backend == "drake":
         from dimos.manipulation.planning.backends.drake import DrakeBackend
@@ -194,6 +199,10 @@ def create_kinematics(
         from dimos.manipulation.planning.kinematics.pink_ik import PinkIK
 
         return PinkIK(config, **kwargs)
+    elif isinstance(config, MultiStartKinematicsConfig):
+        from dimos.manipulation.planning.kinematics.pink_ik import PinkIK
+
+        return PinkIK(config.pink(), **kwargs)
     else:
         raise TypeError(f"Unsupported kinematics config: {type(config).__name__}")
 

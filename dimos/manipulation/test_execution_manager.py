@@ -21,10 +21,13 @@ import pytest
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     JOINT_TRAJECTORY_TASK_NAME,
+    GuardStop,
+    StopReason,
     TrajectoryCancellationResult,
     TrajectoryCancellationStatus,
     TrajectoryExecutionResult,
     TrajectoryExecutionStatus,
+    TrajectoryGuards,
 )
 from dimos.manipulation.execution_manager import PlanExecutionManager
 from dimos.manipulation.manipulation_spec import ExecutionStatus
@@ -292,3 +295,39 @@ def test_failed_multitask_cancel_can_retry_after_close(mocker, failure):
         assert manager.wait().status is ExecutionStatus.ABORTED
     finally:
         manager.close()
+
+
+def test_a_guarded_run_reports_why_it_stopped_and_each_part_gets_its_own_weights() -> None:
+    coordinator = _coordinator()
+    stop = GuardStop(StopReason.CONTACT, True, {"left/j1": 0.4, "right/j1": 0.6})
+
+    def invoke(task: str, method: str, args: dict | None = None):
+        if method == "execute":
+            return TrajectoryExecutionResult(TrajectoryExecutionStatus.ACCEPTED)
+        if method == "get_guard_stop":
+            return stop
+        return TrajectoryStatus(state=TrajectoryState.COMPLETED)
+
+    coordinator.task_invoke.side_effect = invoke
+    guards = TrajectoryGuards(weights={"left/j1": 2.0, "left/j2": 1.0})
+
+    result = _manager(coordinator).execute(_plan(), guards=guards)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert result.guard_stop == stop
+    sent = next(c.args[2] for c in coordinator.task_invoke.call_args_list if c.args[1] == "execute")
+    assert sent["guards"].weights == {"left/j1": 2.0}
+
+
+def test_an_unguarded_run_asks_for_no_guard_stop() -> None:
+    coordinator = _coordinator()
+    coordinator.task_invoke.side_effect = lambda task, method, args=None: (
+        TrajectoryExecutionResult(TrajectoryExecutionStatus.ACCEPTED)
+        if method == "execute"
+        else TrajectoryStatus(state=TrajectoryState.COMPLETED)
+    )
+
+    result = _manager(coordinator).execute(_plan())
+
+    assert result.guard_stop is None
+    assert all(c.args[1] != "get_guard_stop" for c in coordinator.task_invoke.call_args_list)

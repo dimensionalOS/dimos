@@ -17,16 +17,18 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator
 
 from dimos.core.module import ModuleConfig
-from dimos.manipulation.grasp_verification import GraspVerificationConfig
 from dimos.manipulation.planning.groups.identifiers import assert_valid_joint_names
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
+from dimos.manipulation.planning.spec.enums import ObstacleType
 from dimos.manipulation.planning.spec.gripper import GripperConfig
+from dimos.manipulation.planning.spec.models import Obstacle
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.protocol.service.spec import BaseConfig
 from dimos.robot.assets.model import RobotModel
 
 
@@ -47,6 +49,13 @@ class RobotModelConfig(ModuleConfig):
             links may legitimately overlap (e.g., mimic joints).
         gripper: Where the gripper may touch a grasped object and how it closes,
             for checking grasp candidates; None skips that check.
+        tf_extra_links: Links whose world poses go on tf with every published state,
+            e.g. a camera mount or the links a self-mask draws.
+        tf_measured_joints: Joints outside ``joint_names`` (a gripper's fingers) that pose
+            ``tf_extra_links``: each URDF joint, by the joint-state name that measures it.
+            A joint that mimics one of them (a second finger) follows the same reading.
+            Their child links go on tf at the measured position; without a reading, where
+            the model holds them.
     """
 
     model: RobotModel
@@ -57,14 +66,12 @@ class RobotModelConfig(ModuleConfig):
     planning_groups: list[PlanningGroupDefinition] = Field(default_factory=list)
     auto_convert_meshes: bool = False
     collision_exclusion_pairs: list[tuple[str, str]] = Field(default_factory=list)
-    # TF publishing for extra links (e.g., camera mount)
     tf_extra_links: list[str] = Field(default_factory=list)
+    tf_measured_joints: dict[str, str] = Field(default_factory=dict)
     # Home/observe joint configuration for go_home skill
     home_joints: list[float] | None = None
     # Pre-grasp offset distance in meters (along approach direction)
     pre_grasp_offset: float = 0.10
-    # Gripper feedback thresholds for pick/place.
-    grasp_verification: GraspVerificationConfig = Field(default_factory=GraspVerificationConfig)
     gripper: GripperConfig | None = None
 
     @field_validator("base_pose", mode="before")
@@ -80,3 +87,35 @@ class RobotModelConfig(ModuleConfig):
             raise ValueError("RobotModelConfig.joint_names must contain non-empty names")
         if len(self.joint_names) != len(set(self.joint_names)):
             raise ValueError("RobotModelConfig contains duplicate canonical joint names")
+
+
+class StaticObstacle(BaseConfig):
+    """A fixed obstacle of the planning world, in the world frame.
+
+    Attributes:
+        name: Its unique name.
+        shape: ``box`` (dimensions: x, y, z sizes), ``sphere`` (radius) or ``cylinder``
+            (radius, height).
+        position: Its centre (m).
+        orientation: Its orientation, quaternion x, y, z, w.
+        dimensions: Its size, as ``shape`` says.
+        touch_links: Robot links allowed to touch it, e.g. an arm's base on the table.
+    """
+
+    name: str
+    shape: Literal["box", "sphere", "cylinder"] = "box"
+    position: tuple[float, float, float]
+    orientation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    dimensions: tuple[float, ...]
+    touch_links: tuple[str, ...] = ()
+
+    def obstacle(self, frame_id: str) -> Obstacle:
+        return Obstacle(
+            name=self.name,
+            obstacle_type=ObstacleType[self.shape.upper()],
+            pose=PoseStamped(
+                frame_id=frame_id, position=self.position, orientation=self.orientation
+            ),
+            dimensions=tuple(self.dimensions),
+            touch_links=tuple(self.touch_links),
+        )

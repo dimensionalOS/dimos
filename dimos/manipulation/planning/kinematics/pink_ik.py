@@ -145,7 +145,11 @@ class PinkIK(_PinkSolverCore):
         check_collision: bool = True,
         max_attempts: int = 10,
     ) -> IKResult:
-        """Solve planning-group-scoped pose targets with Pink IK."""
+        """Solve planning-group-scoped pose targets with Pink IK.
+
+        Returns the first collision-free solution of up to ``max_attempts`` restarts, or
+        with ``least_travel`` the one of them that moves the joints least from the seed.
+        """
         if not world.is_finalized:
             return _failure(IKStatus.NO_SOLUTION, "World must be finalized before IK")
         all_groups = tuple(pose_targets.keys()) + tuple(auxiliary_groups)
@@ -201,6 +205,8 @@ class PinkIK(_PinkSolverCore):
             return _failure(IKStatus.NO_SOLUTION, f"Pink IK model setup failed: {exc}")
 
         fallback_result: IKResult | None = None
+        weights = self._travel_weights(all_groups)
+        best: tuple[float, IKResult] | None = None
         for attempt in range(max_attempts):
             current_positions = seed_positions.copy()
             if attempt > 0:
@@ -244,8 +250,19 @@ class PinkIK(_PinkSolverCore):
             if check_collision and not world.check_config_collision_free(result.joint_state):
                 fallback_result = _collision_failure(result)
                 continue
-            return _selected_result(result, selection.joint_names)
+            if not self.config.least_travel:
+                return _selected_result(result, selection.joint_names)
+            solved = dict(zip(result.joint_state.name, result.joint_state.position, strict=True))
+            solution = np.array(
+                [solved.get(name, seed_positions[i]) for i, name in enumerate(joint_names)]
+            )
+            moved = prepared.joint_space.delta(seed_positions, solution)[selected_indices]
+            travel = float(np.sum(weights * np.abs(moved)))
+            if best is None or travel < best[0]:
+                best = (travel, result)
 
+        if best is not None:
+            return _selected_result(best[1], selection.joint_names)
         if fallback_result is not None:
             return fallback_result
         return _failure(IKStatus.NO_SOLUTION, f"Pink IK failed after {max_attempts} attempts")
@@ -327,6 +344,18 @@ class PinkIK(_PinkSolverCore):
         )
         self._update_current_posture_target(tasks, configuration)
         return configuration, tasks
+
+    def _travel_weights(self, groups: Sequence[PlanningGroup]) -> NDArray[np.float64]:
+        """Each selected joint's weight of travel, in selection order."""
+        weights = self.config.travel_weights
+        per_joint: dict[str, float] = {}
+        for group in groups:
+            given = (
+                weights if weights is not None and len(weights) == len(group.joint_names) else None
+            )
+            for index, name in enumerate(group.joint_names):
+                per_joint.setdefault(name, 1.0 if given is None else float(given[index]))
+        return np.asarray(list(per_joint.values()), dtype=np.float64)
 
     def _get_model_context(self, world: WorldSpec, frame_name: str) -> _PinkRobotContext:
         if self._model_context is None:

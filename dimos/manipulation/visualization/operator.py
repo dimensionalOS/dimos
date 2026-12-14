@@ -189,18 +189,12 @@ class ManipulationOperator:
         _group_ids, validation = self._validate_pose_request(pose_request)
         if validation is not None:
             return None
-        targets = {
-            group_id: (
-                self._world_monitor.get_group_ee_pose(group_id),
-                target,
-            )
-            for group_id, target in request.pose_targets.items()
-        }
-        return self._module.generate_cartesian_plan(
-            targets,
-            request.config,
+        return self._module.generate_plan_to_pose_targets(
+            request.pose_targets,
             request.auxiliary_group_ids,
             speed_scale=self._motion_speed,
+            path="line",
+            cartesian_path=request.config,
         )
 
     def preview(self, plan: GeneratedPlan, duration: float | None = None) -> bool:

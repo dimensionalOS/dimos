@@ -196,3 +196,17 @@ def test_joint_space_rejects_invalid_input_states(tmp_path, names, positions, me
 
     with pytest.raises(ValueError, match=message):
         space.from_joint_state(JointState(name=names, position=positions))
+
+
+def test_rounding_past_a_limit_lands_on_it(tmp_path: Path) -> None:
+    """A path interpolated onto a limit may overshoot it by float rounding alone."""
+    path = tmp_path / "model.urdf"
+    _write_model(path, _joint("joint", "revolute", "base", "link1", 'lower="0" upper="1"'))
+    space = prepare_robot_model(
+        RobotModelConfig(model=RobotModel.from_file(path), joint_names=["joint"], base_link="base")
+    ).joint_space
+
+    assert space.normalize_positions([-2.2e-16]).tolist() == [0.0]
+    assert space.normalize_positions([1.0 + 1e-12]).tolist() == [1.0]
+    with pytest.raises(ValueError, match="outside"):
+        space.normalize_positions([-1e-6])
