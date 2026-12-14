@@ -54,9 +54,10 @@ class KitchenObject(BaseModel):
     @property
     def surface(self) -> WorkSurface | None:
         """Known support below the object in scene coordinates, even while carried."""
-        patches = (self.table_fixture.surface,) if self.table_fixture else (TABLE, COUNTER)
         point = self.snapshot.pose[:3]
-        return next((patch for patch in patches if patch.contains(point)), None)
+        if self.table_fixture:
+            return self.table_fixture.support(point)
+        return next((patch for patch in (TABLE, COUNTER) if patch.contains(point)), None)
 
     @field_validator("size")
     @classmethod

@@ -24,6 +24,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene as scene_module
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.projection import DeviceState, Entity
+from dimos.simulation.scenes.kitchen_living import room
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.simulation.scenes.kitchen_living.room import (
     KitchenLiving,
@@ -33,8 +34,9 @@ from dimos.simulation.scenes.kitchen_living.room import (
     neighbors,
     scaled_totes,
 )
-from dimos.simulation.scenes.kitchen_living.table import TableFixture
+from dimos.simulation.scenes.kitchen_living.table import REHEARSAL, TableFixture
 from dimos.utils.usd_utils.pxr import load_pxr, open_stage
+from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
 
 @pytest.fixture
@@ -265,4 +267,43 @@ def test_surveyed_box_reuses_static_collision_with_matching_visual(scene: UsdMod
     for key in ("collision", "visual"):
         np.testing.assert_allclose(
             prim.GetChild(key).GetAttribute("xformOp:scale").Get(), [0.19, 0.12, 0.12]
+        )
+
+
+def test_portable_survey_needs_no_apartment_archive_and_preserves_sim2_materials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(room, "SCENE", tmp_path / "not-installed.usda")
+    model = UsdModel.from_file(room.STATION)
+    assert not usd_skeleton_problems(model)
+    assert "@" not in model.usd.replace("@station_geometry.usdc@", "")
+    cfg = KitchenLivingConfig(
+        main_spawn="tote_approach", table_fixture=REHEARSAL, tote_scale=(0.75, 2 / 3, 0.75)
+    )
+    assert cfg.layout and cfg.layout.delivery
+    stage = open_stage(cfg.usd.usd, root=cfg.usd.asset_root)
+    pxr = load_pxr()
+    body = stage.GetPrimAtPath("/apartment/tote_sand")
+    assert set(body_bounds(cfg.usd)[0]) == {"tote_sand"}
+    assert body.GetAttribute("physics:mass").Get() == pytest.approx(0.85)
+    contacts = [p for p in pxr.Usd.PrimRange(body) if p.HasAPI(pxr.UsdPhysics.CollisionAPI)]
+    assert len(contacts) == 87
+    for contact in contacts:
+        # MuJoCo reads these from the skeleton before resolving the geometry layer.
+        spec = stage.GetRootLayer().GetPrimAtPath(contact.GetPath())
+        assert spec
+        (material,) = spec.relationships["material:binding:physics"].targetPathList.explicitItems
+        coefficient = stage.GetPrimAtPath(material).GetAttribute("physics:dynamicFriction").Get()
+        assert coefficient == pytest.approx(0.38)
+    for name, surface in (
+        ("SortingTable", cfg.layout.surface),
+        ("Delivery", cfg.layout.delivery.surface),
+    ):
+        top = stage.GetPrimAtPath(f"/apartment/Furniture/{name}/top")
+        center = top.GetAttribute("xformOp:translate").Get()
+        scale = top.GetChild("collision").GetAttribute("xformOp:scale").Get()
+        assert center[2] + scale[2] / 2 == pytest.approx(surface.height)
+        assert tuple(scale)[:2] == pytest.approx(
+            (surface.x[1] - surface.x[0], surface.y[1] - surface.y[0])
         )

@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator
 from functools import cached_property
 import hashlib
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -32,6 +32,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, layer_file, scene_usd
+from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenFrame,
     KitchenObject,
@@ -46,9 +47,10 @@ from dimos.simulation.scenes.kitchen_living.table import (
 )
 from dimos.utils.data import LfsPath
 from dimos.utils.usd_utils.frames import usd_frame_pose
-from dimos.utils.usd_utils.pxr import Prim, layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import Prim, Stage, layer_from, load_pxr
 
 SCENE = LfsPath("3de0e5e83260bcdfa75431b7493e6e5b/kitchen_living_usd/apartment.usda")
+STATION = Path(__file__).with_name("station.usda")
 ToteScale = tuple[
     Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
     Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
@@ -184,24 +186,9 @@ def scaled_totes(usd: UsdModel, scale: ToteScale) -> UsdModel:
     return UsdModel.from_layer(layer.ExportToString(), usd.source_path).with_hashes()
 
 
-def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
-    """Replace the authored furniture with a reviewed table, one tote and a floor.
-
-    Use the existing contact and mass assumptions. A common rigid translation
-    puts the initial tote at the task origin without warping the measurements.
-    The room's unused spawn frames remain for the declared sim2 mounts.
-    """
-    pxr = load_pxr()
-    layer = layer_from(pxr, usd.usd, "measured table", usd.asset_root)
-    stage = pxr.Usd.Stage.Open(layer)
+def retain_station(stage: Stage) -> None:
+    """Select the same authored physical parts for cooking and for explicit room overrides."""
     root = stage.GetDefaultPrim()
-    signature = hashlib.sha256(layout.model_dump_json().encode()).hexdigest()
-    marker = root.GetAttribute("dimos:tableFixture")
-    if marker:
-        if marker.Get() != signature:
-            raise ValueError("Use the original room for a different table fixture")
-        return usd
-    root.CreateAttribute("dimos:tableFixture", pxr.Sdf.ValueTypeNames.String).Set(signature)
     for rel in root.GetRelationships():
         if rel.GetName().startswith("dimos:frame:"):
             root.RemoveProperty(rel.GetName())
@@ -226,6 +213,27 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
         for child in list(stage.GetPrimAtPath("/apartment" + path).GetChildren()):
             if child.GetName() not in children:
                 stage.RemovePrim(child.GetPath())
+
+
+def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
+    """Replace the authored furniture with a reviewed table, one tote and a floor.
+
+    Use the existing contact and mass assumptions. A common rigid translation
+    puts the initial tote at the task origin without warping the measurements.
+    The room's unused spawn frames remain for the declared sim2 mounts.
+    """
+    pxr = load_pxr()
+    layer = layer_from(pxr, usd.usd, "measured table", usd.asset_root)
+    stage = pxr.Usd.Stage.Open(layer)
+    root = stage.GetDefaultPrim()
+    signature = hashlib.sha256(layout.model_dump_json().encode()).hexdigest()
+    marker = root.GetAttribute("dimos:tableFixture")
+    if marker:
+        if marker.Get() != signature:
+            raise ValueError("Use the original room for a different table fixture")
+        return usd
+    root.CreateAttribute("dimos:tableFixture", pxr.Sdf.ValueTypeNames.String).Set(signature)
+    retain_station(stage)
 
     # Keep only referenced artwork. Unused kitchen textures cost more
     # to stream than the entire tabletop scene.
@@ -258,8 +266,24 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
 
     length, width, height = layout.table_m
     cx, cy, _ = layout.top_center
-    box("Architecture/floor", (cx, cy, -0.055), (length + 5, width + 5, 0.11), (0.22, 0.25, 0.27))
     prefix = "Furniture/SortingTable/"
+    min_x, max_x = cx - length / 2, cx + length / 2
+    min_y, max_y = cy - width / 2, cy + width / 2
+    if layout.delivery:
+        destination = layout.delivery.surface
+        min_x, max_x = min(min_x, destination.x[0]), max(max_x, destination.x[1])
+        max_y = max(max_y, destination.y[1])
+        source = pxr.Sdf.Path("/apartment/Furniture/SortingTable")
+        if not pxr.Sdf.CopySpec(
+            layer, source, layer, pxr.Sdf.Path("/apartment/Furniture/Delivery")
+        ):
+            raise ValueError("Unable to compose delivery table")
+    box(
+        "Architecture/floor",
+        ((min_x + max_x) / 2, (min_y + max_y) / 2, -0.055),
+        (max_x - min_x + 5, max_y - min_y + 5, 0.11),
+        (0.22, 0.25, 0.27),
+    )
     # Each exclusion reuses the table's static collision and contact
     # material. Copy the template before creating its visible cube.
     for index, obstacle in enumerate(layout.obstacles):
@@ -269,17 +293,23 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
             raise ValueError(f"Unable to build table exclusion for {obstacle.landmark}")
         center = (*obstacle.xy, height + obstacle.size_m[2] / 2)
         box(path, center, obstacle.size_m, (0.88, 0.24, 0.07))
-    thickness = 0.045
-    box(
-        prefix + "top",
-        (cx, cy, height - thickness / 2),
-        (length, width, thickness),
-        (0.64, 0.42, 0.23),
-    )
-    for index, (dx, dy) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
-        leg_height = height - thickness
-        position = (cx + dx * (length / 2 - 0.09), cy + dy * (width / 2 - 0.09), leg_height / 2)
-        box(prefix + f"leg_{index}", position, (0.055, 0.055, leg_height), (0.11, 0.12, 0.14))
+    tables = [(prefix, layout.surface)]
+    if layout.delivery:
+        tables.append(("Furniture/Delivery/", layout.delivery.surface))
+    for path, surface in tables:
+        x, y = sum(surface.x) / 2, sum(surface.y) / 2
+        a, b = surface.x[1] - surface.x[0], surface.y[1] - surface.y[0]
+        thickness = 0.045
+        box(
+            path + "top",
+            (x, y, surface.height - thickness / 2),
+            (a, b, thickness),
+            (0.64, 0.42, 0.23),
+        )
+        for index, (dx, dy) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
+            leg_height = surface.height - thickness
+            position = (x + dx * (a / 2 - 0.09), y + dy * (b / 2 - 0.09), leg_height / 2)
+            box(path + f"leg_{index}", position, (0.055, 0.055, leg_height), (0.11, 0.12, 0.14))
     tote = stage.GetPrimAtPath("/apartment/tote_sand")
     tote.GetAttribute("xformOp:translate").Set(pxr.Gf.Vec3d(*PICKUP_XY, height + 0.003))
     pxr.UsdGeom.Xformable(tote).AddRotateZOp().Set(float(np.degrees(layout.yaw_rad)))
@@ -287,10 +317,18 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
 
 
 class KitchenLivingConfig(SimSceneConfig):
+    load_markers: tuple[PrintedTag, ...] = ()
     usd: UsdModel = Field(default_factory=lambda: scene_usd(SCENE))
     main_spawn: Literal["default", "tote_approach", "sage_approach", "tin_approach"] = "default"
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE
     table_fixture: Path | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def select_geometry(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("table_fixture") is not None and "usd" not in data:
+            return {**data, "usd": scene_usd(STATION)}
+        return data
 
     @cached_property
     def layout(self) -> TableFixture | None:
@@ -309,13 +347,22 @@ class KitchenLivingConfig(SimSceneConfig):
                     "A reviewed table needs the tote approach spawn and small tote scale"
                 )
             self.usd = measured_table(self.usd, self.layout)
+        pxr = load_pxr()
+        layer = layer_from(pxr, self.usd.usd, "kitchen-living table approach", self.usd.asset_root)
+        stage = pxr.Usd.Stage.Open(layer)
+        if not stage.GetPrimAtPath("/apartment/overhead"):
+            mount = pxr.UsdGeom.Xform.Define(stage, "/apartment/overhead")
+            mount.AddTranslateOp().Set(pxr.Gf.Vec3d(-0.48, 1.30, 3.0))
+            mount.AddRotateXOp().Set(180.0)
         if self.main_spawn != "default":
-            pxr = load_pxr()
-            layer = layer_from(
-                pxr, self.usd.usd, "kitchen-living table approach", self.usd.asset_root
-            )
-            stage = pxr.Usd.Stage.Open(layer)
             spawn = stage.GetPrimAtPath("/apartment/spawns/main")
+            if self.load_markers:
+                tote = stage.GetPrimAtPath("/apartment/tote_sand")
+                if self.layout is None or not self.layout.delivery:
+                    raise ValueError("Load markers require a surveyed delivery")
+                for tag in self.load_markers:
+                    if not tote.GetChild(f"aruco_{tag.marker_id}"):
+                        tag.attach(tote)
             if not spawn:
                 raise ValueError("Apartment scene has no main spawn")
             transform = pxr.Gf.Matrix4d(1)
@@ -329,7 +376,7 @@ class KitchenLivingConfig(SimSceneConfig):
                 transform.SetRotate(pxr.Gf.Rotation(pxr.Gf.Vec3d(0, 0, 1), 180))
                 transform.SetTranslateOnly(pxr.Gf.Vec3d(0.12, 0.08, 0))
             pxr.UsdGeom.Xformable(spawn).MakeMatrixXform().Set(transform)
-            self.usd = UsdModel.from_layer(layer.ExportToString(), self.usd.source_path)
+        self.usd = UsdModel.from_layer(layer.ExportToString(), self.usd.source_path)
         return self
 
 
@@ -405,7 +452,8 @@ class KitchenLiving(SimScene):
     """Apartment with floor spawns and four independent, stackable totes."""
 
     config: KitchenLivingConfig
-    mounts = SpawnMounts(SCENE, "apartment/spawns/main")
+    # Both templates carry the same spawn schema. Only the full apartment needs the archive.
+    mounts = SpawnMounts(STATION, "apartment/spawns/main", overhead="apartment/overhead")
     object_contacts: Out[KitchenFrame]
 
     @cached_property

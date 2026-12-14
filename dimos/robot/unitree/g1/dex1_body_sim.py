@@ -16,15 +16,17 @@
 
 import json
 from pathlib import Path
+from typing import Self
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1_TORSO, G1BodySim, G1BodySimConfig
 from dimos.robot.unitree.sim_assets import g1_usd
+from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 
@@ -89,6 +91,22 @@ def g1_dex1_usd() -> UsdModel:
 
 class G1Dex1BodySimConfig(G1BodySimConfig):
     usd: UsdModel = Field(default_factory=g1_dex1_usd)
+    torso_marker: PrintedTag | None = None
+
+    @model_validator(mode="after")
+    def mount_marker(self) -> Self:
+        if self.torso_marker is None:
+            return self
+        pxr = load_pxr()
+        layer = layer_from(pxr, self.usd.usd, "G1 tracking marker", self.usd.asset_root)
+        stage = pxr.Usd.Stage.Open(layer)
+        parent = stage.GetPrimAtPath("/" + G1_TORSO)
+        if not parent:
+            raise ValueError("Missing G1 torso for the tracking marker")
+        if not parent.GetChild(f"aruco_{self.torso_marker.marker_id}"):
+            self.torso_marker.attach(parent)
+            self.usd = UsdModel.from_layer(layer.ExportToString(), self.usd.source_path)
+        return self
 
 
 class G1Dex1BodySim(G1BodySim):

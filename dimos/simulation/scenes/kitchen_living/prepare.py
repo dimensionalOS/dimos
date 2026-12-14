@@ -24,8 +24,12 @@ import tempfile
 from typing import Any
 import zipfile
 
+import numpy as np
+
 from dimos.robot.assets.model import UsdModel
-from dimos.utils.usd_utils.pxr import Stage, load_pxr
+from dimos.sim2.scene import scene_usd
+from dimos.simulation.scenes.kitchen_living.room import SCENE, retain_station, scaled_totes
+from dimos.utils.usd_utils.pxr import Prim, Stage, layer_from, load_pxr
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
 SOURCE_SHA256 = "7963271df5646ec5f241556fb23ca1bc1214aed652fbe95010a7c4c7d412dd25"
@@ -140,9 +144,116 @@ def package(wheel: Path, output: Path) -> dict[str, Any]:
     return {**provenance, "archive_sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
 
 
+def _station_visual(stage: Stage, tote: Prim) -> None:
+    """Replace the textured render mesh with one low-poly shell from the contact geometry."""
+    pxr = load_pxr()
+    visual = tote.GetChild("BakedVisuals")
+    stage.RemovePrim(visual.GetPath())
+    hidden = stage.GetPrimAtPath("/apartment/Materials/hidden")
+    hidden.GetChild("Surface").GetAttribute("inputs:diffuseColor").ClearConnections()
+    for part in ("diffuseColor", "UV"):
+        stage.RemovePrim(hidden.GetChild(part).GetPath())
+    cache = pxr.UsdGeom.XformCache()
+    points: list[tuple[float, float, float]] = []
+    indices: list[int] = []
+    counts: list[int] = []
+    for shape in pxr.Usd.PrimRange(tote):
+        if not shape.HasAPI(pxr.UsdPhysics.CollisionAPI):
+            continue
+        if shape.IsA(pxr.UsdGeom.Mesh):
+            mesh = pxr.UsdGeom.Mesh(shape)
+            vertices = np.asarray(mesh.GetPointsAttr().Get())
+            faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get())
+            counts.extend(mesh.GetFaceVertexCountsAttr().Get())
+            indices.extend(faces + len(points))
+            local = cache.ComputeRelativeTransform(shape, tote)[0]
+            points.extend(
+                (np.column_stack((vertices, np.ones(len(vertices)))) @ np.array(local))[:, :3]
+            )
+        elif shape.IsA(pxr.UsdGeom.Cube):
+            vis = pxr.UsdGeom.Cube.Define(stage, str(shape.GetParent().GetPath()) + "/visual")
+            vis.CreateSizeAttr(1.0)
+            vis.MakeMatrixXform().Set(pxr.UsdGeom.Xformable(shape).GetLocalTransformation())
+            vis.CreateDisplayColorAttr([(0.71, 0.54, 0.34)])
+
+    mesh = pxr.UsdGeom.Mesh.Define(stage, "/apartment/tote_sand/visual")
+    mesh.CreatePointsAttr(pxr.Vt.Vec3fArray.FromNumpy(np.array(points, dtype=np.float32)))
+    mesh.CreateFaceVertexIndicesAttr(pxr.Vt.IntArray.FromNumpy(np.array(indices, np.int32)))
+    mesh.CreateFaceVertexCountsAttr(pxr.Vt.IntArray.FromNumpy(np.array(counts, np.int32)))
+    mesh.CreateSubdivisionSchemeAttr("none")
+    mesh.CreateDoubleSidedAttr(True)
+    mesh.CreateDisplayColorAttr([(0.71, 0.54, 0.34)])
+
+
+def station(output: Path) -> None:
+    """Derive the small-tote template from the pinned room. Used only when recooking assets."""
+    pxr = load_pxr()
+    usd = scaled_totes(scene_usd(SCENE), (0.75, 2 / 3, 0.75))
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "station", usd.asset_root))
+    retain_station(stage)
+    for child in stage.GetPrimAtPath("/apartment/Materials").GetChildren():
+        if child.GetName() != "hidden":
+            stage.RemovePrim(child.GetPath())
+    # Flatten the scaled references and prune leftover overrides of absent apartment meshes.
+    layer = stage.Flatten(False)
+    stage = pxr.Usd.Stage.Open(layer)
+    root = stage.GetDefaultPrim()
+    for prim in list(stage.Traverse()):
+        prim.ClearMetadata("assetInfo")
+        for child in prim.GetAllChildren():
+            if not child.IsDefined():
+                stage.RemovePrim(child.GetPath())
+    layer.comment = (
+        "Survey template derived from dimos-kitchen-living-scene 0.2.0, Apache-2.0. See prepare.py."
+    )
+    tote = root.GetChild("tote_sand")
+    tote.GetAttribute("dimos:asset:dimensions").Set(pxr.Gf.Vec3f(0.3, 0.2, 0.15))
+    tote.GetAttribute("dimos:asset:stackPitch").Set(0.188 * 0.75)
+    _station_visual(stage, tote)
+    colliders = [
+        p.GetPath() for p in pxr.Usd.PrimRange(tote) if p.HasAPI(pxr.UsdPhysics.CollisionAPI)
+    ]
+    geometry = pxr.Sdf.Layer.CreateAnonymous("tote.usdc")
+    pxr.Sdf.CreatePrimInLayer(geometry, tote.GetPath())
+    geometry.GetPrimAtPath(root.GetPath()).specifier = pxr.Sdf.SpecifierDef
+    for child in list(tote.GetChildren()):
+        if not pxr.Sdf.CopySpec(layer, child.GetPath(), geometry, child.GetPath()):
+            raise ValueError(f"Unable to copy {child.GetPath()}")
+        stage.RemovePrim(child.GetPath())
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    ref = output / "station_geometry.usdc"
+    # Sim2 reads the skeleton to restore the contact materials MuJoCo drops on import.
+    for path in colliders:
+        pxr.Sdf.CreatePrimInLayer(layer, path)
+        binding = path.AppendProperty("material:binding:physics")
+        if not pxr.Sdf.CopySpec(geometry, binding, layer, binding):
+            raise ValueError(f"Missing physics material on {path}")
+    geometry.Export(str(ref))
+    root.GetReferences().AddReference(str(ref), root.GetPath())
+    text = layer.ExportToString().replace(str(ref), ref.name)
+    if text.count("@") != 2:
+        raise ValueError("Unexpected dependency in the portable station")
+    dest = output / "station.usda"
+    dest.write_text(text)
+    dest.write_text(UsdModel.from_file(dest).with_hashes().usd.rstrip() + "\n")
+    if problems := usd_skeleton_problems(UsdModel.from_file(dest)):
+        raise ValueError(problems)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("wheel", type=Path)
+    parser.add_argument("wheel", type=Path, nargs="?")
+    parser.add_argument(
+        "--station",
+        action="store_true",
+        help="Extract the surveyed station from the staged apartment",
+    )
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    print(json.dumps(package(args.wheel, args.output), indent=2))
+    if args.station and args.wheel is None:
+        station(args.output)
+    elif not args.station and args.wheel:
+        print(json.dumps(package(args.wheel, args.output), indent=2))
+    else:
+        parser.error("Pass either WHEEL OUTPUT or --station DIRECTORY")

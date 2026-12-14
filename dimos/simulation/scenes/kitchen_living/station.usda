@@ -1,0 +1,860 @@
+#usda 1.0
+(
+    "Survey template derived from dimos-kitchen-living-scene 0.2.0, Apache-2.0. See prepare.py."
+    defaultPrim = "apartment"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "apartment" (
+    apiSchemas = ["DimosFramesAPI"]
+    assetInfo = {
+        string version = "sha256:4423828f261581d3b482347cbc2c385bdd63ec3387a218d936a4a33501219f8c"
+    }
+    prepend references = @station_geometry.usdc@</apartment>
+)
+{
+    custom double3 dimos:toteScale = (0.75, 0.6666666666666666, 0.75)
+
+    def Xform "tote_sand" (
+        apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom float3 dimos:asset:dimensions = (0.3, 0.2, 0.15)
+        custom float dimos:asset:stackPitch = 0.141
+        point3f physics:centerOfMass = (0, 0, 0.06375)
+        float3 physics:diagonalInertia = (0.0042413427, 0.0076539842, 0.008707827)
+        float physics:mass = 0.85
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        double3 xformOp:translate = (-0.47, 0.08, 0.723)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        over "foot"
+        {
+            over "collision_00"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_01"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_02"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_03"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_04"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_05"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_06"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_07"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_08"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_09"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_10"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_11"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_12"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_13"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_14"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_15"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_16"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_17"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_18"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_19"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+        }
+
+        over "rim"
+        {
+            over "collision_00"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_01"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_02"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_03"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_04"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_05"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_06"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_07"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_08"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_09"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_10"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_11"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_12"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_13"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_14"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_15"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_16"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_17"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_18"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+
+            over "collision_19"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+        }
+
+        over "front"
+        {
+            over "collision"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+        }
+
+        over "back"
+        {
+            over "collision"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+        }
+
+        over "left"
+        {
+            over "handle"
+            {
+                over "collision_00"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_01"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_02"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_03"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_04"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_05"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_06"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_07"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_08"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_09"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_10"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_11"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_12"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_13"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_14"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_15"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_16"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_17"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_18"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_19"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+            }
+
+            over "lower"
+            {
+                over "collision"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+            }
+
+            over "grip"
+            {
+                over "collision"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+            }
+        }
+
+        over "right"
+        {
+            over "handle"
+            {
+                over "collision_00"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_01"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_02"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_03"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_04"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_05"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_06"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_07"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_08"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_09"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_10"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_11"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_12"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_13"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_14"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_15"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_16"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_17"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_18"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+
+                over "collision_19"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+            }
+
+            over "lower"
+            {
+                over "collision"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+            }
+
+            over "grip"
+            {
+                over "collision"
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+                }
+            }
+        }
+
+        over "floor"
+        {
+            over "collision"
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/polypropylene>
+            }
+        }
+    }
+
+    def "Materials"
+    {
+        def Material "hidden"
+        {
+            token outputs:surface.connect = </apartment/Materials/hidden/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.7, 0.7, 0.7)
+                float inputs:metallic = 0
+                float inputs:opacity = 0
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+    }
+
+    def "PhysicsMaterials"
+    {
+        def Material "floor_and_furniture" (
+            apiSchemas = ["PhysicsMaterialAPI", "MjcMaterialAPI"]
+        )
+        {
+            uniform double mjc:rollingfriction = 0.0001
+            uniform double mjc:torsionalfriction = 0.002
+            float physics:dynamicFriction = 0.65
+            float physics:restitution = 0
+            float physics:staticFriction = 0.65
+        }
+
+        def Material "polypropylene" (
+            apiSchemas = ["PhysicsMaterialAPI", "MjcMaterialAPI"]
+        )
+        {
+            uniform double mjc:rollingfriction = 0.0001
+            uniform double mjc:torsionalfriction = 0.002
+            float physics:dynamicFriction = 0.38
+            float physics:restitution = 0
+            float physics:staticFriction = 0.38
+        }
+    }
+
+    def "Architecture"
+    {
+        def Xform "floor"
+        {
+            double3 xformOp:translate = (0, 0, -0.055)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "collision" (
+                apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI", "MaterialBindingAPI"]
+            )
+            {
+                rel material:binding:physics = </apartment/PhysicsMaterials/floor_and_furniture>
+                uniform int mjc:condim = 4
+                uniform int mjc:group = 5
+                uniform double[] mjc:solimp = [0.99, 0.999, 0.0005, 0.5, 2]
+                uniform double[] mjc:solref = [0.004, 1]
+                float newton:contactGap = 0
+                float newton:contactMargin = 0.0003
+                float[] primvars:displayOpacity = [0]
+                double size = 1
+                float3 xformOp:scale = (8.2, 6.2, 0.11)
+                double3 xformOp:translate = (0, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+    }
+
+    def "Furniture"
+    {
+        def "SortingTable"
+        {
+            def Xform "top"
+            {
+                double3 xformOp:translate = (-1.23, -0.05, 0.6975)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def Cube "collision" (
+                    apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI", "MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/floor_and_furniture>
+                    uniform int mjc:condim = 4
+                    uniform int mjc:group = 5
+                    uniform double[] mjc:solimp = [0.99, 0.999, 0.0005, 0.5, 2]
+                    uniform double[] mjc:solref = [0.004, 1]
+                    float newton:contactGap = 0
+                    float newton:contactMargin = 0.0003
+                    float[] primvars:displayOpacity = [0]
+                    double size = 1
+                    float3 xformOp:scale = (2.1, 0.94, 0.045)
+                    double3 xformOp:translate = (0, 0, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+            }
+
+            def Xform "leg_0"
+            {
+                double3 xformOp:translate = (-2.1, -0.36, 0.335)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def Cube "collision" (
+                    apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI", "MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/floor_and_furniture>
+                    uniform int mjc:condim = 4
+                    uniform int mjc:group = 5
+                    uniform double[] mjc:solimp = [0.99, 0.999, 0.0005, 0.5, 2]
+                    uniform double[] mjc:solref = [0.004, 1]
+                    float newton:contactGap = 0
+                    float newton:contactMargin = 0.0003
+                    float[] primvars:displayOpacity = [0]
+                    double size = 1
+                    float3 xformOp:scale = (0.055, 0.055, 0.67)
+                    double3 xformOp:translate = (0, 0, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+            }
+
+            def Xform "leg_1"
+            {
+                double3 xformOp:translate = (-0.36, -0.36, 0.335)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def Cube "collision" (
+                    apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI", "MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/floor_and_furniture>
+                    uniform int mjc:condim = 4
+                    uniform int mjc:group = 5
+                    uniform double[] mjc:solimp = [0.99, 0.999, 0.0005, 0.5, 2]
+                    uniform double[] mjc:solref = [0.004, 1]
+                    float newton:contactGap = 0
+                    float newton:contactMargin = 0.0003
+                    float[] primvars:displayOpacity = [0]
+                    double size = 1
+                    float3 xformOp:scale = (0.055, 0.055, 0.67)
+                    double3 xformOp:translate = (0, 0, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+            }
+
+            def Xform "leg_2"
+            {
+                double3 xformOp:translate = (-2.1, 0.26, 0.335)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def Cube "collision" (
+                    apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI", "MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/floor_and_furniture>
+                    uniform int mjc:condim = 4
+                    uniform int mjc:group = 5
+                    uniform double[] mjc:solimp = [0.99, 0.999, 0.0005, 0.5, 2]
+                    uniform double[] mjc:solref = [0.004, 1]
+                    float newton:contactGap = 0
+                    float newton:contactMargin = 0.0003
+                    float[] primvars:displayOpacity = [0]
+                    double size = 1
+                    float3 xformOp:scale = (0.055, 0.055, 0.67)
+                    double3 xformOp:translate = (0, 0, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+            }
+
+            def Xform "leg_3"
+            {
+                double3 xformOp:translate = (-0.36, 0.26, 0.335)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def Cube "collision" (
+                    apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI", "MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding:physics = </apartment/PhysicsMaterials/floor_and_furniture>
+                    uniform int mjc:condim = 4
+                    uniform int mjc:group = 5
+                    uniform double[] mjc:solimp = [0.99, 0.999, 0.0005, 0.5, 2]
+                    uniform double[] mjc:solref = [0.004, 1]
+                    float newton:contactGap = 0
+                    float newton:contactMargin = 0.0003
+                    float[] primvars:displayOpacity = [0]
+                    double size = 1
+                    float3 xformOp:scale = (0.055, 0.055, 0.67)
+                    double3 xformOp:translate = (0, 0, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+            }
+
+            def Xform "apron_0"
+            {
+                double3 xformOp:translate = (-1.23, -0.36, 0.635)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "apron_1"
+            {
+                double3 xformOp:translate = (-1.23, 0.26, 0.635)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "end_apron_0"
+            {
+                double3 xformOp:translate = (-2.1, -0.05, 0.635)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "end_apron_1"
+            {
+                double3 xformOp:translate = (-0.36, -0.05, 0.635)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def "spawns"
+    {
+        def Xform "main" (
+            apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (0.35, -1.7, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 1
+                float3 xformOp:scale = (1.2, 1.2, 2)
+                double3 xformOp:translate = (0, 0, 1)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+
+        def Xform "kitchen" (
+            apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (-2.1, 1.3, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 1
+                float3 xformOp:scale = (1.2, 1.2, 2)
+                double3 xformOp:translate = (0, 0, 1)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+
+        def Xform "living" (
+            apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (1, -0.9, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 1
+                float3 xformOp:scale = (1.2, 1.2, 2)
+                double3 xformOp:translate = (0, 0, 1)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+    }
+
+    def "Lighting"
+    {
+        def DistantLight "AfternoonSun"
+        {
+            float inputs:angle = 8
+            color3f inputs:color = (1, 0.99, 0.97)
+            float inputs:intensity = 0.85
+            bool inputs:normalize = 1
+            float3 xformOp:rotateXYZ = (18, -55, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        def DistantLight "WindowBounce" (
+            apiSchemas = ["ShadowAPI"]
+        )
+        {
+            color3f inputs:color = (0.96, 0.98, 1)
+            float inputs:intensity = 0.6
+            bool inputs:normalize = 1
+            bool inputs:shadow:enable = 0
+            float3 xformOp:rotateXYZ = (15, -65, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        def DistantLight "RoomBounce" (
+            apiSchemas = ["ShadowAPI"]
+        )
+        {
+            color3f inputs:color = (1, 1, 1)
+            float inputs:intensity = 0.4
+            bool inputs:normalize = 1
+            bool inputs:shadow:enable = 0
+            float3 xformOp:rotateXYZ = (35, 55, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        def DistantLight "FrontBounce" (
+            apiSchemas = ["ShadowAPI"]
+        )
+        {
+            color3f inputs:color = (1, 1, 1)
+            float inputs:intensity = 0.48
+            bool inputs:normalize = 1
+            bool inputs:shadow:enable = 0
+            float3 xformOp:rotateXYZ = (-60, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        def DistantLight "FloorBounce" (
+            apiSchemas = ["ShadowAPI"]
+        )
+        {
+            color3f inputs:color = (1, 0.99, 0.97)
+            float inputs:intensity = 0.38
+            bool inputs:normalize = 1
+            bool inputs:shadow:enable = 0
+            float3 xformOp:rotateXYZ = (180, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        def DomeLight "Sky"
+        {
+            color3f inputs:color = (0.78, 0.87, 1)
+            float inputs:intensity = 0.6
+        }
+    }
+}
+
+def PhysicsScene "PhysicsScene" (
+    apiSchemas = ["MjcSceneAPI"]
+)
+{
+    uniform token mjc:option:cone = "elliptic"
+    uniform double mjc:option:impratio = 5
+    uniform token mjc:option:integrator = "implicitfast"
+    uniform int newton:maxSolverIterations = 80
+    uniform int newton:timeStepsPerSecond = 500
+    vector3f physics:gravityDirection = (0, 0, -1)
+    float physics:gravityMagnitude = 9.81
+}
