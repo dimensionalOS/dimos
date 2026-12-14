@@ -129,12 +129,15 @@ class LiveLearnerServer:
             self._launch_algorithm()
 
     def _build_ssl_context(self) -> ssl.SSLContext | None:
+        is_remote = not _is_loopback_host(self.config.host)
+        if is_remote and not self.config.token and not self.config.allow_insecure_remote:
+            raise ValueError(
+                "Refusing to expose an unauthenticated non-loopback learner; set LI_TOKEN "
+                "with --tls-cert/--tls-key, bind to 127.0.0.1 with an SSH tunnel, or pass "
+                "allow_insecure_remote=True on a trusted private LAN"
+            )
         if self.config.tls_cert is None and self.config.tls_key is None:
-            if (
-                self.config.token
-                and not _is_loopback_host(self.config.host)
-                and not self.config.allow_insecure_remote
-            ):
+            if is_remote and not self.config.allow_insecure_remote:
                 raise ValueError(
                     "Refusing to serve LI_TOKEN over unencrypted non-loopback TCP; bind to "
                     "127.0.0.1 with an SSH tunnel, pass --tls-cert/--tls-key, or set "
@@ -311,19 +314,27 @@ class LiveLearnerServer:
 
     def _receive_episode(self, header: dict[str, Any], arrays: dict[str, Any]) -> dict[str, Any]:
         raw = bytes(arrays["data"].tobytes())
+        raw_upload_id = header.get("upload_id")
+        upload_id = str(raw_upload_id) if raw_upload_id else None
         with self._lock:
+            if upload_id is not None:
+                for existing in reversed(self.ledger):
+                    if existing.get("upload_id") == upload_id:
+                        return {**self._state(), "saved_file": str(existing["file"])}
             idx = len(self.ledger)
             filename = f"{idx:06d}.hdf5"
             ep_path = self.run_dir / "episodes" / filename
             save_bytes_atomic(ep_path, raw)
             ep = load_episode(ep_path)
-            entry = {
+            entry: dict[str, Any] = {
                 "file": filename,
                 "outcome": str(header.get("outcome", "success")),
                 "replay_of": int(header.get("replay_of", -1)),
                 "rows": len(ep["qpos"]),
                 "human": float(ep["human"].mean()) if len(ep["human"]) else 0.0,
             }
+            if upload_id is not None:
+                entry["upload_id"] = upload_id
             self.ledger.append(entry)
             with (self.run_dir / "episodes.jsonl").open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry) + "\n")

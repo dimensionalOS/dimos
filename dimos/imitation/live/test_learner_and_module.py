@@ -17,8 +17,10 @@ from __future__ import annotations
 from concurrent.futures import Future
 import json
 from pathlib import Path
+import shutil
 import socket
 import struct
+import subprocess
 import threading
 import time
 
@@ -36,6 +38,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
 from dimos.imitation.live.blueprints import live_imitation_a1z, live_imitation_piper
 from dimos.imitation.live.cli import _dispatch_key
 from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer, train_offline
+import dimos.imitation.live.module as live_module
 from dimos.imitation.live.module import LiveImitationModule
 from dimos.imitation.live.wire import recv_frame, send_frame
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -484,6 +487,249 @@ def test_actor_pending_upload_undo_prefetch_zero_and_fallback_safety(tmp_path: P
         actor._tick()
         assert requested_delays == [0]
         actor.mark_failure()
+    finally:
+        if actor is not None:
+            actor.stop()
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
+
+
+def test_tls_wire_and_remote_security_guards(tmp_path: Path) -> None:
+    # Non-loopback server without token is refused unless allow_insecure_remote=True.
+    with pytest.raises(ValueError, match="unauthenticated non-loopback"):
+        LiveLearnerServer(
+            LearnerConfig(
+                run_dir=tmp_path / "remote_no_tok",
+                host="0.0.0.0",
+                port=0,
+                token="",
+                device="cpu",
+            )
+        )
+
+    # Non-loopback server with token but no TLS is refused unless allow_insecure_remote=True.
+    with pytest.raises(ValueError, match="unencrypted non-loopback"):
+        LiveLearnerServer(
+            LearnerConfig(
+                run_dir=tmp_path / "remote_tok_no_tls",
+                host="0.0.0.0",
+                port=0,
+                token="secret",
+                device="cpu",
+            )
+        )
+
+    # Non-loopback client without token and without TLS is refused too.
+    remote_actor = LiveImitationModule(
+        joint_names=["arm/joint1", "arm/joint2"],
+        learner_address="192.0.2.10:8299",
+        token="",
+        cameras=["external"],
+        task_config_path=str(tmp_path / "remote_notok_task.json"),
+    )
+    try:
+        with pytest.raises(ValueError, match="unencrypted remote"):
+            remote_actor.connect_learner()
+    finally:
+        remote_actor.stop()
+
+    # recv_frame must never pass non-zero flags (SSLSocket.recv_into rejects MSG_WAITALL).
+    class _StrictNoFlagsSocket:
+        def __init__(self, inner: socket.socket) -> None:
+            self._inner = inner
+
+        def sendall(self, data: bytes) -> None:
+            self._inner.sendall(data)
+
+        def recv_into(self, buffer: memoryview, nbytes: int = 0, flags: int = 0) -> int:
+            if flags != 0:
+                raise ValueError("non-zero flags not allowed in calls to recv_into() on SSLSocket")
+            return self._inner.recv_into(buffer, nbytes)
+
+    left_sock, right_sock = socket.socketpair()
+    try:
+        payload = {"arr": np.arange(6, dtype=np.float32)}
+        send_frame(left_sock, {"op": "test"}, payload)
+        header, arrays = recv_frame(_StrictNoFlagsSocket(right_sock))  # type: ignore[arg-type]
+        assert header == {"op": "test"}
+        assert np.array_equal(arrays["arr"], payload["arr"])
+    finally:
+        left_sock.close()
+        right_sock.close()
+
+    # End-to-end TLS handshake + frame exchange when openssl CLI is available.
+    openssl_bin = shutil.which("openssl")
+    if openssl_bin is not None:
+        cert_path = tmp_path / "server.crt"
+        key_path = tmp_path / "server.key"
+        subprocess.run(
+            [
+                openssl_bin,
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(key_path),
+                "-out",
+                str(cert_path),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=127.0.0.1",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        tls_server = LiveLearnerServer(
+            LearnerConfig(
+                run_dir=tmp_path / "tls_run",
+                host="127.0.0.1",
+                port=0,
+                token="tls-secret",
+                tls_cert=cert_path,
+                tls_key=key_path,
+                device="cpu",
+                precision="fp32",
+            )
+        )
+        srv_thread: threading.Thread | None = None
+        tls_actor: LiveImitationModule | None = None
+        try:
+            port = tls_server.bind()
+            srv_thread = threading.Thread(target=tls_server.serve, daemon=True)
+            srv_thread.start()
+            tls_actor = LiveImitationModule(
+                joint_names=["arm/joint1", "arm/joint2"],
+                learner_address=f"127.0.0.1:{port}",
+                token="tls-secret",
+                tls=True,
+                tls_ca=str(cert_path),
+                cameras=["external"],
+                task_config_path=str(tmp_path / "tls_task.json"),
+            )
+            status = tls_actor.connect_learner()
+            assert status["learner_connected"] is True
+        finally:
+            if tls_actor is not None:
+                tls_actor.stop()
+            tls_server.stop()
+            if srv_thread is not None:
+                srv_thread.join(timeout=5.0)
+
+
+def test_upload_idempotency_oversized_guard_and_cancel_inflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "idemp_run",
+            host="127.0.0.1",
+            port=0,
+            autonorm=5,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    actor: LiveImitationModule | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        actor = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=[0.2, 0.2],
+            accel_limits=[300.0, 300.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=1,
+            image_size=32,
+            task_config_path=str(tmp_path / "idemp_task.json"),
+        )
+        actor._control = _FakeControl()
+        actor.connect_learner()
+
+        # 1. Idempotent retry with the same upload_id creates only 1 episode on the learner.
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        for step in range(4):
+            _feed_obs(actor, joint_names, [step * 0.05, 0.0])
+            actor._tick()
+            time.sleep(0.055)
+        assert actor._episode is not None
+        hdf5_bytes = actor._episode.to_hdf5_bytes("success")
+        actor.mark_failure()
+
+        first_reply = actor._client.upload_episode(hdf5_bytes, "success", upload_id="dedup-001")
+        retry_reply = actor._client.upload_episode(hdf5_bytes, "success", upload_id="dedup-001")
+        assert first_reply["saved_file"] == "000000.hdf5"
+        assert retry_reply["saved_file"] == "000000.hdf5"
+        assert retry_reply["episodes"] == 1
+        assert len(list((tmp_path / "idemp_run" / "episodes").glob("*.hdf5"))) == 1
+
+        # 2. Oversized episode is kept locally without poison-pilling the upload queue.
+        monkeypatch.setattr(live_module, "MAX_ARRAY_BYTES", 16)
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        for step in range(4):
+            _feed_obs(actor, joint_names, [step * 0.05, 0.0])
+            actor._tick()
+            time.sleep(0.055)
+        oversize_status = actor.mark_success()
+        assert oversize_status["pending_uploads"] == 0
+        assert "exceeds" in oversize_status["message"]
+        assert len(list((tmp_path / "pending_uploads").glob("*.hdf5"))) == 1
+        monkeypatch.undo()
+
+        # 3. Cancelling while an upload is in-flight cleans up the episode once the upload finishes.
+        entered_upload = threading.Event()
+        release_upload = threading.Event()
+        real_upload = actor._client.upload_episode
+
+        def _slow_upload(
+            payload: bytes,
+            outcome: str,
+            replay_of: int = -1,
+            *,
+            upload_id: str | None = None,
+        ) -> dict[str, object]:
+            entered_upload.set()
+            assert release_upload.wait(timeout=10.0)
+            return real_upload(payload, outcome, replay_of=replay_of, upload_id=upload_id)
+
+        monkeypatch.setattr(actor._client, "upload_episode", _slow_upload)
+        _feed_obs(actor, joint_names, [0.1, 0.0])
+        actor.start_episode("human")
+        for step in range(4):
+            _feed_obs(actor, joint_names, [0.1 + step * 0.05, 0.0])
+            actor._tick()
+            time.sleep(0.055)
+        actor.mark_success()
+        assert entered_upload.wait(timeout=5.0)
+
+        # Simulate discard_last_saved timing out on the slow upload future, cancelling item in-flight.
+        with actor._state_lock:
+            pending_item = actor._saved_history[-1].pending
+            assert pending_item is not None
+            pending_item.cancelled = True
+            actor._saved_history.pop()
+            actor._pending_uploads.clear()
+
+        release_upload.set()
+        assert actor._upload_future is not None
+        actor._upload_future.result(timeout=15.0)
+        assert server._state()["episodes"] == 1
     finally:
         if actor is not None:
             actor.stop()

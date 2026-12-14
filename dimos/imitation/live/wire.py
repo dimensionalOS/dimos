@@ -44,9 +44,8 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
         buf = bytearray(count)
         view = memoryview(buf)
         received = 0
-        flags = getattr(socket, "MSG_WAITALL", 0)
         while received < count:
-            n_read = sock.recv_into(view[received:], count - received, flags)
+            n_read = sock.recv_into(view[received:], count - received)
             if n_read == 0:
                 raise ConnectionError("peer closed connection")
             received += n_read

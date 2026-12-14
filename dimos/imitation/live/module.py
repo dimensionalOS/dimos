@@ -30,6 +30,7 @@ import tempfile
 import threading
 import time
 from typing import Any, Literal, Protocol, TypedDict
+import uuid
 
 import numpy as np
 from numpy.typing import NDArray
@@ -48,7 +49,12 @@ from dimos.imitation.live.safety import (
     constrain_chunk,
     far_outside,
 )
-from dimos.imitation.live.wire import DEFAULT_LEARNER_PORT, recv_frame, send_frame
+from dimos.imitation.live.wire import (
+    DEFAULT_LEARNER_PORT,
+    MAX_ARRAY_BYTES,
+    recv_frame,
+    send_frame,
+)
 from dimos.imitation.policy.lerobot.module import PolicyControlSpec
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -203,7 +209,9 @@ class _PendingUpload:
     replay_of: int
     is_full_demo: bool
     payload: bytes
+    upload_id: str
     spool_path: Path | None = None
+    cancelled: bool = False
 
 
 @dataclass
@@ -251,13 +259,12 @@ class _LearnerClient:
     def connect(self, timeout_s: float = 2.0) -> dict[str, Any]:
         with self._lock:
             if (
-                self._token
-                and not self._tls
+                not self._tls
                 and not _is_loopback_host(self._host)
                 and not self._allow_insecure_remote
             ):
                 raise ValueError(
-                    "Refusing to send LI_TOKEN over unencrypted remote TCP; use an SSH tunnel "
+                    "Refusing unencrypted remote TCP learner connection; use an SSH tunnel "
                     "to 127.0.0.1, enable tls=True, or set allow_insecure_remote=True on a "
                     "trusted private LAN"
                 )
@@ -316,11 +323,19 @@ class _LearnerClient:
         return np.asarray(out["actions"], dtype=np.float32), reply
 
     def upload_episode(
-        self, hdf5_bytes: bytes, outcome: str, replay_of: int = -1
+        self,
+        hdf5_bytes: bytes,
+        outcome: str,
+        replay_of: int = -1,
+        *,
+        upload_id: str | None = None,
     ) -> dict[str, Any]:
         # Allow up to 60s on episode upload in case this episode triggers autonorm + model warmup.
+        header: dict[str, Any] = {"op": "episode", "outcome": outcome, "replay_of": replay_of}
+        if upload_id is not None:
+            header["upload_id"] = upload_id
         reply, _ = self._call(
-            {"op": "episode", "outcome": outcome, "replay_of": replay_of},
+            header,
             {"data": np.frombuffer(hdf5_bytes, dtype=np.uint8)},
             timeout_s=60.0,
         )
@@ -865,7 +880,10 @@ class LiveImitationModule(Module):
                             )
                     return
                 reply = self._client.upload_episode(
-                    item.payload, "success", replay_of=item.replay_of
+                    item.payload,
+                    "success",
+                    replay_of=item.replay_of,
+                    upload_id=item.upload_id,
                 )
                 saved_file = str(reply.get("saved_file", "")) or None
             except Exception as exc:
@@ -876,6 +894,10 @@ class LiveImitationModule(Module):
                     error=str(exc),
                 )
                 with self._state_lock:
+                    if item.cancelled:
+                        if self._pending_uploads and self._pending_uploads[0] is item:
+                            self._pending_uploads.popleft()
+                        continue
                     if self._phase == "READY":
                         self._message = (
                             f"Episode #{item.episode_number} upload failed ({exc}); "
@@ -884,26 +906,37 @@ class LiveImitationModule(Module):
                 return
 
             with self._state_lock:
+                was_cancelled = item.cancelled
                 if self._pending_uploads and self._pending_uploads[0] is item:
                     self._pending_uploads.popleft()
-                for record in reversed(self._saved_history):
-                    if record.pending is item:
-                        record.remote_file = saved_file
-                        record.pending = None
-                        break
                 if item.spool_path is not None:
                     item.spool_path.unlink(missing_ok=True)
-                if self._phase == "READY":
-                    pending_left = len(self._pending_uploads)
-                    if pending_left:
-                        self._message = (
-                            f"Uploaded episode #{item.episode_number} ({item.rows} rows; "
-                            f"{pending_left} pending)"
-                        )
-                    else:
-                        self._message = (
-                            f"Uploaded episode #{item.episode_number} ({item.rows} rows)"
-                        )
+                if not was_cancelled:
+                    for record in reversed(self._saved_history):
+                        if record.pending is item:
+                            record.remote_file = saved_file
+                            record.pending = None
+                            break
+                    if self._phase == "READY":
+                        pending_left = len(self._pending_uploads)
+                        if pending_left:
+                            self._message = (
+                                f"Uploaded episode #{item.episode_number} ({item.rows} rows; "
+                                f"{pending_left} pending)"
+                            )
+                        else:
+                            self._message = (
+                                f"Uploaded episode #{item.episode_number} ({item.rows} rows)"
+                            )
+            if was_cancelled and saved_file is not None:
+                try:
+                    self._client.discard_last(expected_file=saved_file)
+                except Exception as exc:
+                    logger.warning(
+                        "failed to clean up cancelled in-flight upload on learner",
+                        saved_file=saved_file,
+                        error=str(exc),
+                    )
 
     def _rollback_last_demo_unlocked(self) -> None:
         if not self._demo_history:
@@ -943,6 +976,21 @@ class LiveImitationModule(Module):
             spool_path = self._pending_dir / f"ep_{ep.number:06d}.hdf5"
             save_bytes_atomic(spool_path, payload)
             self._episode = None
+            if len(payload) > MAX_ARRAY_BYTES:
+                limit_mib = MAX_ARRAY_BYTES // (1024 * 1024)
+                logger.warning(
+                    "episode exceeds wire upload limit; kept locally without queueing",
+                    episode=ep.number,
+                    payload_bytes=len(payload),
+                    limit_bytes=MAX_ARRAY_BYTES,
+                    spool_path=str(spool_path),
+                )
+                self._phase = "READY"
+                self._message = (
+                    f"Episode #{ep.number} exceeds {limit_mib} MiB upload limit; "
+                    f"saved locally at {spool_path.name}"
+                )
+                return self._status_unlocked()
             is_full_demo = replay_of < 0 and ep.human_fraction() >= 0.99
             if is_full_demo:
                 self._last_demo_actions = [row["action"].copy() for row in ep.rows]
@@ -959,6 +1007,7 @@ class LiveImitationModule(Module):
                 replay_of=replay_of,
                 is_full_demo=is_full_demo,
                 payload=payload,
+                upload_id=uuid.uuid4().hex,
                 spool_path=spool_path,
             )
             self._pending_uploads.append(pending)
@@ -1009,6 +1058,7 @@ class LiveImitationModule(Module):
                 if latest.remote_file is None:
                     self._saved_history.pop()
                     if latest.pending is not None:
+                        latest.pending.cancelled = True
                         try:
                             self._pending_uploads.remove(latest.pending)
                         except ValueError:
