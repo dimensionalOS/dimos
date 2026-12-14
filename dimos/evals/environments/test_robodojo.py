@@ -158,3 +158,9 @@ def test_fresh_streams_alone_are_not_ready_without_the_runner(tmp_path: Path) ->
         # The streams are fresh, but no runner answers with the episode's task.
         with pytest.raises(TimeoutError, match="did not answer"):
             env.prepare_recording(store, tmp_path / "memory.db", time.monotonic() + 1.0)
+
+
+def test_the_runner_port_is_below_the_ports_linux_hands_out() -> None:
+    from dimos.evals.environments.robodojo import runner_port
+
+    assert all(14500 <= runner_port() < 17500 for _ in range(50))

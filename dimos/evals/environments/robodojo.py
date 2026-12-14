@@ -36,9 +36,11 @@ import contextlib
 from dataclasses import replace
 import os
 from pathlib import Path
+import random
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -48,7 +50,6 @@ from typing import TYPE_CHECKING, Any
 from pydantic import Field
 
 from dimos.constants import STATE_DIR
-from dimos.evals.environments.live import free_port
 from dimos.evals.environments.sim import Sim, SimConfig
 from dimos.evals.types import RunningEnvironment
 from dimos.simulation.robodojo.install import ENV_CFG, POLICY_NAME, install
@@ -73,6 +74,23 @@ logger = setup_logger()
 # RoboDojo's results and log, kept after each case (copied once the agent is done).
 KEPT_DIR = STATE_DIR / "robodojo"
 RESULTS_FILE = "_result.json"
+
+
+def runner_port() -> int:
+    """A free port for RoboDojo's runner, below the ports Linux gives to outgoing connections.
+
+    The runner binds it minutes later, when Isaac is up. A port from the kernel's own range
+    (32768 and up) can go to another process in that time; with several cases on one
+    machine it did.
+    """
+    while True:
+        port = random.randrange(14500, 17500)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
 
 
 def task_text(episode: EpisodeStart) -> str:
@@ -145,7 +163,7 @@ class RoboDojoEnvironment(Sim):
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         self._out = Path(tempfile.mkdtemp(prefix=f"robodojo-{self.config.task}-"))
-        self._endpoint = f"tcp/127.0.0.1:{free_port()}"
+        self._endpoint = f"tcp/127.0.0.1:{runner_port()}"
         self._start_runner()
         running = super().start(modules, requires_mcp=requires_mcp)
         artifacts = {
