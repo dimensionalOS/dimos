@@ -180,7 +180,8 @@ bin/check-packages /tmp/dimos-packages
 
 The folder has to be new or empty. It receives the sdists, the wheels and
 `wheel-files.json`, the files of each wheel. The script needs `uv` and the network. It
-takes about a minute once pip has the downloads in its cache.
+takes about a minute once pip has the downloads in its cache. The smoke test of core starts
+dimos, so stop a running dimos first.
 
 1. It builds each package with `uv build --no-sources`: the sdist, the wheel from the sdist
    and the wheel from the tree. Both wheels must list the same files.
