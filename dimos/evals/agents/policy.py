@@ -23,17 +23,6 @@ this config. The subject takes the place of the operator who presses "start": it
 policy the case's instruction as its task, runs one rollout, and stops it. The case's own
 grader scores what the robot did. There is no model call and no tool; the trajectory records
 the rollout's status over time.
-
-Loop for one case::
-
-    runner      environment.preflight(subject)   takes subject.module_env()
-                environment.start(modules)       launches dimos with those settings
-    subject     connect to the policy module through the running dimos
-                set_task(case instruction), then preflight_rollout until ready
-                start_rollout, poll rollout_status until rollout_s, the case deadline,
-                    or a policy error
-                stop_rollout
-    runner      environment.settle, then grade the recording
 """
 
 from __future__ import annotations
@@ -70,7 +59,6 @@ Polled = tuple[float, RolloutStatus]
 """A rollout status and the wall-clock time (epoch seconds) it was read."""
 
 POLICY_MODULE = "le-robot-policy-module"
-"""Registry name of the module the environment launches for this subject."""
 
 LAUNCH_TASK = "set by the eval for each case"
 """The module needs a task to start; ``set_task`` replaces it before every rollout."""
@@ -108,7 +96,6 @@ class PolicySubject(EvalSubject):
     config: PolicySubjectConfig
 
     def preflight(self, environment: Environment) -> None:
-        """Raise unless the environment has a live robot this subject can add its module to."""
         from dimos.evals.environments.live import LiveEnvironment
 
         if not isinstance(environment, LiveEnvironment) or not environment.has_robot:

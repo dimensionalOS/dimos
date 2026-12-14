@@ -25,10 +25,8 @@ with hardware. Pick one with ``--tags``:
         --tags hardware --agent dimos.evals.agents.policy ... --set rollout_s=60
 
 The instruction is the short task text the policy was trained with, not a prompt for an LLM
-agent. Both stacks (``dimos.robot.manipulators.xarm.blueprints.policy``) drive
-``arm/joint1`` .. ``arm/joint7`` and ``arm/drive_joint`` and give one 640x480 image. In sim
-``lifted`` grades the cylinder; on hardware the operator puts an orange cylinder on the
-table, confirms the scene, and says whether it was picked up.
+agent. In sim ``lifted`` grades the cylinder; on hardware the operator puts an orange
+cylinder on the table, confirms the scene, and says whether it was picked up.
 """
 
 from dimos.evals.environments.hardware import HardwareEnvironment
