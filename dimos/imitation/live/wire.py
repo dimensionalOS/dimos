@@ -33,6 +33,7 @@ DEFAULT_LEARNER_PORT = 8299
 MAX_HEADER_BYTES = 16 * 1024 * 1024
 MAX_HELLO_HEADER_BYTES = 64 * 1024
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
+MAX_EPISODE_BYTES = 2 * 1024 * 1024 * 1024
 _READ_CHUNK_BYTES = 1024 * 1024
 _LENGTH_STRUCT = struct.Struct(">I")
 
@@ -83,14 +84,16 @@ def send_frame(
 def recv_frame(
     sock: socket.socket,
     *,
-    max_header_bytes: int = MAX_HEADER_BYTES,
-    max_array_bytes: int = MAX_ARRAY_BYTES,
+    max_header_bytes: int | None = None,
+    max_array_bytes: int | None = None,
     allow_arrays: bool = True,
 ) -> tuple[dict[str, Any], dict[str, NDArray[Any]]]:
     """Receive one framed message, returning ``(header, arrays)``."""
+    header_limit = MAX_HEADER_BYTES if max_header_bytes is None else max_header_bytes
+    array_limit = MAX_ARRAY_BYTES if max_array_bytes is None else max_array_bytes
     length = int(_LENGTH_STRUCT.unpack(_recv_exact(sock, _LENGTH_STRUCT.size))[0])
-    if length == 0 or length > max_header_bytes:
-        raise ValueError(f"wire header length {length} outside (0, {max_header_bytes}]")
+    if length == 0 or length > header_limit:
+        raise ValueError(f"wire header length {length} outside (0, {header_limit}]")
     header = json.loads(_recv_exact(sock, length).decode("utf-8"))
     if not isinstance(header, dict):
         raise ValueError("wire header must be a JSON object")
@@ -115,15 +118,13 @@ def recv_frame(
         num_elements = 1
         for dim in shape:
             num_elements *= dim
-            if num_elements * dtype.itemsize > max_array_bytes:
-                raise ValueError(
-                    f"wire array {key!r} exceeds maximum payload size {max_array_bytes}"
-                )
+            if num_elements * dtype.itemsize > array_limit:
+                raise ValueError(f"wire array {key!r} exceeds maximum payload size {array_limit}")
         nbytes = num_elements * dtype.itemsize
         total_array_bytes += nbytes
-        if total_array_bytes > max_array_bytes:
+        if total_array_bytes > array_limit:
             raise ValueError(
-                f"total wire array bytes {total_array_bytes} exceeds maximum {max_array_bytes}"
+                f"total wire array bytes {total_array_bytes} exceeds maximum {array_limit}"
             )
         array_specs.append((str(key), dtype, shape, nbytes))
 

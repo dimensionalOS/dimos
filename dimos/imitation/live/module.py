@@ -49,9 +49,11 @@ from dimos.imitation.live.safety import (
     constrain_chunk,
     far_outside,
 )
+import dimos.imitation.live.wire as live_wire
 from dimos.imitation.live.wire import (
     DEFAULT_LEARNER_PORT,
     MAX_ARRAY_BYTES,
+    MAX_EPISODE_BYTES,
     recv_frame,
     send_frame,
 )
@@ -220,6 +222,7 @@ class _SavedEpisodeRecord:
     is_full_demo: bool
     remote_file: str | None = None
     pending: _PendingUpload | None = None
+    local_path: Path | None = None
 
 
 class _LearnerClient:
@@ -292,6 +295,23 @@ class _LearnerClient:
             self.info = reply
             return reply
 
+    def _call_unlocked(
+        self,
+        header: dict[str, Any],
+        arrays: dict[str, NDArray[Any]] | None = None,
+        *,
+        timeout_s: float = 5.0,
+    ) -> tuple[dict[str, Any], dict[str, NDArray[Any]]]:
+        if self._sock is None:
+            raise ConnectionError("learner is not connected")
+        try:
+            self._sock.settimeout(timeout_s)
+            send_frame(self._sock, header, arrays)
+            return recv_frame(self._sock)
+        except (ConnectionError, OSError):
+            self._close_unlocked()
+            raise
+
     def _call(
         self,
         header: dict[str, Any],
@@ -300,15 +320,7 @@ class _LearnerClient:
         timeout_s: float = 5.0,
     ) -> tuple[dict[str, Any], dict[str, NDArray[Any]]]:
         with self._lock:
-            if self._sock is None:
-                raise ConnectionError("learner is not connected")
-            try:
-                self._sock.settimeout(timeout_s)
-                send_frame(self._sock, header, arrays)
-                return recv_frame(self._sock)
-            except (ConnectionError, OSError):
-                self._close_unlocked()
-                raise
+            return self._call_unlocked(header, arrays, timeout_s=timeout_s)
 
     def infer(
         self, req_id: int, delay: int, smoothing: SmoothingKind, arrays: dict[str, NDArray[Any]]
@@ -319,7 +331,7 @@ class _LearnerClient:
         if "error" in reply:
             raise RuntimeError(str(reply["error"]))
         if "status" in reply:
-            self.info["status"] = reply["status"]
+            self.info = {**self.info, "status": reply["status"]}
         return np.asarray(out["actions"], dtype=np.float32), reply
 
     def upload_episode(
@@ -330,16 +342,57 @@ class _LearnerClient:
         *,
         upload_id: str | None = None,
     ) -> dict[str, Any]:
-        # Allow up to 60s on episode upload in case this episode triggers autonorm + model warmup.
-        header: dict[str, Any] = {"op": "episode", "outcome": outcome, "replay_of": replay_of}
-        if upload_id is not None:
-            header["upload_id"] = upload_id
-        reply, _ = self._call(
-            header,
-            {"data": np.frombuffer(hdf5_bytes, dtype=np.uint8)},
-            timeout_s=60.0,
-        )
-        self.info = {key: val for key, val in reply.items() if key != "saved_file"}
+        # Allow up to 60s per RPC in case finalizing triggers autonorm + model warmup.
+        max_frame_bytes = min(MAX_ARRAY_BYTES, live_wire.MAX_ARRAY_BYTES)
+        chunk_limit = max(1, min(64 * 1024 * 1024, max_frame_bytes // 2))
+        if len(hdf5_bytes) <= chunk_limit:
+            header: dict[str, Any] = {
+                "op": "episode",
+                "outcome": outcome,
+                "replay_of": replay_of,
+            }
+            if upload_id is not None:
+                header["upload_id"] = upload_id
+            reply, _ = self._call(
+                header,
+                {"data": np.frombuffer(hdf5_bytes, dtype=np.uint8)},
+                timeout_s=60.0,
+            )
+            if "error" in reply:
+                raise RuntimeError(str(reply["error"]))
+            self.info = {key: val for key, val in reply.items() if key != "saved_file"}
+            return reply
+
+        effective_upload_id = upload_id if upload_id else uuid.uuid4().hex
+        total_bytes = len(hdf5_bytes)
+        num_parts = (total_bytes + chunk_limit - 1) // chunk_limit
+        reply = {}
+        for part_index in range(num_parts):
+            start_offset = part_index * chunk_limit
+            end_offset = min(start_offset + chunk_limit, total_bytes)
+            part_view = memoryview(hdf5_bytes)[start_offset:end_offset]
+            chunk_header: dict[str, Any] = {
+                "op": "episode_chunk",
+                "upload_id": effective_upload_id,
+                "part_index": part_index,
+                "num_parts": num_parts,
+                "outcome": outcome,
+                "replay_of": replay_of,
+            }
+            reply, _ = self._call(
+                chunk_header,
+                {"data": np.frombuffer(part_view, dtype=np.uint8)},
+                timeout_s=60.0,
+            )
+            if "error" in reply:
+                raise RuntimeError(str(reply["error"]))
+            if reply.get("saved_file") is not None:
+                break
+        self.info = {
+            key: val
+            for key, val in reply.items()
+            if key not in ("saved_file", "part_index", "num_parts", "received_parts", "ok")
+        }
         return reply
 
     def discard_last(self, expected_file: str | None = None) -> dict[str, Any]:
@@ -350,7 +403,18 @@ class _LearnerClient:
         self.info = {key: val for key, val in reply.items() if key not in ("discarded", "error")}
         return reply
 
-    def status(self) -> dict[str, Any]:
+    def status(self, *, nonblocking: bool = False) -> dict[str, Any]:
+        if nonblocking:
+            if not self._lock.acquire(blocking=False):
+                return dict(self.info)
+            try:
+                if self._sock is None:
+                    return dict(self.info)
+                reply, _ = self._call_unlocked({"op": "status"}, timeout_s=2.0)
+                self.info = reply
+                return reply
+            finally:
+                self._lock.release()
         reply, _ = self._call({"op": "status"})
         self.info = reply
         return reply
@@ -425,6 +489,8 @@ class LiveImitationModule(Module):
         else:
             self._pending_dir = Path(tempfile.mkdtemp(prefix="dimos_live_pending_"))
             self._pending_dir_is_temp = True
+        if not self._pending_dir_is_temp and self._pending_dir.is_dir():
+            self._reload_pending_uploads()
         self._demo_history: list[
             tuple[int, list[NDArray[np.float32]], dict[str, NDArray[np.uint8]]]
         ] = []
@@ -459,6 +525,77 @@ class LiveImitationModule(Module):
         self._last_reconnect_try = 0.0
         self._stop_event = threading.Event()
         self._control_thread: threading.Thread | None = None
+
+    def _reload_pending_uploads(self) -> None:
+        import h5py
+
+        candidates = [path for path in self._pending_dir.glob("ep_*.hdf5") if path.is_file()]
+        candidates.sort(key=lambda path: (path.stat().st_mtime_ns, path.name))
+        for spool_path in candidates:
+            stem_parts = spool_path.stem.split("_")
+            fallback_num = (
+                int(stem_parts[1]) if len(stem_parts) >= 2 and stem_parts[1].isdigit() else 0
+            )
+            try:
+                file_size = spool_path.stat().st_size
+            except OSError as exc:
+                logger.warning(
+                    "skipping unreadable pending episode file",
+                    path=str(spool_path),
+                    error=str(exc),
+                )
+                continue
+            if file_size > MAX_EPISODE_BYTES:
+                self._episode_counter = max(self._episode_counter, fallback_num)
+                logger.warning(
+                    "skipping oversized local episode on reload",
+                    path=str(spool_path),
+                    size_bytes=file_size,
+                    limit_bytes=MAX_EPISODE_BYTES,
+                )
+                continue
+            try:
+                with h5py.File(spool_path, "r") as handle:
+                    rows = int(handle["rows/qpos"].shape[0])
+                    source_arr = np.asarray(handle["rows/source"][:])
+                    if "final/image" not in handle or "final/qpos" not in handle:
+                        raise KeyError("missing final observation datasets")
+                    replay_of = int(handle.attrs.get("replay_of", -1))
+                    ep_num = int(handle.attrs.get("number", fallback_num))
+                payload = spool_path.read_bytes()
+            except Exception as exc:
+                logger.warning(
+                    "skipping corrupt pending episode file",
+                    path=str(spool_path),
+                    error=str(exc),
+                )
+                continue
+            if ep_num <= 0:
+                ep_num = fallback_num if fallback_num > 0 else self._episode_counter + 1
+            self._episode_counter = max(self._episode_counter, ep_num)
+            human_frac = float(np.mean(source_arr != 0)) if len(source_arr) else 0.0
+            is_full_demo = replay_of < 0 and human_frac >= 0.99
+            pending = _PendingUpload(
+                episode_number=ep_num,
+                rows=rows,
+                replay_of=replay_of,
+                is_full_demo=is_full_demo,
+                payload=payload,
+                upload_id=spool_path.stem,
+                spool_path=spool_path,
+            )
+            self._pending_uploads.append(pending)
+            self._saved_history.append(
+                _SavedEpisodeRecord(
+                    episode_number=ep_num,
+                    is_full_demo=is_full_demo,
+                    remote_file=None,
+                    pending=pending,
+                    local_path=spool_path,
+                )
+            )
+        if self._pending_uploads:
+            self._message = f"Ready ({len(self._pending_uploads)} pending upload(s))"
 
     def _build_hello(self) -> dict[str, Any]:
         dim = self._dim
@@ -565,6 +702,9 @@ class LiveImitationModule(Module):
             self._client.connect(timeout_s=1.0)
         except OSError:
             logger.info("learner not reachable yet at start", address=self.config.learner_address)
+        with self._state_lock:
+            if self._client.connected and self._pending_uploads:
+                self._schedule_pending_flush_unlocked()
         self._stop_event.clear()
         self._control_thread = threading.Thread(
             target=self._control_loop, daemon=True, name="LiveImitation-loop"
@@ -737,7 +877,7 @@ class LiveImitationModule(Module):
         self._maybe_reconnect_learner()
         if self._client.connected:
             try:
-                self._client.status()
+                self._client.status(nonblocking=True)
             except (ConnectionError, OSError):
                 pass
         with self._state_lock:
@@ -916,6 +1056,7 @@ class LiveImitationModule(Module):
                         if record.pending is item:
                             record.remote_file = saved_file
                             record.pending = None
+                            record.local_path = None
                             break
                     if self._phase == "READY":
                         pending_left = len(self._pending_uploads)
@@ -973,17 +1114,27 @@ class LiveImitationModule(Module):
                 self._message = "Empty episode discarded"
                 return self._status_unlocked()
             payload = ep.to_hdf5_bytes("success", replay_of=replay_of)
-            spool_path = self._pending_dir / f"ep_{ep.number:06d}.hdf5"
+            upload_id = f"ep_{ep.number:06d}_{uuid.uuid4().hex[:12]}"
+            spool_path = self._pending_dir / f"{upload_id}.hdf5"
             save_bytes_atomic(spool_path, payload)
             self._episode = None
-            if len(payload) > MAX_ARRAY_BYTES:
-                limit_mib = MAX_ARRAY_BYTES // (1024 * 1024)
+            if len(payload) > MAX_EPISODE_BYTES:
+                limit_mib = MAX_EPISODE_BYTES // (1024 * 1024)
                 logger.warning(
-                    "episode exceeds wire upload limit; kept locally without queueing",
+                    "episode exceeds maximum upload limit; kept locally without queueing",
                     episode=ep.number,
                     payload_bytes=len(payload),
-                    limit_bytes=MAX_ARRAY_BYTES,
+                    limit_bytes=MAX_EPISODE_BYTES,
                     spool_path=str(spool_path),
+                )
+                self._saved_history.append(
+                    _SavedEpisodeRecord(
+                        episode_number=ep.number,
+                        is_full_demo=False,
+                        remote_file=None,
+                        pending=None,
+                        local_path=spool_path,
+                    )
                 )
                 self._phase = "READY"
                 self._message = (
@@ -1007,7 +1158,7 @@ class LiveImitationModule(Module):
                 replay_of=replay_of,
                 is_full_demo=is_full_demo,
                 payload=payload,
-                upload_id=uuid.uuid4().hex,
+                upload_id=upload_id,
                 spool_path=spool_path,
             )
             self._pending_uploads.append(pending)
@@ -1017,6 +1168,7 @@ class LiveImitationModule(Module):
                     is_full_demo=is_full_demo,
                     remote_file=None,
                     pending=pending,
+                    local_path=spool_path,
                 )
             )
             self._schedule_pending_flush_unlocked()
@@ -1065,9 +1217,11 @@ class LiveImitationModule(Module):
                             pass
                         if latest.pending.spool_path is not None:
                             latest.pending.spool_path.unlink(missing_ok=True)
+                    if latest.local_path is not None:
+                        latest.local_path.unlink(missing_ok=True)
                     if latest.is_full_demo:
                         self._rollback_last_demo_unlocked()
-                    self._message = f"Discarded pending local episode #{latest.episode_number}"
+                    self._message = f"Discarded local episode #{latest.episode_number}"
                     return self._status_unlocked()
                 expected_file: str | None = latest.remote_file
             else:

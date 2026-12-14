@@ -37,9 +37,11 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
 )
 from dimos.imitation.live.blueprints import live_imitation_a1z, live_imitation_piper
 from dimos.imitation.live.cli import _dispatch_key
+from dimos.imitation.live.episode import load_episode
 from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer, train_offline
 import dimos.imitation.live.module as live_module
 from dimos.imitation.live.module import LiveImitationModule
+import dimos.imitation.live.wire as live_wire
 from dimos.imitation.live.wire import recv_frame, send_frame
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -678,8 +680,8 @@ def test_upload_idempotency_oversized_guard_and_cancel_inflight(
         assert retry_reply["episodes"] == 1
         assert len(list((tmp_path / "idemp_run" / "episodes").glob("*.hdf5"))) == 1
 
-        # 2. Oversized episode is kept locally without poison-pilling the upload queue.
-        monkeypatch.setattr(live_module, "MAX_ARRAY_BYTES", 16)
+        # 2. Local-only oversized episode is tracked for undo without deleting earlier remote episode.
+        monkeypatch.setattr(live_module, "MAX_EPISODE_BYTES", 16)
         _feed_obs(actor, joint_names, [0.0, 0.0])
         actor.start_episode("human")
         for step in range(4):
@@ -689,8 +691,16 @@ def test_upload_idempotency_oversized_guard_and_cancel_inflight(
         oversize_status = actor.mark_success()
         assert oversize_status["pending_uploads"] == 0
         assert "exceeds" in oversize_status["message"]
-        assert len(list((tmp_path / "pending_uploads").glob("*.hdf5"))) == 1
+        local_files = list((tmp_path / "pending_uploads").glob("*.hdf5"))
+        assert len(local_files) == 1
+        assert actor._saved_history[-1].local_path == local_files[0]
         monkeypatch.undo()
+
+        # Undo must remove the local-only file and preserve the previously uploaded episode on learner.
+        undo_local_status = actor.discard_last_saved()
+        assert not local_files[0].exists()
+        assert undo_local_status["learner_episodes"] == 1
+        assert (tmp_path / "idemp_run" / "episodes" / "000000.hdf5").is_file()
 
         # 3. Cancelling while an upload is in-flight cleans up the episode once the upload finishes.
         entered_upload = threading.Event()
@@ -730,6 +740,328 @@ def test_upload_idempotency_oversized_guard_and_cancel_inflight(
         assert actor._upload_future is not None
         actor._upload_future.result(timeout=15.0)
         assert server._state()["episodes"] == 1
+    finally:
+        if actor is not None:
+            actor.stop()
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
+
+
+def test_get_status_nonblocking_while_upload_holds_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "nonblock_run",
+            host="127.0.0.1",
+            port=0,
+            autonorm=5,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    actor: LiveImitationModule | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        actor = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=[0.2, 0.2],
+            accel_limits=[300.0, 300.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=1,
+            image_size=32,
+            task_config_path=str(tmp_path / "nonblock_task.json"),
+        )
+        actor._control = _FakeControl()
+        actor.connect_learner()
+
+        lock_acquired = threading.Event()
+        release_upload = threading.Event()
+        real_call_unlocked = actor._client._call_unlocked
+
+        def _slow_call_unlocked(
+            header: dict[str, object],
+            arrays: dict[str, np.ndarray] | None = None,
+            *,
+            timeout_s: float = 5.0,
+        ) -> tuple[dict[str, object], dict[str, np.ndarray]]:
+            if header.get("op") in ("episode", "episode_chunk"):
+                lock_acquired.set()
+                assert release_upload.wait(timeout=10.0)
+            return real_call_unlocked(header, arrays, timeout_s=timeout_s)
+
+        monkeypatch.setattr(actor._client, "_call_unlocked", _slow_call_unlocked)
+
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        for step in range(4):
+            _feed_obs(actor, joint_names, [step * 0.05, 0.0])
+            actor._tick()
+            time.sleep(0.055)
+        actor.mark_success()
+        assert lock_acquired.wait(timeout=5.0)
+
+        started_at = time.monotonic()
+        live_status = actor.get_status()
+        elapsed_s = time.monotonic() - started_at
+        assert elapsed_s < 0.5
+        assert live_status["learner_connected"] is True
+        assert live_status["phase"] == "READY"
+
+        release_upload.set()
+        assert actor._upload_future is not None
+        actor._upload_future.result(timeout=15.0)
+        assert actor.get_status()["learner_episodes"] == 1
+    finally:
+        if actor is not None:
+            actor.stop()
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
+
+
+def test_restart_reloads_and_flushes_pending_uploads_without_overwrite(tmp_path: Path) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    task_cfg_path = str(tmp_path / "restart_task.json")
+    pending_dir = tmp_path / "pending_uploads"
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "restart_run",
+            host="127.0.0.1",
+            port=0,
+            autonorm=5,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    actor_one: LiveImitationModule | None = None
+    actor_two: LiveImitationModule | None = None
+    actor_three: LiveImitationModule | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        # First actor saves an episode while learner is offline.
+        actor_one = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=[0.2, 0.2],
+            accel_limits=[300.0, 300.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=1,
+            image_size=32,
+            task_config_path=task_cfg_path,
+        )
+        actor_one._control = _FakeControl()
+        actor_one._client.connect = lambda timeout_s=2.0: (_ for _ in ()).throw(OSError("offline"))  # type: ignore[method-assign]
+        _feed_obs(actor_one, joint_names, [0.0, 0.0])
+        actor_one.start_episode("human")
+        for step in range(4):
+            _feed_obs(actor_one, joint_names, [step * 0.05, 0.0])
+            actor_one._tick()
+            time.sleep(0.055)
+        actor_one.mark_success()
+        assert actor_one._upload_future is not None
+        actor_one._upload_future.result(timeout=15.0)
+        first_pending = list(pending_dir.glob("ep_*.hdf5"))
+        assert len(first_pending) == 1
+        first_pending_name = first_pending[0].name
+        first_pending_bytes = first_pending[0].read_bytes()
+        actor_one.stop()
+        actor_one = None
+
+        # Restarted actor against same task_config_path reloads pending file and never overwrites it.
+        actor_two = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=[0.2, 0.2],
+            accel_limits=[300.0, 300.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=1,
+            image_size=32,
+            task_config_path=task_cfg_path,
+        )
+        actor_two._control = _FakeControl()
+        real_connect = actor_two._client.connect
+        actor_two._client.connect = lambda timeout_s=2.0: (_ for _ in ()).throw(OSError("offline"))  # type: ignore[method-assign]
+        assert actor_two.get_status()["pending_uploads"] == 1
+        assert actor_two._episode_counter >= 1
+
+        # Record a second episode while still offline -> both files coexist on disk.
+        _feed_obs(actor_two, joint_names, [0.2, 0.0])
+        actor_two.start_episode("human")
+        for step in range(4):
+            _feed_obs(actor_two, joint_names, [0.2 + step * 0.05, 0.0])
+            actor_two._tick()
+            time.sleep(0.055)
+        actor_two.mark_success()
+        assert actor_two._upload_future is not None
+        actor_two._upload_future.result(timeout=15.0)
+        all_pending = sorted(path.name for path in pending_dir.glob("ep_*.hdf5"))
+        assert len(all_pending) == 2
+        assert first_pending_name in all_pending
+
+        # Reconnect -> both reloaded and newly recorded episodes flush to learner.
+        actor_two._client.connect = real_connect  # type: ignore[method-assign]
+        actor_two.connect_learner()
+        assert actor_two._upload_future is not None
+        actor_two._upload_future.result(timeout=15.0)
+        flushed_status = actor_two.get_status()
+        assert flushed_status["pending_uploads"] == 0
+        assert flushed_status["learner_episodes"] == 2
+        assert list(pending_dir.glob("ep_*.hdf5")) == []
+        actor_two.stop()
+        actor_two = None
+
+        # Simulate crash before unlink: restoring the exact pending file deduplicates via filename stem upload_id.
+        (pending_dir / first_pending_name).write_bytes(first_pending_bytes)
+        actor_three = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=[0.2, 0.2],
+            accel_limits=[300.0, 300.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=1,
+            image_size=32,
+            task_config_path=task_cfg_path,
+        )
+        actor_three._control = _FakeControl()
+        actor_three.connect_learner()
+        assert actor_three._upload_future is not None
+        actor_three._upload_future.result(timeout=15.0)
+        dedup_status = actor_three.get_status()
+        assert dedup_status["pending_uploads"] == 0
+        assert dedup_status["learner_episodes"] == 2
+        assert list(pending_dir.glob("ep_*.hdf5")) == []
+    finally:
+        if actor_one is not None:
+            actor_one.stop()
+        if actor_two is not None:
+            actor_two.stop()
+        if actor_three is not None:
+            actor_three.stop()
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
+
+
+def test_multichunk_episode_upload_and_idempotent_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    run_dir = tmp_path / "chunk_run"
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=run_dir,
+            host="127.0.0.1",
+            port=0,
+            autonorm=5,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    actor: LiveImitationModule | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        actor = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=[0.2, 0.2],
+            accel_limits=[300.0, 300.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=1,
+            image_size=32,
+            task_config_path=str(tmp_path / "chunk_task.json"),
+        )
+        actor._control = _FakeControl()
+        actor.connect_learner()
+
+        # Shrink MAX_ARRAY_BYTES on both client and wire receiver so the episode requires multiple bounded frames.
+        monkeypatch.setattr(live_module, "MAX_ARRAY_BYTES", 4096)
+        monkeypatch.setattr(live_wire, "MAX_ARRAY_BYTES", 4096)
+
+        rng = np.random.default_rng(7)
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        for step in range(8):
+            actor._on_joint_state(
+                JointState(
+                    ts=time.time(),
+                    name=joint_names,
+                    position=[step * 0.04, -step * 0.02],
+                    velocity=[0.0, 0.0],
+                )
+            )
+            noisy_frame = rng.integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+            actor._on_image(
+                "external", Image(data=noisy_frame, format=ImageFormat.RGB, ts=time.time())
+            )
+            actor._tick()
+            time.sleep(0.055)
+
+        assert actor._episode is not None
+        sample_bytes = actor._episode.to_hdf5_bytes("success")
+        assert len(sample_bytes) > 4096
+
+        actor.mark_success()
+        assert actor._upload_future is not None
+        actor._upload_future.result(timeout=15.0)
+        status_after = actor.get_status()
+        assert status_after["pending_uploads"] == 0
+        assert status_after["learner_episodes"] == 1
+
+        saved_episode_path = run_dir / "episodes" / "000000.hdf5"
+        assert saved_episode_path.is_file()
+        loaded_episode = load_episode(saved_episode_path)
+        assert len(loaded_episode["qpos"]) >= 7
+
+        # Direct chunked upload with explicit upload_id is idempotent on retry.
+        first_chunked = actor._client.upload_episode(
+            sample_bytes, "success", upload_id="chunk-dedup-001"
+        )
+        retry_chunked = actor._client.upload_episode(
+            sample_bytes, "success", upload_id="chunk-dedup-001"
+        )
+        assert first_chunked["saved_file"] == "000001.hdf5"
+        assert retry_chunked["saved_file"] == "000001.hdf5"
+        assert retry_chunked["episodes"] == 2
+        assert len(list((run_dir / "episodes").glob("*.hdf5"))) == 2
+        staging_dir = run_dir / "episodes" / ".staging"
+        if staging_dir.is_dir():
+            assert list(staging_dir.glob("*.part")) == []
     finally:
         if actor is not None:
             actor.stop()

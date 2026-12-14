@@ -18,9 +18,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import gc
+import hashlib
 import hmac
 import ipaddress
 import json
+import os
 from pathlib import Path
 import socket
 import ssl
@@ -28,6 +30,7 @@ import sys
 import threading
 import time
 from typing import TYPE_CHECKING, Any
+import uuid
 
 from dimos.imitation.live.episode import (
     compute_normalization,
@@ -36,6 +39,7 @@ from dimos.imitation.live.episode import (
 )
 from dimos.imitation.live.wire import (
     DEFAULT_LEARNER_PORT,
+    MAX_EPISODE_BYTES,
     MAX_HELLO_HEADER_BYTES,
     recv_frame,
     send_frame,
@@ -46,6 +50,22 @@ if TYPE_CHECKING:
     from dimos.imitation.live.model import LiveDiffusionAlgorithm, PrecisionMode
 
 logger = setup_logger()
+
+MAX_CONCURRENT_STAGED_UPLOADS = 8
+MAX_EPISODE_PARTS = 1024
+STAGING_TTL_S = 600.0
+
+
+@dataclass
+class _StagedEpisode:
+    upload_id: str
+    path: Path
+    num_parts: int
+    next_part: int
+    total_bytes: int
+    outcome: str
+    replay_of: int
+    updated_at: float
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -124,6 +144,12 @@ class LiveLearnerServer:
         self._bound_port = config.port
         self._client_semaphore = threading.BoundedSemaphore(max(1, int(config.max_clients)))
         self._ssl_context = self._build_ssl_context()
+        self._staging_dir = self.run_dir / "episodes" / ".staging"
+        self._staging_lock = threading.Lock()
+        self._staged_episodes: dict[str, _StagedEpisode] = {}
+        if self._staging_dir.is_dir():
+            for leftover in self._staging_dir.glob("*.part"):
+                leftover.unlink(missing_ok=True)
 
         if self.spec is not None and (self.run_dir / "norm.json").exists():
             self._launch_algorithm()
@@ -312,24 +338,49 @@ class LiveLearnerServer:
                 self._launch_algorithm()
             return self._state()
 
-    def _receive_episode(self, header: dict[str, Any], arrays: dict[str, Any]) -> dict[str, Any]:
-        raw = bytes(arrays["data"].tobytes())
-        raw_upload_id = header.get("upload_id")
-        upload_id = str(raw_upload_id) if raw_upload_id else None
+    def _cleanup_staged_unlocked(
+        self, upload_id: str, expected: _StagedEpisode | None = None
+    ) -> None:
+        current = self._staged_episodes.get(upload_id)
+        if current is None:
+            return
+        if expected is not None and current is not expected:
+            return
+        self._staged_episodes.pop(upload_id, None)
+        current.path.unlink(missing_ok=True)
+
+    def _evict_expired_staged_unlocked(self, now: float) -> None:
+        expired_ids = [
+            uid
+            for uid, staged in self._staged_episodes.items()
+            if (now - staged.updated_at) > STAGING_TTL_S
+        ]
+        for uid in expired_ids:
+            self._cleanup_staged_unlocked(uid)
+
+    def _commit_episode_from_path(
+        self,
+        staged_path: Path,
+        *,
+        outcome: str,
+        replay_of: int,
+        upload_id: str | None,
+    ) -> dict[str, Any]:
         with self._lock:
             if upload_id is not None:
                 for existing in reversed(self.ledger):
                     if existing.get("upload_id") == upload_id:
                         return {**self._state(), "saved_file": str(existing["file"])}
+            ep = load_episode(staged_path)
             idx = len(self.ledger)
             filename = f"{idx:06d}.hdf5"
             ep_path = self.run_dir / "episodes" / filename
-            save_bytes_atomic(ep_path, raw)
-            ep = load_episode(ep_path)
+            ep_path.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staged_path, ep_path)
             entry: dict[str, Any] = {
                 "file": filename,
-                "outcome": str(header.get("outcome", "success")),
-                "replay_of": int(header.get("replay_of", -1)),
+                "outcome": outcome,
+                "replay_of": replay_of,
                 "rows": len(ep["qpos"]),
                 "human": float(ep["human"].mean()) if len(ep["human"]) else 0.0,
             }
@@ -360,6 +411,161 @@ class LiveLearnerServer:
             elif self.algo is not None and not self.config.frozen:
                 self.algo.add_episode(ep)
             return {**self._state(), "saved_file": filename}
+
+    def _receive_episode(self, header: dict[str, Any], arrays: dict[str, Any]) -> dict[str, Any]:
+        raw = bytes(arrays["data"].tobytes())
+        raw_upload_id = header.get("upload_id")
+        upload_id = str(raw_upload_id) if raw_upload_id else None
+        outcome = str(header.get("outcome", "success"))
+        replay_of = int(header.get("replay_of", -1))
+        with self._lock:
+            if upload_id is not None:
+                for existing in reversed(self.ledger):
+                    if existing.get("upload_id") == upload_id:
+                        return {**self._state(), "saved_file": str(existing["file"])}
+        self._staging_dir.mkdir(parents=True, exist_ok=True)
+        staged_path = self._staging_dir / f"single_{uuid.uuid4().hex}.hdf5.part"
+        try:
+            staged_path.write_bytes(raw)
+            return self._commit_episode_from_path(
+                staged_path,
+                outcome=outcome,
+                replay_of=replay_of,
+                upload_id=upload_id,
+            )
+        finally:
+            staged_path.unlink(missing_ok=True)
+
+    def _receive_episode_chunk(
+        self,
+        header: dict[str, Any],
+        arrays: dict[str, Any],
+        conn_staged: dict[str, _StagedEpisode],
+    ) -> dict[str, Any]:
+        raw_upload_id = header.get("upload_id")
+        if not isinstance(raw_upload_id, str) or not raw_upload_id:
+            return {"error": "episode_chunk requires a non-empty upload_id"}
+        upload_id = raw_upload_id
+        try:
+            part_index = int(header["part_index"])
+            num_parts = int(header["num_parts"])
+        except (KeyError, TypeError, ValueError):
+            return {"error": "episode_chunk requires integer part_index and num_parts"}
+        if num_parts < 1 or num_parts > MAX_EPISODE_PARTS:
+            return {
+                "error": f"episode_chunk num_parts {num_parts} outside [1, {MAX_EPISODE_PARTS}]"
+            }
+        if part_index < 0 or part_index >= num_parts:
+            return {"error": f"episode_chunk part_index {part_index} outside [0, {num_parts})"}
+        if "data" not in arrays:
+            return {"error": "episode_chunk missing data array"}
+        chunk_bytes = bytes(arrays["data"].tobytes())
+        if not chunk_bytes:
+            return {"error": "episode_chunk data must be non-empty"}
+        outcome = str(header.get("outcome", "success"))
+        replay_of = int(header.get("replay_of", -1))
+
+        existing_file: str | None = None
+        existing_state: dict[str, Any] | None = None
+        with self._lock:
+            for existing in reversed(self.ledger):
+                if existing.get("upload_id") == upload_id:
+                    existing_file = str(existing["file"])
+                    existing_state = self._state()
+                    break
+        if existing_file is not None and existing_state is not None:
+            with self._staging_lock:
+                self._cleanup_staged_unlocked(upload_id)
+                conn_staged.pop(upload_id, None)
+            return {**existing_state, "saved_file": existing_file}
+
+        completed_staged: _StagedEpisode | None = None
+        now = time.monotonic()
+        with self._staging_lock:
+            self._evict_expired_staged_unlocked(now)
+            if part_index == 0:
+                self._cleanup_staged_unlocked(upload_id)
+                conn_staged.pop(upload_id, None)
+                if len(self._staged_episodes) >= MAX_CONCURRENT_STAGED_UPLOADS:
+                    return {
+                        "error": (
+                            f"too many concurrent staged episode uploads "
+                            f"(limit {MAX_CONCURRENT_STAGED_UPLOADS})"
+                        )
+                    }
+                if len(chunk_bytes) > MAX_EPISODE_BYTES:
+                    return {"error": f"episode exceeds maximum size {MAX_EPISODE_BYTES}"}
+                self._staging_dir.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha256(upload_id.encode("utf-8")).hexdigest()[:24]
+                stage_path = self._staging_dir / f"chunk_{digest}_{uuid.uuid4().hex[:8]}.hdf5.part"
+                try:
+                    stage_path.write_bytes(chunk_bytes)
+                except OSError:
+                    stage_path.unlink(missing_ok=True)
+                    raise
+                staged = _StagedEpisode(
+                    upload_id=upload_id,
+                    path=stage_path,
+                    num_parts=num_parts,
+                    next_part=1,
+                    total_bytes=len(chunk_bytes),
+                    outcome=outcome,
+                    replay_of=replay_of,
+                    updated_at=now,
+                )
+                self._staged_episodes[upload_id] = staged
+                conn_staged[upload_id] = staged
+            else:
+                staged_opt = self._staged_episodes.get(upload_id)
+                if staged_opt is None:
+                    return {"error": f"unknown staged upload {upload_id!r}"}
+                staged = staged_opt
+                if (
+                    staged.num_parts != num_parts
+                    or staged.next_part != part_index
+                    or staged.outcome != outcome
+                    or staged.replay_of != replay_of
+                ):
+                    self._cleanup_staged_unlocked(upload_id, expected=staged)
+                    conn_staged.pop(upload_id, None)
+                    return {"error": f"unexpected chunk {part_index}/{num_parts} for {upload_id!r}"}
+                if staged.total_bytes + len(chunk_bytes) > MAX_EPISODE_BYTES:
+                    self._cleanup_staged_unlocked(upload_id, expected=staged)
+                    conn_staged.pop(upload_id, None)
+                    return {"error": f"episode exceeds maximum size {MAX_EPISODE_BYTES}"}
+                try:
+                    with staged.path.open("ab") as handle:
+                        handle.write(chunk_bytes)
+                except OSError:
+                    self._cleanup_staged_unlocked(upload_id, expected=staged)
+                    conn_staged.pop(upload_id, None)
+                    raise
+                staged.next_part += 1
+                staged.total_bytes += len(chunk_bytes)
+                staged.updated_at = now
+
+            if staged.next_part < staged.num_parts:
+                return {
+                    "ok": True,
+                    "part_index": part_index,
+                    "num_parts": num_parts,
+                    "received_parts": staged.next_part,
+                }
+            self._staged_episodes.pop(upload_id, None)
+            conn_staged.pop(upload_id, None)
+            completed_staged = staged
+
+        try:
+            return self._commit_episode_from_path(
+                completed_staged.path,
+                outcome=completed_staged.outcome,
+                replay_of=completed_staged.replay_of,
+                upload_id=completed_staged.upload_id,
+            )
+        except (OSError, KeyError, ValueError) as exc:
+            return {"error": f"invalid staged episode payload: {exc}"}
+        finally:
+            completed_staged.path.unlink(missing_ok=True)
 
     def _discard_last_episode(self, expected_file: str | None = None) -> dict[str, Any]:
         """Remove the most recently saved episode from disk, ledger, and replay buffer."""
@@ -405,6 +611,9 @@ class LiveLearnerServer:
         if self._train_thread is not None and self._train_thread.is_alive():
             self._train_thread.join(timeout=5.0)
         gc.unfreeze()
+        with self._staging_lock:
+            for uid in list(self._staged_episodes):
+                self._cleanup_staged_unlocked(uid)
         with self._lock:
             if self._stopped_once:
                 return
@@ -416,6 +625,7 @@ class LiveLearnerServer:
 
     def _handle_client(self, sock: socket.socket) -> None:
         conn: socket.socket = sock
+        conn_staged: dict[str, _StagedEpisode] = {}
         try:
             conn.settimeout(self.config.hello_timeout_s)
             if self._ssl_context is not None:
@@ -466,6 +676,8 @@ class LiveLearnerServer:
                     )
                 elif op == "episode":
                     send_frame(conn, self._receive_episode(header, arrays))
+                elif op == "episode_chunk":
+                    send_frame(conn, self._receive_episode_chunk(header, arrays, conn_staged))
                 elif op == "discard_last":
                     expected_raw = header.get("expected_file")
                     expected_file = str(expected_raw) if expected_raw is not None else None
@@ -486,6 +698,11 @@ class LiveLearnerServer:
         except (ConnectionError, OSError, TimeoutError, ValueError):
             return
         finally:
+            if conn_staged:
+                with self._staging_lock:
+                    for uid, staged in list(conn_staged.items()):
+                        self._cleanup_staged_unlocked(uid, expected=staged)
+                    conn_staged.clear()
             try:
                 conn.close()
             except OSError:
