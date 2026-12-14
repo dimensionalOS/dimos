@@ -14,9 +14,11 @@
 
 import os
 from pathlib import Path
+import signal
 import subprocess
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -28,6 +30,7 @@ _real_locked = machine._locked
 
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(machine, "WRITE_ROOT", tmp_path / "state")
     monkeypatch.setattr(machine, "HOST_FILE", tmp_path / "run" / "host.json")
     monkeypatch.setattr(machine, "LOCK_FILE", tmp_path / "run" / "host.lock")
     monkeypatch.setattr(machine, "LOG_FILE", tmp_path / "run" / "host.log")
@@ -206,6 +209,23 @@ def test_sync_checkout_fast_forwards_to_the_commit_and_restarts(
     assert restarts == [True]
 
 
+def test_sync_checkout_refuses_an_unusable_unit_before_changing_revision(
+    clone: tuple[Path, Path, list[bool]],
+) -> None:
+    origin, work, restarts = clone
+    previous = _git(work, "rev-parse", "HEAD")
+    _git(origin, "commit", "-q", "--allow-empty", "-m", "two")
+    unit = machine.unit_path()
+    unit.parent.mkdir()
+    unit.write_bytes(b"original")
+    unit.with_suffix(".backup").hardlink_to(unit)
+
+    with pytest.raises(RuntimeError, match="regular file"):
+        machine.sync_checkout("main", _git(origin, "rev-parse", "HEAD"))
+    assert _git(work, "rev-parse", "HEAD") == previous
+    assert not restarts
+
+
 def test_sync_checkout_refuses_what_is_not_a_fast_forward(
     clone: tuple[Path, Path, list[bool]],
 ) -> None:
@@ -220,38 +240,124 @@ def test_sync_checkout_refuses_what_is_not_a_fast_forward(
     assert restarts == []
 
 
-def test_is_active_probe_contracts_and_no_pid_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[list[str]] = []
-
-    def inactive(args: list[str]) -> subprocess.CompletedProcess[str]:
-        calls.append(args)
-        if args[0] == "is-enabled":
-            return subprocess.CompletedProcess(args, 1, "disabled\n", "")
-        if args[0] == "is-active":
-            return subprocess.CompletedProcess(args, 3, "inactive\n", "")
-        return subprocess.CompletedProcess(args, 0, "", "")
-
-    assert machine.install(run=inactive) == machine.unit_path()
-    assert calls == [
-        ["daemon-reload"],
-        ["enable", machine.UNIT_NAME],
-        ["is-active", machine.UNIT_NAME],
+def test_install_inactive_unit_does_not_restart() -> None:
+    run = Mock(side_effect=[_ok([]), _ok([]), subprocess.CompletedProcess([], 3, "inactive", "")])
+    assert machine.install(run=run) == machine.unit_path()
+    assert [call.args[0][0] for call in run.call_args_list] == [
+        "daemon-reload",
+        "enable",
+        "is-active",
     ]
-    assert machine.enabled(run=inactive) is False
-    assert machine.status(run=inactive) == f"inactive ({machine.UNIT_NAME})"
-    assert machine.stop(run=inactive) == "not running"
+    run.side_effect = [subprocess.CompletedProcess([], 1, "disabled", "")]
+    assert not machine.enabled(run=run)
 
-    machine.write_host_file(_record(99999))
+
+@pytest.mark.parametrize(
+    ("code", "state", "error"),
+    [
+        (-9, "", ""),
+        (1, "", "bus down"),
+        (1, "inactive", ""),
+        (3, "unknown", ""),
+        (3, "active", ""),
+        (3, "inactive", "bus down"),
+        (0, "", ""),
+        (0, "unknown", ""),
+        (0, "inactive", ""),
+        (0, "activating", ""),
+        (0, "active", "unexpected error"),
+        (0, "active\ninactive", ""),
+    ],
+)
+def test_is_active_probe_contracts_and_no_pid_fallback(
+    monkeypatch: pytest.MonkeyPatch, code: int, state: str, error: str
+) -> None:
+    monkeypatch.setattr(machine, "installed", lambda: True)
+    machine.write_host_file(_record(4242))
     monkeypatch.setattr(machine.os, "kill", pytest.fail)
+    run = Mock(return_value=subprocess.CompletedProcess([], code, state, error))
+    for action in (machine.status, machine.stop):
+        with pytest.raises(RuntimeError, match="is-active") as exc:
+            action(run=run)
+        assert (error or state or str(code)) in str(exc.value)
+        run.assert_called_once_with(["is-active", machine.UNIT_NAME])
+        run.reset_mock()
 
-    for probe, match in [
-        (subprocess.CompletedProcess(["is-active"], -9, "", ""), "-9"),
-        (subprocess.CompletedProcess(["is-active"], 1, "", "bus down"), "bus down"),
-    ]:
-        with pytest.raises(RuntimeError, match=match):
-            machine.status(run=lambda _a, r=probe: r)
-        with pytest.raises(RuntimeError, match=match):
-            machine.stop(run=lambda _a, r=probe: r)
+
+@pytest.mark.parametrize("kind", ["dangling", "symlink", "hardlink", "directory"])
+def test_unsafe_unit_entry_prevents_mutation_and_detached_fallback(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    unit = machine.unit_path()
+    unit.parent.mkdir()
+    target = unit.with_name("other")
+    if kind in {"symlink", "hardlink"}:
+        target.write_bytes(b"keep")
+    if kind == "directory":
+        unit.mkdir()
+    elif kind == "hardlink":
+        unit.hardlink_to(target)
+    else:
+        unit.symlink_to(target)
+    record = _record(4242)
+    machine.write_host_file(record)
+    monkeypatch.setattr(machine.os, "kill", Mock(side_effect=AssertionError("unexpected signal")))
+    run = Mock(return_value=subprocess.CompletedProcess([], 1, "", "reload refused"))
+
+    for action in (machine.install, machine.uninstall, machine.status, machine.stop):
+        with pytest.raises(RuntimeError, match="regular file") as error:
+            action(run=run)
+        assert str(unit) in str(error.value)
+    run.assert_not_called()
+    assert machine.local_host() == record
+    if kind in {"symlink", "dangling"}:
+        assert unit.readlink() == target
+    elif kind == "hardlink":
+        assert unit.samefile(target)
+    else:
+        assert unit.is_dir()
+    if kind in {"symlink", "hardlink"}:
+        assert target.read_bytes() == b"keep"
+    else:
+        assert not target.exists()
+
+
+@pytest.mark.parametrize("operation", ["new", "update", "uninstall"])
+@pytest.mark.parametrize("replacement", ["symlink", "copy"])
+def test_unit_cleanup_leaves_a_replacement_alone(operation: str, replacement: str) -> None:
+    unit = machine.unit_path()
+    target = unit.with_name("other")
+    if operation != "new":
+        unit.parent.mkdir()
+        unit.write_text("previous")
+
+    def replace_unit(args: list[str]) -> subprocess.CompletedProcess[str]:
+        if operation == "uninstall" and args == ["daemon-reload"]:
+            return _ok(args)
+        unit.rename(target)
+        if replacement == "symlink":
+            unit.symlink_to(target)
+        else:
+            unit.write_bytes(target.read_bytes())
+        if operation == "uninstall":
+            assert args == ["disable", "--now", machine.UNIT_NAME]
+            return _ok(args)
+        assert args == ["daemon-reload"]
+        return subprocess.CompletedProcess(args, 1, "", "reload refused")
+
+    if operation == "uninstall":
+        with pytest.raises(RuntimeError, match="accepted disable.*Failed to remove"):
+            machine.uninstall(run=replace_unit)
+        assert target.read_text() == "previous"
+    else:
+        with pytest.raises(RuntimeError, match="reload refused.*rollback failed"):
+            machine.install(run=replace_unit)
+        expected = machine.render_unit(machine.dimos_executable(), machine.WRITE_ROOT)
+        assert target.read_text() == expected
+    if replacement == "symlink":
+        assert unit.readlink() == target
+    else:
+        assert unit.read_bytes() == target.read_bytes()
 
 
 @pytest.mark.parametrize("previous", [None, b"previous config\n"])
@@ -293,39 +399,76 @@ def test_install_rollback_keeps_disk_and_manager_coherent(
 
 
 def test_uninstall_preserves_unit_on_refused_disable_and_checks_reload() -> None:
-    machine.uninstall(run=lambda a: pytest.fail(f"unexpected {a}"))
+    machine.uninstall(run=lambda args: pytest.fail(f"unexpected {args}"))
 
     unit = machine.unit_path()
     unit.parent.mkdir(parents=True)
-    calls: list[list[str]] = []
+    unit.write_text("keep-me")
+    refused = subprocess.CompletedProcess([], 1, "", "refused")
+    with pytest.raises(RuntimeError, match="disable.*refused"):
+        machine.uninstall(run=Mock(return_value=refused))
+    assert unit.read_text() == "keep-me"
 
-    def make_run(fail_op: str | None = None):
-        def run(args: list[str]) -> subprocess.CompletedProcess[str]:
-            calls.append(args)
-            if args[0] == fail_op:
-                return subprocess.CompletedProcess(args, 1, "", f"{fail_op} refused")
-            return _ok(args)
-
-        return run
-
-    unit.write_text("keep-me\n")
-    with pytest.raises(RuntimeError, match="disable refused"):
-        machine.uninstall(run=make_run("disable"))
-    assert unit.read_text() == "keep-me\n"
-    assert calls == [["disable", "--now", machine.UNIT_NAME]]
-
-    calls.clear()
-    with pytest.raises(RuntimeError, match="daemon-reload refused"):
-        machine.uninstall(run=make_run("daemon-reload"))
-    assert not unit.exists() and calls == [
+    run = Mock(side_effect=[_ok([]), refused])
+    with pytest.raises(RuntimeError, match="removed.*daemon-reload.*refused"):
+        machine.uninstall(run=run)
+    assert not unit.exists()
+    assert [call.args[0] for call in run.call_args_list] == [
         ["disable", "--now", machine.UNIT_NAME],
         ["daemon-reload"],
     ]
 
-    unit.write_text("remove-me\n")
-    calls.clear()
-    machine.uninstall(run=make_run())
-    assert not unit.exists() and calls == [
-        ["disable", "--now", machine.UNIT_NAME],
-        ["daemon-reload"],
-    ]
+    unit.write_text("remove-me")
+    machine.uninstall(run=_ok)
+    assert not unit.exists()
+
+
+@pytest.mark.parametrize("state", ["inactive", "failed", "activating"])
+def test_status_shows_only_a_lock_held_pid_beside_the_unit(
+    monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    machine.unit_path().parent.mkdir(parents=True)
+    machine.unit_path().write_text("unit")
+    machine.write_host_file(_record(4242))
+    probe = Mock(return_value=subprocess.CompletedProcess([], 3, state, ""))
+    unit = f"{state} ({machine.UNIT_NAME})"
+
+    assert machine.status(run=probe) == f"running (pid 4242), {unit}"
+    machine.write_host_file(_record(5555))
+    assert machine.status(run=probe) == f"running (pid 5555), {unit}"
+    monkeypatch.setattr(machine, "_locked", lambda: False)
+    assert machine.status(run=probe) == unit
+
+
+@pytest.mark.parametrize("state", ["activating", "deactivating", "maintenance"])
+def test_stop_reports_uncertain_ownership_without_acting(
+    monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    monkeypatch.setattr(machine, "installed", lambda: True)
+    monkeypatch.setattr(machine, "local_host", pytest.fail)
+    monkeypatch.setattr(machine.os, "kill", pytest.fail)
+    run = Mock(return_value=subprocess.CompletedProcess([], 3, state, ""))
+    with pytest.raises(RuntimeError, match=state):
+        machine.stop(run=run)
+    run.assert_called_once_with(["is-active", machine.UNIT_NAME])
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_missing_or_inactive_unit_keeps_detached_stop(
+    monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    if installed:
+        machine.unit_path().parent.mkdir(parents=True)
+        machine.unit_path().write_text("unit")
+    machine.write_host_file(_record(4242))
+    run = Mock(return_value=subprocess.CompletedProcess([], 3, "inactive", ""))
+    kill = Mock()
+    monkeypatch.setattr(machine.os, "kill", kill)
+    monkeypatch.setattr(machine, "is_pid_alive", lambda pid: False)
+
+    assert machine.stop(run=run) == "stopped (pid 4242)"
+    kill.assert_called_once_with(4242, signal.SIGINT)
+    if installed:
+        run.assert_called_once_with(["is-active", machine.UNIT_NAME])
+    else:
+        run.assert_not_called()
