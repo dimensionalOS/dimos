@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from http import HTTPStatus
 import importlib
 import inspect
 import threading
@@ -333,7 +334,7 @@ class Live:
         with self._peeking_lock:
             if key in self._peeking:
                 where = f"{module_id}/{name}" if module_id else name
-                raise ApiError(409, f"busy: {where} is already being peeked")
+                raise ApiError(HTTPStatus.CONFLICT, f"busy: {where} is already being peeked")
             self._peeking.add(key)
         try:
             return self._peek(name, timeout, module_id)
@@ -357,24 +358,28 @@ class Live:
         )
         if stream is None:
             raise ApiError(
-                404, f"no running stream {name}" + (f" on {module_id}" if module_id else "")
+                HTTPStatus.NOT_FOUND,
+                f"no running stream {name}" + (f" on {module_id}" if module_id else ""),
             )
         if module_id is None:
             try:
                 value = self.app().peek_stream(name, timeout)
             except LookupError as error:
-                raise ApiError(404, str(error))
+                raise ApiError(HTTPStatus.NOT_FOUND, str(error))
         else:
             try:
                 value = self._handle(module_id, self.module(None, module_id)).peek_stream(
                     name, timeout
                 )
             except TimeoutError:
-                raise ApiError(500, f"{module_id}/peek_stream didn't answer in time")
+                raise ApiError(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    f"{module_id}/peek_stream didn't answer in time",
+                )
             if isinstance(value, PeekNotFound):
-                raise ApiError(404, f"{module_id} has no stream {name}")
+                raise ApiError(HTTPStatus.NOT_FOUND, f"{module_id} has no stream {name}")
         if value is None:
-            raise ApiError(504, f"{name} sent nothing within {timeout} s")
+            raise ApiError(HTTPStatus.GATEWAY_TIMEOUT, f"{name} sent nothing within {timeout} s")
         try:
             encoded = jsonable_encoder(value)
         except ValueError:  # jsonable_encoder's error for a value with no fields it can read (no __dict__, not iterable)

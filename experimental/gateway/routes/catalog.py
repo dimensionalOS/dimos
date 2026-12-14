@@ -311,7 +311,7 @@ async def module(state: GatewayState, name: str) -> dict[str, Any]:
 async def hardware_module(state: State, name: str) -> dict[str, Any]:
     found = await importable_module(state, name)
     if "hardware" not in found.get("traits", []):
-        raise ApiError(404, f"{name} is not a hardware module")
+        raise ApiError(HTTPStatus.NOT_FOUND, f"{name} is not a hardware module")
     return found
 
 
@@ -347,7 +347,7 @@ async def module_hardware_file(state: GatewayState, name: str, path: str) -> Res
     found = await hardware_module(state, name)
     data = (await state.introspected(["hardware_files", found["class"], path]))["files"][path]
     if data is None:
-        raise ApiError(404, f"{name}'s USD names no file {path}")
+        raise ApiError(HTTPStatus.NOT_FOUND, f"{name}'s USD names no file {path}")
     return Response(
         base64.b64decode(data),
         media_type=mimetypes.guess_type(path)[0] or "application/octet-stream",

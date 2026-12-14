@@ -70,8 +70,6 @@ FIELDS: dict[str, dict[str, str]] = {
         "kwargs": "transport.kwargs",
     },
 }
-# (class, field) left out, and why; empty: everything stored is served
-NOT_SERIALIZED: dict[tuple[str, str], str] = {}
 ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
 
 
@@ -81,9 +79,7 @@ class UnsupportedError(TypeError):
 
 def _check_fields(item: Any) -> None:
     """Raise when a blueprint dataclass stores a field FIELDS doesn't name: a field dimos added that isn't served yet."""
-    known = set(FIELDS.get(type(item).__name__, {})) | {
-        field for owner, field in NOT_SERIALIZED if owner == type(item).__name__
-    }
+    known = set(FIELDS.get(type(item).__name__, {}))
     unknown = sorted({field.name for field in dataclasses.fields(item)} - known)
     if unknown:
         raise UnsupportedError(f"no serialization for {type(item).__name__}'s {', '.join(unknown)}")
@@ -176,7 +172,7 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
         # a plain object (a message, a pose): its public attributes
         return {"$type": _path(type(value)), "fields": fields(attributes)}
     raise UnsupportedError(
-        f"no serialization for a {_path(type(value))} value: {ADDRESS.sub('', repr(value))[:200]}"
+        f"no serialization for a {_path(type(value))} value: {ADDRESS.sub('', repr(value))}"
     )
 
 

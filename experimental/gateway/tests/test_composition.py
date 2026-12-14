@@ -37,7 +37,6 @@ from dimos.spec.utils import Spec
 from experimental.gateway import constants
 from experimental.gateway.composition import (
     FIELDS,
-    NOT_SERIALIZED,
     UnsupportedError,
     composition,
     tagged,
@@ -63,12 +62,10 @@ CLASSES = {
 }
 
 
-def test_every_stored_field_is_served_or_excluded_with_a_reason() -> None:
+def test_every_stored_field_is_served() -> None:
     assert set(CLASSES) == set(FIELDS)
     for name, cls in CLASSES.items():
-        stored = {field.name for field in dataclasses.fields(cls)}
-        excluded = {field for owner, field in NOT_SERIALIZED if owner == name}
-        assert stored == set(FIELDS[name]) | excluded, name
+        assert {field.name for field in dataclasses.fields(cls)} == set(FIELDS[name]), name
 
 
 def test_every_blueprint_operation_is_served() -> None:
