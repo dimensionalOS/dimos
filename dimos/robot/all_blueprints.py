@@ -415,6 +415,7 @@ all_modules = {
     "sim-hardware-module": "dimos.sim2.hardware.SimHardwareModule",
     "sim-imu-module": "dimos.sim2.sensors.imu.module.SimImuModule",
     "sim-joint-encoder-module": "dimos.sim2.sensors.encoder.module.SimJointEncoderModule",
+    "sim-lidar-module": "dimos.sim2.sensors.lidar.module.SimLidarModule",
     "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
     "sim-module": "dimos.sim2.module.SimModule",
     "sim-scene": "dimos.sim2.scene.SimScene",
