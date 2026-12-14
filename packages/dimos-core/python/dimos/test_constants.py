@@ -38,6 +38,7 @@ def _run(code: str, tmp_path: Path, *path: Path) -> str:
     [
         ("repo/dimos", "repo", "repo", True),
         ("repo/packages/dimos-core/python/dimos", "repo", "repo", True),
+        ("copy/packages/dimos-core/python/dimos", None, "copy", False),
         ("site-packages/dimos", None, "site-packages", False),
         (
             "repo/.venv/lib/python3.12/site-packages/dimos",
@@ -46,7 +47,7 @@ def _run(code: str, tmp_path: Path, *path: Path) -> str:
             False,
         ),
     ],
-    ids=["checkout", "workspace-member", "wheel", "venv-in-another-repository"],
+    ids=["checkout", "workspace-member", "source-copy", "wheel", "venv-in-another-repository"],
 )
 def test_project_root_is_the_checkout_or_the_install_folder(
     tmp_path: Path, package_dir: str, git_dir: str | None, root: str, is_checkout: bool
