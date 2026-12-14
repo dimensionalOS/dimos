@@ -48,6 +48,7 @@ class Dex1Config(HardwareModuleConfig, ConnectionConfig):
     source: str = "dex1"
     side: Literal["left", "right"]
     network_interface: str = "eth0"
+    feedback_only: bool = False
     domain_id: int = Field(default=0, ge=0)
     joint_commands: dict[str, tuple[Interface, ...]] = {"finger_1": (Interface.POSITION,)}
     calibration: Dex1Calibration = Field(default_factory=Dex1Calibration)
@@ -81,6 +82,8 @@ class Dex1Base(HardwareModule, ConnectionModule):
             self._reading = (q, dq, tau, time.monotonic())
 
     def write(self, values: Values) -> None:
+        if self.config.feedback_only:
+            raise RuntimeError("Dex1 is configured for feedback only")
         if self._estopped:
             raise RuntimeError("Dex1 emergency stop is latched; restart the stack")
         now = time.monotonic()
@@ -110,6 +113,8 @@ class Dex1Base(HardwareModule, ConnectionModule):
 
     def halt(self) -> None:
         self._target = None
+        if self.config.feedback_only:
+            return
         # The vendor service ignores DDS mode. Zero every effort term now;
         # its own 1 s subscriber timeout subsequently switches to BRAKE.
         self._send(0.0, 0.0, 0.0)
@@ -127,6 +132,8 @@ class Dex1Base(HardwareModule, ConnectionModule):
         return True
 
     async def handle_gripper_command(self, message: Float32) -> None:
+        if self.config.feedback_only:
+            return
         motor = self.config.calibration.opening_position(message.data)
         self.command(
             {
@@ -137,6 +144,8 @@ class Dex1Base(HardwareModule, ConnectionModule):
         )
 
     async def handle_position_command(self, message: JointState) -> None:
+        if self.config.feedback_only:
+            return
         expected = f"{self.config.source}/finger_1"
         if list(message.name) != [expected] or len(message.position) != 1:
             raise ValueError(f"Dex1 commands need exactly one position for {expected}")
@@ -150,39 +159,44 @@ class Dex1Base(HardwareModule, ConnectionModule):
             publishing.cancel()
             await asyncio.gather(publishing, return_exceptions=True)
 
+    def feedback(self, after: float) -> tuple[float, JointState, JointState] | None:
+        """One shaft sample and its corresponding two-finger projection."""
+        with self._reading_lock:
+            reading = self._reading
+        if reading is None or reading[3] <= after:
+            return None
+        q, dq, tau, captured = reading
+        stamp = time.time() - (time.monotonic() - captured)
+        source = self.config.source
+        calibration = self.config.calibration
+        motor = JointState(
+            ts=stamp, name=[f"{source}/motor"], position=[q], velocity=[dq], effort=[tau]
+        )
+        fingers = JointState(
+            ts=stamp,
+            name=[f"{source}/{name}" for name in FINGER_NAMES],
+            position=[calibration.finger_position(q)] * 2,
+            velocity=[dq * calibration.meters_per_radian] * 2,
+        )
+        return captured, motor, fingers
+
     async def _publish_readings(self) -> None:
         previous = 0.0
         while True:
-            with self._reading_lock:
-                reading = self._reading
-            if reading is not None and reading[3] > previous:
-                q, dq, tau, previous = reading
-                stamp = time.time() - (time.monotonic() - previous)
-                source = self.config.source
-                calibration = self.config.calibration
-                self.motor_state.publish(
-                    JointState(
-                        ts=stamp,
-                        name=[f"{source}/motor"],
-                        position=[q],
-                        velocity=[dq],
-                        effort=[tau],
-                    )
-                )
-                positions = dict.fromkeys(FINGER_NAMES, calibration.finger_position(q))
-                self.joint_state.publish(
-                    JointState(
-                        ts=stamp,
-                        name=[f"{source}/{name}" for name in FINGER_NAMES],
-                        position=list(positions.values()),
-                        velocity=[dq * calibration.meters_per_radian] * 2,
-                    )
-                )
+            sample = self.feedback(previous)
+            if sample:
+                previous, motor, fingers = sample
+                stamp = motor.ts
+                self.motor_state.publish(motor)
+                self.joint_state.publish(fingers)
                 edges = self.tf_usd.moving_transforms(
-                    {f"{name}_joint": position for name, position in positions.items()}
+                    {
+                        f"{name}_joint": position
+                        for name, position in zip(FINGER_NAMES, fingers.position, strict=True)
+                    }
                 )
                 self.tf.publish(TFMessage(*self._usd_edges_as_namespaced_transforms(edges, stamp)))
-            if reading is None or time.monotonic() - reading[3] > self.config.feedback_timeout_s:
+            if not previous or time.monotonic() - previous > self.config.feedback_timeout_s:
                 with self._hardware_lock:
                     if self._target is not None:
                         self.halt()

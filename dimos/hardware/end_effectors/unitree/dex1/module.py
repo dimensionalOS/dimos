@@ -45,8 +45,9 @@ class Dex1(Dex1Base):
         channel.ChannelFactoryInitialize(self.config.domain_id, self.config.network_interface)
         prefix = f"rt/dex1/{self.config.side}"
         try:
-            self._publisher = channel.ChannelPublisher(f"{prefix}/cmd", dds_.MotorCmds_)
-            self._publisher.Init()
+            if not self.config.feedback_only:
+                self._publisher = channel.ChannelPublisher(f"{prefix}/cmd", dds_.MotorCmds_)
+                self._publisher.Init()
             self._subscriber = channel.ChannelSubscriber(f"{prefix}/state", dds_.MotorStates_)
             self._subscriber.Init(self._receive, 1)
         except Exception:

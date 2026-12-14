@@ -214,3 +214,19 @@ def test_stop_closes_publisher_even_if_subscriber_close_fails(device):
         module.stop()
     publisher.Close.assert_called_once()
     module.stop()
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_feedback_only_has_no_publisher_even_on_stop(channels, side):
+    module = _gripper(side=side, feedback_only=True)
+    try:
+        module.connect()
+        channels.ChannelSubscriber.assert_called_once()
+        reading(module, 1.0)
+        with pytest.raises(RuntimeError, match="feedback only"):
+            module.write(target(module, 2.0))
+        module.set_estop(True)
+        module.halt()
+    finally:
+        module.stop()
+    channels.ChannelPublisher.assert_not_called()
