@@ -58,6 +58,12 @@ def Xform "world" {
     def Cube "hull" {
         double size = 1.1
     }
+    def Xform "spawns" {
+        uniform token purpose = "guide"
+        def Cube "volume" {
+            double size = 2
+        }
+    }
 }
 """)
     source = tmp_path / "world.usda"
@@ -72,6 +78,6 @@ def Xform "world" (prepend references = @geometry.usda@</world>) {
     world = UsdModel.from_file(source)
     physical = build_scene(world).compile()
     optical = build_scene(world, kinematic=True).compile()
-    assert physical.ngeom == 2
+    assert physical.ngeom == 3
     assert optical.ngeom == 1
     assert optical.geom(0).name.endswith("/visible")

@@ -59,13 +59,14 @@ def build_scene(
                 remove.append(prim.GetPath())
             elif prim.IsA(pxr.UsdGeom.Gprim):
                 group = prim.GetAttribute("mjc:group").Get()
-                if pxr.UsdGeom.Imageable(
-                    prim
-                ).ComputeVisibility() == pxr.UsdGeom.Tokens.invisible or (
-                    group is not None and group >= 3
+                imageable = pxr.UsdGeom.Imageable(prim)
+                if (
+                    imageable.ComputeVisibility() == pxr.UsdGeom.Tokens.invisible
+                    or imageable.ComputePurpose() == pxr.UsdGeom.Tokens.guide
+                    or (group is not None and group >= 3)
                 ):
-                    # Query scenes contain optical surfaces. Hidden collision
-                    # hulls remain in physics, but need no render/raycast resources.
+                    # Spawn volumes and other guides can be inherited through
+                    # references. They must never occlude cameras or lidar.
                     remove.append(prim.GetPath())
         # Deactivation also hides geometry contributed by referenced layers;
         # deleting only the local spec would expose that weaker geometry again.
