@@ -72,14 +72,3 @@ xarm_sim = autoconnect(
         gripper_range=(0.85, 0.0),
     ),
 )
-
-# A trained policy drives arm and gripper through the coordinator's joint_trajectory task
-# (arm/joint1..7 and arm/drive_joint, 0 open to 0.85 rad closed). The eval adds the policy.
-xarm_sim_policy = autoconnect(
-    xarm_coordinator(
-        "xarm7",
-        simulated=True,
-        sim_module_kwargs={**_xarm7_sim_kwargs, "base_frame_id": "world"},
-        publish_frame_poses=True,
-    ),
-)
