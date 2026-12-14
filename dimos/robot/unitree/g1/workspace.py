@@ -26,7 +26,7 @@ from typing_extensions import Self
 
 from dimos.control.calibration.contact import ContactFit
 from dimos.control.holosoma.kinematics import KeypointKinematics
-from dimos.control.holosoma.policy import FloatArray
+from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.manipulation.grasping.tote import PICKUP_XY, TableFixture
 from dimos.manipulation.surfaces import WorkSurface
@@ -263,7 +263,10 @@ class WorkspaceTracker:
         self._load: deque[tuple[float, FloatArray, Rotation]] = deque(maxlen=32)
         self._yaw = Rotation.from_euler("z", calibration.imu_yaw_rad)
 
-    def pelvis(self, marker: TagPose, imu: Imu, joints: JointState) -> Odometry:
+    def body_measurements(
+        self, marker: TagPose, imu: Imu, joints: JointState
+    ) -> tuple[Rotation, KeypointPoses]:
+        """Return the raw IMU attitude and encoder FK at the torso exposure."""
         if (
             imu.frame_id != self.pelvis_frame
             or not np.isfinite([marker.ts, imu.ts, joints.ts]).all()
@@ -282,8 +285,11 @@ class WorkspaceTracker:
             or abs(np.linalg.norm(orientation) - 1) > 0.001
         ):
             raise ValueError("Invalid pelvis or joint measurement")
-        body = self._yaw * Rotation.from_quat(orientation)
-        local = self.fk.local(q)
+        return Rotation.from_quat(orientation), self.fk.local(q)
+
+    def pelvis(self, marker: TagPose, imu: Imu, joints: JointState) -> Odometry:
+        attitude, local = self.body_measurements(marker, imu, joints)
+        body = self._yaw * attitude
         torso = body * Rotation.from_quat(local.orientations[1], scalar_first=True)
         if (marker.rotation.inv() * torso).magnitude() > 0.12:
             raise ValueError("Optical torso orientation disagrees with waist encoders and IMU")

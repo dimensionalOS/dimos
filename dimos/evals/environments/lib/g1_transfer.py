@@ -17,10 +17,12 @@
 
 import argparse
 import hashlib
+import math
 from pathlib import Path
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
+from scipy.spatial.transform import Rotation
 
 from dimos.control.calibration.contact import ContactBench, fit_contact
 from dimos.evals.environments.g1_kitchen import HZ, POLICY, SOLVES, KitchenConfig
@@ -32,13 +34,19 @@ from dimos.imitation.dataprep.schema import Episode
 from dimos.manipulation.grasping.tote import TableFixture
 from dimos.memory.store.base import Store
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.perception.fiducial.registration import (
     CameraIntrinsics,
     Correspondence,
     register_camera,
 )
-from dimos.perception.fiducial.rgbd import MarkerSurvey
-from dimos.robot.unitree.g1.workspace import WorkspaceCalibration, WorkspaceFit, WorkspaceMounts
+from dimos.perception.fiducial.rgbd import DepthFiducials, MarkerSurvey
+from dimos.robot.unitree.g1.workspace import (
+    WorkspaceCalibration,
+    WorkspaceFit,
+    WorkspaceMounts,
+    WorkspaceTracker,
+)
 from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
 
 MAX_COMMAND_GAP_S = 0.030
@@ -62,6 +70,108 @@ class WorkspaceEvidence(BenchEvidence):
     check_points: tuple[Correspondence, ...]
 
 
+def _recorded_camera(store: Store) -> CameraInfo:
+    required = {"workspace_camera_info", "workspace_color", "workspace_depth"}
+    if missing := required - set(store.list_streams()):
+        raise ValueError(
+            f"Record lossless workspace images and intrinsics. Missing {sorted(missing)}"
+        )
+    metadata = iter(store.streams["workspace_camera_info"])
+    first = next(metadata, None)
+    if first is None or not isinstance(first.data, CameraInfo):
+        raise ValueError("Missing camera intrinsics in the recording")
+    info = first.data
+    view = CameraIntrinsics.from_info(info)
+    if any(m.data.frame_id != info.frame_id or not view.matches(m.data) for m in metadata):
+        raise ValueError("The camera changed during registration")
+    return info
+
+
+class HeadingFit(BaseModel):
+    """Stationary, camera-to-IMU yaw fit. The second half only checks the first."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    imu_frame: str
+    imu_yaw_rad: float
+    fit_frames: int
+    check_frames: int
+    missed_frames: int
+    check_yaw_error_rad: float
+    max_attitude_error_rad: float
+    max_marker_motion_m: float
+
+    @classmethod
+    def measure(cls, store: Store, rig: WorkspaceCalibration, layout: TableFixture) -> "HeadingFit":
+        """Estimate the one unknown heading from the tag and capture-aligned waist FK."""
+        info = _recorded_camera(store)
+        if not rig.intrinsics or not rig.intrinsics.matches(info):
+            raise ValueError("Use the registered camera for the heading check")
+        if not {"imu", "joint_state"}.issubset(store.list_streams()):
+            raise ValueError("Record the body IMU and joint encoders during the heading check")
+        sensor = DepthFiducials(
+            info, rig.camera.transform(), rig.tag_size_m, depth_bias_m=rig.camera.depth_bias_m
+        )
+        color = store.streams["workspace_color"]
+        pairs = color.align(store.streams["workspace_depth"], tolerance=0.005)
+        body = pairs.align(store.streams["imu"], tolerance=0.012)
+        synced = body.align(store.streams["joint_state"], tolerance=0.012)
+        tracker = None
+        rotations: list[Rotation] = []
+        centers: list[Array] = []
+        stamps: list[float] = []
+        for sample in synced:
+            images, inertial = sample.data[0].data
+            rgb, depth = images.data
+            tags = sensor.measure(rgb.data, depth.data, groups=(frozenset({rig.torso.marker_id}),))
+            marker = tags.get(rig.torso.marker_id)
+            if marker is None:
+                continue
+            imu = inertial.data
+            if tracker is None:
+                if imu.frame_id.split("/")[-1] != "base_link":
+                    raise ValueError("Use the body IMU at base_link for the heading check")
+                tracker = WorkspaceTracker(rig, layout, imu.frame_id)
+            attitude, local = tracker.body_measurements(marker, imu, sample.data[1].data)
+            if np.linalg.norm(tuple(imu.angular_velocity)) > 0.1:
+                raise ValueError("Keep the body stationary during the heading check")
+            waist = Rotation.from_quat(local.orientations[1], scalar_first=True)
+            rotations.append(marker.rotation * (attitude * waist).inv())
+            centers.append(marker.position_m)
+            stamps.append(marker.ts)
+
+        count = len(rotations)
+        missed = color.count() - count
+        if tracker is None or count < 20 or missed > count / 4:
+            raise ValueError("Need at least 20 synchronized torso detections and 80% coverage")
+        if stamps[-1] - stamps[0] < 0.5 or np.any(np.diff(stamps) <= 0):
+            raise ValueError("Heading check needs ordered exposures over at least half a second")
+        split = count // 2
+        # The nearest rotation about the vertical axis maximizes trace(Rz.T @ R).
+        # Sum the sine and cosine terms before atan2 to preserve wraparound.
+        offsets = Rotation.concatenate(rotations)
+        r = offsets.as_matrix()
+        y, x = r[:, 1, 0] - r[:, 0, 1], r[:, 0, 0] + r[:, 1, 1]
+        yaw = float(np.arctan2(y[:split].sum(), x[:split].sum()))
+        check = float(np.arctan2(y[split:].sum(), x[split:].sum()))
+        errors = (Rotation.from_euler("z", -yaw) * offsets).magnitude()
+        shift = float(
+            np.linalg.norm(np.asarray(centers) - np.mean(centers[:split], axis=0), axis=1).max()
+        )
+        drift = abs(math.remainder(check - yaw, math.tau))
+        if shift > 0.015 or drift > 0.03 or errors.max() > 0.12:
+            raise ValueError("Unstable heading or tilted tag. Check the mount and repeat at rest")
+        return cls(
+            imu_frame=tracker.pelvis_frame,
+            imu_yaw_rad=yaw,
+            fit_frames=split,
+            check_frames=count - split,
+            missed_frames=missed,
+            check_yaw_error_rad=drift,
+            max_attitude_error_rad=float(errors.max()),
+            max_marker_motion_m=shift,
+        )
+
+
 class BoardCapture(BenchEvidence):
     """Surveyed locations for the printed markers in a short recorded RGB-D take."""
 
@@ -70,34 +180,19 @@ class BoardCapture(BenchEvidence):
     def measure(self, store: Store) -> WorkspaceEvidence:
         if self.rig.marker_ids & (self.markers.fit.keys() | self.markers.check.keys()):
             raise ValueError("Keep the body and object tags separate from stationary survey marks")
-        missing = {"workspace_camera_info", "workspace_color", "workspace_depth"} - set(
-            store.list_streams()
-        )
-        if missing:
-            raise ValueError(
-                f"Record lossless workspace images and intrinsics. Missing {sorted(missing)}"
-            )
-        metadata = iter(store.streams["workspace_camera_info"])
-        first = next(metadata, None)
-        if first is None:
-            raise ValueError("Missing camera intrinsics in the recording")
-        view = CameraIntrinsics.from_info(first.data)
-        if any(
-            m.data.frame_id != first.data.frame_id or not view.matches(m.data) for m in metadata
-        ):
-            raise ValueError("The camera changed during registration")
+        info = _recorded_camera(store)
         paired = store.streams["workspace_color"].align(
             store.streams["workspace_depth"], tolerance=0.005
         )
         fit, check = self.markers.measure(
-            first.data, ((row.data[0].data, row.data[1].data) for row in paired)
+            info, ((row.data[0].data, row.data[1].data) for row in paired)
         )
         return WorkspaceEvidence(
             rig=self.rig,
             bench=self.bench,
             bench_check=self.bench_check,
-            optical_frame=first.data.frame_id,
-            intrinsics=view,
+            optical_frame=info.frame_id,
+            intrinsics=CameraIntrinsics.from_info(info),
             calibration_points=fit,
             check_points=check,
         )
@@ -194,7 +289,7 @@ class TransferFit(WorkspaceFit):
                 gyro_rad_s=0,
                 heading_offset_rad=-self.rig.imu_yaw_rad,
             )
-            if self.rig.source == "measured"
+            if self.rig.source == "measured" or self.rig.imu_yaw_rad != 0
             else None,
             dynamics=LoadDynamics(
                 mass_kg=self.contact.mass_kg,
@@ -338,6 +433,12 @@ def main() -> None:
     timing.add_argument("recording", type=Path)
     timing.add_argument("delivery", type=Path)
     timing.add_argument("output", type=Path)
+    for mode in (capture, sensors):
+        mode.add_argument(
+            "--heading",
+            type=Path,
+            help="Fit IMU heading from a separate stationary RGB-D and body recording",
+        )
     for mode in (capture, sensors, fit):
         mode.add_argument("measurements", type=Path)
         mode.add_argument("layout", type=Path)
@@ -367,7 +468,16 @@ def main() -> None:
             raise ValueError(", ".join(issues))
         if report.rig.survey_sha256 != layout.survey_sha256:
             raise ValueError("Calibration belongs to another workspace")
+        heading = None
+        if args.heading:
+            with SqliteStore(path=args.heading, read_only=True) as db:
+                heading = HeadingFit.measure(db, report.rig, layout)
+            mounts = measurements.rig.model_copy(update={"imu_yaw_rad": heading.imu_yaw_rad})
+            measurements = measurements.model_copy(update={"rig": mounts})
+            report = identify_workspace(measurements)
         args.output.mkdir(parents=True, exist_ok=False)
+        if heading:
+            (args.output / "heading.json").write_text(heading.model_dump_json(indent=2) + "\n")
         (args.output / "rig.json").write_text(report.model_dump_json(indent=2) + "\n")
         (args.output / "measurements.json").write_text(
             measurements.model_dump_json(indent=2) + "\n"

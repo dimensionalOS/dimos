@@ -16,6 +16,7 @@
 """Calibrate from real recording types. Verify the parameters used by the next run."""
 
 import hashlib
+import math
 from pathlib import Path
 from queue import Queue
 
@@ -25,6 +26,7 @@ from reactivex.scheduler import ThreadPoolScheduler
 from scipy.spatial.transform import Rotation
 
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.policy_record import PolicyCommandRecord
 from dimos.evals.environments.g1_kitchen import (
     HZ,
@@ -36,6 +38,7 @@ from dimos.evals.environments.g1_kitchen import (
 )
 from dimos.evals.environments.lib.g1_transfer import (
     BoardCapture,
+    HeadingFit,
     TransferFit,
     identify_transfer,
     identify_workspace,
@@ -45,17 +48,28 @@ from dimos.evals.suites.g1_workspace import CAMERA, FIRST, MEASUREMENTS, SECOND
 from dimos.imitation.dataprep.schema import Episode
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
+from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.fiducial.rgbd import MarkerSurvey
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
     G1SonicRecorder,
     unitree_g1_sonic_wbc,
 )
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.robot.unitree.g1.workspace import WorkspaceEstimate, WorkspaceFit, WorkspaceReading
+from dimos.robot.unitree.g1.workspace import (
+    WorkspaceEstimate,
+    WorkspaceFit,
+    WorkspaceReading,
+    simulated_calibration,
+)
 from dimos.simulation.scenes.kitchen_living._test_optics import OverheadCamera
+from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
 
 
 def test_unseen_plant_geometry_is_excluded_from_the_review_and_camera_binding() -> None:
@@ -236,6 +250,10 @@ def test_timing_and_bench_results_become_replay_parameters(tmp_path: Path) -> No
     fit.export(tmp_path / "result", rollout)
     frozen = KitchenConfig.model_validate_json((tmp_path / "result/delivery.json").read_bytes())
     assert frozen == rollout
+    aligned = fit.model_copy(update={"rig": fit.rig.model_copy(update={"imu_yaw_rad": 0.93})})
+    replay = aligned.delivery(FIRST, CAMERA)
+    assert replay.feedback_noise and replay.feedback_noise.heading_offset_rad == -0.93
+    assert replay.calibration and replay.calibration.imu_yaw_rad == 0.93
     assert (frozen.delay_steps, frozen.hand_delay) == (3, 1)
     assert frozen.dynamics and frozen.dynamics.mass_kg == pytest.approx(0.92, abs=0.003)
     assert frozen.dynamics.sliding_coefficient == pytest.approx(0.9, abs=0.003)
@@ -394,3 +412,60 @@ def test_registration_cannot_use_operator_tags_or_validation_duplicates() -> Non
     coordinates = {i: (float(i), 0.0, 0.0) for i in range(4)}
     with pytest.raises(ValueError, match="separate"):
         MarkerSurvey(tag_size_m=0.135, fit=coordinates, check=coordinates)
+
+
+@pytest.mark.parametrize("drift", [0.0, 0.075])
+def test_heading_fits_waist_and_body_and_rejects_late_drift(tmp_path: Path, drift: float) -> None:
+    # Fit across the -pi/+pi cut. The displayed tag includes the known waist
+    # articulation but the IMU does not. Reversing encoder order must be harmless.
+    camera = OverheadCamera(OpticalNoise(seed=5, jitter_px=0.07, missing_fraction=0.04))
+    rig = simulated_calibration(FIRST).model_copy(
+        update={"intrinsics": CameraIntrinsics.from_info(camera.info)}
+    )
+    q = np.sin(np.arange(29)) * 0.085
+    actual = Rotation.from_euler("z", 0.65)
+    torso = KeypointKinematics().world(
+        q, np.array([-0.25, 0.25, 0.78]), actual.as_quat(scalar_first=True)
+    )
+    turn = Rotation.from_quat(torso.orientations[1], scalar_first=True)
+    tag = torso.positions[1] + turn.apply(rig.torso.offset_m)
+    target = np.pi - 0.002
+    path = tmp_path / "stationary.db"
+    with SqliteStore(path=path) as store:
+        store.stream("workspace_camera_info", CameraInfo, codec="lcm").append(
+            camera.info.with_ts(1), ts=1.0
+        )
+        color = store.stream("workspace_color", Image, codec="lz4+lcm")
+        depth = store.stream("workspace_depth", Image, codec="lz4+lcm")
+        inertial = store.stream("imu", Imu, codec="lcm")
+        joints = store.stream("joint_state", JointState, codec="lcm")
+        for i in range(24):
+            stamp = 10 + i / 30
+            c, d = camera.capture(stamp, i / 30, {rig.torso.marker_id: (tag, turn)})
+            yaw = target + (drift if i >= 12 else 0) + (-1) ** i * 0.006
+            raw = Rotation.from_euler("z", -yaw) * actual
+            color.append(c, ts=stamp)
+            depth.append(d, ts=stamp)
+            inertial.append(
+                Imu(
+                    ts=stamp - 0.003,
+                    frame_id="main/base_link",
+                    orientation=Quaternion(*raw.as_quat()),
+                ),
+                ts=stamp - 0.003,
+            )
+            joints.append(
+                JointState(ts=stamp + 0.004, name=G1_JOINT_NAMES[::-1], position=list(q[::-1])),
+                ts=stamp + 0.004,
+            )
+    with SqliteStore(path=path, read_only=True) as db:
+        if drift:
+            with pytest.raises(ValueError, match="Unstable heading"):
+                HeadingFit.measure(db, rig, FIRST)
+            return
+        fit = HeadingFit.measure(db, rig, FIRST)
+    assert fit.fit_frames == fit.check_frames == 12
+    assert fit.missed_frames == 0
+    assert abs(math.remainder(fit.imu_yaw_rad - target, math.tau)) < 0.02
+    assert fit.check_yaw_error_rad < 0.015
+    assert fit.max_marker_motion_m < 0.01
