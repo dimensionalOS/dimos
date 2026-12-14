@@ -19,6 +19,7 @@ import sys
 from typing import Any
 
 from packaging.requirements import Requirement
+from packaging.version import Version
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -39,12 +40,18 @@ def _project() -> Any:
 
 def test_server_json_matches_pyproject() -> None:
     server, project = _server(), _project()
-    assert server["version"] == project["version"], "Set version in server.json to the release"
+    if "Private :: Do Not Upload" in project["classifiers"]:
+        # dimos is not released anymore, so server.json keeps its last release on PyPI.
+        assert Version(server["version"]) < Version(project["version"]), (
+            "server.json names the last release of dimos on PyPI"
+        )
+    else:
+        assert server["version"] == project["version"], "Set version in server.json to the release"
     (package,) = server["packages"]
     assert (package["registryType"], package["identifier"], package["version"]) == (
         "pypi",
         project["name"],
-        project["version"],
+        server["version"],
     ), "Point the package in server.json at the PyPI release"
     (requirement,) = [
         Requirement(argument["value"])

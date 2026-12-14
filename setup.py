@@ -20,7 +20,7 @@ import struct
 import sys
 
 from pybind11.setup_helpers import Pybind11Extension, build_ext
-from setuptools import find_packages, setup
+from setuptools import setup
 from setuptools.command.build_py import build_py as _build_py
 
 
@@ -95,7 +95,7 @@ def generate_lcm_messages():
     generator.generate(here / "dimos" / "msgs" / "raw")
 
 
-# Before find_packages(), so the generated packages ship in the wheel.
+# Before setup(), so the generated packages ship in the wheel.
 generate_lcm_messages()
 
 
@@ -181,8 +181,8 @@ ext_modules = [
     ),
 ]
 
+# The packages are listed in [tool.setuptools.packages.find] of pyproject.toml.
 setup(
-    packages=find_packages(),
     package_dir={"": "."},
     ext_modules=ext_modules,
     cmdclass={"build_ext": build_ext, "build_py": build_py},
