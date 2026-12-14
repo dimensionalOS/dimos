@@ -442,9 +442,18 @@ def test_usb_wrist_images_have_distinct_recorded_topics_and_explicit_devices(mon
     recorder = next(
         atom for atom in bp.active_blueprints if atom.module.__name__ == "G1SonicRecorder"
     )
-    inputs = {
-        port.name for port in recorder.streams if port.direction == "in" and port.type is Image
-    }
+    # Image declarations include optional survey streams. Verify the actual
+    # recording subscriptions for the ordinary hardware composition.
+    module = recorder.module(**recorder.kwargs)
+    try:
+        active = module._data_ports()
+        inputs = {
+            port.name
+            for port in recorder.streams
+            if port.direction == "in" and port.type is Image and port.name in active
+        }
+    finally:
+        module.stop()
     assert inputs == {"color_image", "left_wrist_image", "right_wrist_image"}
     for side in ("left", "right"):
         name = f"{side}_wrist"
@@ -476,10 +485,6 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
     monkeypatch, mocker, policy, scene, scene_module, world_frame
 ):
     monkeypatch.setattr(global_config, "transport", "zenoh")
-    mocker.patch(
-        "dimos.sim2.scene.SpawnMounts.__getattr__",
-        return_value=Mount(f"{world_frame}/spawns/main", "main"),
-    )
     mocker.patch(
         "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
     )
@@ -514,9 +519,15 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
     assert all(atom.kwargs["shared_renderer"] for atom in cameras)
     renderers = [atom for atom in bp.active_blueprints if atom.module is CameraRenderModule]
     assert len(renderers) == 1
-    assert {f"main/{name}" for name in renderers[0].kwargs["cameras"]} == {
-        atom.name for atom in cameras
+    requests = {
+        name[1:] if name.startswith("/") else f"main/{name}"
+        for name in renderers[0].kwargs["cameras"]
     }
+    expected = {atom.name for atom in cameras}
+    if scene == "kitchen_living" and policy == "holosoma_global_mocap":
+        expected.add("overhead/simcameramodule")
+    assert requests == expected
+    assert requests <= {atom.name for atom in bp.active_blueprints}
     optical_frames = {SimCamera.frame_ids_of(atom)["camera_optical"] for atom in cameras}
     assert optical_frames == {
         f"main/{mount}/camera_optical"

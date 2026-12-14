@@ -21,13 +21,18 @@ import pytest
 
 from dimos.agents.skills.contextual import ContextualSkills
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
     G1SonicRecorder,
     unitree_g1_sonic_wbc,
 )
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.robot.unitree.g1.workspace_localizer import WorkspaceLocalizer
+from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
+from dimos.simulation.scenes.kitchen_living.table import REHEARSAL
 
 
 @pytest.mark.parametrize(
@@ -50,7 +55,11 @@ def test_operator_grippers_reach_one_command_owner(policy: str, coordinated: boo
     assert coordinator.name == "main/ControlCoordinator"
     contextual = [atom for atom in blueprint.blueprints if atom.module is ContextualSkills]
     assert len(contextual) == int(policy == "holosoma_global_mocap")
-    assert len(blueprint.blueprints) == 16 + len(contextual)
+    measured = [
+        a.module for a in blueprint.blueprints if a.module in (WorkspaceLocalizer, SimCameraModule)
+    ]
+    assert set(measured) == ({WorkspaceLocalizer, SimCameraModule} if contextual else set())
+    assert len(blueprint.blueprints) == 16 + len(contextual) + len(measured)
     remap = blueprint.remapping_map
     recorder = next(
         atom for atom in blueprint.blueprints if atom.module.__name__ == "G1SonicRecorder"
@@ -123,12 +132,16 @@ def test_recorder_taps_the_body_and_operator_streams_used_by_control(
     assert recorder.kwargs["record_kitchen_actions"] == (policy == "holosoma_global_mocap")
     if policy == "holosoma_global_mocap":
         skills = next(a for a in bp.blueprints if a.module is ContextualSkills)
-        assert inputs["object_contacts"] is control["object_contacts"] is KitchenFrame
-        assert remap.get((recorder.name, "object_contacts"), "object_contacts") == "object_contacts"
+        assert recorder.kwargs["record_workspace"]
+        assert inputs["workspace_estimate"] is control["workspace_estimate"]
+        assert (
+            remap[(recorder.name, "workspace_estimate")]
+            == remap[(coordinator.name, "workspace_estimate")]
+        )
         assert remap.get((recorder.name, "action_menu"), "action_menu") == remap.get(
             (skills.name, "action_menu"), "action_menu"
         )
-        assert recorder.kwargs["stream_remapping"]["object_contacts"] == "simulator_object_contacts"
+        assert remap[(recorder.name, "comparison_odom")] == "main/comparison_odom"
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -166,3 +179,92 @@ def test_recording_worker_restores_gc_on_stop(tmp_path: Path) -> None:
         assert gc.get_threshold() == (700, *thresholds[1:])
     finally:
         gc.set_threshold(*thresholds)
+
+
+@pytest.mark.parametrize("measured", [True, False])
+def test_surveyed_control_is_distinct_from_the_explicit_oracle_comparison(measured: bool) -> None:
+    choices = {"backend": "mujoco", "scene": "kitchen_living", "policy": "holosoma_global_mocap"}
+    if not measured:
+        choices["localization"] = "truth"
+    bp = unitree_g1_sonic_wbc.solidify(choices=choices)
+    atoms = {a.name: a for a in bp.blueprints}
+    remap = bp.remapping_map
+    control = atoms["main/ControlCoordinator"]
+    task = next(t for t in control.kwargs["tasks"] if t.name == "holosoma_global_mocap")
+    assert remap[(control.name, "g1_odom")] == "odom"
+    assert task.params["root_source"] == ("workspace" if measured else "simulator_truth")
+    assert bool(atoms["simmodule"].kwargs["object_contact_rates"]) is not measured
+    assert bool(atoms["kitchenliving"].kwargs["object_pose_rate_hz"]) is not measured
+    if measured:
+        assert remap[("main/g1dex1bodysim", "odom")] == "main/comparison_odom"
+        assert remap.get(("main/workspacelocalizer", "odom"), "odom") == "odom"
+        assert "/overhead/simcameramodule" in atoms["main/camerarendermodule"].kwargs["cameras"]
+        for source, target in [
+            ("color_image", "workspace_color"),
+            ("depth_image", "workspace_depth"),
+            ("camera_info", "workspace_camera_info"),
+        ]:
+            assert (
+                remap[("main/workspacelocalizer", target)]
+                == remap[("overhead/simcameramodule", source)]
+            )
+        parsed = BlueprintConfigParser(bp).parse(
+            [
+                f"--kitchenliving.table-fixture={REHEARSAL}",
+                f"--main-workspacelocalizer.table-fixture={REHEARSAL}",
+            ],
+            global_overrides={"transport": "zenoh"},
+        )
+        for name in ("kitchenliving", "main/workspacelocalizer"):
+            assert Path(parsed.module_kwargs(name)["table_fixture"]) == REHEARSAL
+        recorder = G1SonicRecorder(record_workspace=True, record_kitchen_actions=True)
+        try:
+            assert {
+                "odom",
+                "comparison_odom",
+                "workspace_estimate",
+                "action_menu",
+            } <= recorder._data_ports().keys()
+            assert "object_contacts" not in recorder._data_ports()
+        finally:
+            recorder.stop()
+    else:
+        assert "main/workspacelocalizer" not in atoms
+        assert remap.get(("main/g1dex1bodysim", "odom"), "odom") == "odom"
+        assert any(p.name == "object_contacts" and p.type is KitchenFrame for p in control.streams)
+
+
+@pytest.mark.parametrize("stage", ["shadow", "supported_stand"])
+def test_hardware_measurements_do_not_mix_with_head_camera_or_activate_hands(stage: str) -> None:
+    choices = {
+        "backend": "real",
+        "policy": "holosoma_global_mocap",
+        "workspace_camera": "realsense",
+    }
+    if stage != "shadow":
+        choices["commissioning"] = stage
+    bp = unitree_g1_sonic_wbc.solidify(choices=choices)
+    atoms = {a.name: a for a in bp.blueprints}
+    assert atoms["g1body"].kwargs["commissioning"] == stage
+    assert atoms["g1body"].kwargs["feedback_rate_hz"] == 500.0
+    assert not atoms["g1body"].kwargs["release_sport_mode"]
+    assert not any(a.module in (SimCameraModule, ContextualSkills) for a in bp.blueprints)
+    hands = [a for a in bp.blueprints if a.module is Dex1]
+    assert len(hands) == 2 and all(a.kwargs["feedback_only"] for a in hands)
+    overhead = "overhead/realsensecamera"
+    assert atoms[overhead].kwargs["align_depth_to_color"]
+    assert atoms[overhead].kwargs["require_metric_rgbd"]
+    assert bp.remapping_map[("realsensecamera", "imu")] == "head_camera_imu"
+    assert bp.remapping_map[(overhead, "imu")] != "imu"
+    assert bp.remapping_map[(overhead, "color_image")] == "workspace_color"
+    assert bp.remapping_map[(overhead, "depth_image")] == "workspace_depth"
+    assert bp.remapping_map[(overhead, "camera_info")] == "workspace_camera_info"
+    parsed = BlueprintConfigParser(bp).parse(
+        [
+            "--realsensecamera.serial-number=12345678",
+            "--overhead-realsensecamera.serial-number=98765432",
+        ],
+        global_overrides={"transport": "zenoh"},
+    )
+    assert parsed.module_kwargs("realsensecamera")["serial_number"] == "12345678"
+    assert parsed.module_kwargs(overhead)["serial_number"] == "98765432"

@@ -71,6 +71,7 @@ from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic
 from dimos.robot.unitree.g1.body import G1Body
 from dimos.robot.unitree.g1.body_sim import G1_ODOM_FRAME, G1_ODOM_TF
+from dimos.robot.unitree.g1.commissioning import CommissioningMode
 from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
@@ -78,6 +79,8 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBo
 from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
+from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
+from dimos.robot.unitree.g1.workspace_localizer import WorkspaceLocalizer
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.devices import on_mount
 from dimos.sim2.livox import LivoxSim
@@ -85,10 +88,20 @@ from dimos.sim2.module import SimModule
 from dimos.sim2.odom_tf import OdomTf
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.scene import SimScene
+from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.sim2.sensors.camera.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
+from dimos.simulation.scenes.kitchen_living.optics import (
+    BODY_TAG,
+    DEFAULT_VIEW,
+    RIM_TAGS,
+    TAG_SIZE_M,
+)
 from dimos.simulation.scenes.kitchen_living.room import KitchenLiving
+from dimos.simulation.scenes.kitchen_living.table import REHEARSAL
 from dimos.simulation.scenes.office_555.room import Office555
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
@@ -98,6 +111,9 @@ from dimos.utils.generic import high_rate_worker_gc
 
 class G1SonicRecorderConfig(RecorderConfig):
     record_kitchen_actions: bool = False
+    record_workspace: bool = False
+    # Lossless synchronized overhead images are for short calibration runs.
+    record_workspace_images: bool = False
     # Full scans are several MB/s. Retain them only for localization replay.
     record_lidar_inputs: bool = False
     db_path: str | Path = Field(
@@ -123,6 +139,11 @@ class G1SonicRecorder(Recorder):
     cmd_vel: In[Twist]
     odom: In[Odometry]
     estimated_odom: In[Odometry]
+    comparison_odom: In[Odometry]
+    workspace_estimate: In[WorkspaceEstimate]
+    workspace_camera_info: In[CameraInfo]
+    workspace_color: In[Image]
+    workspace_depth: In[Image]
     lio_sensor_odometry: In[Odometry]
     lidar: In[PointCloud2]
     lidar_imu: In[Imu]
@@ -157,8 +178,16 @@ class G1SonicRecorder(Recorder):
         if not self.config.record_lidar_inputs:
             ports.pop("lidar", None)
             ports.pop("lidar_imu", None)
-        if not self.config.record_kitchen_actions:
+        if not self.config.record_workspace:
+            ports.pop("comparison_odom", None)
+            ports.pop("workspace_estimate", None)
+            ports.pop("workspace_camera_info", None)
+        if not (self.config.record_workspace and self.config.record_workspace_images):
+            ports.pop("workspace_color", None)
+            ports.pop("workspace_depth", None)
+        if not self.config.record_kitchen_actions or self.config.record_workspace:
             ports.pop("object_contacts", None)
+        if not self.config.record_kitchen_actions:
             ports.pop("action_menu", None)
         return ports
 
@@ -213,13 +242,83 @@ def _usb_wrist_cameras() -> MetaBlueprint:
     )
 
 
+def _station_camera() -> MetaBlueprint:
+    """Fixed RGB-D camera alongside the three views on the G1, in one rendering worker."""
+    lens = DEFAULT_VIEW
+    mount = KitchenLiving.mounts.overhead
+    sensor = CameraConfig(
+        frame_id="workspace_camera_optical",
+        hz=40,
+        width=lens.width,
+        height=lens.height,
+        fx=lens.fx,
+        fy=lens.fy,
+        cx=lens.cx,
+        cy=lens.cy,
+        min_depth_m=0.1,
+        max_depth_m=10,
+    )
+    outputs = {
+        "color_image": "main/workspace_color",
+        "depth_image": "main/workspace_depth",
+        "camera_info": "main/workspace_camera_info",
+    }
+    return on_mount(
+        autoconnect(
+            SimCameraModule.blueprint(
+                attached_to=mount.name,
+                sensor=sensor,
+                renderer_name="main/camerarendermodule",
+            )
+        ).remappings([(SimCameraModule, port, channel) for port, channel in outputs.items()]),
+        mount,
+        shared=set(outputs.values()),
+    )
+
+
+def _workspace_camera() -> MetaBlueprint:
+    """A fixed RGB-D unit on this host or the same three streams from another DimOS host."""
+    camera = (
+        RealSenseCamera.blueprint(
+            frame_id="camera_link",
+            width=1280,
+            height=720,
+            fps=30,
+            align_depth_to_color=True,
+            require_metric_rgbd=True,
+        )
+        .remappings(
+            [
+                (RealSenseCamera, "color_image", "workspace_color"),
+                (RealSenseCamera, "depth_image", "workspace_depth"),
+                (RealSenseCamera, "camera_info", "workspace_camera_info"),
+            ]
+        )
+        .namespace(
+            "overhead",
+            shared={"workspace_color", "workspace_depth", "workspace_camera_info"},
+            share_tf=False,
+        )
+    )
+    return autoconnect(
+        ChoiceAtom(
+            name="workspace_camera",
+            default="stream",
+            choices={"stream": autoconnect(), "realsense": camera},
+        )
+    )
+
+
 def _robot(
     *,
     simulation: bool,
     policy: str = "sonic",
     scene: type[SimScene] = Office555,
     switching: bool = False,
+    commissioning: CommissioningMode | None = None,
 ) -> MetaBlueprint:
+    if bool(commissioning) != (not simulation and policy == "holosoma_global_mocap"):
+        raise ValueError("Measured GlobalMocap hardware requires explicit commissioning")
     if switching and (not simulation or policy != "sonic"):
         raise ValueError("Only stationary SONIC to HGPT simulation switching is qualified")
     body = G1Dex1BodySim if simulation else G1Body
@@ -227,6 +326,7 @@ def _robot(
     spawn = scene.mounts.main if simulation else None
     mounted = spawn.name if spawn is not None else None
     imu_frame = f"{mounted}/base_link" if mounted else "base_link"
+    survey_frame = spawn.frame.partition("/")[0] if spawn is not None else "workspace"
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
     kitchen_actions = simulation and scene is KitchenLiving and policy == "holosoma_global_mocap"
@@ -239,7 +339,12 @@ def _robot(
         mount = getattr(body.mounts, f"{side}_hand")
         hands.append(
             on_mount(
-                hand.blueprint(side=side, source=f"{side}_dex1", attached_to=mount.name).remappings(
+                hand.blueprint(
+                    side=side,
+                    source=f"{side}_dex1",
+                    attached_to=mount.name,
+                    feedback_only=commissioning is not None,
+                ).remappings(
                     [
                         (
                             hand,
@@ -272,104 +377,124 @@ def _robot(
                     **declared_hand.model_dump(include=set(ConnectionConfig.model_fields))
                 )
             )
-    sensors = (
-        autoconnect(
-            CameraRenderModule.blueprint(
-                renderer=MujocoRenderer,
-                cameras=tuple(
-                    f"{mount}/simcamera"
-                    for mount in ("camera", "left_wrist_camera", "right_wrist_camera")
-                ),
-            ),
-            on_mount(
-                SimCamera.blueprint(attached_to=body.mounts.camera.name, shared_renderer=True),
-                body.mounts.camera,
-                shared={"color_image", "camera_info"},
-            ),
-            *(
-                on_mount(
-                    SimCamera.blueprint(
-                        attached_to=getattr(body.mounts, f"{side}_wrist_camera").name,
-                        # Small nominal USB camera housing; physical mass/extrinsics
-                        # still require measurement. Rendering shares one Filament scene.
-                        mass_kg=0.02,
-                        size_m=(0.025, 0.025, 0.02),
-                        shared_renderer=True,
-                    ).remappings(
-                        [
-                            (SimCamera, "color_image", f"{side}_wrist_image"),
-                            (SimCamera, "camera_info", f"{side}_wrist_camera_info"),
-                        ]
-                    ),
-                    getattr(body.mounts, f"{side}_wrist_camera"),
-                    shared={f"{side}_wrist_image", f"{side}_wrist_camera_info"},
-                )
-                for side in ("left", "right")
-            ),
-            OdomTf.blueprint(**G1_ODOM_TF),
-        )
-        if simulation
-        else autoconnect(
-            RealSenseCamera.blueprint(frame_id="camera"),
-            ChoiceAtom(
-                name="wrist_cameras",
-                choices={"off": autoconnect(), "usb": _usb_wrist_cameras()},
-                default="usb",
-            ),
-        )
-    )
-    recording = autoconnect(
-        EpisodeMonitorModule.blueprint(
-            task="G1 SONIC / HGPT simulation comparison"
-            if switching
-            else f"G1 {policy} teleoperation",
-            button_map={"toggle": "A", "discard": "Y"},
-            reserved_button_chords=[["A", "B", "X", "Y"], ["A", "X"]],
-        ),
-        G1SonicRecorder.blueprint(
-            record_tf=True,
-            record_kitchen_actions=kitchen_actions,
-            stream_remapping={"object_contacts": "simulator_object_contacts"},
-            poseless_streams=[
-                "color_image",
-                "left_wrist_image",
-                "right_wrist_image",
-                "camera_info",
-                "left_wrist_camera_info",
-                "right_wrist_camera_info",
-                "joint_state",
-                "imu",
-                "cmd_vel",
-                "odom",
-                "estimated_odom",
-                "lio_sensor_odometry",
-                "lidar",
-                "lidar_imu",
-                "position_command",
-                "motor_command",
-                "policy_command_record",
-                "support_state",
-                "left_cartesian_command",
-                "right_cartesian_command",
-                "head_pose",
-                "left_gripper_command",
-                "right_gripper_command",
-                "left_dex1_position_command",
-                "right_dex1_position_command",
-                "teleop_buttons",
-                "left_motor_state",
-                "right_motor_state",
-                "left_joint_state",
-                "right_joint_state",
-                "status",
-                "action_menu",
-                "object_contacts",
-            ],
-            stream_codecs={"status": "json", "action_menu": "json", "lidar": "lcm"},
-        ),
-    ).remappings([(G1SonicRecorder, "lidar_imu", "lidar/imu")])
 
-    def control(*, estimated_root: bool = False, learned_global: bool = False) -> MetaBlueprint:
+    def sensors(workspace: bool) -> MetaBlueprint:
+        return (
+            autoconnect(
+                CameraRenderModule.blueprint(
+                    renderer=MujocoRenderer,
+                    cameras=tuple(
+                        f"{mount}/simcamera"
+                        for mount in ("camera", "left_wrist_camera", "right_wrist_camera")
+                    )
+                    + (("/overhead/simcameramodule",) if workspace else ()),
+                ),
+                on_mount(
+                    SimCamera.blueprint(attached_to=body.mounts.camera.name, shared_renderer=True),
+                    body.mounts.camera,
+                    shared={"color_image", "camera_info"},
+                ),
+                *(
+                    on_mount(
+                        SimCamera.blueprint(
+                            attached_to=getattr(body.mounts, f"{side}_wrist_camera").name,
+                            # Small nominal USB camera housing; physical mass/extrinsics
+                            # still require measurement. Rendering shares one Filament scene.
+                            mass_kg=0.02,
+                            size_m=(0.025, 0.025, 0.02),
+                            shared_renderer=True,
+                        ).remappings(
+                            [
+                                (SimCamera, "color_image", f"{side}_wrist_image"),
+                                (SimCamera, "camera_info", f"{side}_wrist_camera_info"),
+                            ]
+                        ),
+                        getattr(body.mounts, f"{side}_wrist_camera"),
+                        shared={f"{side}_wrist_image", f"{side}_wrist_camera_info"},
+                    )
+                    for side in ("left", "right")
+                ),
+            )
+            if simulation
+            else autoconnect(
+                RealSenseCamera.blueprint(frame_id="camera").remappings(
+                    [(RealSenseCamera, "imu", "head_camera_imu")]
+                ),
+                ChoiceAtom(
+                    name="wrist_cameras",
+                    choices={"off": autoconnect(), "usb": _usb_wrist_cameras()},
+                    default="usb",
+                ),
+            )
+        )
+
+    def recording(workspace: bool) -> MetaBlueprint:
+        return autoconnect(
+            EpisodeMonitorModule.blueprint(
+                task="G1 SONIC / HGPT simulation comparison"
+                if switching
+                else f"G1 {policy} teleoperation",
+                button_map={"toggle": "A", "discard": "Y"},
+                reserved_button_chords=[["A", "B", "X", "Y"], ["A", "X"]],
+            ),
+            G1SonicRecorder.blueprint(
+                record_tf=True,
+                record_kitchen_actions=kitchen_actions,
+                record_workspace=workspace,
+                stream_remapping={"object_contacts": "simulator_object_contacts"},
+                poseless_streams=[
+                    "color_image",
+                    "left_wrist_image",
+                    "right_wrist_image",
+                    "camera_info",
+                    "left_wrist_camera_info",
+                    "right_wrist_camera_info",
+                    "joint_state",
+                    "imu",
+                    "cmd_vel",
+                    "odom",
+                    "estimated_odom",
+                    "comparison_odom",
+                    "workspace_estimate",
+                    "workspace_color",
+                    "workspace_depth",
+                    "workspace_camera_info",
+                    "lio_sensor_odometry",
+                    "lidar",
+                    "lidar_imu",
+                    "position_command",
+                    "motor_command",
+                    "policy_command_record",
+                    "support_state",
+                    "left_cartesian_command",
+                    "right_cartesian_command",
+                    "head_pose",
+                    "left_gripper_command",
+                    "right_gripper_command",
+                    "left_dex1_position_command",
+                    "right_dex1_position_command",
+                    "teleop_buttons",
+                    "left_motor_state",
+                    "right_motor_state",
+                    "left_joint_state",
+                    "right_joint_state",
+                    "status",
+                    "action_menu",
+                    "object_contacts",
+                ],
+                stream_codecs={
+                    "status": "json",
+                    "action_menu": "json",
+                    "lidar": "lcm",
+                    "workspace_color": "lz4+lcm",
+                    "workspace_depth": "lz4+lcm",
+                },
+            ),
+        ).remappings([(G1SonicRecorder, "lidar_imu", "lidar/imu")])
+
+    def control(
+        *, estimated_root: bool = False, learned_global: bool = False, workspace: bool = False
+    ) -> MetaBlueprint:
         return autoconnect(
             *([ContextualSkills.blueprint()] if kitchen_actions and not estimated_root else []),
             coordinator.blueprint(
@@ -407,16 +532,26 @@ def _robot(
                         params={
                             "simulation": simulation,
                             "variant": policy.removeprefix("holosoma_"),
+                            "commissioning": commissioning,
+                            "root_timeout": 0.075 if commissioning else 0.15,
                             "learned_reference": simulation
                             and (policy == "holosoma_local" or learned_global),
                             "auto_arm": simulation,
                             "auto_dry_run": not simulation,
                             "default_ramp_seconds": 0.0 if simulation else 3.0,
-                            "root_source": "pointlio" if estimated_root else "simulator_truth",
-                            "root_alignment_source": "simulator_truth_once"
+                            "root_source": "workspace"
+                            if workspace
+                            else "pointlio"
                             if estimated_root
                             else "simulator_truth",
-                            "root_frame": f"{mounted}/{G1_ODOM_FRAME}",
+                            "root_alignment_source": "survey"
+                            if workspace
+                            else "simulator_truth_once"
+                            if estimated_root
+                            else "simulator_truth",
+                            "root_frame": survey_frame
+                            if workspace
+                            else f"{mounted}/{G1_ODOM_FRAME}",
                             "pelvis_frame": imu_frame,
                             "gripper_sources": ("left_dex1", "right_dex1"),
                             "interactive_kitchen": kitchen_actions and not estimated_root,
@@ -447,7 +582,11 @@ def _robot(
             ),
         ).remappings(
             [
-                (coordinator, "g1_odom", "estimated_odom" if estimated_root else "odom"),
+                (
+                    coordinator,
+                    "g1_odom",
+                    "estimated_odom" if estimated_root else "odom",
+                ),
                 (coordinator, "left_dex1_joint_state", "left_joint_state"),
                 (coordinator, "right_dex1_joint_state", "right_joint_state"),
             ]
@@ -458,34 +597,72 @@ def _robot(
     prefix = f"{mounted}/" if mounted else ""
 
     def with_control(
-        *localization_modules: Blueprint | MetaBlueprint, estimated_root: bool = False
+        *localization_modules: Blueprint | MetaBlueprint,
+        estimated_root: bool = False,
+        workspace: bool = False,
     ) -> MetaBlueprint:
         # Select a reference generator without changing the tracker, actuator
         # owner or input wiring. Estimated-root control is a separate qualification.
-        controller = control(estimated_root=estimated_root)
+        controller = control(estimated_root=estimated_root, workspace=workspace)
         if simulation and policy.startswith("holosoma_global_") and not estimated_root:
             controller = autoconnect(
                 ChoiceAtom(
                     name="locomotion",
                     default="procedural",
-                    choices={"procedural": controller, "sonic": control(learned_global=True)},
+                    choices={
+                        "procedural": controller,
+                        "sonic": control(learned_global=True, workspace=workspace),
+                    },
                 )
             )
-        robot = autoconnect(
-            body.blueprint(
-                attached_to=mounted,
-                kp=None if holosoma else tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
-                kd=None if holosoma else tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
-                **({"plant": "model15"} if simulation and (holosoma or switching) else {}),
-                **({"contact_rate_hz": 50.0} if switching else {}),
-                **({"joint_commands": declaration.joint_commands} if not simulation else {}),
-                **(
-                    {"network_interface": "eth0", "feedback_rate_hz": 100.0}
-                    if not simulation
-                    else {}
-                ),
+        gains: dict[str, tuple[float, ...] | None] = {}
+        if holosoma and simulation:
+            gains = {"kp": None, "kd": None}
+        elif not holosoma:
+            gains = {
+                "kp": tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
+                "kd": tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
+            }
+        body_module = body.blueprint(
+            attached_to=mounted,
+            **(
+                {"torso_marker": PrintedTag(**BODY_TAG.model_dump(), size_m=TAG_SIZE_M)}
+                if simulation and workspace
+                else {}
             ),
-            sensors,
+            **gains,
+            **({"plant": "model15"} if simulation and (holosoma or switching) else {}),
+            **({"contact_rate_hz": 50.0} if switching else {}),
+            **({"joint_commands": declaration.joint_commands} if not simulation else {}),
+            **(
+                {
+                    "network_interface": "eth0",
+                    # Preserve every 2 ms LowState sample for actuator alignment.
+                    # Decimation aliases adjacent steps on the identification grid.
+                    "feedback_rate_hz": 500.0 if commissioning else 100.0,
+                    "release_sport_mode": commissioning is None,
+                    "commissioning": commissioning,
+                }
+                if not simulation
+                else {}
+            ),
+        )
+        odometry = []
+        if workspace:
+            if simulation:
+                # Only the independent recorder may consume simulator odometry.
+                body_module = body_module.remappings([(body, "odom", "comparison_odom")])
+            odometry.append(
+                OdomTf.blueprint(
+                    tf_frames_global={"odom": survey_frame}, tf_frames_local={"body": "base_link"}
+                )
+            )
+        elif simulation:
+            odometry.append(OdomTf.blueprint(**G1_ODOM_TF))
+        robot = autoconnect(
+            body_module,
+            sensors(workspace),
+            *odometry,
             *hands,
             controller,
             *localization_modules,
@@ -495,7 +672,9 @@ def _robot(
                 policy_switching="stationary_hgpt" if switching else "off",
             ),
             ChoiceAtom(
-                name="recording", choices={"on": recording, "off": autoconnect()}, default="on"
+                name="recording",
+                choices={"on": recording(workspace), "off": autoconnect()},
+                default="on",
             ),
         ).remappings(
             [
@@ -512,12 +691,27 @@ def _robot(
         if simulation:
             assert spawn is not None
             robot = autoconnect(
-                scene.blueprint(object_pose_rate_hz=25 if kitchen_actions else 0),
+                scene.blueprint(
+                    object_pose_rate_hz=25 if kitchen_actions and not workspace else 0,
+                    **(
+                        {
+                            "main_spawn": "tote_approach",
+                            "tote_scale": (0.75, 2 / 3, 0.75),
+                            "table_fixture": REHEARSAL,
+                            "load_markers": tuple(
+                                PrintedTag(**tag.model_dump(), size_m=TAG_SIZE_M)
+                                for tag in RIM_TAGS
+                            ),
+                        }
+                        if workspace
+                        else {}
+                    ),
+                ),
                 # In this authored scene t* covers the totes and tins. The surveyed
                 # table retains one tote, so the selector still resolves there.
                 SimModule.blueprint(
                     backend=MujocoBackend,
-                    object_contact_rates={"t*": 50.0} if kitchen_actions else {},
+                    object_contact_rates={"t*": 50.0} if kitchen_actions and not workspace else {},
                 ),
                 # Andrew's G1 mapper (#5640/#5641), registered to this scene's
                 # actual TF root. Mapping does not require autonomous navigation.
@@ -527,6 +721,7 @@ def _robot(
                     global_emit_every=50,
                     world_frame=spawn.frame.partition("/")[0],
                 ),
+                *([_station_camera()] if workspace else []),
                 on_mount(
                     robot,
                     spawn,
@@ -544,7 +739,10 @@ def _robot(
         # Keep a bounded burst (32 ms at 500 Hz) on the same IMU topic.
         # The gyro still rejects any capture gap over 20 ms.
         imu = ZenohTransport[Imu](
-            "dimos/g1/imu", Imu, queue_capacity=16 if estimated_root else 1, qos=QOS_LATEST_WINS
+            "dimos/g1/imu",
+            Imu,
+            queue_capacity=16 if estimated_root or workspace else 1,
+            qos=QOS_LATEST_WINS,
         )
         return robot.transports({(f"{prefix}imu", Imu): imu})
 
@@ -599,7 +797,34 @@ def _robot(
         }
         if policy.startswith("holosoma_global_"):
             sources["pointlio"] = with_control(lidar(20), localization, estimated_root=True)
-        robot = autoconnect(ChoiceAtom(name="localization", default="truth", choices=sources))
+        if kitchen_actions:
+            sources["workspace"] = with_control(
+                lidar(10),
+                WorkspaceLocalizer.blueprint(
+                    simulation=True,
+                    pelvis_frame=imu_frame,
+                    table_fixture=REHEARSAL,
+                    world_frame=survey_frame,
+                ),
+                workspace=True,
+            )
+        robot = autoconnect(
+            ChoiceAtom(
+                name="localization",
+                default="workspace" if kitchen_actions else "truth",
+                choices=sources,
+            )
+        )
+    elif commissioning:
+        robot = with_control(
+            _workspace_camera(),
+            WorkspaceLocalizer.blueprint(
+                simulation=False,
+                pelvis_frame=imu_frame,
+                allow_unregistered_capture=commissioning == "shadow",
+            ),
+            workspace=True,
+        )
     else:
         robot = with_control()
     return robot.transports(
@@ -611,6 +836,15 @@ def _robot(
                 "g1/motor_command", MotorCommandArray
             ),
             (f"{prefix}joint_state", JointState): _latest("g1/joints", JointState),
+            (f"{prefix}comparison_odom", Odometry): _latest("g1/comparison_odom", Odometry),
+            (f"{prefix}workspace_estimate", WorkspaceEstimate): pZenohTransport(
+                ZenohTopic("dimos/g1/workspace_estimate", queue_capacity=1, qos=QOS_LATEST_WINS)
+            ),
+            (f"{prefix}workspace_color", Image): _latest("g1/workspace_color", Image),
+            (f"{prefix}workspace_depth", Image): _latest("g1/workspace_depth", Image),
+            (f"{prefix}workspace_camera_info", CameraInfo): _latest(
+                "g1/workspace_camera_info", CameraInfo
+            ),
             ("object_contacts", KitchenFrame): pZenohTransport(
                 ZenohTopic("dimos/scene/object_contacts", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),
@@ -654,6 +888,21 @@ def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBluep
                     )
                 )
                 if simulation and policy == "sonic"
+                else autoconnect(
+                    ChoiceAtom(
+                        name="commissioning",
+                        default="shadow",
+                        choices={
+                            "shadow": _robot(
+                                simulation=False, policy=policy, commissioning="shadow"
+                            ),
+                            "supported_stand": _robot(
+                                simulation=False, policy=policy, commissioning="supported_stand"
+                            ),
+                        },
+                    )
+                )
+                if not simulation and policy == "holosoma_global_mocap"
                 else _robot(simulation=simulation, policy=policy, scene=scene)
                 for policy in (
                     (
@@ -664,7 +913,7 @@ def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBluep
                         "holosoma_global_superodom",
                     )
                     if simulation
-                    else ("sonic", "humanoid_gpt")
+                    else ("sonic", "humanoid_gpt", "holosoma_global_mocap")
                 )
             },
             default="sonic",
