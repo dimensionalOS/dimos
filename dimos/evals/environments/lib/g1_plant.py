@@ -270,6 +270,7 @@ def apartment_plant(
     policy: Literal["holosoma_local", "holosoma_global_mocap", "humanoid_gpt"] = "holosoma_local",
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE,
     table_fixture: Path | None = None,
+    locomotion: Literal["procedural", "sonic"] = "procedural",
 ) -> G1Plant:
     """Compose declared hardware, including Dex/camera masses, without workers.
 
@@ -280,6 +281,7 @@ def apartment_plant(
     choices = {"backend": "mujoco", "policy": policy, "scene": "kitchen_living"}
     if policy == "holosoma_global_mocap":
         choices["localization"] = "truth"
+        choices["locomotion"] = locomotion
     blueprint = unitree_g1_sonic_wbc.solidify(choices=choices)
     parts = []
     for atom in blueprint.blueprints:

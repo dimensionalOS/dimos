@@ -28,6 +28,7 @@ from pydantic import Field
 from scipy.spatial.transform import Rotation
 
 from dimos.constants import STATE_DIR
+from dimos.control.sonic.models import MODEL_FILES as SONIC_MODELS
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.g1_plant import G1Plant, apartment_plant
@@ -127,6 +128,8 @@ class KitchenRun(RunningEnvironment):
 
 class KitchenEnvironment(Environment):
     config: KitchenConfig
+    # The subject selects the controller before the plant is composed.
+    locomotion: Literal["procedural", "sonic"] = "procedural"
 
     def preflight(self, agent: EvalSubject) -> None:
         if agent.config.modules:
@@ -137,7 +140,12 @@ class KitchenEnvironment(Environment):
             raise ValueError("Kitchen evaluations do not expose live modules or MCP")
         self.config.output_root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="g1-", dir=self.config.output_root))
-        plant = apartment_plant(self._resources, policy=POLICY, tote_scale=(0.75, 2 / 3, 0.75))
+        plant = apartment_plant(
+            self._resources,
+            policy=POLICY,
+            tote_scale=(0.75, 2 / 3, 0.75),
+            locomotion=self.locomotion,
+        )
         if abs(plant.backend.model.opt.timestep * HZ * SOLVES - 1) > 1e-8:
             raise ValueError("Kitchen evaluation requires 10 physics steps per 50 Hz tick")
         artifacts = {
@@ -157,6 +165,10 @@ class KitchenEnvironment(Environment):
             "plant_sha256": model_hash,
             "recording_stream": "poses",
             "reference_mode": "global_mocap",
+            "manual_locomotion": self.locomotion,
+            "planner_sha256": SONIC_MODELS["planner_sonic.onnx"]
+            if self.locomotion == "sonic"
+            else None,
             "follow_pelvis": True,
             "scope": "Isolated MuJoCo, truth pose and contacts. Excludes renderers, workers, UI and hardware.",
             "config": self.config.model_dump(mode="json"),

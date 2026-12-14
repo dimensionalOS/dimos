@@ -16,11 +16,13 @@
 
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import wait
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import time
+from typing import Literal
 from unittest.mock import patch
 
 import mujoco
@@ -29,7 +31,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
-from dimos.evals.agents.base import EvalSubject
+from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.g1_tracker import read_state
 from dimos.evals.agents.lib.g1_coordinator import SteppedG1, body_command
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
@@ -103,10 +105,17 @@ class _Dispatch:
         return not self.pending
 
 
+class KitchenSubjectConfig(SubjectConfig):
+    locomotion: Literal["procedural", "sonic"] = "procedural"
+
+
 class KitchenSubject(EvalSubject):
+    config: KitchenSubjectConfig
+
     def preflight(self, environment: Environment) -> None:
         if not isinstance(environment, KitchenEnvironment) or self.config.modules:
             raise ValueError("KitchenSubject requires isolated KitchenEnvironment")
+        environment.locomotion = self.config.locomotion
 
     def run(
         self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
@@ -221,6 +230,12 @@ class KitchenSubject(EvalSubject):
             command = io.tick()
             if task.fault_reason or command is None:
                 return task.fault_reason or "no body command"
+            # Virtual time has no relationship to inference wall time. Make
+            # each prediction available on the following virtual tick, while
+            # keeping the production 50 Hz control path fully asynchronous.
+            if task.learned_active and task.learned and (pending := task.learned.future):
+                if not wait([pending], timeout=1.0).done:
+                    return "reference planner inference timeout"
             receipt = tins.current
             if (
                 dispatch

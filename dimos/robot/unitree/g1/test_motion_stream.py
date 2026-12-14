@@ -24,6 +24,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS
 from dimos.robot.unitree.g1 import motion_stream
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import G1ControlError
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 
@@ -61,6 +62,115 @@ def test_pending_planning_does_not_block_control_or_start_another_worker(stream)
     assert len(jobs) == 1
     assert not jobs[0][0].done()
     np.testing.assert_array_equal(first, second)
+
+
+def test_steady_drive_ignores_roundoff_but_compares_stick_changes_to_last_plan(stream):
+    reference, jobs = stream
+    reference.step(np.array([-0.13, 0, 0]), horizon=8, now=10.0)
+    jobs[0][0].set_result(prediction())
+
+    for tick, speed in enumerate([-0.13000000000000003, -0.13, -0.15, -0.17] * 3, 1):
+        reference.step(np.array([speed, 1e-18, 0]), horizon=8, now=10 + tick * 0.02)
+    assert len(jobs) == 1
+
+    reference.step(np.array([-0.19, 0, 0]), horizon=8, now=10.26)
+    assert len(jobs) == 2
+    assert jobs[-1][2]["speed"] == pytest.approx(0.19)
+
+
+def test_small_changes_across_walk_and_turn_boundaries_replan_after_blending(stream):
+    reference, jobs = stream
+    for i, (speed, yaw, mode) in enumerate(
+        [(0.049, 0, 0), (0.051, 0, 1), (0.051, 0.04, 1), (0.051, 0, 1), (0.049, 0, 0)]
+    ):
+        for tick in range(10):
+            reference.step(np.array([speed, 0, yaw]), horizon=8, now=10 + (i * 10 + tick) * 0.02)
+            assert len(jobs) == i + 1
+            if tick == 0:
+                assert jobs[-1][2]["mode"] == mode
+                jobs[-1][0].set_result(prediction())
+
+
+@pytest.mark.parametrize("arrival", [1, 5])
+def test_reverse_to_turn_uses_fully_blended_context_even_with_stick_changes(stream, arrival):
+    reference, jobs = stream
+    reference.step(np.array([-0.2, 0, 0]), horizon=8, now=10.0)
+    for tick in range(1, max(arrival, 2) + 9):
+        if tick == arrival:
+            jobs[0][0].set_result(prediction())
+        yaw = 0.25 if tick >= 5 else 0
+        reference.step(
+            np.array([0, 0, yaw]) if yaw else np.array([-0.2, 0, 0]),
+            horizon=8,
+            now=10 + tick * 0.02,
+        )
+        if tick < max(arrival, 2) + 8:
+            assert len(jobs) == 1
+
+    assert len(jobs) == 2
+    assert jobs[1][2]["mode"] == 0
+    context = jobs[1][1][1]
+    assert context[0, 0] == pytest.approx((max(arrival, 2) + 8) * 0.02)
+
+
+def test_turn_does_not_condition_on_an_unfinished_step_and_release_bypasses_blend(stream):
+    reference, jobs = stream
+    for tick in range(16):
+        reference.step(np.array([-0.2, 0, 0.25]), horizon=8, now=10 + tick * 0.02)
+        if tick == 0 or tick == 15:
+            jobs[-1][0].set_result(prediction())
+        assert len(jobs) == 1 + (tick >= 15)
+
+    reference.step(np.array([-0.2, 0, 0.25]), horizon=8, now=10.32)
+    reference.step(np.zeros(3), horizon=8, now=10.34)
+    assert len(jobs) == 3
+    assert jobs[-1][2]["mode"] == 0
+    assert jobs[-1][2]["speed"] == 0
+
+
+@pytest.mark.parametrize("tracking", [False, True])
+def test_generated_ankle_overshoot_is_bounded_before_preview_and_replanning(stream, tracking):
+    reference, jobs = stream
+    if tracking:
+        reference.set_wrists(np.zeros((2, 3)), np.array([[1.0, 0, 0, 0]] * 2))
+    col = G1_JOINT_NAMES.index("g1/right_ankle_roll")
+    poses = prediction()
+    poses[:, 7 + col] = -0.26301464  # Observed on a reverse-to-left-turn transition.
+    lower = reference.wrists.lower[col]
+    for tick in range(16):
+        window = reference.step(np.array([0, 0, 0.25]), horizon=8, now=10 + tick * 0.02)
+        if tick == 0:
+            jobs[0][0].set_result(poses)
+        assert np.all(window[:, 7 + col] >= lower)
+    assert window[0, 7 + col] == lower
+    np.testing.assert_array_equal(jobs[1][1][1][:, 7 + col], lower)
+    status = reference.status(10.3)
+    assert status["bounded_plans"] == 1
+    assert status["last_projection"] == {
+        "frame": 10,
+        "joint": "g1/right_ankle_roll",
+        "predicted_rad": pytest.approx(-0.26301464),
+        "limit_rad": lower,
+    }
+    reference.reset(DEFAULT_QPOS)
+    assert reference.status(10.4)["last_projection"] is None
+    assert reference.status(10.4)["bounded_plans"] == 0
+
+
+@pytest.mark.parametrize(
+    "angle, reason", [(np.nan, "invalid dense trajectory"), (10.0, "right_ankle_roll")]
+)
+def test_corrupt_prediction_never_replaces_the_valid_plan(stream, angle, reason):
+    reference, jobs = stream
+    reference.step(np.array([-0.2, 0, 0]), horizon=8, now=10)
+    original = reference.plan.copy()
+    poses = prediction()
+    poses[35, 7 + G1_JOINT_NAMES.index("g1/right_ankle_roll")] = angle
+    jobs[0][0].set_result(poses)
+
+    with pytest.raises(G1ControlError, match=reason):
+        reference.step(np.array([-0.2, 0, 0]), horizon=8, now=10.02)
+    np.testing.assert_array_equal(reference.plan, original)
 
 
 def test_stop_rejects_pending_moving_prediction_and_requests_idle(stream):

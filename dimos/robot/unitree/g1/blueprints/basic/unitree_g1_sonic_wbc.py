@@ -366,7 +366,7 @@ def _robot(
         ),
     ).remappings([(G1SonicRecorder, "lidar_imu", "lidar/imu")])
 
-    def control(estimated_root: bool = False) -> MetaBlueprint:
+    def control(*, estimated_root: bool = False, learned_global: bool = False) -> MetaBlueprint:
         return autoconnect(
             *([ContextualSkills.blueprint()] if kitchen_actions and not estimated_root else []),
             coordinator.blueprint(
@@ -404,7 +404,8 @@ def _robot(
                         params={
                             "simulation": simulation,
                             "variant": policy.removeprefix("holosoma_"),
-                            "learned_reference": simulation and policy == "holosoma_local",
+                            "learned_reference": simulation
+                            and (policy == "holosoma_local" or learned_global),
                             "auto_arm": simulation,
                             "auto_dry_run": not simulation,
                             "default_ramp_seconds": 0.0 if simulation else 3.0,
@@ -456,6 +457,17 @@ def _robot(
     def with_control(
         *localization_modules: Blueprint | MetaBlueprint, estimated_root: bool = False
     ) -> MetaBlueprint:
+        # Select a reference generator without changing the tracker, actuator
+        # owner or input wiring. Estimated-root control is a separate qualification.
+        controller = control(estimated_root=estimated_root)
+        if simulation and policy.startswith("holosoma_global_") and not estimated_root:
+            controller = autoconnect(
+                ChoiceAtom(
+                    name="locomotion",
+                    default="procedural",
+                    choices={"procedural": controller, "sonic": control(learned_global=True)},
+                )
+            )
         robot = autoconnect(
             body.blueprint(
                 attached_to=mounted,
@@ -472,7 +484,7 @@ def _robot(
             ),
             sensors,
             *hands,
-            control(estimated_root=estimated_root),
+            controller,
             *localization_modules,
             HumanoidWebXRTeleopModule.blueprint(
                 input_timeout_s=0.15,

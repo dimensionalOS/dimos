@@ -184,7 +184,11 @@ def test_dex_position_output_uses_calibration_and_manual_input_expires(coordinat
 
 
 @pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
-@pytest.mark.parametrize("coordinator", [{"with_grippers": True}], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [{"with_grippers": True}, {"with_grippers": True, "learned_reference": True}],
+    indirect=True,
+)
 def test_serialized_controller_grip_and_trigger_reach_dex_joint_output(coordinator, webxr):
     c, _, clock, _, _ = coordinator
     commands = []
@@ -1270,9 +1274,9 @@ def test_controller_stop_still_suppresses_motors_during_sparse_tracking(coordina
     assert c.task_invoke("holosoma", "status")["control_state"] == "fault"
 
 
-@pytest.mark.parametrize("tracker", ["local"], indirect=True)
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
 @pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
-def test_local_webxr_drive_and_wrists_use_dense_reference_without_history_reset(
+def test_webxr_drive_and_wrists_use_dense_reference_without_history_reset(
     coordinator, webxr, mocker, learned_planner
 ):
     c, sent, _, native, _ = coordinator
@@ -1298,9 +1302,139 @@ def test_local_webxr_drive_and_wrists_use_dense_reference_without_history_reset(
     assert len(sent) == before
 
 
-@pytest.mark.parametrize("tracker", ["local"], indirect=True)
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"learned_reference": True, "initial_yaw": np.pi / 2}], indirect=True
+)
+def test_global_plans_in_the_entry_frame_across_replans(coordinator, mocker, learned_planner):
+    c, _, clock, native, q = coordinator
+    reference = mocker.spy(native, "set_reference")
+    reset = mocker.spy(native, "reset")
+
+    # Keep feedback stationary to make accidental reseeding on each replan visible.
+    for frame in range(32):
+        clock.return_value += 0.02
+        feedback(c, q, stamp=clock.return_value, yaw=np.pi / 2)
+        if frame % 4 == 0:
+            c.twist_command.transport.publish(Twist(linear=[0.2, 0, 0]))
+        c._tick_loop._tick()
+
+    status = c.task_invoke("holosoma", "status")
+    assert status["fault_reason"] is None
+    assert status["reference_generation"]["reference_frame"] == "episode"
+    assert learned_planner.generate.call_count >= 2
+    assert reference.call_args.kwargs["sparse"] is None
+    motion = reference.call_args.args[0]
+    # The first plan starts two frames in. Forward at +90 degrees is world +Y.
+    for offset in (0, 2, 4, 6, 8):
+        np.testing.assert_allclose(
+            motion.anchor_pos_w(offset), [2, 3 + (31 - 2 + offset) * 0.2 / 50, 0.8], atol=1e-6
+        )
+    np.testing.assert_allclose(status["reference_anchor"], motion.anchor_pos_w(0))
+    reset.assert_not_called()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
 @pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
-def test_local_drive_from_hold_needs_no_headset_and_expires_visibly(coordinator, learned_planner):
+def test_walk_after_interrupted_reach_eases_only_the_arms(coordinator, mocker, learned_planner):
+    c, sent, clock, native, q = coordinator
+    task = c.get_task("holosoma")
+    reaching = q.copy()
+    reaching[15] += 0.8
+    reaching[22] -= 0.9
+    generate = learned_planner.generate.side_effect
+
+    def walk(context, **kwargs):
+        poses = generate(context, **kwargs)
+        poses[:, 7 + 15 :] = q[15:]
+        return poses
+
+    learned_planner.generate.side_effect = walk
+    previous = reaching.copy()
+    previous[27] = task.upper[27] + 0.1
+    previous[20] = task.upper[20]
+    output = MotorTargets(previous, np.zeros(29), np.zeros(29), np.full(29, 10.0), np.full(29, 0.5))
+    policy = mocker.patch.object(native, "step", return_value=output)
+    assert c.task_invoke("holosoma", "move_to_world_targets", world_request(c))
+    clock.return_value += 0.02
+    feedback(c, reaching, stamp=clock.return_value)
+    c._tick_loop._tick()
+    held = sent[-1]
+    assert held.tau[27] == pytest.approx(1.0)
+    c.task_invoke("holosoma", "stop_motion")
+    walking = q.copy()
+    walking[0] += 0.15
+    # Blending two identical wrist limits must preserve the endpoint exactly.
+    walking[20] = task.upper[20]
+    policy.return_value = MotorTargets(walking, np.zeros(29), np.zeros(29), output.kp, output.kd)
+
+    references = []
+    for frame in range(140):
+        clock.return_value += 0.02
+        feedback(c, reaching, stamp=clock.return_value)
+        if frame % 3 == 0:
+            c.twist_command.transport.publish(Twist(linear=[-0.2, 0, 0]))
+        c._tick_loop._tick()
+        assert task.fault_reason is None
+        references.append(task.reference.joint_pos(0).copy())
+        assert task.last_targets[20] == task.upper[20]
+        if frame == 0:
+            np.testing.assert_allclose(sent[-1].q[15:], held.q[15:])
+            np.testing.assert_allclose(sent[-1].tau[15:], held.tau[15:])
+            assert sent[-1].q[0] == pytest.approx(walking[0])
+        if frame == 15:
+            assert task.reference.anchor_pos_w(0)[0] < 2.0
+            assert 0 < sent[-1].tau[27] < held.tau[27]
+        if frame == 50:
+            preview = task.reference.joint_pos(8).copy()
+
+    arms = np.array(references)[:, 15:]
+    np.testing.assert_allclose(arms[:25], np.tile(reaching[15:], (25, 1)), atol=1e-6)
+    np.testing.assert_allclose(arms[58], preview[15:], atol=1e-6)
+    assert np.max(np.abs(np.diff(arms, axis=0))) < 0.02
+    np.testing.assert_allclose(arms[-1], q[15:], atol=1e-6)
+    np.testing.assert_allclose(sent[-1].q, walking)
+    np.testing.assert_allclose(sent[-1].tau, 0.0)
+    assert c.task_invoke("holosoma", "status")["arm_return_remaining_s"] == 0.0
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
+def test_global_world_targets_replace_pending_walk_and_drive_resumes_from_feedback(
+    coordinator, mocker
+):
+    c, _, clock, native, q = coordinator
+    reference = mocker.spy(native, "set_reference")
+    reset = mocker.spy(native, "reset")
+    c.twist_command.transport.publish(Twist(linear=[0.2, 0, 0]))
+    c._tick_loop._tick()
+
+    # Only an accepted target may supersede the pending job.
+    assert not c.task_invoke("holosoma", "move_to_world_targets", world_request(c, duration=0.01))
+    assert c.task_invoke("holosoma", "status")["reference_generation"]["planning"]
+    assert c.task_invoke("holosoma", "move_to_world_targets", world_request(c))
+    clock.return_value += 0.02
+    feedback(c, q, stamp=clock.return_value, position=(2.05, 3, 0.8))
+    c._tick_loop._tick()
+    assert reference.call_args.kwargs["sparse"] is not None
+    assert c.task_invoke("holosoma", "status")["reference_generation"] is None
+
+    c.twist_command.transport.publish(Twist(linear=[-0.2, 0, 0]))
+    clock.return_value += 0.02
+    feedback(c, q, stamp=clock.return_value, position=(2.05, 3, 0.8))
+    c._tick_loop._tick()
+    status = c.task_invoke("holosoma", "status")
+    assert status["fault_reason"] is None
+    assert status["world_trajectory"] is None
+    assert status["reference_mode"] == "walk"
+    assert reference.call_args.kwargs["sparse"] is None
+    np.testing.assert_allclose(status["reference_anchor"], [2.05, 3, 0.8])
+    reset.assert_not_called()
+
+
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
+def test_drive_from_hold_needs_no_headset_and_expires_visibly(coordinator, learned_planner):
     c, sent, clock, native, q = coordinator
     c.twist_command.transport.publish(Twist(linear=[0.2, 0, 0]))
     c._tick_loop._tick()
@@ -1478,6 +1612,40 @@ def test_feedback_transfer_uses_current_tick_and_cancels_through_motor_owner(
     if takeover == "expired":
         assert "fresh object/contact" in status["reason"]
     assert len(sent) == count + int(takeover != "estop")
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "interactive_kitchen": True}], indirect=True
+)
+def test_queued_tin_frames_keep_capture_order_and_age(coordinator, mocker):
+    c, _, clock, _, _ = coordinator
+    task = c.get_task("holosoma")
+    wall = mocker.patch("time.time", return_value=100.0)
+    tins = task.kitchen.tins
+
+    def frame(stamp):
+        return KitchenFrame(objects=tuple(tin_sample(tin, stamp) for tin in (RIGHT, LEFT)))
+
+    task.on_object_contacts(frame(100.0), 10.0)
+    first = tins.fresh(10.0).observation.time
+    # The next 50 Hz capture spent 32 ms waiting for the coordinator lock.
+    # Dispatch time is earlier than the paired readings inside the callback.
+    wall.return_value = 100.052
+    clock.return_value = 10.052
+    task.on_object_contacts(frame(100.02), 10.02)
+    second = tins.fresh(clock.return_value).observation.time
+
+    assert second - first == pytest.approx(0.02)
+    assert clock.return_value - second == pytest.approx(0.032)
+    task.on_object_contacts(frame(100.01), 10.052)
+    assert tins.fresh(clock.return_value).observation.time == second
+
+    wall.return_value = 100.25
+    clock.return_value = 10.25
+    task.on_object_contacts(frame(100.04), 10.04)
+    with pytest.raises(ValueError, match="stale"):
+        tins.fresh(clock.return_value)
 
 
 @pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)

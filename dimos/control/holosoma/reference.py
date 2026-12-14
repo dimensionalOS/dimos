@@ -16,6 +16,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 import math
 from typing import Any
 
@@ -149,6 +150,7 @@ class GlobalReference:
 
     def clear_drive(self) -> None:
         self._steps: _WalkingSteps | None = None
+        self._carry_steps: _CarrySteps | None = None
         self._issued: SparseReference | None = None
         self._steady_command: FloatArray | None = None
         self._velocity = np.zeros(3)
@@ -156,6 +158,46 @@ class GlobalReference:
         self._settling_age = math.inf
         self._idle = _WalkingSteps.REST
         self._steady_time = 0.0
+
+    @staticmethod
+    def carry_planner_command(command: FloatArray) -> FloatArray:
+        """Request a stepping motion, keeping the operator's turn rate.
+
+        At 0.13 to 0.14 m/s, SONIC can translate both soles together for
+        several seconds. Its slow walk around 0.4 m/s alternates support.
+        This speed conditions the planner only. The grasp and world path
+        always use the original, load-limited velocity.
+        """
+        velocity = finite(command, (3,), "carry velocity").copy()
+        velocity[:2] *= 3
+        return velocity
+
+    def follow_lower_body(
+        self, plan: Sequence[KeypointPoses], command: FloatArray, offsets: Sequence[int]
+    ) -> SparseReference:
+        """Transport the measured grasp along the commanded path at 50 Hz.
+
+        SONIC supplies foot motion relative to its pelvis. Its predicted
+        world displacement, pelvis yaw oscillation and arm swing must not
+        accumulate in either the operator's path or the held object.
+        """
+        if (
+            not plan
+            or len(plan) != len(offsets)
+            or offsets[0] != 0
+            or any(b <= a for a, b in pairwise(offsets))
+        ):
+            raise ValueError("Carry plan needs one pose per increasing offset, starting at zero")
+        if self._carry_steps is None:
+            self._carry_steps = _CarrySteps(plan[0])
+            # reanchor preserved the old world targets. The pelvis slot
+            # now represents the moving origin, not the pre-pickup pose.
+            self.local_positions[0] = 0
+            self.local_orientations[0] = [1, 0, 0, 0]
+        self.advance(command, 1 / CONTROL_RATE)
+        held = self.window(command, offsets)
+        self._issued = self._carry_steps.retarget(held, plan, offsets)
+        return self._issued
 
     def _walk_command(
         self, command: FloatArray, dt: float, stance: KeypointPoses, carrying: bool
@@ -300,6 +342,76 @@ class GlobalReference:
             "tracking_errors": errors,
             "reference_mode": issued.mode,
         }
+
+
+class _CarrySteps:
+    """Retarget learned G1 footsteps to a rigid load on the flat kitchen floor.
+
+    Use the planned ankle height difference as a signed weight transfer:
+    positive lifts the right foot and moves the torso over the left. There
+    is no local gait clock or alternating foot schedule. Only slot zero of
+    the lookahead is committed to history.
+    """
+
+    def __init__(self, entry: KeypointPoses) -> None:
+        self.entry_yaw = Rotation.from_quat(entry.orientations[0], scalar_first=True).as_euler(
+            "xyz"
+        )[2]
+        self.stance = entry.positions[2:4, :2] - entry.positions[0, :2]
+        self.elapsed = 0.0
+        self.feet = entry.positions[2:4].copy()
+        self.transfer = 0.0
+
+    def retarget(
+        self, held: SparseReference, plan: Sequence[KeypointPoses], offsets: Sequence[int]
+    ) -> SparseReference:
+        pos, quat = held.positions, held.orientations
+        seconds = np.asarray(offsets, dtype=np.float64) / CONTROL_RATE
+        yaw = Rotation.from_quat(quat[:, 0], scalar_first=True).as_euler("xyz")[:, 2]
+        planned = np.stack([sample.positions[2:4] - sample.positions[0] for sample in plan])
+        # Preserve the entry stance width. Ease out the reach over the
+        # first second while shortening stride excursions on both sides.
+        self.elapsed += 1 / CONTROL_RATE
+        centre = self.stance.mean(axis=0)
+        neutral = self.stance - (1 - np.exp(-self.elapsed - seconds))[:, None, None] * centre
+        turn = Rotation.from_euler("z", (yaw - self.entry_yaw)[:, None]).as_matrix()
+        stance = np.einsum("tij,tkj->tki", turn[:, :2, :2], neutral)
+        feet = pos[:, 2:4]
+        feet[:, :, :2] = pos[:, :1, :2] + stance + 0.4 * (planned[:, :, :2] - stance)
+
+        # The slow walk can put both soles below the floor. Remove common
+        # height error, leaving one flat support and up to 100 mm of lift.
+        transfer = np.tanh((planned[:, 0, 2] - planned[:, 1, 2]) / 0.045)
+        feet[:, :, 2] = _WalkingSteps.ANKLE_HEIGHT + 0.10 * np.maximum(
+            transfer[:, None] * [1, -1], 0
+        )
+        rotations = np.vstack([sample.orientations[2:4] for sample in plan])
+        foot_yaw = (
+            Rotation.from_quat(rotations, scalar_first=True).as_euler("xyz")[:, 2].reshape(-1, 2)
+        )
+        toe_out = (foot_yaw - yaw[:, None] + np.pi) % (2 * np.pi) - np.pi
+        heading = yaw[:, None] + 0.25 * toe_out
+        quat[:, 2:4] = (
+            Rotation.from_euler("z", heading.reshape(-1, 1))
+            .as_quat(scalar_first=True)
+            .reshape(-1, 2, 4)
+        )
+
+        # Shift weight toward the upcoming support before lifting a foot.
+        # Ease landings over 70 ms. The wrists share a quarter of the
+        # lateral shift so the load stays level and the grasp stays rigid.
+        feet_at, weight = self.feet, self.transfer
+        lateral = np.column_stack((-np.sin(yaw), np.cos(yaw)))
+        for i, dt in enumerate(np.diff(seconds, prepend=-1 / CONTROL_RATE)):
+            feet_at = feet_at + min(1.0, dt / 0.07) * (feet[i] - feet_at)
+            weight += min(1.0, dt / 0.10) * (transfer[-1] - weight)
+            feet[i] = feet_at
+            shift = 0.065 * weight * lateral[i]
+            pos[i, 1, :2] += shift
+            pos[i, 4:6, :2] += 0.25 * shift
+            if i == 0:
+                self.feet, self.transfer = feet_at, weight
+        return SparseReference("five_point", pos, quat)
 
 
 def minimum_jerk(progress: FloatArray) -> FloatArray:

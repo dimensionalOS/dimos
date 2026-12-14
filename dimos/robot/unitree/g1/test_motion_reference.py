@@ -79,5 +79,5 @@ def test_invalid_pose_does_not_consume_reference_continuity(reference):
 def test_out_of_bounds_reference_is_rejected_before_solving(reference):
     solver, joints, positions, quaternions = reference
     joints[0] = 100
-    with pytest.raises(ValueError, match="joint position limits"):
+    with pytest.raises(ValueError, match="joint position limits for g1/left_hip_pitch"):
         solver.solve(joints, positions, quaternions)

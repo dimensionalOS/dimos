@@ -3,11 +3,11 @@
 Holosoma runs in the existing G1 coordinator on Apple Silicon. The existing
 meta-blueprint has three simulation choices:
 `holosoma_local`, `holosoma_global_mocap` and `holosoma_global_superodom`. These
-are qualification configurations. Global supports native three-point wrist/torso
-references and simultaneous planar driving; Local uses the shared learned
-locomotion planner with continuous waist/arm wrist constraints to generate its
-required dense references. Grippers, recording and the shared stop retain the existing wiring.
-Hardware deployment and actual Desktop/physical-headset acceptance remain pending.
+are simulation configurations. Global supports native sparse wrist/torso targets
+and an optional SONIC motion planner. Local uses the shared planner with continuous
+waist and arm constraints. Both keep the same coordinator, grippers, recording
+bindings and shared stop. Physical-headset acceptance and hardware deployment
+remain pending.
 
 Install the optional library and explicitly download checkpoints:
 
@@ -93,11 +93,15 @@ planner coordinates must not be interpreted as measured localization. Status
 `reference_generation` identifies this source and shows planner age, horizon and
 reference-solver residuals; those residuals are not physical tracking errors.
 
-The planner runs asynchronously, with straight-drive updates every 0.4 seconds
-and turning updates every 0.1 seconds. Current/future wrist solves have separate
-continuity state. The coordinator keeps its dedicated worker and 50 Hz motor
-tick. Hardware and the narrow preloaded policy-switching configuration retain
-their earlier paths; this change does not qualify additional runtime handovers.
+The planner runs asynchronously. It refreshes steady straight driving every
+0.4 seconds and steady turns every 0.3 seconds. A direction change during
+a transition uses the latest input once the eight-frame blend has finished.
+Feeding a partially blended turn back into SONIC can cause cumulative ankle
+roll drift. Release and input expiry request idle immediately, including
+during a blend. Current and future wrist solves have separate continuity
+state. The coordinator keeps its dedicated worker and 50 Hz motor tick.
+Hardware and the narrow preloaded policy-switching configuration retain
+their earlier paths.
 
 Run the installed synthetic-input physics comparison through normal evals:
 
@@ -112,7 +116,93 @@ released models and normal coordinator with serialized synthetic WebXR input and
 isolated apartment/Dex physics. It is not browser/AVP, camera-performance or
 loaded-carry acceptance. The full operator and tote workflow remains pending.
 
-## Global controller behavior
+## Trying the SONIC planner with Global
+
+Use the existing G1 blueprint with simulator-truth localization. The Global
+tracker runs the motor policy and keeps its native gains and history. Only the
+pinned SONIC motion planner runs from the NVIDIA bundle. For the interactive
+kitchen, seal the small tote program from this checkout. The default grasp
+is `rim_20u5a45`. Earlier table alignment experiments use a shallower grasp.
+
+```bash
+WORK=$(mktemp -d)
+python -m dimos.robot.unitree.g1.tote_artifact \
+  dimos/robot/unitree/g1/assets/small_tote.json "$WORK/operator.zip" \
+  --source-revision "$(git rev-parse HEAD)" --lockfile uv.lock
+dimos --transport zenoh --viewer none run unitree-g1-sonic-wbc \
+  --choice backend=mujoco --choice scene=kitchen_living \
+  --choice policy=holosoma_global_mocap --choice localization=truth \
+  --choice locomotion=sonic --choice recording=off \
+  --kitchenliving.main-spawn=tin_approach \
+  '--kitchenliving.tote-scale=[0.75,0.6666666666666666,0.75]' \
+  --main-controlcoordinator.tote-action-bundle="$WORK/operator.zip"
+```
+
+Open Control in Spatial Desktop and arm the inputs. The simulation activates
+the tracker during startup. The robot faces a table at this spawn, so back up
+with S before turning. W/S drive, A/D turn, Q/E sidestep. Release requests a
+learned idle transition. Allow space for the last step. Input expiry still
+applies at 150 ms. To compare the original generator, select
+`--choice locomotion=procedural` (the default) with the same inputs.
+The choice is available to both Global variants with truth feedback, including
+Point-LIO validation where odometry still comes from simulation.
+
+Free driving seeds a 50 Hz dense reference in the current odometry frame.
+Each rolling window includes the pelvis path, heading, joints and velocities.
+The planner retains its own history between windows. L3 adds the same continuous
+wrist targets as Local.
+
+To try carrying, pick the offered tin with X and wait for lift to complete.
+Back away, turn and sidestep. For totes, start at `tote_approach` or
+`sage_approach`. During manual carry, Global tracks the torso, both wrists
+and both ankles. At the kitchen's loaded speed (0.13–0.14 m/s), the planner
+can slide both feet together. To elicit stepping, only the planner receives
+three times the linear speed. The load follows the original limited velocity
+and turn rate. The reference shortens the planned strides, uses relative ankle
+height to shift weight and eases foot landings on the flat kitchen floor.
+This retargeting is specific to the G1 simulation. Expect some foot slip.
+
+On returning to manual walking after a reach or a lost grasp, the legs
+can step immediately. The first 0.42 s ease the arm commands from the last
+wrist tracking output, including any effort at a joint bound. The arm
+reference starts at the measured angles, holds for 0.55 s for clearance
+and blends into the moving gait over 2.15 s. Task status reports
+`arm_return_remaining_s`. This applies only to the transition into free
+walking. A verified carry keeps the grasp and L3 takes direct wrist control.
+
+Contact timestamps are converted from the host clock to the control clock
+using a paired reading under the task lock. A queued frame retains its
+capture age. A stale or inconsistent observation can still interrupt a
+transfer. Check `action_context().current.detail` for the reason and
+`possession` for the recorded grip and surface support.
+
+Programmed aisle visits and finite approach, pick and place references
+retain their existing generators. Task status shows `manual_locomotion`
+even in hold. During a learned walk, `reference_generation` reports the planner frame
+and latency, and `reference_anchor` can be compared with the measured pelvis.
+
+Before deriving velocities, solving wrist targets or reusing a predicted pose,
+the stream bounds generated joint positions to the G1 model range. A prediction
+outside the range by more than one 50 Hz frame of travel at the joint's velocity
+limit is rejected. The stream reports `bounded_plans` and `last_projection`
+(joint, frame, predicted angle and limit). This includes predicted frames that
+a later replan may replace. These fields describe references. Measured feedback
+checks, motor limits and the emergency stop remain independent.
+
+Compare the same steering input and motor delays using the existing kitchen suite.
+
+```bash
+dimos evals run dimos.evals.suites.g1_kitchen --agent dimos.evals.agents.g1_kitchen --tags reverse --set locomotion=sonic
+dimos evals run dimos.evals.suites.g1_kitchen --agent dimos.evals.agents.g1_kitchen --tags reverse --set locomotion=procedural
+```
+
+The evaluator waits between virtual ticks for each asynchronous prediction.
+Live control never waits on the planner. Treat this as a simulation comparison.
+The initial learned reverse trials stayed upright but missed the existing
+clearance, slip and travel criteria. The suite keeps its original
+thresholds.
+
+## Global controller behavior with procedural locomotion
 
 Activate the task through the ordinary controls before commanding motion. L3
 calibrates three-point tracking from the current robot FK and fresh head/controller

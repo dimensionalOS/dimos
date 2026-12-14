@@ -22,12 +22,14 @@ import pytest
 pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 
+from dimos.evals.agents.g1_kitchen import KitchenSubject
 from dimos.evals.environments.g1_kitchen import (
     HZ,
     RELEASE,
     SETTLE,
     SOLVES,
     KitchenConfig,
+    KitchenEnvironment,
     KitchenSample,
     _delivery_checks,
     kitchen_metrics,
@@ -37,6 +39,17 @@ from dimos.robot.unitree.g1.kitchen_workspace import COUNTER, TABLE
 from dimos.robot.unitree.g1.manipulation import ObjectObservation
 from dimos.robot.unitree.g1.tin_program import HEIGHT
 from dimos.spec.actions import Action, ActionResult, Possession
+
+
+def test_agent_selects_manual_locomotion_without_changing_the_drive_schedule():
+    environment = KitchenEnvironment(scenario="reverse")
+    first = environment.config.stick_sample(0)
+    KitchenSubject(locomotion="sonic").preflight(environment)
+    assert environment.locomotion == "sonic"
+    assert environment.config.stick_sample(0) == first
+    KitchenSubject().preflight(environment)
+    assert environment.locomotion == "procedural"
+    assert environment.config.stick_sample(0) == first
 
 
 @pytest.fixture

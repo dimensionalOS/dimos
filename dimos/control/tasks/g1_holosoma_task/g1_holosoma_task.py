@@ -15,6 +15,7 @@
 """Holosoma dense and Global sparse tracking under one coordinator motor owner."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 import hashlib
 import threading
 import time
@@ -34,6 +35,7 @@ from dimos.control.holosoma.policy import (
     JOINT_NAMES,
     FloatArray,
     KeypointPoses,
+    MotorTargets,
     RootState,
     Tracker,
     finite,
@@ -43,6 +45,7 @@ from dimos.control.holosoma.reference import (
     FivePointTrajectory,
     GlobalReference,
     WorldTrajectory,
+    minimum_jerk,
 )
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
@@ -92,6 +95,57 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
+# Both seven-joint arms are contiguous at the end of the G1 control order.
+_ARMS = slice(G1_JOINT_NAMES.index("g1/left_shoulder_pitch"), None)
+
+
+@dataclass(frozen=True)
+class _ArmReturn:
+    """Hand off from a manipulation pose to free walking without a step in arm effort.
+
+    Switching from sparse wrist tracking to joint tracking changes the policy
+    output even if the first joint reference is exactly the measured pose.
+    Crossfade the two bounded arm commands briefly. Keep the arms up for the
+    first step before easing into the planner's swing, so the fingers have
+    time to move away from the table. The legs and waist follow every input.
+    """
+
+    measured: FloatArray
+    previous: MotorTargets
+
+    _COMMAND_S = 0.42
+    _CLEARANCE_S = 0.55
+    _RETURN_S = 2.15
+
+    def apply_reference(self, joints: FloatArray, frame: int) -> None:
+        # Use the same timeline throughout the lookahead, before computing dq.
+        times = (frame + np.arange(len(joints))) / CONTROL_RATE
+        weight = minimum_jerk((times - self._CLEARANCE_S) / self._RETURN_S)
+        arms = joints[:, _ARMS]
+        arms[:] = self.measured + weight[:, None] * (arms - self.measured)
+
+    def apply_command(self, frame: int, q: FloatArray, dq: FloatArray, tau: FloatArray) -> None:
+        if frame >= CONTROL_RATE * self._COMMAND_S:
+            return
+        weight = float(minimum_jerk(np.asarray(frame / (CONTROL_RATE * self._COMMAND_S))))
+        # Interpolate all three fields together. A position target at a
+        # joint bound can carry part of the same PD effort in dq or tau.
+        for current, prior in (
+            (q, self.previous.q),
+            (dq, self.previous.dq),
+            (tau, self.previous.tau),
+        ):
+            # Even a weighted sum of *equal* limits can round one ULP
+            # outside them. Stay inside the two already validated endpoints.
+            start, end = prior[_ARMS], current[_ARMS]
+            current[_ARMS] = np.clip(
+                start + weight * (end - start), np.minimum(start, end), np.maximum(start, end)
+            )
+
+    def remaining(self, frame: int) -> float:
+        return max(0.0, self._CLEARANCE_S + self._RETURN_S - frame / CONTROL_RATE)
+
+
 class G1HolosomaTask(BaseControlTask):
     def __init__(
         self,
@@ -136,6 +190,8 @@ class G1HolosomaTask(BaseControlTask):
         self.trajectory_elapsed = 0.0
         self.reference_origin = "robot_fk"
         self.points = ThreePointReference()
+        self._last_sparse_command: MotorTargets | None = None
+        self._arm_return: _ArmReturn | None = None
         self.learned: LearnedMotionStream | None = None
         self.learned_active = False
         self.tracking_paused = False
@@ -203,10 +259,10 @@ class G1HolosomaTask(BaseControlTask):
             self.kd = np.asarray(self.tracker.native.joint_kd)
             if self.config.variant != "local" or self.config.learned_reference:
                 self.kinematics = KeypointKinematics()
-            if self.config.variant == "local" and self.config.learned_reference:
+            if self.config.learned_reference:
                 if self.tracker.contract.anchor_body != "pelvis":
                     raise G1ControlError(
-                        "Local learned references require the pinned pelvis-anchor contract"
+                        "Learned references require the pinned pelvis-anchor contract"
                     )
                 self.learned = LearnedMotionStream(
                     self.config.reference_planner_path, cpu_simulation=True
@@ -267,9 +323,7 @@ class G1HolosomaTask(BaseControlTask):
             if not np.isfinite(duration) or duration < 0:
                 raise ValueError("Ramp duration must be finite and nonnegative")
             self._cancel_program("Operator activation changed")
-            self.learned_active = False
-            if self.learned is not None:
-                self.learned.invalidate()
+            self._end_learned_motion()
             self.ramp_seconds = duration
             self.ramp_at = self.started_at = None
             self.reference = None
@@ -362,6 +416,9 @@ class G1HolosomaTask(BaseControlTask):
         )
 
     def set_mode(self, mode: Annotated[str, ChoicesFrom("list_modes")]) -> bool:
+        return self._select_mode(mode)
+
+    def _select_mode(self, mode: str, *, aisle_walk: bool = False) -> bool:
         with self.lock:
             if mode not in self.list_modes():
                 self.reason = "This mode needs a supported reference generator; Local currently requires dense references"
@@ -375,7 +432,8 @@ class G1HolosomaTask(BaseControlTask):
             if mode == "walk" and self.kitchen and (reason := self.kitchen.drive_reason):
                 self.reason = reason
                 return False
-            if self.learned is not None:
+            # A surveyed aisle program owns its own world-space footfalls.
+            if self.learned is not None and not aisle_walk:
                 return self._set_learned_mode(mode)
             now = time.perf_counter()
             if (
@@ -402,6 +460,7 @@ class G1HolosomaTask(BaseControlTask):
                 )
             elif mode == "walk" and self.reference_origin == "world_targets":
                 self.global_reference.reanchor(self.current_root.position, self.current_quat)
+            self._end_learned_motion()
             # Only three-point calibration replaces the wrist frame.
             self.global_reference.clear_drive()
             if not (mode == "walk" and self.kitchen and self.kitchen.begin_walk()):
@@ -432,17 +491,54 @@ class G1HolosomaTask(BaseControlTask):
             return None
         return local
 
+    def _end_learned_motion(self) -> None:
+        self._arm_return = None
+        self._last_sparse_command = None
+        if self.learned_active:
+            assert self.learned is not None
+            self.learned.invalidate()
+            self.learned_active = False
+
     def _set_learned_mode(self, mode: str) -> bool:
         assert self.learned is not None and self.kinematics is not None
         now = time.perf_counter()
         if not self.connection.ready_for_control():
             self.reason = "Need fresh joint feedback before selecting a reference mode"
             return False
+        origin = np.array([0.0, 0.0, DEFAULT_HEIGHT])
+        if self.config.variant != "local":
+            if self.current_root is None or self._root_problem(now) is not None:
+                self.reason = "Need fresh world pelvis pose before planning"
+                return False
+            origin = self.current_root.position
         if mode == "three_point" and self._calibrate_points(now) is None:
             return False
-        if not self.learned_active:
-            self.learned.reset(np.r_[0, 0, DEFAULT_HEIGHT, self.current_quat, self.current_q])
+        carrying = bool(mode == "walk" and self.kitchen and self.kitchen.carry)
+        if carrying and self.global_reference is None:
+            self.reason = "Cannot walk with a grasp without its world targets"
+            return False
+        if not self.learned_active or carrying != (self.global_reference is not None):
+            # Seed once. Recentring each window would erase Global's tracking error.
+            self.learned.reset(np.r_[origin, self.current_quat, self.current_q])
+            self._arm_return = None
+            if carrying:
+                assert self.global_reference is not None
+                self.global_reference.reanchor(origin, self.current_quat)
+            elif (
+                mode == "walk"
+                and self.global_reference is not None
+                and self._last_sparse_command is not None
+            ):
+                self._arm_return = _ArmReturn(
+                    self.current_q[_ARMS].copy(), self._last_sparse_command
+                )
+        if not (carrying and self.kitchen and self.kitchen.begin_walk()):
+            self._cancel_program(f"Operator selected {mode}")
+            self.global_reference = None
+            self.reference_origin = "robot_fk"
+        self.world_trajectory = None
         if mode == "three_point":
+            self._arm_return = None
             self.learned.set_wrists(*self.points.targets())
         self.learned_active = True
         self.mode = mode
@@ -549,6 +645,7 @@ class G1HolosomaTask(BaseControlTask):
     def _start_world_trajectory(
         self, trajectory: WorldTrajectory | FivePointTrajectory, now: float
     ) -> None:
+        self._end_learned_motion()
         self.world_trajectory = trajectory
         self.trajectory_started_at = now
         self.trajectory_elapsed = 0.0
@@ -797,7 +894,10 @@ class G1HolosomaTask(BaseControlTask):
         with self.lock:
             if self.kitchen is not None:
                 root = self.current_root.position if self.current_root else None
-                self.kitchen.observe_frame(message, t_now, time.time(), root)
+                # Dispatch stamps t_now before the coordinator and task locks.
+                # Subtracting the wall age here from that earlier timestamp
+                # would count queue time twice and reorder fresh contacts.
+                self.kitchen.observe_frame(message, time.perf_counter(), time.time(), root)
 
     def action_context(self) -> ActionContext:
         with self.lock:
@@ -852,7 +952,9 @@ class G1HolosomaTask(BaseControlTask):
             completing_visit=visit_id is not None,
         )
         if isinstance(program, AisleWalk):
-            if program.phase is not WalkPhase.ALIGNED and not self.set_mode("walk"):
+            if program.phase is not WalkPhase.ALIGNED and not self._select_mode(
+                "walk", aisle_walk=True
+            ):
                 raise ValueError(self.reason or "Cannot enter Walk")
             return self.kitchen.start(action, program)
         if program is not None:
@@ -1070,8 +1172,18 @@ class G1HolosomaTask(BaseControlTask):
                 self.reason = reason
                 self.command[:] = 0
                 return
-            if moving and self.mode not in ("walk", "three_point") and not self.set_mode("walk"):
-                return
+            if moving and self.mode != "three_point":
+                # A completed aisle walk can leave a sparse hold in Walk mode.
+                # Explicit manual takeover starts a fresh plan at the measured pose.
+                resume_planner = self.learned is not None and (
+                    not self.learned_active
+                    or (
+                        self.global_reference is not None
+                        and not (self.kitchen and self.kitchen.carry)
+                    )
+                )
+                if (self.mode != "walk" or resume_planner) and not self.set_mode("walk"):
+                    return
             self.command = self.config.bounded_drive(values)
             self.command_at = t_now
             if moving:
@@ -1168,9 +1280,7 @@ class G1HolosomaTask(BaseControlTask):
             if not continuation and difference > self.config.clip_entry_tolerance:
                 self.reason = f"Motion start differs by {difference:.3f} rad; entry limit {self.config.clip_entry_tolerance:.3f}. Align the initial pose in the evaluator."
                 return False
-            self.learned_active = False
-            if self.learned is not None:
-                self.learned.invalidate()
+            self._end_learned_motion()
             self._cancel_program("Operator started a motion clip")
             self.reference = reference
             self.global_reference = None
@@ -1264,8 +1374,10 @@ class G1HolosomaTask(BaseControlTask):
                     self.kitchen.tins.measured_finger_m = state.joints.joint_positions.get(
                         gripper.joint
                     )
-                walk_command = self._walk_command(state.t_now)
-                self._advance_program(state.t_now)
+                # A contact may have arrived after the tick was timestamped.
+                # Check it at consumption, as for joint and root feedback.
+                walk_command = self._walk_command(observed_now)
+                self._advance_program(observed_now)
                 target = self.current_q.copy()
                 policy_output = False
                 self.pd_reparameterization = None
@@ -1318,21 +1430,53 @@ class G1HolosomaTask(BaseControlTask):
                             and 0 <= observed_now - self.command_at < self.config.command_timeout
                             else np.zeros(3)
                         )
-                        window = self.learned.step(
-                            drive,
-                            horizon=max(self.tracker.native.lookahead_offsets),
-                            now=state.t_now,
-                        )
                         if not drive.any() and self.command.any():
                             self.command[:] = 0
                             if not self.tracking_paused:
                                 self.reason = "Drive input expired; stopping learned locomotion"
+                        if self.global_reference is not None:
+                            assert self.kitchen is not None
+                            # Keep grasp feedback live during idle and settling.
+                            drive = (
+                                self.kitchen.drive(self.global_reference, drive, state.dt)
+                                if self.kitchen.carry
+                                else np.zeros(3)
+                            )
+                        offsets = self.tracker.native.lookahead_offsets
+                        planner_drive = (
+                            self.global_reference.carry_planner_command(drive)
+                            if self.global_reference is not None
+                            else drive
+                        )
+                        window = self.learned.step(
+                            planner_drive, horizon=max(offsets), now=state.t_now
+                        )
+                        if self.global_reference is not None:
+                            assert self.kinematics is not None and root is not None
+                            keypoints = self.kinematics.world(self.current_q, root.position, quat)
+                            sparse = self.global_reference.follow_lower_body(
+                                [
+                                    self.kinematics.world(
+                                        window[i, 7:], window[i, :3], window[i, 3:7]
+                                    )
+                                    for i in offsets
+                                ],
+                                drive,
+                                offsets,
+                            )
+                        if self._arm_return is not None:
+                            frame = self.learned.frame - 1
+                            if self._arm_return.remaining(frame) > 0:
+                                self._arm_return.apply_reference(window[:, 7:], frame)
+                            else:
+                                self._arm_return = None
                         velocity = np.zeros_like(window[:, 7:])
                         velocity[:-1] = np.diff(window[:, 7:], axis=0) * CONTROL_RATE
                         self.reference = ReferenceMotion(
                             joint_pos=window[:, 7:],
                             joint_vel=velocity,
                             anchor_quat_w=window[:, 3:7],
+                            anchor_pos_w=window[:, :3] if root is not None else None,
                             fps=CONTROL_RATE,
                         )
                         self.frame = 0
@@ -1447,6 +1591,16 @@ class G1HolosomaTask(BaseControlTask):
                     target = np.clip(
                         self.hold_q if self.dry_run else target, self.lower, self.upper
                     )
+                if self.learned is not None and policy_output:
+                    self._last_sparse_command = (
+                        MotorTargets(target, velocities, efforts, kp, kd)
+                        if self.global_reference is not None
+                        else None
+                    )
+                    if self.learned_active and self._arm_return is not None:
+                        self._arm_return.apply_command(
+                            self.learned.frame - 1, target, velocities, efforts
+                        )
                 self.last_targets = finite(target, (29,), "motor target").tolist()
                 self.last_control_state = state
                 body_command = JointCommandOutput(
@@ -1481,6 +1635,10 @@ class G1HolosomaTask(BaseControlTask):
                     "root_capture_age_ms": self._root_capture_age_ms(observed_now),
                     "root_innovation": self.root_innovation,
                     "last_targets": self.last_targets,
+                    "command_velocity": self.command.tolist(),
+                    "reference_generation": self.learned.status(state.t_now)
+                    if self.learned_active and self.learned is not None
+                    else None,
                 }
                 logger.exception("Holosoma control fault", **self.fault_diagnostics)
                 self.latch_fault(str(error))
@@ -1508,11 +1666,15 @@ class G1HolosomaTask(BaseControlTask):
                     "keypoint_orientations_wxyz": actual.orientations.tolist(),
                     "root_source": self.config.root_source,
                 }
+            anchor = None
             if self.global_reference is not None and actual is not None:
+                anchor = self.global_reference.position.tolist()
                 world_reference = self.global_reference.describe(
                     actual, self.odom.frame_id if self.odom else None
                 )
                 world_errors = world_reference["tracking_errors"]
+            elif self.learned_active and self.reference is not None and actual is not None:
+                anchor = self.reference.anchor_pos_w(self.last_reference_frame).tolist()
             return {
                 "control_state": self.phase,
                 "armed": self.phase == "control",
@@ -1522,13 +1684,24 @@ class G1HolosomaTask(BaseControlTask):
                 "fault_reason": self.fault_reason,
                 "reason": self.fault_reason or self.root_reason or self.reason,
                 "tracker": f"holosoma_{self.config.variant}",
+                "manual_locomotion": "sonic"
+                if self.learned
+                else "procedural"
+                if self.config.variant != "local"
+                else None,
                 "inference_ms": self.inference_ms,
                 "pd_reparameterization": self.pd_reparameterization,
                 "clip": self.clip_name,
                 "frame": self.frame,
                 "tracking_paused": self.tracking_paused,
+                "arm_return_remaining_s": self._arm_return.remaining(max(0, self.learned.frame - 1))
+                if self._arm_return is not None and self.learned_active and self.learned is not None
+                else 0.0,
                 "three_point": self.points.status(time.perf_counter()),
-                "reference_generation": self.learned.status(time.perf_counter())
+                "reference_generation": self.learned.status(
+                    time.perf_counter(),
+                    world_frame=self.odom.frame_id if self.odom and self.current_root else None,
+                )
                 if self.learned_active and self.learned is not None
                 else None,
                 "world_reference": world_reference,
@@ -1536,9 +1709,7 @@ class G1HolosomaTask(BaseControlTask):
                 "tote_execution": self.execution.status(time.perf_counter())
                 if self.execution and isinstance(self.execution.program, ToteProgram)
                 else None,
-                "reference_anchor": self.global_reference.position.tolist()
-                if self.global_reference
-                else None,
+                "reference_anchor": anchor,
                 "torso_reference": (
                     "prescribed world-frame task target; not measured body tracking"
                     if self.reference_origin == "world_targets"

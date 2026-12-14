@@ -47,9 +47,13 @@ class MotionWristRetargeter:
         self.q_indices = np.array(
             [self.model.joints[self.model.getJointId(n)].idx_q for n in G1_JOINT_NAMES]
         )
-        self.v_indices = np.array(
-            [self.model.joints[self.model.getJointId(n)].idx_v for n in G1_JOINT_NAMES[12:]]
+        v_indices = np.array(
+            [self.model.joints[self.model.getJointId(n)].idx_v for n in G1_JOINT_NAMES]
         )
+        self.v_indices = v_indices[12:]
+        self.lower = self.model.lowerPositionLimit[self.q_indices]
+        self.upper = self.model.upperPositionLimit[self.q_indices]
+        self.velocity_limit = self.model.velocityLimit[v_indices]
         self.frames = [
             self.model.getFrameId(name)
             for name in ("left_wrist_yaw_link", "right_wrist_yaw_link", "torso_link")
@@ -68,10 +72,13 @@ class MotionWristRetargeter:
         result = np.asarray(joints, dtype=np.float64)
         if result.shape != (29,) or not np.isfinite(result).all():
             raise ValueError("G1 motion reference requires 29 finite joint angles")
-        if np.any(result < self.model.lowerPositionLimit[self.q_indices]) or np.any(
-            result > self.model.upperPositionLimit[self.q_indices]
-        ):
-            raise ValueError("G1 motion reference exceeds model joint position limits")
+        invalid = (result < self.lower) | (result > self.upper)
+        if invalid.any():
+            i = int(invalid.argmax())
+            raise ValueError(
+                f"G1 motion reference exceeds model joint position limits for {G1_JOINT_NAMES[i]}: "
+                f"{result[i]:.6f} outside [{self.lower[i]:.6f}, {self.upper[i]:.6f}] rad"
+            )
         return result
 
     def solve(
@@ -116,8 +123,8 @@ class MotionWristRetargeter:
         previous = planned if self.previous is None else self.previous
         upper = self.q_indices[12:]
         q[upper] = previous[12:]
-        lo = np.maximum(self.model.lowerPositionLimit[upper], previous[12:] - max_velocity * dt)
-        hi = np.minimum(self.model.upperPositionLimit[upper], previous[12:] + max_velocity * dt)
+        lo = np.maximum(self.lower[12:], previous[12:] - max_velocity * dt)
+        hi = np.minimum(self.upper[12:], previous[12:] + max_velocity * dt)
         # Position/orientation units are explicit: 0.2 m/rad for wrists, a softer
         # torso prior. The learned root and leg references are not optimization DOFs.
         weights = np.array([1, 1, 1, 0.2, 0.2, 0.2] * 2 + [0.25] * 3 + [0.1] * 3)

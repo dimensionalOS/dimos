@@ -70,6 +70,82 @@ def test_body_velocity_turn_and_lookahead_preserve_world_targets(reference):
     np.testing.assert_array_equal(reference.local_positions, initial_local)
 
 
+def test_learned_carry_conditions_steps_without_speeding_up_the_load(reference):
+    command = np.array([0.13, 0.0, -0.2])
+    np.testing.assert_allclose(reference.carry_planner_command(command), [0.39, 0, -0.2])
+    np.testing.assert_array_equal(command, [0.13, 0.0, -0.2])
+    offsets = [0, 2, 4, 6, 8]
+    expected = reference.window(command, [i + 1 for i in offsets])
+    now = _stance(reference)
+    future = _stance(reference)
+    future.positions[:] += [0.6, -0.4, 0.15]
+    future.orientations[0] = Rotation.from_euler("xyz", [0.2, -0.1, np.pi]).as_quat(
+        scalar_first=True
+    )
+    future.positions[4:] = 0  # The planner has unrelated arm swing.
+
+    window = reference.follow_lower_body([now] + [future] * 4, command, offsets)
+
+    assert window.mode == "five_point"
+    np.testing.assert_allclose(
+        window.positions[:, [0, 1, 4, 5]], expected.positions[:, [0, 1, 4, 5]]
+    )
+    np.testing.assert_allclose(window.orientations[:, 4:], expected.orientations[:, 4:])
+    np.testing.assert_allclose(reference.position, expected.positions[0, 0])
+    assert reference.describe(now, "world")["reference_mode"] == "five_point"
+    stopped = reference.follow_lower_body([future] * 5, np.zeros(3), offsets)
+    np.testing.assert_allclose(
+        stopped.positions[:, 4:], np.repeat(window.positions[:1, 4:], 5, axis=0)
+    )
+
+
+def test_learned_carry_lifts_one_foot_and_transfers_weight_without_twisting_load(reference):
+    now = _stance(reference)
+    step = _stance(reference)
+    step.positions[2, 2] += 0.08
+    step.orientations[2] = Rotation.from_euler("y", 0.3).as_quat(scalar_first=True)
+
+    window = reference.follow_lower_body([now, step, step], np.zeros(3), [0, 2, 4])
+
+    np.testing.assert_allclose(window.positions[:, 3, 2], 0.035)
+    assert np.all(np.diff(window.positions[:, 2, 2]) > 0)
+    # Facing north, the left support lies west. Transfer begins before lift.
+    assert window.positions[0, 1, 0] < now.positions[1, 0]
+    np.testing.assert_allclose(window.orientations[:, 2:4, 1:3], 0, atol=1e-12)
+    hand_shift = window.positions[:, 4:] - now.positions[4:]
+    np.testing.assert_allclose(hand_shift[:, 0], hand_shift[:, 1], atol=1e-12)
+    np.testing.assert_allclose(hand_shift[:, :, 2], 0)
+    np.testing.assert_allclose(
+        hand_shift[:, 0, 0], 0.25 * (window.positions[:, 1, 0] - now.positions[1, 0])
+    )
+
+
+def test_learned_carry_preview_does_not_consume_future_steps(reference):
+    now = _stance(reference)
+    step = _stance(reference)
+    step.positions[2] += [0.15, 0.2, 0.08]
+    offsets = [0, 4, 8]
+    still = [now] * 3
+
+    preview = reference.follow_lower_body([now, step, now], np.zeros(3), offsets)
+    steady = reference.follow_lower_body(still, np.zeros(3), offsets)
+
+    assert preview.positions[1, 2, 2] > now.positions[2, 2]
+    np.testing.assert_allclose(steady.positions[:, 2:4], np.tile(now.positions[2:4], (3, 1, 1)))
+    np.testing.assert_allclose(steady.positions[:, 1], np.tile(now.positions[1], (3, 1)))
+
+
+@pytest.mark.parametrize("offsets", [[], [2], [0, 2], [0, 0], [0, -1]])
+def test_learned_carry_rejects_bad_preview_before_moving(reference, offsets):
+    start = reference.position.copy()
+    plan = [_stance(reference)] * (1 if offsets == [0, 2] else len(offsets))
+
+    with pytest.raises(ValueError, match="Carry plan"):
+        reference.follow_lower_body(plan, np.ones(3), offsets)
+
+    np.testing.assert_array_equal(reference.position, start)
+
+
 def test_stopping_drive_keeps_calibrated_wrists_and_prescribed_torso(reference):
     targets = np.array([[0.4, 0.2, 0.2], [0.4, -0.2, 0.2], [0.0, 0.0, 0.3]])
     orientations = Rotation.from_euler("z", [[0.1], [-0.1], [0]]).as_quat(scalar_first=True)

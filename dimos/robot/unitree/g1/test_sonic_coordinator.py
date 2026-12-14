@@ -105,6 +105,37 @@ def test_pointlio_validation_reads_sensor_imu_and_preserves_control_source(
 
 
 @pytest.mark.parametrize("policy", ["holosoma_global_mocap", "holosoma_global_superodom"])
+@pytest.mark.parametrize("locomotion", ["procedural", "sonic"])
+def test_global_locomotion_choice_keeps_one_controller_and_the_same_inputs(
+    monkeypatch, mocker, policy, locomotion
+):
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    mocker.patch(
+        "dimos.sim2.scene.SpawnMounts.__getattr__",
+        return_value=Mount("apartment/spawns/main", "main"),
+    )
+    bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
+        "unitree_g1_sonic_wbc"
+    ].solidify(
+        choices={
+            "backend": "mujoco",
+            "scene": "kitchen_living",
+            "policy": policy,
+            "locomotion": locomotion,
+        }
+    )
+
+    [control] = [atom for atom in bp.active_blueprints if atom.name == "main/ControlCoordinator"]
+    [task] = control.kwargs["tasks"]
+    assert task.name == policy
+    assert task.type == "g1_holosoma"
+    assert task.params["learned_reference"] is (locomotion == "sonic")
+    assert task.params["interactive_kitchen"] is (policy == "holosoma_global_mocap")
+    assert bp.remapping_map[(control.name, "twist_command")] == "cmd_vel"
+    assert bp.remapping_map[(control.name, "g1_odom")] == "odom"
+
+
+@pytest.mark.parametrize("policy", ["holosoma_global_mocap", "holosoma_global_superodom"])
 def test_pointlio_control_consumes_estimate_while_recording_truth_separately(
     monkeypatch, mocker, policy
 ):

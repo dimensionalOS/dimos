@@ -27,8 +27,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.control.sonic.motion_planner import SonicMotionPlanner, quat_lerp
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import G1ControlError
 from dimos.robot.unitree.g1.motion_reference import MotionWristRetargeter
+
+_LEAD_FRAMES = 2
+_BLEND_FRAMES = 8
 
 
 class LearnedMotionStream:
@@ -56,7 +60,11 @@ class LearnedMotionStream:
         self.plan_start = 0
         self.frame = 0
         self.requested_at = -100
+        self.blend_end = 0
+        self.bounded_plans = 0
+        self.last_projection: dict[str, Any] | None = None
         self.command = np.zeros(3)
+        self.planned_command = np.zeros(3)
         self.heading = 0.0
         self.needs_plan = True
         self.wrist_targets: tuple[NDArray[Any], NDArray[Any]] | None = None
@@ -86,7 +94,11 @@ class LearnedMotionStream:
         self.plan_start = self.frame = 0
         self.plan_moving = False
         self.requested_at = -100
+        self.blend_end = 0
+        self.bounded_plans = 0
+        self.last_projection = None
         self.command[:] = 0
+        self.planned_command[:] = 0
         w, x, y, z = qpos[3:7]
         self.heading = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
         self.needs_plan = True
@@ -113,6 +125,33 @@ class LearnedMotionStream:
         result = (1 - alpha) * self.plan[lo] + alpha * self.plan[hi]
         result[3:7] = quat_lerp(self.plan[lo, 3:7], self.plan[hi, 3:7], alpha)
         return np.asarray(result, dtype=np.float64)
+
+    def _bound_reference(self, plan: NDArray[np.float64]) -> None:
+        """Project the generated trajectory before lookahead, differencing and reuse."""
+        joints = plan[:, 7:]
+        bounded = np.clip(joints, self.wrists.lower, self.wrists.upper)
+        if np.array_equal(joints, bounded):
+            return
+        # A prediction farther outside the model than a joint can travel in
+        # one 50 Hz frame is not a small overshoot. Never mask corrupt plans.
+        excess = np.abs(joints - bounded)
+        relative = excess * 50 / self.wrists.velocity_limit
+        row, col = np.unravel_index(relative.argmax(), relative.shape)
+        name = G1_JOINT_NAMES[col]
+        value, limit = float(joints[row, col]), float(bounded[row, col])
+        if relative[row, col] > 1:
+            raise G1ControlError(
+                f"Invalid planner pose at frame {self.frame + row}: {name} "
+                f"{value:.6f} rad exceeds limit {limit:.6f} rad by more than one frame of travel"
+            )
+        self.bounded_plans += 1
+        self.last_projection = {
+            "frame": int(self.frame + row),
+            "joint": name,
+            "predicted_rad": value,
+            "limit_rad": limit,
+        }
+        joints[:] = bounded
 
     def _receive(self, now: float) -> None:
         if self.future is None:
@@ -146,9 +185,11 @@ class LearnedMotionStream:
         for index in range(count):
             old = self._sample(self.frame + index)
             new = poses[max(0, min(index - offset, len(poses) - 1))]
-            alpha = float(np.clip((index - max(0, offset)) / 8, 0, 1))
+            alpha = float(np.clip((index - max(0, offset)) / _BLEND_FRAMES, 0, 1))
             merged[index] = (1 - alpha) * old + alpha * new
             merged[index, 3:7] = quat_lerp(old[3:7], new[3:7], alpha)
+        self._bound_reference(merged)
+        self.blend_end = max(self.frame, self.job_start) + _BLEND_FRAMES
         self.plan, self.plan_start = merged, self.frame
         self.plan_moving = self.job_moving
         self.planner_ms = (now - self.job_time) * 1000
@@ -156,7 +197,7 @@ class LearnedMotionStream:
     def _submit(self, now: float) -> None:
         if self.future is not None:
             return
-        self.job_start = self.frame + 2
+        self.job_start = self.frame + _LEAD_FRAMES
         context = np.asarray([self._sample(self.job_start + i * 50 / 30) for i in range(4)])
         speed = float(np.linalg.norm(self.command[:2]))
         cosine, sine = math.cos(self.heading), math.sin(self.heading)
@@ -177,6 +218,7 @@ class LearnedMotionStream:
             speed=float(np.clip(speed, 0.1, 0.6)) if speed > 0.05 else 0.0,
         )
         self.requested_at = self.frame
+        self.planned_command[:] = self.command
         self.needs_plan = False
 
     def step(self, command: NDArray[Any], *, horizon: int, now: float) -> NDArray[np.float64]:
@@ -196,23 +238,33 @@ class LearnedMotionStream:
             or horizon < 0
         ):
             raise ValueError("Reference command, horizon and timestamp must be valid")
-        changed = not np.array_equal(command, self.command)
-        if changed:
-            if self.command.any() and not command.any():
-                # A pending moving plan cannot overwrite an accepted stop request.
-                self.epoch += 1
-            self.command = command.copy()
+        if self.command.any() and not command.any():
+            # A pending moving plan cannot overwrite an accepted stop request.
+            self.epoch += 1
             self.needs_plan = True
+        # Compare against the last request, as in SonicPipeline.set_velocity.
+        # Replanning every tick on stick jitter or frame-transform roundoff
+        # keeps blending an unfinished step into the next prediction.
+        delta = np.abs(command - self.planned_command)
+        if (
+            max(delta[:2]) > 0.05
+            or delta[2] > 0.1
+            or bool(command[2]) != bool(self.planned_command[2])
+            or (np.linalg.norm(command[:2]) > 0.05)
+            != (np.linalg.norm(self.planned_command[:2]) > 0.05)
+        ):
+            self.needs_plan = True
+        self.command[:] = command
         self.heading += command[2] * 0.02
         self._receive(now)
         remaining = self.plan_start + len(self.plan) - 1 - self.frame
-        # Match the dense-reference cohort's 0.4 s rolling horizon. SONIC's
-        # separate latent encoder uses a longer default planner interval.
-        interval = 5 if command[2] else 20
-        if self.needs_plan or (
-            command.any()
-            and (self.frame - self.requested_at >= interval or remaining < horizon + 20)
-        ):
+        # Repeatedly conditioning on a half-blended turn makes predicted
+        # ankle roll drift. Coalesce stick changes through the blend, even
+        # for late results. Stop and entry from idle always take priority.
+        interval = 15 if command[2] else 20
+        refresh = self.frame - self.requested_at >= interval or remaining < horizon + 20
+        blending = self.plan_moving and command.any() and self.frame < self.blend_end
+        if not blending and (self.needs_plan or (command.any() and refresh)):
             self._submit(now)
         if self.plan_moving and remaining < horizon + 1:
             raise G1ControlError("Moving reference horizon exhausted before replanning completed")
@@ -227,15 +279,21 @@ class LearnedMotionStream:
         self.frame += 1
         return result
 
-    def status(self, now: float) -> dict[str, Any]:
+    def status(self, now: float, *, world_frame: str | None = None) -> dict[str, Any]:
         return {
-            "source": "learned SONIC locomotion + waist/arm wrist constraints",
-            "reference_frame": "planner chart; nominal entry height, not measured localization",
+            "source": "learned SONIC locomotion + waist/arm wrist constraints"
+            if self.wrist_targets is not None
+            else "learned SONIC locomotion",
+            "reference_frame": world_frame
+            or "planner chart; nominal entry height, not measured localization",
             "frame": self.frame,
             "epoch": self.epoch,
             "planning": self.future is not None,
             "planning_age_ms": (now - self.job_time) * 1000 if self.future is not None else None,
             "last_plan_latency_ms": self.planner_ms,
+            "planned_velocity": self.planned_command.tolist(),
+            "bounded_plans": self.bounded_plans,
+            "last_projection": self.last_projection,
             "remaining_frames": max(0, self.plan_start + len(self.plan) - self.frame)
             if self.plan is not None
             else 0,
