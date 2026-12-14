@@ -1,0 +1,72 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from dimos.robot.manipulators.piper.gravity import PiperGravityConfig, PiperGravityModel
+
+
+@pytest.mark.parametrize("payload_mass_kg", [0.0, 0.25, 0.6])
+def test_raw_gravity_torque_matches_numerical_gradient_of_potential_energy(
+    payload_mass_kg: float,
+) -> None:
+    model = PiperGravityModel(
+        PiperGravityConfig(payload_mass_kg=payload_mass_kg, payload_com_m=(0.01, -0.02, 0.06))
+    )
+    rng = np.random.default_rng(42)
+    eps = 1e-6
+    for _ in range(10):
+        q = rng.uniform(-1.2, 1.2, size=6)
+        analytic = model.raw_gravity_torque(q)
+        numeric = np.zeros(6, dtype=np.float64)
+        for j in range(6):
+            dq = np.zeros(6, dtype=np.float64)
+            dq[j] = eps
+            numeric[j] = (model.potential_energy(q + dq) - model.potential_energy(q - dq)) / (
+                2.0 * eps
+            )
+        np.testing.assert_allclose(analytic, numeric, atol=1e-6, rtol=1e-6)
+
+
+def test_joint1_gravity_torque_is_zero_for_vertical_gravity() -> None:
+    model = PiperGravityModel()
+    q = np.array([0.4, 1.2, -0.8, 0.3, 0.5, -0.7], dtype=np.float64)
+    assert abs(model.raw_gravity_torque(q)[0]) < 1e-12
+
+
+def test_calibrated_torque_applies_scale_bias_and_clamp() -> None:
+    cfg = PiperGravityConfig(
+        torque_scale=(2.0, 2.0, 2.0, 2.0, 2.0, 2.0),
+        torque_bias_nm=(0.5, 0.0, 0.0, 0.0, 0.0, 0.0),
+        max_torque_nm=1.0,
+    )
+    model = PiperGravityModel(cfg)
+    q = np.array([0.0, 1.5, -0.2, 0.0, 0.0, 0.0], dtype=np.float64)
+    tau = model.gravity_torque(q)
+    assert np.all(np.abs(tau) <= 1.0 + 1e-12)
+    assert pytest.approx(tau[0], abs=1e-9) == 0.5
+
+
+def test_end_effector_pose_returns_proper_rotation_and_tip_offset() -> None:
+    model = PiperGravityModel()
+    q = np.array([0.1, 1.1, -0.9, 0.2, 0.4, -0.3], dtype=np.float64)
+    p0, rot = model.end_effector_pose(q)
+    p_tip, rot_tip = model.end_effector_pose(q, tip_offset_m=(0.0, 0.0, 0.14))
+    np.testing.assert_allclose(rot @ rot.T, np.eye(3), atol=1e-12)
+    assert pytest.approx(np.linalg.det(rot), abs=1e-12) == 1.0
+    np.testing.assert_allclose(rot, rot_tip, atol=1e-12)
+    assert pytest.approx(float(np.linalg.norm(p_tip - p0)), abs=1e-12) == 0.14

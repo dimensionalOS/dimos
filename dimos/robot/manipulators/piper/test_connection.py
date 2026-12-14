@@ -94,6 +94,9 @@ class FakePiper:
     def GripperCtrl(self, *args: int) -> None:
         self._record("GripperCtrl", *args)
 
+    def JointMitCtrl(self, *args: Any) -> None:
+        self._record("JointMitCtrl", *args)
+
     def DisconnectPort(self) -> None:
         self._record("DisconnectPort")
 
@@ -444,3 +447,37 @@ def test_the_piper_urdf_drives_six_joints_and_the_gripper_but_not_its_fingers() 
         "arm/gripper/position",
     ]
     assert table["arm/gripper/position"].hi == pytest.approx(0.07)
+
+
+def test_gravity_float_streams_mit_torques_ignores_writes_and_locks_in_place(
+    rig: Callable[..., Rig],
+) -> None:
+    r = rig()
+    wait_until(lambda: bool(r.readings()), timeout=2.0)
+
+    assert r.module.set_gravity_float(True) is True
+    assert r.sdk.sent("GripperCtrl")[-1] == (0, 0, 0x00, 0)
+    wait_until(lambda: len(r.sdk.sent("JointMitCtrl")) >= 12, timeout=2.0)
+    assert r.sdk.sent("MotionCtrl_2")[-1] == (CAN_CONTROL, 0x04, 0, 0xAD)
+
+    # Simulate hand-guiding the arm to a new pose while floating; position writes are ignored.
+    joint_sent = len(r.sdk.sent("JointCtrl"))
+    r.sdk.positions = [30_000, 45_000, -20_000, 0, 0, 15_000]
+    r.sdk.gap = 42_000
+    r.move(joint1=0.0)
+    assert len(r.sdk.sent("JointCtrl")) == joint_sent
+
+    assert r.module.set_gravity_float(False) is False
+    assert r.sdk.sent("MotionCtrl_2")[-1] == (CAN_CONTROL, 0x01, 50, 0x00)
+    assert r.sdk.sent("JointCtrl")[-1] == (30_000, 45_000, -20_000, 0, 0, 15_000)
+    assert r.sdk.sent("GripperCtrl")[-1] == (42_000, 1000, 0x01, 0)
+
+
+def test_mit_v3_firmware_detection_and_byte_packing() -> None:
+    assert connection._parse_firmware_tuple("S-V1.9-0") == (1, 9, 0)
+    assert connection._parse_firmware_tuple("S-V1.8-8") == (1, 8, 8)
+    assert connection._parse_firmware_tuple("S-V1.7-3") == (1, 7, 3)
+    assert connection._parse_firmware_tuple(-0x4AF) is None
+    frame = connection._pack_mit_v3_joint_bytes(0.25, 0.0, 0.0, 0.05, -2.5)
+    assert len(frame) == 8
+    assert all(0 <= b <= 255 for b in frame)
