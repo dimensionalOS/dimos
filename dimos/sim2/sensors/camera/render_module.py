@@ -28,6 +28,7 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.projection import wall_stamp
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
@@ -46,6 +47,7 @@ class CameraRenderModule(_PoseSensorModule):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self._stats["stale_images"] = 0
         self._cameras: dict[str, CameraConfig] = {}
         self._sampling: dict[str, Acquisition] = {}
         self._counts: dict[str, int] = {}
@@ -65,7 +67,12 @@ class CameraRenderModule(_PoseSensorModule):
         if not self.config.cameras or len(set(self.config.cameras)) != len(self.config.cameras):
             raise ValueError("renderer requires a nonempty list of unique camera module names")
         name = self.config.instance_name or type(self).__name__
-        for device_name in self.config.cameras:
+        for requested in self.config.cameras:
+            device_name = (
+                requested.lstrip("/")
+                if requested.startswith("/")
+                else "/".join(filter(None, (self.namespace, requested)))
+            )
             matches = [m for m in modules if m.instance_name == device_name]
             if len(matches) != 1 or "camera_config" not in matches[0].rpcs:
                 raise ValueError(f"no camera device named {device_name!r}")
@@ -112,6 +119,21 @@ class CameraRenderModule(_PoseSensorModule):
             self._stats["cameras"] = len(self._cameras)
             self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + 1
 
+    def _fresh(self, names: tuple[str, ...], acquired: float | None) -> tuple[str, ...]:
+        """Check both sides of GPU work. Pipeline startup can consume a whole period."""
+        if acquired is None:
+            return names
+        age = abs(time.time() - acquired)
+        fresh: list[str] = []
+        for name in names:
+            camera = self._cameras[name]
+            tolerance = camera.stamp_tolerance
+            if age <= (1 / camera.hz if tolerance is None else tolerance):
+                fresh.append(name)
+            else:
+                self.count("stale_images")
+        return tuple(fresh)
+
     def acquire(self, sample: WorldState, *, latest: bool = True) -> None:
         for rate in self._publication_rates.values():
             rate.begin()
@@ -122,14 +144,22 @@ class CameraRenderModule(_PoseSensorModule):
         )
         if not due:
             return
+        acquired = wall_stamp(sample)
+        due = self._fresh(due, acquired)
+        if not due:
+            return
         started = time.monotonic()
         images = self.renderer.render(sample, due)
-        if time.monotonic() - started > min(1 / self._cameras[name].hz for name in due):
+        elapsed = time.monotonic() - started
+        with self._stats_lock:
+            self._stats["batch_ms"] = elapsed * 1000
+            self._stats["batches"] = self._stats.get("batches", 0) + 1
+        if elapsed > min(1 / self._cameras[name].hz for name in due):
             self.count("overruns")
         if set(images) != set(due):
             raise ValueError("renderer must return exactly the requested cameras")
-        stamp = sample.header.time_ns / 1e9
-        for name in due:
+        stamp = sample.header.time_ns / 1e9 if acquired is None else acquired
+        for name in self._fresh(due, acquired):
             c = self._cameras[name]
             rgb, depth = images[name]
             color_image, depth_image, camera_info = self._outputs[name]
@@ -158,7 +188,11 @@ class CameraRenderModule(_PoseSensorModule):
                 CameraInfo(
                     width=c.width,
                     height=c.height,
+                    distortion_model="plumb_bob",
+                    D=[0.0] * 5,
                     K=[c.fx, 0, c.cx, 0, c.fy, c.cy, 0, 0, 1],
+                    R=[1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0],
+                    P=[c.fx, 0, c.cx, 0, 0, c.fy, c.cy, 0, 0, 0, 1.0, 0],
                     frame_id=c.frame_id,
                     ts=stamp,
                 )
@@ -167,6 +201,15 @@ class CameraRenderModule(_PoseSensorModule):
             with self._stats_lock:
                 self._counts[name] += 1
                 self._stats["acquisitions"] += 1
+
+    @rpc
+    def statistics(self) -> dict[str, Any]:
+        with self._stats_lock:
+            return {
+                **self._stats,
+                "renderer_pid": getattr(getattr(self, "renderer", None), "pid", None),
+                "per_camera": dict(self._counts),
+            }
 
     @rpc
     def camera_statistics(self, frame_id: str) -> dict[str, Any]:

@@ -29,15 +29,14 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.description import SceneConfig, compose_scene, scene_revision
-from dimos.sim2.physics.interface import PhysicsBackend
+from dimos.sim2.devices import SimulatedRobotSpec, meeting
+from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.state import changes_from, validate_state
+from dimos.sim2.state import changes_from
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -55,6 +54,7 @@ class SimConfig(SceneConfig):
     publish_changes: bool = False
     keyframe_interval: int = 100
     joint_ids: tuple[str, ...] = ()
+    object_contact_rates: dict[str, float] = {}
 
 
 class SimModule(Module):
@@ -73,6 +73,7 @@ class SimModule(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._backend = self.config.backend()
+        self._composed = threading.Event()
         self._threads: list[threading.Thread] = []
         self._clock_id = uuid.uuid4().hex
         self._epoch = self._time_ns = 0
@@ -127,10 +128,25 @@ class SimModule(Module):
     def on_system_modules(self, modules: list[Any]) -> None:
         if self._threads:
             return
+        devices = [m.simulated_robot() for m in meeting(SimulatedRobotSpec, modules)]
+        if devices or self.config.object_contact_rates:
+            if not isinstance(self._backend, MountedBackend):
+                raise ValueError("Selected physics backend does not provide mounted body control")
+            if self.config.joint_ids:
+                raise ValueError("Mounted devices require the complete joint set")
+            self._backend.configure_mounts(devices, self.config.object_contact_rates)
         self._scene = compose_scene(modules)
         self._start_physics()
 
+    @rpc
+    def get_world_usd(self) -> str:
+        """The exact scene compiled for this run, available to independent renderers."""
+        if not self._composed.wait(timeout=60):
+            raise TimeoutError("SimModule did not receive a composed scene")
+        return self._scene.usd
+
     def _start_physics(self) -> None:
+        self._composed.set()
         self._threads = [threading.Thread(target=self._run, name="sim2-physics", daemon=True)]
         try:
             self._threads[0].start()
@@ -210,27 +226,12 @@ class SimModule(Module):
 
     def _inspect(self) -> WorldState:
         """Capture one complete acquisition on the physics owner thread."""
-        bodies = self._backend.read_bodies()
-        joints = self._backend.read_joints(self.config.joint_ids or self._backend.joint_ids)
-        cbor_observations = self._backend.read_cbor_observations()
-        validate_cbor_entries(cbor_observations, self._entities)
-        header = self._header("sim/observations", "world")
-        sec, nsec = divmod(self._time_ns, 1_000_000_000)
-        joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
-        sample = WorldState(
-            header=header,
-            model_revision=self._model_revision,
-            body_ids_length=len(bodies),
-            body_ids=list(self._backend.body_ids),
-            body_values_length=bodies.size,
-            body_values=bodies.ravel().tolist(),
-            joint_truth=joints,
-            cbor_observations_length=len(cbor_observations),
-            cbor_observations=cbor_observations,
+        return capture(
+            self._backend,
+            self._header("sim/observations", "world"),
+            self._model_revision,
+            self.config.joint_ids,
         )
-
-        validate_state(sample)
-        return sample
 
     def _apply_commands(self) -> None:
         for _ in range(256 - len(self._pending)):
@@ -244,6 +245,15 @@ class SimModule(Module):
                 h = command.header
                 if h.clock_id != self._clock_id or h.epoch != self._epoch:
                     raise ValueError("wrong clock or stale epoch")
+                if not h.source_id or h.time_ns < 0:
+                    raise ValueError("invalid action source or timestamp")
+                if (
+                    not 0
+                    <= command.based_on_time_ns
+                    <= command.apply_at_ns
+                    < command.valid_until_ns
+                ):
+                    raise ValueError("invalid action schedule")
                 if h.sequence <= self._sequences.get(h.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
@@ -259,8 +269,6 @@ class SimModule(Module):
                     raise ValueError("invalid CBOR command count")
                 if not command.joint_commands and not command.cbor_commands:
                     raise ValueError("empty action")
-                if command.based_on_time_ns > command.apply_at_ns:
-                    raise ValueError("command cannot depend on a future measurement")
                 validate_cbor_entries(
                     command.cbor_commands,
                     self._entities,

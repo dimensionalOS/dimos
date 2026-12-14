@@ -34,6 +34,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.hardware import SimHardwareModule
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import ACQUIRED, property_row
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.module import (
     SimCameraModule,
@@ -43,6 +44,7 @@ from dimos.sim2.sensors.camera.module import (
 )
 from dimos.sim2.sensors.camera.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.sampling import Acquisition
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -300,3 +302,25 @@ def test_renderer_cannot_take_a_camera_assigned_to_another_owner(world, tmp_path
     )
     with pytest.raises(ValueError, match="no camera renderer named"):
         ModuleCoordinator.build(blueprint)
+
+
+@pytest.mark.parametrize(("times", "renders"), [([100.2], 0), ([100.0, 100.2], 1)])
+def test_age_limit_applies_before_and_after_a_render(mocker, request, times, renders):
+    camera = CameraRenderModule(renderer=MujocoRenderer, cameras=("a",))
+    request.addfinalizer(camera.stop)
+    camera._cameras["a"] = CameraConfig("a", hz=10)
+    camera._sampling["a"] = Acquisition(10)
+    camera.renderer = mocker.Mock()
+    camera.renderer.render.return_value = {"a": (None, None)}
+    clock = mocker.patch("dimos.sim2.sensors.camera.render_module.time")
+    clock.time.side_effect = times
+    clock.monotonic.return_value = 10.0
+    sample = WorldState(
+        header=SampleHeader(clock_id="test", time_ns=0),
+        cbor_observations_length=1,
+        cbor_observations=[property_row("world", ACQUIRED, 100_000_000_000)],
+    )
+    camera.acquire(sample)
+    assert camera.renderer.render.call_count == renders
+    assert camera.statistics()["stale_images"] == 1
+    assert camera.statistics()["acquisitions"] == 0

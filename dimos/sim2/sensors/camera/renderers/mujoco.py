@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -30,6 +30,26 @@ from numpy.typing import NDArray
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.config import CameraConfig
+
+if TYPE_CHECKING:
+    import mujoco
+
+
+def normalize_legacy_lights(model: "mujoco.MjModel") -> float:
+    """Convert imported HDR RGB strengths to Filament's fallback color range.
+
+    USD's classic adapter bakes radiance/exposure into RGB. Filament multiplies
+    those colors by its fallback light intensity (80000 by default), so leaving
+    values like 64 in RGB washes out the image. One shared scale preserves the
+    relative strengths and hues. Authored photometric intensities are unchanged.
+    """
+    if model.nlight == 0 or np.any(model.light_intensity > 0):
+        return 1.0
+    scale = 1.0 / max(1.0, float(np.max(model.light_diffuse)))
+    for light in (model.light_diffuse, model.light_specular, model.light_ambient):
+        light *= scale
+    return scale
+
 
 _NO_COLOR: NDArray[np.uint8] = np.empty((0, 0, 3), dtype=np.uint8)
 _NO_DEPTH: NDArray[np.float32] = np.empty((0, 0), dtype=np.float32)
@@ -137,6 +157,10 @@ class MujocoRenderer:
             name: (self._images[name][0].copy(), self._images[name][1].copy())
             for name in camera_ids
         }
+
+    @property
+    def pid(self) -> int | None:
+        return self._process.pid if self._process is not None else None
 
     def cancel(self) -> None:
         self._cancelled.set()
