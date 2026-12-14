@@ -18,12 +18,12 @@ from collections.abc import Callable
 import time
 from typing import Any
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.stream import Transport
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat

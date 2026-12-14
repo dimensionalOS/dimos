@@ -16,10 +16,11 @@ from itertools import pairwise
 from queue import Queue
 
 import cbor2
-from dimos_lcm.control_msgs import CborCommand
-from dimos_lcm.sim_msgs import CborObservation, WorldState
 import pytest
 
+from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.utils.testing.waiting import wait_until
@@ -170,7 +171,7 @@ def test_complete_state_replaces_extensions_and_keeps_one_acquisition(make_sim, 
     assert second.model_revision == first.model_revision
     stamp = second.joint_truth.header.stamp
     assert stamp.sec * 10**9 + stamp.nsec == second.header.time_ns
-    assert {p.body_id for p in second.bodies} == {p.body_id for p in first.bodies}
+    assert second.body_ids == first.body_ids
     joints = second.joint_truth
     q = joints.position[joints.name.index("world/world/left_mount/cartesian_pusher/joints/slide_x")]
     assert poses_by_id(second)[
@@ -267,3 +268,26 @@ def test_invalid_action_has_no_partial_effect(make_sim, cbor_action, invalid):
     assert joints.position[
         joints.name.index("world/world/left_mount/cartesian_pusher/joints/slide_x")
     ] == pytest.approx(0)
+
+
+def test_incremental_delivery_preserves_independent_full_samples(make_sim):
+    full, changes = Queue(), Queue()
+    sim = make_sim(
+        on_observations=full.put,
+        on_changes=changes.put,
+        publish_changes=True,
+        keyframe_interval=4,
+        observation_hz=100,
+    )
+    packets = [changes.get(timeout=3) for _ in range(12)]
+    assert any(p.incremental for p in packets)
+    assert sum(not p.incremental for p in packets) >= 2
+    for previous, current in pairwise(packets):
+        if current.incremental:
+            assert current.base_sequence == previous.header.sequence
+    for _ in range(10):
+        current = full.get(timeout=3)
+        assert not current.incremental and "world/world/box_mount/box/box" in current.body_ids
+    snapshot = sim.snapshot()
+    assert not snapshot.incremental
+    assert snapshot.header.sequence >= packets[-1].header.sequence

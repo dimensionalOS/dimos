@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
@@ -25,7 +26,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.agents.annotation import skill
 from dimos.core.core import rpc
-from dimos.manipulation.manipulation_spec import PlanningObstaclesSpec
+from dimos.manipulation.manipulation_spec import ObjectBox, PlanningObstaclesSpec
 from dimos.manipulation.planning.spec.models import WORK_SURFACE_OBSTACLE
 from dimos.manipulation.surfaces import MAX_TILT_DEG, find_surfaces, in_outline
 from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec
@@ -76,7 +77,8 @@ class ManipulationLocalize(PerceptionLocalize):
     asked for and keeps the others. Pick and place reads them by id, or by a
     label only one object has. A forgotten object's older sightings are left out
     of later answers. ``find_surface`` measures the surfaces in view and ``add_surface``
-    puts one, such as the table, into the planner as one flat box.
+    puts one, such as the table, into the planner as one flat box. ``ignore_object``,
+    ``hold_object`` and ``release_object`` keep the object being picked out of the voxel map.
     """
 
     config: ManipulationLocalizeConfig
@@ -90,8 +92,8 @@ class ManipulationLocalize(PerceptionLocalize):
         self._objects: dict[str, tuple[str, Localization]] = {}
         # Forgotten objects: label, id, box low and high corners, newest frame time then.
         self._gone: list[tuple[str, str, np.ndarray, np.ndarray, float]] = []
-        # add_surface's surfaces in the planner: name to height.
-        self._surfaces: dict[str, float] = {}
+        # add_surface's surfaces in the planner: name to the surface, as surfaces() has it.
+        self._surfaces: dict[str, dict[str, Any]] = {}
         self._surface_count = 0
 
     @rpc
@@ -327,8 +329,8 @@ class ManipulationLocalize(PerceptionLocalize):
         # Without a voxel map there are no cells to cut.
         if self._box_filter is not None:
             self._box_filter.set_box(name, cut_pose, Vector3(*cut_size))
-        self._surfaces[name] = platform["height"]
-        planned = ", ".join(f"{h:.3f} m" for h in sorted(self._surfaces.values()))
+        self._surfaces[name] = platform
+        planned = ", ".join(f"{h:.3f} m" for h in sorted(self._surface_heights()))
         cut = "; its own voxel map cells are cut" if self._box_filter is not None else ""
         return (
             f"surface added: top at z={platform['height']:.3f} m in {self.rig.world_frame}, "
@@ -352,9 +354,12 @@ class ManipulationLocalize(PerceptionLocalize):
         """The names of the surfaces in the planner at ``height``."""
         return [
             name
-            for name, top in self._surfaces.items()
-            if abs(top - height) <= SURFACE_HEIGHT_TOLERANCE
+            for name, surface in self._surfaces.items()
+            if abs(surface["height"] - height) <= SURFACE_HEIGHT_TOLERANCE
         ]
+
+    def _surface_heights(self) -> list[float]:
+        return [float(surface["height"]) for surface in self._surfaces.values()]
 
     def _remove_surfaces(self, names: list[str]) -> None:
         assert self._obstacles is not None
@@ -363,6 +368,41 @@ class ManipulationLocalize(PerceptionLocalize):
             if self._box_filter is not None:
                 self._box_filter.clear_box(name)
             del self._surfaces[name]
+
+    @rpc
+    def object_box(self, target: str) -> ObjectBox:
+        """One object's box in the world frame: its points' bounds, down to the surface
+        under it, since from above the points are mostly its top face.
+
+        ``target`` is an id from a localize answer, or a label only one object has.
+        """
+        hit = self._resolve(target)
+        points = hit.point_cloud.points_f32()
+        if not len(points):
+            points = np.asarray([hit.position_world_xyz], dtype=np.float32)
+        low = points.min(axis=0).astype(np.float64)
+        high = points.max(axis=0).astype(np.float64)
+        surface_top = None
+        # The surface it stands on: of those under it, the highest below its top.
+        if under := self._surfaces_under(low, high):
+            low[2] = min(low[2], max(_height_under(s, low, high) for s in under))
+            surface_top = max(_height_under(s, low, high, max) for s in under)
+        center, size = (low + high) / 2.0, high - low
+        return ObjectBox(
+            (float(center[0]), float(center[1]), float(center[2])),
+            (float(size[0]), float(size[1]), float(size[2])),
+            surface_top,
+        )
+
+    def _surfaces_under(
+        self, low: NDArray[np.float64], high: NDArray[np.float64]
+    ) -> list[dict[str, Any]]:
+        middle = (low + high) / 2.0
+        return [
+            surface
+            for surface in self._surfaces.values()
+            if _over_outline(surface, middle) and _height_under(surface, low, high) <= high[2]
+        ]
 
     def _line_of_sight(self) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
         """The newest frame's camera position and viewing direction, in the world frame."""
@@ -490,3 +530,24 @@ def surface_boxes(
     box = (placed(-thickness / 2), [*side, thickness])
     cut = (placed((cut_above - cut_below) / 2), [*side, cut_above + cut_below])
     return box, cut
+
+
+def _height_under(
+    surface: dict[str, Any],
+    low: NDArray[np.float64],
+    high: NDArray[np.float64],
+    corner: Callable[..., float] = min,
+) -> float:
+    """A surface's height under a box, at its lowest corner or with ``max`` its highest:
+    a tilted surface is not at its ``height`` everywhere."""
+    a, b, c, d = (float(v) for v in surface["coefficients"])
+    return corner(
+        -(a * float(x) + b * float(y) + d) / c for x in (low[0], high[0]) for y in (low[1], high[1])
+    )
+
+
+def _over_outline(surface: dict[str, Any], point: NDArray[np.float64]) -> bool:
+    """Whether a point lies over or under a surface's outline."""
+    normal = np.asarray(surface["coefficients"][:3], dtype=np.float64)
+    center = np.asarray(surface["center"], dtype=np.float64)
+    return bool(in_outline(center, normal, surface["yaw_deg"], tuple(surface["size"]), point)[0])

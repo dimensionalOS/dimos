@@ -20,9 +20,10 @@ from importlib import import_module
 import mujoco
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
-from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.description import materialize_scene
+from dimos.utils.usd_utils.assets import resolve_usd_assets
+from dimos.utils.usd_utils.frames import world_frame_prims
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
 
 
 def build_scene(
@@ -98,7 +99,9 @@ def build_scene(
 
 
 def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
-    """Bind native prim paths to the exact USD prim paths used by HardwareModule."""
+    """Bind native paths to the same mounted frame IDs as HardwareModule."""
+    prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
+    frames = {path: name for name, path in prims.items()}
     names = {}
     for kind in ("bodies", "joints", "sites", "cameras"):
         used: set[str] = set()
@@ -106,7 +109,8 @@ def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
             old = element.name
             if not old:
                 continue
-            name = old.lstrip("/")
+            path = old.lstrip("/")
+            name = frames.get(path, path)
             if name in used:
                 raise ValueError(f"duplicate USD {kind} ID: {name}")
             used.add(name)

@@ -43,7 +43,7 @@ from dimos.robot.assets.model import LoadedRobotModel
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
     from numpy.typing import NDArray
 
@@ -554,7 +554,13 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
         elif obstacle.obstacle_type == ObstacleType.MESH:
             if not obstacle.mesh_path:
                 raise ValueError("MESH obstacle requires mesh_path")
-            return Convex(Path(obstacle.mesh_path))
+            mesh = Convex(Path(obstacle.mesh_path))
+            # Read the mesh now: SceneGraph half-registers a mesh it cannot read.
+            try:
+                mesh.GetConvexHull()
+            except RuntimeError as error:
+                raise ValueError(f"Cannot load mesh '{obstacle.mesh_path}': {error}") from error
+            return mesh
         else:
             raise ValueError(f"Unsupported obstacle type: {obstacle.obstacle_type}")
 
@@ -591,6 +597,10 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             source_id=self._obstacle_source_id,
         )
 
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        logger.warning("DrakeWorld cannot attach obstacle '%s' to a link", obstacle_id)
+        return False
+
     def remove_obstacle(self, obstacle_id: str) -> bool:
         """Remove an obstacle by ID."""
         with self._lock:
@@ -605,13 +615,18 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             return True
 
     def update_obstacle(self, obstacle: Obstacle) -> bool:
-        """Atomically replace a complete obstacle."""
+        """Swap the obstacle with the same name for this one; False if there is none.
+
+        Raises ValueError, keeping the old obstacle, if the scene cannot hold the
+        new one, such as an unreadable mesh or an octree.
+        """
         with self._lock:
             self._require_finalized()
             self._validate_obstacle(obstacle)
             snapshot = deepcopy(obstacle)
             if snapshot.name not in self._obstacles:
                 return False
+            self._create_shape(snapshot)
             self._replace_obstacle_locked(snapshot)
             return True
 
@@ -637,6 +652,14 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             obstacle_ids = list(self._obstacles.keys())
             for obs_id in obstacle_ids:
                 self.remove_obstacle(obs_id)
+
+    def attached_obstacles(self) -> set[str]:
+        return set()
+
+    def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
+        with self._lock:
+            data = self._obstacles.get(obstacle_id)
+            return None if data is None else deepcopy(data.obstacle.pose)
 
     def get_obstacles(self) -> list[Obstacle]:
         """Get all obstacles currently in the world."""

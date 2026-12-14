@@ -15,17 +15,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # Requires an offscreen OpenGL context on the graphics-capable runner.
 pytestmark = pytest.mark.self_hosted
@@ -288,8 +288,10 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(distance):
         sample = WorldState(
             header=SampleHeader(),
             model_revision=scene_revision(scene),
-            bodies_length=len(bodies),
-            bodies=bodies,
+            body_ids_length=len(bodies),
+            body_ids=list(backend.body_ids),
+            body_values_length=bodies.size,
+            body_values=bodies.ravel().tolist(),
         )
         camera = CameraConfig("world/camera", width=201, height=151, fx=150, fy=180, cx=110, cy=65)
         renderer.load(scene, (camera,))

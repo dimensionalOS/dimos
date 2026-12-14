@@ -187,7 +187,7 @@ def is_nix_build(command: str | None) -> bool:
 
 
 def _alternate_builds(classdef: ast.ClassDef, source: str) -> tuple[str, ...]:
-    """The class's `alternate_builds` ClassVar: builds chosen at runtime (a Jetson's `path:.#jetson`) that CI still publishes."""
+    """The class's `alternate_builds` ClassVar: builds chosen at runtime (a Jetson's `path:.#l4t-r36`) that CI still publishes."""
     for stmt in classdef.body:
         if not (
             isinstance(stmt, ast.AnnAssign)

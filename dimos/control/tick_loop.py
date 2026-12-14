@@ -38,6 +38,7 @@ from dimos.control.task import (
     CoordinatorState,
     JointCommandOutput,
     JointStateSnapshot,
+    MotorCommand,
     ResourceClaim,
     SensorStateSnapshot,
 )
@@ -62,7 +63,7 @@ class JointWinner(NamedTuple):
     """Tracks the winning task for a joint during arbitration."""
 
     priority: int
-    value: float
+    value: float | MotorCommand  # MotorCommand exactly when mode is MOTOR_COMMAND
     mode: ControlMode
     task_name: str
 
@@ -214,11 +215,25 @@ class TickLoop:
             sensors=self._read_all_sensors(),
         )
 
-        commands = self._compute_all_tasks(state)
-
-        joint_commands, preemptions = self._arbitrate(commands)
-
-        self._notify_preemptions(preemptions)
+        # Keep task input and lifecycle changes from interleaving between
+        # computing an output and publishing its post-arbitration action.
+        with self._task_lock:
+            commands = self._compute_all_tasks(state)
+            joint_commands, preemptions = self._arbitrate(commands)
+            self._notify_preemptions(preemptions)
+            for task, _, output in commands:
+                if output is None or (action := output.post_arbitration) is None:
+                    continue
+                if all(
+                    joint in joint_commands
+                    and joint_commands[joint][2] == task.name
+                    and joint not in preemptions.get(task.name, {})
+                    for joint in action.required_joints
+                ):
+                    try:
+                        action.publish()
+                    except Exception:
+                        logger.exception("Post-arbitration publication failed", task=task.name)
 
         self._write_all_connections(joint_commands)
 
@@ -267,26 +282,25 @@ class TickLoop:
     def _compute_all_tasks(
         self, state: CoordinatorState
     ) -> list[tuple[ControlTask, ResourceClaim, JointCommandOutput | None]]:
-        """Compute outputs from all active tasks."""
+        """Compute outputs from all active tasks with the task lock held."""
         results: list[tuple[ControlTask, ResourceClaim, JointCommandOutput | None]] = []
 
-        with self._task_lock:
-            self._joint_positions = state.joints.joint_positions.copy()
-            for task in self._tasks.values():
-                if not task.is_active():
-                    continue
+        self._joint_positions = state.joints.joint_positions.copy()
+        for task in self._tasks.values():
+            if not task.is_active():
+                continue
 
-                try:
-                    claim = task.claim()
-                    output = task.compute(state)
-                    # One task may command disjoint joint groups in different modes.
-                    # Normalize here so arbitration and preemption stay per task/joint.
-                    if isinstance(output, list):
-                        results.extend((task, claim, command) for command in output)
-                    else:
-                        results.append((task, claim, output))
-                except Exception as e:
-                    logger.error(f"Task {task.name} compute error: {e}")
+            try:
+                claim = task.claim()
+                output = task.compute(state)
+                # One task may command disjoint joint groups in different modes.
+                # Normalize here so arbitration and preemption stay per task/joint.
+                if isinstance(output, list):
+                    results.extend((task, claim, command) for command in output)
+                else:
+                    results.append((task, claim, output))
+            except Exception as e:
+                logger.error(f"Task {task.name} compute error: {e}")
 
         return results
 
@@ -294,7 +308,7 @@ class TickLoop:
         self,
         commands: list[tuple[ControlTask, ResourceClaim, JointCommandOutput | None]],
     ) -> tuple[
-        dict[str, tuple[float, ControlMode, str]],
+        dict[str, tuple[float | MotorCommand, ControlMode, str]],
         dict[str, dict[str, str]],
     ]:
         """Per-joint arbitration with mode conflict detection.
@@ -312,11 +326,13 @@ class TickLoop:
                 continue
 
             values = output.get_values()
-            if values is None:
+            if values is None and output.mode is not ControlMode.MOTOR_COMMAND:
                 continue
 
             for i, joint_name in enumerate(output.joint_names):
-                candidate = JointWinner(claim.priority, values[i], output.mode, task.name)
+                # values is None here only for a MOTOR_COMMAND output.
+                value = output.motor_command(i) if values is None else values[i]
+                candidate = JointWinner(claim.priority, value, output.mode, task.name)
 
                 # First claim on this joint
                 if joint_name not in winners:
@@ -352,29 +368,28 @@ class TickLoop:
         return joint_commands, preemptions
 
     def _notify_preemptions(self, preemptions: dict[str, dict[str, str]]) -> None:
-        """Notify each preempted task with affected joints, grouped by winning task."""
-        with self._task_lock:
-            for task_name, joint_winners in preemptions.items():
-                task = self._tasks.get(task_name)
-                if not task:
-                    continue
+        """Notify preempted tasks by winning task with the task lock held."""
+        for task_name, joint_winners in preemptions.items():
+            task = self._tasks.get(task_name)
+            if not task:
+                continue
 
-                # Group joints by winning task
-                by_winner: dict[str, set[str]] = {}
-                for joint, winner in joint_winners.items():
-                    if winner not in by_winner:
-                        by_winner[winner] = set()
-                    by_winner[winner].add(joint)
+            # Group joints by winning task
+            by_winner: dict[str, set[str]] = {}
+            for joint, winner in joint_winners.items():
+                if winner not in by_winner:
+                    by_winner[winner] = set()
+                by_winner[winner].add(joint)
 
-                # Notify once per distinct winning task
-                for winner, joints in by_winner.items():
-                    try:
-                        task.on_preempted(
-                            by_task=winner,
-                            joints=frozenset(joints),
-                        )
-                    except Exception as e:
-                        logger.error(f"Error notifying {task_name} of preemption: {e}")
+            # Notify once per distinct winning task
+            for winner, joints in by_winner.items():
+                try:
+                    task.on_preempted(
+                        by_task=winner,
+                        joints=frozenset(joints),
+                    )
+                except Exception as e:
+                    logger.error(f"Error notifying {task_name} of preemption: {e}")
 
     def _publish_joint_commands(self, positions: dict[str, float]) -> None:
         """Publish the joint positions tasks commanded this tick, for recording.
@@ -401,7 +416,7 @@ class TickLoop:
 
     def _write_all_connections(
         self,
-        joint_commands: dict[str, tuple[float, ControlMode, str]],
+        joint_commands: dict[str, tuple[float | MotorCommand, ControlMode, str]],
     ) -> None:
         """Send every robot behind a connection module its complete command.
 
@@ -424,11 +439,15 @@ class TickLoop:
                     for joint, (value, mode, _) in joint_commands.items()
                     if self._joint_to_hardware.get(joint) == name
                 }
-                positions.update(
-                    (joint, winners[joint][0])
-                    for joint in source.joint_names
-                    if joint in winners and winners[joint][1] in _POSITION_MODES
-                )
+                for joint in source.joint_names:
+                    if joint not in winners:
+                        continue
+                    value, mode = winners[joint]
+                    if isinstance(value, MotorCommand):
+                        if value.position is not None:
+                            positions[joint] = value.position
+                    elif mode in _POSITION_MODES:
+                        positions[joint] = value
                 try:
                     publish(name, source.command(winners))
                 except Exception as e:

@@ -18,12 +18,13 @@ from dataclasses import dataclass
 import math
 from typing import Protocol
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.robot.assets.model import RobotModel, UsdModel
-from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import sensor_model
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,7 @@ class CameraRenderer(Protocol):
 def camera_usd(camera: CameraConfig) -> str:
     """Camera description in the same optical frame as Image and CameraInfo."""
     pxr = load_pxr()
-    model = RobotModel.from_root_link(camera.frame_id, name="camera").to_usd()
+    model = sensor_model("camera", camera.frame_id)
     layer = layer_from(pxr, model.usd, "camera", None)
     stage = pxr.Usd.Stage.Open(layer)
     path = "/" + model.root_link

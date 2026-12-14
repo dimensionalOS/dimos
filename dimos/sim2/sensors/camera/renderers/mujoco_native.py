@@ -21,7 +21,6 @@ import os
 import sys
 from typing import Any
 
-from dimos_lcm.sim_msgs import WorldState
 import mujoco
 from mujoco import mjrf
 from mujoco.studio import window as _window  # noqa: F401 -- registers Filament material resources
@@ -29,13 +28,14 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import _NO_COLOR, _NO_DEPTH, _shared_views
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # The sensor's pixel pitch, in metres. Only its ratio to the focal length matters.
 _PIXEL_M = 1e-5

@@ -333,7 +333,8 @@ def test_add_surface_puts_a_box_in_the_planner_and_cuts_its_cells(localizer, moc
     # A second call at the same height replaces the table rather than stacking another.
     localizer.add_surface()
     localizer._obstacles.remove_obstacle.assert_called_once_with(f"{SURFACE}/1")
-    assert localizer._surfaces == {f"{SURFACE}/2": pytest.approx(0.08)}
+    assert localizer._surface_heights() == [pytest.approx(0.08)]
+    assert list(localizer._surfaces) == [f"{SURFACE}/2"]
 
 
 def test_a_refused_replacement_keeps_the_surface_already_in(localizer, mocker):
@@ -351,7 +352,8 @@ def test_a_refused_replacement_keeps_the_surface_already_in(localizer, mocker):
     assert answer.startswith("the planner refused")
     localizer._obstacles.remove_obstacle.assert_not_called()
     localizer._box_filter.clear_box.assert_not_called()
-    assert localizer._surfaces == {f"{SURFACE}/1": pytest.approx(0.08)}
+    assert localizer._surface_heights() == [pytest.approx(0.08)]
+    assert list(localizer._surfaces) == [f"{SURFACE}/1"]
 
 
 def test_two_surfaces_at_different_heights_stay_in_the_planner(localizer, mocker):
@@ -477,3 +479,44 @@ def test_add_surface_lists_the_surfaces_it_chose_from(localizer, mocker):
 
     assert answer.startswith("surface added: top at z=0.080 m")
     assert "Surfaces seen: 0.000 m (1.00 x 0.60), 0.080 m (0.80 x 0.50)" in answer
+
+
+def _block_on_table(localizer, mocker):
+    """One localized 4 cm block, its points from z 0.12 to 0.16 round (0.5, 0.1)."""
+    _ready(localizer, mocker, [])
+    corners = [[0.48, 0.08, 0.12], [0.52, 0.12, 0.16]]
+    localizer._objects = {"b1": ("block", _hit("b1", corners, position=(0.5, 0.1, 0.14)))}
+
+
+def test_an_object_box_reaches_a_tilted_surface_under_the_object(localizer, mocker):
+    _block_on_table(localizer, mocker)
+    tilted = _surface(center=(0.5, 0.0, 0.0), size=(2.0, 2.0))
+    tilted["height"] = 0.10
+    tilted["coefficients"] = [0.2, 0.0, 1.0, -0.10]
+    localizer._surfaces = {"s": tilted}
+
+    box = localizer.object_box("b1")
+
+    assert box.center[2] - box.size[2] / 2.0 == pytest.approx(-0.004)
+    assert box.surface_top == pytest.approx(0.004)
+
+
+def test_an_object_box_reaches_down_to_the_table_under_a_top_face(localizer, mocker):
+    """From above the camera sees a 12 cm cylinder's top: the box goes down to the table."""
+    _ready(localizer, mocker, [])
+    top = [[0.48, 0.08, 0.25], [0.52, 0.12, 0.25]]
+    localizer._objects = {"c1": ("cylinder", _hit("c1", top, position=(0.5, 0.1, 0.25)))}
+
+    box = localizer.object_box("c1")
+    assert (box.size, box.surface_top) == (pytest.approx((0.04, 0.04, 0.0)), None)
+
+    localizer._surfaces = {
+        f"{SURFACE}/1": _surface(center=(0.5, 0.1, 0.13)),
+        f"{SURFACE}/2": _surface(center=(0.5, 0.1, 0.40)),
+    }
+    box = localizer.object_box("cylinder")
+    assert box.center == pytest.approx((0.5, 0.1, 0.19))
+    assert (box.size[2], box.surface_top) == pytest.approx((0.12, 0.13))
+
+    localizer._surfaces[f"{SURFACE}/3"] = _surface(center=(1.5, 0.1, 0.20), size=(0.4, 0.4))
+    assert localizer.object_box("c1").surface_top == pytest.approx(0.13)

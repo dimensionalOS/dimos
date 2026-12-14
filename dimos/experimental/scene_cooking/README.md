@@ -56,8 +56,9 @@ import numpy as np
 
 from dimos.experimental.scene_cooking.source_assets.normalize import prepare_scene_source
 from dimos.experimental.scene_cooking.source_assets.mesh import SceneMeshAlignment, load_scene_prims
+from dimos.utils.data import get_data
 
-source = Path("data/office_scene_cooking_example/dimos_office_mesh.glb")
+source = get_data("4b08239f9487ca193aee98d42b5d80bd/office_scene_cooking_example") / "dimos_office_mesh.glb"
 prepared = prepare_scene_source(source)
 alignment = SceneMeshAlignment(scale=2.0, y_up=False)
 
@@ -114,9 +115,10 @@ the sidecar gives a shared prototype key.
 Cook the office package for Rerun:
 
 ```bash
+EXAMPLE=$(DIMOS_LOG_LEVEL=ERROR uv run python -c "from dimos.utils.data import get_data; print(get_data('4b08239f9487ca193aee98d42b5d80bd/office_scene_cooking_example'))")
 uv run --extra scene python -m dimos.experimental.scene_cooking.cook \
-  data/office_scene_cooking_example/dimos_office_mesh.glb \
-  --cook-spec data/office_scene_cooking_example/dimos_office_mesh.cook.json \
+  "$EXAMPLE/dimos_office_mesh.glb" \
+  --cook-spec "$EXAMPLE/dimos_office_mesh.cook.json" \
   --output-dir data/scene_packages/dimos_office \
   --scale 2.0 \
   --no-y-up \
@@ -171,15 +173,19 @@ data/scene_packages/<name>/
 cook statistics. Runtime code should read it through `load_scene_package()` or
 `resolve_scene_package()`.
 
+Without `--output-dir` the package goes to `data/scene_packages/<key>`. When
+`DIMOS_DATA_DIR` is set, the data directory is only read and the package goes
+to `~/.local/state/dimos/scene_packages/<key>`.
+
 ## Load
 
-Runtime consumers ask for the package representation they support:
+Pass the directory of a locally cooked scene. The name `office` selects the published package.
 
 ```python
 from dimos.simulation.scene_assets.spec import load_scene_package
 from dimos.simulation.scenes.catalog import resolve_scene_package
 
-package = resolve_scene_package("office")
+package = resolve_scene_package("data/scene_packages/dimos_office")
 # or: package = load_scene_package("data/scene_packages/dimos_office/scene.meta.json")
 
 rerun_glb = package.browser_visual_path("rerun")
@@ -192,7 +198,7 @@ Run the G1 GR00T WBC blueprint with a cooked package:
 
 ```bash
 dimos --simulation mujoco \
-  --scene-package office \
+  --scene-package data/scene_packages/dimos_office \
   --viewer rerun \
   --n-workers 12 \
   run unitree-g1-groot-wbc \
@@ -206,12 +212,12 @@ render debugging; it can run much slower.
 ## Data Publishing
 
 Raw scene sources and cooked packages live under `data/` and should not be
-added with ordinary `git add`. Publish large data through the LFS bin workflow
+added with ordinary `git add`. Publish large data with `bin/data-push`, as
 documented in:
 
 ```text
 docs/development/large_file_management.md
 ```
 
-Code and docs changes go through normal git. Data archives should be updated
-with `./bin/lfs_push` when the package is ready to ship.
+Code and docs changes go through normal git. Publish a data archive with
+`bin/data-push` when the package is ready to ship.

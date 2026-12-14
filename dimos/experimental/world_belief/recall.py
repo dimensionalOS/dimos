@@ -21,6 +21,7 @@ import hashlib
 from itertools import groupby
 from math import floor
 import re
+import sqlite3
 from typing import TYPE_CHECKING, Any, cast
 
 from dimos.memory.embed import EmbedImages
@@ -191,15 +192,19 @@ def recall(
             if source is None:
                 continue
             scanned.append((rec, float(hit.ts)))
-            with source as rec_store:
-                center = confirm_object_position(
-                    rec_store,
-                    text,
-                    float(hit.ts),
-                    detector=detector,
-                    visual_embedder=visual_embedder,
-                    window_s=window_s,
-                )
+            try:
+                with source as rec_store:
+                    center = confirm_object_position(
+                        rec_store,
+                        text,
+                        float(hit.ts),
+                        detector=detector,
+                        visual_embedder=visual_embedder,
+                        window_s=window_s,
+                    )
+            except (OSError, sqlite3.Error) as exc:
+                logger.warning("recall could not verify recording %s: %s", rec, exc)
+                continue
             if center is not None:
                 if len(scanned) > 1:
                     logger.info(

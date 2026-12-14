@@ -234,9 +234,9 @@ def test_launch_and_cleanup(tmp_path, mocker):
     mocker.patch(
         "dimos.evals.environments.live.McpAdapter"
     ).return_value.wait_for_ready.return_value = True
-    store = mocker.patch("dimos.memory.store.sqlite.SqliteStore").return_value
+    store = mocker.Mock()
     env = environment(tracked_bodies=("apple",), disable=("rerun-bridge-module",))
-    mocker.patch.object(env, "_wait_recording", return_value=tmp_path / "memory.db")
+    mocker.patch.object(env, "_wait_recording", return_value=(tmp_path / "memory.db", store))
     ready = mocker.patch.object(env, "wait_ready")
     try:
         result = env.start(("speak-skill",))
@@ -268,9 +268,9 @@ def test_launch_without_mcp_waits_for_the_coordinator(tmp_path, mocker):
     )
     connectable = mocker.patch("dimos.evals.environments.live.wait_connectable")
     mcp = mocker.patch("dimos.evals.environments.live.McpAdapter")
-    mocker.patch("dimos.memory.store.sqlite.SqliteStore")
+    store = mocker.Mock()
     env = MujocoEnvironment(blueprint=["xarm-perception-sim"])
-    mocker.patch.object(env, "_wait_recording", return_value=tmp_path / "memory.db")
+    mocker.patch.object(env, "_wait_recording", return_value=(tmp_path / "memory.db", store))
     mocker.patch.object(env, "wait_ready")
     try:
         result = env.start(())
