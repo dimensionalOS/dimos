@@ -43,7 +43,6 @@ xarm_sim_policy = autoconnect(
     ),
 )
 
-# The arm's address is given at run time: XARMCONNECTION__IP=192.168.1.185.
 xarm_policy = autoconnect(
     xarm_coordinator("xarm7"),
     RealSenseCamera.blueprint(width=POLICY_IMAGE_WIDTH, height=POLICY_IMAGE_HEIGHT),
