@@ -31,6 +31,8 @@ else:
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 FOLDERS = ("python", "crates", "msgs", "docs")
+# One flake may lint and test every crate of a package.
+CRATES_FILES = ("flake.nix", "flake.lock", "README.md")
 PRIVATE = "Private :: Do Not Upload"
 
 
@@ -62,11 +64,12 @@ def layout_errors(root: Path, files: list[Path]) -> list[str]:
             projects.add(package)
             if file.name == "Cargo.toml" or file.suffix == ".lcm":
                 errors.append(f"{file}: a crate goes into crates/, a message into msgs/")
-        elif folder == "crates":
-            if len(rest) == 1:
-                errors.append(f"{file}: crates/ holds one folder per crate")
-            else:
-                crates.add(Path(*parts[:4]))
+        elif folder == "crates" and len(rest) > 1:
+            crates.add(Path(*parts[:4]))
+        elif folder == "crates" and file.name not in CRATES_FILES:
+            errors.append(
+                f"{file}: crates/ holds one folder per crate, and {', '.join(CRATES_FILES)}"
+            )
         elif folder == "msgs" and (len(rest) != 2 or file.suffix != ".lcm"):
             errors.append(f"{file}: msgs/ holds <lcm package>/<Type>.lcm")
     for package in sorted(projects):
@@ -170,6 +173,23 @@ def requirements(config: dict[str, Any]) -> list[Requirement]:
             },
             [],
             id="what is inside a crate is the crate's business",
+        ),
+        pytest.param(
+            {
+                "packages/dimos-core/crates/flake.nix": "",
+                "packages/dimos-core/crates/flake.lock": "",
+                "packages/dimos-core/crates/README.md": "",
+            },
+            [],
+            id="one flake for the crates of a package",
+        ),
+        pytest.param(
+            {"packages/dimos-core/crates/notes.md": ""},
+            [
+                "packages/dimos-core/crates/notes.md: "
+                "crates/ holds one folder per crate, and flake.nix, flake.lock, README.md"
+            ],
+            id="another file directly in crates",
         ),
         pytest.param(
             {"packages/dimos-core/msgs/Vector3.lcm": ""},
