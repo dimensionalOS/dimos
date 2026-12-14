@@ -36,9 +36,10 @@ RERUN_WEBSOCKET_URL = f"ws://localhost:{RERUN_WEBSOCKET_PORT}/ws"
 
 MESH_ENTITY = "world/mesh"
 
+# No pip command: the dimos release on PyPI is frozen and holds the files of dimos-core too.
 VIEWER_MISSING = (
-    "viewer=rerun needs the visualization extra: "
-    "pip install 'dimos[visualization]', or pass --viewer none"
+    "viewer=rerun needs the visualization extra. In a checkout: "
+    "uv sync --extra visualization --inexact. Without one, pass --viewer none"
 )
 _BRIDGE_MODULE = "dimos.visualization.rerun.bridge"
 
