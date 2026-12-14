@@ -1,6 +1,6 @@
 # SimpleRobot
 
-A minimal virtual robot for testing and development. It implements some of the same LCM interface as real robots, making it ideal for testing third-party integrations (see `examples/language-interop/`) or experimeting with dimos Module patterns
+A minimal virtual robot for testing and development. It implements some of the same LCM interface as real robots, making it ideal for testing third-party integrations or experimeting with dimos Module patterns
 
 ## Interface
 
@@ -39,8 +39,6 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 transport = LCMTransport("/cmd_vel", Twist)
 transport.publish(Twist(linear=(0.5, 0, 0), angular=(0, 0, 0.3)))
 ```
-
-See `examples/language-interop/` for C++, TypeScript, and Lua examples.
 
 ## Physics
 

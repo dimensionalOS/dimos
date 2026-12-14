@@ -20,11 +20,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::lcm_msgs::nav_msgs::Path;
+use crate::lcm_msgs::sensor_msgs::PointCloud2;
 use crate::planner::{plan_explored, step_reach, Emb, Terrain, COMMIT_MARGIN};
 use crate::{clearance, stamps};
 use dimos_module::{debug_throttled, native_config, warn_throttled, Input, Module, Output, Tf};
-use lcm_msgs::nav_msgs::Path;
-use lcm_msgs::sensor_msgs::PointCloud2;
 use tracing::{debug, info, warn};
 use validator::ValidationError;
 
@@ -102,7 +102,7 @@ struct Shared {
 }
 
 #[derive(Module)]
-#[module(name = "local_planner", setup = spawn_worker, teardown = stop_worker)]
+#[module(setup = spawn_worker, teardown = stop_worker)]
 pub struct LocalPlanner {
     #[input(decode = PointCloud2::decode, handler = on_local_map)]
     local_map: Input<PointCloud2>,

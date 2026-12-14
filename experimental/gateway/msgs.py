@@ -18,7 +18,6 @@ import asyncio
 from collections import defaultdict
 import hashlib
 import importlib
-import importlib.metadata
 import inspect
 import json
 from pathlib import Path
@@ -42,6 +41,9 @@ def message_classes() -> list[tuple[str, type[Any]]]:
     found = []
     for path in sorted((DIMOS_DIR / "msgs").rglob("*.py")):
         if path.name.startswith("test_") or path.name == "__init__.py":
+            continue
+        # The generated raw/ classes back the dimos ones; codegen/ is the tool that writes them.
+        if path.relative_to(DIMOS_DIR / "msgs").parts[0] in ("raw", "codegen"):
             continue
         module_name = ".".join(path.relative_to(DIMOS_DIR.parent).with_suffix("").parts)
         module = importlib.import_module(module_name)
@@ -221,9 +223,10 @@ def bundle_js(ts_text: str) -> str:
 
 
 def sources_hash() -> str:
-    digest = hashlib.sha256(importlib.metadata.version("dimos-lcm").encode())
+    digest = hashlib.sha256()
     sources = [Path(__file__), RUNTIME_FILE, sdk_decoder(), DIMOS_DIR / "web" / "lcm_codec.py"]
-    for path in sources + sorted((DIMOS_DIR / "msgs").rglob("*.py")):
+    messages = sorted((DIMOS_DIR / "msgs").rglob("*.py"))  # includes the generated msgs/raw
+    for path in sources + messages:
         digest.update(f"\0{path.relative_to(DIMOS_DIR.parent)}\0".encode() + path.read_bytes())
     return digest.hexdigest()[:16]
 

@@ -1,0 +1,21 @@
+[package]
+name = "dimos-hardware-loader"
+version = "0.1.0"
+edition = "2021"
+description = "The `HardwareModule` trait's runtime (static tf and files from its USD) and fetching other hardware's USDs over a transport"
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+dimos-module = { version = "=0.1.0", path = "../dimos-module" }
+dimos-usd = { version = "=0.1.0", path = "../dimos-usd" }
+openusd = "0.9"
+openusd-schemas = { version = "0.9", default-features = false, features = ["geom", "physics", "skel"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
