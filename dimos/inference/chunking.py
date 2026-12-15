@@ -12,11 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Action-chunk polynomial smoothing and safety filtering matching Stanford Live Imitation."""
+"""Action-chunk polynomial smoothing and acceleration safety filtering for policy serving."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+import math
 from typing import Literal
 
 import numpy as np
@@ -55,8 +56,8 @@ def smooth_chunks(
 def far_outside(chunk: NDArray[np.float64], bounds: NDArray[np.float64]) -> NDArray[np.bool_]:
     """Return boolean mask of chunk entries that are non-finite or far outside ``bounds``.
 
-    Uses Stanford's tolerances: ``0.5`` (rad) for revolute/large-span joints (span > 0.5)
-    and ``0.01`` (m) for prismatic/small-span gripper joints (span <= 0.5).
+    Uses ``0.5`` (rad) tolerance for revolute/large-span joints (span > 0.5) and
+    ``0.01`` (m) for prismatic/small-span gripper joints (span <= 0.5).
     """
     lo, hi = bounds[:, 0], bounds[:, 1]
     span = hi - lo
@@ -107,10 +108,10 @@ def pick_candidate(
     rate: float,
     accel_limits: NDArray[np.float64],
 ) -> tuple[NDArray[np.float64], float]:
-    """Return the first candidate passing bounds and acceleration limits (Stanford ``safety.pick``).
+    """Return the first candidate passing bounds and acceleration limits.
 
     If no candidate passes ``acceleration_ratio <= 1.0``, returns the least-violating
-    candidate and its ratio (``> 1.0`` or ``inf``) so the actor rejects it.
+    candidate and its ratio (``> 1.0`` or ``inf``) so the caller can reject it.
     """
     worst: list[float] = []
     for cand in candidates:
@@ -125,3 +126,25 @@ def pick_candidate(
         worst.append(ratio)
     best_idx = int(np.argmin(worst))
     return candidates[best_idx], worst[best_idx]
+
+
+def select_prefetch(
+    net_rtt_ms: float,
+    infer_ms: float = 12.0,
+    *,
+    rate: float = 20.0,
+    chunk: int = 8,
+    execute: int = 4,
+    margin_ms: float = 15.0,
+) -> int:
+    """Choose the smallest prefetch lead (in control ticks) that hides ``net_rtt_ms + infer_ms``.
+
+    Clamps cleanly to ``[1, min(execute, chunk - execute)]`` so the sliced window
+    ``raw[:, delay : delay + execute]`` always stays inside the model's ``chunk`` horizon.
+    """
+    max_prefetch = max(0, min(execute, chunk - execute))
+    if max_prefetch == 0:
+        return 0
+    tick_ms = 1000.0 / max(rate, 1e-6)
+    needed = math.ceil(max(0.0, net_rtt_ms + infer_ms + margin_ms) / tick_ms)
+    return max(1, min(needed, max_prefetch))

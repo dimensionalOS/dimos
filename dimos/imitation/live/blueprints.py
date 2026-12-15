@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.module import ModuleBase
 from dimos.imitation.live.module import LiveImitationModule
-from dimos.imitation.live.wire import DEFAULT_LEARNER_PORT
+from dimos.inference.wire import DEFAULT_LEARNER_PORT
 
 if TYPE_CHECKING:
     from dimos.imitation.live.a1z_blueprint import (

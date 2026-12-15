@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Framed binary TCP protocol between a Live Imitation robot actor and GPU learner.
+"""Framed binary TCP protocol for low-latency robot-to-GPU policy serving and online learning.
 
 Each message is a 4-byte unsigned big-endian JSON header length, followed by the
 UTF-8 JSON header and raw C-contiguous NumPy array buffers declared in
@@ -80,7 +80,7 @@ def send_frame(
     header: dict[str, Any],
     arrays: dict[str, NDArray[Any]] | None = None,
 ) -> None:
-    """Send a JSON header and optional contiguous NumPy arrays in one write (avoids SSH stalls)."""
+    """Send a JSON header and optional contiguous NumPy arrays in one write."""
     arrays = arrays or {}
     contig = {key: np.ascontiguousarray(arr) for key, arr in arrays.items()}
     meta = {key: [str(arr.dtype), list(arr.shape)] for key, arr in contig.items()}
@@ -160,3 +160,25 @@ def recv_frame(
                 sock.settimeout(prev_timeout)
             except OSError:
                 pass
+
+
+def measure_wire_rtt_ms(
+    sock: socket.socket,
+    payload_bytes: int = 96 * 1024,
+    samples: int = 3,
+) -> float:
+    """Measure realistic upload-weighted TCP round-trip time (ms) using ``ping`` frames.
+
+    Sends one warm-up frame plus ``samples`` timed frames carrying ``payload_bytes`` of
+    dummy uint8 bytes (matching a real camera-observation query) and returns the 80th
+    percentile latency in milliseconds.
+    """
+    dummy = np.zeros(max(1, int(payload_bytes)), dtype=np.uint8)
+    times_ms: list[float] = []
+    for sample_idx in range(max(1, samples) + 1):
+        t0 = time.perf_counter()
+        send_frame(sock, {"op": "ping", "ts": t0}, {"payload": dummy})
+        recv_frame(sock)
+        if sample_idx > 0:
+            times_ms.append((time.perf_counter() - t0) * 1000.0)
+    return float(np.percentile(times_ms, 80))
