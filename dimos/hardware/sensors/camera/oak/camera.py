@@ -378,8 +378,8 @@ def _camera_info(transformation: Any, frame_id: str) -> CameraInfo:
     is cropped from the full 4056-wide sensor.
     """
     width, height = transformation.getSize()
-    k = transformation.getIntrinsicMatrix()
-    fx, fy, cx, cy = k[0][0], k[1][1], k[0][2], k[1][2]
+    intrinsics = transformation.getIntrinsicMatrix()
+    fx, fy, cx, cy = intrinsics[0][0], intrinsics[1][1], intrinsics[0][2], intrinsics[1][2]
     return CameraInfo(
         height=height,
         width=width,
