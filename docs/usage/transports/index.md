@@ -64,12 +64,29 @@ Reaching off the machine is opt-in
 
 Every one of these unpins the listener back to zenoh's all-interfaces default.
 
-`--zenoh-domain office2` (or `ZENOH_DOMAIN=office2`) keeps every stream of the run under
-`dimos-domains/office2/` instead of `dimos/`, so runs sharing a fabric never cross. A hosted
-run (`Blueprint.hosted()`, placed on `dimos host` daemons) gets its run id as its domain. A
-rerun bridge listens to every domain and drops the domain from entity paths, so a viewer that
-dials the robot's router on its own still shows such a run. With `topics` set it only listens to
-its own domain. `dimos topic` shows the domain's keys.
+`--domain-id office2` (or `DIMOS_DOMAIN_ID=office2`; legacy `--zenoh-domain` / `ZENOH_DOMAIN`
+are accepted as aliases) isolates streams and RPCs across transports: Zenoh prefixes keys under
+`dimos-domains/office2/`, LCM hashes non-empty domains into 5000 deterministic UDP multicast ports
+(`12700..17699`), and DDS hashes them into integer domains `1..101`. When unset, dimOS
+deterministically derives a default domain ID from the machine ID and workspace directory (Git
+repo/worktree root, or cwd outside Git), and reads a workspace root `.env` from subdirectories as
+well. Sibling checkouts/worktrees and separate machines are isolated by default on Zenoh (and
+hash-separated across LCM's 5000 ports and DDS's 101 domains), while tools invoked inside the same
+checkout (`dimos shell`, `dimos topic`, `dimos status`, `dimos stop`, `dimos restart`, `dimos mcp`)
+auto-bind with no flags.
+
+Tools invoked outside a checkout use their own cwd's domain; registry commands (`status`, `stop`,
+`restart`, `mcp`) report runs active in other domains so you can target them with
+`--domain-id <domain>`. Pass `--domain-id ""` (or `DIMOS_DOMAIN_ID=""`) to opt into the unscoped
+default namespace (`dimos/`, LCM port `7667`, DDS domain `0`). Cross-machine workflows
+(`--robot-ip`, external fixed-key bridges, or split stacks) require both sides to share an explicit
+`DIMOS_DOMAIN_ID`; blueprints that talk to fixed-key onboard bridges or pair across machines out of
+the box (`go2-dds`/`go2-nav`/`go2-nav-viewer`, split `teleop-openarm-mini-*`) pin
+`domain_id=""` by default and still accept `--domain-id` / `DIMOS_DOMAIN_ID` overrides. A hosted
+run (`Blueprint.hosted()`, placed on `dimos host` daemons) pins its run id as its domain. A rerun
+bridge subscribes only to its own domain by default and drops the domain from entity paths; set
+`all_domains=True` (`--rerunbridgemodule.all-domains true`) to watch every domain on the bus.
+`dimos topic` shows the active domain's keys.
 
 **Two ways to override for one run or for your shell:**
 
@@ -282,10 +299,10 @@ dimos lcmspy                  # deprecated alias for: dimos spy --transport lcm
 
 ![dimos spy](../assets/lcmspy.png)
 
-`dimos topic echo /topic` finds the typed channel for a topic name and decodes automatically. On Zenoh the channel is a key like `dimos/topic/pkg.Msg`. On LCM it is `/topic#pkg.Msg`. The full channel is also accepted in place of the name.
+`dimos topic echo /topic` finds the typed channel for a topic name in the active domain and decodes automatically. On Zenoh the channel is a key like `dimos-domains/<domain_id>/topic/pkg.Msg` (or `dimos/topic/pkg.Msg` when `DIMOS_DOMAIN_ID=""`). On LCM it is `/topic#pkg.Msg`. The full channel is also accepted in place of the name.
 
 ```sh skip
-Listening on /camera/rgb (inferring from typed Zenoh keys like 'dimos/camera/rgb/pkg.Msg')... (Ctrl+C to stop)
+Listening on /camera/rgb (inferring from typed Zenoh keys like 'dimos-domains/<domain_id>/camera/rgb/pkg.Msg')... (Ctrl+C to stop)
 Image(shape=(480, 640, 3), format=RGB, dtype=uint8, dev=cpu, ts=2026-01-24 20:28:59)
 ```
 

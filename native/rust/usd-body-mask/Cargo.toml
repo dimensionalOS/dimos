@@ -4,10 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Cut or label a robot's own body (from its UsdPhysics USD) out of point clouds"
 license = "Apache-2.0"
-
-[workspace]
-
 [dependencies]
-openusd = "0.9"
-openusd-schemas = { version = "0.9", default-features = false, features = ["geom", "physics"] }
-serde_json = "1"
+openusd = { workspace = true }
+openusd-schemas = { workspace = true, features = ["geom", "physics"] }
+serde_json = { workspace = true }

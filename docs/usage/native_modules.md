@@ -72,7 +72,7 @@ mylidar.start()
 2026-02-14T11:22:12.123963Z [info     ] Starting native process   [dimos/core/native_module.py] cmd='./build/my_lidar --pointcloud /lidar#sensor_msgs.PointCloud2 --imu /imu#sensor_msgs.Imu --host_ip 192.168.1.5 --frequency 10.0' cwd=/home/lesh/coding/dimos/docs/usage/build
 ```
 
-LCM topic strings use the format `/<name>#<msg_type>`, matching Python `LCMTransport` subscribers. With the default Zenoh transport, topics use `dimos/<name>/<msg_type>`. The native binary must support the selected transport and publish on the assigned topics.
+LCM topic strings use the format `/<name>#<msg_type>`, matching Python `LCMTransport` subscribers (with `LCM_DEFAULT_URL` scoped to the active domain). With the default Zenoh transport, topics use `dimos-domains/<domain_id>/<name>/<msg_type>` (or `dimos/<name>/<msg_type>` when `DIMOS_DOMAIN_ID=""`). The native binary must support the selected transport and publish on the assigned topics.
 
 When `stop()` is called, the process receives SIGTERM. If it doesn't exit within `shutdown_timeout` seconds (default 2), it gets SIGKILL.
 
@@ -318,7 +318,7 @@ from dimos.spec import perception
 class Mid360Config(NativeModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/lidar/livox/rust"
     executable: str = "result/bin/mid360_native"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-livox"
     stdin_config: bool = True
     host_ip: str | None = None  # auto-detected on the lidar's subnet
     lidar_ip: str | None = None  # required for a live sensor
@@ -383,8 +383,8 @@ DIMOS_NATIVE_DIR=/opt/dimos/native dimos --simulation run go2-sim-nav
 ```
 
 The Go2 simulation also loads its robot model, walking policy and lidar occlusion
-map from the `go2_sim` dataset. A fresh pip installation clones the repository
-to fetch those assets, even when all four native executables are prebuilt. Set
+map from the `go2_sim` dataset. It is downloaded from the
+data bucket on first use, also when all four native executables are prebuilt. Set
 [`DIMOS_DATA_DIR`](/docs/development/large_file_management.md#a-data-directory-without-a-repository)
 as well to read them from a directory that the installation ships.
 
@@ -437,6 +437,27 @@ The resolved `source_dir` is used for both the build command and the runtime sub
 If the executable exists, preparation skips compilation unless `auto_build=True`
 or `--build-native` requests a rebuild. `auto_build=False` does not disable
 building a missing executable. Calling `build()` again checks these rules again.
+
+### Rust modules
+
+Every Rust crate in the repository is a member of one cargo workspace: the root
+`Cargo.toml` lists the members and the version of each dependency two or more
+of them share, and the root `Cargo.lock` is the only lock. One nix file,
+[`native/rust/default.nix`](/native/rust/default.nix), builds any member, and a module's
+`build_command` names that file relative to its `source_dir`:
+
+```sh skip
+cd dimos/hardware/sensors/lidar/livox/rust
+nix build -L -f ../../../../../../native/rust dimos-livox          # result/bin/mid360_native
+nix build -L -f ../../../../../../native/rust lint.dimos-livox     # clippy
+nix build -L -f ../../../../../../native/rust tests.dimos-livox    # its tests, run
+```
+
+A crate that depends on `dimos-module` builds against the checkout's copy, so a change to the
+SDK or to a `.lcm` file needs no other edit. What only one crate needs from nix (system
+libraries, features, hardware variants) goes in a `crate.nix` beside its `Cargo.toml`. The
+header of `native/rust/default.nix` lists what that file may hold. To add a module, add its
+folder to `members` in the root `Cargo.toml`.
 
 ### Faster builds via the Cachix substituter
 

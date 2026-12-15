@@ -44,6 +44,7 @@ from dimos.simulation.sim_world.world import (
     LidarFrame,
     Sim,
     display_xml,
+    load_display_spec,
     scene_edges,
 )
 
@@ -51,6 +52,22 @@ pytestmark = pytest.mark.self_hosted
 
 STILL = np.zeros(3)
 FORWARD = np.array([0.8, 0.0, 0.0])
+
+
+def test_load_old_episode_with_unversioned_asset_paths(tmp_path, monkeypatch):
+    robot = tmp_path / "robot.xml"
+    directory = "go2_sim/unitree_go2"
+    robot.write_text(
+        f'<mujoco><compiler meshdir="{directory}/assets" texturedir="{directory}"/></mujoco>'
+    )
+    assets = tmp_path / "f4a154d8be7ba9855c8292fde5e051dd" / directory / "assets"
+    assets.mkdir(parents=True)
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(tmp_path))
+
+    spec = load_display_spec(robot)
+
+    assert Path(spec.meshdir) == assets
+    assert Path(spec.texturedir) == assets.parent
 
 
 @pytest.fixture(scope="module")
