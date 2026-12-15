@@ -723,3 +723,71 @@ case, execution slot and condition using the schemas in
 A missing trial keeps the result inconclusive. The report checks pairing
 and execution order. The runner must independently enforce isolation,
 budget and equivalent starting states.
+
+### Run bounded practice
+
+Use the installed wheel in an isolated simulation environment. Run outside
+the checkout so Python loads that distribution. Set `REV` to the exact
+commit used to build it, `LOCK` to the matching absolute lockfile path and
+`WORK` to an experiment directory. Pin the plan before the first trial.
+Keep the controller, scenario and grader fixed during a search.
+
+```bash
+dimos autoresearch practice "$WORK/g1" \
+  --suite dimos.evals.suites.g1_workspace --plan "$WORK/paired.json" \
+  --revision "$REV" --lockfile "$LOCK" --candidates 5 \
+  --seconds 1500 --cpu-seconds 2700 --minimum-gain 0.10
+dimos autoresearch status "$WORK/g1"
+dimos autoresearch results "$WORK/g1" 1
+```
+
+Candidate 1 measures the packaged program. The suite reads the closed
+development recordings to propose the next program. G1 looks at support,
+pad load, impact and touchdown error. It can vary the step period, load
+sway, stance or descent. The proposal cannot move the target or change
+the scoring tolerance. A perception error or fall ends this search.
+The independent simulator measurements used to diagnose a failed carry
+stay outside the policy observation.
+
+To exercise the same runner on a fixed arm, use a separate simulator domain
+and an arm plan. This fixture exposes the body pose to the arm. It tests
+the method for a different robot and does not measure perception quality.
+The target positions are in metres in the arm workspace frame.
+
+```bash
+cat > "$WORK/arm.json" <<'JSON'
+{
+  "dev": [{"body":"blue_cube","target":[0.56,0.26,0.135]}],
+  "heldout": [
+    {"body":"blue_cube","target":[0.58,0.215,0.135]},
+    {"body":"orange_cylinder","target":[0.56,0.223,0.15]}
+  ]
+}
+JSON
+ZENOH_DOMAIN="arm-study-$$" dimos autoresearch practice "$WORK/arm" \
+  --suite dimos.evals.suites.arm_transfer --plan "$WORK/arm.json" \
+  --revision "$REV" --lockfile "$LOCK" --candidates 3 \
+  --seconds 1200 --cpu-seconds 2000
+```
+
+On a blocked descent the arm suite estimates the remaining vertical
+travel from measured tool poses and revises the placement stroke. It
+retains the pickup and checks release, withdrawal and a verified stop.
+The tiny example above exercises the protocol. It cannot establish a
+reliable population gain.
+
+Only a full development pass by a new program freezes a pair. The runner
+then evaluates the unchanged program and the frozen revision on the same
+reserved cases. It records paired outcomes, a conservative 95% interval
+for the gain, cost and a decision in `comparison.json`. A success on every
+reserved case can still be inconclusive. Only an accepted comparison
+qualifies for skill export. No decision activates a controller.
+
+Repeat the exact command to resume a study. The runner verifies existing
+scores against hashed artifacts before starting another attempt. A failed
+process leaves an unresolved attempt. Check the evaluator has stopped and
+the simulator has reset before recording recovery with
+`dimos autoresearch recover SESSION CANDIDATE ATTEMPT_DIRECTORY --evidence TEXT`.
+Recovery records that check and the next invocation uses a new trial
+directory. If the suite, dependencies, plan or budget changes, start a
+new study. The local runner assumes trusted suite code and artifacts.
