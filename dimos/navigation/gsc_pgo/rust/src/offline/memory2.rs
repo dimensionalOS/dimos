@@ -40,8 +40,11 @@ pub struct ScanRow {
 }
 
 /// `name` as an SQL identifier: double-quoted, with any `"` inside doubled, so a table name from the file cannot end the quote.
-pub(crate) fn quote_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
+pub(crate) fn quote_ident(name: &str) -> Result<String, String> {
+    if name.contains('\0') {
+        return Err(format!("table name {name:?} contains a NUL byte"));
+    }
+    Ok(format!("\"{}\"", name.replace('"', "\"\"")))
 }
 
 /// Each `(ts, blob)` of a stream, in time order, through `decode`; rows it returns `None` for (e.g. corrupt) are skipped.
@@ -67,8 +70,8 @@ fn for_each_row(
     until_s: f64,
     mut visit: impl FnMut(f64, &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
-    let table = quote_ident(stream);
-    let blob_table = quote_ident(&format!("{stream}_blob"));
+    let table = quote_ident(stream)?;
+    let blob_table = quote_ident(&format!("{stream}_blob"))?;
     // sort only the small metadata, then fetch each blob by id: sorting joined blobs spills the stream to a temp b-tree (GBs)
     let sql = format!("SELECT id, ts FROM {table} ORDER BY ts");
     let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;
@@ -362,6 +365,15 @@ impl TfTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quote_ident_doubles_quotes_and_refuses_nul() {
+        assert_eq!(quote_ident(r#"a"b/c"#).unwrap(), r#""a""b/c""#);
+        assert_eq!(
+            quote_ident("foo\0bar").unwrap_err(),
+            r#"table name "foo\0bar" contains a NUL byte"#
+        );
+    }
 
     fn edge(
         parent: &str,

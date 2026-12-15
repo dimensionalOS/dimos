@@ -151,7 +151,7 @@ impl PremapFile {
             PremapFile::Db(connection) => {
                 let sql = format!(
                     "SELECT json_extract(tags, '$.frame') FROM {} LIMIT 1",
-                    quote_ident(keyframes)
+                    quote_ident(keyframes)?
                 );
                 connection
                     .query_row(&sql, [], |row| row.get::<_, Option<String>>(0))
@@ -290,11 +290,16 @@ mod tests {
             r#"b"; DROP TABLE victim; --"#,
             "c' OR 1=1 --",
             "d; DELETE FROM victim",
-            "e f",
+            "e f/g",
         ];
         for (index, name) in hostile.iter().enumerate() {
-            let table = quote_ident(&format!("map_{name}_keyframe_poses"));
-            let blob_table = quote_ident(&format!("map_{name}_keyframe_poses_blob"));
+            let table =
+                quote_ident(&format!("map_{}_keyframe_poses", name.replace('/', "_"))).unwrap();
+            let blob_table = quote_ident(&format!(
+                "map_{}_keyframe_poses_blob",
+                name.replace('/', "_")
+            ))
+            .unwrap();
             connection
                 .execute_batch(&format!(
                     "CREATE TABLE {table} (id INTEGER PRIMARY KEY, ts REAL, tags TEXT); \
@@ -316,13 +321,34 @@ mod tests {
                 )
                 .unwrap();
         }
+        // a raw stream name with `/` in it (as an .mcap's channels are named) is a table name too
+        connection
+            .execute_batch(
+                r#"CREATE TABLE "raw/odd" (id INTEGER PRIMARY KEY, ts REAL, tags TEXT);
+                   CREATE TABLE "raw/odd_blob" (id INTEGER PRIMARY KEY, data BLOB);
+                   INSERT INTO "raw/odd" (id, ts) VALUES (1, 9.0);
+                   INSERT INTO "raw/odd_blob" (id, data) VALUES (1, x'09');"#,
+            )
+            .unwrap();
         drop(connection);
 
         let premap = PremapFile::open(&path).unwrap();
-        let mut expected: Vec<String> = hostile.iter().map(|name| name.to_string()).collect();
+        // a .db names map `a/b`'s tables `map_a_b_...`, so the name comes back with `_` for `/`
+        let names: Vec<String> = hostile.iter().map(|name| name.replace('/', "_")).collect();
+        let mut expected = names.clone();
         expected.sort();
         assert_eq!(premap.premap_names(), expected);
-        for (index, name) in hostile.iter().enumerate() {
+        assert_eq!(
+            premap
+                .read("raw/odd", |ts, data| Some((ts, data.to_vec())))
+                .unwrap(),
+            vec![(9.0, vec![9])]
+        );
+        let refused = premap
+            .read("map_x\0y_keyframe_poses", |_, _| Some(()))
+            .unwrap_err();
+        assert!(refused.contains("contains a NUL byte"), "{refused}");
+        for (index, name) in names.iter().enumerate() {
             let stream = premap.stream(name, "keyframe_poses");
             assert!(premap.has(&stream), "{name:?}");
             assert_eq!(

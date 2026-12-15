@@ -303,8 +303,8 @@ mod tests {
     fn write_db(path: &std::path::Path, rows: &[(&str, f64, Vec<u8>)]) {
         let connection = Connection::open(path).unwrap();
         for (leaf, ts, data) in rows {
-            let table = quote_ident(&format!("map_v1_{leaf}"));
-            let blob_table = quote_ident(&format!("map_v1_{leaf}_blob"));
+            let table = quote_ident(&format!("map_v1_{leaf}")).unwrap();
+            let blob_table = quote_ident(&format!("map_v1_{leaf}_blob")).unwrap();
             connection
                 .execute_batch(&format!(
                     "CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY, ts REAL, tags TEXT); \
