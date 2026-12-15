@@ -199,30 +199,6 @@
         "type": "github"
       }
     },
-    "lcm-geometry_msgs-Twist": {
-      "flake": false,
-      "locked": {
-        "narHash": "sha256-QZdQPMpKoMtyOK99qej/gLtOmTbnP3bZUaKNlVfznHw=",
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Twist.lcm"
-      },
-      "original": {
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Twist.lcm"
-      }
-    },
-    "lcm-sensor_msgs-Image": {
-      "flake": false,
-      "locked": {
-        "narHash": "sha256-O47PAnTJGRIAe9u4ywhAuFW68Tfb8yT7OOaREpyU0+k=",
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Image.lcm"
-      },
-      "original": {
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Image.lcm"
-      }
-    },
     "nix-filter": {
       "locked": {
         "lastModified": 1757882181,
@@ -316,8 +292,6 @@
       "inputs": {
         "crate2nix": "crate2nix",
         "flake-utils": "flake-utils",
-        "lcm-geometry_msgs-Twist": "lcm-geometry_msgs-Twist",
-        "lcm-sensor_msgs-Image": "lcm-sensor_msgs-Image",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }
