@@ -456,12 +456,16 @@ def revise_walk(
             max(float(np.linalg.norm(r.miss)) for r in rows),
         )
 
-    allowed = [
-        h
-        for h in history
-        if all(not a.passed or b.passed for a, b in zip(history[0][1], h[1], strict=True))
-    ]
-    walk, rows = min(allowed, key=rank)
+    # Retain successes earned during the study as well as baseline passes.
+    # A smaller miss elsewhere cannot justify losing a solved layout.
+    incumbent = history[0]
+    for trial in history[1:]:
+        preserves = all(
+            not old.passed or new.passed for old, new in zip(incumbent[1], trial[1], strict=True)
+        )
+        if preserves and rank(trial) < rank(incumbent):
+            incumbent = trial
+    walk, rows = incumbent
     failed = [r for r in rows if not r.passed]
     if not failed:
         return None

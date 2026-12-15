@@ -114,3 +114,19 @@ def test_unresolved_slip_changes_load_coupling_after_testing_both_step_direction
     assert changed.step_seconds == faster.step_seconds
     assert changed.hand_sway_fraction != faster.hand_sway_fraction
     assert changed.model_copy(update={"hand_sway_fraction": faster.hand_sway_fraction}) == faster
+
+
+def test_newly_solved_layout_is_protected_when_another_candidate_trades_wins():
+    base = ToteWalk()
+    solved_a = base.model_copy(update={"hand_sway_fraction": 0.33})
+    solved_b = base.model_copy(update={"hand_sway_fraction": 0.38})
+    success = TransferFeedback(True, False, False, True, (0.005, 0))
+    far = TransferFeedback(False, False, False, False, (0.06, 0))
+    near = TransferFeedback(False, False, False, False, (0.03, 0))
+    result = revise_walk(
+        [(base, [far, far]), (solved_a, [success, far]), (solved_b, [near, success])]
+    )
+    assert result is not None
+    revised, _ = result
+    assert revised.hand_sway_fraction == solved_a.hand_sway_fraction
+    assert revised.landing_reach_m != solved_a.landing_reach_m
