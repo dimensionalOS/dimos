@@ -82,28 +82,35 @@ class HostedRunCoordinator:
         )
 
     def restart_module_by_class_name(self, class_name: str, *, reload_source: bool = True) -> None:
-        self._owner_of_class(class_name).call(
+        self._owner(self._module_of_class(class_name)).call(
             "restart_module_by_class_name", class_name, reload_source=reload_source
         )
 
     def unload_module_by_name(self, name: str) -> None:
         self._owner(name).call("unload_module_by_name", name)
+        self._forget(name)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
-        self._owner_of_class(class_name).call("unload_module_by_class_name", class_name)
+        module = self._module_of_class(class_name)
+        self._owner(module).call("unload_module_by_class_name", class_name)
+        self._forget(module)
 
     def _owner(self, name: str) -> CoordinatorRPC:
         if name not in self._owners:
             raise ValueError(f"{name!r} is not deployed")
         return self._owners[name]
 
-    def _owner_of_class(self, class_name: str) -> CoordinatorRPC:
+    def _module_of_class(self, class_name: str) -> str:
         modules = [module for module, name in self._class_names.items() if name == class_name]
         if not modules:
             raise ValueError(f"No deployed module with class name {class_name!r}")
         if len(modules) > 1:
             raise ValueError(f"Multiple instances of {class_name!r} are deployed")
-        return self._owner(modules[0])
+        return modules[0]
+
+    def _forget(self, module: str) -> None:
+        del self._owners[module]
+        self._class_names.pop(module, None)
 
     def _gather(self, method: str) -> list[Any]:
         if not self._fragments:

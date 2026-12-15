@@ -67,16 +67,16 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
 
     new_config = {"rate": 1}
     coordinator.restart_module_by_name("controller", config=new_config)
-    coordinator.unload_module_by_name("controller")
     coordinator.restart_module_by_class_name("Controller", reload_source=False)
+    coordinator.unload_module_by_name("controller")
 
     assert rpc.calls == [
         (
             f"{AOS}/restart_module_by_name",
             (["controller"], {"reload_source": True, "config": new_config}),
         ),
-        (f"{AOS}/unload_module_by_name", (["controller"], {})),
         (f"{AOS}/restart_module_by_class_name", (["Controller"], {"reload_source": False})),
+        (f"{AOS}/unload_module_by_name", (["controller"], {})),
     ]
     with pytest.raises(ValueError, match="not deployed"):
         coordinator.restart_module_by_name("slam")
@@ -114,3 +114,21 @@ def test_fragments_are_asked_together_not_one_after_another() -> None:
     coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS}, {})  # type: ignore[arg-type]
 
     assert coordinator.list_modules() == ["planner"]
+
+
+def test_a_class_command_finds_the_one_left_after_its_twin_is_unloaded() -> None:
+    rpc = FakeRPC(
+        {f"{AOS}/unload_module_by_name": None, f"{GOS}/restart_module_by_class_name": None}
+    )
+    coordinator = HostedRunCoordinator(
+        rpc,  # type: ignore[arg-type]
+        {"camera_a": AOS, "camera_b": GOS},
+        {"camera_a": "Camera", "camera_b": "Camera"},
+    )
+
+    coordinator.unload_module_by_name("camera_a")
+    coordinator.restart_module_by_class_name("Camera")
+
+    assert rpc.calls[-1][0] == f"{GOS}/restart_module_by_class_name"
+    with pytest.raises(ValueError, match="not deployed"):
+        coordinator.restart_module_by_name("camera_a")

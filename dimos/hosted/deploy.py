@@ -132,7 +132,11 @@ def deployed(
     if not fragments:
         raise ValueError("Nothing to place: every module of the Blueprint is disabled")
     placement = dict(sorted(assignments.items()))
-    logger.info("Placement", run_id=run_id, placement={m: names[h] for m, h in placement.items()})
+    logger.info(
+        "Placement",
+        run_id=run_id,
+        placement={module: names[host_id] for module, host_id in placement.items()},
+    )
     # A Host answers a start within its own limit, which may exceed the RPC default.
     start_timeouts = {d.host_id: max(rpc_timeout, d.start_timeout) for d in descriptors}
 
