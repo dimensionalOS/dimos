@@ -45,6 +45,7 @@ from dimos.manipulation.manipulation_spec import (
     ExecutionStatus,
     ManipulationSnapshot,
     MoveResult,
+    ObjectBox,
     OperationStatus,
     PlanningGroupInfo,
     PlanningGroupState,
@@ -91,6 +92,7 @@ from dimos.manipulation.visualization.config import (
 )
 from dimos.manipulation.visualization.factory import create_manipulation_visualization
 from dimos.manipulation.visualization.operator import ManipulationOperator
+from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec, RidingBoxFilterSpec
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -103,8 +105,12 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.experimental.object import Object as DetObject
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.transform_utils import pose_to_matrix
 
 logger = setup_logger()
+
+TARGET = "scene/target"
+HELD = "scene/held"
 
 ModelInfoValue: TypeAlias = (
     str | bool | float | list[str] | list[float] | list[PlanningGroupInfo] | None
@@ -157,6 +163,12 @@ class ManipulationModuleConfig(ModuleConfig):
     # to prevent the planner from routing trajectories below this height.
     # Set to None to disable.
     floor_z: float | None = None
+    # ignore_object / hold_object: the voxel map cut past an object's box, metres;
+    # wider when held, since the grasp can shift it
+    object_cut_margin_m: float = 0.02
+    object_hold_margin_m: float = 0.03
+    # hold_object: the carried box starts this far above the surface, not touching it
+    object_hold_clearance_m: float = 0.01
     # Fixed mount edges published alongside the robot's own TF, for rigs bolted
     # to a link the model already publishes -- an eye-in-hand camera, say. One
     # publisher for the whole chain: a second module publishing the mount at its
@@ -211,6 +223,8 @@ class ManipulationModule(Module):
 
     config: ManipulationModuleConfig
     _control_coordinator: ControlCoordinator
+    _box_filter: PointCloudBoxFilterSpec | None = None
+    _riding: RidingBoxFilterSpec | None = None
 
     # Input: Joint state from coordinator (for world sync)
     coordinator_joint_state: In[JointState]
@@ -1076,6 +1090,23 @@ class ManipulationModule(Module):
             for group in self._world_monitor.planning_groups.list()
         )
 
+    def _hand_links(self, tip: str) -> list[str]:
+        """The links past the last group joint above this tip: the group's hand."""
+        assert self._world_monitor is not None
+        joints = self._world_monitor.get_prepared_model().description.joints
+        above = {j.child_link: j for j in joints}
+        for group in self._world_monitor.planning_groups.list():
+            last = above.get(tip) if group.tip_link == tip else None
+            while last is not None and last.name not in group.joint_names:
+                last = above.get(last.parent_link)
+            if last is None:
+                continue
+            links = [last.child_link]
+            for parent in links:
+                links += [j.child_link for j in joints if j.parent_link == parent]
+            return links[1:]
+        return []
+
     def _group_joint_presets(self, group: PlanningGroup) -> dict[str, JointState]:
         config = self.config.model
         presets: dict[str, JointState] = {}
@@ -1439,10 +1470,15 @@ class ManipulationModule(Module):
     def attach_obstacle(
         self, obstacle_id: str, link: str, touch_links: list[str] | None = None
     ) -> bool:
-        """Carry an obstacle on a robot link. Attach only after lifting it clear."""
+        """Carry an obstacle on a robot link. Attach only after lifting it clear.
+
+        Without ``touch_links``, a group's tip link allows that group's hand.
+        """
         if self._world_monitor is None:
             return False
-        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])
+        if touch_links is None:
+            touch_links = self._hand_links(link)
+        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links)
 
     @rpc
     def remove_obstacle(self, obstacle_id: str) -> bool:
@@ -1450,6 +1486,94 @@ class ManipulationModule(Module):
         if self._world_monitor is None:
             return False
         return self._world_monitor.remove_obstacle(obstacle_id)
+
+    @rpc
+    def ignore_object(self, box: ObjectBox) -> str:
+        """Cut the object about to be grasped from the voxel map, one at a time."""
+        if self._box_filter is None:
+            return "ignore_object needs a voxel map box filter in the blueprint"
+        margin = self.config.object_cut_margin_m
+        center = np.asarray(box.center, dtype=np.float64)
+        size = np.asarray(box.size, dtype=np.float64) + 2 * margin
+        if box.surface_top is not None:
+            center[2] += margin / 2
+            size[2] -= margin
+        self._box_filter.set_box(TARGET, Pose(position=Vector3(*center)), Vector3(*size))
+        return (
+            f"object left out of the planner's map: a {size[0]:.2f} x {size[1]:.2f} x "
+            f"{size[2]:.2f} m box at ({center[0]:.3f}, {center[1]:.3f}, {center[2]:.3f})"
+        )
+
+    @rpc
+    def hold_object(self, box: ObjectBox) -> str:
+        """Carry the object the gripper has closed on.
+
+        It rides on the tool tip, out of the voxel map, and its old place stays cut
+        until ``release_object``. The planner carries it as a box.
+        """
+        if self._world_monitor is None or self._box_filter is None or self._riding is None:
+            return (
+                "hold_object needs a motion planner, a voxel map box filter and a riding box "
+                "filter in the blueprint"
+            )
+        tips = [
+            group.tip_frame
+            for group in self.list_planning_groups()
+            if group.has_gripper and group.tip_frame is not None
+        ]
+        if len(tips) != 1:
+            return f"hold_object needs exactly one arm with a gripper, not {len(tips)}"
+        tip = tips[0]
+        tip_pose = self._world_monitor.get_link_pose(tip)
+        if tip_pose is None:
+            return f"hold_object: no pose of {tip} yet"
+        margin = self.config.object_hold_margin_m
+        center = np.asarray(box.center, dtype=np.float64)
+        size = np.asarray(box.size, dtype=np.float64) + 2 * margin
+        if box.surface_top is not None:
+            center[2] += margin / 2
+            size[2] -= margin
+        world_to_tip = np.linalg.inv(pose_to_matrix(tip_pose))
+        riding = Pose(
+            position=Vector3(*(world_to_tip[:3, :3] @ center + world_to_tip[:3, 3])),
+            orientation=Quaternion.from_rotation_matrix(world_to_tip[:3, :3]),
+        )
+        self._box_filter.set_box(TARGET, Pose(position=Vector3(*center)), Vector3(*size))
+        self._riding.ride_box(HELD, riding, Vector3(*size), tip)
+        return f"holding the object: it rides on {tip}, out of the map; {self._carry(box, tip)}"
+
+    def _carry(self, box: ObjectBox, link: str) -> str:
+        """Attach the object's box to a link; a failure leaves no box behind."""
+        half = np.asarray(box.size, dtype=np.float64) / 2.0
+        low, high = np.asarray(box.center) - half, np.asarray(box.center) + half
+        if box.surface_top is not None:
+            low[2] = min(box.surface_top + self.config.object_hold_clearance_m, high[2])
+        self.remove_obstacle(HELD)
+        pose = Pose(position=Vector3(*((low + high) / 2.0)))
+        try:
+            if self.add_obstacle(HELD, pose, "box", [float(v) for v in high - low]):
+                if self.attach_obstacle(HELD, link):
+                    if box.surface_top is None:
+                        return "no surface under it, so the planner checks only its top"
+                    return "the planner keeps it clear of obstacles"
+        except (ValueError, RuntimeError) as error:
+            logger.warning("hold_object could not attach the object", error=str(error))
+        self.remove_obstacle(HELD)
+        return "the planner does not check it, so lift it clear before moving sideways"
+
+    @rpc
+    def release_object(self) -> str:
+        """Let the held or ignored object back into the voxel map.
+
+        Call it after opening the gripper and moving up off the object; released with
+        the fingers round it, the next move starts in collision.
+        """
+        if self._box_filter is None:
+            return "release_object needs a voxel map box filter in the blueprint"
+        held = self._riding.drop_box(HELD) if self._riding is not None else False
+        held = self.remove_obstacle(HELD) or held
+        ignored = self._box_filter.clear_box(TARGET)
+        return "released" if held or ignored else "nothing held or ignored"
 
     @rpc
     def set_gripper_position(

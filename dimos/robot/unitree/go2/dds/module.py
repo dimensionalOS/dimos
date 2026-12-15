@@ -55,7 +55,7 @@ logger = setup_logger()
 class GO2DDSConfig(NativeModuleConfig, Go2BaseConfig):
     source_dir: str | None = "dimos/robot/unitree/go2/dds/rust"
     executable: str = "result/bin/go2_dds"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-go2-dds"
     stdin_config: bool = True
 
     # Every field below crosses to the rust `Config` verbatim (test_module.py).
@@ -98,12 +98,6 @@ class GO2DDS(NativeModule, Go2Base):
     imu: Out[Imu]  # the body IMU, base_link
     battery: Out[BatteryState]  # ~1 Hz
     joy: Out[Joy]  # the handheld remote: 4 stick axes, 16 key bits
-
-    @rpc
-    def stop(self) -> None:
-        self.liedown()
-        time.sleep(0.5)  # let the verb reach the process before it is killed
-        super().stop()
 
 
 class GO2L1LidarConfig(ModuleConfig):

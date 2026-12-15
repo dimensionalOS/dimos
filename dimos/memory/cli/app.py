@@ -29,7 +29,7 @@ def rerun(
     path: str = typer.Argument(
         ...,
         help=(
-            "Store .db/.mcap: path, cwd/data/LFS name, recording folder, or downloaded name. "
+            "Store .db/.mcap: path, data reference, cwd/data name, recording folder, or downloaded name. "
             "Upload ID prefixes match only the first 8 characters stored in download filenames."
         ),
     ),
@@ -54,4 +54,5 @@ def rerun(
         store = open_store(resolve_dataset(path), read_only=True)
     except (FileNotFoundError, AmbiguousDatasetError, InvalidDatasetError) as exc:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
-    render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)
+    with store:
+        render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)

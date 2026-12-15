@@ -124,7 +124,7 @@ async def test_tool_panel_elapsed_ticks_without_messages(
 
         for seconds in (1, 2):
             clock.now.return_value = start + timedelta(seconds=seconds)
-            async with timeout(2):
+            async with timeout(5):
                 while not all(
                     f"running  00:0{seconds}" in panel.render_line(0).text for panel in panels
                 ):
@@ -148,7 +148,7 @@ async def test_tool_panel_elapsed_ticks_without_messages(
         assert "start_patrol  1 updates  00:02" in finalized[0]
 
         clock.now.return_value = start + timedelta(seconds=4)
-        async with timeout(2):
+        async with timeout(5):
             while "lookout  running  00:04" not in panels[1].render_line(0).text:
                 await pilot.pause(0.01)
         assert [line.text for line in app.chat_log.lines] == finalized

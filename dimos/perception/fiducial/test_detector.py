@@ -13,16 +13,37 @@
 # limitations under the License.
 
 
-import re
+from pydantic import ValidationError
+import pytest
 
-from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.perception.fiducial.detector import FiducialDetectorConfig
-
-RUST_MODULE = DIMOS_PROJECT_ROOT / "dimos/perception/fiducial/rust/src/module.rs"
+from dimos.core.coordination.blueprints import BlueprintAtom
+from dimos.perception.fiducial.detector import FiducialDetector, FiducialDetectorConfig
 
 
-def test_every_field_the_rust_config_requires_is_sent() -> None:
-    # The Rust config has no defaults and rejects unknown keys, so the two field lists must match exactly.
-    rust_config = RUST_MODULE.read_text().split("pub struct Config {")[1].split("\n}")[0]
-    rust_fields = set(re.findall(r"^\s+(\w+):", rust_config, re.MULTILINE))
-    assert set(FiducialDetectorConfig(tag_size_m=0.16).to_config_dict()) == rust_fields
+def test_it_publishes_no_tf_edges() -> None:
+    kwargs = {
+        "tf_frames_local": {"camera": "optical"},
+        "tf_frames_global": {"tag_7": "door"},
+    }
+    config = FiducialDetectorConfig(tag_size_m=0.16, **kwargs)
+    assert config.tf_edges == []
+    atom = BlueprintAtom.create(FiducialDetector, {**kwargs, "instance_name": "front/fiducial"})
+    assert FiducialDetector.edge_ids_of(atom) == set()
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        {"tf_frames_global": {"tag_7": "door"}},
+        {"tf_frames_local": {"camera": "optical"}, "tf_frames_global": {"door": "door"}},
+        {"tf_frames_local": {"camera": "optical"}, "tf_frames_global": {"tag_07": "door"}},
+        {
+            "tf_frames_local": {"camera": "optical"},
+            "tf_frames_global": {"tag_7": "door"},
+            "tf_edges": [("camera", "tag_7")],
+        },
+    ],
+)
+def test_frames_it_cannot_publish_are_refused(frames: dict) -> None:
+    with pytest.raises(ValidationError):
+        FiducialDetectorConfig(tag_size_m=0.16, **frames)

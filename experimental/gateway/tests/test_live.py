@@ -19,15 +19,21 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 from typing import Any
 
 from fastapi.testclient import TestClient
 import pytest
 
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.introspection.module.info import ModuleInfo, RpcInfo, StreamInfo
+from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
+from dimos.core.module import PeekNotFound
 from dimos.core.run_registry import RunEntry
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.porcelain.dimos import Dimos
+from dimos.porcelain.module_handle import RemoteModuleProxy
+from dimos.protocol.encode import cbor
+from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, RPCClient
 from experimental.gateway import launches, live
 from experimental.gateway.state import State
 
@@ -51,13 +57,22 @@ class FakeDimos:
     """What the gateway uses of a connected `Dimos`: two Speaker instances (namespaced) and a Camera."""
 
     calls: list[tuple[str, Any]] = field(default_factory=list)
+    timeouts: list[float | None] = field(default_factory=list)
     stopped: bool = False
 
     def list_modules(self) -> list[ModuleInfo]:
         speaker = [
             RpcInfo("start"),
             RpcInfo("speak"),
-            RpcInfo("volume", documentation="Loudness."),
+            RpcInfo(
+                "volume",
+                params=[
+                    ParamInfo("level", "int", kind="POSITIONAL_OR_KEYWORD", annotation=int),
+                    ParamInfo("ramp", "float", "0.5", "KEYWORD_ONLY", annotation=float),
+                ],
+                return_type="bool",
+                documentation="Loudness.",
+            ),
             RpcInfo("get_config"),
         ]
         return [
@@ -89,6 +104,7 @@ class FakeDimos:
         return [
             StreamInfo("image", "Image", "Camera", "out", "/image"),
             StreamInfo("odom", "Odometry", "robot0/speaker", "in", "/robot0/odom"),
+            StreamInfo("odom", "Odometry", "robot1/speaker", "in", "/robot1/odom"),
         ]
 
     def get_module(self, name: str) -> Any:
@@ -98,12 +114,24 @@ class FakeDimos:
             def __getattr__(self, rpc: str) -> Any:
                 def call(*args: Any, **kwargs: Any) -> Any:
                     fake.calls.append((f"{name}/{rpc}", kwargs))
+                    if rpc == "peek_stream":
+                        # each robot's own odom: robot0 is at 1.0 m/s, robot1 at 2.0
+                        return (
+                            Reading(7.0, float(name[5]) + 1)
+                            if args[0] == "odom"
+                            else PeekNotFound()
+                        )
                     if rpc == "get_config":
                         return {"volume": 3, "voice": {"pitch": 1.5}, "lock": object(), "g": {}}
                     if kwargs.get("text") == "explode":
                         raise RuntimeError("speaker on fire")
                     return {"said": kwargs.get("text")}
 
+                def call_with_timeout(timeout: float | None, *args: Any, **kwargs: Any) -> Any:
+                    fake.timeouts.append(timeout)
+                    return call(*args, **kwargs)
+
+                call.call_with_timeout = call_with_timeout  # type: ignore[attr-defined]
                 return call
 
         return Handle()
@@ -162,7 +190,7 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
         }
     ]
     assert speaker["namespace"] == "robot0"
-    # every Module's own RPCs (start) are left out; volume isn't in the scan, so it has no params or skill flag
+    # every Module's own RPCs (start) are left out; volume isn't in the scan, so it has no skill flag
     assert [(rpc["name"], rpc["skill"], rpc["doc"]) for rpc in speaker["rpcs"]] == [
         ("speak", True, "Say something."),
         ("volume", None, "Loudness."),
@@ -183,10 +211,23 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
     assert [stream["module"] for stream in client.get("/active/streams").json()["streams"]] == [
         "camera",
         "robot0:speaker",
+        "robot1:speaker",
     ]
     assert (
         client.get("/active/modules/robot0:speaker/streams").json()["streams"][0]["name"] == "odom"
     )
+
+
+def test_an_rpc_the_scan_never_saw_takes_its_signature_from_the_instance(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    rpcs = client.get("/active/modules/robot0:speaker/rpcs").json()["rpcs"]
+    volume = next(rpc for rpc in rpcs if rpc["name"] == "volume")
+    assert volume["params"] == [
+        {"name": "level", "type": "int", "default": None, "required": True, "choices": None},
+        {"name": "ramp", "type": "float", "default": "0.5", "required": False, "choices": None},
+    ]
+    assert volume["return_type"] == "bool"
 
 
 def test_an_rpc_is_called_on_one_instance(client: TestClient, dimos: dict[str, Any]) -> None:
@@ -208,6 +249,46 @@ def test_an_rpc_is_called_on_one_instance(client: TestClient, dimos: dict[str, A
         rpc["name"] for rpc in client.get("/active/modules/robot0:speaker").json()["rpcs"]
     ]
     assert client.post("/active/modules/robot0:speaker/rpcs/start").json()["ok"]
+
+
+def test_an_rpc_call_waits_the_timeout_it_asks_for(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    client.post("/active/modules/robot0:speaker/rpcs/speak", json={"kwargs": {"text": "hi"}})
+    client.post(
+        "/active/modules/robot0:speaker/rpcs/speak", json={"kwargs": {"text": "hi"}, "timeout": 3}
+    )
+    assert dimos["apps"][-1].timeouts == [None, 3.0]
+
+
+def test_an_rpc_called_in_cbor_answers_in_cbor_with_messages_as_messages(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    def post(id: str, name: str, request: Any) -> Any:
+        answer = client.post(
+            f"/active/modules/{id}/rpcs/{name}",
+            content=cbor.encode(request),
+            headers={"content-type": "application/cbor"},
+        )
+        assert answer.headers["content-type"] == "application/cbor"
+        return cbor.decode(answer.content)
+
+    point = Vector3(1.0, 2.0, 3.0)
+    said = post("robot1:speaker", "speak", {"kwargs": {"text": point}, "timeout": 3})
+    assert said["error"] is None
+    assert isinstance(said["result"]["said"], Vector3) and said["result"]["said"] == point
+    assert dimos["apps"][-1].timeouts == [3.0]
+    failed = post("robot0:speaker", "speak", {"kwargs": {"text": "explode"}})
+    assert failed["result"] is None
+    assert failed["error"]["type_name"] == "RuntimeError"
+    assert failed["error"]["args"] == ("speaker on fire",)
+    assert "speaker on fire" in failed["error"]["traceback"]
+    bad = client.post(
+        "/active/modules/robot0:speaker/rpcs/speak",
+        content=b"not cbor",
+        headers={"content-type": "application/cbor"},
+    )
+    assert bad.status_code == 400
 
 
 def test_restart_and_stop_go_by_instance_not_class(
@@ -275,6 +356,91 @@ def test_peek_returns_one_message(client: TestClient, dimos: dict[str, Any]) -> 
     }
     assert client.get("/active/streams/odom/peek?timeout=0.1").status_code == 504
     assert client.get("/active/streams/nope/peek").status_code == 404
+
+
+def test_peek_by_module_id_reads_that_robots_stream(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    speeds = [
+        client.get(f"/active/modules/{robot}:speaker/streams/odom/peek").json()["value"]["speed"]
+        for robot in ("robot0", "robot1")
+    ]
+    assert speeds == [1.0, 2.0]
+    assert dimos["apps"][-1].calls[-1] == ("robot1/speaker/peek_stream", {})
+    assert client.get("/active/modules/camera/streams/odom/peek").status_code == 404
+    assert client.get("/active/modules/nope/streams/odom/peek").status_code == 404
+
+
+class Unreachable(RPCClient):
+    """An RPC bus where no module ever answers (the run's modules are dead)."""
+
+    rpc_timeouts: dict[str, float] = {}
+    default_rpc_timeout = DEFAULT_RPC_TIMEOUT
+
+    def call(self, name: str, arguments: Any, cb: Any) -> Any:
+        return lambda: None
+
+
+class UnreachableSource:
+    def list_module_names(self, timeout: float | None = None) -> list[str]:
+        return ["Camera", "robot0/speaker"]
+
+    def get_module(self, name: str) -> Any:
+        return RemoteModuleProxy(Unreachable(), name, {"peek_stream"})
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_peek_of_unreachable_modules_ends_at_its_timeout(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    porcelain = Dimos()
+    porcelain._source = UnreachableSource()  # type: ignore[assignment]
+    monkeypatch.setattr(FakeDimos, "peek_stream", lambda _, *args: porcelain.peek_stream(*args))
+    started = time.monotonic()
+    assert client.get("/active/streams/image/peek?timeout=0.2").status_code == 504
+    assert time.monotonic() - started < 2
+
+
+class SilentCoordinator(UnreachableSource):
+    """A coordinator that never answers which modules are running."""
+
+    def list_module_names(self, timeout: float | None = None) -> list[str]:
+        raise TimeoutError
+
+
+def test_a_peek_ends_at_its_timeout_when_the_coordinator_is_silent(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    porcelain = Dimos()
+    porcelain._source = SilentCoordinator()  # type: ignore[assignment]
+    monkeypatch.setattr(FakeDimos, "peek_stream", lambda _, *args: porcelain.peek_stream(*args))
+    assert client.get("/active/streams/image/peek?timeout=0.2").status_code == 504
+
+
+def test_a_stream_already_being_peeked_is_busy(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def hang(_: FakeDimos, name: str, timeout: float) -> None:
+        entered.set()
+        release.wait(timeout)
+
+    monkeypatch.setattr(FakeDimos, "peek_stream", hang)
+    first = threading.Thread(target=client.get, args=("/active/streams/image/peek?timeout=5",))
+    first.start()
+    try:
+        assert entered.wait(5)
+        started = time.monotonic()
+        assert client.get("/active/streams/image/peek?timeout=5").status_code == 409
+        assert client.get("/active").status_code == 200
+        assert time.monotonic() - started < 2
+    finally:
+        release.set()
+        first.join()
+    assert client.get("/active/streams/odom/peek?timeout=0.1").status_code == 504
 
 
 def test_one_connection_kept_until_the_run_changes(
