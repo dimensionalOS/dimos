@@ -57,58 +57,98 @@ def validate_root(msg: Odometry) -> None:
         raise ValueError("Root orientation must be a unit quaternion")
 
 
-class GyroHistory:
-    """Corroborate orientation changes using captured pelvis gyro samples.
-
-    This integrates angular velocity only: no simulator/world orientation is
-    copied from the IMU. Constant endpoint angular velocity is not sufficient
-    to classify a pose jump during a rapid reversal.
-    """
+class ImuHistory:
+    """Integrate captured pelvis rates, never the device's absolute orientation."""
 
     def __init__(self, maximum_gap: float = 0.02) -> None:
         self.samples: deque[tuple[float, NDArray[np.float64]]] = deque(maxlen=1500)
         self.maximum_gap = maximum_gap
 
     def add(self, msg: Imu) -> None:
-        omega = np.array(tuple(msg.angular_velocity), dtype=float)
-        if not np.isfinite(msg.ts) or not np.isfinite(omega).all():
-            raise ValueError("Pelvis gyro capture and angular velocity must be finite")
+        reading = np.array([*msg.angular_velocity, *msg.linear_acceleration], dtype=float)
+        if not np.isfinite(msg.ts) or not np.isfinite(reading).all():
+            raise ValueError(
+                "Pelvis gyro capture, angular velocity and acceleration must be finite"
+            )
         if not self.samples or msg.ts > self.samples[-1][0]:
-            self.samples.append((msg.ts, omega))
+            self.samples.append((msg.ts, reading))
 
     @property
     def latest_capture(self) -> float | None:
         return self.samples[-1][0] if self.samples else None
 
     def orientation(self, root: Odometry) -> Rotation:
-        """Advance root orientation to the newest captured gyro, without extrapolation.
-
-        The root capture stamp remains its localization-validity clock. This
-        compensation neither refreshes that stamp nor uses the IMU quaternion.
-        Translation and velocity still belong to the original root sample.
-        """
         end = self.latest_capture
         if end is None:
             raise ValueError("Missing pelvis gyro history for root orientation")
         return Rotation.from_quat(tuple(root.orientation)) * self.rotation(root.ts, end)
 
-    def rotation(self, start: float, end: float) -> Rotation:
-        if end < start or not self.samples:
+    def _window(self, start: float, end: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        if not np.isfinite((start, end)).all() or end < start or not self.samples:
             raise ValueError("Missing pelvis gyro history for root validation")
-        stamps = np.array([s[0] for s in self.samples])
-        if start < stamps[0] - 1e-6 or end > stamps[-1] + 1e-6:
+        if start < self.samples[0][0] - 1e-6 or end > self.samples[-1][0] + 1e-6:
             raise ValueError("Pelvis gyro history does not bracket root capture times")
-        values = np.array([s[1] for s in self.samples])
-        lo = max(0, int(np.searchsorted(stamps, start, side="right")) - 1)
-        hi = min(len(stamps), int(np.searchsorted(stamps, end, side="left")) + 1)
-        if np.any(np.diff(stamps[lo:hi]) > self.maximum_gap + 1e-6):
+        # Only copy the samples spanning this scan, including both brackets.
+        window: list[tuple[float, NDArray[np.float64]]] = []
+        for sample in reversed(self.samples):
+            if sample[0] >= end:
+                window.clear()
+            window.append(sample)
+            if sample[0] <= start:
+                break
+        stamps = np.array([s[0] for s in reversed(window)])
+        if np.any(np.diff(stamps) > self.maximum_gap + 1e-6):
             raise ValueError("Pelvis gyro capture gap is too large for root validation")
+        samples = np.array([s[1] for s in reversed(window)])
         times = np.r_[start, stamps[(stamps > start) & (stamps < end)], end]
-        omega = np.column_stack([np.interp(times, stamps, values[:, i]) for i in range(3)])
+        values = np.column_stack([np.interp(times, stamps, axis) for axis in samples.T])
+        return times, values
+
+    def rotation(self, start: float, end: float) -> Rotation:
+        times, readings = self._window(start, end)
         result = Rotation.identity()
-        for dt, a, b in zip(np.diff(times), omega[:-1], omega[1:], strict=True):
-            result = result * Rotation.from_rotvec(dt * (a + b) / 2)
+        rates = (readings[1:, :3] + readings[:-1, :3]) / 2
+        for delta in Rotation.from_rotvec(rates * np.diff(times)[:, None]):
+            result = result * delta
         return result
+
+    def propagate(
+        self, root: Odometry, end: float, lever: NDArray[np.float64], *, max_age: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], Rotation]:
+        """Advance a measured pelvis to a bracketed IMU stamp without renewing the fix.
+
+        The accelerometer measures specific force at the IMU, offset from the pelvis.
+        Integrate at that point, then remove the rotated arm and its tangential speed.
+        The initial velocity and angular rates are in the pelvis frame.
+        """
+        if end - root.ts > max_age + 1e-6:
+            raise ValueError("Inertial update exceeded the LiDAR capture deadline")
+        times, readings = self._window(root.ts, end)
+        dt = np.diff(times)
+        rates = (readings[1:, :3] + readings[:-1, :3]) / 2
+        initial = Rotation.from_quat(tuple(root.orientation))
+        rotations = [initial]
+        for delta in Rotation.from_rotvec(rates * dt[:, None]):
+            rotations.append(rotations[-1] * delta)
+        current = rotations[-1]
+        acceleration = Rotation.concatenate(rotations).apply(readings[:, 3:]) - [0, 0, 9.81]
+        increments = (acceleration[:-1] + acceleration[1:]) * (dt * 0.5)[:, None]
+        velocity = initial.apply(tuple(root.linear_velocity) + np.cross(readings[0, :3], lever))
+        # Integrate the first moment of linearly interpolated acceleration.
+        # Earlier acceleration acts on position for longer than later samples.
+        displacement = (end - times[:-1] - dt / 2) @ increments
+        displacement += (dt**2 / 12) @ (acceleration[:-1] - acceleration[1:])
+        position = (
+            np.array(tuple(root.position))
+            + velocity * (end - root.ts)
+            + displacement
+            + initial.apply(lever)
+            - current.apply(lever)
+        )
+        velocity += increments.sum(axis=0) - current.apply(np.cross(readings[-1, :3], lever))
+        if not np.isfinite((position, velocity)).all():
+            raise ValueError("Invalid inertial pelvis state")
+        return position, velocity, current
 
 
 def predict_root(

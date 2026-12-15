@@ -39,7 +39,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.robot.unitree.g1.body_sim import G1_TORSO, G1BodySimConfig
+from dimos.robot.unitree.g1.body_sim import G1_IMU, G1_TORSO, G1BodySimConfig
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 from dimos.sim2.livox import LivoxSimConfig
 
@@ -83,6 +83,13 @@ def pelvis_odometry(
         pose=Pose(position=position, orientation=world_pelvis.as_quat()),
         twist=Twist(linear=linear, angular=angular),
     )
+
+
+def simulated_pelvis_imu_offset() -> Array:
+    """Translation to the accelerometer whose axes SimBody reports in the pelvis frame."""
+    model = G1BodySimConfig().usd.with_named_frames([G1_IMU])
+    mount = next(joint for joint in model.prim_edges if joint.child_link == G1_IMU)
+    return np.array(mount.origin()[:3, 3], dtype=np.float64)
 
 
 def simulated_lidar_imu_mount() -> Pose:

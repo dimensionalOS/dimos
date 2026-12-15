@@ -23,7 +23,7 @@ from typing import Any, ClassVar
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.root_pose import GyroHistory, predict_root, validate_root
+from dimos.control.holosoma.root_pose import ImuHistory, predict_root, validate_root
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
@@ -40,7 +40,12 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.perception.localize.rim import RimTracker
 from dimos.robot.unitree.g1.body_sim import G1_CAMERA, G1BodySimConfig
-from dimos.robot.unitree.g1.lio import WAIST_JOINTS, OdometryHistory, WaistHistory
+from dimos.robot.unitree.g1.lio import (
+    WAIST_JOINTS,
+    OdometryHistory,
+    WaistHistory,
+    simulated_pelvis_imu_offset,
+)
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 from dimos.robot.unitree.g1.workspace import LoadEvidence, WorkspaceEstimate
 from dimos.sim2.camera import SimCameraConfig
@@ -110,7 +115,8 @@ class OnboardWorkspace(Module):
         self._fk: PinocchioFK | None = None
         self._tracker: RimTracker | None = None
         self._roots = OdometryHistory(0.065)
-        self._gyro = GyroHistory()
+        self._gyro = ImuHistory()
+        self._lever = simulated_pelvis_imu_offset() if cfg.simulation else None
         self._waist = WaistHistory(0.025)
         self._left: deque[JointState] = deque(maxlen=32)
         self._right: deque[JointState] = deque(maxlen=32)
@@ -273,8 +279,13 @@ class OnboardWorkspace(Module):
         # controller's localization deadline or turns into a new root fix.
         if stamp - current.ts > 0.065:
             raise ValueError("No recent LiDAR fix at depth capture")
-        delta = self._gyro.rotation(current.ts, stamp)
-        position, orientation = predict_root(current, stamp, delta)
+        if self._lever is None:
+            delta = self._gyro.rotation(current.ts, stamp)
+            position, orientation = predict_root(current, stamp, delta)
+        else:
+            position, _, orientation = self._gyro.propagate(
+                current, stamp, self._lever, max_age=0.065
+            )
         return Pose(position=position, orientation=orientation.as_quat())
 
     def _measure(self, image: Image, root: Pose) -> WorkspaceEstimate:

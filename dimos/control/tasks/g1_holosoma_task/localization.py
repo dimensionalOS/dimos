@@ -20,13 +20,14 @@ from scipy.spatial.transform import Rotation
 from dimos.control.holosoma.policy import FloatArray, RootState, finite, quaternion
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
-    GyroHistory,
+    ImuHistory,
     root_innovation,
     validate_root,
 )
 from dimos.control.tasks.g1_holosoma_task.config import HolosomaConfig
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.robot.unitree.g1.lio import simulated_pelvis_imu_offset
 
 
 class RootFeedback:
@@ -42,7 +43,12 @@ class RootFeedback:
         self.odom: Odometry | None = None
         self.received_at = -float("inf")
         self.clock = CaptureClock()
-        self.gyro = GyroHistory()
+        self.gyro = ImuHistory()
+        self._lever = (
+            simulated_pelvis_imu_offset()
+            if config.simulation and config.root_alignment_source == "premap"
+            else None
+        )
         self.pending: tuple[Odometry, float] | None = None
         self.deferred = 0
         self.max_gyro_lag_s = 0.0
@@ -146,6 +152,14 @@ class RootFeedback:
         """Rotate velocity at capture and advance orientation with measured gyro."""
         odom = self.odom
         assert odom is not None
+        if self._lever is not None:
+            end = self.gyro.latest_capture
+            if end is None:
+                raise ValueError("Missing pelvis IMU for map-relative control")
+            position, velocity, attitude = self.gyro.propagate(
+                odom, end, self._lever, max_age=self.config.root_timeout
+            )
+            return RootState(position, velocity), attitude.as_quat(scalar_first=True)
         quat = quaternion(
             np.array(
                 [

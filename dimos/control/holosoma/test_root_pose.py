@@ -18,7 +18,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
-    GyroHistory,
+    ImuHistory,
     root_innovation,
     validate_root,
 )
@@ -64,7 +64,7 @@ def test_nonunit_root_quaternion_is_rejected_without_normalization():
 
 
 def test_gyro_integration_uses_capture_time_and_refuses_extrapolation_or_gaps():
-    history = GyroHistory()
+    history = ImuHistory()
     history.add(Imu(ts=1, angular_velocity=Vector3()))
     history.add(Imu(ts=1.01, angular_velocity=Vector3(0, 0, 2)))
     history.add(Imu(ts=1.02, angular_velocity=Vector3()))
@@ -76,3 +76,34 @@ def test_gyro_integration_uses_capture_time_and_refuses_extrapolation_or_gaps():
     history.add(Imu(ts=1.1, angular_velocity=Vector3()))
     with pytest.raises(ValueError, match="gap"):
         history.rotation(1, 1.1)
+
+
+def test_pelvis_propagation_integrates_specific_force_without_refreshing_root():
+    history = ImuHistory()
+    root = Odometry(
+        ts=1,
+        pose=Pose(position=[2, 3, 0.8], orientation=Rotation.from_euler("z", np.pi / 2).as_quat()),
+        twist=Twist(linear=[1, 0, 0]),
+    )
+    for t in (0.99, 1.01, 1.03, 1.05, 1.07):
+        history.add(Imu(ts=t, linear_acceleration=Vector3(2, 0, 9.81)))
+    x, v, r = history.propagate(root, 1.05, np.zeros(3), max_age=0.065)
+    np.testing.assert_allclose(x, [2, 3.0525, 0.8], atol=1e-8)
+    np.testing.assert_allclose(v, [0, 1.1, 0], atol=1e-8)
+    assert r.as_rotvec()[2] == pytest.approx(np.pi / 2)
+    assert root.ts == 1
+    with pytest.raises(ValueError, match="deadline"):
+        history.propagate(root, 1.07, np.zeros(3), max_age=0.065)
+
+
+def test_offset_accelerometer_on_a_turn_does_not_translate_the_pelvis():
+    history = ImuHistory()
+    root = Odometry(ts=1, pose=Pose(position=[0, 0, 0.8]))
+    for t in np.linspace(1, 1.06, 31):
+        history.add(
+            Imu(ts=t, angular_velocity=Vector3(0, 0, 4), linear_acceleration=Vector3(-1.6, 0, 9.81))
+        )
+    x, v, r = history.propagate(root, 1.06, np.array([0.1, 0, -0.05]), max_age=0.065)
+    np.testing.assert_allclose(x, [0, 0, 0.8], atol=1e-7)
+    np.testing.assert_allclose(v, [0, 0, 0], atol=1e-6)
+    assert r.as_rotvec()[2] == pytest.approx(0.24)
