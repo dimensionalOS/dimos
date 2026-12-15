@@ -22,7 +22,7 @@ without polluting the JSON contract or changing the caller's Python environment.
 
 import argparse
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import importlib
 import json
 from pathlib import Path
@@ -30,9 +30,10 @@ import subprocess
 import sys
 from typing import Any
 
-from dimos.evals.cli import agent_class
+from dimos.autoresearch.artifact import digest
+from dimos.evals.cli import agent_class, agent_kwargs, run_provenance
 from dimos.evals.runner import EvalRunner
-from dimos.evals.types import EvalCase
+from dimos.evals.types import EvalCase, Outcome
 
 
 def select_case(cases: Sequence[EvalCase], split: str, index: int) -> EvalCase:
@@ -47,7 +48,12 @@ def select_case(cases: Sequence[EvalCase], split: str, index: int) -> EvalCase:
 
 
 def evaluate(
-    request: dict[str, Any], *, suite: str, agent: str, artifact_field: str
+    request: dict[str, Any],
+    *,
+    suite: str,
+    agent: str,
+    artifact_field: str,
+    overrides: Sequence[str] = (),
 ) -> dict[str, Any]:
     artifact = Path(request["artifact"])
     directory = Path(request["directory"])
@@ -56,21 +62,37 @@ def evaluate(
             "Trial artifact and output directory must be absolute; artifact must exist"
         )
     case = select_case(importlib.import_module(suite).SUITE, request["split"], request["index"])
-    subject = agent_class(agent)(**{artifact_field: artifact})
+    options = agent_kwargs(overrides)
+    if artifact_field in options or any("=" not in item for item in overrides):
+        raise ValueError("Use --set field=value only for non-artifact subject settings")
+    payload = digest(artifact)
+    subject = agent_class(agent)(**options, **{artifact_field: artifact})
+    files: dict[str, Any] = {}
+
+    def grade(outcome: Outcome) -> float:
+        score = case.grade(outcome)
+        # The subject has stopped. Hash the actual recording and grade inputs,
+        # including those which must never be handed to the subject.
+        for key, path in outcome.artifacts.items():
+            files[key] = {
+                "path": str(path.absolute()),
+                "sha256": digest(path) if path.is_file() else None,
+            }
+        return score
+
     runner = EvalRunner(out_dir=directory / "evals", strict=True)
-    result = runner.run(
-        [case],
-        subject,
-        provenance={
-            "source": {
-                "kind": "autoresearch_command",
-                "suite": suite,
-                "split": request["split"],
-                "index": request["index"],
-            },
-            "agent": {"module": agent, "artifact_field": artifact_field, "artifact": str(artifact)},
-        },
-    )[0]
+    source = {
+        "kind": "autoresearch_command",
+        "suite": suite,
+        "split": request["split"],
+        "index": request["index"],
+        "artifact_field": artifact_field,
+        "artifact_sha256": payload,
+    }
+    provenance = run_provenance(source, agent, {**options, artifact_field: str(artifact)})
+    result = runner.run([replace(case, grade=grade)], subject, provenance=provenance)[0]
+    if digest(artifact) != payload:
+        raise RuntimeError("The candidate changed during evaluation")
     if result.error:
         # Infrastructure errors remain unresolved attempts in Session until
         # stop/reset recovery; they are not measured candidate failures.
@@ -80,7 +102,12 @@ def evaluate(
     return {
         "score": result.score,
         "note": f"{result.case_id}: {'passed' if result.passed else 'failed'}",
-        "evidence": {"run_dir": str(runner.run_dir), "result": asdict(result)},
+        "evidence": {
+            "run_dir": str(runner.run_dir),
+            "result": asdict(result),
+            "artifacts": files,
+            "artifact_sha256": payload,
+        },
     }
 
 
@@ -89,6 +116,9 @@ def main() -> None:
     parser.add_argument("--suite", required=True)
     parser.add_argument("--agent", required=True)
     parser.add_argument("--artifact-field", default="candidate")
+    parser.add_argument(
+        "--set", dest="overrides", action="append", default=[], metavar="FIELD=VALUE"
+    )
     parser.add_argument("--request", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--result", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -100,6 +130,7 @@ def main() -> None:
             suite=args.suite,
             agent=args.agent,
             artifact_field=args.artifact_field,
+            overrides=args.overrides,
         )
         args.result.write_text(json.dumps(result, allow_nan=False) + "\n")
         return
@@ -122,6 +153,7 @@ def main() -> None:
                 args.agent,
                 "--artifact-field",
                 args.artifact_field,
+                *(f"--set={value}" for value in args.overrides),
                 "--request",
                 str(request_path),
                 "--result",

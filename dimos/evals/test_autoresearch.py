@@ -167,3 +167,16 @@ def test_command_stdout_is_one_evaluation_despite_native_output(tmp_path, split,
     assert measurement["evidence"]["result"]["case_id"] == split
     assert "native evaluator output" in (tmp_path / "eval.log").read_text()
     assert Path(measurement["evidence"]["run_dir"]).is_dir()
+
+
+def test_subject_settings_are_pinned_and_never_replace_the_artifact(command_trial):
+    request, runner = command_trial
+    runner.run.return_value = [EvalResult(case_id="dev", score=1, passed=True)]
+    options = dict(suite="suite", agent="agent", artifact_field="bundle")
+    result = evaluate(request, **options, overrides=["locomotion=sonic"])
+    recorded = runner.run.call_args.kwargs["provenance"]
+    assert recorded["agent"]["kwargs"]["locomotion"] == "sonic"
+    assert recorded["source"]["artifact_sha256"] == result["evidence"]["artifact_sha256"]
+    with pytest.raises(ValueError, match="non-artifact"):
+        evaluate(request, **options, overrides=["bundle=other"])
+    runner.run.assert_called_once()
