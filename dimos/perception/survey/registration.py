@@ -69,7 +69,9 @@ class MapAlignment(BaseModel):
     check_errors_m: dict[str, float]
     nearest_returns_m: dict[str, float]
     survey_sha256: str
+    fixture_sha256: str
     source_points_sha256: str
+    registered_points_sha256: str
 
     def apply(self, points: NDArray[np.float32] | NDArray[np.float64]) -> NDArray[np.float64]:
         return np.asarray(
@@ -79,7 +81,12 @@ class MapAlignment(BaseModel):
 
 
 def align_map(
-    cloud: PointCloud2, review: MapReview, landmarks_m: dict[str, Vec3], *, survey_sha256: str
+    cloud: PointCloud2,
+    review: MapReview,
+    landmarks_m: dict[str, Vec3],
+    *,
+    survey_sha256: str,
+    fixture_sha256: str,
 ) -> MapAlignment:
     """Minimize horizontal point error and fit vertical offset only on fit observations."""
     if cloud.frame_id != review.frame_id:
@@ -133,7 +140,11 @@ def align_map(
         check_errors_m={k: errors[k] for k in review.check},
         nearest_returns_m=nearest,
         survey_sha256=survey_sha256,
+        fixture_sha256=fixture_sha256,
         source_points_sha256=hashlib.sha256(points.tobytes()).hexdigest(),
+        registered_points_sha256=hashlib.sha256(
+            (rotation.apply(points) + offset).astype(np.float32).tobytes()
+        ).hexdigest(),
     )
 
 
@@ -159,7 +170,11 @@ def register_survey(
         raise ValueError("Keep an independent length or view for checking the phone reconstruction")
     cloud = load_premap(str(recording.resolve(strict=True)), stream)
     alignment = align_map(
-        cloud, review, table_frame(measured, layout), survey_sha256=layout.survey_sha256
+        cloud,
+        review,
+        table_frame(measured, layout),
+        survey_sha256=layout.survey_sha256,
+        fixture_sha256=hashlib.sha256(layout.model_dump_json().encode()).hexdigest(),
     )
     transformed = PointCloud2.from_numpy(
         alignment.apply(cloud.points_f32()).astype(np.float32), frame_id="map", timestamp=cloud.ts
@@ -172,6 +187,23 @@ def register_survey(
     (output / "landmarks.json").write_text(review.model_dump_json(indent=2) + "\n")
     (output / "alignment.json").write_text(alignment.model_dump_json(indent=2) + "\n")
     return alignment
+
+
+def registered_cloud(directory: Path, layout: TableFixture) -> PointCloud2:
+    """Reject a swapped premap, a stale alignment or a map for another survey."""
+    result = MapAlignment.model_validate_json((directory / "alignment.json").read_bytes())
+    if result.survey_sha256 != layout.survey_sha256:
+        raise ValueError("Premap belongs to another survey")
+    if result.fixture_sha256 != hashlib.sha256(layout.model_dump_json().encode()).hexdigest():
+        raise ValueError("The reviewed layout changed after map registration")
+    cloud = load_premap(str((directory / "map.db").resolve(strict=True)))
+    if (
+        cloud.frame_id != "map"
+        or hashlib.sha256(cloud.points_f32().tobytes()).hexdigest()
+        != result.registered_points_sha256
+    ):
+        raise ValueError("Premap differs from the registered cloud")
+    return cloud
 
 
 def main() -> None:

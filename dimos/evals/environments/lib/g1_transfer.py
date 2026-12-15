@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from scipy.spatial.transform import Rotation
 
 from dimos.control.calibration.contact import ContactBench, LoadDynamics, fit_contact
@@ -45,6 +45,7 @@ from dimos.perception.fiducial.registration import (
     register_camera,
 )
 from dimos.perception.fiducial.rgbd import DepthFiducials, MarkerSurvey
+from dimos.perception.survey.registration import registered_cloud
 from dimos.robot.unitree.g1.workspace import (
     WorkspaceCalibration,
     WorkspaceFit,
@@ -54,6 +55,7 @@ from dimos.robot.unitree.g1.workspace import (
 )
 from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise, station_sensor
+from dimos.simulation.scenes.procedural import Box
 
 MAX_COMMAND_GAP_S = 0.030
 
@@ -482,16 +484,74 @@ def export_desktop(
         premap = premap.resolve(strict=True)
         if not len(load_premap(str(premap))):
             raise ValueError("The premap contains no points")
-        config = {
-            "kitchenliving": {},
-            "premapmodule": {"map_file": str(premap)},
-            "main/onboardworkspace": {"table_fixture": str(output / "survey.json")},
-        }
+        config = _onboard_config(output, premap)
     if reference_apartment and (not premap or profile.static_boxes):
         raise ValueError("Reference apartment applies only to its own navigation fixture")
+    return _write_desktop(
+        output, config, scene, survey, dynamics, profile.static_boxes, reference_apartment
+    )
+
+
+def _onboard_config(output: Path, premap: Path) -> dict[str, dict[str, Any]]:
+    return {
+        "kitchenliving": {},
+        "premapmodule": {"map_file": str(premap)},
+        "main/onboardworkspace": {"table_fixture": str(output / "survey.json")},
+    }
+
+
+def export_survey(
+    layout: TableFixture,
+    registration: Path,
+    dynamics: LoadDynamics,
+    output: Path,
+    *,
+    static_boxes: tuple[Box, ...] = (),
+) -> Path:
+    """Configure onboard Sim2 directly from a phone layout and a registered walk.
+
+    This is the nominal field model. No fixed RGB-D calibration, planted
+    truth geometry, or assumed robot starting transform is required.
+    """
+    if not layout.delivery:
+        raise ValueError("A destination support must be reviewed first")
+    registration = registration.resolve(strict=True)
+    output = output.resolve()
+    cloud = registered_cloud(registration, layout)
+    points = cloud.points_f32()
+    # A requested static wall or obstacle must have returns on its sides.
+    # Exclude floor points. This catches a shifted or invented proxy but
+    # cannot establish completeness or prove an unobserved route is clear.
+    for i, solid in enumerate(static_boxes):
+        local = np.abs(solid.local(points))
+        h = np.asarray(solid.half)
+        face = (np.abs(local[:, :2] - h[:2]) <= 0.05).any(axis=1)
+        hits = face & (local <= h + 0.05).all(axis=1) & (points[:, 2] > 0.1)
+        if int(hits.sum()) < 10:
+            raise ValueError(f"Static box {i} has too few supporting map returns")
+    return _write_desktop(
+        output,
+        _onboard_config(output, registration / "map.db"),
+        layout,
+        layout,
+        dynamics,
+        static_boxes,
+        False,
+    )
+
+
+def _write_desktop(
+    output: Path,
+    config: dict[str, dict[str, Any]],
+    scene: TableFixture,
+    survey: TableFixture,
+    dynamics: LoadDynamics,
+    static_boxes: tuple[Box, ...],
+    reference_apartment: bool,
+) -> Path:
     config["kitchenliving"].update(
         retain_room=reference_apartment,
-        static_boxes=profile.model_dump(mode="json").get("static_boxes", []),
+        static_boxes=[asdict(box) for box in static_boxes],
         table_fixture=str(output / "scene.json"),
         load_dynamics=dynamics.model_dump(),
     )
@@ -514,6 +574,15 @@ def main() -> None:
     )
     premap.add_argument("layout", type=Path)
     premap.add_argument("output", type=Path)
+    onboard = modes.add_parser(
+        "onboard",
+        help="Prepare a surveyed Sim2 workspace using the G1 head camera and registered LiDAR map",
+    )
+    for key in ("layout", "registration", "dynamics", "output"):
+        onboard.add_argument(key, type=Path)
+    onboard.add_argument(
+        "--boxes", type=Path, help="Reviewed static boxes in the aligned scene frame"
+    )
     desktop = modes.add_parser("desktop", help="Export a live Sim2 blueprint --config file")
     desktop.add_argument("delivery", type=Path)
     desktop.add_argument(
@@ -567,6 +636,19 @@ def main() -> None:
     if args.command == "apartment-premap":
         apartment_premap(args.layout, args.output)
         print(args.output)
+        return
+    if args.command == "onboard":
+        print(
+            export_survey(
+                TableFixture.model_validate_json(args.layout.read_bytes()),
+                args.registration,
+                LoadDynamics.model_validate_json(args.dynamics.read_bytes()),
+                args.output,
+                static_boxes=TypeAdapter(tuple[Box, ...]).validate_json(args.boxes.read_bytes())
+                if args.boxes
+                else (),
+            )
+        )
         return
     if args.command == "desktop":
         print(

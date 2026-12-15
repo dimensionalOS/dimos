@@ -24,7 +24,7 @@ from dimos.mapping.relocalization.utils import load_premap, map_cloud_stream
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.perception.survey.landmarks import CameraView, Landmark, MetricSurvey
-from dimos.perception.survey.registration import MapReview, register_survey
+from dimos.perception.survey.registration import MapReview, register_survey, registered_cloud
 from dimos.perception.survey.tabletop import (
     DELIVERY,
     RIM,
@@ -317,6 +317,19 @@ def test_navigation_survey_uses_only_fit_points_and_keeps_map_time(
     assert cloud.frame_id == "map" and cloud.ts == 12.0
     np.testing.assert_allclose(cloud.points_f32(), points, atol=1e-6)
     assert result.yaw_rad == pytest.approx(-1.22)
+    current = TableFixture.model_validate_json(fixture.read_bytes())
+    assert registered_cloud(target, current).ts == 12.0
+    with pytest.raises(ValueError, match="another survey"):
+        registered_cloud(target, current.model_copy(update={"survey_sha256": "b" * 64}))
+    with pytest.raises(ValueError, match="layout changed"):
+        registered_cloud(target, current.model_copy(update={"yaw_rad": current.yaw_rad + 0.1}))
+    with SqliteStore(path=target / "map.db") as store:
+        store.stream(map_cloud_stream("survey", slashed=False), PointCloud2).append(
+            PointCloud2.from_numpy(robot.astype(np.float32), frame_id="map", timestamp=13.0),
+            ts=13.0,
+        )
+    with pytest.raises(ValueError, match="differs"):
+        registered_cloud(target, current)
     with pytest.raises(ValueError, match="Check point foot_left"):
         register_survey(
             source,
