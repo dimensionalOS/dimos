@@ -304,13 +304,17 @@ def test_nested_launch_and_relaunch_keep_secrets_out_of_args_and_metadata(
     started = client.post("/active/launch", json={"blueprint": "demo", "config": config})
     assert started.status_code == 200, started.text
     first_pid = assert_private_launch()
-    launch_targets.assert_awaited_once_with(checkout, ["targets", "demo"], stdin={})
+    launch_targets.assert_awaited_once_with(
+        checkout, ["targets", "demo"], stdin={"global": {}, "choices": {}}
+    )
     launch_targets.reset_mock()
 
     relaunched = client.post("/active/relaunch")
     assert relaunched.status_code == 200, relaunched.text
     assert assert_private_launch() != first_pid
-    launch_targets.assert_any_await(checkout, ["targets", "demo"], stdin={})
+    launch_targets.assert_any_await(
+        checkout, ["targets", "demo"], stdin={"global": {}, "choices": {}}
+    )
 
 
 def test_launch_introspection_receives_global_mode_settings(
@@ -328,7 +332,7 @@ def test_launch_introspection_receives_global_mode_settings(
     )
     assert started.status_code == 200, started.text
     launch_targets.assert_awaited_once_with(
-        checkout, ["targets", "demo"], stdin={"simulation": "mujoco"}
+        checkout, ["targets", "demo"], stdin={"global": {"simulation": "mujoco"}, "choices": {}}
     )
 
 
@@ -727,10 +731,11 @@ def camera_module(checkout: Path) -> Path:
     """The file of a module the served checkout runs as `demo`, with one setting."""
     robot = checkout / "dimos" / "robot"
     robot.mkdir(parents=True)
-    for package in (robot, robot.parent):
-        (package / "__init__.py").write_text(
-            "from pkgutil import extend_path\n__path__ = extend_path(__path__, __name__)\n"
-        )
+    extend = "from pkgutil import extend_path\n__path__ = extend_path(__path__, __name__)\n"
+    (robot / "__init__.py").write_text(extend)
+    # dimos.constants imports names from dimos/__init__.py, so the stand-in keeps the real one.
+    real = (DIMOS_PROJECT_ROOT / "dimos" / "__init__.py").read_text()
+    (robot.parent / "__init__.py").write_text(real + extend)
     (robot / "all_blueprints.py").write_text(
         'all_blueprints = {}\nall_modules = {"demo": "dimos.robot.camera.Camera"}\n'
     )
@@ -913,7 +918,7 @@ def test_latest_log_uses_the_same_run_as_history(client: TestClient, home: Path)
 
 
 def test_recordings_is_the_standard_directory(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, checkout: Path
+    client: TestClient, tmp_path: Path, checkout: Path
 ) -> None:
     # the served checkout isn't the gateway's own (Desktop's pinned copy serves the user's): its default, as its own
     # dimos would pick it, never the copy's recordings/ (replaced on the next move)
@@ -928,6 +933,64 @@ def test_recordings_is_the_standard_directory(
     )
     shared_config.shared_config.cache_clear()
     assert client.get("/history/recordings").json() == {"path": str(tmp_path / "recs")}
+
+
+def recording_dir_of_a_launch(client: TestClient, spawn: Any, checkout: Path) -> Path:
+    """Where a run the gateway launches records: the served checkout's dimos, in the run's own environment."""
+    assert (
+        client.post(
+            "/active/launch", json={"blueprint": "demo", "config": {"record": "sqlite"}}
+        ).status_code
+        == 200
+    )
+    run_env = spawn.call_args.args[3]
+    # the run's python finds the checkout's dimos (its cwd), as the checkout's venv would
+    writer = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "from dimos.memory.tap import recording_dir; print(recording_dir())",
+        ],
+        cwd=checkout,
+        env={**run_env, "DIMOS_RUN_ID": "one-run"},
+        text=True,
+    )
+    return Path(writer.strip()).parent
+
+
+def test_a_launch_records_where_history_recordings_says(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    checkout: Path,
+    mocker: MockerFixture,
+) -> None:
+    # a git checkout whose dimos is this one, so a run's own default is computed from the served checkout
+    (checkout / ".git").mkdir()
+    (checkout / "dimos").symlink_to(DIMOS_PROJECT_ROOT / "dimos")
+    spawn = mocker.spy(launches, "_spawn")
+    # nothing names a folder: no variable, no recordingsDir, no config.yaml (the fixture's DIMOS_APP has only a home)
+    monkeypatch.delenv("DIMOS_RECORDINGS_DIR", raising=False)
+    assert not (tmp_path / "dimos_home" / "config.yaml").exists()
+    folder = client.get("/history/recordings").json()["path"]
+    assert folder == str(checkout / "recordings")
+    assert recording_dir_of_a_launch(client, spawn, checkout) == Path(folder)
+    assert "DIMOS_RECORDINGS_DIR" not in spawn.call_args.args[3]
+    assert client.post("/active/stop").status_code == 200
+    # only the variable names a folder: the gateway answers it, and a run records there
+    by_variable = tmp_path / "by_variable"
+    monkeypatch.setenv("DIMOS_RECORDINGS_DIR", str(by_variable))
+    assert client.get("/history/recordings").json() == {"path": str(by_variable)}
+    assert recording_dir_of_a_launch(client, spawn, checkout) == by_variable
+    assert client.post("/active/stop").status_code == 200
+    # Desktop 0.2.289 and older: config.yaml and the gateway's DIMOS_RECORDINGS_DIR both hold its written default
+    old_default = tmp_path / "dimos_home" / "recordings"
+    (tmp_path / "dimos_home").mkdir(exist_ok=True)
+    (tmp_path / "dimos_home" / "config.yaml").write_text(f"recordings:\n  dir: {old_default}\n")
+    monkeypatch.setenv("DIMOS_RECORDINGS_DIR", str(old_default))
+    shared_config.shared_config.cache_clear()
+    assert client.get("/history/recordings").json() == {"path": str(old_default)}
+    assert recording_dir_of_a_launch(client, spawn, checkout) == old_default
 
 
 def test_a_reused_pid_is_not_the_launch(client: TestClient) -> None:

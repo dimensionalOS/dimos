@@ -1033,9 +1033,11 @@ class FakeMavlinkConnection(MavlinkConnection):
                 from dimos.utils.data import get_data
                 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 
-                get_data("drone")
+                get_data("dd73f988eee8fd7b99d6c0bf6a905c2f/drone")
 
-                self.replay: Any = LegacyPickleStore("drone/mavlink")
+                self.replay: Any = LegacyPickleStore(
+                    "dd73f988eee8fd7b99d6c0bf6a905c2f/drone/mavlink"
+                )
                 self.messages: list[dict[str, Any]] = []
                 # The stream() method returns an Observable that emits messages with timing
                 self.replay.stream().subscribe(self.messages.append)

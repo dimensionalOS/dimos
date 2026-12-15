@@ -15,13 +15,13 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Generic, TypeVar, Union
 
-from dimos_lcm.builtin_interfaces import Time as ROSTime
 from reactivex import create
 from reactivex.disposable import CompositeDisposable
 
-# from dimos_lcm.std_msgs import Time as ROSTime
+# from dimos.msgs.raw.std_msgs.Time import Time as ROSTime
 from reactivex.observable import Observable
 
+from dimos.msgs.raw.builtin_interfaces.Time import Time as ROSTime
 from dimos.types.weaklist import WeakList
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.timeseries.inmemory import InMemoryStore

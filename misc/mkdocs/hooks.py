@@ -29,30 +29,22 @@ import hashlib
 from pathlib import Path
 import posixpath
 import re
+from urllib.parse import unquote, urlsplit
 
+from markupsafe import escape
+from mkdocs.config.defaults import MkDocsConfig
+from mkdocs.structure.files import Files
+from mkdocs.structure.pages import Page
 from mkdocs.utils import write_file
+from selectolax.lexbor import LexborHTMLParser
 
+DESCRIPTION_LIMIT = 160
 THEME_CSS = Path(__file__).with_name("theme.css")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "README.md"
 README_ASSETS = REPO_ROOT / "assets" / "readme"
 
 GITHUB_BLOB = "https://github.com/dimensionalOS/dimos/blob/main"
-
-# Repo-root absolute links that are source, not docs: these leave the site.
-SOURCE_ROOTS = (
-    "dimos",
-    "examples",
-    "bin",
-    "native",
-    "misc",
-    "docker",
-    "scripts",
-    "web",
-    "release",
-    ".github",
-)
-
 
 _FENCE = re.compile(r"^(?P<indent>[ \t]*)(?P<ticks>```+|~~~+)(?P<info>[^\n]*)$")
 _LINK = re.compile(r"\]\((?P<target>/[^)\s]+)(?P<title>\s+\"[^\"]*\")?\)")
@@ -121,29 +113,33 @@ def _github_alerts(markdown: str) -> str:
     return _ALERT.sub(convert, markdown)
 
 
+def _source_url(target: str) -> str:
+    """Keep site URLs local and point paths in the checkout at the repository."""
+    url = urlsplit(target)
+    path = Path(unquote(url.path.removeprefix("/")))
+    if url.scheme or url.netloc or not path.parts or path.is_absolute() or ".." in path.parts:
+        return target
+    # on_files ships the readme assets, so the site serves them itself.
+    if path.parts[:2] == ("assets", "readme"):
+        return target
+    if (REPO_ROOT / path).exists():
+        return f"{GITHUB_BLOB}/{target.removeprefix('/')}"
+    return target
+
+
 def _rewrite_link(match: re.Match[str], src_uri: str) -> str:
     target = match.group("target")
     title = match.group("title") or ""
-    anchor = ""
-    if "#" in target:
-        target, _, anchor = target.partition("#")
-        anchor = "#" + anchor
-
     if target.startswith("/docs/"):
-        page = target[len("/docs/") :]
+        page, separator, fragment = target[len("/docs/") :].partition("#")
         # A link to a directory means its index page; relpath would otherwise
         # collapse a link to the page's own directory down to ".".
         if page.endswith("/"):
             page += "index.md"
         rel = posixpath.relpath(page, posixpath.dirname(src_uri))
-        return f"]({rel}{anchor}{title})"
+        return f"]({rel}{separator}{fragment}{title})"
 
-    root = target.lstrip("/").split("/", 1)[0]
-    # A file at the repo root (`/setup.py`) is source too: it has no page here.
-    if root in SOURCE_ROOTS or root == target.lstrip("/"):
-        return f"]({GITHUB_BLOB}{target}{anchor}{title})"
-
-    return match.group(0)
+    return f"]({_source_url(target)}{title})"
 
 
 def _page_url(path: str) -> str:
@@ -185,25 +181,19 @@ def _readme_as_home() -> str:
     # the attribute would survive into the output as a stray one.
     text = re.sub(r"<div\b(?![^>]*\bmarkdown=)([^>]*)>", r'<div\1 markdown="1">', text)
 
+    # Resolve source links before stripping docs/ from documentation links.
+    text = re.sub(
+        r'(href="|(?<!!)\[[^\[\]\n]*\]\()((?!docs/)[^"\s)]+)',
+        lambda m: m[1] + _source_url(m[2]),
+        text,
+    )
     # Raw html links into the docs tree, which mkdocs leaves alone.
     text = re.sub(
         r'(href=")docs/([^"]+\.md)"', lambda m: f'{m.group(1)}{_page_url(m.group(2))}"', text
     )
-    # Raw html links to source, which have no page on the site at all.
-    text = re.sub(
-        r'(href=")((?:' + "|".join(SOURCE_ROOTS) + r')/[^"]*)"',
-        lambda m: f'{m.group(1)}{GITHUB_BLOB}/{m.group(2)}"',
-        text,
-    )
 
     # docs/usage/modules.md -> usage/modules.md, since the site root is docs/.
     text = re.sub(r"\]\(docs/", "](", text)
-    # Anything else in the repo is source, and lives on github.
-    text = re.sub(
-        r"\]\((AGENTS\.md|CONTRIBUTING\.md|LICENSE|(?:dimos|examples|bin|native|misc|scripts)/[^)#]*)",
-        lambda m: f"]({GITHUB_BLOB}/{m.group(1)}",
-        text,
-    )
     # The readme opens with a centred banner rather than a heading, so give the
     # page a title for the nav and the browser tab.
     return f'---\ntitle: "Welcome to dimOS"\n---\n\n{text}'
@@ -237,6 +227,44 @@ def on_page_markdown(markdown, page, config, files):
     markdown = _github_alerts(markdown)
     markdown = _normalize_fences(markdown)
     return _LINK.sub(lambda m: _rewrite_link(m, page.file.src_uri), markdown)
+
+
+def _opening_description(html: str) -> str | None:
+    """Use the opening paragraph, stopping when the page starts a section or other block."""
+    document = LexborHTMLParser(html)
+    for block in document.css("body > :not(h1:first-of-type)"):
+        if block.tag != "p":
+            break
+        for hidden in block.css("script, style, [hidden]"):
+            hidden.decompose()
+        for br in block.css("br"):
+            br.replace_with(" ")
+        raw = block.text()
+        # Skip directory trees and blocks of labelled fields.
+        if raw.startswith(("├──", "└──", "│")) or re.match(r"^[\w -]+: [^\n]+\n[\w -]+: ", raw):
+            continue
+        text = " ".join(raw.split())
+        if not any(char.isalnum() for char in text):
+            continue
+        if len(text) <= DESCRIPTION_LIMIT:
+            return text
+
+        end = 0
+        for sentence in re.finditer(r'(?<!\.)[.!?]["\u201d\u2019)]*(?=\s|$)', text):
+            if end and sentence.end() > DESCRIPTION_LIMIT:
+                break
+            end = sentence.end()
+        return text[:end] if end else text
+    return None
+
+
+def on_page_content(html: str, page: Page, config: MkDocsConfig, files: Files) -> None:
+    description = page.meta.get("description")
+    if "description" not in page.meta and not page.is_homepage:
+        description = _opening_description(html)
+    if description:
+        # Material prints this directly inside a quoted HTML attribute.
+        page.meta["description"] = escape(description)
 
 
 _SVG_VIEWBOX = re.compile(r"<svg(?![^>]* width=)[^>]*?viewBox=['\"]0 0 ([\d.]+) ([\d.]+)['\"]")

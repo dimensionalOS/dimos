@@ -23,10 +23,10 @@ from typing import TYPE_CHECKING, Any, BinaryIO, TypeAlias, overload
 if TYPE_CHECKING:
     import rerun as rr
 
-from dimos_lcm.geometry_msgs import Quaternion as LCMQuaternion
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion as LCMQuaternion
 
 # Types that can be converted to/from Quaternion
 QuaternionConvertable: TypeAlias = Sequence[int | float] | LCMQuaternion | np.ndarray

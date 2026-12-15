@@ -24,7 +24,6 @@ import math
 import time
 from typing import Any
 
-from dimos_lcm.geometry_msgs import TwistStamped as LCMTwistStamped
 from reactivex.disposable import Disposable
 
 from dimos.control.coordinator import ControlCoordinator
@@ -32,6 +31,7 @@ from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
+from dimos.msgs.raw.geometry_msgs.TwistStamped import TwistStamped as LCMTwistStamped
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.teleop.hosted.command_executor import SerializedCommandExecutor
 from dimos.teleop.utils.teleop_transforms import webxr_to_robot

@@ -49,7 +49,9 @@ FITTED_ACTUATOR_TAU = 0.01510
 
 def go2_spec() -> mujoco.MjSpec:
     """An editable spec of the menagerie Go2 with no ground, for adding a scene to."""
-    return mujoco.MjSpec.from_file(str(get_data("go2_sim") / "unitree_go2" / "go2.xml"))
+    return mujoco.MjSpec.from_file(
+        str(get_data("f4a154d8be7ba9855c8292fde5e051dd/go2_sim") / "unitree_go2" / "go2.xml")
+    )
 
 
 def apply_fitted_physics(model: mujoco.MjModel) -> None:
