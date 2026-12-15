@@ -63,7 +63,7 @@ toolchains() {  # bin/build-test-natives skips the PyO3 extensions, test CLIs an
 }
 
 sandbox() {  # no root, AWS credentials, golden copy or Nix trust, and a memory cap
-  local PATH="/nix/var/nix/profiles/default/bin:$PATH" open=()
+  local PATH="/nix/var/nix/profiles/default/bin:$PATH" open=() cap
   if sudo -n true 2>/dev/null; then open+=("sudo works"); fi
   if docker info >/dev/null 2>&1; then open+=("Docker works"); fi
   if curl -fsS -m 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' \
@@ -75,14 +75,13 @@ sandbox() {  # no root, AWS credentials, golden copy or Nix trust, and a memory 
        | jq -e '.trusted == 0 or .trusted == false' >/dev/null; then
     open+=("Nix trusts the runner user, or cannot say")
   fi
-  if [[ $(cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max" 2>/dev/null) == max ]]; then
-    open+=("no memory cap")
-  fi
+  cap=$(cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max" 2>/dev/null)
+  if [[ ! $cap =~ ^[0-9]+$ ]]; then open+=("no memory cap: memory.max is ${cap:-unreadable}"); fi
   if ((${#open[@]})); then
     printf '%s\n' "${open[@]}"
     return 1
   fi
-  echo "no sudo, Docker, metadata service, /ci or Nix trust"
+  echo "no sudo, Docker, metadata service, /ci or Nix trust; memory capped at $((cap >> 20)) MiB"
 }
 
 check gpu nvidia-smi -L
@@ -90,10 +89,16 @@ check opengl bash -c "glxinfo -B | grep 'OpenGL renderer string: NVIDIA'"
 check torch py 'import torch
 assert (torch.ones(1, device="cuda") + 1).item() == 2
 print("torch", torch.__version__, "on", torch.cuda.get_device_name(0))'
-check onnxruntime py 'import onnxruntime as ort
-providers = ort.get_available_providers()
-assert "CUDAExecutionProvider" in providers, providers
-print("onnxruntime", ort.__version__, providers)'
+check onnxruntime py 'import numpy
+import onnxruntime as ort
+from onnxruntime.datasets import get_example
+ort.preload_dlls()  # as dimos does: CUDA and cuDNN are in the nvidia wheels
+session = ort.InferenceSession(get_example("sigmoid.onnx"), providers=["CUDAExecutionProvider"])
+providers = session.get_providers()  # CPU alone when the CUDA libraries do not load
+assert providers[0] == "CUDAExecutionProvider", providers
+(result,) = session.run(None, {"x": numpy.zeros((3, 4, 5), numpy.float32)})
+assert numpy.allclose(result, 0.5), result
+print("onnxruntime", ort.__version__, "ran a model on", providers[0])'
 check warp py 'import warp as wp
 wp.config.quiet = True
 wp.init()
@@ -101,8 +106,8 @@ assert wp.is_cuda_available(), "Warp sees no CUDA device"
 print("warp", wp.__version__, "on CUDA")'
 check webgl webgl
 check browsers py 'from playwright.sync_api import sync_playwright
-with sync_playwright() as p:
-    for browser in (p.chromium, p.firefox):
+with sync_playwright() as playwright:
+    for browser in (playwright.chromium, playwright.firefox):
         browser.launch().close()
 print("chromium and firefox launch")'
 check toolchains toolchains

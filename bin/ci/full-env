@@ -5,9 +5,12 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 lfs_auth=()
 if [[ -n "${GH_TOKEN:-}" ]]; then
-  n=${GIT_CONFIG_COUNT:-0}
-  lfs_auth=("GIT_CONFIG_COUNT=$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader"
-            "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)")
+  config_count=${GIT_CONFIG_COUNT:-0}
+  lfs_auth=(
+    "GIT_CONFIG_COUNT=$((config_count + 1))"
+    "GIT_CONFIG_KEY_$config_count=http.https://github.com/.extraheader"
+    "GIT_CONFIG_VALUE_$config_count=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+  )
 fi
 unset GH_TOKEN
 
@@ -54,11 +57,13 @@ export PATH
 # host has cargo, npm and nix (it warns about each one it skips).
 bin/build-test-natives
 
-# `dimsim build` keeps any existing dist/: rebuild it when misc/DimSim is not the
-# tree it was built from. bin/dimsim-prepare also installs DimSim's Chromium.
+# DimSim's frontend, built as on a cold checkout (no dist/, no node_modules/) when
+# misc/DimSim is not the tree it was last built from. `dimsim build` installs
+# node_modules/ only when that is missing, so one from an older package.json would
+# stay in use. bin/dimsim-prepare also installs DimSim's Chromium.
 tree=$(git rev-parse HEAD:misc/DimSim)
 if [[ "$(cat misc/DimSim/dist/.source-tree 2>/dev/null)" != "$tree" ]]; then
-  rm -rf misc/DimSim/dist
+  rm -rf misc/DimSim/dist misc/DimSim/node_modules
   bin/dimsim-prepare
   echo "$tree" > misc/DimSim/dist/.source-tree
 fi

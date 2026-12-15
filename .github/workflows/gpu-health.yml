@@ -87,7 +87,7 @@ jobs:
             exit 0
           fi
           last=$(gh issue view "$issue" --json body,comments \
-            --jq '[.body, .comments[].body] | map(capture("<!-- gpu-health: (?<f>[^ ]+) -->").f) | last // ""')
+            --jq '[.body, .comments[].body] | map(capture("<!-- gpu-health: (?<failed>[^ ]+) -->").failed) | last // ""')
           if [[ $last != "$failed" ]]; then
             gh issue comment "$issue" --body "<!-- gpu-health: $failed -->
           $what Run: $RUN"
