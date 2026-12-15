@@ -125,7 +125,7 @@ class RustRecorderConfig(NativeModuleConfig):
 
     executable: str = "result/bin/dimos-memory-recorder"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-memory-recorder"
-    source_dir: str | None = "dimos/experimental/memory/rust"
+    source_dir: str | None = "packages/dimos-core/crates/dimos-memory-recorder"
     stdin_config: bool = True
 
     store: RustRecordingStoreConfig = Field(

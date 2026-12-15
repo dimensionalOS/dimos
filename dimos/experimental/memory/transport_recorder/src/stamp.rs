@@ -14,7 +14,7 @@
 
 //! Reads a message's capture stamp straight from its LCM bytes, without decoding the message.
 
-// stamp_offset: where each type in dimos/messages keeps its stamp, by the fingerprint its payloads start with.
+// stamp_offset: where each type in packages/dimos-core/msgs keeps its stamp, by the fingerprint its payloads start with.
 use std::time::Duration;
 
 dimos_module_macros::stamp_offsets!();

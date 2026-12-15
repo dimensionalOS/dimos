@@ -7,7 +7,7 @@ license = "Apache-2.0"
 
 [package.metadata.dimos]
 # The message definitions build.rs embeds.
-messages = "../../../dimos/messages"
+messages = "../../msgs"
 [lib]
 proc-macro = true
 

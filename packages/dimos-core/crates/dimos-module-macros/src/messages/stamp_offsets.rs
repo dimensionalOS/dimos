@@ -114,7 +114,7 @@ fn embedded_structs() -> Result<Structs, String> {
 fn definition<'a>(structs: &'a Structs, ty: &str) -> &'a LcmStruct {
     structs
         .get(ty)
-        .unwrap_or_else(|| panic!("dimos/messages does not define {ty}"))
+        .unwrap_or_else(|| panic!("packages/dimos-core/msgs does not define {ty}"))
 }
 
 /// The bytes a type takes in every message, or None when that depends on the message.

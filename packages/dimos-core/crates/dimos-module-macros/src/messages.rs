@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Expands .lcm files into structs, byte-compatible with lcm-gen: every file of dimos/messages for dimos-module, and the given files for `messages!`.
+//! Expands .lcm files into structs, byte-compatible with lcm-gen: every file of packages/dimos-core/msgs for dimos-module, and the given files for `messages!`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -24,7 +24,7 @@ use syn::punctuated::Punctuated;
 
 pub mod stamp_offsets;
 
-// ALL_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
+// ALL_FILES: every <pkg>/<Type>.lcm under packages/dimos-core/msgs, embedded by build.rs.
 include!(concat!(env!("OUT_DIR"), "/all_lcm_files.rs"));
 
 /// The .lcm source of dimos message `package.name`.
@@ -83,7 +83,7 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     Ok(tokens)
 }
 
-/// `__dimos_module_messages!`: expands every .lcm file of dimos/messages into structs under `lcm_msgs`.
+/// `__dimos_module_messages!`: expands every .lcm file of packages/dimos-core/msgs into structs under `lcm_msgs`.
 pub fn expand_all() -> syn::Result<TokenStream2> {
     let mut registry = Registry::default();
     for (key, _) in ALL_FILES {

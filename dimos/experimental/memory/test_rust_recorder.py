@@ -233,7 +233,7 @@ def test_relative_store_path_is_resolved_from_the_write_root(
 def test_native_recorder_is_built_and_run_from_the_nix_package() -> None:
     config = RustRecorderConfig()
 
-    assert config.source_dir == "dimos/experimental/memory/rust"
+    assert config.source_dir == "packages/dimos-core/crates/dimos-memory-recorder"
     assert config.build_command == "nix build -L -f ../../../../native/rust dimos-memory-recorder"
     assert config.executable == "result/bin/dimos-memory-recorder"
 
@@ -266,9 +266,10 @@ def test_jpeg_requires_an_image_stream(tmp_path: Path, make_recorder: Any) -> No
 
 _needs_recorder = pytest.mark.skipif(
     not (
-        get_project_root() / "dimos/experimental/memory/rust/result/bin/dimos-memory-recorder"
+        get_project_root()
+        / "packages/dimos-core/crates/dimos-memory-recorder/result/bin/dimos-memory-recorder"
     ).exists(),
-    reason="the Rust recorder is not built; run nix build in dimos/experimental/memory/rust",
+    reason="the Rust recorder is not built; run nix build in packages/dimos-core/crates/dimos-memory-recorder",
 )
 
 
