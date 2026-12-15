@@ -84,7 +84,7 @@ class OpenYamPolicyArm(DamiaoArm):
         opening = (position - closed) / (opened - closed)
         if not 0 <= opening <= 1:
             raise ValueError("gripper target is outside its URDF travel")
-        self._grippers[jaw.name].set_opening(opening)
+        self._grippers[jaw.name].set_opening(opening * jaw.open_limit)
         self._targets[jaw.joint] = position
 
     def submit_policy(self, q: Vector) -> None:
@@ -194,10 +194,11 @@ class OpenYamConnection(DamiaoConnection):
                 self.register_disposable(
                     Disposable(self.ee_pose_command.subscribe(self._on_ee_pose))
                 )
-            super().start()
         except Exception:
             self.stop()
             raise
+        # A failed base start already cleans up through stop(), which closes the tracker.
+        super().start()
 
     @rpc
     def stop(self) -> None:

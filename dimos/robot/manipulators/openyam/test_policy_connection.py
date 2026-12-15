@@ -442,6 +442,28 @@ def test_default_connection_accepts_both_typed_streams(started_connection):
     assert arm.command_jaw.call_count == 1
 
 
+def test_failed_start_raises_the_calibration_error_when_disable_also_fails(mocker):
+    mocker.patch("dimos.control.policy_tracker.load_actor")
+    connection = OpenYamConnection(can_port="fake", calibration="off")
+    arm = mocker.Mock(spec=OpenYamPolicyArm)
+    arm.read.return_value = ArmReading([0.0] * 7, [0.0] * 7, [0.0] * 7)
+    arm.enable.side_effect = RuntimeError("calibration failed")
+    arm.disable.side_effect = RuntimeError("disable failed")
+    mocker.patch.object(connection, "_make_arm", return_value=arm)
+    try:
+        with pytest.raises(RuntimeError, match="calibration failed"):
+            connection.start()
+        assert "startup cleanup failed: RuntimeError: disable failed" in (
+            connection.status().last_error
+        )
+        assert connection._tracker is None
+        arm.disable.assert_called_once()
+    finally:
+        arm.disable.side_effect = None
+        connection.stop()
+    assert arm.disable.call_count == 2
+
+
 @pytest.fixture
 def quest_control(
     started_connection: tuple[Any, ...], mocker: MockerFixture
