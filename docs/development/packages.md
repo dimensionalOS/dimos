@@ -213,6 +213,9 @@ the library in the `pyproject.toml` of the package, or import it inside the func
 needs it, or add the module to `optional_modules.txt`. When the error is a missing data
 file, add its file type to `include` of the wheel target.
 
+The smoke test of core replays a recording twice and stops a run that takes longer than
+5 minutes. Each recording it makes must hold messages of every stream.
+
 ## Tests
 
 A test belongs to the highest package it needs (rule 2). The check reads the imports of
