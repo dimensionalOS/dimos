@@ -276,9 +276,6 @@ class NativeModuleConfig(ModuleConfig):
         return args
 
 
-_NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
-
-
 # The forwarding stubs @native_rpc made, so a module can tell which of its rpcs its process serves.
 _native_rpc_stubs: set[Callable[..., Any]] = set()
 

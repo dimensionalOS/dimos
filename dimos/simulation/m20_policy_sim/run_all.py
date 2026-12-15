@@ -62,14 +62,14 @@ WALKERS = (
 STANDERS = ("finetune_stand", "six_axis_stand")
 CLIMBERS = ("basic_stair", "navi_orienteer", "height_gap", "navi_flat")
 # dock scenario: docked clearance from the wall (m), P gains (1/s) and caps (m/s, rad/s) of the scripted steer
-DOCK = dict(
-    docked_clearance_m=0.45,
-    approach_gain=1.0,
-    approach_speed=0.3,
-    yaw_gain=2.0,
-    turn_speed=0.3,
-    lateral_speed=0.1,
-)
+DOCK = {
+    "docked_clearance_m": 0.45,
+    "approach_gain": 1.0,
+    "approach_speed": 0.3,
+    "yaw_gain": 2.0,
+    "turn_speed": 0.3,
+    "lateral_speed": 0.1,
+}
 STAIRS = Terrain(kind="stairs", distance=1.0, height=0.08, depth=0.35, steps=3)
 
 
