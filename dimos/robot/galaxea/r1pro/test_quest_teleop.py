@@ -16,6 +16,7 @@
 and the arm driver's resume."""
 
 import json
+import threading
 import time
 from types import SimpleNamespace
 
@@ -23,6 +24,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation, Slerp
 
+from dimos.control.motion_limits import MotionLimiter
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
@@ -31,6 +33,7 @@ from dimos.robot.galaxea.r1pro._connection_test_fakes import LocalTransport
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_quest_teleop import quest_teleop_blueprint
 from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
 from dimos.robot.galaxea.r1pro.joylo import TORSO, UPPER
+from dimos.robot.galaxea.r1pro.motion import motion_groups
 from dimos.robot.galaxea.r1pro.quest_teleop import HOME_SPEED, R1ProQuestTeleop
 from dimos.teleop.joystick import JoystickTeleopMapper
 from dimos.teleop.webxr.controller_types import Hand
@@ -101,9 +104,10 @@ class Operator:
                             m._publish_msg(hand, pose)
                 m._publish_button_state(m._controllers[Hand.LEFT], m._controllers[Hand.RIGHT])
 
-    def silence(self) -> None:
-        """The controllers fall silent past input_timeout_s: one loop pass without input."""
+    def silence(self, seconds: float = 0.5) -> None:
+        """Both controllers silent for seconds, past input_timeout_s: one loop pass without input."""
         m = self.m
+        self.clock += seconds
         with m._lock:
             m._expire_stale_state(time.monotonic() + 1.0)
             m._handle_engage()
@@ -369,9 +373,17 @@ def test_sticks_move_the_body_only_while_chassis_control_is_on(operator):
     op.tick()
     assert op.status()["drive"] == "on: torso lift" and op.drive_bit()
     assert op.m.webxr_torso_command.transport.sent
-    op.silence()
+    # A gap under 2 s: the chassis and torso stop, chassis control stays on, and Y still
+    # held when input returns is not a new tap.
+    sent = len(op.m.webxr_torso_command.transport.sent)
+    op.silence(1.9)
+    assert op.status()["drive"] == "on: torso lift" and not op.drive_bit()
+    assert len(op.m.webxr_torso_command.transport.sent) == sent
+    op.tick()
+    assert op.status()["drive"] == "on: torso lift" and op.drive_bit()
+    # Silent for over 2 s: off. Input returns with Y still held: nothing until Y is tapped again.
+    op.silence(2.05)
     assert op.status()["drive"] == "off" and not op.drive_bit()
-    # Input returns with Y still held and the stick still forward: nothing until Y is tapped again.
     sent = len(op.m.webxr_torso_command.transport.sent)
     op.tick(3)
     assert op.status()["drive"] == "off" and not op.drive_bit()
@@ -381,6 +393,46 @@ def test_sticks_move_the_body_only_while_chassis_control_is_on(operator):
     op.joy["left"]["y"] = 1
     op.tick()
     assert op.status()["drive"] == "on: torso lift" and op.drive_bit()
+
+
+def test_a_held_with_chassis_control_on_boosts_the_drive_and_turn_speeds_until_it_ends(operator):
+    op = operator
+    limiter = MotionLimiter(motion_groups())  # the coordinator's shared speeds: 0.3 m/s, 0.6 rad/s
+    op.m._motion_limits = SimpleNamespace(
+        get_motion_limits=lambda: {n: g.model_dump() for n, g in limiter.settings().items()},
+        set_motion_limits=lambda r: {n: g.model_dump() for n, g in limiter.set_rates(r).items()},
+    )
+
+    def tick(count: int = 1) -> tuple[float, float]:
+        op.tick(count)
+        for thread in threading.enumerate():
+            if thread.name == "r1pro-quest-boost":
+                thread.join(timeout=5)
+        speeds = limiter.settings()
+        return speeds["base_speed"].rate, speeds["yaw_speed"].rate
+
+    op.calibrate()
+    op.engage("right")
+    op.joy["right"]["x"] = 1  # A, chassis control off: fine for the right arm
+    assert tick() == (0.3, 0.6) and op.status()["right"] == "fine"
+    op.joy["left"]["y"] = 1  # Y: chassis control on, A now boosts and is not fine
+    assert tick() == (0.5, 1.2) and op.status()["right"] == "following"
+    op.joy["left"]["y"] = 0
+    op.joy["right"]["x"] = 0
+    assert tick() == (0.3, 0.6)
+    op.joy["right"]["x"] = 1
+    assert tick() == (0.5, 1.2)
+    op.silence()  # a short gap ends boost; A still held after it boosts again
+    assert tick(0) == (0.3, 0.6) and op.status()["drive"] == "on: torso lift"
+    assert tick() == (0.5, 1.2)
+    op.joy["left"]["y"] = 1  # Y: chassis control off
+    assert tick() == (0.3, 0.6) and op.status()["right"] == "fine"
+    op.joy["left"]["y"] = 0
+    tick()
+    op.joy["left"]["y"] = 1
+    assert tick() == (0.5, 1.2)
+    op.joy["left"]["stick"] = 1  # calibration starts: chassis control off
+    assert tick() == (0.3, 0.6) and op.status()["drive"] == "off"
 
 
 def test_sticks_stamped_by_a_headset_clock_far_from_the_robots_still_drive(operator):
@@ -431,7 +483,7 @@ def test_b_held_brings_the_arms_home_and_letting_go_stops_them(operator):
 
 def test_right_stick_click_switches_torso_lift_and_tilt(operator):
     op = operator
-    rates, (l1, l2) = op.m._torso_config, op.m.config.torso_link_lengths
+    rates, (l1, l2) = op.m._joylo, op.m.config.torso_link_lengths
     op.tick()  # Y is seen released first; a Y held at the first sample is not a tap
     op.joy["left"]["y"] = 1
     op.tick()  # chassis control on: the torso target starts at the measured torso, straight up

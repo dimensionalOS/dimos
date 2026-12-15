@@ -35,6 +35,7 @@ from pydantic import Field
 from reactivex.disposable import Disposable
 from scipy.spatial.transform import Rotation
 
+from dimos.control.motion_limits import MotionLimitsSpec
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -47,6 +48,7 @@ from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.model import JointDescription, RobotModel
 from dimos.robot.galaxea.r1pro.config import r1pro_home_joints
 from dimos.robot.galaxea.r1pro.joylo import ARMS, TORSO, JoyloConfig, torso_step
+from dimos.robot.galaxea.r1pro.motion import SpeedBoost
 from dimos.teleop.joycon.mapping import apply_deadzone
 from dimos.teleop.utils.teleop_transforms import WEBXR_TO_ROBOT_FRAME
 from dimos.teleop.webxr.arm_calibration import (
@@ -105,12 +107,16 @@ class R1ProQuestTeleopConfig(WebXRTeleopConfig):
     shoulder_offsets: dict[Side, tuple[float, float, float]] = Field(default_factory=dict)
     wrist_offsets: dict[Side, tuple[float, float, float]] = Field(default_factory=dict)
     reach_joints: dict[str, float]
-    # Hand-to-tool position scale is multiplied by this while X (left) / A (right) is held.
+    # Hand-to-tool position scale is multiplied by this while X (left) / A (right) is held;
+    # A only while chassis control is off.
     fine_scale: float = Field(default=0.25, gt=0, le=1)
     # A hand sample this far from the last one (m) pauses its arm until the grip is pressed again.
     jump_guard_m: float = Field(default=0.10, gt=0)
     # How long the left stick is held in to start or cancel calibration (s).
     calibrate_hold_s: float = Field(default=1.0, ge=0)
+    # Chassis control goes off once a controller has been silent this long (s). Over a
+    # shorter gap it stays on, while the chassis and torso stop until both are back.
+    drive_gap_s: float = Field(default=2.0, gt=0)
     # The torso's two lower link lengths (m), as JoyloConfig.torso_link_lengths: the
     # torso lifts and tilts as JoyLo moves it, at JoyLo's rates and joint limits.
     torso_link_lengths: tuple[float, float]
@@ -150,16 +156,18 @@ class R1ProQuestTeleop(ArmTeleopModule):
 
     Left stick held in starts calibration: hands on shoulders, then arms straight
     forward, each pose taken by pulling both triggers. Then a held grip moves its
-    arm from where the tool is; X/A held is fine motion, the trigger moves the jaw.
+    arm from where the tool is; X held (A for the right arm, only while chassis
+    control is off) is fine motion, the trigger moves the jaw.
     Sends both tool targets in base_frame while any grip is held, as the IK wants,
     each pulled in to the arm's reach.
 
-    Y tapped switches chassis control on or off; it starts off, and goes off
-    when the controller input is lost or reset. While on, the left stick drives and
-    right stick sideways turns (both through R1ProWebXRJoystick), and right stick
-    up/down lifts the torso, or tilts it after a right stick click. The right stick
-    bit of teleop_buttons is chassis control: the coordinator passes the headset's
-    chassis and torso commands only while it is set.
+    Y tapped switches chassis control on or off; it starts off, and goes off once a
+    controller has been silent for drive_gap_s. While on, the left stick drives and
+    right stick sideways turns (both through R1ProWebXRJoystick), right stick
+    up/down lifts the torso, or tilts it after a right stick click, and A held
+    raises the shared Drive and Turn speeds to JoyLo's boost speeds. The right stick
+    bit of teleop_buttons is chassis control with both controllers present: the
+    coordinator passes the headset's chassis and torso commands only while it is set.
 
     B held brings both arms to their home pose in joint space, through the arm
     spring; letting go stops them where they are.
@@ -169,6 +177,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
     """
 
     config: R1ProQuestTeleopConfig
+    _motion_limits: MotionLimitsSpec
     robot_feedback: In[JointState]
     color_image: In[CompressedImage]
     # The arm driver's state per part, such as "torso=active,left=target-timeout,right=active".
@@ -219,11 +228,19 @@ class R1ProQuestTeleop(ArmTeleopModule):
         self._drive = DRIVE_OFF
         # Whether Y and the right stick click were down last tick; True until seen released.
         self._drive_buttons = (True, True)
+        self._joy_at = dict.fromkeys(Hand, -math.inf)  # when each controller's input last came
         self._torso: list[float] | None = None  # torso target (rad) while chassis control is on
         # Each arm's joint targets (rad) while B is held; None while it is not.
         self._home: dict[Side, NDArray[np.float64]] | None = None
-        self._torso_config = JoyloConfig(torso_link_lengths=self.config.torso_link_lengths)
-        joints = {j.name: j for j in self._torso_config.model.load().joints}
+        # JoyLo's settings: the torso's rates and limits, and the boost speeds.
+        self._joylo = JoyloConfig(torso_link_lengths=self.config.torso_link_lengths)
+        self._boost = SpeedBoost(
+            "r1pro-quest-boost",
+            {"base_speed": self._joylo.boost_base_speed, "yaw_speed": self._joylo.boost_yaw_speed},
+            speeds=lambda: self._motion_limits.get_motion_limits(),
+            change=lambda rates: self._motion_limits.set_motion_limits(rates),
+        )
+        joints = {j.name: j for j in self._joylo.model.load().joints}
         self._torso_limits: list[tuple[float, float]] = []
         for name in TORSO:
             lower, upper = joints[name].lower, joints[name].upper
@@ -286,6 +303,13 @@ class R1ProQuestTeleop(ArmTeleopModule):
         self.register_disposable(Disposable(self.robot_feedback.subscribe(self._on_feedback)))
         self.register_disposable(Disposable(self.driver_status.subscribe(self._on_driver_status)))
         super().start()
+
+    @rpc
+    def stop(self) -> None:
+        # Boost's speeds go back after the last tick, while the coordinator still answers.
+        self._stop_control_loop()
+        self._boost.stop()
+        super().stop()
 
     @rpc
     def reset_forward(self, head_orientation: list[float]) -> str:
@@ -373,6 +397,8 @@ class R1ProQuestTeleop(ArmTeleopModule):
         arrived = Joy(ts=time.time(), frame_id=msg.frame_id, axes=msg.axes, buttons=msg.buttons)
         valid = super()._on_joy(arrived)
         if valid:
+            with self._lock:
+                self._joy_at[self._resolve_hand(msg.frame_id)] = time.monotonic()
             self.webxr_joy_observed.publish(msg)
         return valid
 
@@ -439,8 +465,8 @@ class R1ProQuestTeleop(ArmTeleopModule):
         now = time.monotonic()
         left, right = self._controllers[Hand.LEFT], self._controllers[Hand.RIGHT]
         self._step_calibration(now, left, right)
-        self._step_drive(left, right)
-        self._step_torso(right)
+        self._step_drive(now, left, right)
+        self._step_torso(left, right)
         self._step_home(right)
         self._body, tools = self._measured()
         for hand in Hand:
@@ -488,10 +514,13 @@ class R1ProQuestTeleop(ArmTeleopModule):
         if not grip:
             arm.need_release = arm.jumped = False
         mapped = self._map(side, pose) if self._calibration and pose is not None else None
-        if mapped is not None and controller is not None and controller.primary != arm.fine:
+        # X is fine for the left arm; A is fine for the right only while chassis control is off.
+        fine = controller is not None and controller.primary
+        fine &= side == "left" or self._drive == DRIVE_OFF
+        if mapped is not None and controller is not None and fine != arm.fine:
             # Keep the target where it is; only the scale of further motion changes.
             arm.wrist_ref = arm.wrist_ref + arm.scale * (mapped[0] - arm.hand_ref)
-            arm.hand_ref, arm.fine = mapped[0], controller.primary
+            arm.hand_ref, arm.fine = mapped[0], fine
             arm.scale = self.config.fine_scale if arm.fine else 1.0
         target = None
         if self._home is not None:
@@ -525,34 +554,45 @@ class R1ProQuestTeleop(ArmTeleopModule):
             arm.state = state
 
     def _step_drive(
-        self, left: WebXRControllerState | None, right: WebXRControllerState | None
+        self, now: float, left: WebXRControllerState | None, right: WebXRControllerState | None
     ) -> None:
         """A tap of Y switches chassis control; a right stick click switches lift and tilt.
 
-        Chassis control needs both controllers: without either it goes off, and a
-        button held across the gap counts as pressed only after it is let go.
+        While chassis control is on, A held boosts the drive and turn speeds. While a
+        controller is missing nothing moves the chassis or torso, chassis control goes
+        off once one has been silent for drive_gap_s, and a button held across the gap
+        counts as pressed only after it is let go.
         """
-        drive = self._drive
+        drive, boost = self._drive, False
         if left is None or right is None:
             toggle = click = True
-            drive = DRIVE_OFF
+            if now - min(self._joy_at.values()) >= self.config.drive_gap_s:
+                drive = DRIVE_OFF
         else:
             toggle, click = left.secondary, right.thumbstick_press
             if toggle and not self._drive_buttons[0]:
                 drive = DRIVE_LIFT if drive == DRIVE_OFF else DRIVE_OFF
             elif click and not self._drive_buttons[1] and drive != DRIVE_OFF:
                 drive = DRIVE_TILT if drive == DRIVE_LIFT else DRIVE_LIFT
+            boost = right.primary and drive != DRIVE_OFF
         self._drive_buttons = (toggle, click)
+        self._set_drive(drive)
+        self._boost.set(boost)
+
+    def _set_drive(self, drive: str) -> None:
         if drive != self._drive:
             logger.info("Quest teleop chassis control", drive=drive)
             self._drive = drive
 
-    def _step_torso(self, right: WebXRControllerState | None) -> None:
+    def _step_torso(
+        self, left: WebXRControllerState | None, right: WebXRControllerState | None
+    ) -> None:
         """While chassis control is on, right stick up/down lifts or tilts the torso as JoyLo does.
 
-        The target starts from the measured torso each time chassis control comes on.
+        The target starts from the measured torso each time chassis control comes on
+        and after a gap in either controller's input.
         """
-        if self._drive == DRIVE_OFF or right is None:
+        if self._drive == DRIVE_OFF or left is None or right is None:
             self._torso = None
             return
         if self._torso is None:
@@ -561,7 +601,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
                 return
             self._torso = [fresh[name] for name in TORSO]
         # Stick forward (y < 0) raises the torso, or tilts it forward.
-        stick = -apply_deadzone(right.thumbstick.y, self._torso_config.deadzone)
+        stick = -apply_deadzone(right.thumbstick.y, self._joylo.deadzone)
         lift, pitch = (stick, 0.0) if self._drive == DRIVE_LIFT else (0.0, stick)
         self._torso = torso_step(
             self._torso,
@@ -569,7 +609,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
             pitch,
             1.0 / self.config.control_loop_hz,
             self._torso_limits,
-            self._torso_config,
+            self._joylo,
         )
         self.webxr_torso_command.publish(
             JointState(ts=time.time(), name=list(TORSO), position=self._torso)
@@ -610,9 +650,9 @@ class R1ProQuestTeleop(ArmTeleopModule):
             )
 
     def _publish_safe_command(self) -> None:
-        # A controller silent for input_timeout_s, or the page connecting or closing.
+        # A controller silent for input_timeout_s, or the page connecting or closing. While a
+        # controller is missing, the chassis bit is clear and no torso target goes out.
         logger.info("Quest teleop controller input reset")
-        self._step_drive(None, None)
 
     def _step_calibration(
         self, now: float, left: WebXRControllerState | None, right: WebXRControllerState | None
@@ -631,7 +671,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
                     )
                 else:
                     self._calibration_step, self._triggers_released = 1, False
-                    self._step_drive(None, None)  # the operator stands still to calibrate
+                    self._set_drive(DRIVE_OFF)  # the operator stands still to calibrate
                     self._set_calibration_word(
                         "calibrating: hands on your shoulders, pull both triggers", "started"
                     )

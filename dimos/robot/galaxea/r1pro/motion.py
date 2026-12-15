@@ -12,7 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""R1 motion groups shared by every coordinator command source."""
+"""R1 motion groups shared by every coordinator command source, and the drive boost."""
+
+from collections.abc import Callable
+import threading
+from typing import Any
 
 from dimos.control.motion_limits import MotionGroup
 from dimos.robot.galaxea.r1pro.config import R1PRO_BODY_AXES
@@ -53,3 +57,56 @@ def motion_groups(
             joints=JAWS, rate=0.3, ceiling=0.3, unit="m/s", label="Gripper opening"
         ),
     }
+
+
+class SpeedBoost:
+    """Raise the shared Drive speed and Turn speed while boost is on; put the earlier ones back after.
+
+    The coordinator caps the chassis at these shared settings, so a faster stick
+    alone does nothing. speeds returns the settings as the coordinator's
+    get_motion_limits does; change sets some rates, such as {"base_speed": 0.5}.
+    boost gives the raised rates (m/s, rad/s); a setting already at or above its
+    boost rate is left alone. A change waits for the coordinator, so each runs on
+    its own thread, called name.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        boost: dict[str, float],
+        speeds: Callable[[], dict[str, dict[str, Any]]],
+        change: Callable[[dict[str, float]], object],
+    ) -> None:
+        self._name, self._boost, self._speeds, self._change = name, boost, speeds, change
+        self._on = False
+        # The settings boost raised, at what they were before (None while nothing is raised).
+        self._unboosted: dict[str, float] | None = None
+        self._lock = threading.Lock()
+
+    def set(self, on: bool) -> None:
+        """Ask for boost on or off; called every tick, it acts only on a change."""
+        if on != self._on:
+            self._on = on
+            threading.Thread(target=self._sync, name=self._name, daemon=True).start()
+
+    def stop(self) -> None:
+        """End boost and put the earlier speeds back, waiting at most 1 s for the coordinator."""
+        self._on = False
+        restore = threading.Thread(target=self._sync, name=self._name, daemon=True)
+        restore.start()
+        restore.join(timeout=1.0)
+
+    def _sync(self) -> None:
+        with self._lock:
+            if self._on and self._unboosted is None:
+                settings = self._speeds()
+                raised = {
+                    name: settings[name]["rate"]
+                    for name, rate in self._boost.items()
+                    if settings[name]["rate"] < rate
+                }
+                self._change({name: self._boost[name] for name in raised})
+                self._unboosted = raised
+            elif not self._on and self._unboosted is not None:
+                self._change(self._unboosted)
+                self._unboosted = None
