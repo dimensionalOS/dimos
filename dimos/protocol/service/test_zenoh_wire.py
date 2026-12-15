@@ -16,6 +16,9 @@
 
 import json
 from pathlib import Path
+import resource
+
+import pytest
 
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.zenohservice import ALL_INTERFACES, ZenohConfig
@@ -29,7 +32,10 @@ def _golden(name: str) -> dict[str, object]:
     return json.loads((_GOLDENS / name).read_text())
 
 
-def test_wire_matches_the_client_golden(zenoh_defaults: None) -> None:
+def test_wire_matches_the_client_golden(
+    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (resource.RLIM_INFINITY,) * 2)
     config = ZenohConfig(
         mode="client",
         connect=["tcp/192.0.2.10:7447"],

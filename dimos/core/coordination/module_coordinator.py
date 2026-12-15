@@ -489,6 +489,8 @@ class ModuleCoordinator(Resource):
         if parsed_config is None:
             _validate_module_configs(blueprint, module_kwargs, global_config)
         # The admission RPC itself needs the configured multicast route and OS limits.
+        python_wm = cast("WorkerManagerPython", coordinator._managers["python"])
+        python_wm.plan_zenoh_memlock(bp.module for bp in blueprint.active_blueprints)
         _run_configurators(blueprint)
         _check_requirements(blueprint)
         verify_no_name_conflicts(blueprint)
@@ -598,6 +600,7 @@ class ModuleCoordinator(Resource):
         if not python_wm.workers and blueprint.active_blueprints:
             python_wm.add_workers(1)
 
+        python_wm.plan_zenoh_memlock(bp.module for bp in blueprint.active_blueprints)
         _run_configurators(blueprint)
         _check_requirements(blueprint)
         verify_no_name_conflicts(blueprint)

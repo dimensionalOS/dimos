@@ -14,11 +14,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import copy
+import multiprocessing
 import os
+import platform
 import resource
+import sys
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -26,9 +31,12 @@ import pytest
 import zenoh
 from zenoh.shm import ShmProvider
 
+from dimos.core.global_config import global_config
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.zenohpubsub import ZenohPubSubBase
 from dimos.protocol.service import zenohservice
+from dimos.protocol.service.zenoh_memlock import REQUIRED_MEMLOCK_BYTES
+from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.protocol.service.zenohservice import ZenohConfig, ZenohService, ZenohSessionPool
 
 _THREAD_TIMEOUT = 5.0
@@ -67,16 +75,17 @@ def connect_wait(pool_threads, mocker):
 
 
 class _RecordingLogger:
-    """Stands in for the module logger to capture structured warnings."""
+    """Stands in for the module logger to capture structured logs."""
 
     def __init__(self) -> None:
         self.warnings: list[tuple[str, dict[str, Any]]] = []
+        self.infos: list[tuple[str, dict[str, Any]]] = []
 
     def warning(self, event: str, **fields: Any) -> None:
         self.warnings.append((event, fields))
 
     def info(self, event: str, **fields: Any) -> None:
-        pass
+        self.infos.append((event, fields))
 
     def debug(self, event: str, **fields: Any) -> None:
         pass
@@ -156,8 +165,9 @@ def _memlock_limit_below(size: int) -> bool:
     reason="zenoh cannot lock its shared-memory segments under this limit",
 )
 def test_local_sessions_link_and_deliver_over_shared_memory(
-    zenoh_defaults: None, unused_tcp_port: int
+    zenoh_defaults: None, unused_tcp_port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (resource.RLIM_INFINITY,) * 2)
     endpoint = f"tcp/127.0.0.1:{unused_tcp_port}"
     payload = os.urandom(100_000)
     links_shm: list[bool] = []
@@ -225,6 +235,7 @@ def test_the_shm_switch_decides_whether_a_link_uses_shared_memory(
     zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int, shm: bool
 ) -> None:
     monkeypatch.setattr(zenohservice.global_config, "zenoh_shm", shm)
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (resource.RLIM_INFINITY,) * 2)
     endpoint = f"tcp/127.0.0.1:{unused_tcp_port}"
     links_shm: list[bool] = []
     linked = threading.Event()
@@ -239,9 +250,149 @@ def test_the_shm_switch_decides_whether_a_link_uses_shared_memory(
     with zenoh.open(zenohservice._zenoh_config(listener_config)) as listener:
         listener.info.declare_transport_events_listener(on_transport, history=True)
         with zenoh.open(zenohservice._zenoh_config(dialer_config)):
-            linked.wait()
+            assert linked.wait(_THREAD_TIMEOUT)
 
     assert links_shm == [shm]
+
+
+def test_low_memlock_disables_shm_in_python_native_and_standalone_sessions(
+    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, recorded_logs: _RecordingLogger
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    limit = 64 * 1024 * 1024
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (limit, resource.RLIM_INFINITY))
+    cfg = ZenohConfig()
+    shm_key = "transport/shared_memory/enabled"
+    assert zenohservice._zenoh_config(cfg).get_json(shm_key) == "false"
+    assert recorded_logs.infos == [
+        (
+            "Zenoh shared memory disabled",
+            {"memlock_bytes": limit, "required_bytes": REQUIRED_MEMLOCK_BYTES},
+        )
+    ]
+    wire = cfg.to_wire()
+    assert wire["shm"] is False
+    assert make_zenoh_config(wire).get_json(shm_key) == "false"
+    assert make_zenoh_config({}).get_json(shm_key) == "false"
+
+
+@pytest.mark.parametrize(
+    ("system", "memlock", "n_workers"),
+    [
+        ("linux", REQUIRED_MEMLOCK_BYTES, 4),
+        ("linux", resource.RLIM_INFINITY, 16),
+        ("darwin", 8 * 1024 * 1024, 8),
+    ],
+)
+def test_transport_optimization_stays_enabled_when_budget_is_met_or_non_linux(
+    zenoh_defaults: None,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded_logs: _RecordingLogger,
+    system: str,
+    memlock: int,
+    n_workers: int,
+) -> None:
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (memlock, memlock))
+    monkeypatch.setattr(global_config, "n_workers", n_workers)
+
+    zconfig = zenohservice._zenoh_config(ZenohConfig())
+
+    assert zconfig.get_json("transport/shared_memory/enabled") == "true"
+    assert "shm" not in ZenohConfig().to_wire()
+    assert zconfig.get_json("transport/shared_memory/transport_optimization/enabled") == "true"
+    assert recorded_logs.infos == []
+
+
+def test_shm_off_skips_memlock_fallback_log(
+    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, recorded_logs: _RecordingLogger
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (8 * 1024 * 1024, 8 * 1024 * 1024))
+    monkeypatch.setattr(global_config, "n_workers", 4)
+
+    zconfig = zenohservice._zenoh_config(ZenohConfig(shm=False))
+
+    assert zconfig.get_json("transport/shared_memory/enabled") == "false"
+    assert recorded_logs.infos == []
+
+
+def _run_mesh_peer(peer: int, endpoints: list[str], barrier: threading.Barrier) -> None:
+    # Only this child inherits the lower limit. Four active peers can exceed
+    # 64 MiB even when the initial worker count is two.
+    cap = 64 * 1024 * 1024
+    soft, hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
+    if soft == resource.RLIM_INFINITY or soft > cap:
+        resource.setrlimit(resource.RLIMIT_MEMLOCK, (cap, hard))
+    global_config.update(transport="zenoh", n_workers=2, zenoh_shm=True)
+    cfg = ZenohConfig(
+        mode="peer",
+        listen=[endpoints[peer]],
+        connect=endpoints[:peer],
+        multicast=False,
+        gossip=True,
+        connect_timeout=10,
+    )
+    other_peers = [other_peer for other_peer in range(len(endpoints)) if other_peer != peer]
+    n_messages = 12
+    received: dict[int, list[int]] = {other_peer: [] for other_peer in other_peers}
+    done = threading.Event()
+
+    def receive(sample: zenoh.Sample) -> None:
+        sender = int(str(sample.key_expr).rsplit("/", 1)[1])
+        received[sender].append(int.from_bytes(sample.payload.to_bytes()[:2], "big"))
+        if all(len(messages) >= n_messages for messages in received.values()):
+            done.set()
+
+    # Exercise both the worker and the simulator's launch configuration.
+    zconfig = zenohservice._zenoh_config(cfg) if peer % 2 else make_zenoh_config(cfg.to_wire())
+    with zenoh.open(zconfig) as session:
+        sub = session.declare_subscriber(f"dimos/test/shm_mesh/{peer}/*", receive)
+        pubs = [
+            session.declare_publisher(
+                f"dimos/test/shm_mesh/{other_peer}/{peer}",
+                reliability=zenoh.Reliability.RELIABLE,
+                congestion_control=zenoh.CongestionControl.BLOCK,
+            )
+            for other_peer in other_peers
+        ]
+        deadline = time.monotonic() + 10
+        while not all(pub.matching_status.matching for pub in pubs):
+            assert time.monotonic() < deadline, f"peer {peer} did not match every subscriber"
+            time.sleep(0.02)
+        barrier.wait(timeout=15)
+        for seq in range(n_messages):
+            payload = seq.to_bytes(2, "big") + bytes(8190)
+            for pub in pubs:
+                pub.put(payload)
+        assert done.wait(10), (peer, received)
+        assert all(messages == list(range(n_messages)) for messages in received.values())
+        barrier.wait(timeout=15)
+        sub.undeclare()
+
+
+@pytest.mark.skipif(platform.system() != "Linux", reason="Linux RLIMIT_MEMLOCK regression")
+def test_four_peers_deliver_large_messages_under_64mb_memlock(
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    endpoints = [f"tcp/127.0.0.1:{unused_tcp_port_factory()}" for _ in range(4)]
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(len(endpoints))
+    processes = []
+    try:
+        for peer in range(len(endpoints)):
+            process = ctx.Process(target=_run_mesh_peer, args=(peer, endpoints, barrier))
+            process.start()
+            processes.append(process)
+        for process in processes:
+            process.join(timeout=40)
+            assert process.exitcode == 0, f"{process.name}: exit code {process.exitcode}"
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.kill()
+            process.join()
+            process.close()
 
 
 def test_different_modes_produce_different_keys() -> None:

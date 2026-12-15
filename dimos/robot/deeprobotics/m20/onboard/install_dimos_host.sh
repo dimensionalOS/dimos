@@ -107,7 +107,7 @@ Environment=HOST__NAME=$name HOST__TAGS=$tags HOST__CONNECT=$connect HOST__AUTOD
 CPUAffinity=$cpus
 Nice=10
 # The memlock a fragment's system check asks for (it cannot sudo prlimit itself).
-LimitMEMLOCK=67108864
+LimitMEMLOCK=256M
 # CAP_NET_RAW for the M20 controller's motor bus (AF_PACKET), CAP_SYS_NICE for its SCHED_FIFO pinning; fragments inherit both.
 AmbientCapabilities=CAP_NET_RAW CAP_SYS_NICE
 LimitRTPRIO=99

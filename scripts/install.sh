@@ -819,6 +819,9 @@ do_install() {
 }
 
 # ─── system configuration ────────────────────────────────────────────────────
+# Keep in sync with the Zenoh host floor in zenoh_memlock.py.
+ZENOH_MEMLOCK_MIB=256
+
 configure_system() {
     [[ "$NO_SYSCTL" == "1" ]] && { dim "  skipping system configuration (--no-sysctl)"; return; }
     [[ "$DETECTED_OS" == "macos" ]] && return
@@ -826,7 +829,7 @@ configure_system() {
         info "NixOS: add to configuration.nix:"
         dim "  networking.kernel.sysctl.\"net.core.rmem_max\" = 67108864;"
         dim "  networking.kernel.sysctl.\"net.core.rmem_default\" = 67108864;"
-        dim "  security.pam.loginLimits = [{ domain = \"*\"; type = \"-\"; item = \"memlock\"; value = \"65536\"; }];"
+        dim "  security.pam.loginLimits = [{ domain = \"*\"; type = \"-\"; item = \"memlock\"; value = \"$((ZENOH_MEMLOCK_MIB * 1024))\"; }];"
         return
     fi
     configure_lcm_buffers
@@ -861,8 +864,9 @@ configure_lcm_buffers() {
 # otherwise warn on the first run. Raising it on this shell covers the smoke
 # test below. The limits.d file covers later logins.
 configure_memlock() {
+    local kib=$((ZENOH_MEMLOCK_MIB * 1024)) bytes=$((ZENOH_MEMLOCK_MIB * 1024 * 1024))
     local hard; hard="$(ulimit -H -l)"
-    if [[ "$hard" == "unlimited" || "$hard" -ge 65536 ]]; then ok "locked-memory limit already configured"; return; fi
+    if [[ "$hard" == "unlimited" || "$hard" -ge "$kib" ]]; then ok "locked-memory limit already configured"; return; fi
     local user; user="$(id -un)"
     local limits_file=/etc/security/limits.d/99-dimos-memlock.conf
     local -a privilege=(/usr/bin/env)
@@ -872,19 +876,19 @@ configure_memlock() {
     fi
 
     printf "\n"
-    info "DimOS uses Zenoh shared memory which needs a 64MB locked-memory limit (now $((hard / 1024))MB):"
-    dim "  sudo prlimit --pid=$$ --memlock=67108864:67108864"
+    info "The default Zenoh shared-memory budget is ${ZENOH_MEMLOCK_MIB} MiB (limit now $((hard / 1024)) MiB). Larger deployments may need more."
+    dim "  sudo prlimit --pid=$$ --memlock=$bytes:$bytes"
     dim "  write $limits_file for user $user (applies at the next login)"
     printf "\n"
 
     if prompt_confirm "Raise the locked-memory limit?" "yes"; then
-        if run_cmd "${privilege[@]}" prlimit --pid=$$ --memlock=67108864:67108864; then
+        if run_cmd "${privilege[@]}" prlimit --pid=$$ --memlock="$bytes:$bytes"; then
             if [[ "$DRY_RUN" != "1" ]]; then ok "locked-memory limit raised for this session"; fi
         else
             warn "could not raise the limit for this session"
         fi
         if [[ "$DRY_RUN" != "1" ]]; then
-            if printf "# Written by dimos: zenoh's SHM pool must be lockable.\n%s\t-\tmemlock\t65536\n" "$user" | "${privilege[@]}" tee "$limits_file" >/dev/null; then
+            if printf "# Written by dimos: zenoh's SHM pool must be lockable.\n%s\t-\tmemlock\t%s\n" "$user" "$kib" | "${privilege[@]}" tee "$limits_file" >/dev/null; then
                 ok "locked-memory limit saved for future logins"
             else
                 warn "could not save locked-memory limit to $limits_file"

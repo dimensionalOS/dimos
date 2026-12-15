@@ -19,11 +19,43 @@ import pytest
 from pytest_mock import MockerFixture
 from structlog.testing import capture_logs
 
+from dimos.core.coordination.python_worker import PythonWorker
 from dimos.core.coordination.test_worker import SimpleModule
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.global_config import GlobalConfig
+from dimos.core.native_module import NativeModule
 from dimos.core.resource_monitor.monitor import StatsMonitor
 from dimos.protocol.encode.cbor import decode, encode
+from dimos.protocol.service.zenohservice import ZenohConfig
+
+
+def test_autoscaled_workers_and_native_processes_share_one_memlock_budget(
+    mocker: MockerFixture,
+) -> None:
+    class DedicatedNative(NativeModule):
+        dedicated_worker = True
+
+    cfg = GlobalConfig(n_workers=2, dtop=False, transport="zenoh")
+    mocker.patch("sys.platform", "linux")
+    mocker.patch("resource.getrlimit", return_value=(256 * 1024 * 1024,) * 2)
+    mocker.patch("dimos.protocol.service.zenohservice.global_config", cfg)
+    session = ZenohConfig(shm=True)
+    assert "shm" not in session.to_wire()
+    manager = WorkerManagerPython(cfg)
+    mocker.patch.object(PythonWorker, "start_process")
+    deploy = mocker.patch.object(PythonWorker, "deploy_module")
+    mocker.patch("dimos.core.coordination.worker_manager_python.RPCClient")
+    modules = [DedicatedNative, DedicatedNative, NativeModule]
+    manager.plan_zenoh_memlock(modules)
+    # Two dedicated slots grow the pool to four. All three native publishers
+    # also have their own pools in addition to their Python wrappers.
+    expected = (5 * 18 + 3 * 58) * 1024 * 1024
+    assert cfg.zenoh_memlock_bytes == expected
+    assert session.to_wire()["shm"] is False
+    manager.deploy_parallel([(cls, cfg, {}) for cls in modules])
+    assert len(manager.workers) == 4
+    assert cfg.n_workers == 2
+    assert [call.kwargs["zenoh_memlock_bytes"] for call in deploy.call_args_list] == [expected] * 3
 
 
 @pytest.fixture
