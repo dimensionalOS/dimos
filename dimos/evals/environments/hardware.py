@@ -100,8 +100,8 @@ class HardwareEnvironment(LiveEnvironment):
                         for halt in (self._halt_by_tool, self._halt_by_rpc):
                             try:
                                 halt(app)
-                            except Exception as e:
-                                problems.append(f"{type(e).__name__}: {e}")
+                            except Exception as exc:
+                                problems.append(f"{type(exc).__name__}: {exc}")
                         if problems:
                             raise RuntimeError("; ".join(problems))
                     finally:
