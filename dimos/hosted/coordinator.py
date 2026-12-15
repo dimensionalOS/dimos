@@ -17,17 +17,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+import threading
 from typing import TYPE_CHECKING, ClassVar
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
 from dimos.core.rpc_client import RPCClient
-from dimos.utils.logging_config import setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
 
 if TYPE_CHECKING:
     from dimos.core.introspection.module.info import StreamDescriptor
-
-logger = setup_logger()
 
 
 class HostedModuleCoordinator(ModuleCoordinator):
@@ -95,12 +93,8 @@ class HostedModuleCoordinator(ModuleCoordinator):
 
 
 def _remote_stream_descriptors(module: RPCClient) -> list[StreamDescriptor]:
-    """A module's streams on another Host; none if its Host does not answer."""
-    try:
-        return [
-            descriptor._replace(module=module.instance_name)
-            for descriptor in module.get_stream_descriptors()
-        ]
-    except TimeoutError:
-        logger.warning("No stream list from a module on another Host", module=module.instance_name)
-        return []
+    """A module's streams on another Host; its Host is wired, so this waits on the reply alone."""
+    return [
+        descriptor._replace(module=module.instance_name)
+        for descriptor in module.get_stream_descriptors.call_with_timeout(threading.TIMEOUT_MAX)
+    ]
