@@ -56,7 +56,7 @@ from dimos.protocol.pubsub.impl.zenohpubsub import (
     Topic as ZenohTopic,
 )
 
-_BUILD = "nix build -L path:.#dimos-native-module-examples"
+_BUILD = "nix build -L -f ../../../native/rust dimos-native-module-examples"
 _FRAMES_TOPIC = "dimos/qos_demo/frames"
 _PRESETS = {"never_drop": QOS_NEVER_DROP, "latest_wins": QOS_LATEST_WINS}
 

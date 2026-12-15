@@ -32,7 +32,7 @@ from dimos.utils.data import get_data
 
 
 def _get_data_dir() -> Path:
-    return get_data("mujoco_sim")
+    return get_data("4232d61e4af19dee0c0e3a8f55f2c1b4/mujoco_sim")
 
 
 def _update_assets(assets: dict[str, bytes], path: Path, glob: str = "*") -> None:
@@ -50,7 +50,7 @@ def get_assets() -> dict[str, bytes]:
     _update_assets(assets, data_dir, "*.xml")
     _update_assets(assets, data_dir / "scene_office1/textures", "*.png")
     _update_assets(assets, data_dir / "scene_office1/office_split", "*.obj")
-    menagerie = get_data("mujoco_menagerie")
+    menagerie = get_data("5d19265c8aefb6e80b92b803ae164f18/mujoco_menagerie")
     _update_assets(assets, menagerie / "unitree_go1" / "assets")
     _update_assets(assets, menagerie / "unitree_g1" / "assets")
 
@@ -139,7 +139,7 @@ def load_scene_xml(config: MujocoConfig) -> str:
 
 def _office_555_scene_xml() -> str:
     """The office_555 scene, its meshes and textures referenced by absolute path so they load from its data folder."""
-    office_555 = get_data("mujoco_office_555")
+    office_555 = get_data("557f52ae7d224fc250f42957035a60a3/mujoco_office_555")
     root = ET.parse(office_555 / "scene_office_555.xml").getroot()
     for element, folder in [("mesh", "meshes"), ("texture", "textures")]:
         for asset in root.iter(element):

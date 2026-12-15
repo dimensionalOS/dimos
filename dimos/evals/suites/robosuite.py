@@ -31,7 +31,7 @@ def environment(scene: str, bodies: tuple[str, ...]) -> MujocoEnvironment:
     return MujocoEnvironment(
         blueprint=["xarm-perception-sim", "observe-skill"],
         disable=PERCEPTION_MODULES,
-        scene=LfsPath(f"robosuite/{scene}/scene.xml"),
+        scene=LfsPath(f"998a31316ebc2aff5501f771a30daccf/robosuite/{scene}/scene.xml"),
         base_height=0.912,
         tracked_bodies=bodies,
     )

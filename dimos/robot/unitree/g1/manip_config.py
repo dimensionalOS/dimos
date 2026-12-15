@@ -42,7 +42,7 @@ G1_MANIPULATION_JOINTS = tuple(g1_joints)
 _G1_TELEOP_MODEL_JOINTS = (*G1_WAIST_JOINTS, *g1_arms)
 _G1_PELVIS_MODEL = RobotModel.from_file(
     G1_URDF_PATH,
-    package_paths={"g1_description": LfsPath("g1_urdf")},
+    package_paths={"g1_description": LfsPath("c8e1ed990471461d54069876873b1fed/g1_urdf")},
 ).with_subtree_rooted_at("pelvis")
 G1_MANIPULATION_MODEL = _G1_PELVIS_MODEL.with_renamed_joints(
     {_urdf_joint_name(joint_name): joint_name for joint_name in G1_MANIPULATION_JOINTS}

@@ -27,8 +27,8 @@ pytestmark = pytest.mark.self_hosted
 
 
 def test_timed_sensor_replay() -> None:
-    get_data("unitree_office_walk")
-    odom_store = LegacyPickleStore("unitree_office_walk/odom")
+    get_data("bee487130eb662bca73c7d84f14eaea0/unitree_office_walk")
+    odom_store = LegacyPickleStore("bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom")
 
     itermsgs = []
     for msg in odom_store.iterate():
@@ -54,7 +54,9 @@ def test_timed_sensor_replay() -> None:
 
 def test_iterate_ts_no_seek() -> None:
     """Test iterate_ts without seek (start_timestamp=None)"""
-    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=Odometry.from_msg)
+    odom_store = LegacyPickleStore(
+        "bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom", autocast=Odometry.from_msg
+    )
 
     # Test without seek
     ts_msgs = []
@@ -72,7 +74,7 @@ def test_iterate_ts_no_seek() -> None:
 
 def test_iterate_ts_with_from_timestamp() -> None:
     """Test iterate_ts with from_timestamp (absolute timestamp)"""
-    odom_store = LegacyPickleStore("unitree_office_walk/odom")
+    odom_store = LegacyPickleStore("bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom")
 
     # First get all messages to find a good seek point
     all_msgs = []
@@ -100,7 +102,7 @@ def test_iterate_ts_with_from_timestamp() -> None:
 
 def test_iterate_ts_with_relative_seek() -> None:
     """Test iterate_ts with seek (relative seconds after first timestamp)"""
-    odom_store = LegacyPickleStore("unitree_office_walk/odom")
+    odom_store = LegacyPickleStore("bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom")
 
     # Get first few messages to understand timing
     all_msgs = []
@@ -129,7 +131,7 @@ def test_iterate_ts_with_relative_seek() -> None:
 
 def test_stream_with_seek() -> None:
     """Test stream method with seek parameters"""
-    odom_store = LegacyPickleStore("unitree_office_walk/odom")
+    odom_store = LegacyPickleStore("bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom")
 
     # Test stream with relative seek
     msgs_with_seek = []
@@ -155,7 +157,7 @@ def test_stream_with_seek() -> None:
 
 def test_duration_with_loop() -> None:
     """Test duration parameter with looping in TimedSensorReplay"""
-    odom_store = LegacyPickleStore("unitree_office_walk/odom")
+    odom_store = LegacyPickleStore("bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom")
 
     # Collect timestamps from a small duration window
     collected_ts = []
@@ -190,7 +192,9 @@ def test_first_methods() -> None:
     """Test first() and first_timestamp() methods"""
 
     # Test SensorReplay.first()
-    lidar_replay = LegacyPickleStore("office_lidar", autocast=pointcloud2_from_webrtc_lidar)
+    lidar_replay = LegacyPickleStore(
+        "f4958965334660c4765553afa38081f0/office_lidar", autocast=pointcloud2_from_webrtc_lidar
+    )
 
     print("first file", lidar_replay.files[0])
     # Verify the first file ends with 000.pickle using regex
@@ -210,7 +214,9 @@ def test_first_methods() -> None:
     assert abs(first_msg.ts - first_from_iterate.ts) < 1.0  # Within 1 second tolerance
 
     # Test TimedSensorReplay.first_timestamp()
-    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=Odometry.from_msg)
+    odom_store = LegacyPickleStore(
+        "bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom", autocast=Odometry.from_msg
+    )
     first_ts = odom_store.first_timestamp()
     assert first_ts is not None
     assert isinstance(first_ts, float)
@@ -227,7 +233,9 @@ def test_first_methods() -> None:
 
 def test_find_closest() -> None:
     """Test find_closest method in TimedSensorReplay"""
-    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=Odometry.from_msg)
+    odom_store = LegacyPickleStore(
+        "bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom", autocast=Odometry.from_msg
+    )
 
     # Get some reference timestamps
     timestamps = []

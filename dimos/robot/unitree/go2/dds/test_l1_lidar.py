@@ -62,7 +62,7 @@ def _mount(**overrides):
 
 
 def _replay(**mount):
-    store = SqliteStore(path=str(get_data("go2_l1_knock.db")))
+    store = SqliteStore(path=str(get_data("fa73d0b8386b1ec834d986f6469c21c8/go2_l1_knock.db")))
     store.start()
     feed = []
     for name in ("l1_lidar_raw", "l1_lidar_imu", "go2_imu", "odometry"):
