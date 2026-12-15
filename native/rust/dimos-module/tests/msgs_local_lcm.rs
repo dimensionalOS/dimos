@@ -15,7 +15,6 @@
 //! `messages!` with a crate's own .lcm files, as an out-of-tree module would define them.
 
 dimos_module::messages!(
-    dir = "../../../dimos/messages",
     "tests/fixtures/my_robot_msgs/Route.lcm",
     "tests/fixtures/my_robot_msgs/Waypoint.lcm"
 );
@@ -72,8 +71,8 @@ fn local_messages_round_trip() {
 }
 
 #[test]
-fn dimos_types_they_include_land_in_their_own_packages() {
-    let header: crate::lcm_msgs::std_msgs::Header = route().waypoints[0].header.clone();
+fn dimos_types_they_include_come_from_dimos_module() {
+    let header: dimos_module::lcm_msgs::std_msgs::Header = route().waypoints[0].header.clone();
     assert_eq!(header.frame_id, "map");
-    let _pose: crate::lcm_msgs::geometry_msgs::Pose = Waypoint::default().pose;
+    let _pose: dimos_module::lcm_msgs::geometry_msgs::Pose = Waypoint::default().pose;
 }

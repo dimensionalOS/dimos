@@ -30,6 +30,7 @@ from dimos.control.connection.connection_module import Values
 from dimos.control.contract.convert import joint_state_to_values
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import movable_joints
+from dimos.control.mit.arm import ArmReading
 from dimos.control.policy_tracker import (
     ArmSample,
     Bounds,
@@ -48,7 +49,7 @@ from dimos.core.stream import In
 from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.damiao.arm import ArmReading, DamiaoArm
+from dimos.robot.manipulators.damiao.arm import DamiaoArm
 from dimos.robot.manipulators.damiao.connection import (
     DamiaoConnection,
     DamiaoConnectionConfig,

@@ -1,6 +1,6 @@
 <mujoco model="dual_openyam">
   <!--
-    The two OpenYAM arms of data/dual_openyam_workcell_v7/dual_openyam.urdf, with
+    The two OpenYAM arms of dual_openyam_workcell_v7/dual_openyam.urdf, with
     their jaws, at the calibrated base poses and joint-3 zeros of that URDF (each
     link3 quat holds its arm's joint-3 zero as a turn about the joint axis). Meshes
     are in that package's assets folder; MujocoSimModule sets it through robot_meshdir.
@@ -62,11 +62,11 @@
             <geom pos="-0.0740001 -0.08025 -0.0174977" rgba="0.1 0.1 0.11 1" mesh="link2"/>
             <body name="left_link3" pos="4.08431e-07 -0.0688 0.264" quat="1.3264e-06 -0.0245325 -3.25496e-08 -0.999699" gravcomp="1">
               <inertial pos="-0.0556042 -0.0340514 -0.135083" quat="0.990999 0.0051834 0.0472806 0.125137" mass="0.982553" diaginertia="0.00765198 0.0076296 0.000876442"/>
-              <joint name="left_joint3" range="0 3.14159" axis="0 1 0"/>
+              <joint name="left_joint3" range="0 4.01426" axis="0 1 0"/>
               <geom pos="-0.0740003 -0.0813 -0.281499" rgba="0.1 0.1 0.11 1" mesh="link3"/>
               <body name="left_link4" pos="-0.0600003 -0.0688 -0.244999" gravcomp="1">
                 <inertial pos="-0.0550959 0.032726 -0.0575534" quat="0.127536 0.44423 0.0147443 0.886666" mass="0.462165" diaginertia="0.000787888 0.00076643 0.00028779"/>
-                <joint name="left_joint4" range="-1.69297 1.5708" axis="0 1 0"/>
+                <joint name="left_joint4" range="-1.65806 1.65806" axis="0 1 0"/>
                 <geom pos="-0.0140003 -0.0125 -0.0364989" rgba="0.1 0.1 0.11 1" mesh="link4"/>
                 <body name="left_link5" pos="-0.0405003 0.0338995 -0.0739989" gravcomp="1">
                   <inertial pos="0.0375847 -3.55003e-05 -0.000825911" quat="0.661372 -0.253166 -0.247107 0.661387" mass="0.403307" diaginertia="0.000219794 0.000195686 0.000169647"/>
@@ -74,7 +74,7 @@
                   <geom pos="0.0265 -0.0463995 0.0375" rgba="0.1 0.1 0.11 1" mesh="link5"/>
                   <body name="left_gripper" pos="0.0404996 2.39858e-07 -0.0356" gravcomp="1">
                     <inertial pos="-3.57064e-05 0.000249371 -0.0293133" quat="0.667981 0.744113 -0.0043308 0.00882784" mass="0.553219" diaginertia="0.000409687 0.000369758 0.000324415"/>
-                    <joint name="left_joint6" range="-2.0944 2.0944" axis="0 0 -1"/>
+                    <joint name="left_joint6" range="-2.35619 1.8326" axis="0 0 -1"/>
                     <geom pos="-0.014 -0.0463995 0.0731" rgba="0.1 0.1 0.11 1" mesh="gripper"/>
                     <body name="left_tip_left" pos="-0.0239931 0.0445119 -0.0566829" gravcomp="1">
                       <inertial pos="0.014584 -0.042586 -0.0228318" quat="0.80517 -0.425818 -0.124987 0.393393" mass="0.069657" diaginertia="6.18569e-05 5.94605e-05 2.79862e-05"/>
@@ -113,11 +113,11 @@
             <geom pos="-0.0740001 -0.08025 -0.0174977" rgba="0.1 0.1 0.11 1" mesh="link2"/>
             <body name="right_link3" pos="4.08431e-07 -0.0688 0.264" quat="1.32603e-06 -0.0339585 -4.50559e-08 -0.999423" gravcomp="1">
               <inertial pos="-0.0556042 -0.0340514 -0.135083" quat="0.990999 0.0051834 0.0472806 0.125137" mass="0.982553" diaginertia="0.00765198 0.0076296 0.000876442"/>
-              <joint name="right_joint3" range="0 3.14159" axis="0 1 0"/>
+              <joint name="right_joint3" range="0 4.01426" axis="0 1 0"/>
               <geom pos="-0.0740003 -0.0813 -0.281499" rgba="0.1 0.1 0.11 1" mesh="link3"/>
               <body name="right_link4" pos="-0.0600003 -0.0688 -0.244999" gravcomp="1">
                 <inertial pos="-0.0550959 0.032726 -0.0575534" quat="0.127536 0.44423 0.0147443 0.886666" mass="0.462165" diaginertia="0.000787888 0.00076643 0.00028779"/>
-                <joint name="right_joint4" range="-1.69297 1.5708" axis="0 1 0"/>
+                <joint name="right_joint4" range="-1.65806 1.65806" axis="0 1 0"/>
                 <geom pos="-0.0140003 -0.0125 -0.0364989" rgba="0.1 0.1 0.11 1" mesh="link4"/>
                 <body name="right_link5" pos="-0.0405003 0.0338995 -0.0739989" gravcomp="1">
                   <inertial pos="0.0375847 -3.55003e-05 -0.000825911" quat="0.661372 -0.253166 -0.247107 0.661387" mass="0.403307" diaginertia="0.000219794 0.000195686 0.000169647"/>
@@ -125,7 +125,7 @@
                   <geom pos="0.0265 -0.0463995 0.0375" rgba="0.1 0.1 0.11 1" mesh="link5"/>
                   <body name="right_gripper" pos="0.0404996 2.39858e-07 -0.0356" gravcomp="1">
                     <inertial pos="-3.57064e-05 0.000249371 -0.0293133" quat="0.667981 0.744113 -0.0043308 0.00882784" mass="0.553219" diaginertia="0.000409687 0.000369758 0.000324415"/>
-                    <joint name="right_joint6" range="-2.0944 2.0944" axis="0 0 -1"/>
+                    <joint name="right_joint6" range="-2.35619 1.8326" axis="0 0 -1"/>
                     <geom pos="-0.014 -0.0463995 0.0731" rgba="0.1 0.1 0.11 1" mesh="gripper"/>
                     <body name="right_tip_left" pos="-0.0239931 0.0445119 -0.0566829" gravcomp="1">
                       <inertial pos="0.014584 -0.042586 -0.0228318" quat="0.80517 -0.425818 -0.124987 0.393393" mass="0.069657" diaginertia="6.18569e-05 5.94605e-05 2.79862e-05"/>

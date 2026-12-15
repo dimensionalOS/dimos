@@ -54,6 +54,7 @@ from dimos.core.transport import (
     pZenohTransport,
 )
 from dimos.core.transport_factory import make_transport, zenoh_prefix
+from dimos.protocol.service.lcmservice import default_lcm_url
 from dimos.spec.utils import (
     is_spec,
     spec_annotation_compliance,
@@ -894,14 +895,22 @@ def _coerce_transport_to_backend(transport: Transport[Any]) -> Transport[Any]:
     else:
         raw, msg_type = transport.topic.topic, transport.topic.lcm_type
     mismatched = (want == "zenoh" and is_lcm) or (want == "lcm" and is_zenoh)
-    # A run with a zenoh domain keeps every plain zenoh transport inside it.
-    outside = (
+    # A run with a domain keeps every plain zenoh transport inside its key prefix,
+    # and rescopes unpinned LCM transports onto the active domain's multicast URL.
+    outside_zenoh = (
         want == "zenoh"
         and is_zenoh
-        and bool(global_config.zenoh_domain)
+        and bool(global_config.domain_id)
         and not raw.startswith(prefix)
     )
-    if not mismatched and not outside:
+    outside_lcm = (
+        want == "lcm"
+        and is_lcm
+        and isinstance(transport, (LCMTransport, pLCMTransport))
+        and "url" not in transport.lcm.config.model_fields_set
+        and transport.lcm.config.url != default_lcm_url(global_config)
+    )
+    if not mismatched and not outside_zenoh and not outside_lcm:
         return transport
 
     # Strip the zenoh namespace back to the logical name; the factory re-applies the right one.

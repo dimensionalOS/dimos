@@ -9,20 +9,20 @@ name = "dim_slam"
 path = "src/main.rs"
 
 [dependencies]
-# tag, not rev: nix's fetchGit only searches the ref the url names, so a bare rev is
+# a ref, not rev: nix's fetchGit only searches the ref the url names, so a bare rev is
 # unfetchable. Cargo.lock still pins the exact commit.
-dim_slam = { git = "https://github.com/dimensionalOS/dimSLAM", tag = "v0.4.1" }
+dim_slam = { git = "https://github.com/dimensionalOS/dimSLAM", branch = "beta" }
 # Unused directly, but cargo hands DEP_CUVSLAM_LIB_DIR only to immediate dependents
 # and build.rs needs it for the rpath.
 cu_vslam_rs = "0.2.0"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5136d424eec319358aa1563499c386874abacce5" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-tracing = "0.1"
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+# the body mask's composed USD: every hardware module's USD at or below this module's namespace, over its own session
+usd-hardware-compose = "0.1"
+zenoh = { workspace = true, features = ["transport_tcp"] }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+libc = { workspace = true }
 # native_config expands to ::serde and ::validator derives, so both must be direct deps.
-serde = { version = "1", features = ["derive"] }
-validator = { version = "0.21", features = ["derive"] }
-
-[profile.release]
-lto = true
-
-[workspace]
+serde = { workspace = true, features = ["derive"] }
+validator = { workspace = true, features = ["derive"] }

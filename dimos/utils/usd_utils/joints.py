@@ -189,6 +189,7 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
         lower=lower,
         upper=upper,
         axis=_float_triple(rot1.apply(_axis_of(prim))),
+        mimic=_mimic_of(prim),
     )
     if not anchored:
         return [moving]
@@ -247,6 +248,21 @@ def _limits_of(prim: Prim, kind: str) -> tuple[float | None, float | None]:
     # UsdPhysics states a revolute joint's limits in degrees.
     scale = np.pi / 180.0 if kind == "revolute" else 1.0
     return float(lower.Get()) * scale, float(upper.Get()) * scale
+
+
+def _mimic_of(prim: Prim) -> tuple[str, float, float] | None:
+    """The joint it follows, as (leader, multiplier, offset), from PhysxMimicJointAPI on its own axis: PhysX's position + gearing * leader + offset = 0."""
+    attribute = prim.GetAttribute("physics:axis")
+    token = str(attribute.Get()) if attribute and attribute.IsDefined() else "X"
+    instance = f"physxMimicJoint:rot{token}"
+    leaders = prim.GetRelationship(f"{instance}:referenceJoint").GetTargets()
+    if not leaders:
+        return None
+    gearing = prim.GetAttribute(f"{instance}:gearing").Get() or 0.0
+    offset = prim.GetAttribute(f"{instance}:offset").Get() or 0.0
+    # Named as joint_state names it, like the follower: its displayName, else its prim name.
+    leader = frame_name(prim.GetStage().GetPrimAtPath(leaders[0]))
+    return leader, -float(gearing), -float(offset)
 
 
 def _axis_of(prim: Prim) -> NDArray[np.float64]:

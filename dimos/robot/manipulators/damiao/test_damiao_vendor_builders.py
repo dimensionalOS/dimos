@@ -18,7 +18,7 @@ from can_motor_control import damiao
 import numpy as np
 import pytest
 
-from dimos.robot.manipulators.damiao import arm as common
+from dimos.control.mit import arm as common
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
 from dimos.robot.manipulators.damiao._damiao_test_helpers import _local_test_model
 from dimos.robot.manipulators.damiao.arm import DamiaoArm
@@ -40,8 +40,8 @@ from dimos.robot.manipulators.openyam.connection import OpenYamConnection
             ["arm"],
             ["yam_joint"],
             [damiao.MotorType.DM4340] * 3 + [damiao.MotorType.DM4310] * 3,
-            [80, 80, 80, 10, 10, 10],
-            [5, 5, 5, 1.5, 1.5, 1.5],
+            [40, 65, 65, 25, 12, 12],
+            [3, 4.5, 4.5, 0.7, 0.2, 0.2],
             "decreasing_position",
             0.15,
             marks=pytest.mark.self_hosted,
@@ -52,8 +52,8 @@ from dimos.robot.manipulators.openyam.connection import OpenYamConnection
             ["left_arm", "right_arm"],
             ["left_joint", "right_joint"],
             [damiao.MotorType.DM4340] * 3 + [damiao.MotorType.DM4310] * 3,
-            [80, 80, 80, 10, 10, 10],
-            [1, 1, 1, 1.5, 1.5, 1.5],
+            [40, 65, 65, 25, 12, 12],
+            [3, 4.5, 4.5, 0.7, 0.2, 0.2],
             "decreasing_position",
             0.15,
             marks=pytest.mark.self_hosted,

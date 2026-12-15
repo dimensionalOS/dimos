@@ -45,9 +45,12 @@ def _joint(root: ET.Element, name: str) -> ET.Element:
 
 
 def test_model_package_is_versioned_and_self_contained() -> None:
-    assert DUAL_OPENYAM_ARTIFACT == "dual_openyam_workcell_v7"
-    assert Path(DUAL_OPENYAM_PACKAGE).name == DUAL_OPENYAM_ARTIFACT
-    assert Path(DUAL_OPENYAM_MODEL_PATH).is_file()
+    assert (
+        Path(DUAL_OPENYAM_PACKAGE).name
+        == Path(DUAL_OPENYAM_ARTIFACT).name
+        == "dual_openyam_workcell_v7"
+    )
+    assert DUAL_OPENYAM_MODEL_PATH.is_file()
     assert DUAL_OPENYAM_PACKAGE_PATHS == {
         "dual_openyam_workcell": DUAL_OPENYAM_PACKAGE,
     }

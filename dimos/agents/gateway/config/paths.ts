@@ -11,6 +11,7 @@ export type AgentPaths = {
   readonly modelsFile: string;
   /** Skills the user adds; the catalog lists them after the bundled ones. */
   readonly userSkillsDir: string;
+  readonly profilesDir: string;
   /** `~/.local/state/dimos/agent/`. */
   readonly stateDir: string;
   readonly storeFile: string;
@@ -37,6 +38,7 @@ export function agentPaths(env: NodeJS.ProcessEnv): AgentPaths {
     configFile: join(configDir, "config.json"),
     modelsFile: join(configDir, "models.json"),
     userSkillsDir: join(xdg("XDG_DATA_HOME", ".local/share"), "dimos", "agent", "skills"),
+    profilesDir: join(configDir, "profiles"),
     stateDir,
     storeFile: join(stateDir, "agent.sqlite"),
     toolResultsDir: join(stateDir, "tool-results"),

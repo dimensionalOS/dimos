@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Dual OpenYAM models: the calibrated workcell for planning and control, and the gravity model."""
+"""Dual OpenYAM models: the calibrated workcell for planning and control, and the MuJoCo rig."""
 
 from pathlib import Path
 
@@ -20,9 +20,7 @@ from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.damiao.robot import MujocoScene
 from dimos.utils.data import LfsPath
 
-# LFS extraction caches by directory name. Version revised artifacts so they cannot
-# silently reuse an obsolete extracted model.
-DUAL_OPENYAM_ARTIFACT = "dual_openyam_workcell_v7"
+DUAL_OPENYAM_ARTIFACT = "f8458ef9012ebf6edb7e2cbef65252c2/dual_openyam_workcell_v7"
 DUAL_OPENYAM_PACKAGE = LfsPath(DUAL_OPENYAM_ARTIFACT)
 DUAL_OPENYAM_MODEL_PATH = DUAL_OPENYAM_PACKAGE / "dual_openyam.urdf"
 DUAL_OPENYAM_PACKAGE_PATHS: dict[str, Path] = {
@@ -31,15 +29,11 @@ DUAL_OPENYAM_PACKAGE_PATHS: dict[str, Path] = {
 DUAL_OPENYAM_FINGER_JOINTS = tuple(
     f"{side}_finger_{jaw}_joint" for side in ("left", "right") for jaw in ("left", "right")
 )
-# Joint 3 uses the rig's calibrated zero, built into the workcell model. Joint 1
-# keeps -150 to 180 deg instead of the workcell's measured range. Fingers stay at
-# zero, closed: the jaws are driven as one opening per gripper.
-DUAL_OPENYAM_MODEL = (
-    RobotModel.from_file(DUAL_OPENYAM_MODEL_PATH, package_paths=DUAL_OPENYAM_PACKAGE_PATHS)
-    .with_fixed_joints(*DUAL_OPENYAM_FINGER_JOINTS)
-    .with_joint_position_limits("left_joint1", lower=-2.61799, upper=3.14159)
-    .with_joint_position_limits("right_joint1", lower=-2.61799, upper=3.14159)
-)
+# Joint 3 uses the rig's calibrated zero, built into the workcell model. Fingers stay
+# at zero, closed: the jaws are driven as one opening per gripper.
+DUAL_OPENYAM_MODEL = RobotModel.from_file(
+    DUAL_OPENYAM_MODEL_PATH, package_paths=DUAL_OPENYAM_PACKAGE_PATHS
+).with_fixed_joints(*DUAL_OPENYAM_FINGER_JOINTS)
 DUAL_OPENYAM_SOURCE_PATH = DUAL_OPENYAM_PACKAGE / "SOURCE.md"
 DUAL_OPENYAM_ABC_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "ABC_LICENSE"
 DUAL_OPENYAM_I2RT_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "I2RT_YAM_LICENSE"
@@ -47,14 +41,6 @@ DUAL_OPENYAM_I2RT_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "I2RT_YAM_LICENSE"
 # The rig's touch calibration: arm base poses, table height, overhead camera, tool frames.
 DUAL_OPENYAM_CALIBRATION_PATH = (
     Path(__file__).parent / "calibration" / "dual_openyam_calibration_2026-10-15.json"
-)
-
-# What the motors' gravity torques are computed from: both arms level, 0.62 m apart,
-# with the i2rt link masses. Arm calibration files are keyed to this model.
-DUAL_OPENYAM_GRAVITY_PACKAGE = LfsPath("dual_openyam_abc_box_v2")
-DUAL_OPENYAM_GRAVITY_MODEL = RobotModel.from_file(
-    DUAL_OPENYAM_GRAVITY_PACKAGE / "dual_openyam.urdf",
-    package_paths={"dual_openyam_abc_box": DUAL_OPENYAM_GRAVITY_PACKAGE},
 )
 
 _SIM_ASSETS = Path(__file__).resolve().parent / "assets"
