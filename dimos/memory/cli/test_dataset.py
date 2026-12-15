@@ -233,7 +233,7 @@ def test_legacy_json_selection_respects_encoding_and_metadata(
 def dataset_dirs(tmp_path, monkeypatch):
     project = tmp_path / "project"
     data_dir = project / "data"
-    (data_dir / ".lfs").mkdir(parents=True)
+    data_dir.mkdir(parents=True)
     downloads = tmp_path / "downloads"
     recordings = tmp_path / "recordings"
     downloads.mkdir()
@@ -242,7 +242,6 @@ def dataset_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "WRITE_ROOT", project)
     monkeypatch.setattr(data, "get_project_root", lambda: project)
     monkeypatch.setattr(data, "get_data_dir", lambda: data_dir)
-    monkeypatch.setattr(data, "_get_lfs_dir", lambda: data_dir / ".lfs")
     monkeypatch.setattr(constants, "WRITE_ROOT", project)
     monkeypatch.setattr(constants, "DOWNLOADS_DIR", downloads)
     monkeypatch.setattr(constants, "RECORDINGS_DIR", recordings)
@@ -435,3 +434,22 @@ def test_memory_cli_rejects_sqlite_without_a_recording_registry(tmp_path: Path, 
     assert str(path) in result.output
     assert "missing _streams table" in result.output
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("args", [["summary"], ["rerun", "--no-gui"]])
+def test_memory_cli_rejects_unclosed_mcap(tmp_path: Path, args: list[str]):
+    path = tmp_path / "recording.mcap"
+    with path.open("wb") as output:
+        writer = Writer(output)
+        writer.start()
+        channel = writer.register_channel(topic="raw", message_encoding="custom", schema_id=0)
+        writer.add_message(channel_id=channel, log_time=1, publish_time=1, data=b"\0" * 64)
+        writer.finish()
+    recording = path.read_bytes()
+    path.write_bytes(recording[: len(recording) * 2 // 3])
+
+    result = CliRunner().invoke(mem_app, [*args, str(path)], env={"COLUMNS": "1000"})
+
+    assert result.exit_code == 2, result.output
+    assert str(path) in result.output
+    assert "has no index" in result.output

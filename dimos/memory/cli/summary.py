@@ -63,19 +63,19 @@ def main(
     dataset: str = typer.Argument(
         ...,
         help=(
-            "Dataset .db/.mcap: path, cwd/data/LFS name, recording folder, or downloaded name. "
+            "Dataset .db/.mcap: path, data reference, cwd/data name, recording folder, or downloaded name. "
             "Upload ID prefixes match only the first 8 characters stored in download filenames."
         ),
     ),
 ) -> None:
     """Print per-stream counts, time ranges, and payload sizes for a recorded dataset."""
     from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
-    from dimos.memory.registry import InvalidRecordingError
+    from dimos.memory.errors import InvalidDatasetError
 
     try:
         path = resolve_dataset(dataset)
         store = open_store(path, read_only=True)
-    except (FileNotFoundError, AmbiguousDatasetError, InvalidRecordingError) as exc:
+    except (FileNotFoundError, AmbiguousDatasetError, InvalidDatasetError) as exc:
         raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
 
     from rich.console import Console

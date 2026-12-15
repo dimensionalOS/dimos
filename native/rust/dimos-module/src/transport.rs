@@ -16,6 +16,10 @@ use std::future::Future;
 use std::io;
 use std::sync::Arc;
 
+use tokio::sync::mpsc;
+
+use crate::rpc::{RpcAddress, RpcCall};
+
 /// Per-channel delivery handed to a transport on `subscribe`. The transport
 /// calls it with each message's raw payload. Decode and routing happen inside.
 pub trait Deliver: Send + Sync {
@@ -46,6 +50,14 @@ impl<F: Fn(&[u8]) + Send + Sync> Deliver for F {
 pub trait Transport: Send + Sync + 'static {
     /// Send `data` on `channel`.
     fn publish(&self, channel: &str, data: Vec<u8>) -> impl Future<Output = io::Result<()>> + Send;
+    /// Send one message on `channel` once a subscriber can hear it; the default is a plain publish.
+    fn publish_once_heard(
+        &self,
+        channel: &str,
+        data: Vec<u8>,
+    ) -> impl Future<Output = io::Result<()>> + Send {
+        self.publish(channel, data)
+    }
     /// Deliver each message on `channel` to `on_msg`.
     fn subscribe(
         &self,
@@ -57,4 +69,17 @@ pub trait Transport: Send + Sync + 'static {
     /// the `qos` object from the stdin config, or null when absent. Transports
     /// without per-topic QoS ignore it.
     fn set_publisher_qos(&self, _qos: &serde_json::Value) {}
+
+    /// Queue calls to the rpc at `address` on `inbox`; the default speaks python's pubsub rpc envelope.
+    fn serve_rpc(
+        self: Arc<Self>,
+        address: RpcAddress,
+        method: String,
+        inbox: mpsc::UnboundedSender<RpcCall>,
+    ) -> impl Future<Output = io::Result<()>> + Send
+    where
+        Self: Sized,
+    {
+        crate::rpc::serve_over_pubsub(self, address, method, inbox)
+    }
 }

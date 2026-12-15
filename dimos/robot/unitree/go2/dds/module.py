@@ -99,12 +99,6 @@ class GO2DDS(NativeModule, Go2Base):
     battery: Out[BatteryState]  # ~1 Hz
     joy: Out[Joy]  # the handheld remote: 4 stick axes, 16 key bits
 
-    @rpc
-    def stop(self) -> None:
-        self.liedown()
-        time.sleep(0.5)  # let the verb reach the process before it is killed
-        super().stop()
-
 
 class GO2L1LidarConfig(ModuleConfig):
     # L1 returns past this (sensor frame) are too noisy to keep.

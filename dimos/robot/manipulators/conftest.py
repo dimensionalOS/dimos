@@ -25,12 +25,12 @@ import pytest
 def calibration_root(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> Path:
-    """An empty directory Damiao connections look in for saved calibrations."""
+    """An empty directory MIT arm connections look in for saved calibrations."""
     root = tmp_path_factory.mktemp("arms")
     try:
-        from dimos.robot.manipulators.damiao import connection
+        from dimos.control.calibration import arm_files as connection
     except ImportError:
-        # Without the Damiao SDK no Damiao connection runs, so none reads one.
+        # Without its dependencies no MIT arm connection runs, so none reads one.
         return root
     monkeypatch.setattr(connection, "CALIBRATION_ROOT", root)
     return root

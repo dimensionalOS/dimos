@@ -21,6 +21,7 @@ from pydantic import model_validator
 import pytest
 from typing_extensions import Self
 
+from dimos.control.mit.arm import PhysicalModel
 from dimos.robot.manipulators.damiao import arm as arm_module
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import (
     TEST_ROBOT,
@@ -30,7 +31,6 @@ from dimos.robot.manipulators.damiao._damiao_native_test_helpers import (
     FakeRobot,
     LocalTransport,
 )
-from dimos.robot.manipulators.damiao.arm import PhysicalModel
 from dimos.robot.manipulators.damiao.connection import (
     DamiaoConnection,
     DamiaoConnectionConfig,

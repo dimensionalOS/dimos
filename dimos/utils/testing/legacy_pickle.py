@@ -26,8 +26,22 @@ from typing import Any, cast
 
 from reactivex.observable import Observable
 
-from dimos.utils.data import get_data, get_generated_data_dir, writable_data_path
+from dimos.utils.data import (
+    get_data,
+    get_generated_data_dir,
+    is_reference,
+    writable_data_path,
+)
 from dimos.utils.timeseries.base import T, TimeSeriesStore
+
+
+class _LegacyUnpickler(pickle.Unpickler):
+    """Loads old recordings that name classes by the deleted dimos.robot.unitree_webrtc path."""
+
+    def find_class(self, module: str, name: str) -> Any:
+        if module.startswith("dimos.robot.unitree_webrtc."):
+            module = "dimos.robot.unitree." + module.removeprefix("dimos.robot.unitree_webrtc.")
+        return super().find_class(module, name)
 
 
 class LegacyPickleStore(TimeSeriesStore[T]):
@@ -43,8 +57,8 @@ class LegacyPickleStore(TimeSeriesStore[T]):
     No index is built - iteration is lazy and memory-efficient for large datasets.
 
     Usage:
-        # Load existing recording (auto-downloads from LFS if needed)
-        store = LegacyPickleStore("unitree_go2_bigoffice/lidar")
+        # Load a published recording (downloaded on first use)
+        store = LegacyPickleStore("3a009674153f7ee1f98219af69dc7a92/unitree_go2_bigoffice/lidar")
         data = store.find_closest_seek(10.0)
 
         # Create new recording (directory created on first save)
@@ -61,7 +75,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
     def __init__(self, name: str | Path, autocast: Callable[[Any], T] | None = None) -> None:
         """
         Args:
-            name: Data directory name (e.g. "unitree_go2_bigoffice/lidar") or absolute path.
+            name: A reference with the stream folder, a name below the data directory, or an absolute path.
             autocast: Optional function to transform data after loading (for replay).
                       E.g., `Odometry.from_msg`. Saving stores frames unchanged.
         """
@@ -73,6 +87,11 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         """Get root directory, creating on first write if needed."""
         path = Path(self._name)
         if not path.is_absolute():
+            # A published dataset is not generated here, and reading it needs no checkout.
+            if is_reference(path):
+                if for_write:
+                    raise PermissionError(f"Published recording {self._name} is read-only")
+                return get_data(self._name)
             path = get_generated_data_dir(self._name)
             if not for_write and not path.is_dir():
                 return get_data(self._name)
@@ -144,7 +163,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         for idx, filepath in enumerate(self._iter_files()):
             try:
                 with open(filepath, "rb") as f:
-                    raw = pickle.load(f)
+                    raw = _LegacyUnpickler(f).load()
 
                 # Handle both timed (timestamp, data) and non-timed (just data) formats
                 if isinstance(raw, tuple) and len(raw) == 2:
@@ -240,7 +259,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
             full_path = root_dir / Path(f"{name}.pickle")
 
         with open(full_path, "rb") as f:
-            data = pickle.load(f)
+            data = _LegacyUnpickler(f).load()
 
         # Legacy format: (timestamp, data) tuple
         if isinstance(data, tuple) and len(data) == 2:

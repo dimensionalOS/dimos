@@ -128,6 +128,8 @@ pub struct Config {
     /// Fixed frame clouds are registered and published in.
     #[validate(length(min = 1))]
     pub world_frame: String,
+    /// Odometry frame under a world_frame link moved only by occasional corrections: clouds take the latest correction and match their stamp from here down ("" = whole chain at the stamp).
+    pub odom_frame: String,
     /// Max stamp gap between a cloud and the transform used to register it (s).
     #[validate(range(exclusive_min = 0.0))]
     pub tf_match_tolerance_s: f64,

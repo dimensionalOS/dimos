@@ -7,49 +7,39 @@
     flake-utils.url = "github:numtide/flake-utils";
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
-    # The dimos messages these crates and their tests name, and what they include: one pin per file.
-    lcm-control_msgs-ControlValues = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/1e85f4214d5abaf0f5b331b5d80b88e72ad4dbba/dimos/messages/control_msgs/ControlValues.lcm"; flake = false; };
-    lcm-geometry_msgs-Point = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Point.lcm"; flake = false; };
-    lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Pose.lcm"; flake = false; };
-    lcm-geometry_msgs-PoseStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/PoseStamped.lcm"; flake = false; };
-    lcm-geometry_msgs-PoseWithCovariance = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/PoseWithCovariance.lcm"; flake = false; };
-    lcm-geometry_msgs-Quaternion = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Quaternion.lcm"; flake = false; };
-    lcm-geometry_msgs-Transform = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Transform.lcm"; flake = false; };
-    lcm-geometry_msgs-TransformStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/TransformStamped.lcm"; flake = false; };
-    lcm-geometry_msgs-Twist = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Twist.lcm"; flake = false; };
-    lcm-geometry_msgs-TwistWithCovariance = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/TwistWithCovariance.lcm"; flake = false; };
-    lcm-geometry_msgs-Vector3 = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Vector3.lcm"; flake = false; };
-    lcm-nav_msgs-Odometry = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/nav_msgs/Odometry.lcm"; flake = false; };
-    lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/CameraInfo.lcm"; flake = false; };
-    lcm-sensor_msgs-Imu = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/Imu.lcm"; flake = false; };
-    lcm-sensor_msgs-NavSatStatus = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/NavSatStatus.lcm"; flake = false; };
-    lcm-sensor_msgs-PointCloud2 = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/PointCloud2.lcm"; flake = false; };
-    lcm-sensor_msgs-PointField = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/PointField.lcm"; flake = false; };
-    lcm-sensor_msgs-RegionOfInterest = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/RegionOfInterest.lcm"; flake = false; };
-    lcm-std_msgs-Header = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/std_msgs/Header.lcm"; flake = false; };
-    lcm-std_msgs-String = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/std_msgs/String.lcm"; flake = false; };
-    lcm-std_msgs-Time = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/std_msgs/Time.lcm"; flake = false; };
-    lcm-tf2_msgs-TFMessage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/tf2_msgs/TFMessage.lcm"; flake = false; };
+    # Every message definition, which dimos-module-macros/build.rs embeds.
+    dimos-messages = { url = "github:dimensionalOS/dimos?dir=dimos/messages"; flake = false; };
   };
 
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, dimos-messages, ... }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
         own = nix-filter.lib { root = ./.; exclude = [ "target" "result" ]; };
-        # messages! and dimos-module-macros/build.rs read dimos .lcm files from dimos/messages: put each lcm-<package>-<Type> input there, beside native/rust as in the repo.
-        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
-          let parts = pkgs.lib.splitString "-" input;
-          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
-          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
+        # Nix 2.28.3 gives the whole repo for a folder input.
+        messages = if builtins.pathExists "${dimos-messages}/dimos/messages" then "${dimos-messages}/dimos/messages" else dimos-messages;
+        # dimos-module-macros/build.rs reads dimos/messages, so it sits beside native/rust as in the repo.
         src = pkgs.runCommand "dimos-native-rust-src" { } ''
-          mkdir -p $out/native
-          cp -r ${own} $out/native/rust && chmod -R u+w $out
-          ${addMessages "$out" inputs}
+          mkdir -p $out/native $out/dimos
+          cp -r ${own} $out/native/rust
+          cp -r ${messages} $out/dimos/messages
+          chmod -R u+w $out
         '';
 
-        crateOf = name:
+        # The USD test fixtures, from the data bucket. The first 32 digits of the archive's sha256 are its name there, and the HASH of tests/common/fixtures.rs.
+        usdFixtures = let
+          sha256 = "0ed7b0e1aa3a0d37f5f3379b3279dafc721be4da1367186a9746d4ee987079d8";
+          archive = pkgs.fetchurl { url = "https://dimos-data.s3.us-east-2.amazonaws.com/${builtins.substring 0 32 sha256}.tar.gz"; inherit sha256; };
+        in pkgs.runCommand "dimos_module_usd_fixtures" { } ''
+          mkdir $out && tar -xzf ${archive} -C $out --strip-components=1
+        '';
+
+        # The crates here, which are linted and tested; their dependencies are only built.
+        firstParty = [ "dimos-module" "dimos-module-macros" "dimos-usd" "dimos-hardware-loader" "usd-body-mask" ];
+
+        # The tests the build sandbox cannot run.
+        crateOf = name: { sandboxSkips ? [ ] }:
           let
             generated = crate2nix.tools.${system}.generatedCargoNix {
               inherit name src;
@@ -64,11 +54,9 @@
                     stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; };
                     # Its build.rs reads ../../../dimos/messages, so it builds from src's root rather than its own folder.
                     dimos-module-macros = _: { inherit src; workspace_member = "native/rust/dimos-module-macros"; };
-                    # Its tests' messages! find dimos/messages by walking up from the crate.
-                    dimos-module = _: { inherit src; workspace_member = "native/rust/dimos-module"; };
                   };
                 }) (crate // pkgs.lib.optionalAttrs
-                  (mode != null && pkgs.lib.hasPrefix "dimos-module" crate.crateName)
+                  (mode != null && builtins.elem crate.crateName firstParty)
                   ({
                     release = false;
                     extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
@@ -87,15 +75,30 @@
               runTests = true;
               testCrateFlags = [ "--list" ];
             };
-            # The Linux build sandbox has no multicast-capable interface, so the LCM loopback tests only run under plain `cargo test`.
-            tests = (buildOf (callWith "test")).override { runTests = true; testCrateFlags = [ "--skip" "lcm::multicast::loopback_tests" ]; };
+            # Tests run from a fresh copy of the source; the USD fixtures come from the fetch above.
+            tests = (buildOf (callWith "test")).override {
+              runTests = true;
+              testPreRun = "export CARGO_MANIFEST_DIR=$PWD DIMOS_MODULE_FIXTURES=${usdFixtures}";
+              testCrateFlags = pkgs.lib.concatMap (test: [ "--skip" test ]) sandboxSkips;
+            };
           };
 
-        module = crateOf "dimos-module";
-        macros = crateOf "dimos-module-macros";
+        crates = [
+          (crateOf "dimos-module" {
+            # The Linux build sandbox has no multicast-capable interface, so the LCM loopback tests only run under plain `cargo test`.
+            sandboxSkips = [ "lcm::multicast::loopback_tests" ];
+          })
+          (crateOf "dimos-module-macros" { })
+          (crateOf "dimos-usd" { })
+          (crateOf "dimos-hardware-loader" {
+            # LCM needs multicast, which the build sandbox has no network for; cargo test still runs it.
+            sandboxSkips = [ "parts_and_the_m20_are_fetched_over_lcm" ];
+          })
+          (crateOf "usd-body-mask" { })
+        ];
       in {
-        packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" [ module.lint macros.lint ];
-        packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" [ module.tests macros.tests ];
+        packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" (map (crate: crate.lint) crates);
+        packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" (map (crate: crate.tests) crates);
         checks.lint = self.packages.${system}.lint;
         checks.tests = self.packages.${system}.tests;
 
