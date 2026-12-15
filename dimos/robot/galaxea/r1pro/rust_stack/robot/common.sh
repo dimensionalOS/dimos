@@ -6,6 +6,9 @@ STACK=${R1PRO_RUST_STACK:-$HOME/.dimos/rust_stack}
 CURRENT=$STACK/current
 DIMOS=$CURRENT/dimos
 RUNS=$STACK/runs
+# can0's bit rates (nominal / data), as the vendor's start_hdas_r1pro.sh sets them.
+CAN0_BITRATE=1000000
+CAN0_DBITRATE=5000000
 # vendor_setup.sh starts the vendor stack the way this robot boots it.
 VENDOR_SETUP=$DIMOS/dimos/robot/galaxea/r1pro/vendor_setup.sh
 source "$VENDOR_SETUP"
@@ -78,7 +81,7 @@ can0_ok() {
     local details
     details=$(ip -details link show can0)
     grep -q 'state UP\|,UP' <<< "$details" && grep -q '<.*FD.*>' <<< "$details" \
-        && grep -q 'bitrate 1000000 ' <<< "$details" && grep -q 'dbitrate 5000000 ' <<< "$details"
+        && grep -q "bitrate $CAN0_BITRATE " <<< "$details" && grep -q "dbitrate $CAN0_DBITRATE " <<< "$details"
 }
 
 # The vendor's own can0 bring-up, line for line (start_hdas_r1pro.sh): pinmux, transceiver delay compensation, link.
@@ -89,7 +92,7 @@ can0_up() {
     sudo busybox devmem 0x0c303000 w 0xc400
     sudo bash -c "echo 0x600 > /sys/devices/platform/bus@0/c310000.mttcan/net/can0/tdc_offset"
     sudo ip link set down can0
-    sudo ip link set can0 type can bitrate 1000000 sample-point 0.875 dbitrate 5000000 dsample-point 0.875 berr-reporting on fd on restart-ms 100
+    sudo ip link set can0 type can bitrate "$CAN0_BITRATE" sample-point 0.875 dbitrate "$CAN0_DBITRATE" dsample-point 0.875 berr-reporting on fd on restart-ms 100
     sudo ifconfig can0 txqueuelen 65535
     sudo ip link set up can0 mtu 72
 }

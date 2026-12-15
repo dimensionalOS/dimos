@@ -61,6 +61,7 @@ from dimos.robot.galaxea.r1pro.config import (
     R1PRO_CHASSIS_LIDAR_HOST_IP,
     R1PRO_CHASSIS_LIDAR_IP,
     R1PRO_WRIST_COLOR_V4L2,
+    R1PRO_WRIST_FOURCC,
     R1PRO_WRIST_FPS,
     R1PRO_WRIST_FRAMES,
     R1PRO_WRIST_SIZE,
@@ -165,7 +166,7 @@ def _h264_cameras(bin_dir: Path | None) -> MetaBlueprint:
                 frame_id=R1PRO_WRIST_FRAMES[side],
                 width=R1PRO_WRIST_SIZE[0],
                 height=R1PRO_WRIST_SIZE[1],
-                fourcc="YUYV",
+                fourcc=R1PRO_WRIST_FOURCC,
                 fps=R1PRO_WRIST_FPS,
             )
         )

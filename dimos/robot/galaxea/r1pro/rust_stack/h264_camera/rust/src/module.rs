@@ -16,7 +16,7 @@
 
 use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
 use dimos_module::{native_config, Module, Output};
-use tracing::warn;
+use tracing::{error, warn};
 #[cfg(target_os = "linux")]
 use {
     crate::lcm_msgs::builtin_interfaces::Time,
@@ -96,19 +96,23 @@ fn run(config: &Config, output: &Output<CompressedVideo>, runtime: &tokio::runti
             .exists()
             .then(|| Watch::new(device, libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE));
         let failure = stream(config, output, runtime, &mut warned);
+        // Nothing signals an encoder's recovery, so stop and let the native-module host report the exit.
+        if let Failure::Encoder(message) = &failure {
+            error!(device = %config.device, error = %message, "encoder failed; stopping");
+            std::process::exit(1);
+        }
         if !warned {
-            warn!(device = %config.device, error = %failure.message(), "camera or encoder unavailable; waiting");
+            warn!(device = %config.device, error = %failure.message(), "camera unavailable; waiting");
             warned = true;
         }
-        let retry = Duration::from_secs_f64(config.retry_s);
-        match (failure, closed.flatten()) {
-            (_, _) if !device.exists() => wait_for_path(device),
+        match closed.flatten() {
+            _ if !device.exists() => wait_for_path(device),
             // Drop our own failed open's closes; retry_s bounds the wait in case the holder's close was dropped too.
-            (Failure::Camera(_), Some(closed)) => {
+            Some(closed) => {
                 closed.drain();
-                closed.wait(Some(retry));
+                closed.wait(Some(Duration::from_secs_f64(config.retry_s)));
             }
-            _ => std::thread::sleep(retry),
+            None => std::thread::sleep(Duration::from_secs_f64(config.retry_s)),
         }
     }
 }

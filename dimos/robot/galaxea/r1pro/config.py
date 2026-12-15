@@ -47,6 +47,8 @@ R1PRO_WRIST_FRAMES = {"left": "left_d405_link", "right": "right_d405_link"}
 # Default wrist size: one USB 3.0 controller can't carry both wrists' colour and depth above 640x480 at 30 fps.
 R1PRO_WRIST_SIZE = (640, 480)
 R1PRO_WRIST_FPS = 30
+# The wrist D405 colour node's pixel format (packed 4:2:2).
+R1PRO_WRIST_FOURCC = "YUYV"
 
 # First-pass chassis clearances for navigation; tune on the robot.
 R1PRO_CHASSIS_WIDTH_M = 0.65
