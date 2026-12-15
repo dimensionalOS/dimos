@@ -270,7 +270,8 @@ def _get_all_python_files(root: Path) -> Generator[Path, None, None]:
         children[:] = [
             name
             for name in children
-            if name != "__pycache__" and not (parent / name / "pyproject.toml").is_file()
+            if name not in ("__pycache__", "e2e_tests")
+            and not (parent / name / "pyproject.toml").is_file()
         ]
         for name in filenames:
             path = parent / name
@@ -363,3 +364,17 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
 
     assert blueprints == {"host-blueprint": "dimos.provider.contract:host_blueprint"}
     assert modules == {"host-contract": "dimos.provider.contract.HostContract"}
+
+
+def test_e2e_tests_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    fixture_dir = root / "e2e_tests" / "domain_isolation"
+    fixture_dir.mkdir(parents=True)
+    (fixture_dir / "domain_fixture.py").write_text(
+        "class ControlCoordinator(Module): pass\nalpha = ControlCoordinator.blueprint()\n"
+    )
+
+    blueprints, modules = _scan_for_blueprints(root)
+
+    assert blueprints == {}
+    assert modules == {}
