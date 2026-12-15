@@ -19,7 +19,6 @@ use std::path::Path;
 
 use crate::gsc_pgo::{ClosureEdgeEvent, CLOSURE_EDGE_RECORD_BYTES};
 use crate::mat3::{self, Mat3, Vec3};
-use crate::pointcloud::PointCloud;
 use crate::store::KeyFrames;
 use dimos_module::lcm_msgs::geometry_msgs::{Point, Quaternion};
 use dimos_module::lcm_msgs::nav_msgs::Odometry;

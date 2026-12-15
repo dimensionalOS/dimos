@@ -72,12 +72,12 @@ fn stamped_cloud(msg: &PointCloud2) -> TimedCloud {
 /// A keyframe's data time and body-frame cloud (None: no points).
 type TimedCloud = (f64, Option<Vec<[f32; 3]>>);
 
-/// The premap as it arrives: how many clouds GSC said follow, those in so far by time, and how many were in at the last ask.
+/// The premap as it arrives: how many clouds GSC said follow, those in so far by time, and whether any of it came since the last live keyframe.
 #[derive(Default)]
 struct PremapArrival {
     expected: Option<usize>,
     clouds: BTreeMap<u64, TimedCloud>,
-    at_last_request: Option<usize>,
+    heard_since_keyframe: bool,
 }
 
 #[derive(Module)]
@@ -134,9 +134,9 @@ impl ScanContextModule {
         self.latest_pressure = msg.data;
     }
 
-    /// Ask GSC for its premap (again).
+    /// Ask GSC for its premap (again), from scratch: its resend repeats the count and every cloud.
     async fn request_premap(&mut self) {
-        self.premap_arrival.at_last_request = Some(self.premap_arrival.clouds.len());
+        self.premap_arrival = PremapArrival::default();
         if let Err(e) = self.premap_request.publish(&Bool { data: true }).await {
             error!(error = %e, "premap_request failed to publish");
         }
@@ -153,6 +153,7 @@ impl ScanContextModule {
         }
         let count = usize::try_from(msg.data).unwrap_or(0);
         self.premap_arrival.expected = Some(count);
+        self.premap_arrival.heard_since_keyframe = true;
         if count == 0 {
             info!("GSC has no premap");
             self.pending_live.clear();
@@ -169,6 +170,7 @@ impl ScanContextModule {
         self.premap_arrival
             .clouds
             .insert(time.to_bits(), (time, cloud));
+        self.premap_arrival.heard_since_keyframe = true;
         self.index_premap_when_complete();
     }
 
@@ -210,9 +212,10 @@ impl ScanContextModule {
         let (time, cloud) = stamped_cloud(&msg);
         if self.premap_pending() {
             self.pending_live.push(cloud.clone());
-            // GSC is up (it sent this): ask again if nothing of the premap came since the last ask
-            let arrival = &self.premap_arrival;
-            if arrival.expected.is_none() || arrival.at_last_request == Some(arrival.clouds.len()) {
+            // GSC is up (it sent this): a premap that stalled for a whole keyframe (lost clouds, a bogus count) is asked for again
+            if self.premap_arrival.heard_since_keyframe {
+                self.premap_arrival.heard_since_keyframe = false;
+            } else {
                 self.request_premap().await;
             }
         }
