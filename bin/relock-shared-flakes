@@ -24,7 +24,8 @@ The rust crates need none of this: they are one cargo workspace, and a crate
 depends on the shared ones by path. What the workspace does need is
 crate-hashes.json beside the root Cargo.lock, which lets crate2nix fetch each
 git dependency at its one revision instead of every ref of its repository. This
-script keeps that file listing exactly the lock's git dependencies.
+script hashes each one again at the commit the lock pins, since a dependency on
+a branch keeps its key when the branch moves.
 
 Stdlib only, so it runs on a bare `python3` like the other bin/ scripts.
 """
@@ -273,18 +274,15 @@ def stale_crate_hashes() -> list[str]:
 
 
 def relock_crate_hashes() -> tuple[Path, bool, list[str]]:
-    """Make crate-hashes.json list exactly the workspace lock's git dependencies."""
-    if not stale_crate_hashes():
-        return CRATE_HASHES, False, []
-    recorded = _recorded_hashes()
+    """Make crate-hashes.json hold each git dependency's hash at the commit Cargo.lock pins."""
+    # Hashed afresh every time: a key names a branch or tag, not a commit, so a branch
+    # that moved keeps its key and a recorded hash would be the old commit's.
     try:
-        hashes = {
-            key: recorded.get(key) or _source_hash(package[2])
-            for package in _git_packages()
-            for key in [_hash_key(*package)]
-        }
+        hashes = {_hash_key(*package): _source_hash(package[2]) for package in _git_packages()}
     except RuntimeError as error:
         return CRATE_HASHES, False, [str(error)]
+    if hashes == _recorded_hashes():
+        return CRATE_HASHES, False, []
     # crate2nix diffs this file against what it would generate, byte for byte: every git
     # dependency, keys sorted, two-space indent, no final newline.
     CRATE_HASHES.write_text(json.dumps(hashes, indent=2, sort_keys=True))
