@@ -53,7 +53,7 @@ logger = setup_logger()
 class AiryConfig(NativeModuleConfig, HardwareModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/lidar/robosense/rust"
     executable: str = "result/bin/airy_native"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-robosense"
     stdin_config: bool = True
     usd: UsdModel = UsdModel.from_file(Path(__file__).parent / "assets" / "airy.usda")
     # The frames its sweeps and imu samples are stamped with, by role; imu_in_lidar_frame puts the samples in the lidar's.

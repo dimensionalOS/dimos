@@ -30,7 +30,7 @@ import requests
 LFS_URL = "https://lfs.dimensionalos.com/dimensionalOS/dimos"
 
 # Known fixture: a robot mesh. SHA + size match the LFS pointer file at
-# dimos/robot/deeprobotics/m20/assets/meshes/fr_hipx.usdc.
+# dimos/packages/m20/assets/meshes/fr_hipx.usdc.
 KNOWN_OID = "1e12308f38e748b701608dc3ca2896975488df5b234bd1b1fbb59124251ee628"
 KNOWN_SIZE = 382077
 
@@ -88,13 +88,13 @@ def test_known_object_roundtrip():
 
 
 def test_rust_and_python_read_the_same_usd_fixtures():
-    """The Rust flake, the Rust test helpers and the Python golden test each name the fixture archive.
+    """The Rust workspace, the Rust test helpers and the Python golden test each name the fixture archive.
 
-    native/rust/flake.nix holds all 64 digits of its SHA-256, the others the first 32.
+    native/rust/usd-fixtures.nix holds all 64 digits of its SHA-256, the others the first 32.
     """
     root = Path(__file__).parents[2]
-    flake = (root / "native/rust/flake.nix").read_text()
-    reference_hash = re.search(r'sha256 = "([0-9a-f]{64})";', flake).group(1)[:32]
+    fixtures = (root / "native/rust/usd-fixtures.nix").read_text()
+    reference_hash = re.search(r'sha256 = "([0-9a-f]{64})";', fixtures).group(1)[:32]
     helpers = sorted((root / "native/rust").glob("*/tests/common/fixtures.rs"))
     assert len(helpers) == 3
     for helper in helpers:

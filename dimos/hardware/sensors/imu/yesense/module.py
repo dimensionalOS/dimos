@@ -38,7 +38,7 @@ from dimos.robot.assets.model import UsdModel
 class YesenseImuConfig(NativeModuleConfig, HardwareModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/imu/yesense/rust"
     executable: str = "result/bin/yesense_imu"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-yesense-imu"
     stdin_config: bool = True
     usd: UsdModel = UsdModel.from_file(Path(__file__).parent / "assets" / "yesense.usda")
     # The frame its samples are stamped with, by role.

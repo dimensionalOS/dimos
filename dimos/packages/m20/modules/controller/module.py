@@ -194,7 +194,7 @@ class M20ControllerConfig(NativeModuleConfig, HardwareModuleConfig):
     shutdown_timeout: float = 15.0
     source_dir: str | None = "dimos/packages/m20/modules/controller/rust"
     executable: str = "result/bin/m20_controller_module"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-m20-controller"
     stdin_config: bool = True
     usd: UsdModel = Field(default_factory=m20_usd)
     # Each moving link on tf by its prim's name (fl_hipx, ...), as the links were named before its USD named its frames.

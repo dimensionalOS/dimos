@@ -41,7 +41,9 @@ from dimos.robot.assets.model import UsdModel
 class RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/camera/rockchip_h264/rust"
     executable: str = "result/bin/rockchip_h264_cameras"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = (
+        "nix build -L -f ../../../../../../native/rust dimos-rockchip-h264-cameras"
+    )
     stdin_config: bool = True
     # Both cameras where the M20 holds them, on the one mount the pair sits on.
     usd: UsdModel = UsdModel.from_file(

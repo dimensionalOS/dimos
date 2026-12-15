@@ -39,7 +39,7 @@ from dimos.packages.m20.utils.usd import M20_MOUNTS, airy_frame, mount_pose
 class M20DockDetectorConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/packages/m20/modules/controller/rust"
     executable: str = "result/bin/m20_dock_detector_module"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-m20-controller"
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
 
