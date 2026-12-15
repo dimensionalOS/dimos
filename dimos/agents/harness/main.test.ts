@@ -203,18 +203,28 @@ test("the agent runs with no DimOS at all: the model answers and runtime tool ca
   }
 });
 
-test("runtime loading wakes the MCP connection from backoff", { timeout: 30_000 }, async () => {
+test("a new run wakes the connection from backoff on its reported port", { timeout: 30_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "dimos-agent-retry-"));
   const cli = join(dir, "dimos");
   mkdirSync(join(dir, "runs"));
-  writeFileSync(cli, `#!/bin/sh\nprintf '%s\\n' '{"loaded":["HarnessRuntime","McpServer"],"already":[]}'\n`, {
-    mode: 0o755,
-  });
   const gatewayEnv = { ...env, DIMOS_CLI: cli, DIMOS_RUNS_DIR: join(dir, "runs") };
+  const install = parseDimosInstall(gatewayEnv);
+  const endpoint = new URL(install.mcpUrl);
+  endpoint.port = String(Number(endpoint.port) - 1);
+  const reportEndpoint = (url: URL): void => {
+    const result = { loaded: [], already: ["HarnessRuntime", "McpServer"], mcp_url: url.href };
+    writeFileSync(cli, `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(result)}'\n`, { mode: 0o755 });
+  };
+  reportEndpoint(endpoint);
+  const attempts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    attempts.push(url.href);
+    throw new TypeError("offline");
+  });
   const model = scriptedModel();
   const agent = await openAgent(
     {
-      install: parseDimosInstall(gatewayEnv),
+      install,
       models: model.models,
       storePath: join(dir, "agent.sqlite"),
       toolResultsDir: join(dir, "tool-results"),
@@ -239,7 +249,10 @@ test("runtime loading wakes the MCP connection from backoff", { timeout: 30_000 
         resolve(agent.connection.status.value);
       });
     });
-    agent.loader.trigger("tools_missing");
+    assert.equal(attempts.at(-1), env.DIMOS_MCP_URL);
+    const run = { run_id: "new", blueprint: "test", pid: process.pid, started_at: new Date().toISOString() };
+    writeFileSync(join(dir, "runs", "new.json"), JSON.stringify(run));
+    agent.runs.refresh();
     const status = await loaded;
     assert.equal(status.state, "connecting", "runtime readiness starts a connection without waiting for backoff");
     assert.ok(status.state === "connecting");
@@ -247,6 +260,14 @@ test("runtime loading wakes the MCP connection from backoff", { timeout: 30_000 
     const connecting = agent.connection.status.value;
     agent.connection.retryNow();
     assert.equal(agent.connection.status.value, connecting, "a readiness signal leaves an in-flight connection alone");
+    await until(() => agent.connection.status.value.state === "down", "the new connection attempt");
+    assert.equal(attempts.at(-1), endpoint.href);
+
+    reportEndpoint(install.mcpUrl);
+    agent.loader.trigger("tools_missing");
+    await until(() => attempts.at(-1) === install.mcpUrl.href, "the runtime tools check to switch ports");
+    agent.loader.trigger("tools_missing");
+    await until(() => agent.loader.status.value.state === "failed", "missing tools on the same port to back off");
   } finally {
     await agent.close(BACKGROUND_CONTEXT);
     rmSync(dir, { recursive: true, force: true });

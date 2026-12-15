@@ -35,7 +35,7 @@ from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys, set_domain_env
 from dimos.constants import CONFIG_DIR, DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.sources import global_environment_names
-from dimos.core.domain_id import default_domain_id
+from dimos.core.domain_id import resolve_workspace_dir
 from dimos.core.global_config import global_config
 from dimos.core.run_registry import REGISTRY_DIR
 
@@ -113,7 +113,7 @@ _forwarded("version", "Print the agent's version and build.")
 def load_cmd() -> None:
     """Ensure the relay bridge, HarnessRuntime and McpServer are running.
 
-    Prints one JSON line: {"loaded": [...], "already": [...]}.
+    Prints one JSON line with loaded, already and mcp_url.
     """
     # The runtime imports the porcelain and module stack; keep `dimos --help` fast.
     from dimos.agents.harness.runtime.load import main
@@ -375,10 +375,14 @@ def _node_environment(*, resolve_mcp: bool = True) -> dict[str, str]:
         except BlueprintConfigError as error:
             _fail(str(error))
 
-        # An implicit checkout default lets the loader adopt a later blueprint's domain.
+        # In this checkout the loader can rediscover a hosted run after its ID changes.
         domain = global_config.domain_id
         explicit_domain = "domain_id" in global_config.model_fields_set
-        if explicit_domain or domain != default_domain_id(DIMOS_PROJECT_ROOT):
+        if (
+            explicit_domain
+            or domain == ""
+            or resolve_workspace_dir() != resolve_workspace_dir(DIMOS_PROJECT_ROOT)
+        ):
             set_domain_env(environment, domain)
     return environment
 

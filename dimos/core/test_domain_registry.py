@@ -27,6 +27,7 @@ from dimos.agents.harness.runtime.load import mcp_server_url
 from dimos.agents.mcp.constants import DEFAULT_MCP_PORT, DEFAULT_MCP_URL, mcp_url
 from dimos.agents.mcp.mcp_adapter import McpAdapter, McpError
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
+from dimos.core.domain_id import default_domain_id
 from dimos.core.run_registry import REGISTRY_DIR, RunEntry, cleanup_stale, get_most_recent
 from dimos.utils.testing.domain_process import run_domain_probe, run_in_workspace
 
@@ -132,6 +133,25 @@ def _selected_runs() -> tuple[str, str, str]:
     newest = get_most_recent(alive_only=True)
     assert newest is not None
     return McpAdapter.from_run_entry().url, mcp_server_url(), newest.run_id
+
+
+def test_hosted_run_is_discovered_only_in_its_checkout(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    sub = checkout / "sub"
+    sub.mkdir()
+    hosted = "20261215-222000-beef-hosted"
+    url = mcp_url("127.0.0.1", DEFAULT_MCP_PORT + 1)
+    _entry(state, hosted, cwd=str(checkout), domain_id=hosted, mcp_url=url)
+
+    assert f"Run ID:    {hosted}" in _status(sub, state, "status")
+    env = {"XDG_STATE_HOME": str(state)}
+    assert run_domain_probe(_selected_runs, cwd=sub, env=env) == [url, url, hosted]
+    assert "No running" in _status(tmp_path, state, "status")
+    assert "No running" in _status(sub, state, "--domain-id", "other", "status")
+    _entry(state, "default", cwd=str(checkout), domain_id=default_domain_id(checkout))
+    assert "Run ID:    default" in _status(sub, state, "status")
 
 
 def _check_sibling_endpoint(sibling: str) -> None:

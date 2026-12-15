@@ -251,8 +251,8 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
   refreshTimer.unref();
   loader.status.subscribe((status) => {
     if (status.state === "loaded") {
-      connection.retryNow();
-      refreshCatalog();
+      connection.retryNow(new URL(status.result.mcp_url));
+      if (connection.status.value.state === "up") refreshCatalog();
     }
   });
   await intake.start(context);

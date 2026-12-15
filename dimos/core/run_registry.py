@@ -87,6 +87,13 @@ class RunEntry:
                     break
 
     @property
+    def has_automatic_domain(self) -> bool:
+        """Hosted runs use their run ID. Some blueprints select the empty domain."""
+        return self.domain_id == self.run_id or (
+            self.domain_pinned_by_blueprint and self.domain_id == ""
+        )
+
+    @property
     def registry_path(self) -> Path:
         return REGISTRY_DIR / f"{self.run_id}.json"
 
@@ -273,13 +280,7 @@ def get_most_recent(
 
 
 def workspace_pinned_domain(cwd: str | Path | None = None) -> str | None:
-    """Return ``""`` when a live run from this workspace pinned the unscoped namespace.
-
-    Blueprints for fixed-key onboard bridges and cross-machine pairs pin
-    ``domain_id=""`` in their blueprint config. Returning ``""`` lets unflagged
-    tools in the same checkout/worktree auto-bind to that run without affecting
-    explicit domains or other directories.
-    """
+    """Find the workspace's hosted or blueprint domain when its default is idle."""
     if not REGISTRY_DIR.is_dir():
         return None
     try:
@@ -291,15 +292,13 @@ def workspace_pinned_domain(cwd: str | Path | None = None) -> str | None:
     if any(run.domain_id == default_dom for run in runs):
         return None
     for run in reversed(runs):
-        if not run.domain_pinned_by_blueprint or run.domain_id != "" or not run.cwd:
-            continue
-        if _in_workspace(run.cwd, current_ws):
-            return ""
+        if run.has_automatic_domain and run.cwd and _in_workspace(run.cwd, current_ws):
+            return run.domain_id
     return None
 
 
 def adopt_workspace_pinned_domain(g: GlobalConfig) -> None:
-    """Bind an implicitly-defaulted GlobalConfig to this workspace's pinned-``""`` run."""
+    """Resolve the workspace domain again unless the caller selected one explicitly."""
     if "domain_id" in g.model_fields_set:
         return
     pinned = workspace_pinned_domain()

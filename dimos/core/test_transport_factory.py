@@ -14,13 +14,19 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
+import copy
 from pathlib import Path
 
 import pytest
 
-from dimos.core.coordination.module_coordinator import _coerce_transport_to_backend
+from dimos.core.coordination.module_coordinator import (
+    _coerce_transport_to_backend,
+    _materialize_transports,
+)
 from dimos.core.domain_id import dds_domain_id, lcm_url_for_domain
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.stream import TransportSpec
 from dimos.core.transport import (
     LCMTransport,
     ZenohTransport,
@@ -40,12 +46,14 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.String import String
+from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, QOS_NEVER_DROP
 from dimos.protocol.rpc.pubsubrpc import LCMRPC
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.ddsservice import DDSConfig
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.zenohservice import ZenohConfig
+from dimos.utils.testing.domain_modules import _Talker
 from dimos.utils.testing.domain_process import run_domain_probe
 
 LCM = GlobalConfig(transport="lcm", domain_id="")
@@ -187,6 +195,51 @@ def test_transport_factory_and_coercion_respect_lcm_domain_id(tmp_path: Path) ->
         cwd=tmp_path,
         env={"DIMOS_DOMAIN_ID": "alpha", "DIMOS_TRANSPORT": "lcm"},
     )
+
+
+@pytest.mark.parametrize("typed", [True, False], ids=["typed", "untyped"])
+@pytest.mark.parametrize("pinned", [False, True], ids=["implicit", "pinned"])
+def test_lcm_copies_follow_build_domain_and_wire_copies_keep_the_port(
+    monkeypatch: pytest.MonkeyPatch, typed: bool, pinned: bool
+) -> None:
+    monkeypatch.delenv("LCM_DEFAULT_URL", raising=False)
+    global_config.update(transport="lcm", domain_id="alpha")
+    original_url = lcm_url_for_domain("alpha")
+    kwargs = {"url": original_url} if pinned else {}
+    with ExitStack() as resources:
+        source: LCMTransport[String] | pLCMTransport[String]
+        source = (
+            LCMTransport("/chatter", String, **kwargs)
+            if typed
+            else pLCMTransport("/chatter", **kwargs)
+        )
+        resources.callback(source.stop)
+        cloned: LCMTransport[String] | pLCMTransport[String] = copy.deepcopy(source)
+        resources.callback(cloned.stop)
+        blueprint = (
+            _Talker.blueprint().transports({("chatter", String): source}).namespace("robot0")
+        )
+        key = ("robot0/chatter", String)
+        namespaced = blueprint.transport_map[key]
+        assert isinstance(namespaced, (LCMTransport, pLCMTransport))
+        resources.callback(namespaced.stop)
+        wire = encode(namespaced)
+        descriptor = TransportSpec.of(namespaced)
+
+        global_config.update(domain_id="beta")
+        built = _materialize_transports(blueprint, {})[key]
+        resources.callback(built.stop)
+        copied = _coerce_transport_to_backend(cloned)
+        resources.callback(copied.stop)
+        expected = original_url if pinned else lcm_url_for_domain("beta")
+        assert isinstance(built, (LCMTransport, pLCMTransport))
+        assert isinstance(copied, (LCMTransport, pLCMTransport))
+        assert built.lcm.config.url == copied.lcm.config.url == expected
+        assert built.cbor_encode()["topic"] == "/robot0/chatter"
+        for restored in (decode(wire), descriptor.build()):
+            resources.callback(restored.stop)
+            assert isinstance(restored, (LCMTransport, pLCMTransport))
+            assert restored.lcm.config.url == original_url
 
 
 def _check_lcm_transports() -> None:

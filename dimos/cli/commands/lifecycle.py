@@ -714,7 +714,7 @@ def restart(
     # another directory never moves the stack onto the caller's directory domain.
     if entry.cwd and Path(entry.cwd).is_dir():
         os.chdir(entry.cwd)
-    if entry.domain_pinned_by_blueprint:
+    if entry.has_automatic_domain:
         set_domain_env(os.environ, None)
     elif entry.domain_id is not None and not _argv_has_domain_flag(entry.original_argv):
         set_domain_env(os.environ, entry.domain_id)

@@ -45,6 +45,22 @@ async function until(
   return connection.status.value;
 }
 
+test("a changed endpoint replaces both a live client and an unfinished handshake", async (t) => {
+  const system = dimos();
+  if (system === null) return t.skip("no .venv in the checkout");
+  const url = system.install.mcpUrl;
+  const connection = new DimosConnection({ url, connectTimeoutMs: 5_000, maxBackoffMs: 5_000, report: () => {} });
+  t.after(() => connection.close());
+  connection.start();
+  assert.equal((await until(connection, (s) => s.state === "up", 10_000)).state, "up");
+
+  connection.retryNow(new URL("/old", url));
+  assert.equal(connection.status.value.state, "connecting");
+  connection.retryNow(url);
+  const result = await connection.callTool("echo", { text: "new" }, { caller: null, timeoutMs: 10_000 });
+  assert.deepEqual(result.content, [{ type: "text", text: "new" }]);
+});
+
 test(
   "the link holds through a long call, recovers from a restart with calls in flight, and goes down when DimOS stops",
   { timeout: 300_000 },

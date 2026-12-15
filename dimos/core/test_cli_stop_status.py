@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -27,11 +28,14 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.core import log_viewer, run_registry
+from dimos.core.global_config import global_config
 from dimos.core.run_registry import RunEntry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
 
 _OLDER_RUN_ID = "20261112-100000-aaaa-test"
@@ -240,6 +244,33 @@ class TestStopCLI:
 
 class TestRestartCLI:
     """Tests for `dimos restart` command."""
+
+    def test_hosted_restart_does_not_export_the_old_run_domain(
+        self,
+        sleeper: Callable[[], subprocess.Popen[bytes]],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(os, "environ", {})
+        global_config.model_fields_set.discard("domain_id")
+        proc = sleeper()
+        _entry(
+            _OLDER_RUN_ID,
+            proc.pid,
+            cwd=str(tmp_path),
+            domain_id=_OLDER_RUN_ID,
+            original_argv=["dimos", "run", "test"],
+        )
+        execute = mocker.patch.object(os, "execv")
+
+        result = CliRunner().invoke(main, ["restart"])
+
+        assert result.exit_code == 0, result.output
+        assert proc.wait(timeout=10) == -signal.SIGTERM
+        assert execute.call_args.args[1][-2:] == ["run", "test"]
+        assert "DIMOS_DOMAIN_ID" not in os.environ
 
     def test_restart_missing_domain_leaves_sibling_running(
         self, sleeper: Callable[[], subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch

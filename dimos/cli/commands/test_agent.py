@@ -24,12 +24,13 @@ from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
 from dimos.agents.harness.runtime.load import mcp_server_url
-from dimos.agents.mcp.constants import DEFAULT_MCP_URL
+from dimos.agents.mcp.constants import DEFAULT_MCP_PORT, DEFAULT_MCP_URL, mcp_url
 from dimos.cli import environment
 from dimos.cli.commands import agent
 from dimos.cli.commands.agent import _build
 from dimos.cli.dimos import main
 from dimos.core import run_registry
+from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
 from dimos.core.run_registry import RunEntry
@@ -51,6 +52,19 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def exec_node(mocker: MockerFixture) -> MagicMock:
     mocker.patch.object(agent, "_node_argv", side_effect=lambda args: ["node", "cli.js", *args])
     return mocker.patch.object(os, "execve", side_effect=SystemExit(0))
+
+
+@pytest.fixture
+def local_run(checkout: Path) -> RunEntry:
+    return RunEntry(
+        run_id="local",
+        pid=os.getpid(),
+        blueprint="test",
+        started_at="now",
+        log_dir=str(checkout / "logs"),
+        cwd=str(checkout),
+        domain_id=default_domain_id(checkout),
+    )
 
 
 @pytest.fixture
@@ -103,6 +117,33 @@ def test_gateway_commands_refuse_another_runs_endpoint(
     assert result.exit_code == 1
     assert "held by another DimOS run" in result.output
     exec_node.assert_not_called()
+
+
+@pytest.mark.usefixtures("foreign_endpoint")
+def test_gateway_host_setting_uses_the_saved_port(
+    local_run: RunEntry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MCPSERVER__HOST", "127.0.0.1")
+    with pytest.raises(BlueprintConfigError, match="held by another DimOS run"):
+        mcp_server_url()
+
+    local_run.mcp_url = mcp_url("localhost", DEFAULT_MCP_PORT + 1)
+    local_run.save()
+
+    assert agent._node_environment()["DIMOS_MCP_URL"] == mcp_url("127.0.0.1", DEFAULT_MCP_PORT + 1)
+    monkeypatch.setenv("MCPSERVER__PORT", str(DEFAULT_MCP_PORT + 2))
+    assert mcp_server_url() == mcp_url("127.0.0.1", DEFAULT_MCP_PORT + 2)
+
+
+def test_gateway_rejects_a_saved_endpoint_on_another_host(
+    local_run: RunEntry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MCPSERVER__HOST", "127.0.0.1")
+    local_run.mcp_url = mcp_url("192.0.2.10", DEFAULT_MCP_PORT + 1)
+    local_run.save()
+
+    with pytest.raises(BlueprintConfigError, match="192.0.2.10"):
+        mcp_server_url()
 
 
 @pytest.mark.usefixtures("foreign_endpoint")
@@ -162,20 +203,26 @@ def test_gateway_forwards_external_workspace_domain(
     assert child["DIMOS_DOMAIN_ID"] == default_domain_id(tmp_path)
 
 
-def test_gateway_leaves_checkout_default_implicit_until_a_blueprint_pins_it(checkout: Path) -> None:
+def test_gateway_leaves_checkout_default_implicit_until_a_blueprint_pins_it(
+    local_run: RunEntry,
+) -> None:
     assert "DIMOS_DOMAIN_ID" not in agent._node_environment()
-    RunEntry(
-        run_id="pinned",
-        pid=os.getpid(),
-        blueprint="test",
-        started_at="now",
-        log_dir=str(checkout / "logs"),
-        cwd=str(checkout),
-        domain_id="",
-        domain_pinned_by_blueprint=True,
-    ).save()
+    local_run.domain_id = ""
+    local_run.domain_pinned_by_blueprint = True
+    local_run.save()
 
     assert agent._node_environment()["DIMOS_DOMAIN_ID"] == ""
+
+
+def test_gateway_leaves_the_hosted_domain_implicit_for_restarts(local_run: RunEntry) -> None:
+    local_run.domain_id = local_run.run_id
+    local_run.mcp_url = mcp_url("127.0.0.1", DEFAULT_MCP_PORT + 1)
+    local_run.save()
+
+    child = agent._node_environment()
+
+    assert child["DIMOS_MCP_URL"] == local_run.mcp_url
+    assert "DIMOS_DOMAIN_ID" not in child
 
 
 def test_build_waits_out_another_build_before_using_the_tree(tmp_path: Path, mocker) -> None:

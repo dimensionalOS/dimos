@@ -86,13 +86,17 @@ class AgentEndpointTests(DomainLab):
             )
             self.assertNotEqual(refused.returncode, 0, refused.stdout)
             self.assertIn("held by another DimOS run", refused.stdout)
-            loaded = self.client("load", cwd=self.alpha)
+            host_only = {"MCPSERVER__HOST": "127.0.0.1"}
+            loaded = self.client("load", cwd=self.alpha, env=host_only)
             self.assertEqual(loaded["loaded"], ["McpServer"])
             self.assertCountEqual(loaded["already"], ["WorkspaceIdentity", "HarnessRuntime"])
             own_url = self.client("served-url", cwd=self.alpha)
             self.assertNotEqual(own_url, sibling_url)
+            self.assertEqual(loaded["mcp_url"], own_url)
             self.assertEqual(entries(), {str(self.alpha): own_url, str(self.beta): sibling_url})
             self.assertEqual(self.client("launcher-url", cwd=self.alpha), own_url)
+            self.assertEqual(self.client("launcher-url", cwd=self.alpha, env=host_only), own_url)
+            self.assertEqual(self.client("load", cwd=self.alpha, env=host_only)["mcp_url"], own_url)
             for cwd, env, marker in (
                 (self.alpha, {}, "A-ONLY"),
                 (self.beta, sibling_env, "B-ONLY"),

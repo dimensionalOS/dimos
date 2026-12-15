@@ -47,9 +47,11 @@ class LoadResult:
     """Class names this call ran."""
     already: list[str]
     """Class names that were running."""
+    mcp_url: str
+    """Endpoint to use for this run."""
 
     def to_json(self) -> dict[str, JSON]:
-        return {"loaded": list(self.loaded), "already": list(self.already)}
+        return {"loaded": list(self.loaded), "already": list(self.already), "mcp_url": self.mcp_url}
 
 
 def _configured_blueprint(blueprint: Blueprint) -> Blueprint:
@@ -73,7 +75,7 @@ def mcp_server_url() -> str:
     (atom,) = mcp_server_blueprint().active_blueprints
     config = McpServerConfig(**atom.kwargs)
     default_url = mcp_url(config.host, config.port)
-    if "host" not in atom.kwargs and "port" not in atom.kwargs:
+    if "port" not in atom.kwargs:
         adopt_workspace_pinned_domain(global_config)
         target_domain = global_config.domain_id
         scoped_runs = narrow_to_workspace(
@@ -86,7 +88,15 @@ def mcp_server_url() -> str:
         runs = [run for run in scoped_runs if run.mcp_url]
         entry = select_run(runs, domain_id=target_domain)
         if entry is not None and entry.mcp_url:
-            return entry.mcp_url
+            if "host" not in atom.kwargs:
+                return entry.mcp_url
+            dialed = mcp_url(config.host, urlsplit(entry.mcp_url).port or config.port)
+            if not _reaches(dialed, entry.mcp_url):
+                raise BlueprintConfigError(
+                    f"MCPSERVER__HOST={config.host} does not match the running McpServer "
+                    f"at {entry.mcp_url}."
+                )
+            return dialed
         scoped_ids = {run.run_id for run in scoped_runs}
         other_runs = [run for run in list_runs(alive_only=True) if run.run_id not in scoped_ids]
         for other in other_runs:
@@ -141,6 +151,7 @@ def load() -> LoadResult:
     try:
         modules = app.list_modules()
         running = {info.class_name for info in modules}
+        dialed = None
         if McpServer.__name__ in running:
             served = app.find_module_by_spec(McpServerSpec).mcp_url()
             dialed = mcp_server_url()
@@ -176,10 +187,11 @@ def load() -> LoadResult:
                 if cls.__name__ in {info.class_name for info in app.list_modules()}:
                     app.unload(cls)
                 raise
-            if cls is McpServer:
-                _record_run_mcp_url(str(app.find_module_by_spec(McpServerSpec).mcp_url()))
             loaded.append(cls.__name__)
-        return LoadResult(loaded, already)
+        if dialed is None:
+            dialed = app.find_module_by_spec(McpServerSpec).mcp_url()
+            _record_run_mcp_url(dialed)
+        return LoadResult(loaded, already, dialed)
     finally:
         app.stop()
 
