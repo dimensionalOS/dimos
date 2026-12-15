@@ -90,9 +90,11 @@ fn new_keyframe_goes_out_once_per_keyframe_with_its_raw_pose_and_box() {
         pgo.committed_closures(),
         false,
         1.0,
+        "map",
         "odom",
     );
     let msg = first.new_keyframe.expect("the first keyframes");
+    assert_eq!(msg.header.frame_id, "odom", "raw odometry poses");
     assert_eq!(msg.keyframes.len(), 2);
     let second = &msg.keyframes[1];
     assert_eq!((second.node_id, second.ts), (1, 3.0));
@@ -106,6 +108,7 @@ fn new_keyframe_goes_out_once_per_keyframe_with_its_raw_pose_and_box() {
             pgo.committed_closures(),
             false,
             2.0,
+            "odom",
             "odom"
         )
         .new_keyframe
@@ -119,6 +122,7 @@ fn new_keyframe_goes_out_once_per_keyframe_with_its_raw_pose_and_box() {
             pgo.committed_closures(),
             false,
             3.0,
+            "odom",
             "odom",
         )
         .new_keyframe
@@ -136,11 +140,19 @@ fn pose_graph_goes_out_only_when_asked() {
             pgo.committed_closures(),
             false,
             1.0,
+            "odom",
             "odom"
         )
         .pose_graph
         .is_none());
-    let asked = outputs.step(pgo.key_poses(), pgo.committed_closures(), true, 1.0, "odom");
+    let asked = outputs.step(
+        pgo.key_poses(),
+        pgo.committed_closures(),
+        true,
+        1.0,
+        "odom",
+        "odom",
+    );
     let path = asked.pose_graph.expect("asked for");
     assert_eq!(path.poses.len(), 2);
     assert!((path.poses[1].pose.position.x - 1.2).abs() < 1e-9);
@@ -149,7 +161,14 @@ fn pose_graph_goes_out_only_when_asked() {
 /// One step of `outputs` on `pgo`'s graph: its loop_closure_event, if any.
 fn event(outputs: &mut GraphOutputs, pgo: &GscPgo, ts: f64) -> Option<LoopClosureEvent> {
     outputs
-        .step(pgo.key_poses(), pgo.committed_closures(), false, ts, "odom")
+        .step(
+            pgo.key_poses(),
+            pgo.committed_closures(),
+            false,
+            ts,
+            "odom",
+            "odom",
+        )
         .loop_closure_event
 }
 

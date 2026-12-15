@@ -116,8 +116,11 @@ pub fn encode_icp(icp: &IcpResult) -> Vec<f64> {
     v
 }
 
-/// Where `encode_icp_logged` puts the iterations, after `encode_icp`'s 15 values.
-const ITERATIONS_AT: usize = 15;
+/// `encode_icp`'s length: converged, the 3x3 rotation, the translation, fitness and overlap.
+const ICP_LEN: usize = 1 + std::mem::size_of::<Mat3>() / std::mem::size_of::<f64>() + 3 + 2;
+
+/// Where `encode_icp_logged` puts the iterations, after `encode_icp`'s values.
+const ITERATIONS_AT: usize = ICP_LEN;
 
 /// Where `encode_icp_logged` puts the stop reason.
 const STOP_AT: usize = ITERATIONS_AT + 1;

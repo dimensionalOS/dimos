@@ -150,7 +150,7 @@ impl Worker {
             .map_or(0.0, |d| d.as_secs_f64());
         self.publish_tf(&mat3::identity(), &[0.0; 3], now, &frame_id, &odom_frame);
 
-        let publisher = GraphPublisher::spawn(&self, frame_id.clone());
+        let publisher = GraphPublisher::spawn(&self, frame_id.clone(), odom_frame.clone());
         // progress already sent on debug_log / closure_edges
         let mut pressure_sent = 0usize;
         let mut closures_logged = 0usize;

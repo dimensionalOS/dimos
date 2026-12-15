@@ -39,7 +39,7 @@ pub(crate) struct GraphPublisher {
 }
 
 impl GraphPublisher {
-    pub(crate) fn spawn(worker: &Worker, frame_id: String) -> GraphPublisher {
+    pub(crate) fn spawn(worker: &Worker, frame_id: String, odom_frame: String) -> GraphPublisher {
         let pending: PendingPublish = Arc::default();
         let shared = Arc::clone(&pending);
         let (pose_graph, loop_closure_event) =
@@ -74,8 +74,14 @@ impl GraphPublisher {
                         pose_graph_requested,
                         ts,
                     } = next;
-                    let messages =
-                        outputs.step(&keys, &closures, pose_graph_requested, ts, &frame_id);
+                    let messages = outputs.step(
+                        &keys,
+                        &closures,
+                        pose_graph_requested,
+                        ts,
+                        &frame_id,
+                        &odom_frame,
+                    );
                     if let Some(records) = &messages.new_keyframe {
                         publish(
                             &|| {
