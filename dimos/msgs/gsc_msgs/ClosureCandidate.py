@@ -173,32 +173,3 @@ class ClosureCandidate(Timestamped):
             match_map=msg.match_map,
             ts=msg.header.stamp.sec + msg.header.stamp.nsec / 1e9,
         )
-        offset += struct.calcsize(layout)
-        inlier_probability, match_map = math.nan, ""
-        if offset + 8 <= len(buf):
-            (inlier_probability,) = struct.unpack_from(">d", buf, offset)
-            offset += 8
-        if offset + 4 <= len(buf):
-            (length,) = struct.unpack_from(">I", buf, offset)
-            offset += 4
-            match_map = buf[offset : offset + length].decode("utf-8")
-        guess = Pose()
-        guess.position = Vector3(px, py, pz)
-        guess.orientation = Quaternion(qx, qy, qz, qw)
-        return cls(
-            source=source,
-            query_time=query_time,
-            match_time=match_time,
-            guess=guess,
-            guess_covariance=guess_covariance,
-            score=score,
-            look_alikes=look_alikes,
-            distinctiveness=distinctiveness,
-            rank=rank,
-            proposed=bool(proposed),
-            guess_yaw=guess_yaw,
-            walked=walked,
-            inlier_probability=inlier_probability,
-            match_map=match_map,
-            ts=ts,
-        )
