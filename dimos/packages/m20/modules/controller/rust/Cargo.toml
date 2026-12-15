@@ -48,7 +48,7 @@ ecan = ["dep:m20-ecan", "dep:m20-battery"]
 # passive inputs (shim stream, DDS sniffer, journal) and the shadow log; never with "ecan" on the robot
 shadow = []
 # the dimos native module: motor-bus owner, publishing, cmd_vel into the policy
-module = ["ecan", "dep:dimos-module", "dep:dimos-hardware-loader", "dep:lcm-msgs", "dep:tokio", "dep:validator"]
+module = ["ecan", "dep:dimos-module", "dep:dimos-hardware-loader", "dep:tokio", "dep:validator"]
 
 [dependencies]
 anyhow = "1"
@@ -62,7 +62,6 @@ m20-ecan = { version = "0.3.3", optional = true }
 m20-battery = { version = "0.3.3", optional = true }
 dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc", optional = true }
 dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc", optional = true }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
 tracing = "0.1"
 validator = { version = "0.21", features = ["derive"], optional = true }

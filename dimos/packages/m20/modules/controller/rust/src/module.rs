@@ -31,10 +31,10 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use dimos_module::lcm_msgs::geometry_msgs::{PoseStamped, Twist, Vector3};
+use dimos_module::lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
+use dimos_module::lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32, UInt8MultiArray};
 use dimos_module::{native_config, Input, Module, Output};
-use lcm_msgs::geometry_msgs::{PoseStamped, Twist, Vector3};
-use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
-use lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32, UInt8MultiArray};
 use m20_ecan::Direction;
 use tokio::sync::watch;
 use tracing::{info, warn};

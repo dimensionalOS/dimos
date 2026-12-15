@@ -14,8 +14,8 @@
 
 //! Motor-bus records to dimos messages: URDF-named JointStates and per-pack / combined BatteryStates.
 
-use lcm_msgs::sensor_msgs::{BatteryState, JointState};
-use lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::sensor_msgs::{BatteryState, JointState};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use m20_battery::BatteryPack;
 use m20_ecan::{Calibration, JointCommand, JointId};
 

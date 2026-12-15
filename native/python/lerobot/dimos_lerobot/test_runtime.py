@@ -15,6 +15,8 @@
 """Behavior tests for the isolated LeRobot runtime."""
 
 from collections.abc import Callable, Iterator
+import json
+from pathlib import Path
 from threading import Event, Thread
 import time
 from typing import Any, Protocol
@@ -784,3 +786,23 @@ def test_stopping_inactive_policy_leaves_planner_trajectory_alone(
     held.right_grip = True
     module._on_teleop_buttons(held)
     control.cancel_trajectory.assert_not_called()
+
+
+def test_a_checkpoint_config_on_disk_loads(tmp_path: Path) -> None:
+    """The other tests replace the config load, so they cannot see it fail."""
+    config = {
+        "type": "act",
+        "input_features": {
+            "observation.images.wrist": {"type": "VISUAL", "shape": [3, 480, 640]},
+            "observation.state": {"type": "STATE", "shape": [7]},
+        },
+        "output_features": {"action": {"type": "ACTION", "shape": [7]}},
+        "device": "cpu",
+    }
+    (tmp_path / "config.json").write_text(json.dumps(config))
+
+    loaded = PreTrainedConfig.from_pretrained(tmp_path)
+
+    assert loaded.type == "act"
+    assert loaded.input_features is not None
+    assert loaded.input_features["observation.state"].shape == (7,)

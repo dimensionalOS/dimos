@@ -622,30 +622,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-hardware-loader"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc#984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc"
-dependencies = [
- "dimos-module",
- "dimos-usd",
- "openusd",
- "openusd-schemas",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "dimos-m20-controller"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dimos-hardware-loader",
  "dimos-module",
  "flate2",
- "lcm-msgs",
  "libc",
  "m20-battery",
  "m20-ecan",
@@ -656,13 +638,14 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "tract-onnx",
+ "usd-point-mask",
  "validator",
 ]
 
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc#984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc"
+source = "git+https://github.com/dimensionalOS/dimos?rev=b6c75b7d2a6744a455edd9387f0f7a8450230865#b6c75b7d2a6744a455edd9387f0f7a8450230865"
 dependencies = [
  "async-channel",
  "byteorder",
@@ -684,19 +667,12 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc#984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc"
+source = "git+https://github.com/dimensionalOS/dimos?rev=b6c75b7d2a6744a455edd9387f0f7a8450230865#b6c75b7d2a6744a455edd9387f0f7a8450230865"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "dimos-usd"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc#984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc"
-dependencies = [
- "openusd",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
@@ -1544,14 +1520,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
-name = "lcm-msgs"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2020,7 +1988,6 @@ version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb4814d6ad33935128eb8e28027ccbdcabd5343768d0a80b712988cf7f56e9af"
 dependencies = [
- "bitflags 2.13.2",
  "derive_more",
  "openusd",
  "openusd-build",
@@ -2897,17 +2864,6 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
-]
-
-[[package]]
-name = "sha2"
-version = "0.10.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest",
 ]
 
 [[package]]
@@ -3838,6 +3794,16 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "usd-point-mask"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9dce34ad996489951d5e89801286d05fa69f6ba7f3b8c5e7f552b1dfc02cce7"
+dependencies = [
+ "openusd",
+ "openusd-schemas",
 ]
 
 [[package]]

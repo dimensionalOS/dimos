@@ -15,10 +15,10 @@
 //! RoboSense Airy native module: one raw PointCloud2 per sweep (x, y, z, intensity, offset_time, ring) and its IMU.
 
 use crate::watchdog::{self, HttpReboot, Policy, PowerCycle};
+use dimos_module::lcm_msgs::geometry_msgs::{Quaternion, Vector3};
+use dimos_module::lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::{native_config, Builder, Frames, Module, ModuleTrait, Output};
-use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
-use lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
 use robosense_airy::{
     DecoderConfig, FilterConfig, ImuSample, Scan, Sensor, SensorConfig, SplitMode, StopHandle,
 };
@@ -154,14 +154,14 @@ impl Config {
 
 /// Asks for the lidar's power cycle on `lidar_command` (the M20's ctrlmcu module switches it).
 struct PublishPowerCycle {
-    output: Output<lcm_msgs::std_msgs::String>,
+    output: Output<dimos_module::lcm_msgs::std_msgs::String>,
     frame_id: String,
     handle: Handle,
 }
 
 impl PowerCycle for PublishPowerCycle {
     fn power_cycle(&self) -> Result<(), String> {
-        let message = lcm_msgs::std_msgs::String {
+        let message = dimos_module::lcm_msgs::std_msgs::String {
             data: format!("{} cycle", self.frame_id),
         };
         self.handle
@@ -174,7 +174,7 @@ pub struct Airy {
     lidar: Output<PointCloud2>,
     imu: Output<Imu>,
     /// "<lidar frame id> cycle" when the no-scan watchdog wants the lidar's power cycled.
-    lidar_command: Output<lcm_msgs::std_msgs::String>,
+    lidar_command: Output<dimos_module::lcm_msgs::std_msgs::String>,
     /// Its USD's frame ids by role: lidar_link and imu_link.
     frames: Frames,
     config: Config,
@@ -200,7 +200,10 @@ impl Module for Airy {
         Airy {
             lidar: builder.output("lidar", PointCloud2::encode),
             imu: builder.output("imu", Imu::encode),
-            lidar_command: builder.output("lidar_command", lcm_msgs::std_msgs::String::encode),
+            lidar_command: builder.output(
+                "lidar_command",
+                dimos_module::lcm_msgs::std_msgs::String::encode,
+            ),
             frames: builder.frames(),
             config,
             stopper: None,

@@ -13,8 +13,8 @@
 // limitations under the License.
 //! The cameras' intrinsics (raw, and deskewed).
 
-use lcm_msgs::sensor_msgs::{CameraInfo, RegionOfInterest};
-use lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::sensor_msgs::{CameraInfo, RegionOfInterest};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use rockchip_h264::deskew::{Intrinsics, Model, Output, Projection};
 
 /// The capture's camera: centered, focal length scaled from one calibrated at `focal_length_width_px` wide.

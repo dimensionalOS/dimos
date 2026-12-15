@@ -16,9 +16,9 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use dimos_module::lcm_msgs::geometry_msgs::Vector3;
+use dimos_module::lcm_msgs::sensor_msgs::Imu;
 use dimos_module::{native_config, Frames, Module, Output};
-use lcm_msgs::geometry_msgs::Vector3;
-use lcm_msgs::sensor_msgs::Imu;
 use tokio::runtime::Handle;
 use tracing::{info, warn};
 use yesense_imu::{DecoderConfig, Imu as YesenseDevice};
