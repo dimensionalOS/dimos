@@ -186,6 +186,7 @@ class G1HolosomaTask(BaseControlTask):
                 self.connection.ready_for_control,
                 self.localization.problem,
                 self.effort_bounds[:, 1],
+                self.position_bounds,
             )
             if config.commissioning
             else None
@@ -207,7 +208,9 @@ class G1HolosomaTask(BaseControlTask):
                 )
             setup_models(self.config.model_directory, variants=[self.config.variant], check=True)
             self.tracker = Tracker(
-                model_path(self.config.variant, self.config.model_directory), self.config.variant
+                model_path(self.config.variant, self.config.model_directory),
+                self.config.variant,
+                backend=self.config.backend,
             )
             order = [self.tracker.contract.dof_names.index(name) for name in JOINT_NAMES]
             self.default_q = np.asarray(self.tracker.contract.default_joint_pos)[order]
@@ -223,8 +226,12 @@ class G1HolosomaTask(BaseControlTask):
                         "Learned references require the pinned pelvis-anchor contract"
                     )
                 self.learned = LearnedMotionStream(
-                    self.config.reference_planner_path, cpu_simulation=True
+                    self.config.reference_planner_path, cpu_simulation=self.config.simulation
                 )
+                if not self.config.simulation:
+                    self.learned.warm_up(
+                        np.r_[0.0, 0.0, DEFAULT_HEIGHT, 1.0, 0.0, 0.0, 0.0, self.default_q]
+                    )
             self.phase = "initializing" if self.config.auto_arm else "unarmed"
             self.active = True
             return True
@@ -250,10 +257,22 @@ class G1HolosomaTask(BaseControlTask):
             mode=ControlMode.SERVO_POSITION,
         )
 
+    def previewing_drive(self) -> bool:
+        """Only the writer-free onboard deployment may publish candidate PD frames."""
+        return (
+            self.config.commissioning == "shadow"
+            and self.learned is not None
+            and self.dry_run
+            and self.phase == "control"
+            and self.active
+            and self.state_seen
+            and self.fault_reason is None
+        )
+
     def can_command(self) -> bool:
         with self.lock:
             if not self.config.simulation and (
-                self.config.commissioning != "supported_stand"
+                self.config.commissioning not in ("supported_stand", "operator")
                 or self.dry_run
                 or self.phase not in ("initializing", "control")
             ):
@@ -323,13 +342,18 @@ class G1HolosomaTask(BaseControlTask):
                 duration = (
                     self.config.default_ramp_seconds if ramp_seconds is None else ramp_seconds
                 )
+                direct = self.preview.mode == "operator" and self.phase == "unarmed"
                 self.reason = self.preview.activate(
                     duration,
-                    armed=self.dry_run and self.phase == "control" and self.fault_reason is None,
+                    armed=self.dry_run
+                    and (direct or self.phase == "control")
+                    and self.fault_reason is None,
                     measured=self.current_q,
                 )
                 if self.reason:
                     return False
+                self.preview.start_policy = direct
+                self.phase = "control"
                 self.dry_run = False
                 self.reason = None
                 return True
@@ -377,6 +401,8 @@ class G1HolosomaTask(BaseControlTask):
         """Freeze reference progress without changing alignment or clearing policy history."""
         with self.lock:
             self._cancel_program("Operator stopped motion")
+            if self.preview and (self.preview.start_policy or self.preview.checking):
+                self.preview.reset("Operator cancelled activation")
             if self.global_reference is not None:
                 self.global_reference.clear_drive()
             if self.learned_active:
@@ -410,10 +436,22 @@ class G1HolosomaTask(BaseControlTask):
                 else "Holding the last dense reference"
             )
 
+    def _drive_enabled(self) -> bool:
+        if self.preview is None:
+            return True
+        if self.previewing_drive():
+            return True
+        return (
+            self.config.commissioning == "operator"
+            and self.preview.stand is not None
+            and self.preview.stand.stage == "tracking"
+            and self.can_command()
+        )
+
     def list_modes(self) -> list[str]:
         """List modes implemented by this checkpoint's reference generator."""
         if self.preview:
-            return ["hold"]
+            return ["hold", "walk"] if self._drive_enabled() else ["hold"]
         return (
             ["hold"]
             if self.config.variant == "local" and self.learned is None
@@ -425,13 +463,17 @@ class G1HolosomaTask(BaseControlTask):
 
     def _select_mode(self, mode: str, *, aisle_walk: bool = False) -> bool:
         with self.lock:
-            if self.preview and mode != "hold":
-                self.reason = "Commissioning permits stationary hold only"
+            if self.preview and mode != "hold" and not self._drive_enabled():
+                self.reason = "Complete standing activation and engage the policy before walking"
                 return False
             if mode not in self.list_modes():
                 self.reason = "This mode needs a supported reference generator; Local currently requires dense references"
                 return False
-            if self.phase != "control" or self.dry_run or self.fault_reason:
+            if (
+                self.phase != "control"
+                or (self.dry_run and not self.previewing_drive())
+                or self.fault_reason
+            ):
                 self.reason = "Activate live control before selecting a reference mode"
                 return False
             if mode == "hold":
@@ -1087,6 +1129,15 @@ class G1HolosomaTask(BaseControlTask):
         with self.lock:
             self._receive_root(msg, t_now, t_now)
 
+    def _posture_only(self) -> bool:
+        return (
+            self.preview is not None
+            and self.preview.mode == "operator"
+            and self.preview.stand is not None
+            and self.preview.stand.stage == "aligning"
+            and not self.dry_run
+        )
+
     def _receive_root(self, msg: Odometry, received: float, t_now: float) -> None:
         if self.fault_reason:
             return
@@ -1094,7 +1145,7 @@ class G1HolosomaTask(BaseControlTask):
             self.localization.receive(msg, received, t_now)
         except ValueError as error:
             self.localization.reason = str(error)
-            if self.state_seen:
+            if self.state_seen and not self._posture_only():
                 self.fault_diagnostics = diagnostics.rejected_root(self, msg, received, t_now)
                 self.latch_fault(self.localization.reason)
                 logger.error("Holosoma rejected root", reason=str(error), **self.fault_diagnostics)
@@ -1124,7 +1175,7 @@ class G1HolosomaTask(BaseControlTask):
 
     def on_twist_command(self, command: Twist, t_now: float) -> None:
         with self.lock:
-            if self.preview:
+            if not self._drive_enabled():
                 self.command[:] = 0
                 if command.linear.x or command.linear.y or command.angular.z:
                     self.reason = "Driving is disabled during commissioning"
@@ -1140,7 +1191,11 @@ class G1HolosomaTask(BaseControlTask):
                         "Holosoma Local live walking reference generation is not available yet"
                     )
                 return
-            if self.phase != "control" or self.dry_run or self.fault_reason:
+            if (
+                self.phase != "control"
+                or (self.dry_run and not self.previewing_drive())
+                or self.fault_reason
+            ):
                 self.command[:] = 0
                 if values.any() and not self.fault_reason:
                     self.reason = "Activate live control before driving"
@@ -1278,6 +1333,19 @@ class G1HolosomaTask(BaseControlTask):
                 self.tracker.reset()
             return True
 
+    def _body_command(
+        self, velocities: FloatArray, efforts: FloatArray, kp: FloatArray, kd: FloatArray
+    ) -> JointCommandOutput:
+        return JointCommandOutput(
+            joint_names=list(G1_JOINT_NAMES),
+            positions=self.last_targets,
+            velocities=velocities.tolist(),
+            efforts=efforts.tolist(),
+            stiffness=kp.tolist(),
+            damping=kd.tolist(),
+            mode=ControlMode.MOTOR_COMMAND,
+        )
+
     def compute(
         self, state: CoordinatorState
     ) -> JointCommandOutput | list[JointCommandOutput] | None:
@@ -1304,9 +1372,27 @@ class G1HolosomaTask(BaseControlTask):
                 quat = quaternion(
                     np.array([imu[k] for k in ("qw", "qx", "qy", "qz")]), "IMU orientation"
                 )
+                pelvis_imu = quat
                 gyro = finite(
                     np.array([imu[k] for k in ("gx", "gy", "gz")]), (3,), "body angular velocity"
                 )
+                # Initialize from measured joints before consuming GlobalMocap inputs.
+                if self._posture_only():
+                    assert self.preview is not None and self.preview.stand is not None
+                    self.last_tick = state.t_now
+                    self.last_control_state = state
+                    safe = self.preview.command(
+                        self.preview.stand.hold,
+                        observed_now,
+                        self.current_q,
+                        None,
+                        pelvis_imu,
+                        gyro,
+                        dq,
+                        0.0,
+                    )
+                    self.last_targets = finite(safe.q, (29,), "motor target").tolist()
+                    return self._body_command(safe.dq, safe.tau, safe.kp, safe.kd)
                 root = None
                 if self.config.variant != "local":
                     problem = self.localization.problem(observed_now)
@@ -1340,7 +1426,19 @@ class G1HolosomaTask(BaseControlTask):
                 self.pd_reparameterization = None
                 velocities = efforts = np.zeros(29)
                 kp, kd = self.kp, self.kd
-                if self.phase == "unarmed":
+                # Keep the operator's preflight warm without arming, taking
+                # ownership, publishing commands or scheduling activation.
+                preparing = self.phase == "unarmed" and self.config.commissioning == "operator"
+                if preparing and self.reference is None:
+                    assert root is not None
+                    self.reference = ReferenceMotion(
+                        joint_pos=self.default_q[None].copy(),
+                        joint_vel=np.zeros((1, 29)),
+                        anchor_quat_w=quat[None].copy(),
+                        fps=CONTROL_RATE,
+                        anchor_pos_w=root.position[None].copy(),
+                    )
+                if self.phase == "unarmed" and not preparing:
                     self.hold_q = target.copy()
                 elif self.phase == "initializing":
                     if self.ramp_at is None:
@@ -1562,18 +1660,20 @@ class G1HolosomaTask(BaseControlTask):
                 if self.preview and (policy_output or not self.dry_run):
                     if (
                         not policy_output
-                        or self.mode != "hold"
+                        or self.mode not in self.list_modes()
                         or self.global_reference
                         or self.world_trajectory
                     ):
-                        raise G1ControlError("Only a stationary hold is permitted in commissioning")
+                        raise G1ControlError(
+                            "Reference unavailable in the current activation stage"
+                        )
                     assert root is not None
                     safe = self.preview.command(
                         MotorTargets(target, velocities, efforts, kp, kd),
                         observed_now,
                         self.current_q,
                         root,
-                        quat,
+                        pelvis_imu if self.config.commissioning == "operator" else quat,
                         gyro,
                         dq,
                         self.inference_ms,
@@ -1581,17 +1681,13 @@ class G1HolosomaTask(BaseControlTask):
                     target, velocities, efforts = safe.q, safe.dq, safe.tau
                     kp, kd = safe.kp, safe.kd
                 self.last_targets = finite(target, (29,), "motor target").tolist()
-                if self.preview and self.dry_run:
+                if (
+                    self.preview
+                    and self.dry_run
+                    and not (policy_output and self.previewing_drive())
+                ):
                     return None
-                body_command = JointCommandOutput(
-                    joint_names=list(G1_JOINT_NAMES),
-                    positions=self.last_targets,
-                    velocities=velocities.tolist(),
-                    efforts=efforts.tolist(),
-                    stiffness=kp.tolist(),
-                    damping=kd.tolist(),
-                    mode=ControlMode.MOTOR_COMMAND,
-                )
+                body_command = self._body_command(velocities, efforts, kp, kd)
                 if not self.grippers:
                     return body_command
                 commands = [body_command]

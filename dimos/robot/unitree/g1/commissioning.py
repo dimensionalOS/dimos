@@ -23,7 +23,7 @@ are accurate. Those checks belong to the operator and the calibration trial.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import time
 from typing import TYPE_CHECKING, Literal, Protocol
 
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from dimos.control.holosoma.policy import FloatArray, MotorTargets, RootState
     from dimos.control.holosoma.stand import StandRamp
 
-CommissioningMode = Literal["shadow", "supported_stand"]
+CommissioningMode = Literal["shadow", "supported_stand", "operator"]
 
 
 class StandBodySpec(Spec, Protocol):
@@ -53,6 +53,7 @@ class StandPreview:
     body_ready: Callable[[], bool]
     root_problem: Callable[[float], str | None]
     effort_limits: FloatArray
+    position_bounds: FloatArray
     body: StandBodySpec | None = None
     stand: StandRamp | None = None
     samples: int = 0
@@ -62,10 +63,12 @@ class StandPreview:
     max_effort_fraction: float = 0.0
     generation: int = 0
     checking: bool = False
+    start_policy: bool = False
     verified: bool = False
     waiting_for: str | None = None
 
     def reset(self, reason: str | None = None) -> None:
+        self.start_policy = False
         self.generation += 1
         self.verified = False
         self.samples = 0
@@ -83,9 +86,9 @@ class StandPreview:
         self,
         *,
         now: float,
-        root_height: float,
+        root_height: float | None,
         quaternion_wxyz: NDArray[np.float64],
-        linear_velocity: NDArray[np.float64],
+        linear_velocity: NDArray[np.float64] | None,
         gyro: NDArray[np.float64],
         joint_speed: NDArray[np.float64],
         posture_error: NDArray[np.float64],
@@ -96,12 +99,16 @@ class StandPreview:
     ) -> None:
         """Reset the dwell on motion or missed deadlines, without auto-activation."""
         if (
-            not np.isfinite([now, root_height, torque_fraction, inference_ms]).all()
+            not np.isfinite([now, torque_fraction, inference_ms]).all()
+            or (root_height is not None and not np.isfinite(root_height))
+            or (
+                linear_velocity is not None
+                and (linear_velocity.shape != (3,) or not np.isfinite(linear_velocity).all())
+            )
             or not all(
                 vector.shape == (count,) and np.isfinite(vector).all()
                 for vector, count in (
                     (quaternion_wxyz, 4),
-                    (linear_velocity, 3),
                     (gyro, 3),
                     (joint_speed, 29),
                     (posture_error, 29),
@@ -112,23 +119,35 @@ class StandPreview:
         ):
             self.reset("Nonfinite standing observation or command")
             return
-        up_z = Rotation.from_quat(quaternion_wxyz, scalar_first=True).as_matrix()[2, 2]
         max_error = float(np.max(np.abs(target_error)))
-        if self.last_tick is not None and not 0 < now - self.last_tick <= 0.04:
+        # Surveyed standing criteria apply only to stationary commissioning.
+        screening = self.mode != "operator"
+        if screening:
+            up_z = Rotation.from_quat(quaternion_wxyz, scalar_first=True).as_matrix()[2, 2]
+            if up_z < np.cos(0.18):
+                angle = np.degrees(np.arccos(np.clip(up_z, -1, 1)))
+                self.reset(f"Surveyed pelvis tilt {angle:.2f} degrees exceeds upright limit")
+                return
+            if root_height is None:
+                self.reset("Missing surveyed pelvis height")
+                return
+            if not 0.68 <= root_height <= 0.90:
+                self.reset(f"Surveyed pelvis height outside standing range ({root_height:.3f} m)")
+                return
+        if screening and self.last_tick is not None and not 0 < now - self.last_tick <= 0.04:
             self.reset("Preview interrupted by a missed control period")
-        elif not 0.68 <= root_height <= 0.90 or up_z < np.cos(0.18):
-            self.reset("Check upright support, pelvis height and IMU alignment")
-        elif (
-            np.linalg.norm(linear_velocity) > 0.2
+        elif screening and (
+            linear_velocity is None
+            or np.linalg.norm(linear_velocity) > 0.2
             or np.linalg.norm(gyro) > 0.25
             or np.max(np.abs(joint_speed)) > 0.5
         ):
             self.reset("Wait for a stationary supported robot")
-        elif np.max(np.abs(posture_error)) > 0.30:
-            self.reset("Start near the checkpoint standing pose")
+        elif screening and np.max(np.abs(posture_error)) > 0.30:
+            self.reset("Measured joints are too far from the current standing target")
         elif not self.bounded(target_error, torque_fraction):
             self.reset("Predicted standing command outside commissioning limits")
-        elif not 0 <= inference_ms < 20.0:
+        elif screening and not 0 <= inference_ms < 20.0:
             self.reset("Inference exceeded the 50 Hz budget")
         else:
             self.last_tick = now
@@ -147,11 +166,13 @@ class StandPreview:
             return "Checking Unitree controller ownership"
         if self.reason:
             return self.reason
-        if self.last_tick is None or not 0 <= now - self.last_tick <= 0.04:
+        if self.last_tick is None or (
+            self.mode != "operator" and not 0 <= now - self.last_tick <= 0.04
+        ):
             return "No recent inference preview"
         if self.waiting_for:
             return self.waiting_for
-        if self.samples < 50:
+        if self.mode != "operator" and self.samples < 50:
             return "Waiting for 50 consecutive valid standing predictions"
         if self.body is None:
             return "Missing supported-stand hardware connection"
@@ -163,7 +184,7 @@ class StandPreview:
         if self.stand.stage == "aligning":
             return "Wait for the standing posture ramp"
         if self.stand.stage != "holding":
-            return "Stationary tracking is already engaged"
+            return "Tracking is already engaged"
         if problem := self.blocked(now):
             return problem
         if not self.body_ready() or self.root_problem(now):
@@ -196,8 +217,6 @@ class StandPreview:
             return "Need current measured body and pelvis feedback"
         if not self.verified:
             return "Check controller ownership through operator Activate"
-        # Keep the warm tracker history. Reset would reintroduce the
-        # zero-padded cold-start transient the preview just screened out.
         assert self.stand is not None
         self.stand.begin(measured, duration)
         return None
@@ -207,7 +226,7 @@ class StandPreview:
         command: MotorTargets,
         now: float,
         q: FloatArray,
-        root: RootState,
+        root: RootState | None,
         quat: FloatArray,
         gyro: FloatArray,
         dq: FloatArray,
@@ -222,22 +241,39 @@ class StandPreview:
 
         waiting = None
         output = command
-        if self.stand.start is not None:
-            if not self.bounded(command.q - q, demand(command)):
+        posture = self.stand.hold.q
+        aligning = self.stand.stage == "aligning"
+        posture_only = aligning and self.mode == "operator"
+        if root is None and not posture_only:
+            raise G1ControlError("Tracking requires current pelvis feedback")
+        if self.mode == "operator" and self.stand.start is None:
+            # The first live target is captured from measured joints at activation.
+            posture = q
+            output = replace(self.stand.hold, q=q)
+        elif self.stand.start is not None:
+            if not posture_only and not self.bounded(command.q - q, demand(command)):
                 if self.stand.blend_step is not None:
                     raise G1ControlError("Tracker outside supported standing limits")
                 waiting = "Stationary prediction outside supported standing limits"
-            if self.stand.stage == "aligning":
-                waiting = "Wait for the standing posture ramp"
             output = self.stand.command(command)
+            if aligning:
+                waiting = "Wait for the standing posture ramp"
+                if self.mode == "operator":
+                    posture = output.q
+        if self.mode == "operator" and self.stand.blend_step is None:
+            # Check both endpoints of the linear ramp and the actual setpoint.
+            lower, upper = self.position_bounds.T
+            for pose in (q, self.stand.hold.q, output.q):
+                if not np.all((lower <= pose) & (pose <= upper)):
+                    raise G1ControlError("Standing pose outside G1 joint limits")
         self.check(
             now=now,
-            root_height=float(root.position[2]),
+            root_height=float(root.position[2]) if root is not None else None,
             quaternion_wxyz=quat,
-            linear_velocity=root.velocity,
+            linear_velocity=root.velocity if root is not None else None,
             gyro=gyro,
             joint_speed=dq,
-            posture_error=self.stand.hold.q - q,
+            posture_error=posture - q,
             target_error=output.q - q,
             torque_fraction=demand(output),
             inference_ms=inference_ms,
@@ -246,6 +282,18 @@ class StandPreview:
         if self.stand.start is not None:
             if self.reason:
                 raise G1ControlError(self.reason)
+            if posture_only:
+                return output
             if problem := self.root_problem(time.perf_counter()):
                 raise G1ControlError(problem)
+            # One explicit activation owns this ramp. Never resume a cancelled
+            # transition later when measurements happen to improve.
+            if self.start_policy and not aligning and self.stand.stage == "holding":
+                if waiting is not None:
+                    self.start_policy = False
+                    raise G1ControlError(waiting)
+                if self.mode == "operator" or self.samples >= 50:
+                    self.start_policy = False
+                    if not self.engage():
+                        raise G1ControlError("Standing feedback changed before policy engagement")
         return output

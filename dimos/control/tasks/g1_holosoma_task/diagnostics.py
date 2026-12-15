@@ -124,6 +124,8 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
         "motor_output_enabled": task.can_command(),
         "preview": {
             "stage": "fault" if task.fault_reason else stand.stage,
+            "direct_activation": preview.mode == "operator",
+            "activation_pending": preview.start_policy,
             "posture_steps": stand.steps,
             "posture_step": min(stand.step, stand.steps),
             "policy_output_enabled": task.can_command() and stand.blend_step is not None,
@@ -147,8 +149,9 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
         or task.reason
         or (preview.reason or preview.blocked(now) if preview and task.dry_run else None),
         "tracker": f"holosoma_{task.config.variant}",
+        "inference_backend": task.config.backend,
         "manual_locomotion": None
-        if preview
+        if preview and not task.learned
         else "sonic"
         if task.learned
         else "procedural"

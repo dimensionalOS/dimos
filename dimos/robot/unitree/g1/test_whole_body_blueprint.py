@@ -14,6 +14,7 @@
 
 """The operator gripper topic has exactly one actuator command path per policy."""
 
+from dataclasses import replace
 import gc
 from pathlib import Path
 
@@ -22,12 +23,15 @@ import pytest
 from dimos.agents.skills.contextual import ContextualSkills
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.coordination.blueprints import config_defaults
+from dimos.core.tf_module import TfModule
 from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
     G1SonicRecorder,
     unitree_g1_sonic_wbc,
 )
+from dimos.robot.unitree.g1.body import G1Body
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace_localizer import WorkspaceLocalizer
 from dimos.sim2.sensors.camera.module import SimCameraModule
@@ -253,6 +257,33 @@ def test_surveyed_control_is_distinct_from_the_explicit_oracle_comparison(measur
 
 
 @pytest.mark.parametrize("stage", ["shadow", "supported_stand"])
+def test_real_pelvis_has_only_the_measured_odometry_parent(stage: str) -> None:
+    bp = unitree_g1_sonic_wbc.solidify(
+        choices={"backend": "real", "policy": "holosoma_global_mocap", "commissioning": stage}
+    )
+    atoms = [
+        replace(a, kwargs={**config_defaults(a.module), **a.kwargs}) for a in bp.active_blueprints
+    ]
+    TfModule.blueprint_checks(atoms)
+    body = G1Body(**next(a.kwargs for a in atoms if a.module is G1Body))
+    try:
+        parents = {
+            (a.name, parent)
+            for a in atoms
+            if issubclass(a.module, TfModule)
+            for parent, child in a.module.edge_ids_of(a)
+            if child == "base_link"
+        }
+        assert parents == {("odomtf", "workspace")}
+        static = {(t.frame_id, t.child_frame_id) for t in body.static_transforms()}
+        assert static <= body.tf_edge_ids
+        assert all(child != "base_link" for _, child in static)
+        assert any(parent == "base_link" for parent, _ in body.tf_edge_ids)
+    finally:
+        body.stop()
+
+
+@pytest.mark.parametrize("stage", ["shadow", "supported_stand"])
 def test_hardware_measurements_do_not_mix_with_head_camera_or_activate_hands(stage: str) -> None:
     choices = {
         "backend": "real",
@@ -350,3 +381,25 @@ def test_premap_root_has_no_path_from_simulated_pose_or_overhead_camera() -> Non
     )
     for port in ("imu", "joint_state", "left_motor_state", "right_motor_state"):
         assert remap[module, port] == f"main/{port}"
+
+
+@pytest.mark.parametrize("stage", ["operator", "shadow"])
+def test_onboard_holosoma_uses_one_real_sensor_path(stage: str) -> None:
+    choices = {"backend": "real", "policy": "holosoma_global_mocap", "commissioning": stage}
+    if stage == "shadow":
+        choices["localization"] = "pointlio"
+    bp = unitree_g1_sonic_wbc.solidify(choices=choices)
+    atoms = {a.name.lower(): a for a in bp.active_blueprints}
+    assert "workspacelocalizer" not in atoms and "overhead/realsensecamera" not in atoms
+    assert {"g1body", "mid360", "pointlio", "g1lio", "raytracingvoxelmap"} <= atoms.keys()
+    assert atoms["g1body"].kwargs["feedback_rate_hz"] == 100.0
+    assert atoms["mid360"].kwargs["frequency"] == atoms["pointlio"].kwargs["scan_rate"]
+    assert not atoms["g1body"].kwargs["release_sport_mode"]
+    assert atoms["g1body"].kwargs["commissioning"] == stage
+    params = atoms["controlcoordinator"].kwargs["tasks"][0].params
+    assert params["learned_reference"] and params["backend"] == "tensorrt"
+    assert params["root_alignment_source"] == "odometry"
+    assert params["root_frame"] == atoms["g1lio"].kwargs["odometry_frame"]
+    assert params["auto_dry_run"] and not params["auto_arm"]
+    assert bp.remapping_map["g1lio", "pelvis_odometry"] == "odom"
+    assert bp.remapping_map["g1lio", "lidar_odometry"] == bp.remapping_map["pointlio", "odometry"]

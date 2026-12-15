@@ -57,12 +57,20 @@ def validate_root(msg: Odometry) -> None:
         raise ValueError("Root orientation must be a unit quaternion")
 
 
-class ImuHistory:
-    """Integrate captured pelvis rates, never the device's absolute orientation."""
+class _CaptureHistory:
+    """Timestamped pelvis measurements shared by both attitude sources."""
 
     def __init__(self, maximum_gap: float = 0.02) -> None:
         self.samples: deque[tuple[float, NDArray[np.float64]]] = deque(maxlen=1500)
         self.maximum_gap = maximum_gap
+
+    @property
+    def latest_capture(self) -> float | None:
+        return self.samples[-1][0] if self.samples else None
+
+
+class ImuHistory(_CaptureHistory):
+    """Integrate captured pelvis rates, never the device's absolute orientation."""
 
     def add(self, msg: Imu) -> None:
         reading = np.array([*msg.angular_velocity, *msg.linear_acceleration], dtype=float)
@@ -72,10 +80,6 @@ class ImuHistory:
             )
         if not self.samples or msg.ts > self.samples[-1][0]:
             self.samples.append((msg.ts, reading))
-
-    @property
-    def latest_capture(self) -> float | None:
-        return self.samples[-1][0] if self.samples else None
 
     def orientation(self, root: Odometry) -> Rotation:
         end = self.latest_capture
@@ -149,6 +153,59 @@ class ImuHistory:
         if not np.isfinite((position, velocity)).all():
             raise ValueError("Invalid inertial pelvis state")
         return position, velocity, current
+
+
+class FusedAttitudeHistory(_CaptureHistory):
+    """Relative motion between firmware-fused attitudes, independent of IMU world yaw.
+
+    The G1 already integrates gyro at the sensor rate. A dropped transport
+    sample does not remove that rotation from the next absolute reading.
+    """
+
+    def __init__(self, feedback_timeout: float) -> None:
+        super().__init__()
+        self._timeout = feedback_timeout
+
+    def add(self, msg: Imu) -> None:
+        quat = np.array(tuple(msg.orientation), dtype=float)
+        if not np.isfinite(msg.ts) or not abs(np.linalg.norm(quat) - 1.0) <= 1e-3:
+            raise ValueError("Invalid fused G1 pelvis attitude")
+        if not self.samples or msg.ts > self.samples[-1][0]:
+            self.samples.append((msg.ts, quat))
+
+    def _attitude(self, capture: float) -> Rotation:
+        # Only interpolate the two surrounding attitudes. Never bridge a
+        # feedback timeout or extrapolate a pose beyond the newest reading.
+        upper = None
+        for ts, q in reversed(self.samples):
+            if abs(ts - capture) < 1e-6:
+                return Rotation.from_quat(q)
+            if ts > capture:
+                upper = (ts, q)
+                continue
+            if upper is None or upper[0] - ts >= self._timeout:
+                break
+            first = Rotation.from_quat(q)
+            relative = first.inv() * Rotation.from_quat(upper[1])
+            weight = (capture - ts) / (upper[0] - ts)
+            return first * Rotation.from_rotvec(weight * relative.as_rotvec())
+        raise ValueError("No fresh fused pelvis attitudes bracketing the lidar capture")
+
+    def rotation(self, start: float, end: float) -> Rotation:
+        if end < start:
+            raise ValueError("Fused pelvis capture interval reversed")
+        # A series of fresh readings can span several scans. A single
+        # discontinuity within it must never be hidden by fresh endpoints.
+        previous = end
+        for stamp, _ in reversed(self.samples):
+            if stamp > end:
+                continue
+            if previous - max(stamp, start) >= self._timeout:
+                raise ValueError("Fused pelvis feedback timeout")
+            if stamp <= start:
+                break
+            previous = stamp
+        return self._attitude(start).inv() * self._attitude(end)
 
 
 def predict_root(

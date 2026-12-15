@@ -33,6 +33,7 @@ from dimos.control.holosoma.policy import (
     MotorTargets,
     finite,
 )
+from dimos.robot.unitree.g1.policy_commands import posture_ramp
 
 
 class StandRamp:
@@ -90,9 +91,9 @@ class StandRamp:
             raise ValueError("Standing posture has not been activated")
         hold = self.hold
         if self.step <= self.steps:
-            u = self.step / self.steps
+            target, _ = posture_ramp(self.start, hold.q, self.step, self.steps)
             self.step += 1
-            return replace(hold, q=self.start + u * (hold.q - self.start))
+            return replace(hold, q=target)
         if self.blend_step is None:
             return hold
         if self.blend_step > self.blend_steps:

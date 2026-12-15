@@ -15,12 +15,14 @@
 """The G1's existing DDS connection exposed as mounted hardware, like its sim2 body."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from functools import cached_property
 import time
 
 from pydantic import Field
 
-from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, hardware_usd
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1_BODY
@@ -31,6 +33,7 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
     G1WholeBodyConnection,
     G1WholeBodyConnectionConfig,
 )
+from dimos.utils.generic import high_rate_worker_gc
 
 
 class G1BodyConfig(HardwareModuleConfig, G1WholeBodyConnectionConfig):
@@ -45,16 +48,48 @@ class G1Body(HardwareModule, G1WholeBodyConnection):
     config: G1BodyConfig
     mounts = G1Dex1BodySim.mounts
 
+    @classmethod
+    def hardware_edge_ids(
+        cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
+    ) -> set[tuple[str, str]]:
+        """Measured odometry owns the pelvis. USD wrapper prims are not physical links."""
+        edges = super().hardware_edge_ids(config, frames, namespace)
+        if not isinstance(config, G1BodyConfig) or not config.commissioning:
+            return edges
+        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        below = f"{config.usd.root_link}/"
+        return edges - {
+            (frames[edge.parent], frames[edge.child])
+            for edge in usd.static_transforms()
+            if not edge.child.startswith(below)
+        }
+
+    @cached_property
+    def _static_edges(self) -> list[Transform]:
+        return [
+            edge
+            for edge in super()._static_edges
+            if (edge.frame_id, edge.child_frame_id) in self.tf_edge_ids
+        ]
+
     def _publish_motor_state_and_imu(
         self, now: float, frame_id: str, sample: G1LowStateSnapshot
     ) -> None:
         super()._publish_motor_state_and_imu(now, self.frame.base_link, sample)
 
+    def publish_dynamic_tf(self) -> None:
+        """The rate-limited loop in main owns TF for the slash-named G1 feedback.
+
+        HardwareModule's default subscription would synchronously pose the
+        same USD on every DDS reading, before the IMU can be published.
+        """
+
     async def main(self) -> AsyncIterator[None]:
         # Model/visualization work must never delay the DDS feedback pump.
         posing = asyncio.create_task(self._publish_joint_tf())
         try:
-            yield
+            with high_rate_worker_gc():
+                yield
         finally:
             posing.cancel()
             await asyncio.gather(posing, return_exceptions=True)

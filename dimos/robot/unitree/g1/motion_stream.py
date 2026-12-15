@@ -71,6 +71,23 @@ class LearnedMotionStream:
         self.planner_ms = 0.0
         self.closed = False
 
+    def warm_up(self, pose: NDArray[np.float64]) -> None:
+        """Run the first two CUDA calls on the planner thread before starting control.
+
+        As in SonicPipeline, exercise cached allocations too. No warmup
+        trajectory participates in a subsequent operator reference.
+        """
+        context = np.tile(pose, (4, 1))
+        for _ in range(2):
+            self.executor.submit(
+                self.planner.generate,
+                context,
+                mode=0,
+                movement=np.zeros(3),
+                facing=np.array([1.0, 0.0, 0.0]),
+                speed=0.0,
+            ).result()
+
     def close(self) -> None:
         self.invalidate()
         self.executor.shutdown(wait=True, cancel_futures=True)
@@ -119,9 +136,11 @@ class LearnedMotionStream:
 
     def _sample(self, frame: float) -> NDArray[np.float64]:
         assert self.plan is not None
-        index = float(np.clip(frame - self.plan_start, 0, len(self.plan) - 1))
+        index = min(max(frame - self.plan_start, 0), len(self.plan) - 1)
         lo, hi = int(index), min(int(index) + 1, len(self.plan) - 1)
         alpha = index - lo
+        if alpha == 0:
+            return np.array(self.plan[lo], dtype=np.float64, copy=True)
         result = (1 - alpha) * self.plan[lo] + alpha * self.plan[hi]
         result[3:7] = quat_lerp(self.plan[lo, 3:7], self.plan[hi, 3:7], alpha)
         return np.asarray(result, dtype=np.float64)
@@ -181,13 +200,21 @@ class LearnedMotionStream:
         count = offset + len(poses)
         if count <= 1:
             raise G1ControlError("Reference planner returned an already expired trajectory")
-        merged = np.empty((count, 36))
-        for index in range(count):
-            old = self._sample(self.frame + index)
-            new = poses[max(0, min(index - offset, len(poses) - 1))]
-            alpha = float(np.clip((index - max(0, offset)) / _BLEND_FRAMES, 0, 1))
-            merged[index] = (1 - alpha) * old + alpha * new
-            merged[index, 3:7] = quat_lerp(old[3:7], new[3:7], alpha)
+        # Blend the overlap in one operation. This runs on the 50 Hz control
+        # thread, including when a late plan starts inside the old window.
+        assert self.plan is not None
+        indices = np.arange(count)
+        old = self.plan[np.clip(self.frame - self.plan_start + indices, 0, len(self.plan) - 1)]
+        new = poses[np.maximum(0, indices - offset)]
+        # Shortest-arc interpolation as in SONIC's quat_lerp.
+        opposite = np.sum(old[:, 3:7] * new[:, 3:7], axis=1) < 0
+        new[opposite, 3:7] *= -1
+        alpha = np.clip((indices - max(0, offset)) / _BLEND_FRAMES, 0, 1)[:, None]
+        merged = (1 - alpha) * old + alpha * new
+        rotations = merged[:, 3:7]
+        rotations[:] = (rotations / np.linalg.norm(rotations, axis=1, keepdims=True)).astype(
+            np.float32
+        )
         self._bound_reference(merged)
         self.blend_end = max(self.frame, self.job_start) + _BLEND_FRAMES
         self.plan, self.plan_start = merged, self.frame

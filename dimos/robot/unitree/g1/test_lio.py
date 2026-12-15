@@ -14,6 +14,8 @@
 
 """Pose, lever-arm velocity and capture-time contracts for G1 localization."""
 
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -36,7 +38,7 @@ from dimos.robot.unitree.g1.lio import (
 )
 
 
-def test_waist_motion_does_not_invent_pelvis_translation():
+def test_waist_motion_does_not_invent_pelvis_translation() -> None:
     # Sensor on a 0.4m lever, currently facing world +y, rotating at 2 rad/s.
     pose = Pose(position=[0, 0.4, 0], orientation=Rotation.from_euler("z", np.pi / 2).as_quat())
     sensor = Odometry(
@@ -54,7 +56,7 @@ def test_waist_motion_does_not_invent_pelvis_translation():
     assert (result.ts, result.frame_id, result.child_frame_id) == (5, "lio", "pelvis")
 
 
-def test_base_rotation_removes_sensor_lever_arm_velocity():
+def test_base_rotation_removes_sensor_lever_arm_velocity() -> None:
     # Pelvis yaw is 90deg, body velocity +x=1, angular velocity +z=2.
     # Sensor is 0.4m along pelvis x, rotated upside down like the MID-360.
     world_pelvis = Rotation.from_euler("z", np.pi / 2)
@@ -75,11 +77,11 @@ def test_base_rotation_removes_sensor_lever_arm_velocity():
     np.testing.assert_allclose(tuple(result.orientation), world_pelvis.as_quat(), atol=1e-12)
 
 
-def joints(ts, value=0, speed=0):
+def joints(ts: float, value: float = 0, speed: float = 0) -> JointState:
     return JointState(ts=ts, name=list(WAIST_JOINTS), position=[value] * 3, velocity=[speed] * 3)
 
 
-def test_waist_interpolation_uses_capture_time_and_rejects_extrapolation():
+def test_waist_interpolation_uses_capture_time_and_rejects_extrapolation() -> None:
     history = WaistHistory(0.02)
     history.add(joints(1, 0, 1))
     history.add(joints(1.01, 0.02, 3))
@@ -104,7 +106,7 @@ def test_waist_interpolation_uses_capture_time_and_rejects_extrapolation():
         JointState(ts=2, name=[WAIST_JOINTS[0]] * 3, position=[0] * 3, velocity=[0] * 3),
     ],
 )
-def test_bad_encoder_data_cannot_replace_valid_history(bad):
+def test_bad_encoder_data_cannot_replace_valid_history(bad: JointState) -> None:
     history = WaistHistory(0.02)
     history.add(joints(1))
     with pytest.raises(ValueError):
@@ -114,7 +116,7 @@ def test_bad_encoder_data_cannot_replace_valid_history(bad):
 
 
 @pytest.fixture
-def module(request):
+def module(request: pytest.FixtureRequest) -> Iterator[G1Lio]:
     m = G1Lio(
         sensor_frame="imu",
         pelvis_frame="pelvis",
@@ -131,16 +133,18 @@ def module(request):
 
 
 @pytest.mark.asyncio
-async def test_module_waits_for_matching_encoders_and_ignores_duplicate_odometry(module):
-    output = []
+async def test_module_waits_for_matching_encoders_and_ignores_duplicate_odometry(
+    module: G1Lio,
+) -> None:
+    output: list[Odometry] = []
     unsubscribe = module.pelvis_odometry.subscribe(output.append)
     try:
-        await module.handle_joint_state(joints(1))
+        module._capture_joint_state(joints(1))
         odom = Odometry(ts=1.005, frame_id="lio", child_frame_id="imu")
         await module.handle_lidar_odometry(odom)
         assert output == []
         assert "bracketing" in module.status()["reason"]
-        await module.handle_joint_state(joints(1.01))
+        module._capture_joint_state(joints(1.01))
         assert len(output) == 1
         assert output[0].ts == 1.005
         assert output[0].child_frame_id == "pelvis"
@@ -153,13 +157,13 @@ async def test_module_waits_for_matching_encoders_and_ignores_duplicate_odometry
 
 
 @pytest.mark.asyncio
-async def test_wrong_localization_frame_is_rejected(module):
+async def test_wrong_localization_frame_is_rejected(module: G1Lio) -> None:
     await module.handle_lidar_odometry(Odometry(ts=1, frame_id="truth", child_frame_id="imu"))
     assert module.status()["published"] == 0
     assert module.status()["reason"] == "Point-LIO odometry frame mismatch"
 
 
-def test_one_time_alignment_preserves_estimated_motion_and_child_local_velocity():
+def test_one_time_alignment_preserves_estimated_motion_and_child_local_velocity() -> None:
     alignment = InitialWorldAlignment(0.03)
     # Capture lies halfway between world references. Initial LIO pelvis is
     # below its IMU-origin plane; the world pelvis is at normal standing height.
@@ -198,7 +202,7 @@ def test_one_time_alignment_preserves_estimated_motion_and_child_local_velocity(
     assert alignment.capture_time == 1.01
 
 
-def test_world_alignment_never_extrapolates_or_spans_missing_reference_data():
+def test_world_alignment_never_extrapolates_or_spans_missing_reference_data() -> None:
     alignment = InitialWorldAlignment(0.03)
     alignment.add(Odometry(ts=1))
     with pytest.raises(ValueError, match="bracketing"):
@@ -218,7 +222,7 @@ def test_world_alignment_never_extrapolates_or_spans_missing_reference_data():
     "module", [{"alignment_source": "premap", "world_frame": "map"}], indirect=True
 )
 @pytest.mark.asyncio
-async def test_rejects_inverted_manual_premap_fix(module):
+async def test_rejects_inverted_manual_premap_fix(module: G1Lio) -> None:
     await module.handle_tf(
         TFMessage(
             Transform(
@@ -237,11 +241,13 @@ async def test_rejects_inverted_manual_premap_fix(module):
     "module", [{"alignment_source": "premap", "world_frame": "map"}], indirect=True
 )
 @pytest.mark.asyncio
-async def test_only_a_fixed_lidar_match_can_locate_new_scans_in_the_saved_map(module):
-    observed = []
+async def test_only_a_fixed_lidar_match_can_locate_new_scans_in_the_saved_map(
+    module: G1Lio,
+) -> None:
+    observed: list[Odometry] = []
     subscription = module.pelvis_odometry.subscribe(observed.append)
 
-    def scan(ts, x=2):
+    def scan(ts: float, x: float = 2) -> Odometry:
         return Odometry(ts=ts, frame_id="lio", child_frame_id="imu", pose=Pose(position=[x, 1, 0]))
 
     fix = Transform(
@@ -252,8 +258,8 @@ async def test_only_a_fixed_lidar_match_can_locate_new_scans_in_the_saved_map(mo
         rotation=Quaternion(*Rotation.from_euler("z", np.pi / 2).as_quat()),
     )
     try:
-        await module.handle_joint_state(joints(1))
-        await module.handle_joint_state(joints(1.02))
+        module._capture_joint_state(joints(1))
+        module._capture_joint_state(joints(1.02))
         await module.handle_initial_world_odometry(
             Odometry(ts=1.001, frame_id="map", child_frame_id="pelvis")
         )
@@ -286,12 +292,14 @@ async def test_only_a_fixed_lidar_match_can_locate_new_scans_in_the_saved_map(mo
     "module", [{"alignment_source": "simulator_truth_once", "world_frame": "world"}], indirect=True
 )
 @pytest.mark.asyncio
-async def test_module_requires_capture_matched_alignment_before_publishing_world_pose(module):
-    output = []
+async def test_module_requires_capture_matched_alignment_before_publishing_world_pose(
+    module: G1Lio,
+) -> None:
+    output: list[Odometry] = []
     unsubscribe = module.pelvis_odometry.subscribe(output.append)
     try:
-        await module.handle_joint_state(joints(1))
-        await module.handle_joint_state(joints(1.02))
+        module._capture_joint_state(joints(1))
+        module._capture_joint_state(joints(1.02))
         await module.handle_initial_world_odometry(
             Odometry(ts=1, frame_id="wrong", child_frame_id="pelvis")
         )

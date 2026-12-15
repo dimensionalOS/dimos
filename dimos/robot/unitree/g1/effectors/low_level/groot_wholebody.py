@@ -26,7 +26,7 @@ import math
 import threading
 from threading import Thread
 import time
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -50,6 +50,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.model import RobotModel
+from dimos.robot.unitree.g1.commissioning import CommissioningMode
 from dimos.robot.unitree.g1.config import G1_JOINT_MODEL, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import (
     DAMPING_KD,
@@ -111,7 +112,7 @@ class G1WholeBodyConnectionConfig(ConnectionConfig):
     joint_velocity_limit: float = Field(default=JOINT_VELOCITY_LIMIT, gt=0.0, allow_inf_nan=False)
     network_interface: str = Field(default="")
     release_sport_mode: bool = True
-    commissioning: Literal["shadow", "supported_stand"] | None = None
+    commissioning: CommissioningMode | None = None
     publish_rate_hz: float = Field(default=500.0, gt=0.0, allow_inf_nan=False)
     # DDS command refresh and feedback decoding have different timing needs.
     # Keep the writer at firmware rate without forcing Python to deserialize
@@ -156,6 +157,7 @@ class G1WholeBodyConnection(ConnectionModule):
 
     position_command: In[JointState]
     motor_command: In[MotorCommandArray]
+    motor_preview: In[MotorCommandArray]
     joint_state: Out[JointState]
     imu: Out[Imu]
     g1_fault: Out[String]
@@ -175,8 +177,12 @@ class G1WholeBodyConnection(ConnectionModule):
         self._mode_machine: int | None = None
         self._mode_machine_verified: bool = False
         self._reported_mode_machine: int | None = None
-        # Guards _low_cmd / _low_state / _mode_machine across DDS, publish, and LCM threads.
+        # The pump owns the mutable SDK packet. Keep encoding and DDS I/O
+        # outside the short state lock used by feedback and target callbacks.
+        self._writer_lock = threading.Lock()
         self._dds_lock = threading.Lock()
+        self._pending_stamp: float | None = None
+        self._max_admission_age = 0.0
         self._stop_event = threading.Event()
         self._publish_thread: Thread | None = None
         self._command_thread: Thread | None = None
@@ -184,6 +190,15 @@ class G1WholeBodyConnection(ConnectionModule):
         self._targets: tuple[float, ...] | None = None
         self._pd_values: tuple[tuple[float, float, float, float], ...] | None = None
         self._command_frames_sent = 0
+        self._deliveries = 0
+        self._last_delivery = -math.inf
+        self._last_source_stamp = -math.inf
+        self._max_source_gap = 0.0
+        self._late_deliveries = 0
+        self._max_delivery_gap = 0.0
+        self._max_delivery_age = 0.0
+        self._missed_deadlines = 0
+        self._invalid_deliveries = 0
         self._stand_deadline = -math.inf
         self._stand_command_stamp = math.inf
         self._command_received_at = float("-inf")
@@ -205,18 +220,57 @@ class G1WholeBodyConnection(ConnectionModule):
             )
         )
 
+    def _measure_delivery(self, command: MotorCommandArray) -> None:
+        # Receipt is independent of the recorder and of the 500 Hz DDS refresh.
+        # Never update command ownership or the watchdog from these counters.
+        received = time.monotonic()
+        age = time.time() - command.timestamp
+        with self._dds_lock:
+            if self._deliveries:
+                gap = received - self._last_delivery
+                self._max_source_gap = max(
+                    self._max_source_gap, command.timestamp - self._last_source_stamp
+                )
+                if gap > 0.04:
+                    self._late_deliveries += 1
+                self._max_delivery_gap = max(self._max_delivery_gap, gap)
+                if gap >= self.config.deadman_timeout_s:
+                    self._missed_deadlines += 1
+            self._last_delivery = received
+            self._last_source_stamp = command.timestamp
+            self._max_delivery_age = max(self._max_delivery_age, age)
+            self._deliveries += 1
+            if not 0 <= age <= 0.04:
+                self._invalid_deliveries += 1
+
+    async def handle_motor_preview(self, command: MotorCommandArray) -> None:
+        """Exercise the same decoder and joint limits without a DDS writer or grant."""
+        if self.config.commissioning != "shadow":
+            return
+        self._measure_delivery(command)
+        if self._validate_own_command(motor_command_to_values(command, G1_JOINT_NAMES)) is None:
+            with self._dds_lock:
+                self._invalid_deliveries += 1
+
     async def handle_motor_command(self, command: MotorCommandArray) -> None:
         if self.config.commissioning == "shadow":
             return
-        if self.config.commissioning == "supported_stand":
+        self._measure_delivery(command)
+        if self.config.commissioning in ("supported_stand", "operator"):
             # A queued or replayed packet cannot claim the initial grant,
             # or keep a previously accepted posture alive indefinitely.
             with self._dds_lock:
-                if (
-                    not command.timestamp > self._stand_command_stamp
-                    or not 0 <= time.time() - command.timestamp <= 0.04
-                ):
-                    self._latch_fault_locked("Missing authorization or stale standing target")
+                age = time.time() - command.timestamp
+                self._max_admission_age = max(self._max_admission_age, age)
+                if not command.timestamp > self._stand_command_stamp:
+                    self._latch_fault_locked(
+                        "Unauthorized or stale standing target (timestamp order)"
+                    )
+                    return
+                if not 0 <= age <= 0.04:
+                    self._latch_fault_locked(
+                        f"Rejected stale standing target ({age * 1000:.1f} ms)"
+                    )
                     return
                 self._stand_command_stamp = command.timestamp
         self.command(motor_command_to_values(command, G1_JOINT_NAMES))
@@ -233,7 +287,7 @@ class G1WholeBodyConnection(ConnectionModule):
         self._stand_command_stamp = math.inf
         if self.config.commissioning and self.config.release_sport_mode:
             raise G1ControlError("Commissioning cannot release the vendor controller")
-        if self.config.commissioning == "supported_stand" and (
+        if self.config.commissioning in ("supported_stand", "operator") and (
             self.config.soft_start_seconds < 3
             or self.config.joint_commands != {name: PD_INTERFACES for name in G1_JOINT_NAMES}
         ):
@@ -320,7 +374,7 @@ class G1WholeBodyConnection(ConnectionModule):
         Accept the first complete posture command only within the connection
         watchdog interval. No motor packet is sent by this call.
         """
-        if self.config.commissioning != "supported_stand":
+        if self.config.commissioning not in ("supported_stand", "operator"):
             raise G1ControlError("Launch in supported stand commissioning mode first")
         self._release_sport_mode(check_only=True)
         with self._dds_lock:
@@ -350,7 +404,7 @@ class G1WholeBodyConnection(ConnectionModule):
 
         # Leave the last accepted firmware command in damping on shutdown.
         try:
-            with self._dds_lock:
+            with self._writer_lock:
                 self._send_damping_locked()
         except (OSError, RuntimeError) as error:
             logger.warning("Final G1 damping command failed", error=str(error))
@@ -579,7 +633,7 @@ class G1WholeBodyConnection(ConnectionModule):
             if self._fault_reason is not None:
                 raise G1ControlError(self._fault_reason)
             if (
-                self.config.commissioning == "supported_stand"
+                self.config.commissioning in ("supported_stand", "operator")
                 and not self._command_frames_sent
                 and time.monotonic() >= self._stand_deadline
             ):
@@ -599,7 +653,13 @@ class G1WholeBodyConnection(ConnectionModule):
                         not all(math.isfinite(x) for x in (q, dq, kp, kd, tau))
                         or kp <= 0
                         or kd <= 0
-                        or abs(measured.dq) > 0.5
+                        or (
+                            abs(measured.dq) > 0.5
+                            and (
+                                self.config.commissioning == "supported_stand"
+                                or not self._command_frames_sent
+                            )
+                        )
                         or abs(q - measured.q) > 0.45
                         or (
                             not self._command_frames_sent
@@ -610,45 +670,76 @@ class G1WholeBodyConnection(ConnectionModule):
             self._targets = targets
             self._pd_values = pd_values
             self._command_received_at = time.monotonic()
-            self._send_targets_locked(self._command_received_at)
+            if self.config.commissioning and self._command_thread is not None:
+                self._pending_stamp = self._stand_command_stamp
+        # Never drive the SDK from the incoming message handler in addition
+        # to the refresh thread. Synchronous connections have no pump.
+        if self._command_thread is None:
+            self._publish_latest_command(self._command_received_at)
 
-    def _send_targets_locked(self, now: float) -> None:
-        assert self._targets is not None
+    def _send_targets_locked(
+        self,
+        now: float,
+        targets: tuple[float, ...],
+        pd_values: tuple[tuple[float, float, float, float], ...] | None,
+    ) -> None:
         assert self._low_cmd is not None and self._publisher is not None and self._crc is not None
         assert self._mode_machine is not None
         self._low_cmd.mode_machine = self._mode_machine
         scale = self._soft_start_scale(now)
-        for i, target in enumerate(self._targets):
+        for i, target in enumerate(targets):
             motor = self._low_cmd.motor_cmd[i]
             pd = (
-                self._pd_values[i]
-                if self._pd_values is not None
+                pd_values[i]
+                if pd_values is not None
                 else (0.0, self.config.kp[i], self.config.kd[i], 0.0)
             )
             velocity, kp, kd, effort = pd
             motor.q, motor.dq = target, velocity
             motor.kp, motor.kd, motor.tau = kp * scale, kd, effort * scale
         self._low_cmd.crc = self._crc.Crc(self._low_cmd)
+        with self._dds_lock:
+            # A later target or a stop can win while we prepare the packet.
+            if self._targets is not targets or self._fault_reason is not None:
+                return
+            if self._pending_stamp is not None:
+                age = time.time() - self._pending_stamp
+                if not 0 <= age <= 0.04:
+                    self._latch_fault_locked(
+                        f"Rejected stale target before DDS ({age * 1000:.1f} ms)"
+                    )
+                    return
+                self._pending_stamp = None
+            if not self._check_deadlines_locked(time.monotonic()):
+                return
         try:
             if self._publisher.Write(self._low_cmd) is False:
                 raise G1ControlError("DDS writer rejected G1 command")
         except Exception:
-            self._latch_fault_locked("motor command publication failed")
+            with self._dds_lock:
+                self._latch_fault_locked("motor command publication failed")
             raise
-        self._command_frames_sent += 1
+        with self._dds_lock:
+            self._command_frames_sent += 1
+
+    def _check_deadlines_locked(self, now: float) -> bool:
+        if self._targets is not None and self._fault_reason is None:
+            if now - self._command_received_at >= self.config.deadman_timeout_s:
+                self._latch_fault_locked("motor command timeout")
+            elif now - self._state_received_at >= self.config.feedback_timeout_s:
+                self._latch_fault_locked("robot feedback timeout")
+        return self._fault_reason is None
 
     def _publish_latest_command(self, now: float) -> None:
-        """Refresh DDS independently of inference; stale targets latch damping."""
-        with self._dds_lock:
-            if self._targets is not None and self._fault_reason is None:
-                if now - self._command_received_at >= self.config.deadman_timeout_s:
-                    self._latch_fault_locked("motor command timeout")
-                elif now - self._state_received_at >= self.config.feedback_timeout_s:
-                    self._latch_fault_locked("robot feedback timeout")
-            if self._fault_reason is not None:
+        """Refresh DDS independently of inference. Stale targets latch damping."""
+        with self._writer_lock:
+            with self._dds_lock:
+                healthy = self._check_deadlines_locked(now)
+                targets, pd = self._targets, self._pd_values
+            if not healthy:
                 self._send_damping_locked()
-            elif self._targets is not None:
-                self._send_targets_locked(now)
+            elif targets is not None:
+                self._send_targets_locked(now, targets, pd)
 
     def _command_loop(self) -> None:
         period = 1.0 / self.config.publish_rate_hz
@@ -695,6 +786,7 @@ class G1WholeBodyConnection(ConnectionModule):
         """Latch damping: new targets cannot resume control until the stack restarts."""
         with self._dds_lock:
             self._latch_fault_locked("connection halted")
+        with self._writer_lock:
             self._send_damping_locked()
 
     @rpc
@@ -711,6 +803,17 @@ class G1WholeBodyConnection(ConnectionModule):
                 "configured_rate_hz": self.config.publish_rate_hz,
                 "feedback_rate_hz": self.config.feedback_rate_hz,
                 "frames_sent": self._command_frames_sent,
+                "deliveries": self._deliveries,
+                "last_delivery_age_ms": (now - self._last_delivery) * 1000
+                if self._deliveries
+                else None,
+                "max_delivery_gap_ms": self._max_delivery_gap * 1000,
+                "max_transport_age_ms": self._max_delivery_age * 1000,
+                "max_admission_age_ms": self._max_admission_age * 1000,
+                "max_source_gap_ms": self._max_source_gap * 1000,
+                "delivery_gaps_over_40ms": self._late_deliveries,
+                "delivery_timeouts": self._missed_deadlines,
+                "invalid_deliveries": self._invalid_deliveries,
                 "latest_command_age_ms": (now - self._command_received_at) * 1000
                 if math.isfinite(self._command_received_at)
                 else None,

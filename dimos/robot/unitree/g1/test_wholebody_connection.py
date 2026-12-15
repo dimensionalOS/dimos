@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import sys
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -260,6 +261,7 @@ def test_canonical_port_deadman_damping_and_final_firmware_stop(
     commands = LocalTransport()
     connection.set_transport("position_command", commands)
     connection.set_transport("motor_command", LocalTransport())
+    connection.set_transport("motor_preview", LocalTransport())
     connection.start()
     connection._low_state = SimpleNamespace()
     connection._state_received_at = time.monotonic()
@@ -656,3 +658,82 @@ async def test_stand_grant_cannot_be_consumed_by_a_queued_packet(
     assert "stale" in (connection._fault_reason or "")
     connection._publish_latest_command(time.monotonic())
     assert not publisher.frames
+
+
+@pytest.mark.asyncio
+async def test_shadow_receipt_detects_original_gap_without_feeding_deadman(
+    connection: G1WholeBodyConnection, mocker: MockerFixture
+) -> None:
+    connection.config.commissioning = "shadow"
+    now = mocker.patch("time.monotonic", return_value=10.0)
+    clock = mocker.patch("time.time", return_value=20.0)
+    validate = mocker.patch.object(
+        connection, "_validate_own_command", return_value=_stand_command()
+    )
+    for gap in [0.0, 0.020, 0.10281]:
+        now.return_value += gap
+        clock.return_value += gap
+        await connection.handle_motor_preview(
+            MotorCommandArray(
+                q=[0.1] * 29, kp=[30] * 29, kd=[2] * 29, timestamp=clock.return_value - 0.002
+            )
+        )
+    assert validate.call_count == 3
+    status = connection.command_stream_status()
+    assert status["deliveries"] == 3 and status["delivery_timeouts"] == 1
+    assert status["max_delivery_gap_ms"] == pytest.approx(102.81)
+    assert status["max_source_gap_ms"] == pytest.approx(102.81)
+    assert status["delivery_gaps_over_40ms"] == 1
+    assert status["max_transport_age_ms"] == pytest.approx(2)
+    assert status["frames_sent"] == 0 and status["latest_command_age_ms"] is None
+    assert connection._targets is None and connection._publisher is None
+
+
+@pytest.mark.asyncio
+async def test_inflight_dds_write_does_not_delay_operator_target(
+    connection: G1WholeBodyConnection,
+    motion_switcher: Mock,
+    mocker: MockerFixture,
+) -> None:
+    """A second fresh target can be admitted while DDS still has the first."""
+    connection.config.commissioning = "operator"
+    connection.config.release_sport_mode = False
+    connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    publisher = _wire(connection, 3)
+    connection._connected = True
+    connection._mode_machine_verified = True
+    connection._command_thread = threading.Thread()
+    motion_switcher.CheckMode.return_value = (0, {"name": ""})
+    wall = mocker.patch("time.time", return_value=20.0)
+    connection.prepare_supported_stand()
+    entered, release = threading.Event(), threading.Event()
+    write = publisher.Write
+
+    def delayed(cmd: Any) -> None:
+        entered.set()
+        if not release.wait(1):
+            raise TimeoutError("writer held target admission lock")
+        write(cmd)
+
+    mocker.patch.object(publisher, "Write", side_effect=delayed)
+
+    def target(q: float) -> MotorCommandArray:
+        return MotorCommandArray(q=[q] * 29, kp=[30] * 29, kd=[2] * 29, timestamp=wall.return_value)
+
+    wall.return_value += 0.02
+    await connection.handle_motor_command(target(0.1))
+    assert not publisher.frames
+    writer = threading.Thread(target=connection._publish_latest_command, args=(time.monotonic(),))
+    writer.start()
+    try:
+        assert entered.wait(1)
+        wall.return_value += 0.02
+        await connection.handle_motor_command(target(0.101))
+        assert connection._targets == (0.101,) * 29 and writer.is_alive()
+    finally:
+        release.set()
+        writer.join(1)
+        connection._command_thread = None
+    connection._publish_latest_command(time.monotonic())
+    assert [f[0][0] for f in publisher.frames] == [0.1, 0.101]
+    assert not connection._fault_reason

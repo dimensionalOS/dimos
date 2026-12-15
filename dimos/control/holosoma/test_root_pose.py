@@ -18,18 +18,20 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
+    FusedAttitudeHistory,
     ImuHistory,
     root_innovation,
     validate_root,
 )
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 
 
-def test_duplicate_or_nonfinite_encoder_capture_cannot_refresh_root_age():
+def test_duplicate_or_nonfinite_encoder_capture_cannot_refresh_root_age() -> None:
     clock = CaptureClock()
     assert clock.age(1, 10) is None
     clock.observe(1, 10)
@@ -38,7 +40,7 @@ def test_duplicate_or_nonfinite_encoder_capture_cannot_refresh_root_age():
     assert clock.age(0.95, 10.2) == pytest.approx(0.25)
 
 
-def test_root_innovation_uses_child_local_velocity_and_composes_body_rotation():
+def test_root_innovation_uses_child_local_velocity_and_composes_body_rotation() -> None:
     initial = Rotation.from_euler("z", np.pi / 2)
     previous = Odometry(
         ts=1,
@@ -57,13 +59,13 @@ def test_root_innovation_uses_child_local_velocity_and_composes_body_rotation():
     )
 
 
-def test_nonunit_root_quaternion_is_rejected_without_normalization():
+def test_nonunit_root_quaternion_is_rejected_without_normalization() -> None:
     msg = Odometry(ts=1, pose=Pose(orientation=[0, 0, 0, 2]))
     with pytest.raises(ValueError, match="unit quaternion"):
         validate_root(msg)
 
 
-def test_gyro_integration_uses_capture_time_and_refuses_extrapolation_or_gaps():
+def test_gyro_integration_uses_capture_time_and_refuses_extrapolation_or_gaps() -> None:
     history = ImuHistory()
     history.add(Imu(ts=1, angular_velocity=Vector3()))
     history.add(Imu(ts=1.01, angular_velocity=Vector3(0, 0, 2)))
@@ -78,7 +80,7 @@ def test_gyro_integration_uses_capture_time_and_refuses_extrapolation_or_gaps():
         history.rotation(1, 1.1)
 
 
-def test_pelvis_propagation_integrates_specific_force_without_refreshing_root():
+def test_pelvis_propagation_integrates_specific_force_without_refreshing_root() -> None:
     history = ImuHistory()
     root = Odometry(
         ts=1,
@@ -96,7 +98,7 @@ def test_pelvis_propagation_integrates_specific_force_without_refreshing_root():
         history.propagate(root, 1.07, np.zeros(3), max_age=0.065)
 
 
-def test_offset_accelerometer_on_a_turn_does_not_translate_the_pelvis():
+def test_offset_accelerometer_on_a_turn_does_not_translate_the_pelvis() -> None:
     history = ImuHistory()
     root = Odometry(ts=1, pose=Pose(position=[0, 0, 0.8]))
     for t in np.linspace(1, 1.06, 31):
@@ -107,3 +109,15 @@ def test_offset_accelerometer_on_a_turn_does_not_translate_the_pelvis():
     np.testing.assert_allclose(x, [0, 0, 0.8], atol=1e-7)
     np.testing.assert_allclose(v, [0, 0, 0], atol=1e-6)
     assert r.as_rotvec()[2] == pytest.approx(0.24)
+
+
+def test_fused_pelvis_uses_relative_rotation_even_across_a_dropped_sample() -> None:
+    history = FusedAttitudeHistory(0.1)
+    for dt in (0.0, 0.04, 0.05, 0.17, 0.18):
+        attitude = Rotation.from_euler("z", 3.1 + 2 * dt)
+        history.add(Imu(ts=1.0 + dt, orientation=Quaternion(*attitude.as_quat())))
+    np.testing.assert_allclose(history.rotation(1.01, 1.05).as_rotvec(), [0, 0, 0.08], atol=1e-10)
+    with pytest.raises(ValueError, match="timeout"):
+        history.rotation(1.04, 1.18)
+    with pytest.raises(ValueError, match="bracket"):
+        history.rotation(1.17, 1.20)

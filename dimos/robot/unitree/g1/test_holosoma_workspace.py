@@ -36,6 +36,7 @@ from dimos.control.holosoma.policy import MotorTargets
 from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
 from dimos.manipulation.grasping.tote import TableFixture
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -502,3 +503,198 @@ def test_native_shadow_uses_30hz_rgbd_localization_without_motion(
         assert status["dry_run"] and not status["motor_output_enabled"]
         assert not c.task_invoke("holosoma", "activate")
         assert not sent and not hands
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [
+        dict(
+            _physical(mode),
+            root_source="pointlio",
+            root_alignment_source="odometry",
+            root_frame="odom",
+            learned_reference=True,
+            initial_root=False,
+        )
+        for mode in ("operator", "shadow")
+    ],
+    indirect=True,
+)
+def test_onboard_drive_after_operator_engagement(
+    coordinator: CoordinatorFixture, mocker: MockerFixture
+) -> None:
+    c, sent, clock, tracker, q = coordinator
+    assert isinstance(c, G1Dex1MotorCoordinator)
+    task = c.get_task("holosoma")
+    assert isinstance(task, G1HolosomaTask) and task.preview and task.preview.stand
+    body = task.preview.body = mocker.Mock()
+    mocker.patch.object(
+        tracker, "step", return_value=MotorTargets(q, np.zeros(29), np.zeros(29), task.kp, task.kd)
+    )
+    preview = mocker.Mock()
+    unsubscribe = c.motor_preview.subscribe(preview)
+    loop = c._tick_loop
+    assert loop is not None
+
+    # The suspended G1 starts outside both the posture tolerance and the
+    # tracker target tolerance. Follow only the commands actually published.
+    measured = q.copy()
+    if task.preview.mode == "operator":
+        measured[[0, 3, 17, 18]] = [0.229, 0.154, -0.658, 1.165]
+    initial = measured.copy()
+
+    def ticks(count: int) -> None:
+        for _ in range(count):
+            clock.return_value += 0.02
+            if sent:
+                measured[:] = sent[-1].q
+            feedback(c, measured, stamp=clock.return_value - 9, speed=0, position=(0, 0, -0.41))
+            loop._tick()
+            assert not task.fault_reason
+
+    try:
+        ticks(1)
+        assert c.task_invoke("holosoma", "arm")
+        forward = Twist(linear=[0.18, 0, 0])
+        c.twist_command.transport.publish(forward)
+        ticks(207)
+        assert not sent and not task.learned_active
+        if task.preview.mode == "operator":
+            assert not preview.called
+            assert c.task_invoke("holosoma", "activate")
+            body.prepare_supported_stand.assert_called_once()
+            c.twist_command.transport.publish(forward)
+            assert not task.learned_active and not c.task_invoke("holosoma", "engage_policy")
+            ticks(1)
+            np.testing.assert_allclose(sent[0].q, initial, atol=1e-6)
+            ticks(task.preview.stand.steps)
+            np.testing.assert_allclose(sent[-1].q, q, atol=1e-6)
+            assert not c.task_invoke("holosoma", "engage_policy")
+            ticks(51)
+            assert sent and c.task_invoke("holosoma", "engage_policy")
+            ticks(task.preview.stand.blend_steps + 2)
+        else:
+            assert preview.call_count >= 50 and not task.can_command()
+            assert not c.task_invoke("holosoma", "activate")
+            body.prepare_supported_stand.assert_not_called()
+        c.twist_command.transport.publish(forward)
+        ticks(1)
+        assert task.learned_active and task.mode == "walk"
+        assert task.learned is not None and task.learned.command[0] > 0
+        ticks(9)
+        assert not task.learned.command.any()
+        assert bool(sent) == (task.preview.mode == "operator")
+        before = len(sent), preview.call_count
+        c.set_estop(True)
+        loop._tick()
+        assert (len(sent), preview.call_count) == before
+    finally:
+        unsubscribe()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [
+        dict(
+            _physical("operator"),
+            root_source="pointlio",
+            root_alignment_source="odometry",
+            root_frame="odom",
+            learned_reference=True,
+            initial_root=False,
+            real_checkpoint=True,
+        )
+    ],
+    indirect=True,
+)
+def test_operator_ramp_from_suspended_g1(
+    coordinator: CoordinatorFixture, mocker: MockerFixture
+) -> None:
+    """Replay measured angles with the native checkpoint and ideal ramp tracking."""
+    c, sent, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(task, G1HolosomaTask) and task.preview and task.preview.stand
+    task.preview.body = mocker.Mock()
+    loop = c._tick_loop
+    assert loop is not None
+    start = np.array(
+        [
+            0.22926,
+            0.07729,
+            0.12246,
+            0.15353,
+            -0.3994,
+            -0.09895,
+            0.26197,
+            -0.05393,
+            -0.32134,
+            0.21085,
+            -0.47186,
+            0.04802,
+            0.07426,
+            -0.03148,
+            -0.02072,
+            -0.04659,
+            0.15993,
+            -0.6575,
+            1.16459,
+            -0.13649,
+            -0.03312,
+            0.03214,
+            0.00604,
+            -0.18286,
+            0.67828,
+            1.16912,
+            -0.15074,
+            0.2043,
+            -0.10894,
+        ]
+    )
+
+    stand = task.preview.stand
+    sample = mocker.spy(task.localization, "sample")
+
+    def tick() -> None:
+        clock.return_value += 0.02
+        feedback(
+            c,
+            # Track the ramp in position, then remain stationary. The learned
+            # targets encode torque and are not measured joint positions.
+            q if stand.blend_step is not None else np.asarray(sent[-1].q) if sent else start,
+            stamp=clock.return_value - 9,
+            speed=0,
+            position=(0, 0, -0.50),
+        )
+        if stand.step == 434:
+            c.g1_imu.transport.publish(
+                Imu(
+                    ts=clock.return_value - 9,
+                    frame_id="pelvis",
+                    orientation=Quaternion(*Rotation.from_euler("y", 8.96, degrees=True).as_quat()),
+                )
+            )
+        loop._tick()
+        assert not task.fault_reason, task.status()
+
+    for _ in range(55):
+        tick()
+    assert not sent and not task.can_command()
+    assert task.status()["preview"]["direct_activation"]
+    assert task.status()["preview"]["activation_blocked"] is None
+    assert c.task_invoke("holosoma", "activate"), task.status()
+    assert not c.task_invoke("holosoma", "activate")
+    sample.reset_mock()
+    for _ in range(task.preview.stand.steps + 1):
+        tick()
+    np.testing.assert_allclose(sent[0].q, start, atol=1e-6)
+    np.testing.assert_allclose(sent[-1].q, q, atol=1e-6)
+    assert not c.task_invoke("holosoma", "engage_policy")
+    sample.assert_not_called()
+    assert task.preview.stand.stage == "holding"
+    tick()
+    assert task.status()["preview"]["stage"] == "blending"
+    for _ in range(task.preview.stand.blend_steps + 1):
+        tick()
+    assert task.status()["preview"]["stage"] == "tracking"

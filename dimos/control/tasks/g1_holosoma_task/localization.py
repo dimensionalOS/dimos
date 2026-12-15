@@ -20,13 +20,17 @@ from scipy.spatial.transform import Rotation
 from dimos.control.holosoma.policy import FloatArray, RootState, finite, quaternion
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
+    FusedAttitudeHistory,
     ImuHistory,
+    predict_root,
     root_innovation,
     validate_root,
 )
 from dimos.control.tasks.g1_holosoma_task.config import HolosomaConfig
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.robot.unitree.g1.config import G1
+from dimos.robot.unitree.g1.control_safety import FEEDBACK_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.lio import simulated_pelvis_imu_offset
 
 
@@ -43,7 +47,11 @@ class RootFeedback:
         self.odom: Odometry | None = None
         self.received_at = -float("inf")
         self.clock = CaptureClock()
-        self.gyro = ImuHistory()
+        self.gyro: FusedAttitudeHistory | ImuHistory = (
+            FusedAttitudeHistory(FEEDBACK_TIMEOUT_SECONDS)
+            if config.root_alignment_source == "odometry"
+            else ImuHistory()
+        )
         self._lever = (
             simulated_pelvis_imu_offset()
             if config.simulation and config.root_alignment_source == "premap"
@@ -152,6 +160,18 @@ class RootFeedback:
         """Rotate velocity at capture and advance orientation with measured gyro."""
         odom = self.odom
         assert odom is not None
+        if isinstance(self.gyro, FusedAttitudeHistory):
+            end = self.gyro.latest_capture
+            if end is None or not 0 <= end - odom.ts < self.config.root_timeout:
+                raise ValueError("No timely G1 attitude for the latest lidar capture")
+            position, attitude = predict_root(odom, end, self.gyro.rotation(odom.ts, end))
+            velocity = Rotation.from_quat(tuple(odom.orientation)).apply(
+                tuple(odom.linear_velocity)
+            )
+            # The local MID-360 frame starts at its IMU. Only height above
+            # the startup floor is needed by the locomotion reference.
+            position[2] += G1.internal_odom_offsets["mid360_link"].z
+            return RootState(position, velocity), attitude.as_quat(scalar_first=True)
         if self._lever is not None:
             end = self.gyro.latest_capture
             if end is None:

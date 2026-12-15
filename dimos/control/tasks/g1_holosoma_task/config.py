@@ -21,7 +21,7 @@ import numpy as np
 from pydantic import Field, model_validator
 
 from dimos.control.holosoma.models import MODEL_DIR, Variant
-from dimos.control.holosoma.policy import CONTROL_RATE, FloatArray
+from dimos.control.holosoma.policy import CONTROL_RATE, Backend, FloatArray
 from dimos.control.sonic.models import sonic_model_directory
 from dimos.protocol.service.spec import BaseConfig
 from dimos.robot.unitree.g1.commissioning import CommissioningMode
@@ -31,6 +31,7 @@ class HolosomaConfig(BaseConfig):
     model_directory: Path = MODEL_DIR
     motion_directory: Path = MODEL_DIR / "motions"
     variant: Variant = "local"
+    backend: Backend = "cpu"
     simulation: bool = False
     commissioning: CommissioningMode | None = None
     source: str = "g1"
@@ -40,7 +41,7 @@ class HolosomaConfig(BaseConfig):
     )
     root_source: Literal["simulator_truth", "pointlio", "workspace"] = "simulator_truth"
     root_alignment_source: Literal[
-        "simulator_truth", "simulator_truth_once", "survey", "premap"
+        "simulator_truth", "simulator_truth_once", "survey", "premap", "odometry"
     ] = "simulator_truth"
     root_frame: str = ""
     pelvis_frame: str = ""
@@ -81,8 +82,13 @@ class HolosomaConfig(BaseConfig):
             raise ValueError(
                 "GlobalMocap interaction requires simulator truth or a tracked workspace in simulation"
             )
+        onboard = (
+            self.root_source == "pointlio" and not self.simulation and bool(self.commissioning)
+        )
         expected = {
-            "pointlio": "premap"
+            "pointlio": "odometry"
+            if onboard
+            else "premap"
             if self.root_alignment_source == "premap"
             else "simulator_truth_once",
             "workspace": "survey",
@@ -97,20 +103,27 @@ class HolosomaConfig(BaseConfig):
             raise ValueError("Expected GlobalMocap with a surveyed workspace and named pelvis")
         if self.root_alignment_source != expected:
             raise ValueError(f"{self.root_source} requires root_alignment_source={expected}")
-        if self.root_source == "pointlio" and (not self.simulation or self.variant == "local"):
+        if (
+            self.root_source == "pointlio"
+            and not onboard
+            and (not self.simulation or self.variant == "local")
+        ):
             raise ValueError("Point-LIO control is currently a Global simulation qualification")
         if self.commissioning and (
             self.simulation
             or self.variant != "global_mocap"
-            or self.root_source != "workspace"
+            or (not onboard and self.root_source != "workspace")
+            or (self.commissioning == "operator" and not onboard)
+            or (self.commissioning == "supported_stand" and onboard)
+            or (onboard and (not self.root_frame or not self.pelvis_frame))
             or self.auto_arm
             or not self.auto_dry_run
-            or self.learned_reference
+            or self.learned_reference != onboard
             or self.default_ramp_seconds < 3
-            or self.root_timeout > 0.075
+            or self.root_timeout > (0.15 if onboard else 0.075)
         ):
             raise ValueError(
-                "Commissioning requires GlobalMocap, measured workspace localization, a 75 ms or shorter "
+                "Commissioning requires GlobalMocap, measured pelvis localization, a bounded "
                 "root deadline, operator activation, dry run and at least a three-second ramp"
             )
         return self

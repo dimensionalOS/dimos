@@ -710,6 +710,11 @@ class G1MotorCoordinator(G1WholeBodyCoordinator):
 
 
 @runtime_checkable
+class DrivePreview(Protocol):
+    def previewing_drive(self) -> bool: ...
+
+
+@runtime_checkable
 class GripperPolicyTask(Protocol):
     def can_command_gripper(self, source: str) -> bool: ...
 
@@ -723,6 +728,7 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
     """The same coordinator with declared Dex1 connection ports on both wrists."""
 
     config: G1Dex1MotorCoordinatorConfig
+    motor_preview: Out[MotorCommandArray]
     stand_body: StandBodySpec | None = None
     left_dex1_position_command: Out[JointState]
     right_dex1_position_command: Out[JointState]
@@ -838,5 +844,12 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
                 # The ordinary hardware fence, shared stop and connection
                 # watchdog still apply. Hand writes are not body-policy history.
                 ControlCoordinator._publish_command(self, robot, values)
+            return
+        task = self._whole_body_task
+        if robot == "g1" and isinstance(task, DrivePreview) and task.previewing_drive():
+            if not self._estopped:
+                for out in self._connections[robot].command_messages(values, time.time()):
+                    if isinstance(out.message, MotorCommandArray):
+                        self.motor_preview.publish(out.message)
             return
         super()._publish_command(robot, values)

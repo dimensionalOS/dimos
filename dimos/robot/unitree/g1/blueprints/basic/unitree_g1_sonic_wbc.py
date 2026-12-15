@@ -50,6 +50,7 @@ from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.hardware.sensors.camera.module import WebcamModule
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
+from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.imitation.collection.episode_monitor import EpisodeMonitorModule
 from dimos.mapping.costmapper import CostMapper
@@ -574,15 +575,18 @@ def _robot(
         ).remappings(remaps)
 
     def control(*, source: Localization, learned_global: bool = False) -> MetaBlueprint:
-        # Only the standalone qualification takes a simulator pose to seed LIO.
-        estimated_root = source == "pointlio"
+        # Only the standalone simulation comparison takes a truth pose.
+        estimated_root = source == "pointlio" and simulation
+        local_lio = source == "pointlio" and not simulation
         alignment = {
-            "pointlio": "simulator_truth_once",
+            "pointlio": "odometry" if local_lio else "simulator_truth_once",
             "premap": "premap",
             "workspace": "survey",
             "truth": "simulator_truth",
         }
         root_frames = {"premap": "map", "workspace": survey_frame}
+        if local_lio:
+            root_frames[source] = "odom"
         return autoconnect(
             *([ContextualSkills.blueprint()] if kitchen_actions and not estimated_root else []),
             coordinator.blueprint(
@@ -620,10 +624,11 @@ def _robot(
                         params={
                             "simulation": simulation,
                             "variant": policy.removeprefix("holosoma_"),
+                            "backend": "tensorrt" if local_lio else "cpu",
                             "commissioning": commissioning,
-                            "root_timeout": 0.075 if commissioning else 0.15,
-                            "learned_reference": simulation
-                            and (policy == "holosoma_local" or learned_global),
+                            "root_timeout": 0.075 if commissioning and not local_lio else 0.15,
+                            "learned_reference": local_lio
+                            or (simulation and (policy == "holosoma_local" or learned_global)),
                             "auto_arm": simulation,
                             "auto_dry_run": not simulation,
                             "default_ramp_seconds": 0.0 if simulation else 3.0,
@@ -721,9 +726,10 @@ def _robot(
             **(
                 {
                     "network_interface": "eth0",
-                    # Preserve every 2 ms LowState sample for actuator alignment.
-                    # Decimation aliases adjacent steps on the identification grid.
-                    "feedback_rate_hz": 500.0 if commissioning else 100.0,
+                    # Use the same 100 Hz feedback as the other onboard policies
+                    # (2 samples/control tick, 4/scan). Survey capture needs the
+                    # full 2 ms grid. Both retain the 500 Hz DDS command pump.
+                    "feedback_rate_hz": 500.0 if commissioning and not estimated_root else 100.0,
                     "release_sport_mode": commissioning is None,
                     "commissioning": commissioning,
                 }
@@ -744,6 +750,12 @@ def _robot(
             )
         elif simulation:
             odometry.append(OdomTf.blueprint(**G1_ODOM_TF))
+        elif estimated_root:
+            odometry.append(
+                OdomTf.blueprint(
+                    tf_frames_global={"odom": "odom"}, tf_frames_local={"body": "base_link"}
+                )
+            )
         robot = autoconnect(
             body_module,
             sensors(source),
@@ -906,7 +918,7 @@ def _robot(
             )
         )
     elif commissioning:
-        robot = with_control(
+        workspace_robot = with_control(
             _workspace_camera(),
             WorkspaceLocalizer.blueprint(
                 simulation=False,
@@ -915,6 +927,47 @@ def _robot(
             ),
             source="workspace",
         )
+        scan_hz = 25
+        onboard_robot = with_control(
+            mid360_for_pointlio(
+                frame_id="lio_imu",
+                host_ip=G1.lidar_host_ip,
+                lidar_ip=G1.lidar_ip,
+                frequency=scan_hz,
+            ),
+            PointLio.blueprint(
+                scan_rate=scan_hz, odom_freq=50.0, sensor_frame_id="lio_imu"
+            ).remappings([(PointLio, "odometry", "lio_sensor_odometry")]),
+            RayTracingVoxelMap.blueprint(voxel_size=0.05),
+            G1Lio.blueprint(
+                mount_source="g1_usd",
+                # Require measured encoders bracketing the fix within one scan.
+                # This never advances the timestamp or allows extrapolation.
+                maximum_joint_gap=1.0 / scan_hz,
+                sensor_frame="lio_imu",
+                odometry_frame="odom",
+                pelvis_frame=imu_frame,
+            ).remappings(
+                [
+                    (G1Lio, "lidar_odometry", "lio_sensor_odometry"),
+                    (G1Lio, "pelvis_odometry", "odom"),
+                ]
+            ),
+            source="pointlio",
+        )
+        robot = (
+            onboard_robot
+            if commissioning == "operator"
+            else workspace_robot
+            if commissioning == "supported_stand"
+            else autoconnect(
+                ChoiceAtom(
+                    name="localization",
+                    default="workspace",
+                    choices={"workspace": workspace_robot, "pointlio": onboard_robot},
+                )
+            )
+        )
     else:
         robot = with_control()
     return robot.transports(
@@ -922,10 +975,18 @@ def _robot(
             ("cmd_vel", Twist): _latest("cmd_vel", Twist),
             (f"{prefix}joint_command", JointState): _latest("g1/arm_reference", JointState),
             (f"{prefix}position_command", JointState): _latest("g1/position_command", JointState),
+            (f"{prefix}motor_preview", MotorCommandArray): _latest(
+                "g1/motor_preview", MotorCommandArray
+            ),
             (f"{prefix}motor_command", MotorCommandArray): _latest(
                 "g1/motor_command", MotorCommandArray
             ),
-            (f"{prefix}joint_state", JointState): _latest("g1/joints", JointState),
+            (f"{prefix}joint_state", JointState): ZenohTransport(
+                "dimos/g1/joints",
+                JointState,
+                queue_capacity=16 if commissioning else 1,
+                qos=QOS_LATEST_WINS,
+            ),
             (f"{prefix}comparison_odom", Odometry): _latest("g1/comparison_odom", Odometry),
             (f"{prefix}workspace_estimate", WorkspaceEstimate): pZenohTransport(
                 ZenohTopic("dimos/g1/workspace_estimate", queue_capacity=1, qos=QOS_LATEST_WINS)
@@ -985,6 +1046,9 @@ def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBluep
                         choices={
                             "shadow": _robot(
                                 simulation=False, policy=policy, commissioning="shadow"
+                            ),
+                            "operator": _robot(
+                                simulation=False, policy=policy, commissioning="operator"
                             ),
                             "supported_stand": _robot(
                                 simulation=False, policy=policy, commissioning="supported_stand"

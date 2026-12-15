@@ -65,6 +65,7 @@ from dimos.robot.unitree.g1.control_safety import (
     check_joint_velocities,
 )
 from dimos.robot.unitree.g1.jetson_clocks import require_jetson_clocks
+from dimos.robot.unitree.g1.policy_commands import posture_ramp
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.utils.logging_config import setup_logger
@@ -379,13 +380,12 @@ class G1SonicWBCTask(BaseControlTask):
 
             assert self._ramp_start is not None
             elapsed = t_now - self._initialization_start_t
-            alpha = (
-                1.0 if self._arming_duration <= 0.0 else min(1.0, elapsed / self._arming_duration)
+            target, complete = posture_ramp(
+                self._ramp_start, self._default_29, elapsed, self._arming_duration
             )
-            target = self._ramp_start + alpha * (self._default_29 - self._ramp_start)
             self._last_targets = target.tolist()
             self._hold_targets = self._last_targets.copy()
-            if alpha >= 1.0:
+            if complete:
                 self._control_state = SonicControlState.CONTROL
                 self._reset_policy_state()
                 self._policy.set_source_stream(self._stream_source_requested)

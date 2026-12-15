@@ -19,8 +19,10 @@ a saved workspace. A separate simulation comparison can use one reference
 pose. Point-LIO reports no covariance through this interface.
 """
 
+import asyncio
 from bisect import bisect_left
 from collections import deque
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -42,6 +44,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.g1.body_sim import G1_IMU, G1_TORSO, G1BodySimConfig
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 from dimos.sim2.livox import LivoxSimConfig
+from dimos.utils.generic import high_rate_worker_gc
 
 WAIST_JOINTS = ("g1/waist_yaw", "g1/waist_roll", "g1/waist_pitch")
 SENSOR = "pointlio_imu"
@@ -223,7 +226,7 @@ class G1LioConfig(ModuleConfig):
     sensor_frame: str
     pelvis_frame: str
     odometry_frame: str
-    mount_source: Literal["calibrated", "simulated_usd"] = "calibrated"
+    mount_source: Literal["calibrated", "simulated_usd", "g1_usd"] = "calibrated"
     torso_from_imu_xyz: tuple[float, float, float] | None = None
     torso_from_imu_rpy: tuple[float, float, float] | None = None
     maximum_joint_gap: float = Field(default=0.02, gt=0)
@@ -278,13 +281,31 @@ class G1Lio(Module):
         self._last_stamp: float | None = None
         self._reason: str | None = "Waiting for lidar odometry and waist encoders"
         self._published = 0
+        self._missed_scans = 0
+        self._last_miss: str | None = None
+        self._max_encoder_gap = 0.0
         self._rejected = 0
         self._lost_alignment = False
+
+    async def main(self) -> AsyncIterator[None]:
+        with high_rate_worker_gc():
+            self._kinematics()
+            # handle_* coalesces bursts to a single reading. Interpolation
+            # needs both waist samples around each scan. Keep the history
+            # owned by this loop, including callbacks delivered in a burst.
+            loop = asyncio.get_running_loop()
+            unsubscribe = self.joint_state.subscribe(
+                lambda msg: loop.call_soon_threadsafe(self._capture_joint_state, msg)
+            )
+            try:
+                yield
+            finally:
+                unsubscribe()
 
     def _kinematics(self) -> PinocchioFK:
         if self._fk is None:
             xyz, rpy = self.config.torso_from_imu_xyz, self.config.torso_from_imu_rpy
-            if self.config.mount_source == "simulated_usd":
+            if self.config.mount_source in ("simulated_usd", "g1_usd"):
                 mount = simulated_lidar_imu_mount()
                 xyz = tuple(mount.position)
                 rpy = tuple(rotation(mount).as_euler("xyz"))
@@ -298,8 +319,12 @@ class G1Lio(Module):
             self._fk = PinocchioFK(model, WAIST_JOINTS, "pelvis", (SENSOR,))
         return self._fk
 
-    async def handle_joint_state(self, msg: JointState) -> None:
+    def _capture_joint_state(self, msg: JointState) -> None:
         try:
+            if self._history.samples:
+                self._max_encoder_gap = max(
+                    self._max_encoder_gap, msg.ts - self._history.samples[-1].ts
+                )
             self._history.add(msg)
         except ValueError as exc:
             self._reason = str(exc)
@@ -391,6 +416,9 @@ class G1Lio(Module):
         if self.config.alignment_source == "premap" and self._alignment.transform is None:
             self._reason = "Waiting for a live lidar match to the saved map"
             return
+        if self._pending is not None:
+            self._missed_scans += 1
+            self._last_miss = self._reason
         self._pending = msg
         self._drain()
 
@@ -433,6 +461,9 @@ class G1Lio(Module):
             "pelvis_frame": self.config.pelvis_frame,
             "reason": self._reason,
             "published": self._published,
+            "missed_scans": self._missed_scans,
+            "last_miss": self._last_miss,
+            "max_encoder_gap_ms": self._max_encoder_gap * 1000,
             "rejected": self._rejected,
             "last_capture_time": self._last_stamp,
         }
