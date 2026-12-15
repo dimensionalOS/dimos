@@ -226,7 +226,7 @@ def propose(history, revision, lockfile):
 PRACTICE = Practice(agent="dimos.evals.test_autoresearch", propose=propose)
 
 
-def test_search_rechecks_selected_program_and_baseline_on_the_same_unseen_case(tmp_path):
+def test_search_rechecks_selected_program_and_baseline_on_the_same_unseen_case(tmp_path, mocker):
     lock = tmp_path / "lock"
     lock.write_text("dependencies")
     root = tmp_path / "session"
@@ -253,6 +253,16 @@ def test_search_rechecks_selected_program_and_baseline_on_the_same_unseen_case(t
     with pytest.raises(ValueError, match="accepted comparison"):
         export_artifact(Session(root), tmp_path / "skills", "Use the winner")
     assert not (tmp_path / "skills").exists()
+    # An interrupted comparison must verify the prior attempt before
+    # dispatching any more trials, even with an unchanged plan and lock.
+    result_file = Session(root).candidate_dir(1) / "results.json"
+    rows = json.loads(result_file.read_bytes())
+    rows[-1]["score"] = 1.0 - rows[-1]["score"]
+    result_file.write_text(json.dumps(rows))
+    launch = mocker.patch.object(Session, "evaluate")
+    with pytest.raises(ValueError, match="failed verification"):
+        run()
+    launch.assert_not_called()
     lock.write_text("changed")
     with pytest.raises(ValueError, match="Study changed"):
         run()

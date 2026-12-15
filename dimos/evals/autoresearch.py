@@ -360,18 +360,21 @@ def practice(
     if info.direction != "maximize" or not 0 < minimum_gain <= 1:
         raise ValueError("Expected binary success and a positive minimum gain")
     backend = CommandEvaluator.from_session(info)
-    checked: set[tuple[int, Split]] = set()
+    checked: dict[tuple[int, Split], tuple[TrialRecord, ...]] = {}
 
     def measure(number: int, split: Split) -> tuple[TrialRecord, ...]:
-        if (number, split) not in checked and (split != "dev" or info.frozen_candidate is None):
-            session.evaluate(number, split, backend)
-        rows = tuple(r for r in session.results(number) if r.split == split)
+        if (number, split) in checked:
+            return checked[number, split]
         count = budget.dev_trials if split == "dev" else budget.heldout_trials
-        if [r.index for r in rows] != list(range(count)):
-            raise ValueError("Incomplete or repeated trial indices")
-        if (number, split) not in checked:
-            artifact = digest(session.artifact(number))
-            for row in rows:
+        artifact = digest(session.artifact(number))
+
+        def verified_rows(previous: tuple[TrialRecord, ...] = ()) -> tuple[TrialRecord, ...]:
+            rows = tuple(r for r in session.results(number) if r.split == split)
+            if len(rows) > count or [r.index for r in rows] != list(range(len(rows))):
+                raise ValueError("Incomplete or repeated trial indices")
+            if rows[: len(previous)] != previous:
+                raise ValueError("Previously measured trials changed")
+            for row in rows[len(previous) :]:
                 evidence = row.evidence
                 if (
                     evidence.get("artifact_sha256") != artifact
@@ -380,7 +383,17 @@ def practice(
                     or regrade(select_case(cases, split, row.index), evidence) != row.score
                 ):
                     raise ValueError("Recorded score, plan or candidate failed verification")
-            checked.add((number, split))
+            return rows
+
+        # Check every receipt already on disk before allowing the next process
+        # to start. Interrupted studies can have a partially populated split.
+        rows = verified_rows()
+        if split != "dev" or info.frozen_candidate is None:
+            session.evaluate(number, split, backend)
+            rows = verified_rows(rows)
+        if len(rows) != count:
+            raise ValueError("Incomplete or repeated trial indices")
+        checked[number, split] = rows
         return rows
 
     def report(decision: str, **details: Any) -> dict[str, Any]:
