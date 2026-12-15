@@ -37,7 +37,7 @@ from dimos.robot.deeprobotics.m20 import constants as c
 class M20DockDetectorConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/robot/deeprobotics/m20/controller/rust"
     executable: str = "result/bin/m20_dock_detector_module"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-m20-controller"
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
 

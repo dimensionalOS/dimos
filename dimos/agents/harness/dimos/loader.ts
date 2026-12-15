@@ -26,6 +26,7 @@ export class RuntimeLoader {
   private readonly options: LoaderOptions;
   private readonly load: Status<LoadStatus>;
   readonly status: Live<LoadStatus>;
+  private lastEndpoint: string;
   private running: ChildProcess | null = null;
   private pending: LoadTrigger | null = null;
   private attempt = 0;
@@ -35,6 +36,7 @@ export class RuntimeLoader {
 
   constructor(options: LoaderOptions) {
     this.options = options;
+    this.lastEndpoint = options.install.mcpUrl.href;
     this.load = new Status<LoadStatus>({ state: "idle" }, options.report);
     this.status = this.load;
   }
@@ -127,23 +129,26 @@ export class RuntimeLoader {
     if (this.load.value.state === "loaded") this.attempt = 0;
   }
 
-  /** A load that exited 0 is `loaded`, unless it was asked for missing tools and loaded nothing, which adds none. */
   private exited(stdout: string, reason: LoadTrigger): void {
     const lastLine = stdout.trim().split("\n").at(-1) ?? "";
     let result: LoadResult;
+    let endpoint: string;
     try {
       result = loadResultDecoder.decode(JSON.parse(lastLine));
+      endpoint = new URL(result.mcp_url).href;
     } catch (parseError) {
       this.fail(`dimos agent load printed ${JSON.stringify(lastLine)}: ${String(parseError)}`, reason);
       return;
     }
-    if (reason === "tools_missing" && result.loaded.length === 0) {
+    // The missing tools were observed on the old endpoint. Check the new server first.
+    if (reason === "tools_missing" && result.loaded.length === 0 && endpoint === this.lastEndpoint) {
       this.fail(
         `it loaded nothing: ${result.already.join(" and ")} already run, and the runtime tools are missing`,
         reason,
       );
       return;
     }
+    this.lastEndpoint = endpoint;
     this.setStatus({ state: "loaded", result, at: epochMs(Date.now()) });
   }
 

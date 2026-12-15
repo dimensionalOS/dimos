@@ -62,7 +62,9 @@ from dimos.core.coordination.blueprint_config.schema import (
     normalize_option_name,
 )
 from dimos.core.coordination.blueprint_config.sources import (
+    canonicalize_global_mapping,
     configuration_environment,
+    global_cli_aliases,
     global_environment_names,
     global_schema_defaults,
     merge_global_cli,
@@ -137,7 +139,7 @@ class BlueprintConfigParser:
                         "config file section 'g' must be an object, not "
                         f"{type(raw_global).__name__}."
                     )
-                deep_merge(values, normalize_mapping_keys(raw_global))
+                deep_merge(values, canonicalize_global_mapping(normalize_mapping_keys(raw_global)))
 
         merge_global_environment(
             values,
@@ -145,7 +147,9 @@ class BlueprintConfigParser:
         )
         merge_global_cli(values, tuple(cli_tokens))
         if global_overrides is not None:
-            deep_merge(values, normalize_mapping_keys(global_overrides))
+            deep_merge(
+                values, canonicalize_global_mapping(normalize_mapping_keys(global_overrides))
+            )
         return validate_global_values(values)
 
     def parse(
@@ -180,7 +184,10 @@ class BlueprintConfigParser:
         # first because GlobalConfig is flat (no nested mappings for
         # deep_merge to recurse into).
         global_values: dict[str, Any] = {}
-        deep_merge(global_values, plain_mapping(self.blueprint.global_config_overrides))
+        deep_merge(
+            global_values,
+            canonicalize_global_mapping(plain_mapping(self.blueprint.global_config_overrides)),
+        )
         transport_values: dict[str, Any] = {}
         # The file and CLI merged a second time, alone, is what a hosted run sends its Hosts.
         file_cli_modules: dict[str, dict[str, Any]] = {m.atom.name: {} for m in schema.modules}
@@ -222,7 +229,7 @@ class BlueprintConfigParser:
         }
 
         if global_overrides is not None:
-            deep_merge(global_values, plain_mapping(global_overrides))
+            deep_merge(global_values, canonicalize_global_mapping(plain_mapping(global_overrides)))
 
         resolved_global = global_schema_defaults()
         deep_merge(resolved_global, global_values)
@@ -376,6 +383,10 @@ class BlueprintConfigParser:
             shorthand_names: set[str] = set()
             if target.section == "global":
                 shorthand_names.add(target.relative_name)
+                if len(target.path) == 1:
+                    for alias in global_cli_aliases(target.path[0]):
+                        shorthand_names.add(cli_path((alias,)))
+                        canonical_names.add(cli_path(("g", alias)))
             elif target.section == "transport":
                 shorthand_names.add(target.relative_name)
             else:

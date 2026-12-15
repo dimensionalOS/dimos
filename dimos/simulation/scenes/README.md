@@ -1,17 +1,9 @@
 # Scene Packages
 
-A scene package is a cooked environment that runtime code can load without
-knowing how the environment was produced.
-
-Before scene packages, a scene was usually a loose set of files: MuJoCo XML,
-mesh files, browser assets, object metadata, and local path assumptions. A
-consumer had to know the folder layout for that one scene. Scene packages make
-that explicit: load `scene.meta.json` once, then ask the package for the
-artifact needed by the simulator, viewer, or planner.
-
-Scene packages are runtime artifacts. Cooking tools may use Blender, GLB
-optimizers, collision decomposition, or manual sidecars, but runtime modules
-should not depend on those details.
+A scene package contains a manifest (`scene.meta.json`) and the assets it
+references. The simulator, viewer and planner use `ScenePackage` to resolve
+these assets. Supply an existing package directory or a named scene.
+DimOS no longer ships the experimental package authoring tools.
 
 ## What A Package Can Contain
 
@@ -77,16 +69,16 @@ runtime world. This lets viewers and simulators agree on frame conventions.
 Browser-facing assets are target-specific. Rerun should ask for
 `browser_visual_path("rerun")`; a browser renderer such as Babylon/PimSim can
 ask for `browser_visual_path("babylon")`. If a target returns `None`, the
-package was not cooked for that target.
+package has no visual for that target.
 
 ## Named Packages
 
 The current named packages are:
 
 ```text
-none         no cooked scene package
-office       cooked DimOS office package
-supermarket  cooked supermarket package
+none         no scene package
+office       DimOS office package
+supermarket  supermarket package
 ```
 
 ## MuJoCo Loading
@@ -159,9 +151,3 @@ dimos \
 Prefer headless MuJoCo with Rerun native for normal testing. Opening the MuJoCo
 viewer with `--headless=false` is useful for contact debugging,
 but it can run much slower.
-
-## Boundaries
-
-This package contract is for runtime loading. Cooking logic belongs in the
-scene cooking tools. Runtime modules should stay on the `ScenePackage` API and
-avoid depending on Blender, source-scene naming, or cooking heuristics.

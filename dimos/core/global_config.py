@@ -19,12 +19,25 @@ Module and subsystem settings belong to their owners' configuration classes.
 
 import importlib.util
 import os
-from typing import Literal, TypeAlias
+from pathlib import Path
+from typing import Any, Literal, TypeAlias
 
 from pydantic import AliasChoices, Field, ValidationInfo, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from dimos.constants import DEFAULT_BUILD_NATIVE
+from dimos.core.domain_id import (
+    DOMAIN_ENV_ALIASES,
+    DOMAIN_ID_PATTERN,
+    default_domain_id,
+    domain_env_alias,
+    workspace_dotenv_paths,
+)
 from dimos.visualization.rerun.constants import ViewerBackend
 
 TransportBackend: TypeAlias = Literal["lcm", "zenoh"]
@@ -34,10 +47,23 @@ ZenohMode: TypeAlias = Literal["peer", "client", "router"]
 # process can hold, so it is pinned on the one session that owns that port.
 ZenohProcessMode: TypeAlias = Literal["peer", "client"]
 
+# Backward-compatible alias for DOMAIN_ID_PATTERN.
+ZENOH_DOMAIN_PATTERN = DOMAIN_ID_PATTERN
+
 # pytest exports PYTEST_VERSION to the whole process tree. Tests must not pick up
 # a developer's .env (ROBOT_IP, SIMULATION, ...); dimos/conftest.py exports the
 # LLM API keys itself.
 ENV_FILE = None if "PYTEST_VERSION" in os.environ else ".env"
+
+
+def dotenv_files(env_file: str | None = ENV_FILE) -> tuple[Path, ...]:
+    """Resolve ``.env`` files in low-to-high precedence (workspace root, then cwd)."""
+    if env_file is None:
+        return ()
+    env_path = Path(env_file)
+    if env_path.is_absolute():
+        return (env_path,)
+    return workspace_dotenv_paths(filename=env_path.name)
 
 
 class GlobalConfig(BaseSettings):
@@ -80,8 +106,21 @@ class GlobalConfig(BaseSettings):
     zenoh_shm: bool = True
     # Off: share a zenoh bus with a stack that already owns the Coordinator name.
     serve_coordinator_rpc: bool = True
-    # Isolates this run's zenoh streams under dimos-domains/<name>/; a hosted run pins its run id.
-    zenoh_domain: str = Field(default="", pattern=r"^[A-Za-z0-9_.-]*$")
+    # Transport-agnostic domain identifier isolating streams and RPCs across
+    # Zenoh (`dimos-domains/<id>/`), LCM (hashed multicast port bucket), and
+    # DDS (integer domain 0..101). Auto-generated deterministically from
+    # `(machine_id, workspace_dir)` when unset; set to `""` to use the unscoped
+    # default namespace. A hosted run pins its run id.
+    domain_id: str = Field(
+        default_factory=default_domain_id,
+        pattern=DOMAIN_ID_PATTERN,
+        validation_alias=AliasChoices(*DOMAIN_ENV_ALIASES),
+        description=(
+            "Isolate streams and RPCs across transports (Zenoh key prefix, LCM port bucket, "
+            "DDS domain 0..101). Auto-generated per machine and directory when unset; "
+            "set to '' for the unscoped default namespace."
+        ),
+    )
     # rerun is the `visualization` extra; without it there is no viewer
     viewer: ViewerBackend = "rerun" if importlib.util.find_spec("rerun") else "none"
     n_workers: int = 2
@@ -109,11 +148,35 @@ class GlobalConfig(BaseSettings):
     bridge discovers its WebTransport endpoint through /api/info."""
 
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore",
         validate_assignment=True,
     )
+
+    def __init__(self, **values: Any) -> None:
+        if "_env_file" not in values:
+            values["_env_file"] = dotenv_files(ENV_FILE) or None
+        super().__init__(**values)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        for source in (env_settings, dotenv_settings):
+            if not isinstance(source, EnvSettingsSource):
+                continue
+            # Keep the first spelling of each alias, then let AliasChoices rank them.
+            normalized: dict[str, str | None] = {}
+            for name, value in source.env_vars.items():
+                if value is not None:
+                    normalized.setdefault(domain_env_alias(name) or name, value)
+            source.env_vars = normalized
+        return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
     @field_validator("record_engine")
     @classmethod
@@ -133,10 +196,22 @@ class GlobalConfig(BaseSettings):
 
     def update(self, **kwargs: object) -> None:
         """Update config fields in place."""
+        if "zenoh_domain" in kwargs:
+            zenoh_domain = kwargs.pop("zenoh_domain")
+            kwargs.setdefault("domain_id", zenoh_domain)
         for key, value in kwargs.items():
             if key not in type(self).model_fields:
                 raise AttributeError(f"GlobalConfig has no field '{key}'")
             setattr(self, key, value)
+
+    @property
+    def zenoh_domain(self) -> str:
+        """Deprecated alias for :attr:`domain_id`."""
+        return self.domain_id
+
+    @zenoh_domain.setter
+    def zenoh_domain(self, value: str) -> None:
+        self.domain_id = value
 
     @property
     def parsed_robot_ips(self) -> tuple[str, ...]:

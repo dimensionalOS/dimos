@@ -274,6 +274,29 @@ def test_policy_predicts_and_executes_one_native_joint_chunk(make_runtime: Runti
     assert module.rollout_status()["chunks_accepted"] >= 1
 
 
+def test_set_task_changes_the_instruction_of_the_next_rollout(
+    make_runtime: RuntimeFactory,
+) -> None:
+    policy = FakePolicy(_action_chunk(), n_action_steps=2)
+    module, control = make_runtime(policy)
+    _provide_observation(module)
+
+    status = module.set_task("put the cube in the bowl")
+    assert (status["task"], status["last_error"]) == ("put the cube in the bowl", None)
+
+    _preflight(module)
+    assert module.start_rollout()["active"] is True
+    wait_until(lambda: control.execute_trajectory.call_count >= 1, timeout=1.0)
+    refused = module.set_task("another task")
+    module.stop_rollout()
+
+    assert policy.batch is not None
+    assert policy.batch["task"] == "put the cube in the bowl"
+    assert refused["task"] == "put the cube in the bowl"
+    assert refused["last_error"] == "cannot change the task while a policy rollout is active"
+    assert module.set_task("  ")["last_error"] == "task must not be blank"
+
+
 def test_policy_actions_are_clipped_to_checkpoint_range(make_runtime: RuntimeFactory) -> None:
     actions = np.zeros((3, len(JOINTS)), dtype=np.float32)
     actions[:, -1] = 1.016
@@ -407,6 +430,8 @@ def test_uncertain_cancellation_is_reported(make_runtime: RuntimeFactory) -> Non
 
     assert status["active"] is False
     assert status["last_error"] == "coordinator did not confirm cancellation"
+    assert status["stop_error"] == "coordinator did not confirm cancellation"
+    assert status["rollout_error"] is None
 
 
 def test_stop_waits_for_delayed_submission_then_cancels_it(
@@ -464,6 +489,7 @@ def test_stop_waits_for_delayed_submission_then_cancels_it(
     assert results[0].status is TrajectoryExecutionStatus.ACCEPTED
     assert not task.is_active()
     assert "did not stop" in (module.rollout_status()["last_error"] or "")
+    assert "did not stop" in (module.rollout_status()["stop_error"] or "")
 
 
 @pytest.mark.parametrize(
@@ -487,6 +513,8 @@ def test_invalid_action_chunk_cancels_and_latches_rollout_off(
 
     wait_until(lambda: module.rollout_status()["active"] is False, timeout=1.0)
     assert message in (module.rollout_status()["last_error"] or "")
+    assert message in (module.rollout_status()["rollout_error"] or "")
+    assert module.rollout_status()["stop_error"] is None
     control.cancel_trajectory.assert_called_with()
 
 
