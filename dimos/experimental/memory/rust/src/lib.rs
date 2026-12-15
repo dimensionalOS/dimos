@@ -926,7 +926,11 @@ mod tests {
         assert_eq!(stats.written, cases.len() as u64);
         let db = Connection::open(file.path()).unwrap();
         for (name, _, sent) in cases {
-            let query = format!("SELECT ts, json_extract(tags, '$.reception_ts'), data FROM {name} JOIN {name}_blob USING(id)");
+            let query = format!(
+                "SELECT ts, json_extract(tags, '$.reception_ts'), data FROM {} JOIN {} USING(id)",
+                crate::store::quote_identifier(name, ""),
+                crate::store::quote_identifier(name, "_blob")
+            );
             let (source, received, stored): (f64, f64, Vec<u8>) = db
                 .query_row(&query, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .unwrap();

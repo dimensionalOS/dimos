@@ -14,6 +14,8 @@
 
 mod mcap;
 mod sqlite;
+#[cfg(test)]
+pub(crate) use sqlite::quote_identifier;
 
 use std::sync::Arc;
 
