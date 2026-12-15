@@ -7,35 +7,19 @@
     flake-utils.url = "github:numtide/flake-utils";
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
-    # The dimos messages its messages! names, and what they include: one pin per file.
-    lcm-sensor_msgs-CompressedImage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"; flake = false; };
   };
 
   # packages.default: software JPEG. packages.l4t-r36 and packages.l4t-r39 (aarch64-linux): the hardware JPEG path,
   # built against NVIDIA's multimedia packages of that L4T release (JetPack 6 and JetPack 7.2). The JPEG ABI changed
   # in r38 and again in r39, on Orin and Thor alike, so a build only encodes on the release it names.
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         name = "dimos-v4l2-camera";
 
-        own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "result-l4t-r36" "result-l4t-r39" "__pycache__" ]; };
-        # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
-        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
-          let parts = pkgs.lib.splitString "-" input;
-          in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
-          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
-        here = "dimos/hardware/sensors/camera/v4l2/rust";
-        # The crate and the .lcm files at their repo-relative places, so messages!' dir resolves.
-        src = pkgs.runCommand "${name}-src" { } ''
-          mkdir -p $out/${here}
-          cp -r ${own}/. $out/${here} && chmod -R u+w $out
-          ${addMessages "$out/dimos/messages" inputs}
-        '';
-        # messages!' dir points outside the crate's folder, so it builds from the whole src.
-        fromWholeSrc = crate: pkgs.lib.optionalAttrs (crate.crateName == name) { inherit src; workspace_member = here; };
-        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; cargoToml = "${here}/Cargo.toml"; };
+        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "result-l4t-r36" "result-l4t-r39" "__pycache__" ]; };
+        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
 
         nvidiaDeb = version: repo: pname: hash: pkgs.fetchurl {
           url = "https://repo.download.nvidia.com/jetson/${repo}/pool/main/n/${pname}/${pname}_${version}_arm64.deb";
@@ -78,7 +62,7 @@
                   extraRustcOpts = (attrs.extraRustcOpts or [ ]) ++ [ "-C" "link-arg=-Wl,--allow-shlib-undefined" ];
                 };
               };
-            }) (crate // fromWholeSrc crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
+            }) (crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
               release = false;
               extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
             } // pkgs.lib.optionalAttrs (mode == "lint") {

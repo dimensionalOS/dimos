@@ -20,7 +20,7 @@ use locus_core::{CameraIntrinsics, Detector, ImageView};
 use nalgebra::{Isometry3, Matrix3, Matrix6, Translation3, UnitQuaternion, Vector3};
 
 use crate::frames::Gray;
-use crate::lcm_msgs::sensor_msgs::CameraInfo;
+use dimos_module::lcm_msgs::sensor_msgs::CameraInfo;
 
 /// Detector settings. Every value comes from the module config.
 #[derive(Clone, Debug)]
@@ -279,7 +279,7 @@ fn camera_covariance(rotation: &Matrix3<f64>, body: &[[f64; 6]; 6]) -> [[f64; 6]
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::lcm_msgs::std_msgs::Time;
+    use dimos_module::lcm_msgs::std_msgs::Time;
     use locus_core::DistortionCoeffs;
 
     /// tag36h11 id 7: its black square, 1 is white, row 0 at the top.

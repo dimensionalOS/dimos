@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::lcm_msgs::tf2_msgs::TFMessage;
+use dimos_module::lcm_msgs::tf2_msgs::TFMessage;
 use serde::{Deserialize, Serialize};
 use usd_hardware_compose::{HardwareUsds, Options};
 use zenoh::pubsub::Subscriber;
