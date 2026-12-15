@@ -19,7 +19,7 @@ the result. This binding separately requires fresh contact, displacement,
 settled support, an undisturbed neighbour and cleared hands.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 import uuid
 
@@ -152,18 +152,39 @@ def _slide_reason(m: Measurement) -> str | None:
     return None
 
 
-def _obstacle(m: Measurement, point: FloatArray) -> str | None:
+def _obstacle(m: Measurement, point: FloatArray, *, start: FloatArray | None = None) -> str | None:
     if m.neighbors is None:
         return "Waiting for the surrounding objects"
     for body in m.neighbors:
-        if np.linalg.norm(point[:2] - body.position[:2]) < body.radius_m + 0.096:
+        nearest = point[:2]
+        if start is not None:
+            segment = point[:2] - start
+            length2 = float(segment @ segment)
+            if length2 > 0:
+                along = float((np.asarray(body.position[:2]) - start) @ segment) / length2
+                nearest = start + np.clip(along, 0.0, 1.0) * segment
+        if np.linalg.norm(nearest - body.position[:2]) < body.radius_m + 0.096:
             return f"Move clear of {body.name.replace('_', ' ')}"
     return None
 
 
-def _landing(
-    m: Measurement, tin: Tin, sideways: bool = False, preview: FloatArray | None = None
-) -> tuple[str, str, FloatArray, str | None]:
+@dataclass(frozen=True)
+class _Landing:
+    target: str
+    surface: str
+    point: FloatArray
+    reason: str | None
+
+
+def _landings(
+    m: Measurement,
+    tin: Tin,
+    sideways: bool = False,
+    preview: FloatArray | None = None,
+    *,
+    adjust: bool = False,
+) -> tuple[_Landing, ...]:
+    """The centre comes first. Each choice names an exact point on the observed surface."""
     x, y, _ = m.observation.object_position
     surface = COUNTER if y > 1.4 else TABLE
     # Name the actual patch. A delayed click cannot mean a new destination.
@@ -189,7 +210,26 @@ def _landing(
         reason = "Waiting for carrying height"
     else:
         reason = _obstacle(m, point)
-    return key, surface.name, point, reason
+    default = _Landing(key, surface.name, point, reason)
+    if not adjust or sideways or surface is not COUNTER or reason or m.observation.clearance < 0.05:
+        return (default,)
+
+    # Move along the counter edge only. The arm needs the original
+    # clearance over the lip and 5 mm of margin inside the descent gate.
+    start = np.asarray(m.observation.object_position)[:2]
+    choices = [default]
+    for column in (ix + 2, ix - 2):
+        spot = np.array([column / 50, iy / 50, z])
+        blocked = None
+        if not surface.contains((spot[0], spot[1], z)):
+            blocked = "Too close to the counter edge"
+        elif np.linalg.norm(spot[:2] - start) > 0.060:
+            blocked = "Move the tin closer to this spot"
+        else:
+            blocked = _obstacle(m, spot, start=start)
+        # A previous centre must not become a side choice after driving.
+        choices.append(_Landing(f"{key}/to/{column}", surface.name, spot, blocked))
+    return tuple(choices)
 
 
 def _counter_walk(grasp: TinGrasp, sample: Measurement, now: float) -> AisleWalk:
@@ -799,6 +839,7 @@ class TinActions:
             produces: str = "ready",
             method: str | None = None,
             via: Action | None = None,
+            region: str | None = None,
         ) -> None:
             footprint = None
             if isinstance(point, Station):
@@ -834,6 +875,7 @@ class TinActions:
                     if robot is not None
                     else None,
                     requires=allowed,
+                    region=region,
                     footprint=footprint,
                     produces=produces,
                     method=method,
@@ -976,24 +1018,36 @@ class TinActions:
                         method="Lower onto the clear patch confirmed on arrival",
                     )
             if grasp and grasp.place_here and tin is grasp.tin and self.state == tin.held:
-                key, name, goal, blocked = _landing(obj, tin, grasp.grasp.sideways, self._preview)
-                if arrived and arrived != key:
-                    blocked = "The tin moved away from the confirmed patch. Drive to select another"
-                if not running and not reason and not blocked:
-                    self._preview = goal
-                if running and self.current and grasp.destination is not None:
-                    key, goal = self.current.action.target, grasp.destination
-                offer(
-                    "place",
-                    f"{tin.name}/counter" if arrived else key,
-                    "Place here",
-                    name,
-                    goal,
-                    blocked,
-                    requires=state if arrived else tin.held,
-                    produces="at_counter" if arrived else "ready",
-                    method="Lower at the current position and verify support before releasing",
+                landings = _landings(
+                    obj,
+                    tin,
+                    grasp.grasp.sideways,
+                    self._preview,
+                    adjust=not (arrived or running or reason),
                 )
+                centre = landings[0]
+                if not running and not reason and not centre.reason and not arrived:
+                    self._preview = centre.point
+                for spot in landings:
+                    key, goal, blocked = spot.target, spot.point, spot.reason
+                    if arrived and arrived != key:
+                        blocked = (
+                            "The tin moved away from the confirmed patch. Drive to select another"
+                        )
+                    if running and self.current and grasp.destination is not None:
+                        key, goal = self.current.action.target, grasp.destination
+                    offer(
+                        "place",
+                        f"{tin.name}/counter" if arrived else key,
+                        "Place here",
+                        spot.surface,
+                        goal,
+                        blocked,
+                        requires=state if arrived else tin.held,
+                        region=f"{tin.name}/here" if len(landings) > 1 else None,
+                        produces="at_counter" if arrived else "ready",
+                        method="Lower onto the selected spot and verify support before releasing",
+                    )
                 continue
             start = (
                 grasp.pickup
@@ -1050,7 +1104,11 @@ class TinActions:
         offer("approach", "tins", "Line up at tins", "Tins", EDGE, legacy or cleared)
         offer("step_back", "tins", "Back away", "Sorting table", AWAY, legacy or back)
         if held:
-            offers.sort(key=lambda item: (bool(item.reason), item.verb == "navigate"))
+            # Keep region samples together and in spatial order, even
+            # when a neighbour becomes blocked under the pointer.
+            offers.sort(
+                key=lambda item: (bool(item.reason) and not item.region, item.verb == "navigate")
+            )
         elif not running and aligned:
             offers.sort(key=lambda item: item.verb not in ("approach", "recover"))
         elif (
@@ -1242,21 +1300,26 @@ class TinActions:
             return None
         held = self.carry
         assert held
-        key, surface, point, reason = _landing(sample, held.tin)
+        (landing,) = _landings(sample, held.tin)
         # At a reversal even a swinging load can spend 100 ms below the
         # placement thresholds. Verify one continuous quiet window using
         # capture time, so polling a single good solve cannot confirm arrival.
         captured = sample.observation.time
-        if reason or surface != COUNTER.name or sample.speed > 0.05 or sample.spin > 0.35:
+        if (
+            landing.reason
+            or landing.surface != COUNTER.name
+            or sample.speed > 0.05
+            or sample.spin > 0.35
+        ):
             walk.stable_since = None
         elif walk.stable_since is None:
             walk.stable_since = captured
         if walk.stable_since is None or captured - walk.stable_since < 0.24:
             if now - walk.since >= 4.0:
-                raise ValueError(reason or "The tin has not settled over the counter")
+                raise ValueError(landing.reason or "The tin has not settled over the counter")
             return np.zeros(3)
-        self._preview = point
-        self._arrived_patch = key
+        self._preview = landing.point
+        self._arrived_patch = landing.target
         self.walk = None
         self.revision = uuid.uuid4().hex
         self.current = receipt.model_copy(
@@ -1310,20 +1373,25 @@ class TinActions:
             if not self.execution or not self.execution.running or not self.transfer:
                 raise ValueError("The original tin grasp is no longer active")
             if self.transfer.place_here:
-                key, _, goal, blocked = _landing(
+                choices = _landings(
                     self.latest[self.transfer.tin.name],
                     self.transfer.tin,
                     self.transfer.grasp.sideways,
                     self._preview,
+                    adjust=self._arrived_patch is None,
                 )
                 if action.target == f"{self.transfer.tin.name}/counter":
-                    if self._arrived_patch != key:
+                    selected = choices[0]
+                    if self._arrived_patch != selected.target:
                         raise ValueError("The tin moved away from the confirmed counter patch")
-                elif action.target != key:
-                    raise ValueError("The tin moved away from the selected spot")
-                if blocked:
-                    raise ValueError(blocked)
-                self.station = self.transfer.land(frame.task(previous), neutral, goal)
+                else:
+                    match = next((p for p in choices if p.target == action.target), None)
+                    if match is None:
+                        raise ValueError("The tin moved away from the selected spot")
+                    selected = match
+                if selected.reason:
+                    raise ValueError(selected.reason)
+                self.station = self.transfer.land(frame.task(previous), neutral, selected.point)
             else:
                 self.transfer.choose(action.target)
             return None

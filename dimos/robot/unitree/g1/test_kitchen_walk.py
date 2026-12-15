@@ -538,3 +538,58 @@ def test_counter_approach_selects_room_beside_previous_delivery_then_pins_it(tin
     area.latest[tin.name] = replace(sample, neighbors=(moved,))
     with pytest.raises(ValueError, match="delivery"):
         area.walk_command(0.52, GlobalReference(_neutral(), at, NORTH), at, NORTH)
+
+
+@pytest.mark.parametrize("offset", [-0.04, 0.0, 0.04])
+def test_carried_tin_binds_the_selected_counter_point_before_lowering(
+    kitchen: KitchenActions, offset: float
+) -> None:
+    run, held = _hold(kitchen.tins, RIGHT)
+    assert kitchen.begin_walk()
+    position = (-1.20, 2.38, 1.05)
+    root = COUNTER_STANCE.root
+    kitchen.observe_frame(_holding_frame(0.54, position), 0.54, 100.54, root)
+    menu = kitchen.context(0.54, root, NORTH, None)
+    spots = [o for o in menu.offers if o.verb == "place" and not o.reason]
+    assert len(spots) == 3 and spots[0].region
+    assert {o.region for o in spots} == {spots[0].region}
+    assert [o.position[0] for o in spots if o.position] == pytest.approx([-1.20, -1.16, -1.24])
+    spot = next(o for o in spots if o.position and o.position[0] == pytest.approx(-1.20 + offset))
+    action = Action(verb="place", target=spot.target)
+    assert menu.resolve(action, menu.revision) == spot
+    assert held.destination is None and held.waiting
+    # Fresh evidence after a little sway must not move this world point.
+    kitchen.observe_frame(_holding_frame(0.56, (-1.196, 2.38, 1.05)), 0.56, 100.56, root)
+    assert kitchen.tins.prepare(action, _neutral(), _neutral(), 0.56, 0.2, 0.4) is None
+    kitchen.start(spot, run)
+    assert run.running and not held.waiting and held.openings[RIGHT.hand] < 1
+    np.testing.assert_array_equal(held.destination, spot.position)
+
+
+@pytest.mark.parametrize("event", ["obstacle", "moved", "edge"])
+def test_counter_adjustment_rechecks_the_exact_point(kitchen: KitchenActions, event: str) -> None:
+    _, held = _hold(kitchen.tins, RIGHT)
+    assert kitchen.begin_walk()
+    root = COUNTER_STANCE.root
+    x = -0.20 if event == "edge" else -1.20
+    initial = _holding_frame(0.54, (x, 2.38, 1.05))
+    kitchen.observe_frame(initial, 0.54, 100.54, root)
+    menu = kitchen.context(0.54, root, NORTH, None)
+    centre, right, _ = [o for o in menu.offers if o.region]
+    assert not centre.reason
+    action = Action(verb="place", target=right.target)
+    frame = _holding_frame(0.56, (x + (0.04 if event == "moved" else 0.0), 2.38, 1.05))
+    if event == "obstacle":
+        # The mug intersects only the adjusted footprint.
+        mug = NearbyBody(name="mug", position=(-1.03, 2.40, 0.96), radius_m=0.055)
+        a, b, obj, left = frame.objects
+        frame = KitchenFrame(objects=(a, b, obj.model_copy(update={"neighbors": (mug,)}), left))
+    kitchen.observe_frame(frame, 0.56, 100.56, root)
+    current = kitchen.context(0.56, root, NORTH, None)
+    with pytest.raises(ValueError):
+        current.resolve(action, current.revision)
+    with pytest.raises(ValueError):
+        kitchen.tins.prepare(action, _neutral(), _neutral(), 0.56, 0.2, 0.4)
+    if event != "moved":
+        assert current.resolve(Action(verb="place", target=centre.target), current.revision)
+    assert held.waiting and held.destination is None

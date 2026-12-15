@@ -15,6 +15,7 @@
 """Reference-space wrist edits preserve the learned gait and expose residuals."""
 
 import numpy as np
+from numpy.typing import NDArray
 import pinocchio as pin
 import pytest
 from scipy.spatial.transform import Rotation
@@ -59,7 +60,11 @@ def test_wrist_targets_follow_while_waist_and_legs_remain_animated(reference):
     assert np.linalg.norm(result[15:] - initial[15:]) > 0.1
 
 
-def test_nearly_aligned_wrist_does_not_corrupt_the_other_arm(reference):
+def test_nearly_aligned_wrist_does_not_corrupt_the_other_arm(
+    reference: tuple[
+        MotionWristRetargeter, NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]
+    ],
+) -> None:
     solver, joints, positions, quaternions = reference
     # Finite FK target that produced a non-finite Jlog6 on Pinocchio 4.1 (arm64).
     # A tiny rotation on the left must not suppress a real reach on the right.

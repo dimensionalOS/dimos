@@ -1285,7 +1285,9 @@ def test_walking_replaces_the_original_spots_with_a_measured_landing(
         assert ("Move clear" if location == "clutter" else "Move the tin") in menu.detail
         assert run.running and transfer.waiting and area.drive_reason is None
         return
-    (offer,) = [o for o in menu.offers if not o.reason]
+    choices = [o for o in menu.offers if not o.reason]
+    assert len(choices) == (3 if location == "counter" else 1)
+    offer = choices[0]
     assert offer.verb == "place" and offer.position is not None
     # The 20 mm grid snaps the compensated right-hand descent to the next patch.
     depth = (0.04 if tin is LEFT else 0.02) if location == "counter" else 0
@@ -1582,7 +1584,7 @@ def test_place_keeps_confirmed_patch_across_sway_but_rejects_a_new_location() ->
     # Live run 5b8d jittered across -1.150 while the operator pressed X.
     sample(0.54, -1.154)
     first = area.context(0.54, root, QUAT, None)
-    (place,) = [offer for offer in first.offers if not offer.reason]
+    place = next(offer for offer in first.offers if not offer.reason)
     assert place.position == pytest.approx((-1.16, 2.38, 0.9685))
     action = Action(verb="place", target=place.target)
     sample(0.56, -1.1497)

@@ -16,10 +16,13 @@
 
 from concurrent.futures import Future
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 import pinocchio as pin
 import pytest
+from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 
 from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS
@@ -236,7 +239,9 @@ def test_straight_drive_refreshes_reference_at_the_dense_cohort_cadence(stream):
 
 
 @pytest.mark.parametrize("bad_frame", [0, 1])
-def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(stream, mocker, bad_frame):
+def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(
+    stream: tuple[LearnedMotionStream, list[Any]], mocker: MockerFixture, bad_frame: int
+) -> None:
     reference, _ = stream
     solver = reference.wrists
     q = pin.neutral(solver.model)
@@ -246,6 +251,7 @@ def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(stream, 
     positions = np.array([p.translation for p in poses])
     orientations = Rotation.from_matrix([p.rotation for p in poses]).as_quat(scalar_first=True)
     reference.set_wrists(positions, orientations)
+    assert reference.plan is not None
     reference.plan[:, 7] += np.arange(len(reference.plan)) * 0.001
 
     # At the exact FK target each frame needs one increment. Corrupt only
@@ -253,13 +259,13 @@ def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(stream, 
     solve = np.linalg.solve
     count = 0
 
-    def fail_once(a, b):
+    def fail_once(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
         nonlocal count
         if a.shape == (17, 17):
             count += 1
             if count == bad_frame + 1:
                 return np.full_like(b, np.nan)
-        return solve(a, b)
+        return np.asarray(solve(a, b), dtype=np.float64)
 
     mocker.patch.object(np.linalg, "solve", fail_once)
     window = reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.0)

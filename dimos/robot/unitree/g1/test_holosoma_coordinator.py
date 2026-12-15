@@ -1115,20 +1115,22 @@ def webxr(coordinator):
 
 
 def xr_frame(
-    coordinator,
-    webxr,
+    coordinator: tuple[
+        G1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
+    ],
+    webxr: HumanoidWebXRTeleopModule,
     *,
-    l3=0,
-    r3=0,
-    reach=0.0,
-    forward=0.0,
-    yaw=0.0,
-    head_yaw=0.0,
-    translation=0.0,
-    poses=True,
-    buttons=True,
-    face=False,
-):
+    l3: int = 0,
+    r3: int = 0,
+    reach: float = 0.0,
+    forward: float = 0.0,
+    yaw: float = 0.0,
+    head_yaw: float = 0.0,
+    translation: float = 0.0,
+    poses: bool = True,
+    buttons: bool = True,
+    face: bool = False,
+) -> None:
     c, _, clock, _, q = coordinator
     clock.return_value += 0.02
     stamp = clock.return_value
@@ -1156,6 +1158,7 @@ def xr_frame(
             )
             assert webxr._dispatch_binary_message(joy.lcm_encode())
         webxr._publish_button_state(webxr._controllers[Hand.LEFT], webxr._controllers[Hand.RIGHT])
+    assert c._tick_loop is not None
     c._tick_loop._tick()
 
 
@@ -1304,13 +1307,21 @@ def test_webxr_drive_and_wrists_use_dense_reference_without_history_reset(
 
 @pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
 @pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
-def test_r3_from_three_point_walks_with_finite_held_wrists(coordinator, webxr, mocker):
+def test_r3_from_three_point_walks_with_finite_held_wrists(
+    coordinator: tuple[
+        G1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
+    ],
+    webxr: HumanoidWebXRTeleopModule,
+    mocker: MockerFixture,
+) -> None:
     c, sent, _, tracker, _ = coordinator
     reference = mocker.spy(tracker, "set_reference")
     xr_frame(coordinator, webxr, l3=1)
     xr_frame(coordinator, webxr, reach=0.04)
     task = c._tasks["holosoma"]
-    assert task.mode == "three_point"
+    assert c.task_invoke("holosoma", "status")["reference_mode"] == "three_point"
+    assert isinstance(task, G1HolosomaTask)
+    assert task.learned is not None and task.learned.wrist_targets is not None
     positions, orientations = (value.copy() for value in task.learned.wrist_targets)
     before = len(sent)
     for tick in range(24):
@@ -1329,7 +1340,7 @@ def test_r3_from_three_point_walks_with_finite_held_wrists(coordinator, webxr, m
     xr_frame(coordinator, webxr)
     np.testing.assert_array_equal(task.learned.command, np.zeros(3))
     xr_frame(coordinator, webxr, l3=1)
-    assert task.mode == "three_point"
+    assert c.task_invoke("holosoma", "status")["reference_mode"] == "three_point"
     assert task.fault_reason is None
 
 
