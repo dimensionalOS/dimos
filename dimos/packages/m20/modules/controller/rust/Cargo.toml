@@ -60,8 +60,8 @@ toml = "0.8"
 tract-onnx = "0.23"
 m20-ecan = { version = "0.3.3", optional = true }
 m20-battery = { version = "0.3.3", optional = true }
-dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc", optional = true }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "984fcbcf67dfadfb515d39c9e6e2ab2489bae4cc", optional = true }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "286093deb434c744bb2a276aa7ebad2e8fef79fd", optional = true }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "286093deb434c744bb2a276aa7ebad2e8fef79fd", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
 tracing = "0.1"
 validator = { version = "0.21", features = ["derive"], optional = true }
