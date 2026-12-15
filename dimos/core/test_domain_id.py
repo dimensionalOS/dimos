@@ -314,6 +314,7 @@ def test_cli_root_accepts_domain_id_and_zenoh_domain_flags() -> None:
     assert "domain_id: \n" in res_empty.output
 
 
+@pytest.mark.self_hosted  # validating the sim config fetches the Office 555 scene (1.1 MB)
 def test_m20_simulation_uses_the_checkout_domain_and_allows_override() -> None:
     parser = BlueprintConfigParser(m20.solidify(choices={"M20Mode": "sim"}))
     assert parser.parse(environ={}).global_config["domain_id"] == default_domain_id()
