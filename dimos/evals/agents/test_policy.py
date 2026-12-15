@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import time
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pytest
@@ -26,10 +27,9 @@ from pytest_mock import MockerFixture
 from dimos.evals.agents.policy import LAUNCH_TASK, STATUS_FILE, PolicySubject
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.types import RunningEnvironment
-from dimos.imitation.policy.lerobot.module import RolloutStatus
+from dimos.imitation.policy.lerobot.module import RolloutControlSpec, RolloutStatus
 
 if TYPE_CHECKING:
-    from dimos.imitation.policy.lerobot.module import RolloutControlSpec
     from dimos.porcelain.dimos import Dimos
 
 StopOutcome = Literal["stopped", "still_active", "cancel_failed", "raises", "policy_failed"]
@@ -176,10 +176,17 @@ def test_module_env_configures_the_launched_policy_module() -> None:
     }
 
 
-def test_module_env_follows_the_policy_instance_name() -> None:
-    subject = PolicySubject(policy_path="ckpt", joint_names=JOINTS, policy_instance="policy")
+def test_the_policy_is_found_by_its_rollout_protocol_whatever_its_name(
+    mocker: MockerFixture,
+) -> None:
+    app = mocker.MagicMock()
+    mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
+    subject = PolicySubject(policy_path="ckpt", joint_names=JOINTS)
 
-    assert subject.module_env()["POLICY__POLICY_PATH"] == "ckpt"
+    _, policy = subject._connect(time.monotonic() + 5.0)
+
+    app.find_module_by_spec.assert_called_once_with(RolloutControlSpec)
+    assert policy is app.find_module_by_spec.return_value
 
 
 def test_live_environment_launches_with_the_subject_module_env() -> None:
