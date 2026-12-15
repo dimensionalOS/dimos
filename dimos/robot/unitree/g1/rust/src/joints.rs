@@ -27,10 +27,10 @@ use dimos_module::{native_config, Input, Module, Output};
 
 use crate::crc;
 use crate::dds::Dds;
-use crate::lcm_msgs::sensor_msgs::{Imu, JointState};
 use crate::motion_switcher::{self, MotionSwitcher};
 use crate::state::{self, StateOutputs, JOINT_NAMES};
 use crate::wire::{LowCmd, LowState, MotorCmd, LOW_CMD_TYPE, LOW_STATE_TYPE};
+use dimos_module::lcm_msgs::sensor_msgs::{Imu, JointState};
 
 /// Unitree's motor mode that takes commands (0 is off).
 const MOTOR_ENABLED: u8 = 1;

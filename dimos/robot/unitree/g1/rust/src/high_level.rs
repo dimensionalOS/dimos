@@ -23,13 +23,13 @@ use tracing::{info, warn};
 use dimos_module::{native_config, Input, Module, Output};
 
 use crate::dds::Dds;
-use crate::lcm_msgs::geometry_msgs::Twist;
-use crate::lcm_msgs::sensor_msgs::{Imu, JointState};
-use crate::lcm_msgs::std_msgs::{Int32, String as StringMsg};
 use crate::motion_switcher::{self, MotionSwitcher};
 use crate::rpc::{Reply, ServiceClient};
 use crate::state::StateOutputs;
 use crate::wire::{LowState, LOW_STATE_TYPE};
+use dimos_module::lcm_msgs::geometry_msgs::Twist;
+use dimos_module::lcm_msgs::sensor_msgs::{Imu, JointState};
+use dimos_module::lcm_msgs::std_msgs::{Int32, String as StringMsg};
 
 const SPORT_SERVICE: &str = "sport";
 const GET_FSM_ID: i64 = 7001;
