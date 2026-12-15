@@ -14,8 +14,8 @@
 
 //! One motor-bus frame to the messages it yields, whether rl_deploy (shim tap) or this module owns the bus.
 
-use lcm_msgs::sensor_msgs::{BatteryState, JointState};
-use lcm_msgs::std_msgs::{Bool, Int32};
+use dimos_module::lcm_msgs::sensor_msgs::{BatteryState, JointState};
+use dimos_module::lcm_msgs::std_msgs::{Bool, Int32};
 use m20_battery::BatteryReport;
 use m20_ecan::{decode_ethernet, Calibration, Direction, Message};
 

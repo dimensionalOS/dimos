@@ -16,10 +16,10 @@
 
 use std::time::Duration;
 
+use dimos_module::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion};
+use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use dimos_module::lcm_msgs::std_msgs::{self, Float32, Header};
 use dimos_module::{native_config, Input, Module, Output};
-use lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion};
-use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use lcm_msgs::std_msgs::{self, Float32, Header};
 use serde::Deserialize;
 use tracing::{info, warn};
 

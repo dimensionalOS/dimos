@@ -22,6 +22,7 @@ from threading import Condition, Event, RLock, Thread, current_thread
 import time
 from typing import Any
 
+from draccus.wrappers import suppressing_argparse
 from lerobot.configs.policies import PreTrainedConfig
 from lerobot.policies.factory import get_policy_class, make_pre_post_processors
 from lerobot.policies.pretrained import PreTrainedPolicy
@@ -58,6 +59,31 @@ _STATE_FEATURE = "observation.state"
 _ACTION_FEATURE = "action"
 
 RawObservation = dict[str, NDArray[np.uint8] | NDArray[np.float32]]
+
+
+def _accept_union_argument_types() -> None:
+    """Let draccus read a checkpoint's config on Python 3.14.
+
+    draccus passes each field's annotation to argparse as ``type``. Python 3.14 argparse
+    refuses a type that is not callable, and a 3.14 ``Optional[...]`` is not. draccus decodes
+    the value itself, so the argparse type is never used. Remove this when draccus supports
+    Python 3.14.
+    """
+    for parser in (
+        suppressing_argparse.SuppressingArgumentParser,
+        suppressing_argparse._SuppressingArgumentGroup,
+    ):
+        original = parser.add_argument
+
+        def add_argument(self: Any, *args: Any, _original: Any = original, **kwargs: Any) -> Any:
+            if "type" in kwargs and not callable(kwargs["type"]):
+                kwargs["type"] = str
+            return _original(self, *args, **kwargs)
+
+        parser.add_argument = add_argument  # type: ignore[method-assign]
+
+
+_accept_union_argument_types()
 
 
 @dataclass(frozen=True)

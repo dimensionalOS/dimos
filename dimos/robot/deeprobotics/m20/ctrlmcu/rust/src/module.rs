@@ -22,8 +22,8 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError}
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use dimos_module::lcm_msgs::std_msgs::{self, Int32, UInt32, UInt32MultiArray, UInt8MultiArray};
 use dimos_module::{native_config, Input, Module, Output};
-use lcm_msgs::std_msgs::{self, Int32, UInt32, UInt32MultiArray, UInt8MultiArray};
 use m20_ctrlmcu::serial::{Access, ReadStopper, SerialPort};
 use m20_ctrlmcu::{
     hex, Command, Decoder, FanSpeeds, Frame, FrontBack, Func, LedEntry, Policy, Received, Reply,

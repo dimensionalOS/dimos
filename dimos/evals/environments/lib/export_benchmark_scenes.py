@@ -88,7 +88,7 @@ def _xarm_root(data_dir: Path | None) -> Path:
         if not xarm.is_dir():
             raise FileNotFoundError(f"missing {xarm}")
         return xarm
-    return get_data("xarm7")
+    return get_data("a0b71cd27fee10127f52010b54628c55/xarm7")
 
 
 def _link_xarm(pack: Path, data_dir: Path | None) -> None:
