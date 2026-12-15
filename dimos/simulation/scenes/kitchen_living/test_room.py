@@ -35,6 +35,7 @@ from dimos.simulation.scenes.kitchen_living.room import (
     scaled_totes,
 )
 from dimos.simulation.scenes.kitchen_living.table import REHEARSAL, TableFixture
+from dimos.simulation.scenes.procedural import Box
 from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
@@ -343,4 +344,26 @@ def test_portable_survey_needs_no_apartment_archive_and_preserves_sim2_materials
         assert center[2] + scale[2] / 2 == pytest.approx(surface.height)
         assert tuple(scale)[:2] == pytest.approx(
             (surface.x[1] - surface.x[0], surface.y[1] - surface.y[0])
+        )
+
+
+def test_survey_walls_share_pose_with_collision_and_reject_mixed_sites() -> None:
+    wall = Box(center=(1.5, 2.0, 1.0), half=(1.0, 0.05, 1.0), kind="wall", yaw=0.4)
+    config = KitchenLivingConfig(
+        main_spawn="tote_approach", table_fixture=REHEARSAL, static_boxes=(wall,)
+    )
+    stage = open_stage(config.usd.usd, root=config.usd.asset_root)
+    prim = stage.GetPrimAtPath("/apartment/Architecture/wall_0")
+    assert prim.GetAttribute("xformOp:rotateZ").Get() == pytest.approx(np.rad2deg(0.4))
+    for child in ("collision", "visual"):
+        np.testing.assert_allclose(
+            prim.GetChild(child).GetAttribute("xformOp:scale").Get(), [2.0, 0.1, 2.0]
+        )
+    assert prim.GetChild("collision").HasAPI(load_pxr().UsdPhysics.CollisionAPI)
+    with pytest.raises(ValueError, match="Cannot mix"):
+        KitchenLivingConfig(
+            main_spawn="tote_approach",
+            table_fixture=REHEARSAL,
+            retain_room=True,
+            static_boxes=(wall,),
         )

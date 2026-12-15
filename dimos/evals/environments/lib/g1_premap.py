@@ -30,13 +30,20 @@ from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.livox import LivoxSimConfig
 from dimos.sim2.mujoco.ray_scene import RayScene
 from dimos.simulation.scenes.kitchen_living.room import KitchenLivingConfig
+from dimos.simulation.scenes.procedural import Box
 from dimos.simulation.sensors.mid360.lidar import sim_mid360
 from dimos.simulation.sensors.mid360.pattern import POINT_RATE
 from dimos.simulation.sim_world.premap import base_poses
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 
-def apartment_premap(survey: Path, output: Path) -> None:
+def apartment_premap(
+    survey: Path,
+    output: Path,
+    *,
+    static_boxes: tuple[Box, ...] | None = None,
+    route_m: tuple[tuple[float, float, float], ...] | None = None,
+) -> None:
     """Save independent Mid-360 sweeps of the empty surveyed apartment in its table frame.
 
     This is an evaluation fixture. On hardware use the navigation stack's
@@ -44,8 +51,13 @@ def apartment_premap(survey: Path, output: Path) -> None:
     """
     if output.suffix != ".db" or output.exists():
         raise ValueError("Choose a new .db path for the simulated survey")
+    if static_boxes is not None and (route_m is None or len(route_m) < 2):
+        raise ValueError("Provide a reviewed survey route for a measured worksite")
     usd = KitchenLivingConfig(
-        main_spawn="tote_approach", table_fixture=survey, retain_room=True
+        main_spawn="tote_approach",
+        table_fixture=survey,
+        retain_room=static_boxes is None,
+        static_boxes=static_boxes or (),
     ).usd
     pxr = load_pxr()
     layer = layer_from(pxr, usd.usd, "survey", usd.asset_root)
@@ -70,6 +82,8 @@ def apartment_premap(survey: Path, output: Path) -> None:
             (2.8, -1.0, 0.0),
         ]
     )
+    if route_m is not None:
+        route = np.asarray(route_m, dtype=np.float64)
     mount = Rotation.from_quat(tuple(simulated_lidar_imu_mount().orientation)).as_matrix()
     hits = []
     for position, heading in base_poses(route, base_height=1.30, step=0.5):

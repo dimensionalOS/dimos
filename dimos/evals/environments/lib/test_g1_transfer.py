@@ -114,7 +114,10 @@ def test_preloaded_apartment_needs_no_station_or_known_start(tmp_path: Path) -> 
     assert loaded.frame_id == "map" and len(loaded) > 10_000
     with pytest.raises(ValueError, match="new .db"):
         apartment_premap(survey, cloud)
-    target = export_desktop(config, tmp_path / "onboard", premap=cloud)
+    target = export_desktop(config, tmp_path / "onboard", premap=cloud, reference_apartment=True)
+    assert json.loads(target.read_bytes())["kitchenliving"]["retain_room"] is True
+    imported = export_desktop(config, tmp_path / "field", premap=cloud)
+    assert json.loads(imported.read_bytes())["kitchenliving"]["retain_room"] is False
     bp = unitree_g1_sonic_wbc.solidify(
         choices=dict(
             backend="mujoco",

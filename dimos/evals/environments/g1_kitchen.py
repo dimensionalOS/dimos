@@ -50,6 +50,7 @@ from dimos.robot.unitree.g1.tin_program import DIAMETER, HEIGHT, TINS
 from dimos.robot.unitree.g1.workspace import WorkspaceCalibration, WorkspaceReading
 from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
+from dimos.simulation.scenes.procedural import Box
 from dimos.spec.actions import Action, ActionResult, Possession
 
 POLICY: Final = "holosoma_global_mocap"
@@ -177,6 +178,7 @@ class KitchenConfig(EnvironmentConfig):
     feedback_noise: FeedbackNoise | None = None
     setup_error: SetupError | None = None
     record_actuators: bool = False
+    static_boxes: tuple[Box, ...] = Field(default=(), exclude_if=lambda v: not v)
     dynamics: LoadDynamics | None = None
     calibration: WorkspaceCalibration | None = None
     physics_hz: Literal[500, 1000, 2000] = Field(default=500, exclude_if=lambda value: value == 500)
@@ -187,6 +189,8 @@ class KitchenConfig(EnvironmentConfig):
 
     @model_validator(mode="after")
     def check_workspace(self) -> "KitchenConfig":
+        if self.static_boxes and self.layout is None:
+            raise ValueError("Static site geometry requires a reviewed layout")
         if self.plant_layout and (
             not self.optics
             or not self.layout
@@ -370,6 +374,7 @@ class KitchenEnvironment(Environment):
             tote_scale=(0.75, 2 / 3, 0.75) if layout is None else None,
             locomotion=self.locomotion,
             table_fixture=layout,
+            static_boxes=self.config.static_boxes,
             workspace=self.config.optics is not None,
             mounts=measured,
             main_spawn="tote_approach"

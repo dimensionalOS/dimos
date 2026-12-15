@@ -52,6 +52,7 @@ from dimos.simulation.scenes.kitchen_living.room import (
     KitchenLiving,
     ToteScale,
 )
+from dimos.simulation.scenes.procedural import Box
 
 DEX1_PADS = tuple(
     f"main/{side}_hand/finger_{finger}" for side in ("left", "right") for finger in (1, 2)
@@ -345,6 +346,7 @@ def apartment_plant(
     policy: Literal["holosoma_local", "holosoma_global_mocap", "humanoid_gpt"] = "holosoma_local",
     tote_scale: ToteScale | None = None,
     table_fixture: Path | None = None,
+    static_boxes: tuple[Box, ...] = (),
     workspace: bool = False,
     mounts: WorkspaceMounts | None = None,
     locomotion: Literal["procedural", "sonic"] = "procedural",
@@ -376,7 +378,11 @@ def apartment_plant(
                         for tag in mounts.load
                     )
                 if table_fixture is not None:
-                    overrides.update(main_spawn="tote_approach", table_fixture=table_fixture)
+                    overrides.update(
+                        main_spawn="tote_approach",
+                        table_fixture=table_fixture,
+                        static_boxes=static_boxes,
+                    )
                 elif policy == "holosoma_global_mocap":
                     overrides["main_spawn"] = main_spawn
             if mounts and issubclass(atom.module, G1BodySim):

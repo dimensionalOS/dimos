@@ -15,8 +15,10 @@
 """A kitchen/living room with movable totes and sorting objects."""
 
 from collections.abc import AsyncIterator
+from dataclasses import asdict
 from functools import cached_property
 import hashlib
+import json
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -48,6 +50,7 @@ from dimos.simulation.scenes.kitchen_living.table import (
     SMALL_SIZE,
     TableFixture,
 )
+from dimos.simulation.scenes.procedural import Box
 from dimos.utils.data import LfsPath
 from dimos.utils.usd_utils.frames import usd_frame_pose
 from dimos.utils.usd_utils.pxr import Prim, Stage, layer_from, load_pxr
@@ -272,7 +275,13 @@ def _restore_room(stage: Stage) -> None:
             shape.CreateDisplayColorAttr([pxr.Gf.Vec3f(*color)])
 
 
-def measured_table(usd: UsdModel, layout: TableFixture, *, retain_room: bool = False) -> UsdModel:
+def measured_table(
+    usd: UsdModel,
+    layout: TableFixture,
+    *,
+    retain_room: bool = False,
+    static_boxes: tuple[Box, ...] = (),
+) -> UsdModel:
     """Replace the authored furniture with a reviewed table, one tote and a floor.
 
     Use the existing contact and mass assumptions. A common rigid translation
@@ -286,6 +295,12 @@ def measured_table(usd: UsdModel, layout: TableFixture, *, retain_room: bool = F
     signature = hashlib.sha256(layout.model_dump_json().encode()).hexdigest()
     if retain_room:
         signature += "-room"
+    if static_boxes:
+        if retain_room:
+            raise ValueError("Cannot mix surveyed geometry and the reference apartment")
+        signature += hashlib.sha256(
+            json.dumps([asdict(b) for b in static_boxes], sort_keys=True, allow_nan=False).encode()
+        ).hexdigest()
     marker = root.GetAttribute("dimos:tableFixture")
     if marker:
         if marker.Get() != signature:
@@ -339,6 +354,39 @@ def measured_table(usd: UsdModel, layout: TableFixture, *, retain_room: bool = F
             layer, source, layer, pxr.Sdf.Path("/apartment/Furniture/Delivery")
         ):
             raise ValueError("Unable to compose delivery table")
+    # Author measured static geometry in the task frame. Use exactly the
+    # same transform and extents for rendering, ray casts and collision.
+    for i, solid in enumerate(static_boxes):
+        if (
+            solid.kind == "floor"
+            or min(solid.half) <= 0
+            or abs(solid.center[2] - solid.half[2]) > 0.005
+        ):
+            raise ValueError("Survey boxes must have positive size and rest on the floor")
+        path = f"Architecture/{solid.kind}_{i}"
+        source = pxr.Sdf.Path("/apartment/" + prefix + "top")
+        target = pxr.Sdf.Path("/apartment/" + path)
+        if not pxr.Sdf.CopySpec(layer, source, layer, target):
+            raise ValueError(f"Cannot compose {path}")
+        box(
+            path,
+            solid.center,
+            (2 * solid.half[0], 2 * solid.half[1], 2 * solid.half[2]),
+            (0.64, 0.65, 0.66),
+        )
+        if solid.yaw:
+            pxr.UsdGeom.Xformable(stage.GetPrimAtPath(target)).AddRotateZOp().Set(
+                float(np.rad2deg(solid.yaw))
+            )
+        extent = solid.reach()
+        min_x, max_x = (
+            min(min_x, solid.center[0] - extent[0]),
+            max(max_x, solid.center[0] + extent[0]),
+        )
+        min_y, max_y = (
+            min(min_y, solid.center[1] - extent[1]),
+            max(max_y, solid.center[1] + extent[1]),
+        )
     floor = stage.GetPrimAtPath("/apartment/Architecture/floor")
     box(
         "Architecture/floor",
@@ -386,6 +434,7 @@ class KitchenLivingConfig(SimSceneConfig):
     # Change only the physical start. Neither the map nor odometry receives this pose.
     spawn_xy_yaw: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
     retain_room: bool = False
+    static_boxes: tuple[Box, ...] = ()
     overhead: Registration | None = None
     load_dynamics: LoadDynamics | None = None
     load_markers: tuple[PrintedTag, ...] | Literal["kit"] = ()
@@ -409,6 +458,8 @@ class KitchenLivingConfig(SimSceneConfig):
 
     @model_validator(mode="after")
     def place_main_spawn(self) -> Self:
+        if self.static_boxes and not self.layout:
+            raise ValueError("Surveyed geometry requires a measured table frame")
         if self.layout is not None:
             if self.main_spawn != "tote_approach":
                 raise ValueError("A reviewed table needs the tote approach spawn")
@@ -434,7 +485,9 @@ class KitchenLivingConfig(SimSceneConfig):
             )
         self.usd = scaled_totes(self.usd, self.tote_scale)
         if self.layout is not None:
-            self.usd = measured_table(self.usd, self.layout, retain_room=self.retain_room)
+            self.usd = measured_table(
+                self.usd, self.layout, retain_room=self.retain_room, static_boxes=self.static_boxes
+            )
         pxr = load_pxr()
         layer = layer_from(pxr, self.usd.usd, "kitchen-living table approach", self.usd.asset_root)
         stage = pxr.Usd.Stage.Open(layer)

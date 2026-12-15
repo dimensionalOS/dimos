@@ -458,7 +458,13 @@ def _station_overrides(
     }
 
 
-def export_desktop(profile: KitchenConfig, output: Path, *, premap: Path | None = None) -> Path:
+def export_desktop(
+    profile: KitchenConfig,
+    output: Path,
+    *,
+    premap: Path | None = None,
+    reference_apartment: bool = False,
+) -> Path:
     """Configure the existing live Sim2 blueprint. Timing and noise injections stay in replay."""
     scene, survey = profile.scene, profile.survey
     dynamics = profile.dynamics
@@ -481,8 +487,13 @@ def export_desktop(profile: KitchenConfig, output: Path, *, premap: Path | None 
             "premapmodule": {"map_file": str(premap)},
             "main/onboardworkspace": {"table_fixture": str(output / "survey.json")},
         }
+    if reference_apartment and (not premap or profile.static_boxes):
+        raise ValueError("Reference apartment applies only to its own navigation fixture")
     config["kitchenliving"].update(
-        table_fixture=str(output / "scene.json"), load_dynamics=dynamics.model_dump()
+        retain_room=reference_apartment,
+        static_boxes=profile.model_dump(mode="json").get("static_boxes", []),
+        table_fixture=str(output / "scene.json"),
+        load_dynamics=dynamics.model_dump(),
     )
     for side in ("left", "right"):
         config[f"main/{side}_hand/dex1sim"] = {"pad_friction": dynamics.sliding_coefficient}
@@ -505,6 +516,11 @@ def main() -> None:
     premap.add_argument("output", type=Path)
     desktop = modes.add_parser("desktop", help="Export a live Sim2 blueprint --config file")
     desktop.add_argument("delivery", type=Path)
+    desktop.add_argument(
+        "--reference-apartment",
+        action="store_true",
+        help="Use only for the built-in apartment-premap fixture",
+    )
     desktop.add_argument("output", type=Path)
     desktop.add_argument(
         "--premap",
@@ -558,6 +574,7 @@ def main() -> None:
                 KitchenConfig.model_validate_json(args.delivery.read_bytes()),
                 args.output,
                 premap=args.premap,
+                reference_apartment=args.reference_apartment,
             )
         )
         return
