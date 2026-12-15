@@ -18,6 +18,7 @@ This evaluation binding uses measured TCP poses and simulator object poses.
 It is not a planner or a substitute for the arm's coordinator and deadman.
 """
 
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 import hashlib
@@ -50,6 +51,12 @@ class ArmCandidate(BaseModel):
     speed: float = Field(default=0.06, gt=0, le=0.08)
     tcp_below_center: float = Field(default=0.025, ge=0.01, le=0.035)
     lift: float = Field(default=0.16, ge=0.1, le=0.2)
+    # Relative to the grasp. Never command a release above the object centre.
+    place_relief_m: float = Field(default=0, ge=0, le=0.025)
+
+    @property
+    def place_depth_m(self) -> float:
+        return max(0.0, self.tcp_below_center - self.place_relief_m)
 
 
 def arm_contract() -> bytes:
@@ -184,12 +191,17 @@ class RawArmSubject(EvalSubject):
             log.write(json.dumps({"ts": time.time(), "command": value, "state": latest}) + "\n")
             log.flush()
 
+        stalled: dict[str, Any] | None = None
+
         def move(target: np.ndarray, rotation: Rotation, label: str) -> None:
+            nonlocal stalled
+            residuals: deque[np.ndarray] = deque(maxlen=10)
             stage_deadline = min(deadline, time.monotonic() + 15)
             stable: float | None = None
             while time.monotonic() < stage_deadline:
                 measured = state()["ee_pose"]
                 delta = target - np.asarray(measured["xyz"])
+                residuals.append(delta)
                 turn = (
                     rotation * Rotation.from_quat(measured["quaternion_xyzw"]).inv()
                 ).as_rotvec()
@@ -208,6 +220,13 @@ class RawArmSubject(EvalSubject):
                     command(np.r_[linear, angular])
                 with changed:
                     changed.wait(timeout=0.05)
+            if len(residuals) == residuals.maxlen:
+                errors = np.stack(residuals)
+                stalled = dict(
+                    stage=label,
+                    remaining_m=np.median(errors, axis=0).tolist(),
+                    span_m=float(np.linalg.norm(np.ptp(errors, axis=0))),
+                )
             raise TimeoutError(f"{label}: measured TCP did not reach target before deadline")
 
         def gripper(opening: float) -> None:
@@ -231,7 +250,7 @@ class RawArmSubject(EvalSubject):
                 raise RuntimeError("Object observation expired")
             target = np.asarray(declaration["target"])
             grasp = pickup - np.array([0, 0, candidate.tcp_below_center])
-            deposit = target - np.array([0, 0, candidate.tcp_below_center])
+            deposit = target - np.array([0, 0, candidate.place_depth_m])
             up = np.array([0, 0, candidate.lift])
             gripper(1)
             move(grasp + up, rotation, "approach")
@@ -270,17 +289,18 @@ class RawArmSubject(EvalSubject):
                     with changed:
                         changed.wait(timeout=0.05)
                 else:
-                    raise RuntimeError("Arm stop could not be verified within2s")
+                    raise RuntimeError("Arm stop could not be verified within 2 s")
             except Exception as error:
                 stop_error = error
             finally:
                 subscription.undeclare()
                 topics.close()
                 log.close()
-        (run_dir / "program-result.json").write_text(
+        env.artifacts["program"].write_text(
             json.dumps(
                 {
                     "failure": failure,
+                    "stalled": stalled,
                     "stop_verified": stop_error is None,
                     "stop_error": str(stop_error) if stop_error else None,
                     "candidate_sha256": hashlib.sha256(

@@ -36,7 +36,7 @@ from dimos.evals.types import Outcome, RunningEnvironment, recording
 class ArmTransferConfig(MujocoEnvironmentConfig):
     body: str = "orange_cylinder"
     target: tuple[float, float, float] = (0.54, 0.24, 0.15)
-    agent_artifacts: tuple[str, ...] = ("recording", "task")
+    agent_artifacts: tuple[str, ...] = ("recording", "task", "program")
 
 
 def check_target(config: ArmTransferConfig) -> None:
@@ -87,10 +87,20 @@ class ArmTransferEnvironment(MujocoEnvironment):
                 indent=2,
             )
         )
-        return replace(env, artifacts={**env.artifacts, "task": task})
+        return replace(
+            env,
+            artifacts={
+                **env.artifacts,
+                "task": task,
+                "program": task.with_name("program-result.json"),
+            },
+        )
 
 
 def grade_arm_transfer(outcome: Outcome) -> float:
+    execution = json.loads(outcome.artifacts["program"].read_text())
+    if execution["failure"] or execution["stop_verified"] is not True:
+        return 0.0
     declaration = json.loads(outcome.artifacts["task"].read_text())
     with recording(outcome) as store:
         poses = [

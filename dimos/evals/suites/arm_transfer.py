@@ -106,6 +106,16 @@ def load_cases(data: bytes) -> list[EvalCase]:
     return result
 
 
+def placement_repair(program: ArmCandidate, residuals: list[float]) -> ArmCandidate | None:
+    """Relieve only the downward travel that repeatedly stalled while placing."""
+    if not residuals or min(residuals) <= 0.003:
+        return None
+    relief = min(program.tcp_below_center, program.place_relief_m + max(residuals) + 0.003)
+    if relief <= program.place_relief_m:
+        return None
+    return ArmCandidate.model_validate({**program.model_dump(), "place_relief_m": relief})
+
+
 def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> Proposal | None:
     """Use recorded object motion to separate missed lifts from transport failures."""
     program = ArmCandidate()
@@ -117,6 +127,7 @@ def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> 
         with candidate_config(parent.artifact) as candidate:
             program = candidate
         lifted = []
+        blocked: list[float] = []
         for row in parent.trials:
             if row.score:
                 continue
@@ -125,6 +136,19 @@ def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> 
             task, record = files["task"], files["recording"]
             assert isinstance(task, dict) and isinstance(record, dict)
             assert isinstance(task["path"], str) and isinstance(record["path"], str)
+            result = files["program"]
+            assert isinstance(result, dict) and isinstance(result["path"], str)
+            execution = json.loads(Path(result["path"]).read_bytes())
+            stall = execution["stalled"]
+            if execution["failure"]:
+                if (
+                    not stall
+                    or stall["stage"] not in ("place", "grasp height")
+                    or stall["span_m"] > 0.003
+                ):
+                    return None
+                if stall["stage"] == "place":
+                    blocked.append(-float(stall["remaining_m"][2]))
             body = json.loads(Path(task["path"]).read_bytes())["body"]
             with SqliteStore(path=Path(record["path"]), read_only=True) as store:
                 z = [
@@ -139,7 +163,14 @@ def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> 
         if not lifted:
             return None
         with candidate_config(history[-1].artifact) as last:
-            if not all(lifted):
+            if blocked and all(lifted):
+                # Correct from the program that produced the measured error.
+                revised = placement_repair(program, blocked)
+                if revised is None:
+                    return None
+                reason = f"Placement stalled above goal. Reduce the downward stroke by {1000 * (revised.place_relief_m - program.place_relief_m):.1f} mm while preserving the grasp."
+                patch = {"place_relief_m": revised.place_relief_m}
+            elif not all(lifted):
                 reason = "No verified lift. Reduce the downward tool offset to clear the support."
                 patch = {"tcp_below_center": max(0.01, last.tcp_below_center - 0.008)}
             else:
