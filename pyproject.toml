@@ -368,6 +368,11 @@ drone = [
     "pymavlink"
 ]
 
+# Luxonis OAK cameras (dimos/hardware/sensors/camera/oak/).
+oak = [
+    "depthai>=3.11,<4",
+]
+
 dds = [
     "cyclonedds>=11.1.0",
 ]
@@ -399,11 +404,13 @@ apriltag = [
 scene = [
     "trimesh>=4.0.0",
     "coacd>=1.0.0",
-    "usd-core>=23.11",
+    "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    # 26.11 is the first usd-core with linux-aarch64 wheels, and only for Python 3.11 and up.
+    "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 
 all = [
-    "dimos[apriltag,cuda,drone,manipulation,misc,scene,unitree,webrtc]",
+    "dimos[apriltag,cuda,drone,manipulation,misc,oak,scene,unitree,webrtc]",
 ]
 
 [dependency-groups]
@@ -785,6 +792,8 @@ module = [
     "cel_expr_python.*",
     "cyclonedds",
     "cyclonedds.*",
+    "depthai",
+    "depthai.*",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",
@@ -913,13 +922,16 @@ ignore = [
     "uv.lock",
     # an evolved planner: one generated rust file, not hand-edited source
     "dimos/navigation/local_planner/rust/src/planner.rs",
+    # its provides' response schemas are generated from the gateway's OpenAPI (experimental/gateway/provides.py)
+    "dimos.yaml",
     "*/uv.lock",
     "*/package-lock.json",
     "Cargo.lock",
     "*/Cargo.lock",
+    # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
+    "dimos/robot/*/*/assets/*.usda",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
-    "dimos/robot/*/*/assets/*.usda",
     "misc/DimSim/scenes/apartment/objects/manifest.json",
     "misc/DimSim/src/engine.js",
     # Generated golden vectors (web/shared/fixtures/gen.ts); grows per panel kind.

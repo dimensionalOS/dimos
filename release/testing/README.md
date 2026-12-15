@@ -86,6 +86,7 @@ git log -1 --format='%H %s'
 - [ ] [9.10 Go2 rage mode](09_hardware.md#910-go2-rage-mode)
 - [ ] [9.11 Go2 drive and record](09_hardware.md#911-go2-drive-and-record)
 - [ ] [9.12 RealSense camera](09_hardware.md#912-realsense-camera)
+- [ ] [9.13 OAK camera](09_hardware.md#913-oak-camera)
 - [ ] [10.3 G1 on hardware](10_robots.md#103-g1-on-hardware)
 - [ ] [10.4 Multiple Go2s](10_robots.md#104-multiple-go2s)
 - [ ] [10.5 Go2 over DDS on the Jetson](10_robots.md#105-go2-over-dds-on-the-jetson)

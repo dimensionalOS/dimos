@@ -20,6 +20,7 @@ on the recorded data and must therefore be identical run to run.
 """
 
 import math
+import shutil
 
 import pytest
 
@@ -192,9 +193,11 @@ def _replay_fusion(db_path):
         store.stop()
 
 
-def test_dim_odom_stereo_replay():
+def test_dim_odom_stereo_replay(tmp_path):
     """The same recording twice through dim_odom gives the same trajectory."""
-    db_path = str(get_data(SNIPPET))
+    # The snippet has no rtree tables. Opening a stream creates them, and downloaded
+    # datasets are read-only, so the replay reads a writable copy.
+    db_path = str(shutil.copyfile(get_data(SNIPPET), tmp_path / "alfred_stereo_short.db"))
     first = _replay_trajectory(db_path)
     second = _replay_trajectory(db_path)
 

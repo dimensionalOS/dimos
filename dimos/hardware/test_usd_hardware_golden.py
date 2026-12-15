@@ -14,9 +14,12 @@
 
 """The stored USD hardware fixtures (which the Rust port is checked against) still match what Python writes for them today."""
 
+import json
+import math
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -38,6 +41,19 @@ def tree(root: Path) -> dict[str, bytes]:
     }
 
 
+def same_answers(fresh: Any, kept: Any) -> bool:
+    """Equal, but for the last digits of a float: those differ from one machine's math library to the next."""
+    if isinstance(fresh, dict) and isinstance(kept, dict):
+        return fresh.keys() == kept.keys() and all(
+            same_answers(fresh[key], kept[key]) for key in fresh
+        )
+    if isinstance(fresh, list) and isinstance(kept, list):
+        return len(fresh) == len(kept) and all(map(same_answers, fresh, kept))
+    if isinstance(fresh, float) and isinstance(kept, float):
+        return math.isclose(fresh, kept, rel_tol=1e-9, abs_tol=1e-9)
+    return bool(fresh == kept)
+
+
 def test_stored_usd_hardware_fixtures_match_a_fresh_dump(tmp_path: Path) -> None:
     try:
         stored = get_data("0ed7b0e1aa3a0d37f5f3379b3279dafc/dimos_module_usd_fixtures/usd_hardware")
@@ -47,4 +63,8 @@ def test_stored_usd_hardware_fixtures_match_a_fresh_dump(tmp_path: Path) -> None
     fresh, kept = tree(tmp_path), tree(stored)
     assert sorted(fresh) == sorted(kept)
     for name in fresh:
-        assert fresh[name] == kept[name], f"{name} drifted: rerun {DUMP.name}"
+        if Path(name).name == "golden.json":
+            same = same_answers(json.loads(fresh[name]), json.loads(kept[name]))
+        else:
+            same = fresh[name] == kept[name]
+        assert same, f"{name} drifted: rerun {DUMP.name}"
