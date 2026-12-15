@@ -39,7 +39,7 @@ from dimos.msgs.raw.std_msgs.Int64 import Int64 as LcmInt64
 from dimos.msgs.raw.tf2_msgs.TFMessage import TFMessage as LcmTFMessage
 from dimos.msgs.raw.visualization_msgs.MarkerArray import MarkerArray as LcmMarkerArray
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
+from dimos.msgs.sensor_msgs.JointCommand import JointCommand
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.web.lcm_codec import (
     check_lcm_params,
@@ -88,7 +88,7 @@ def test_schema_class_for_shapes() -> None:
     ("message_type", "match"),
     [
         (JointTrajectory, "declares its own LCM fingerprint"),
-        (MotorCommandArray, r"no generated.*@web_encoder"),
+        (JointCommand, r"no generated.*@web_encoder"),
         (dict, "not a DimOS message"),
         (_Bare, r"must be '<package>\.<Type>', got 'Bare'"),
     ],
