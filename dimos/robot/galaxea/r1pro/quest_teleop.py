@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import math
 import time
@@ -48,6 +48,7 @@ from dimos.robot.assets.model import JointDescription, RobotModel
 from dimos.robot.galaxea.r1pro.config import r1pro_home_joints
 from dimos.robot.galaxea.r1pro.joylo import ARMS, TORSO, JoyloConfig, torso_step
 from dimos.teleop.joycon.mapping import apply_deadzone
+from dimos.teleop.utils.teleop_transforms import WEBXR_TO_ROBOT_FRAME
 from dimos.teleop.webxr.arm_calibration import (
     INPUT_MAX_AGE_S,
     SIDES,
@@ -162,6 +163,9 @@ class R1ProQuestTeleop(ArmTeleopModule):
 
     B held brings both arms to their home pose in joint space, through the arm
     spring; letting go stops them where they are.
+
+    reset_forward, called by the headset page, turns the calibrated forward to
+    where the operator's head faces.
     """
 
     config: R1ProQuestTeleopConfig
@@ -204,6 +208,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
         self._calibration_step = 0  # 1: hands on shoulders, 2: arms forward
         self._shoulders: dict[Side, NDArray[np.float64]] = {}
         self._calibration_word = "not calibrated"
+        self._forward = "as calibrated"  # the status's word for the last reset_forward
         self._stick_down_at: float | None = None
         self._stick_used = False
         self._triggers_released = False
@@ -281,6 +286,37 @@ class R1ProQuestTeleop(ArmTeleopModule):
         self.register_disposable(Disposable(self.robot_feedback.subscribe(self._on_feedback)))
         self.register_disposable(Disposable(self.driver_status.subscribe(self._on_driver_status)))
         super().start()
+
+    @rpc
+    def reset_forward(self, head_orientation: list[float]) -> str:
+        """Make the robot's forward the way the operator's head faces now, and say what changed.
+
+        head_orientation is the headset's turn as (x, y, z, w), in the WebXR space the
+        controller poses come in (y up, -z ahead); only its level heading counts. Scale
+        and shoulder marks stay, and an arm that follows is tied afresh, so it does not
+        jump. Before calibration nothing changes. The answer is also the status's "forward".
+        """
+        # Where the head looks, turned into the robot's axes as the hand poses are.
+        ahead = Rotation.from_quat(head_orientation).apply([0, 0, -1])
+        ahead = WEBXR_TO_ROBOT_FRAME[:3, :3] @ ahead
+        with self._lock:
+            c = self._calibration
+            if c is None:
+                self._forward = "calibrate first; nothing changed"
+                return self._forward
+            yaw = math.atan2(ahead[1], ahead[0])
+            was = math.atan2(c.frame[1, 0], c.frame[0, 0])
+            turned = math.degrees(math.remainder(yaw - was, math.tau))
+            self._calibration = replace(c, frame=head_frame(tuple(c.frame[:3, 3]), yaw))
+            for hand, pose in self._current_poses.items():
+                side = _side(hand)
+                target = self._arms[side].target
+                if self._arms[side].state in FOLLOWING and pose is not None and target is not None:
+                    # Tie the hand to the target sent last, so it stays where it is.
+                    self._tie(side, self._map(side, pose), target)
+            self._forward = f"turned {abs(turned):.0f}° {'left' if turned >= 0 else 'right'}"
+            logger.info("Quest teleop forward reset", turned_deg=round(turned, 1))
+            return self._forward
 
     async def handle_color_image(self, image: CompressedImage) -> None:
         push_jpeg_bytes(self, bytes(image.data))
@@ -686,6 +722,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
                 self._refuse(f"{side} arm: {error}")
                 return
         self._calibration, self._calibration_step = _Calibration(frame, anchors, scale), 0
+        self._forward = "as calibrated"
         for side in SIDES:
             self._arms[side] = _Arm(state=self._arms[side].state, hold=self._arms[side].hold)
         self._set_calibration_word(
@@ -712,6 +749,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
                 **{side: self._arms[side].state for side in SIDES},
                 "scale": {side: round(c.scale[side], 3) if c else None for side in SIDES},
                 "drive": self._drive,
+                "forward": self._forward,
             }
         )
         if text != self._status_text or now - self._status_at >= 1.0:

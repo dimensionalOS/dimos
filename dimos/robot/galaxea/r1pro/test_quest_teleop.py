@@ -265,6 +265,31 @@ def test_a_grip_ties_the_hand_wherever_the_operator_stands(operator):
     assert op.target() == pytest.approx(expected, abs=1e-6)
 
 
+def test_reset_forward_turns_the_robots_forward_to_the_head_without_a_jump(operator):
+    op = operator
+
+    def reset(head: Rotation) -> str:  # the head's turn, sent in the browser's axes
+        webxr = WEBXR_FROM_ROBOT @ head.as_matrix() @ WEBXR_FROM_ROBOT.T
+        return op.m.reset_forward(Rotation.from_matrix(webxr).as_quat().tolist())
+
+    assert reset(FACING) == "calibrate first; nothing changed"
+    op.calibrate()
+    start, turn = op.engage()
+    scale, before = op.m._calibration.scale["left"], op.target()
+    # The operator turned 40 deg right of the calibration; the head also looks 30 deg down.
+    assert reset(Rotation.from_euler("ZY", [50, 30], degrees=True)) == "turned 40° right"
+    op.tick()
+    assert op.status()["forward"] == "turned 40° right"
+    assert op.target() == pytest.approx(before, abs=1e-6)
+    # Back 5 cm and 10 deg about the new forward: the tool goes back and turns about the robot's.
+    forward = Rotation.from_euler("z", 50, degrees=True).apply(X)
+    op.move("left", start - 0.05 * forward, Rotation.from_rotvec(np.radians(10) * forward) * turn)
+    moved = op.target()
+    assert op.wrist(moved) - op.wrist(before) == pytest.approx(-scale * 0.05 * X, abs=1e-6)
+    turned = Rotation.from_matrix(moved[:3, :3]) * Rotation.from_matrix(before[:3, :3]).inv()
+    assert turned.as_rotvec() == pytest.approx([np.radians(10), 0, 0], abs=1e-6)
+
+
 def test_a_target_past_the_arms_reach_is_pulled_in_to_it(operator):
     op = operator
     op.calibrate()
