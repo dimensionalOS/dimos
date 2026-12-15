@@ -1,4 +1,4 @@
 {
-  "git+https://github.com/dimensionalOS/dimos?rev=389692364c52763e9bb360c2bc22d5f5d66bf50c#dimos-module-macros@0.1.0": "sha256-NHFKzi4wgqsiIzB5luqNy6toMOxEn4hIx6uyms0njXE=",
-  "git+https://github.com/dimensionalOS/dimos?rev=389692364c52763e9bb360c2bc22d5f5d66bf50c#dimos-module@0.1.0": "sha256-NHFKzi4wgqsiIzB5luqNy6toMOxEn4hIx6uyms0njXE="
+  "git+https://github.com/dimensionalOS/dimos?rev=9820086e9bce7a7586e88ec55d66eef43569435a#dimos-module-macros@0.1.0": "sha256-AwpnLB2d1oglQUgKcjz5Q4jDQgRKQQi7wp69zaErYdY=",
+  "git+https://github.com/dimensionalOS/dimos?rev=9820086e9bce7a7586e88ec55d66eef43569435a#dimos-module@0.1.0": "sha256-AwpnLB2d1oglQUgKcjz5Q4jDQgRKQQi7wp69zaErYdY="
 }
