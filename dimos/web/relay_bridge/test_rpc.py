@@ -26,7 +26,12 @@ from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.protocol.rpc.rpc_utils import RemoteError
 from dimos.protocol.rpc.spec import WEB_CALL, Args, RPCClient, WebRpcCall
 from dimos.web.relay_bridge import rpc, rpc_codec
-from dimos.web.relay_bridge.protocol import MAX_RPC_BODY_BYTES, DataFrame, FrameHeader
+from dimos.web.relay_bridge.protocol import (
+    LIFECYCLE_METHODS,
+    MAX_RPC_BODY_BYTES,
+    DataFrame,
+    FrameHeader,
+)
 from dimos.web.relay_bridge.rpc import RpcHandler
 
 NAMESPACE = "runs/1/modules/"
@@ -36,6 +41,8 @@ Answer = tuple[dict[str, Any], bytes]
 class Arm:
     def move(self, x: float, speed: float = 1.0) -> float:
         return x * speed
+
+    def home(self) -> None: ...
 
     def stop(self) -> None: ...
 
@@ -50,7 +57,7 @@ def descriptor(name: str, namespace: str = NAMESPACE) -> ModuleDescriptor:
     return ModuleDescriptor(
         class_name="Arm",
         qualified_path=f"{Arm.__module__}.Arm",
-        rpc_names=["move", "stop", "boom", "handle", "blob"],
+        rpc_names=["move", "home", "stop", "boom", "handle", "blob"],
         rpc_name=namespace + name,
         instance_name=name,
     )
@@ -63,7 +70,7 @@ class FakeRpc(RPCClient):
         self.rpc_timeouts = {}
         self.default_rpc_timeout = 1.0
         self.modules: list[ModuleDescriptor] | None = [descriptor("Arm")]
-        self.results: dict[str, Any] = {"move": 6.0, "stop": None}
+        self.results: dict[str, Any] = {"move": 6.0, "home": None, "stop": None}
         self.listings = 0
         self.module = Arm()
         self.calls: list[str] = []
@@ -159,7 +166,7 @@ async def test_a_declared_method_is_called_and_answered_once(bus: FakeRpc) -> No
 
 async def test_the_robot_refuses_what_it_did_not_declare(bus: FakeRpc) -> None:
     calls = handler(bus, methods=("Arm.move",))
-    for method in ("Arm.stop", "Other.move", "Arm.move ", 7, None):
+    for method in ("Arm.home", "Other.move", "Arm.move ", 7, None):
         assert await refusal(ask(calls, method)) == ("rejected", "not_allowed")
     assert bus.calls == []
     assert bus.listings == 0
@@ -167,9 +174,17 @@ async def test_the_robot_refuses_what_it_did_not_declare(bus: FakeRpc) -> None:
 
 async def test_local_access_calls_any_rpc_of_any_module(bus: FakeRpc) -> None:
     calls = handler(bus, allow_all=True)
-    meta, payload = await answer(ask(calls, "Arm.stop"))
+    meta, payload = await answer(ask(calls, "Arm.home"))
     assert (meta, rpc_codec.loads(payload)) == ({"id": "7/c-1"}, None)
-    assert bus.calls == ["runs/1/modules/Arm/stop"]
+    assert bus.calls == ["runs/1/modules/Arm/home"]
+
+
+async def test_no_access_covers_the_lifecycle_methods(bus: FakeRpc) -> None:
+    names = [f"Arm.{name}" for name in LIFECYCLE_METHODS]
+    for calls in (handler(bus, allow_all=True), handler(bus, methods=tuple(names))):
+        for name in names:
+            assert await refusal(ask(calls, name)) == ("rejected", "not_allowed")
+    assert bus.calls == []
 
 
 async def test_unknown_names_and_other_runs_are_refused(bus: FakeRpc) -> None:
@@ -188,7 +203,7 @@ async def test_the_bridge_lists_the_modules_of_its_run(bus: FakeRpc) -> None:
     assert bus.modules is not None
     bus.modules.append(descriptor("Foreign", namespace="runs/2/modules/"))
     calls = handler(bus, allow_all=True)
-    rpcs = ["blob", "boom", "handle", "move", "stop"]
+    rpcs = ["blob", "boom", "handle", "home", "move"]  # not stop: no page may call it
     meta, payload = await answer(ask(calls, "Coordinator.list_modules"))
     assert (meta, rpc_codec.loads(payload)) == ({"id": "7/c-1"}, {"Arm": rpcs})
     # A module that started since is in the next listing, with no wait.

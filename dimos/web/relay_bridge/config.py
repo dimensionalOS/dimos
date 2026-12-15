@@ -98,7 +98,8 @@ class RelayBridgeConfig(ModuleConfig):
     rpcs: tuple[str, ...] = ()
     """Module RPCs a page may call, each as "Instance.method". Set by
     cockpit(rpcs=[...]). The instance may start after the blueprint. The
-    global rpc_local option (--rpc-local) opens every RPC on a local relay."""
+    global rpc_local option (--rpc-local) opens every RPC on a local relay.
+    Lifecycle methods such as stop are never callable."""
     channels: tuple[RuntimeChannelSpec, ...] | None = None
     """Compiled rx runtime specs, set by cockpit() alongside `manifest` (they
     are authored together and cross-checked at start). None: encoders resolve

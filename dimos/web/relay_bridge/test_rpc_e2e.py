@@ -230,8 +230,10 @@ class TestLocalAccess:
         self, local: ModuleCoordinator, local_page: Page
     ) -> None:
         assert await local_page.call("Arm.move", {"x": 2}) == 2.0
-        # A lifecycle method, and one of the bridge's own.
-        assert await local_page.call("Arm.build") is None
+        # Not the lifecycle methods: stop would end the module for good.
+        for method in ("Arm.stop", "Arm.build", "RelayBridgeModule.stop"):
+            assert await refusal(local_page.call(method)) == ("rejected", "not_allowed")
+        assert await local_page.call("Arm.move", {"x": 2}) == 2.0
         signatures = await local_page.call("Arm.get_rpc_signatures")
         move = next(info for info in signatures if info["name"] == "move")
         assert [(p["name"], p["type_name"]) for p in move["params"]] == [
@@ -240,11 +242,13 @@ class TestLocalAccess:
         ]
         assert move["return_type"] == "float"
         assert "return_annotation" not in move and "annotation" not in move["params"][0]
+        # One of the bridge's own.
         assert (await local_page.call("RelayBridgeModule.relay_endpoint"))["robot"] == ROBOT_ID
         # The bridge lists the modules, so a page needs no name in advance.
         modules = await local_page.call("Coordinator.list_modules")
         assert sorted(modules) == ["Arm", "RelayBridgeModule"]
         assert {"move", "get_rpc_signatures"} <= set(modules["Arm"])
+        assert not {"start", "stop", "build"} & set(modules["Arm"])
         with pytest.raises(RefusedError) as refused:
             await local_page.call("Arm.fail")
         assert refused.value == RefusedError("failed", "exception", "ValueError: joint limit")

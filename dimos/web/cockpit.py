@@ -61,7 +61,7 @@ from dimos.web.relay_bridge.manifest import (
     Publish,
     parse_manifest,
 )
-from dimos.web.relay_bridge.protocol import MAX_RPC_METHOD_LEN
+from dimos.web.relay_bridge.protocol import LIFECYCLE_METHODS, MAX_RPC_METHOD_LEN
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
@@ -288,7 +288,8 @@ class Rpc:
         method: "Instance.method", the name a page passes to session.call().
             The instance is the name of a running module: its class name
             unless the blueprint named the instance. The method is one of its
-            @rpc or @skill methods. The instance may start after the blueprint.
+            @rpc or @skill methods, but not a lifecycle method such as stop.
+            The instance may start after the blueprint.
             "Coordinator.list_modules" is the one name that is not a module's:
             it lets a page list the running modules.
     """
@@ -303,6 +304,8 @@ class Rpc:
             raise ValueError(
                 f'Rpc needs "Instance.method" naming a public method, got {self.method!r}'
             )
+        if name in LIFECYCLE_METHODS:
+            raise ValueError(f"a page cannot call a lifecycle method, got {self.method!r}")
         if len(self.method) > MAX_RPC_METHOD_LEN:
             raise ValueError(f"Rpc name {self.method!r} is longer than {MAX_RPC_METHOD_LEN} chars")
 

@@ -6,7 +6,7 @@ A page can call a method of a running module and await its result:
 const path = await session.call("Navigator.plan_to", { x: 1.5 });
 ```
 
-Every `@rpc` and `@skill` method works as it is written. The page names it as `Instance.method`, sends plain data and gets plain data back. The robot decides which methods a page may call, and it checks every call itself. The same page code runs against a local relay, a relay on your LAN and a hosted relay, in Chromium and Firefox.
+Every `@rpc` and `@skill` method works as it is written, except the [lifecycle methods](#which-methods-a-page-may-call). The page names it as `Instance.method`, sends plain data and gets plain data back. The robot decides which methods a page may call, and it checks every call itself. The same page code runs against a local relay, a relay on your LAN and a hosted relay, in Chromium and Firefox.
 
 ## Try it
 
@@ -22,7 +22,7 @@ Enter `ControlCoordinator.list_joints` and press Call. The page is [`web/example
 
 | | Declared (the default) | Local (`--rpc-local`) |
 |---|---|---|
-| Callable | the methods the blueprint lists | every `@rpc` and `@skill` of every module, lifecycle methods like `stop` included |
+| Callable | the methods the blueprint lists | every `@rpc` and `@skill` of every module, except the lifecycle methods |
 | Relay | any | one on the robot's own machine |
 | Modules started later | callable when declared | callable |
 
@@ -31,15 +31,17 @@ Enter `ControlCoordinator.list_joints` and press Call. The page is [`web/example
 ```python
 from dimos.web.cockpit import Rpc, cockpit
 
-blueprint = cockpit(rpcs=[Rpc("Navigator.plan_to"), Rpc("Arm.stop")])
+blueprint = cockpit(rpcs=[Rpc("Navigator.plan_to"), Rpc("Navigator.cancel")])
 print(blueprint.blueprints[0].kwargs["rpcs"])
 ```
 
 ```results
-('Navigator.plan_to', 'Arm.stop')
+('Navigator.plan_to', 'Navigator.cancel')
 ```
 
-**Local.** `--rpc-local` needs no declarations. The flag is the operator's consent: whoever can open a page on the robot's machine can then start, stop and command every module. It only works with a relay on that machine (`--local-relay`, or a `--relay-url` on loopback). A run with `--rpc-local` against any other relay fails at start.
+**Local.** `--rpc-local` needs no declarations. The flag is the operator's consent: whoever can open a page on the robot's machine can then command every module. It only works with a relay on that machine (`--local-relay`, or a `--relay-url` on loopback). A run with `--rpc-local` against any other relay fails at start.
+
+**Never callable.** The lifecycle methods are `build`, `start`, `stop`, `on_system_modules` and `on_system_modules_ready`. Only the coordinator calls them. `stop` does not stop the robot's motion: it shuts the module down, and a page could not start it again. `Rpc("Arm.stop")` is an error, and the bridge refuses such a call as `not_allowed` with `--rpc-local` too. To let a page end what a module is doing, give the module a method for it, such as `Navigator.cancel`.
 
 Three parties check a call, and none trusts the one before it:
 
@@ -71,12 +73,12 @@ A page does not need the names in advance. `Coordinator.list_modules` returns th
 
 ```js
 const modules = await session.call("Coordinator.list_modules");
-// { Arm: ["get_config", "get_rpc_signatures", "move", "stop", ...], ... }
+// { Arm: ["get_config", "get_rpc_signatures", "move", ...], ... }
 const signatures = await session.call("Arm.get_rpc_signatures");
 // [{ name: "move", params: [{ name: "x", type_name: "float", ... }], return_type: "float", ... }, ...]
 ```
 
-The bridge answers the listing itself. It is the one name that is not a module's, and nothing else of the coordinator is callable. A module that starts later is in the next listing, so a page that waits for one asks again.
+The bridge answers the listing itself. It is the one name that is not a module's, and nothing else of the coordinator is callable. The listing leaves out the lifecycle methods. The signatures include them. A module that starts later is in the next listing, so a page that waits for one asks again.
 
 Both calls follow the access rules above. `--rpc-local` opens them. For any other relay the blueprint declares them: `Rpc("Coordinator.list_modules")`, and `Rpc("Arm.get_rpc_signatures")` for each module a page may ask.
 

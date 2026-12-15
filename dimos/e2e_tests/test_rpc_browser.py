@@ -20,7 +20,8 @@ real relay and bridge to a module in a coordinator's worker and back. The
 stacks differ only in where the relay is and how the page gets its session:
 
 - local: `dimos run --local-relay --rpc-local`. The relay is on loopback,
-  serves web/examples/rpc, and every RPC is callable with no declarations.
+  serves web/examples/rpc, and every RPC but the lifecycle methods is callable
+  with no declarations.
 - lan: the LAN recipe of docs/web/relay_hosting.md. The relay binds this
   machine's LAN address with a certificate of its own and an auth file. The
   robot dials that address with the relay's CA and its key, the browser
@@ -285,10 +286,12 @@ def test_access_follows_the_relay(page: Page, stack: Stack) -> None:
           }};
         }}"""
     )
+    # No page may call a lifecycle method, whatever the robot lets it call.
+    assert result["lifecycle"][:3] == ["RpcError", "rejected", "not_allowed"]
     if stack.kind == "local":
-        # --rpc-local: every RPC of every module, lifecycle methods included.
+        # --rpc-local: every other RPC of every module.
+        assert "lifecycle method" in result.pop("lifecycle")[3]
         assert result == {
-            "lifecycle": "resolved",
             "other": "resolved",
             "listing": "resolved",
             "missing": ["rejected", "unknown_module"],
@@ -296,7 +299,6 @@ def test_access_follows_the_relay(page: Page, stack: Stack) -> None:
     else:
         # Only the declared methods, also where the robot passed --rpc-local.
         refused = "does not let pages call"
-        assert result["lifecycle"][:3] == ["RpcError", "rejected", "not_allowed"]
         assert refused in result["lifecycle"][3]
         assert result["other"][:3] == ["RpcError", "rejected", "not_allowed"]
         assert result["listing"][:3] == ["RpcError", "rejected", "not_allowed"]

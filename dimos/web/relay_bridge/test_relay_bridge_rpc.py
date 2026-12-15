@@ -65,8 +65,8 @@ def start(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 
 
 def test_hello_names_the_declared_methods(start: Any) -> None:
-    client = start(rpcs=("Navigator.plan_to", "Arm.stop"))
-    assert client.hello_rpc == RpcAccess(methods=["Arm.stop", "Navigator.plan_to"], local=False)
+    client = start(rpcs=("Navigator.plan_to", "Arm.grip"))
+    assert client.hello_rpc == RpcAccess(methods=["Arm.grip", "Navigator.plan_to"], local=False)
 
 
 def test_hello_says_nothing_without_rpc_access(start: Any) -> None:
@@ -84,11 +84,11 @@ def test_local_access_is_refused_for_a_relay_elsewhere(start: Any) -> None:
 
 
 def test_declared_methods_reach_a_hosted_relay(start: Any) -> None:
-    assert start(HOSTED, rpcs=("Arm.stop",)).hello_rpc == RpcAccess(methods=["Arm.stop"])
+    assert start(HOSTED, rpcs=("Arm.grip",)).hello_rpc == RpcAccess(methods=["Arm.grip"])
 
 
 def test_a_call_is_answered_on_the_session_it_came_in_on(start: Any) -> None:
-    client = start(rpcs=("Arm.stop",))
+    client = start(rpcs=("Arm.grip",))
     assert client.rpc_handler is not None
     header = FrameHeader(
         ch="@rpc", seq=1, ts=0.0, delivery="reliable", meta={"id": "3/c-1", "method": "Arm.move"}

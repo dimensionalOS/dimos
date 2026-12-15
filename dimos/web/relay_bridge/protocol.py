@@ -133,6 +133,11 @@ MAX_RPC_METHOD_LEN = 256
 # Bound for the id the relay gives a call on the robot leg: the viewer's own
 # request id behind the viewer it came from.
 MAX_RPC_TOKEN_LEN = 96
+# The coordinator runs a module with these. No page may call them, declared or not:
+# a module that a page stopped cannot be started again.
+LIFECYCLE_METHODS = frozenset(
+    {"build", "start", "stop", "on_system_modules", "on_system_modules_ready"}
+)
 
 # Bound for pub request ids (and the error requestId correlating a failure
 # to its publish). Ids are opaque: the SDK sends random-prefix + counter,

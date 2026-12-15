@@ -58,7 +58,12 @@ from dimos.protocol.rpc.spec import WEB_CALL, Args, RPCClient, WebRpcCall
 from dimos.protocol.rpc.zenohrpc import EXCEPTION_ENCODING, ZenohRPC
 from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge import rpc_codec
-from dimos.web.relay_bridge.protocol import MAX_RPC_BODY_BYTES, MAX_RPC_TOKEN_LEN, DataFrame
+from dimos.web.relay_bridge.protocol import (
+    LIFECYCLE_METHODS,
+    MAX_RPC_BODY_BYTES,
+    MAX_RPC_TOKEN_LEN,
+    DataFrame,
+)
 
 logger = setup_logger()
 
@@ -164,7 +169,8 @@ class RpcHandler:
         loop: The bridge module's loop. `on_frame` and `close` run on it.
         namespace: The run namespace where the owning coordinator serves its module listing.
         methods: The declared "Instance.method" names.
-        allow_all: Local access: every RPC of every module is callable.
+        allow_all: Local access: every RPC of every module is callable, except the
+            lifecycle methods, which no page may call.
     """
 
     def __init__(
@@ -226,6 +232,8 @@ class RpcHandler:
                 raise RpcRefusedError(
                     "not_allowed", "this robot does not let pages call the method"
                 )
+            if method.rpartition(".")[2] in LIFECYCLE_METHODS:
+                raise RpcRefusedError("not_allowed", "a page cannot call a lifecycle method")
             if method == _LIST_MODULES:
                 self._on_result(call, self._listing())
                 return
@@ -292,7 +300,7 @@ class RpcHandler:
         except TimeoutError as e:
             raise RpcRefusedError("unavailable", "no Coordinator answers on this robot") from e
         self._modules = {
-            d.display_name: (d.rpc_name, frozenset(d.rpc_names))
+            d.display_name: (d.rpc_name, frozenset(d.rpc_names) - LIFECYCLE_METHODS)
             for d in descriptors
             if d.rpc_name.startswith(self._namespace)
         }

@@ -20,8 +20,8 @@ from dimos.web.cockpit import Rpc, cockpit
 
 
 def test_declarations_reach_the_bridge_config() -> None:
-    blueprint = cockpit(rpcs=[Rpc("Navigator.plan_to"), Rpc("fleet/robot0/arm.stop")])
-    assert blueprint.blueprints[0].kwargs["rpcs"] == ("Navigator.plan_to", "fleet/robot0/arm.stop")
+    blueprint = cockpit(rpcs=[Rpc("Navigator.plan_to"), Rpc("fleet/robot0/arm.move")])
+    assert blueprint.blueprints[0].kwargs["rpcs"] == ("Navigator.plan_to", "fleet/robot0/arm.move")
     assert cockpit().blueprints[0].kwargs["rpcs"] == ()
 
 
@@ -33,13 +33,19 @@ def test_a_declaration_names_one_public_method_of_one_instance(name: str) -> Non
         Rpc(name)
 
 
+def test_a_lifecycle_method_is_refused() -> None:
+    for name in ("Arm.stop", "fleet/robot0/arm.on_system_modules"):
+        with pytest.raises(ValueError, match="cannot call a lifecycle method"):
+            Rpc(name)
+
+
 def test_a_long_name_is_refused() -> None:
     with pytest.raises(ValueError, match="longer than 256"):
         Rpc("N" * 250 + ".plan_to")
 
 
 def test_duplicates_and_other_entries_are_refused() -> None:
-    with pytest.raises(ValueError, match="duplicate Rpc declaration for 'Arm.stop'"):
-        cockpit(rpcs=[Rpc("Arm.stop"), Rpc("Arm.stop")])
+    with pytest.raises(ValueError, match="duplicate Rpc declaration for 'Arm.move'"):
+        cockpit(rpcs=[Rpc("Arm.move"), Rpc("Arm.move")])
     with pytest.raises(ValueError, match="rpcs entries must be Rpc"):
-        cockpit(rpcs=["Arm.stop"])  # type: ignore[list-item]
+        cockpit(rpcs=["Arm.move"])  # type: ignore[list-item]
