@@ -336,4 +336,17 @@ def test_premap_root_has_no_path_from_simulated_pose_or_overhead_camera() -> Non
     assert params["root_source"] == "pointlio"
     assert params["root_frame"] == atoms["main/g1lio"].kwargs["world_frame"] == "map"
     assert len(atoms["main/camerarendermodule"].kwargs["cameras"]) == 3
-    assert atoms["main/camera/simcameramodule"].kwargs["sensor"].depth
+    head = "main/camera/simcameramodule"
+    module = "main/onboardworkspace"
+    assert atoms[head].kwargs["sensor"].depth
+    assert atoms[module].kwargs["world_frame"] == "map"
+    for port in ("depth_image", "camera_info"):
+        assert remap.get((head, port), port) == remap.get((module, port), port) == port
+    assert remap.get((module, "odom"), "odom") == "odom"
+    assert remap["main/g1sonicrecorder", "workspace_depth"] == "depth_image"
+    assert (
+        remap[module, "workspace_estimate"]
+        == remap["main/ControlCoordinator", "workspace_estimate"]
+    )
+    for port in ("imu", "joint_state", "left_motor_state", "right_motor_state"):
+        assert remap[module, port] == f"main/{port}"

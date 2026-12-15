@@ -40,7 +40,7 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.g1.body_sim import G1_TORSO, G1BodySimConfig
-from dimos.robot.unitree.g1.config import G1_JOINT_MODEL
+from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 from dimos.sim2.livox import LivoxSimConfig
 
 WAIST_JOINTS = ("g1/waist_yaw", "g1/waist_roll", "g1/waist_pitch")
@@ -142,18 +142,14 @@ class WaistHistory:
         return EncoderSample(ts, a.q + weight * (b.q - a.q), a.dq + weight * (b.dq - a.dq))
 
 
-class InitialWorldAlignment:
-    """One fixed local-to-world transform throughout the controller session."""
+class OdometryHistory:
+    """Capture-time interpolation of a single measured pose stream. No extrapolation."""
 
-    def __init__(self, maximum_gap: float) -> None:
-        self.samples: deque[Odometry] = deque(maxlen=1500)
+    def __init__(self, maximum_gap: float, capacity: int = 32) -> None:
+        self.samples: deque[Odometry] = deque(maxlen=capacity)
         self.maximum_gap = maximum_gap
-        self.transform: Pose | None = None
-        self.capture_time: float | None = None
 
     def add(self, msg: Odometry) -> None:
-        if self.transform is not None:
-            return
         if not np.isfinite(msg.ts) or (self.samples and msg.ts <= self.samples[-1].ts):
             raise ValueError("Alignment reference timestamps must increase")
         rotation(msg.pose.pose)
@@ -161,7 +157,7 @@ class InitialWorldAlignment:
             raise ValueError("Alignment reference position must be finite")
         self.samples.append(msg)
 
-    def _reference(self, ts: float) -> Pose:
+    def at(self, ts: float) -> Pose:
         samples = list(self.samples)
         index = bisect_left([s.ts for s in samples], ts)
         if index < len(samples) and abs(samples[index].ts - ts) < 1e-7:
@@ -177,12 +173,25 @@ class InitialWorldAlignment:
         orientation = Slerp([0, 1], orientations)(weight)
         return Pose(position=position, orientation=orientation.as_quat())
 
+
+class InitialWorldAlignment(OdometryHistory):
+    """One fixed local-to-world transform throughout the controller session."""
+
+    def __init__(self, maximum_gap: float) -> None:
+        super().__init__(maximum_gap, capacity=1500)
+        self.transform: Pose | None = None
+        self.capture_time: float | None = None
+
+    def add(self, msg: Odometry) -> None:
+        if self.transform is None:
+            super().add(msg)
+
     def apply(self, msg: Odometry, world_frame: str) -> Odometry:
         local_rotation = rotation(msg.pose.pose)
         if not np.isfinite(tuple(msg.position)).all():
             raise ValueError("Estimated pelvis position must be finite")
         if self.transform is None:
-            reference = self._reference(msg.ts)
+            reference = self.at(msg.ts)
             world_local = rotation(reference) * local_rotation.inv()
             translation = np.array(tuple(reference.position)) - world_local.apply(
                 tuple(msg.position)
@@ -245,6 +254,7 @@ class G1Lio(Module):
     localizer's origin. The one-time truth comparison is simulation only.
     """
 
+    dedicated_worker = True
     config: G1LioConfig
     tf: In[TFMessage]
     lidar_odometry: In[Odometry]
@@ -272,7 +282,7 @@ class G1Lio(Module):
                 xyz = tuple(mount.position)
                 rpy = tuple(rotation(mount).as_euler("xyz"))
             assert xyz is not None and rpy is not None
-            model = G1_JOINT_MODEL.with_fixed_frame(
+            model = G1_MANIPULATION_MODEL.with_fixed_frame(
                 SENSOR,
                 "torso_link",
                 xyz=xyz,

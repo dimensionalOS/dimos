@@ -379,6 +379,7 @@ all_modules = {
     "odom-tf": "dimos.sim2.odom_tf.OdomTf",
     "odometry-hist": "dimos.mapping.odometry_hist.OdometryHist",
     "office555": "dimos.simulation.scenes.office_555.room.Office555",
+    "onboard-workspace": "dimos.robot.unitree.g1.onboard_workspace.OnboardWorkspace",
     "open-arm-connection": "dimos.robot.manipulators.openarm.connection.OpenArmConnection",
     "open-arm-leader-coordinator": "dimos.robot.manipulators.openarm.blueprints.mini_teleop.OpenArmLeaderCoordinator",
     "open-arm-mini-arm-connection": "dimos.robot.manipulators.openarm.blueprints.mini_teleop.OpenArmMiniArmConnection",

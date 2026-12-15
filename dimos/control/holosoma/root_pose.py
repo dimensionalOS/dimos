@@ -111,6 +111,19 @@ class GyroHistory:
         return result
 
 
+def predict_root(
+    previous: Odometry, capture: float, relative_rotation: Rotation
+) -> tuple[NDArray[np.float64], Rotation]:
+    """Advance child-frame velocity and measured rotation to the requested capture."""
+    dt = capture - previous.ts
+    rotation = Rotation.from_quat(tuple(previous.orientation))
+    predicted_position = np.array(tuple(previous.position)) + dt * rotation.apply(
+        tuple(previous.linear_velocity)
+    )
+    predicted_rotation = rotation * relative_rotation
+    return predicted_position, predicted_rotation
+
+
 def root_innovation(
     previous: Odometry, current: Odometry, relative_rotation: Rotation
 ) -> tuple[float, float]:
@@ -119,12 +132,7 @@ def root_innovation(
     Small drift can pass this check; it is not an absolute-accuracy monitor.
     Navigation/localization must independently qualify the world frame.
     """
-    dt = current.ts - previous.ts
-    rotation = Rotation.from_quat(tuple(previous.orientation))
-    predicted_position = np.array(tuple(previous.position)) + dt * rotation.apply(
-        tuple(previous.linear_velocity)
-    )
-    predicted_rotation = rotation * relative_rotation
+    predicted_position, predicted_rotation = predict_root(previous, current.ts, relative_rotation)
     return (
         float(np.linalg.norm(np.array(tuple(current.position)) - predicted_position)),
         float(

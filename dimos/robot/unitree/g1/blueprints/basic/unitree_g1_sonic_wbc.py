@@ -79,6 +79,7 @@ from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.lio import G1Lio
+from dimos.robot.unitree.g1.onboard_workspace import OnboardWorkspace
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
@@ -113,7 +114,7 @@ from dimos.utils.generic import high_rate_worker_gc
 class G1SonicRecorderConfig(RecorderConfig):
     record_kitchen_actions: bool = False
     record_workspace: bool = False
-    # Lossless synchronized overhead images are for short calibration runs.
+    # Lossless workspace depth is for short calibration or failure replays.
     record_workspace_images: bool = False
     # Full scans are several MB/s. Retain them only for localization replay.
     record_lidar_inputs: bool = False
@@ -305,6 +306,10 @@ def _head_rgbd(mount: str) -> Blueprint:
         sensor=CameraConfig(
             frame_id="camera_optical",
             hz=30,
+            # A shared wrist render can miss the 33 ms frame period. Preserve
+            # that exposure if it still leaves 40 ms for detection and delivery.
+            # The consumer enforces the original 100 ms capture deadline.
+            stamp_tolerance=0.060,
             width=640,
             height=480,
             fx=415.6921938,
@@ -498,7 +503,13 @@ def _robot(
             )
         )
 
-    def recording(workspace: bool) -> MetaBlueprint:
+    def recording(source: Localization) -> MetaBlueprint:
+        workspace = source in ("workspace", "premap")
+        # In onboard mode the primary RGB and intrinsics are already recorded.
+        # Save head depth on the same optional metric depth stream as the rig.
+        remaps = [(G1SonicRecorder, "lidar_imu", "lidar/imu")]
+        if source == "premap":
+            remaps.append((G1SonicRecorder, "workspace_depth", "depth_image"))
         return autoconnect(
             EpisodeMonitorModule.blueprint(
                 task="G1 SONIC / HGPT simulation comparison"
@@ -560,7 +571,7 @@ def _robot(
                     "workspace_depth": "lz4+lcm",
                 },
             ),
-        ).remappings([(G1SonicRecorder, "lidar_imu", "lidar/imu")])
+        ).remappings(remaps)
 
     def control(*, source: Localization, learned_global: bool = False) -> MetaBlueprint:
         # Only the standalone qualification takes a simulator pose to seed LIO.
@@ -747,7 +758,7 @@ def _robot(
             ),
             ChoiceAtom(
                 name="recording",
-                choices={"on": recording(workspace), "off": autoconnect()},
+                choices={"on": recording(source), "off": autoconnect()},
                 default="on",
             ),
         ).remappings(
@@ -865,7 +876,18 @@ def _robot(
         if policy.startswith("holosoma_global_"):
             sources["pointlio"] = with_control(lidar(20), localization(), source="pointlio")
         if kitchen_actions:
-            sources["premap"] = with_control(lidar(20), localization(premap=True), source="premap")
+            sources["premap"] = with_control(
+                lidar(20),
+                localization(premap=True),
+                OnboardWorkspace.blueprint(
+                    simulation=True,
+                    table_fixture=REHEARSAL,
+                    world_frame="map",
+                    pelvis_frame=imu_frame,
+                    optical_frame=f"{mounted}/camera/camera_optical",
+                ),
+                source="premap",
+            )
             sources["workspace"] = with_control(
                 lidar(10),
                 WorkspaceLocalizer.blueprint(

@@ -241,7 +241,127 @@ def _jaw_load(motor: JointState, side: str, scale: float, zero: float) -> float:
     return max(0.0, (zero - float(motor.effort[0])) * scale)
 
 
-class WorkspaceTracker:
+class LoadEvidence:
+    """Combine measured base-centred load poses with synchronized Dex1 effort."""
+
+    def __init__(
+        self,
+        layout: TableFixture,
+        world_frame: str,
+        pad_n_per_nm: tuple[float, float],
+        effort_zero_nm: tuple[float, float],
+    ) -> None:
+        self.layout = layout
+        self.world_frame = world_frame
+        self.pad_n_per_nm = pad_n_per_nm
+        self.effort_zero_nm = effort_zero_nm
+        self._load: deque[tuple[float, FloatArray, Rotation]] = deque(maxlen=32)
+
+    def observe_load(
+        self,
+        stamp: float,
+        pos: FloatArray,
+        orientation: Rotation,
+        left: JointState,
+        right: JointState,
+        *,
+        surface_height: float | None = None,
+    ) -> WorkspaceEstimate:
+        if (
+            not np.isfinite([left.ts, right.ts, stamp]).all()
+            or max(abs(left.ts - stamp), abs(right.ts - stamp)) > 0.025
+        ):
+            raise ValueError("Dex1 effort and optical capture are out of sync")
+        grip = (
+            _jaw_load(left, "left", self.pad_n_per_nm[0], self.effort_zero_nm[0]),
+            _jaw_load(right, "right", self.pad_n_per_nm[1], self.effort_zero_nm[1]),
+        )
+        jaws_open = all(
+            motor.position[0] >= Dex1Calibration().opening_position(0.90)
+            and abs(motor.velocity[0]) <= 0.5
+            for motor in (left, right)
+        )
+        if self._load:
+            dt = stamp - self._load[-1][0]
+            if dt <= 0:
+                raise ValueError("Out-of-order tote capture")
+            if dt > 0.041:
+                self._load.clear()
+            elif np.linalg.norm(pos - self._load[-1][1]) > 0.008 + 2 * dt:
+                raise ValueError("Tote track jumped")
+        self._load.append((stamp, pos, orientation))
+        # A two-frame difference amplifies depth and corner noise. While in
+        # contact, estimate rates over 160 ms to follow lowering. At a
+        # visible worktop with unloaded jaws the same 320 ms window as
+        # release resolves millimetre-scale localization jitter before pick.
+        # Pose, grip and positive clearance stay instantaneous.
+        unloaded = surface_height is not None and 2 * sum(grip) <= 0.5
+        window = 0.32 if jaws_open or unloaded else 0.16
+        while stamp - self._load[0][0] > window + 1e-6:
+            self._load.popleft()
+        duration = stamp - self._load[0][0]
+        velocity = np.zeros(3)
+        spin = 0.0
+        if duration:
+            times = np.array([ts - stamp for ts, _, _ in self._load])
+            times -= times.mean()
+            slope = times / (times @ times)
+            velocity = slope @ np.array([p for _, p, _ in self._load])
+            rotations = Rotation.concatenate([r for _, _, r in self._load])
+            spin = float(np.linalg.norm(slope @ (orientation.inv() * rotations).as_rotvec()))
+        surface = self.layout.support(tuple(pos))
+        zx, zy, zz = orientation.as_matrix()[2]
+        length, width, height = self.layout.tote_m
+        low = pos[2] - (abs(zx) * length + abs(zy) * width) / 2 + min(0.0, zz) * height
+        datum = surface.height if surface else self.layout.surface.height
+        if surface_height is not None:
+            if (
+                surface is None
+                or not np.isfinite(surface_height)
+                or abs(surface_height - datum) > 0.015
+            ):
+                raise ValueError("Measured plane outside the surveyed worktop")
+            datum = surface_height
+        clearance = float(low - datum)
+        if jaws_open and surface and clearance < 0 and pos[2] >= datum - 0.003:
+            # A noisy plane normal on an 80 mm patch can put a corner
+            # *inside* the table even when the centre is above it. Estimate
+            # penetration from the median plane of the last 100 ms. Never
+            # filter away positive clearance, a missing frame or a new lift.
+            recent = [(p[2], r.as_matrix()[2]) for ts, p, r in self._load if stamp - ts <= 0.100001]
+            if len(recent) >= 3:
+                z = float(np.median([height for height, _ in recent]))
+                nx, ny, nz = np.median([normal for _, normal in recent], axis=0)
+                clearance = float(
+                    z - datum - (abs(nx) * length + abs(ny) * width) / 2 + min(0.0, nz) * height
+                )
+        support: Literal["resting", "clear", "unknown"] = "unknown"
+        if clearance > 0.005:
+            support = "clear"
+        elif (
+            surface
+            and abs(clearance) <= 0.003
+            and duration >= 0.055
+            and abs(velocity[2]) < 0.02
+            and zz > 0.99
+        ):
+            support = "resting"
+        return WorkspaceEstimate(
+            ts=stamp,
+            frame_id=self.world_frame,
+            position_m=tuple(pos),
+            orientation_xyzw=tuple(orientation.as_quat()),
+            velocity_m_s=(float(velocity[0]), float(velocity[1]), float(velocity[2])),
+            angular_speed_rad_s=spin,
+            grip_n=grip,
+            jaws_open=jaws_open,
+            clearance_m=clearance,
+            support=support,
+            layout=self.layout,
+        )
+
+
+class WorkspaceTracker(LoadEvidence):
     """Same sensor-only update for the live module and stepped evaluation."""
 
     def __init__(
@@ -255,12 +375,10 @@ class WorkspaceTracker:
         if layout.survey_sha256 != calibration.survey_sha256:
             raise ValueError("Camera and tag calibration belong to another survey")
         self.rig = calibration
-        self.layout = layout
+        super().__init__(layout, world_frame, calibration.pad_n_per_nm, calibration.effort_zero_nm)
         self.pelvis_frame = pelvis_frame
-        self.world_frame = world_frame
         self.fk = KeypointKinematics()
         self._pelvis: deque[tuple[float, FloatArray]] = deque(maxlen=3)
-        self._load: deque[tuple[float, FloatArray, Rotation]] = deque(maxlen=32)
         self._yaw = Rotation.from_euler("z", calibration.imu_yaw_rad)
 
     def body_measurements(
@@ -321,92 +439,7 @@ class WorkspaceTracker:
         )
 
     def object(self, marker: TagPose, left: JointState, right: JointState) -> WorkspaceEstimate:
-        if (
-            not np.isfinite([left.ts, right.ts, marker.ts]).all()
-            or max(abs(left.ts - marker.ts), abs(right.ts - marker.ts)) > 0.025
-        ):
-            raise ValueError("Dex1 effort and optical capture are out of sync")
-        grip = (
-            _jaw_load(left, "left", self.rig.pad_n_per_nm[0], self.rig.effort_zero_nm[0]),
-            _jaw_load(right, "right", self.rig.pad_n_per_nm[1], self.rig.effort_zero_nm[1]),
-        )
-        jaws_open = all(
-            motor.position[0] >= Dex1Calibration().opening_position(0.90)
-            and abs(motor.velocity[0]) <= 0.5
-            for motor in (left, right)
-        )
-        orientation = marker.rotation
-        pos = marker.position_m
-        if self._load:
-            dt = marker.ts - self._load[-1][0]
-            if dt <= 0:
-                raise ValueError("Out-of-order tote capture")
-            if dt > 0.041:
-                self._load.clear()
-            elif np.linalg.norm(pos - self._load[-1][1]) > 0.008 + 2 * dt:
-                raise ValueError("Tote track jumped")
-        self._load.append((marker.ts, pos, orientation))
-        # A two-frame difference amplifies depth and corner noise. While in
-        # contact, estimate rates over 160 ms to follow lowering. With open
-        # jaws, use 320 ms to resolve residual motion during the release
-        # dwell. Pose and positive clearance always stay instantaneous.
-        window = 0.32 if jaws_open else 0.16
-        while marker.ts - self._load[0][0] > window + 1e-6:
-            self._load.popleft()
-        duration = marker.ts - self._load[0][0]
-        velocity = np.zeros(3)
-        spin = 0.0
-        if duration:
-            times = np.array([ts - marker.ts for ts, _, _ in self._load])
-            times -= times.mean()
-            slope = times / (times @ times)
-            velocity = slope @ np.array([p for _, p, _ in self._load])
-            rotations = Rotation.concatenate([r for _, _, r in self._load])
-            spin = float(np.linalg.norm(slope @ (orientation.inv() * rotations).as_rotvec()))
-        surface = self.layout.support(tuple(pos))
-        zx, zy, zz = orientation.as_matrix()[2]
-        length, width, height = self.layout.tote_m
-        low = pos[2] - (abs(zx) * length + abs(zy) * width) / 2 + min(0.0, zz) * height
-        datum = surface.height if surface else self.layout.surface.height
-        clearance = float(low - datum)
-        if jaws_open and surface and clearance < 0 and pos[2] >= datum - 0.003:
-            # A noisy plane normal on an 80 mm patch can put a corner
-            # *inside* the table even when the centre is above it. Estimate
-            # penetration from the median plane of the last 100 ms. Never
-            # filter away positive clearance, a missing frame or a new lift.
-            recent = [
-                (p[2], r.as_matrix()[2]) for ts, p, r in self._load if marker.ts - ts <= 0.100001
-            ]
-            if len(recent) >= 3:
-                z = float(np.median([height for height, _ in recent]))
-                nx, ny, nz = np.median([normal for _, normal in recent], axis=0)
-                clearance = float(
-                    z - datum - (abs(nx) * length + abs(ny) * width) / 2 + min(0.0, nz) * height
-                )
-        support: Literal["resting", "clear", "unknown"] = "unknown"
-        if clearance > 0.005:
-            support = "clear"
-        elif (
-            surface
-            and abs(clearance) <= 0.003
-            and duration >= 0.055
-            and abs(velocity[2]) < 0.02
-            and zz > 0.99
-        ):
-            support = "resting"
-        return WorkspaceEstimate(
-            ts=marker.ts,
-            frame_id=self.world_frame,
-            position_m=tuple(pos),
-            orientation_xyzw=tuple(orientation.as_quat()),
-            velocity_m_s=(float(velocity[0]), float(velocity[1]), float(velocity[2])),
-            angular_speed_rad_s=spin,
-            grip_n=grip,
-            jaws_open=jaws_open,
-            clearance_m=clearance,
-            support=support,
-            layout=self.layout,
-        )
+        return self.observe_load(marker.ts, marker.position_m, marker.rotation, left, right)
 
 
 class WorkspaceVision:
