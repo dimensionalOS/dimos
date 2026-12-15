@@ -826,7 +826,7 @@ configure_system() {
         info "NixOS: add to configuration.nix:"
         dim "  networking.kernel.sysctl.\"net.core.rmem_max\" = 67108864;"
         dim "  networking.kernel.sysctl.\"net.core.rmem_default\" = 67108864;"
-        dim "  security.pam.loginLimits = [{ domain = \"*\"; type = \"-\"; item = \"memlock\"; value = \"unlimited\"; }];"
+        dim "  security.pam.loginLimits = [{ domain = \"*\"; type = \"-\"; item = \"memlock\"; value = \"65536\"; }];"
         return
     fi
     configure_lcm_buffers
@@ -862,7 +862,7 @@ configure_lcm_buffers() {
 # test below. The limits.d file covers later logins.
 configure_memlock() {
     local hard; hard="$(ulimit -H -l)"
-    if [[ "$hard" == "unlimited" ]]; then ok "locked-memory limit already configured"; return; fi
+    if [[ "$hard" == "unlimited" || "$hard" -ge 65536 ]]; then ok "locked-memory limit already configured"; return; fi
     local user; user="$(id -un)"
     local limits_file=/etc/security/limits.d/99-dimos-memlock.conf
     local -a privilege=(/usr/bin/env)
@@ -872,19 +872,19 @@ configure_memlock() {
     fi
 
     printf "\n"
-    info "DimOS uses Zenoh shared memory, which drops messages unless the locked-memory limit is unlimited (now $((hard / 1024))MB):"
-    dim "  sudo prlimit --pid=$$ --memlock=unlimited:unlimited"
+    info "DimOS uses Zenoh shared memory which needs a 64MB locked-memory limit (now $((hard / 1024))MB):"
+    dim "  sudo prlimit --pid=$$ --memlock=67108864:67108864"
     dim "  write $limits_file for user $user (applies at the next login)"
     printf "\n"
 
     if prompt_confirm "Raise the locked-memory limit?" "yes"; then
-        if run_cmd "${privilege[@]}" prlimit --pid=$$ --memlock=unlimited:unlimited; then
+        if run_cmd "${privilege[@]}" prlimit --pid=$$ --memlock=67108864:67108864; then
             if [[ "$DRY_RUN" != "1" ]]; then ok "locked-memory limit raised for this session"; fi
         else
             warn "could not raise the limit for this session"
         fi
         if [[ "$DRY_RUN" != "1" ]]; then
-            if printf "# Written by dimos: zenoh drops shared-memory messages under any finite memlock.\n%s\t-\tmemlock\tunlimited\n" "$user" | "${privilege[@]}" tee "$limits_file" >/dev/null; then
+            if printf "# Written by dimos: zenoh's SHM pool must be lockable.\n%s\t-\tmemlock\t65536\n" "$user" | "${privilege[@]}" tee "$limits_file" >/dev/null; then
                 ok "locked-memory limit saved for future logins"
             else
                 warn "could not save locked-memory limit to $limits_file"

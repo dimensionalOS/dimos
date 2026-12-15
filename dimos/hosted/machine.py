@@ -223,8 +223,6 @@ ExecStart={executable} host start --foreground
 WorkingDirectory={str(working_directory).replace("%", "%%")}
 {config_env}# The venv's tools (dimos-viewer, rerun) are spawned by name.
 Environment=PATH={Path(executable).parent}:/usr/local/bin:/usr/bin:/bin
-# zenoh shm drops large messages under any finite memlock (a user unit is capped at the login's hard limit).
-LimitMEMLOCK=infinity
 Restart=on-failure
 RestartSec=3
 KillSignal=SIGINT
