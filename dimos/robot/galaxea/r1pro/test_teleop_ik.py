@@ -200,7 +200,7 @@ def test_headset_ik_keeps_the_elbow_bent_and_the_wrist_inside_the_arm_drivers_ru
     assert positions[j7] == pytest.approx(wrist_range(positions[j6], right=True)[1], abs=0.01)
 
 
-def test_headset_ik_moves_the_arms_only_through_the_spring_and_lets_go_when_a_grip_opens():
+def test_headset_ik_moves_the_arms_only_through_the_spring_and_holds_them_when_a_grip_opens():
     configs = {
         cfg.name: cfg
         for cfg in shared_teleop_tasks(
@@ -253,9 +253,19 @@ def test_headset_ik_moves_the_arms_only_through_the_spring_and_lets_go_when_a_gr
             positions.update(zip(command.joint_names, command.positions, strict=True))
     assert ik.current_frame_poses(state(t), [left])[left].position.x > start[left].position.x + 0.03
 
+    # The grip opens while the left arm is still moving: it is measured 0.03 rad short of
+    # its last target. The spring brakes it there and holds it, past its 0.4 s timeout.
     grips.right_grip = False
     ik.on_teleop_buttons(grips, t)
-    assert not spring.is_active()
+    positions["r1pro/left_arm_joint1"] -= 0.03
+    released = dict(positions)
+    for tick in range(1, 300):
+        command = spring.compute(state(t + tick * 0.01))
+        assert command is not None
+        assert command.mode is ControlMode.MOTOR_COMMAND and set(command.joint_names) == set(ARMS)
+        assert command.velocities is not None and max(map(abs, command.velocities)) <= 1.5 + 1e-9
+    assert command.positions == pytest.approx([released[name] for name in command.joint_names])
+    assert command.velocities == pytest.approx([0.0] * len(ARMS))
 
 
 @pytest.mark.parametrize("side", ["left", "right"])

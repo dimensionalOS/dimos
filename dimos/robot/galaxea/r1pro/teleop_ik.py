@@ -31,7 +31,6 @@ from dimos.control.tasks.teleop_ik_task.teleop_ik_task import (
 )
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
-from dimos.robot.manipulators.feetech.connection import GUARDED_JOINT_FRAME_ID
 
 if TYPE_CHECKING:
     import pinocchio
@@ -266,9 +265,8 @@ class R1ProSpringTeleopIKTask(TeleopIKTask):
     """Headset arm IK that sets the arm spring's targets instead of moving the arms.
 
     Each tick the joint angles it solves go to ``spring``; it sends the arms nothing
-    itself. When the headset session ends (a grip released, poses stopped, e-stop,
-    stop or preemption) the spring lets go of the arms at once, as when JoyLo
-    pauses, and the robot holds them where they are.
+    itself. When the headset session ends (a grip released or poses stopped), the
+    spring holds the arms where they are until the next session.
     """
 
     # The arm spring task. The coordinator sets it once both tasks exist.
@@ -284,12 +282,9 @@ class R1ProSpringTeleopIKTask(TeleopIKTask):
 
     def _end_session_locked(self, state: _SessionState) -> None:
         super()._end_session_locked(state)
-        names = list(self._joint_names)
-        # The spring lets go of these joints at once; it reads no time from a release.
-        self.spring.on_joint_command(
-            JointState(name=names, velocity=[0.0] * len(names), frame_id=GUARDED_JOINT_FRAME_ID),
-            0.0,
-        )
+        # Kept on the spring: let go, a moving arm would get the arm driver's stiff
+        # position hold, which stops it dead and makes it bounce.
+        self.spring.hold(self._joint_names)
 
 
 def create_spring_task(cfg: TaskConfig) -> TeleopIKTask:

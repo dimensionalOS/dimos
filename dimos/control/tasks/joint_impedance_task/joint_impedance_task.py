@@ -17,7 +17,7 @@ something is in the way."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import math
 from typing import TYPE_CHECKING, Annotated, Protocol
 
@@ -142,8 +142,8 @@ class JointImpedanceTask(BaseControlTask):
         }
         self._send_velocity = params.send_velocity
         self._timeout_s = params.timeout_s
-        # Joint -> the leader's latest position, in rad.
-        self._goals: dict[str, float] = {}
+        # Joint -> the leader's latest position, in rad; None: where it is measured next tick.
+        self._goals: dict[str, float | None] = {}
         # Joint -> when its leader position expires, by the coordinator clock, in s.
         self._deadlines: dict[str, float] = {}
         # Joint -> the target sent on the last tick, in rad.
@@ -165,8 +165,7 @@ class JointImpedanceTask(BaseControlTask):
         positions: list[float] = []
         velocities: list[float] | None = [] if self._send_velocity else None
         for name in self._joint_names:
-            goal = self._goals.get(name)
-            if goal is None:
+            if name not in self._goals:
                 continue
             if state.t_now >= self._deadlines[name]:
                 self._forget(name)
@@ -176,6 +175,9 @@ class JointImpedanceTask(BaseControlTask):
                 # Start again from the measured position once it is back.
                 self._targets.pop(name, None)
                 continue
+            goal = self._goals[name]
+            if goal is None:
+                goal = self._goals[name] = measured
             previous = self._targets.get(name)
             start = measured if previous is None else previous
             step = self._velocity_limits[name] * dt
@@ -245,6 +247,21 @@ class JointImpedanceTask(BaseControlTask):
             self._goals[name] = position
             self._deadlines[name] = deadline
         return True
+
+    def hold(self, names: Iterable[str]) -> None:
+        """Stop following and keep these joints on the spring where they are now.
+
+        Each joint's goal becomes its angle measured on the next tick, and its target
+        moves there no faster than its velocity limit, so the spring brakes a moving
+        joint. The hold has no timeout: it lasts until a new leader position, a let-go,
+        preemption or the emergency stop. Joints this task does not drive are ignored.
+        """
+        if self._estopped:
+            return
+        for name in names:
+            if name in self._claim.joints:
+                self._goals[name] = None
+                self._deadlines[name] = math.inf
 
     def on_preempted(self, by_task: str, joints: frozenset[str]) -> None:
         """Let go of the joints another task took; each starts again from
