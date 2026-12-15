@@ -22,8 +22,10 @@ import typing
 
 import pytest
 
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
+from dimos.core.domain_id import default_domain_id
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
@@ -461,3 +463,10 @@ def test_the_patrol_is_a_choice_on_by_default() -> None:
         assert has_orchestrator({"M20Mode": mode})
         assert has_orchestrator({"M20Mode": mode, "M20Orchestrator": "on"})
         assert not has_orchestrator({"M20Mode": mode, "M20Orchestrator": "off"})
+
+
+def test_m20_simulation_uses_the_checkout_domain_and_allows_override() -> None:
+    parser = BlueprintConfigParser(m20.solidify(choices={"M20Mode": "sim"}))
+    assert parser.parse(environ={}).global_config["domain_id"] == default_domain_id()
+    override = parser.parse(["--domain-id", "m20-cell"], environ={})
+    assert override.global_config["domain_id"] == "m20-cell"

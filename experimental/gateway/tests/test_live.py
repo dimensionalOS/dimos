@@ -15,6 +15,8 @@
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
+import subprocess
+import sys
 import threading
 import time
 from typing import Any
@@ -22,6 +24,8 @@ from typing import Any
 from fastapi.testclient import TestClient
 import pytest
 
+from dimos.core.domain_id import default_domain_id
+from dimos.core.global_config import global_config
 from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
 from dimos.core.module import PeekNotFound
 from dimos.core.run_registry import RunEntry
@@ -30,7 +34,12 @@ from dimos.porcelain.dimos import Dimos
 from dimos.porcelain.module_handle import RemoteModuleProxy
 from dimos.protocol.encode import cbor
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, RPCClient
-from dimos.utils.testing.domain_process import run_domain_probe
+from dimos.utils.testing.domain_process import (
+    clean_env,
+    make_git_worktrees,
+    run_domain_probe,
+    sweep_leftover_daemons,
+)
 from experimental.gateway import launches, live
 from experimental.gateway.state import State
 
@@ -561,3 +570,61 @@ def test_config_marks_reprd_and_secret_fields_readonly(
         "api_key",
         "lock",
     ]
+
+
+def _gateway_modules() -> tuple[str, list[str]]:
+    app = live.connect_dimos()
+    try:
+        return global_config.domain_id, [module.class_name for module in app.list_modules()]
+    finally:
+        app.stop()
+
+
+def test_desktop_gateway_connects_to_live_run_from_another_directory(tmp_path: Path) -> None:
+    """`experimental.gateway.live.connect_dimos()` attaches using the active run's domain_id."""
+    repo_a, _sub_a, _worktree_b, outside = make_git_worktrees(tmp_path)
+    domain_a = default_domain_id(repo_a)
+    state_dir = tmp_path / "state"
+    config_dir = tmp_path / "config"
+    base_env = clean_env(
+        {
+            "DIMOS_TRANSPORT": "zenoh",
+            "XDG_STATE_HOME": str(state_dir),
+            "XDG_CONFIG_HOME": str(config_dir),
+        },
+        strip={"MCPSERVER__PORT"},
+    )
+
+    run_log = tmp_path / "gateway_daemon.log"
+    try:
+        with run_log.open("w") as log:
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "dimos.cli.dimos",
+                    "run",
+                    "demo-mcp-stress-test",
+                    "--daemon",
+                    "--viewer",
+                    "none",
+                    "--n-workers",
+                    "1",
+                ],
+                cwd=repo_a,
+                env=base_env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                timeout=60,
+                check=False,
+            )
+        assert res.returncode == 0, run_log.read_text()
+
+        domain, names = run_domain_probe(
+            _gateway_modules, cwd=outside, env=base_env | {"DIMOS_TRANSPORT": "lcm"}
+        )
+        assert domain == domain_a
+        assert "StressTestModule" in names
+    finally:
+        sweep_leftover_daemons(state_dir)

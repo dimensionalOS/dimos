@@ -19,6 +19,9 @@ from typing import Any
 import pytest
 import rerun as rr
 
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.global_config import GlobalConfig
+from dimos.core.transport_factory import transport_topic
 from dimos.hosted import machine
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -70,3 +73,17 @@ def test_the_host_router_must_listen_where_go2_dds_dials(monkeypatch: pytest.Mon
     assert host_router() == f"the Host router listens on tcp/127.0.0.1:7448, not {HOST_ROUTER}"
     monkeypatch.setattr(machine, "local_host", lambda: record("tcp/127.0.0.1:7447"))
     assert host_router() is None
+
+
+def test_fixed_key_blueprints_pin_default_namespace_and_allow_override() -> None:
+    for bp in (go2_dds, go2_nav, go2_nav_viewer):
+        solid = bp.solidify() if hasattr(bp, "solidify") else bp
+        parsed = BlueprintConfigParser(solid).parse([], environ={})
+        assert parsed.global_config["domain_id"] == ""
+        overridden = BlueprintConfigParser(solid).parse([], environ={"DIMOS_DOMAIN_ID": "go2-lab"})
+        assert overridden.global_config["domain_id"] == "go2-lab"
+
+    viewer_g = GlobalConfig.model_validate(
+        BlueprintConfigParser(go2_nav_viewer.solidify()).parse([], environ={}).global_config
+    )
+    assert transport_topic("tf", viewer_g) == "dimos/tf"
