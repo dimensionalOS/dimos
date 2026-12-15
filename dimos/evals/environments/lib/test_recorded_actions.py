@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from dimos.evals.environments.lib.recorded_actions import RecordedAction, recorded_actions
+from dimos.evals.reports.workspace import inspect_actions
 from dimos.imitation.dataprep.schema import Episode
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.std_msgs.String import String
@@ -198,3 +199,25 @@ def test_later_menu_error_does_not_unobserve_a_completed_step(tmp_path: Path) ->
     )
     assert a.start_window_s == pytest.approx((0.05, 0.175))
     assert a.end_window_s == pytest.approx((0.175, 0.30))
+
+
+def test_report_counts_only_observed_intervals_and_preserves_incomplete_steps(
+    tmp_path: Path,
+) -> None:
+    _read(
+        tmp_path,
+        _sample(),
+        _sample("x"),
+        _sample("x"),
+        _sample("x", "succeeded"),
+        _sample("y", step=2),
+    )
+    with SqliteStore(path=tmp_path / "actions.db") as db:
+        for ts in (10.10, 10.20, 10.25, 10.45):
+            db.stream("motor_command", String).append(String("sample"), ts=ts)
+        summary = inspect_actions(db, EPISODE)
+    pick, place = summary["actions"]
+    assert pick["streams"]["motor_command"]["samples"] == 2
+    assert pick["streams"]["motor_command"]["max_gap_ms"] == pytest.approx(50)
+    assert place["streams"] is None
+    assert "success" not in summary["episode"]
