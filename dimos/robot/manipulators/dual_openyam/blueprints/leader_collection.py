@@ -31,25 +31,34 @@ from dimos.robot.manipulators.dual_openyam.joints import DUAL_OPENYAM_JOINTS
 DUAL_OPENYAM_CAMERAS = ("overhead", "left_wrist", "right_wrist")
 # The connection publishes every joint under its robot name, "arm".
 DUAL_OPENYAM_COLLECTION_JOINTS = [f"arm/{name}" for name in DUAL_OPENYAM_JOINTS]
+_POINTCLOUD = {
+    "enable_pointcloud": True,
+    "pointcloud_fps": 5.0,
+    "pointcloud_decimation": 4,
+    "depth_trunc_m": 1.0,
+}
 
 
-def dual_openyam_collection_camera(name: str) -> Blueprint:
-    """A D405 color stream named after its place on the rig; the serial comes from the run config."""
+def dual_openyam_collection_camera(name: str, pointcloud: bool = False) -> Blueprint:
+    """A D405 color stream named after its place on the rig; the serial comes from the run config.
+
+    With ``pointcloud`` it also sends ``<name>_pointcloud``: depth aligned to colour, every
+    4th pixel out to 1 m, coloured, 5 a second, in ``<name>/camera_color_optical_frame``.
+    """
     if name not in DUAL_OPENYAM_CAMERAS:
         raise ValueError(f"unknown dual OpenYAM camera {name!r}")
+    streams = ["color_image", "camera_info", "tf"]
+    if pointcloud:
+        streams += ["pointcloud", "depth_image", "depth_camera_info"]
     return RealSenseCamera.blueprint(
         instance_name=f"{name}_camera",
         frame_id_prefix=name,
         width=640,
         fps=30,
         enable_depth=False,
-        align_depth_to_color=False,
-    ).remappings(
-        [
-            (f"{name}_camera", stream, f"{name}_{stream}")
-            for stream in ("color_image", "camera_info", "tf")
-        ]
-    )
+        align_depth_to_color=pointcloud,
+        **(_POINTCLOUD if pointcloud else {}),
+    ).remappings([(f"{name}_camera", stream, f"{name}_{stream}") for stream in streams])
 
 
 def dual_openyam_leader_collection_profile() -> CollectionProfile:

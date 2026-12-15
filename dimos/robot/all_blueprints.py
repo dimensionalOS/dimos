@@ -370,6 +370,7 @@ all_modules = {
     "orbbec-mount-tf": "dimos.hardware.sensors.camera.orbbec.blueprints.OrbbecMountTf",
     "orchestrator": "dimos.orchestration.orchestrator.Orchestrator",
     "osm-skill": "dimos.agents.skills.osm.OsmSkill",
+    "overhead-camera-tf": "dimos.robot.manipulators.dual_openyam.overhead_camera_tf.OverheadCameraTf",
     "path-following-coordinator": "dimos.control.path_following_coordinator.PathFollowingCoordinator",
     "patrolling-module": "dimos.navigation.experimental.patrolling.module.PatrollingModule",
     "perceive-loop-skill": "dimos.perception.experimental.perceive_loop_skill.PerceiveLoopSkill",
