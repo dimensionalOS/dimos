@@ -122,6 +122,8 @@ class DimosBridge:
         )
         # The arm joints at each of the last steps, to see them at rest in.
         self._recent: deque[np.ndarray] = deque(maxlen=max(self._settle_steps, 2) + 1)
+        # The step the robot was last seen at rest at.
+        self._rest_step = 0
         self._released = False
         self._steps_since_release = 0
         self._last_step_wall = 0.0
@@ -294,6 +296,16 @@ class DimosBridge:
                 ]
             if self._take_cmd():
                 self._steps_since_change = 0
+            if self._step > self._rest_step and not self._released and self._settled(q):
+                # Where the steps went: one line for each time the robot comes to rest.
+                assert self._target is not None
+                print(
+                    f"[dimos-robodojo] at rest at step {self._step}, "
+                    f"{self._step - self._rest_step} steps after the last rest, "
+                    f"{float(np.max(np.abs(q - self._target))):.4f} rad from the target",
+                    flush=True,
+                )
+                self._rest_step = self._step
             # Paused: nothing left to move, so wait for dimos, showing it the same frame.
             idle_since = time.monotonic()
             while not self._released and self._settled(q):
