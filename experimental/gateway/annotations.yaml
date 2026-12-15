@@ -844,6 +844,15 @@ robots:
           title: 'xArm7 in simulation (robot only)'
           description: 'A simulated xArm7: control and sensors as plain zenoh topics, for agents without dimOS. Needs MuJoCo.'
           recommended_config: []
+        xarm-sim-policy:
+          title: 'xArm7 in simulation for a trained policy'
+          description: 'A simulated xArm7 with only the joint-trajectory task, for a policy eval. Needs MuJoCo.'
+          recommended_config: []
+        xarm-policy:
+          title: xArm7 for a trained policy
+          description: An xArm7 with a wrist RealSense and only the joint-trajectory task, for a policy eval.
+          recommended_config: [*xarm7_connection_ip]
+          choices: *choices_arm
     piper:
       name: AgileX Piper
       description: AgileX's 6-axis arm, over CAN.
