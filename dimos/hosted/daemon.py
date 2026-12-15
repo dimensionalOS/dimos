@@ -436,17 +436,25 @@ def _run_fragment(
                 _run_boards(fragment.run_id, fragment.host_id, payload.other_host_ids)
             )
             served: list[CoordinatorRPC] = []
+            serving = threading.Lock()
+            stopped = threading.Event()
 
             def stop_served() -> None:
-                for service in served:
-                    service.stop()
+                with serving:
+                    stopped.set()
+                    for service in served:
+                        service.stop()
 
             cleanup.callback(stop_served)
 
             def serve(coordinator: ModuleCoordinator) -> None:
-                service = _serve_run_coordinator(coordinator)
-                if service is not None:
-                    served.append(service)
+                # The other boards can become ready after this fragment began stopping.
+                with serving:
+                    if stopped.is_set():
+                        return
+                    service = _serve_run_coordinator(coordinator)
+                    if service is not None:
+                        served.append(service)
 
             def on_ready(coordinator: ModuleCoordinator) -> None:
                 if boards is not None:
