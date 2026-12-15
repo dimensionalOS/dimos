@@ -19,7 +19,7 @@ the live module registers them. Each variant's global map is a separate,
 toggleable entity under world/maps.
 
 Usage:
-    uv run python -m dimos.mapping.ray_tracing.utils.raytrace_rrd mid360_athens_stairs
+    uv run python -m dimos.mapping.ray_tracing.utils.raytrace_rrd 84f62447cdfa6cfd451a441dbc39ceb6/mid360_athens_stairs
 """
 
 from __future__ import annotations

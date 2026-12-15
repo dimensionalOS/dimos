@@ -10,15 +10,11 @@
     # The tag of the depth2depth release Cargo.toml uses: its flake fetches the model that release embeds (pinned in its model.json).
     depth2depth.url = "github:jeff-hykin/depth2depth/v0.4.1";
     depth2depth.inputs.nixpkgs.follows = "nixpkgs";
-    # The dimos messages its messages! names, and what they include: one pin per file.
-    lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CameraInfo.lcm"; flake = false; };
-    lcm-sensor_msgs-CompressedImage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"; flake = false; };
-    lcm-sensor_msgs-RegionOfInterest = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/RegionOfInterest.lcm"; flake = false; };
   };
 
   # packages.default: Metal on a Mac, CPU elsewhere (e.g. a Pi). packages.tensorrt (Linux): TensorRT on an NVIDIA GPU,
   # a Jetson (JetPack 6, CUDA 12.6) on aarch64 or a PC (CUDA 12.8, through the RTX 50-series) on x86_64.
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, depth2depth, ... }@inputs:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, depth2depth }:
     flake-utils.lib.eachSystem [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ] (system:
       let
         pkgs = import nixpkgs {
@@ -36,22 +32,8 @@
         cudaPackages = if system == "aarch64-linux" then pkgs.cudaPackages_12_6 else pkgs.cudaPackages_12_8;
 
         name = "dimos-depth2depth-cloud";
-        own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
-        # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
-        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
-          let parts = pkgs.lib.splitString "-" input;
-          in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
-          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
-        here = "dimos/perception/depth2depth_cloud/rust";
-        # The crate and the .lcm files at their repo-relative places, so messages!' dir resolves.
-        src = pkgs.runCommand "${name}-src" { } ''
-          mkdir -p $out/${here}
-          cp -r ${own}/. $out/${here} && chmod -R u+w $out
-          ${addMessages "$out/dimos/messages" inputs}
-        '';
-        # messages!' dir points outside the crate's folder, so it builds from the whole src.
-        fromWholeSrc = crate: pkgs.lib.optionalAttrs (crate.crateName == name) { inherit src; workspace_member = here; };
-        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; cargoToml = "${here}/Cargo.toml"; };
+        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
+        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
 
         ours = [ name "dimos-module" "dimos-module-macros" ];
         build = mode: features: (import generated {
@@ -71,7 +53,7 @@
               # The model it embeds, and for TensorRT CUDA + TensorRT.
               depth2depth = depth2depth.lib.crateOverride { inherit pkgs cudaPackages; };
             };
-          }) (crate // fromWholeSrc crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
+          }) (crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
             release = false;
             extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
           } // pkgs.lib.optionalAttrs (mode == "lint") {

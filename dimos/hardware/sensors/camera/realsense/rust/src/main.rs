@@ -16,20 +16,6 @@
 // The capture loop, align and the RGBD cloud run here so the Python process
 // never sees a frame.
 
-dimos_module::messages!(
-    dir = "../../../../../messages",
-    geometry_msgs::Quaternion,
-    geometry_msgs::Vector3,
-    sensor_msgs::CameraInfo,
-    sensor_msgs::Image,
-    sensor_msgs::Imu,
-    sensor_msgs::PointCloud2,
-    sensor_msgs::PointField,
-    sensor_msgs::RegionOfInterest,
-    std_msgs::Header,
-    std_msgs::Time
-);
-
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{CStr, CString};
 use std::io::Write;
@@ -39,11 +25,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::lcm_msgs::geometry_msgs::{Quaternion as QuaternionMsg, Vector3 as Vector3Msg};
-use crate::lcm_msgs::sensor_msgs::{
+use dimos_module::lcm_msgs::geometry_msgs::{Quaternion as QuaternionMsg, Vector3 as Vector3Msg};
+use dimos_module::lcm_msgs::sensor_msgs::{
     CameraInfo, Image, Imu, PointCloud2, PointField, RegionOfInterest,
 };
-use crate::lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::nalgebra::{
     Isometry3, Matrix3, Quaternion, Rotation3, Translation3, UnitQuaternion, Vector3,
 };

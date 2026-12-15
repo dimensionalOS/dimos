@@ -20,11 +20,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
-use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
-use crate::lcm_msgs::sensor_msgs::{CameraInfo, Image};
-use crate::lcm_msgs::std_msgs::{Header, Time};
-use crate::lcm_msgs::vision_msgs::{
+use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
+use dimos_module::lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
+use dimos_module::lcm_msgs::sensor_msgs::{CameraInfo, Image};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::vision_msgs::{
     BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose,
 };
 use dimos_module::tf::{Frames, Tf};

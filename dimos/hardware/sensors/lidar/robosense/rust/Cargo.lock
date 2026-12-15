@@ -500,7 +500,7 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=e3fbaff32c5dfe4f9eba1a892fccf4b849677d95#e3fbaff32c5dfe4f9eba1a892fccf4b849677d95"
+source = "git+https://github.com/dimensionalOS/dimos?rev=b6c75b7d2a6744a455edd9387f0f7a8450230865#b6c75b7d2a6744a455edd9387f0f7a8450230865"
 dependencies = [
  "async-channel",
  "byteorder",
@@ -522,11 +522,12 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=e3fbaff32c5dfe4f9eba1a892fccf4b849677d95#e3fbaff32c5dfe4f9eba1a892fccf4b849677d95"
+source = "git+https://github.com/dimensionalOS/dimos?rev=b6c75b7d2a6744a455edd9387f0f7a8450230865#b6c75b7d2a6744a455edd9387f0f7a8450230865"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "toml",
 ]
 
 [[package]]
@@ -534,7 +535,6 @@ name = "dimos-robosense"
 version = "0.1.0"
 dependencies = [
  "dimos-module",
- "lcm-msgs",
  "libc",
  "robosense-airy",
  "serde",
@@ -1302,14 +1302,6 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
-
-[[package]]
-name = "lcm-msgs"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
-]
 
 [[package]]
 name = "libc"
