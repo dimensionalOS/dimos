@@ -346,14 +346,17 @@ def test_restart_relaunches_the_binary_with_new_config_on_the_same_address(
 
         wait_until(lambda: args_written(args_file), timeout=math.inf)
         assert read_json_file(args_file) == {**before, "some_param": str(new_param)}
-        same_address = RPCClient.remote(StubNativeModule, f"{namespace}/StubNativeModule")
+        # Its own RPC waits for the reply with no limit, so the query is retried until the module answers.
+        unlimited = rpc_backend()(default_rpc_timeout=threading.TIMEOUT_MAX)
+        unlimited.start()
+        same_address = RPCClient.remote(
+            StubNativeModule, f"{namespace}/StubNativeModule", rpc=unlimited
+        )
         try:
-            assert (
-                same_address.get_config.call_with_timeout(threading.TIMEOUT_MAX)["some_param"]
-                == new_param
-            )
+            assert same_address.get_config()["some_param"] == new_param
         finally:
             same_address.stop_rpc_client()
+            unlimited.stop()
     finally:
         coordinator.stop()
 

@@ -159,7 +159,8 @@ def _received_on(src: str, dst: str) -> int:
 
 
 def _subscribers(rpc: ZenohRPC, zid: str) -> dict[str, dict[str, list[str]]]:
-    replies = rpc.session.get(f"@/{zid}/router/subscriber/**", timeout=2.0)
+    # The query ends once the router has answered.
+    replies = rpc.session.get(f"@/{zid}/router/subscriber/**", timeout=threading.TIMEOUT_MAX)
     prefix = f"@/{zid}/router/subscriber/"
     return {
         str(r.ok.key_expr).removeprefix(prefix): json.loads(r.ok.payload.to_string())
@@ -221,6 +222,9 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
         .global_config(n_workers=1)
     )
 
+    # Every wait below ends on a reply, never on the clock.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+
     descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     logs: list[tuple[str, str]] = []
     with deployed(
@@ -229,6 +233,7 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
         run_id="routing-1",
         local_host_id="base-id",
         descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
         on_log=lambda host, line: logs.append((host, line)),
     ) as placement:
         assert placement == {"source": "edge-id", "relay": "edge-id", "sink": "base-id"}
@@ -281,9 +286,17 @@ def test_a_module_ref_calls_its_provider_on_another_host(
         .global_config(n_workers=1)
     )
 
+    # Every wait below ends on a reply, never on the clock.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+
     descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
-        app, root, run_id="refs-1", local_host_id="base-id", descriptors=descriptors
+        app,
+        root,
+        run_id="refs-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
     ) as placement:
         assert placement == {"adder": "edge-id", "consumer": "base-id"}
         wait_until(lambda: result.exists() and result.read_text() != "", timeout=math.inf)

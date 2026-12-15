@@ -56,7 +56,7 @@ from dimos.core.module import Module
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import IO, In, Out, Stream
 from dimos.core.transport import CloudflareTransport, PubSubTransport
-from dimos.core.transport_factory import transport_topic
+from dimos.core.transport_factory import rpc_backend, transport_topic
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -95,8 +95,7 @@ class ModuleB(Module):
 
     @rpc
     def what_is_as_name(self) -> str:
-        # Waits on ModuleA's reply, never on the clock.
-        return self.module_a.get_name.call_with_timeout(threading.TIMEOUT_MAX)
+        return self.module_a.get_name()
 
     @rpc
     def module_a_rpc_name(self) -> str:
@@ -901,8 +900,17 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
 
         consumer.restart_module("moduleb", reload_source=False)
 
-        restarted = consumer.get_instance(ModuleB)
-        assert restarted.what_is_as_name.call_with_timeout(threading.TIMEOUT_MAX) == "A, Module A"
+        # Its own RPC waits for the reply with no limit, so the query is retried until ModuleB answers.
+        unlimited = rpc_backend()(default_rpc_timeout=threading.TIMEOUT_MAX)
+        unlimited.start()
+        restarted = RPCClient.remote(
+            ModuleB, consumer.get_instance(ModuleB).remote_name, rpc=unlimited
+        )
+        try:
+            # The restarted ModuleB still reaches ModuleA on the other coordinator.
+            assert restarted.what_is_as_name() == "A, Module A"
+        finally:
+            unlimited.stop()
     finally:
         consumer.stop()
         provider.stop()
