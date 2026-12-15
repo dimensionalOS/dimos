@@ -55,8 +55,8 @@ from dimos.teleop.webxr.arm_calibration import (
     CalibrationPose,
     RobotArmGeometry,
     Side,
+    arm_targets,
     head_frame,
-    map_arm,
     reach_scale,
     relative_pose,
 )
@@ -365,11 +365,12 @@ class R1ProQuestTeleop(ArmTeleopModule):
         assert self._calibration is not None
         p, q = pose.position, pose.orientation
         hand = CalibrationPose(position=(p.x, p.y, p.z), orientation=(q.x, q.y, q.z, q.w))
-        tool = map_arm(
+        # The unclipped pose: a grip ties hand to tool, so only the robot's reach limits it.
+        tool = arm_targets(
             relative_pose(hand, self._calibration.frame),
             self._calibration.anchors[side],
             self._geometry[side],
-        )
+        )[0]
         turn = Rotation.from_quat(tool.orientation)
         return np.asarray(tool.position) + turn.apply(self._geometry[side].tool_to_wrist), turn
 

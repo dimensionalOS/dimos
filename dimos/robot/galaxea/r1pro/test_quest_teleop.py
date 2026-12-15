@@ -250,6 +250,21 @@ def test_a_grip_press_starts_the_arm_from_where_the_tool_is(operator):
     assert op.target() == pytest.approx(op.measured(), abs=1e-6)
 
 
+def test_a_grip_ties_the_hand_wherever_the_operator_stands(operator):
+    op = operator
+    op.calibrate()
+    scale = op.m._calibration.scale["left"]
+    # The operator stepped 0.5 m forward since calibrating: the hand is past the calibrated reach.
+    start = SHOULDER["left"] + 0.8 * FORWARD - 0.1 * UP
+    op.move("left", start)
+    op.joy["left"]["grip"] = 1.0
+    op.tick()
+    op.move("left", start - 0.05 * FORWARD)
+    expected = op.measured()
+    expected[:3, 3] -= scale * 0.05 * X
+    assert op.target() == pytest.approx(expected, abs=1e-6)
+
+
 def test_a_target_past_the_arms_reach_is_pulled_in_to_it(operator):
     op = operator
     op.calibrate()
