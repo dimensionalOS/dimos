@@ -218,7 +218,7 @@ physical load parameters.
 
 ```bash
 python -m dimos.evals.environments.lib.g1_transfer desktop \
-  delivery.json ./onboard --premap "$PWD/aisle.db"
+  delivery.json ./onboard --reference-apartment --premap "$PWD/aisle.db"
 ```
 
 For short diagnostic recordings, `--main-g1sonicrecorder.record-lidar-inputs=true`
@@ -226,6 +226,98 @@ adds raw LiDAR and LiDAR IMU. The independent option
 `--main-g1sonicrecorder.record-workspace-images=true` adds metric head depth
 to `workspace_depth`. Use the primary `camera_info` and `color_image` streams.
 These high-bandwidth options default to off.
+
+### Register a separate walk
+
+Use this path when a phone survey provides the task geometry and a walk
+provides the localization map. It uses the head RGB-D camera in simulation.
+The fixed station below is a separate comparison.
+
+1. Follow the [video survey](../../dimos/perception/survey/VIDEO.md).
+   Keep the original clip, one measured length for scale, independent
+   lengths and unused views for checks. Mark both worktops, the floor,
+   the load rim and the landing patch. Measure outside dimensions, lip
+   thickness, mass and available space for the jaws separately. Inspect
+   the path and preserve obstacles. A single bounding box around a tote
+   would fill its opening.
+2. Keep the room fixed between passes. Pick at least six distinct static
+   features on the walkthrough that also receive LiDAR returns. Spread
+   them over both axes. Reserve at least two for checking. Keep the
+   load out of the navigation survey if practical. The load is tracked
+   afresh at execution.
+3. Record the mapping pass with the existing sensor-only blueprint. Use
+   the actual sensor and host interface addresses. The process needs the
+   installed Mid-360 driver, Point-LIO and voxel mapper. It does not
+   provide a locomotion controller. Use a separate approved operator
+   workflow for walking. If a driver already owns the sensor, record
+   its streams there instead of starting another driver.
+
+```bash
+cargo install --locked --root "$DIMOS_NATIVE_DIR/mid360_native" \
+  --path dimos/hardware/sensors/lidar/livox/rust --bin mid360_native
+dimos --viewer none --record sqlite \
+  --record-topics 'lidar_raw,imu_raw,odometry,global_map,tf' \
+  run mid360-pointlio-ray-trace \
+  --mid360.lidar-ip="${LIDAR_IP:?set the sensor address}" \
+  --mid360.host-ip="${HOST_IP:?set the host interface address}" \
+  --raytracingvoxelmap.global-emit-every=10
+```
+
+Check the first recording before leaving the site. Supply the path to
+the closed mapping database in `WALK`. Wait for several global map updates
+before finishing. Save the sensor configuration and the robot model
+revision with the recording. Optional registered robot videos need the
+capture times, intrinsics, distortion, units, named optical frames and
+measured transforms too.
+
+```bash
+python -m dimos.perception.survey.capture "$WALK" > walk-report.json
+python -m dimos.perception.survey.registration "$WALK" \
+  review/survey.json review/layout.json landmarks.json registered \
+  --stream global_map
+python -m dimos.evals.environments.lib.g1_transfer onboard \
+  review/layout.json registered dynamics.json trial --boxes boxes.json
+dimos --simulation mujoco --transport zenoh --viewer none run unitree-g1-sonic-wbc \
+  --choice backend=mujoco --choice policy=holosoma_global_mocap \
+  --choice scene=kitchen_living --choice localization=premap \
+  --choice locomotion=sonic --choice recording=on \
+  --config "$PWD/trial/desktop.json"
+```
+
+The inspector checks for overlapping sensor times, finite odometry,
+consistent frames and motion. Inspect capture gaps, path span, map extent
+and the delay between the final map and odometry. A short walk can pass
+timing checks without mapping either desk. Predeclare the acceptable
+gaps for the recording profile. Use `--max-gap-s` to enforce an upper
+bound across the raw sensors and odometry. Review the map separately.
+
+* `landmarks.json` follows `dimos.perception.survey.registration.MapReview`.
+  Supply the cloud's `frame_id`, `fit` and `check` dictionaries mapping
+  survey point names to measured map XYZ in metres. Supply
+  `max_pick_distance_m` for distance to a real return and `max_error_m`
+  for alignment. Only yaw and translation are fitted. Review
+  `registered/alignment.json` for every error. A switched map file or
+  changed support layout invalidates registration.
+* `dynamics.json` contains measured `mass_kg` and `sliding_coefficient`.
+  Preserve uncertainty and counterexamples in separate trial profiles.
+  A fitted camera transform alone cannot identify either parameter.
+* The optional `boxes.json` is an array of reviewed fixed solids in
+  the registered scene frame. Each has `center` and `half` as XYZ metres,
+  `yaw` in radians and a supported `kind` such as `wall` or `clutter`.
+  A face without enough map support rejects the box. Omitted geometry is
+  unknown. Inspect the actual approach before treating it as free space.
+
+The export uses absolute paths. Keep the map and run directory together
+and regenerate the export on the target host. For ordinary action
+recordings inspect the receipts and stream gaps offline.
+
+```bash
+python -m dimos.evals.reports.workspace "$SESSION_DB" > actions.json
+```
+
+Use trusted local recordings. Incomplete starts or endings do not get a
+rate measurement. Join run, request and provider action IDs to independent
+physical evidence. An acknowledgement alone cannot prove transfer.
 
 ### Use the fixed station
 
@@ -589,3 +681,45 @@ after each change. Keep calibration captures separate from evaluation
 recordings. These are identified parameters for this load and installation.
 They leave unmodelled joint friction, compliance, balance under external
 disturbances and the actual hardware contact dynamics to qualify.
+
+## Freeze practice cases and reproduce a score
+
+The onboard simulation above and the calibrated evaluation are separate
+observation paths. The G1 workspace evaluation uses the instrumented
+station. Do not substitute its scores for the Desktop run.
+
+For a custom evaluation pass `--suite dimos.evals.suites.g1_workspace`,
+`--plan /absolute/path/to/plan.json` and `--plan-sha256 <digest>` to
+`dimos.evals.autoresearch` in the existing command evaluator. Hash the
+exact bytes before the first trial. The JSON object has `dev` and
+`heldout` arrays of complete, calibrated `KitchenConfig` profiles.
+Supply a separately measured plant layout or an explicit setup error
+for each case. Use the existing `g1_kitchen` subject with its
+`tote_action_bundle` field. Pair by case and seed. Freeze one candidate
+before evaluating the reserve. An exhausted development budget is a
+valid reason to leave the reserve unopened.
+
+Export the artifacts after all writers close. Keep the original plan,
+wheel, lockfile, models, code revision and candidate alongside the receipt.
+The export copies files used by the grader and preserves their digests.
+The recorder and model need not run during regrading.
+
+```python
+from dimos.evals.autoresearch import archive_evidence, load_cases, regrade, select_case
+
+cases = load_cases("dimos.evals.suites.g1_workspace", plan, plan_sha256)
+for result in session.results(candidate):
+    case = select_case(cases, result.split, result.index)
+    receipt = archive_evidence(result.evidence, export / case.id)
+    assert regrade(case, receipt) == result.score
+```
+
+The export path must be new. Keep the entire folder when moving it.
+Regrade with the same grader revision. A changed grader is a new
+comparison. For a four-condition study, store the plan and one row per
+case, execution slot and condition using the schemas in
+`dimos.evals.reports.reuse`. Run
+`python -m dimos.evals.reports.reuse plan.json results/*.json`.
+A missing trial keeps the result inconclusive. The report checks pairing
+and execution order. The runner must independently enforce isolation,
+budget and equivalent starting states.
