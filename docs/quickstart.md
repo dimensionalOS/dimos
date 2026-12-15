@@ -75,7 +75,7 @@ dimos run unitree-go2
 
 ### LLM agent
 
-The agentic blueprints add an LLM agent that controls the robot through natural language. The default agent uses OpenAI's `gpt-4o`, so you need an `OPENAI_API_KEY` in your environment before starting it. Other providers and local models are covered in the [agents guide](/docs/capabilities/agents/index.md).
+The `unitree-go2-agentic` blueprint pairs the built-in `Agent` with `McpServer` for natural-language control. Set `OPENAI_API_KEY` for the default model or [choose another provider or a local model](/docs/capabilities/agents/index.md#models). To test skills without an LLM or robot, try the [standalone MCP example](/docs/capabilities/agents/index.md#mcp) instead.
 
 ```bash
 export OPENAI_API_KEY=<YOUR_KEY>
@@ -83,7 +83,7 @@ dimos --simulation run unitree-go2-agentic --daemon   # run in the background
 dimos agent-send "explore the room"                   # talk to the agent
 ```
 
-Every robot skill is also exposed over MCP, which means external tools and coding agents can call them directly:
+External clients can also call skills directly. With only the simulated Go2 running, list the tools first, then call `move_to` without asking the LLM:
 
 ```bash
 dimos mcp list-tools

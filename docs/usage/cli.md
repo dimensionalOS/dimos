@@ -399,21 +399,23 @@ A successful send confirms publication, not that an agent received or processed 
 
 Interact with the running MCP server. **Requires a blueprint that includes `McpServer`**, for example `unitree-go2-agentic`. The MCP server runs at `http://localhost:9990/mcp` by default (`--mcpserver.port` / `--mcpserver.host` after the blueprint name to override; `dimos mcp` and an `Agent` in the blueprint find the endpoint themselves).
 
-To add MCP to a blueprint, include both `McpServer` (exposes skills as HTTP tools) and `Agent.blueprint()` (LLM agent that fetches tools from the server):
+To expose a module's [skills](/docs/capabilities/agents/index.md#skills) to an external MCP client, put the module and `McpServer` in the same blueprint. If you also want the built-in LLM agent, import `Agent` from `dimos.agents.agent` and add `Agent.blueprint()`.
+
+The `demo-mcp-stress-test` blueprint pairs a module with the server:
 
 ```python
-from dimos.agents.agent import Agent
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.demos.stress_test_module import StressTestModule
 
-# Example wiring (replace # -ed with your stack and skill):
-my_mcp_blueprint = autoconnect(
-    # my_robot_stack,
+demo_mcp_stress_test = autoconnect(
+    StressTestModule.blueprint(),
     McpServer.blueprint(),
-    Agent.blueprint(),
-    # my_skill_containers,
 )
 ```
+
+Run `dimos run demo-mcp-stress-test` in one terminal. In another, `dimos mcp call echo --arg message=hello` prints `hello`. See the [Python client example](/docs/capabilities/agents/index.md#mcp) for the same call.
+Running `dimos run mcp-server` alone does not load `StressTestModule` or its `echo` tool.
 
 #### `dimos mcp list-tools`
 
