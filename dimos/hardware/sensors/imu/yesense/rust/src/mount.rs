@@ -13,10 +13,10 @@
 // limitations under the License.
 //! A Yesense frame turned into a `sensor_msgs/Imu` in base_link's axes or the sensor's own.
 
+use dimos_module::lcm_msgs::geometry_msgs;
+use dimos_module::lcm_msgs::sensor_msgs::Imu;
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::nalgebra::{Quaternion, UnitQuaternion, Vector3};
-use lcm_msgs::geometry_msgs;
-use lcm_msgs::sensor_msgs::Imu;
-use lcm_msgs::std_msgs::{Header, Time};
 use yesense_imu::Frame;
 
 /// The sensor's rotation in base_link from roll, pitch, yaw about base_link's x, y, z.

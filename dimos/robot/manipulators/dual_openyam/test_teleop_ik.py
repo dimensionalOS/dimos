@@ -41,6 +41,7 @@ def _solver() -> DualOpenYamPinkPoseTargetSolver:
         target_frames=_TARGET_FRAMES,
         pink=task.params["pink"],
         max_joint_velocity_rad_s=task.params["max_joint_velocity_rad_s"],
+        joint_velocity_limits_rad_s=task.params["joint_velocity_limits_rad_s"],
         joint_command_filter_cutoff_hz=task.params["joint_command_filter_cutoff_hz"],
     )
     return DualOpenYamPinkPoseTargetSolver(config)

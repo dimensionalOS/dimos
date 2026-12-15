@@ -44,7 +44,7 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 XARM_DATASET = (
-    "xarm6_worldbelief_realsense_d435i_stationery_calibrated/"
+    "05acc218484d7f2b8e4f1688962df90e/xarm6_worldbelief_realsense_d435i_stationery_calibrated/"
     "xarm6_worldbelief_20260729_203624_161992.db"
 )
 

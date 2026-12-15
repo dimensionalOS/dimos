@@ -64,8 +64,12 @@ class MockRobotClient(Module):
         super().stop()
 
     def odomloop(self) -> None:
-        odomdata = SensorReplay("raw_odometry_rotate_walk", autocast=Odometry.from_msg)
-        lidardata = SensorReplay("office_lidar", autocast=pointcloud2_from_webrtc_lidar)
+        odomdata = SensorReplay(
+            "396345f0cd7a94bb9d85540d4bbce01b/raw_odometry_rotate_walk", autocast=Odometry.from_msg
+        )
+        lidardata = SensorReplay(
+            "f4958965334660c4765553afa38081f0/office_lidar", autocast=pointcloud2_from_webrtc_lidar
+        )
 
         lidariter = lidardata.iterate()
         self._stop_event.clear()

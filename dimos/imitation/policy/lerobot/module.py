@@ -59,6 +59,11 @@ class RolloutStatus(TypedDict):
     observations_ready: bool
     chunks_accepted: int
     last_error: str | None
+    """The latest problem of any kind, for the operator."""
+    rollout_error: str | None
+    """Why the rollout ended by itself: the policy or its trajectory failed."""
+    stop_error: str | None
+    """Why the halt is not confirmed: the worker did not stop or the cancel failed."""
 
 
 class RolloutControlSpec(Spec, Protocol):
@@ -68,6 +73,7 @@ class RolloutControlSpec(Spec, Protocol):
     def start_rollout(self) -> RolloutStatus: ...
     def stop_rollout(self) -> RolloutStatus: ...
     def rollout_status(self) -> RolloutStatus: ...
+    def set_task(self, task: str) -> RolloutStatus: ...
 
 
 class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
@@ -139,4 +145,9 @@ class LeRobotPolicyModule(IsolatedPythonModule):
     @rpc
     def rollout_status(self) -> RolloutStatus:
         """Return the lifecycle and observation state of the configured policy."""
+        raise NotImplementedError
+
+    @rpc
+    def set_task(self, task: str) -> RolloutStatus:
+        """Set the instruction for the next rollout."""
         raise NotImplementedError
