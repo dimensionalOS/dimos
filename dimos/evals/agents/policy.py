@@ -217,8 +217,10 @@ class PolicySubject(EvalSubject):
                 except TimeoutError:
                     break
         finally:
-            stop_problem = _stop(policy, keep)
-        return status["last_error"] or "", stop_problem
+            stopped, stop_problem = _stop(policy, keep)
+        # A policy that failed after the last poll shows its error first in the stop reply.
+        late_error = stopped["rollout_error"] if stopped is not None else None
+        return status["last_error"] or late_error or "", stop_problem
 
     def _trajectory(
         self,
@@ -269,13 +271,16 @@ class PolicySubject(EvalSubject):
         )
 
 
-def _stop(policy: RolloutControlSpec, keep: Callable[[RolloutStatus], RolloutStatus]) -> str:
-    """Stop the rollout; what went wrong, or "" when the policy confirms it stopped."""
+def _stop(
+    policy: RolloutControlSpec, keep: Callable[[RolloutStatus], RolloutStatus]
+) -> tuple[RolloutStatus | None, str]:
+    """Stop the rollout; its reply, and what went wrong with the stop or "" when confirmed."""
     try:
         status = keep(_call(policy.stop_rollout, RPC_S))
     except Exception as exc:
-        return f"{type(exc).__name__}: {exc}"
-    return status["last_error"] or ("the rollout is still active" if status["active"] else "")
+        return None, f"{type(exc).__name__}: {exc}"
+    problem = status["stop_error"] or ("the rollout is still active" if status["active"] else "")
+    return status, problem
 
 
 def _call(method: Callable[..., RolloutStatus], timeout_s: float, *args: str) -> RolloutStatus:

@@ -71,7 +71,11 @@ def test_stop_halts_a_stack_without_skills_through_its_rpc(mocker):
 
 @pytest.mark.parametrize(
     "status",
-    [{"active": True}, {"active": False, "last_error": "Failed to cancel policy trajectory"}],
+    [
+        {"active": True},
+        {"active": False, "last_error": "Failed to cancel policy trajectory"},
+        {"active": False, "last_error": "NaN; cancel failed", "stop_error": "cancel failed"},
+    ],
 )
 def test_a_halt_the_policy_does_not_confirm_warns_the_operator(mocker, status):
     app = MagicMock()
@@ -100,6 +104,24 @@ def test_a_failed_halt_warns_the_operator_and_still_stops_dimos(mocker):
 
     assert "HALT FAILED" in error.call_args.args[0]
     release.assert_called_once()
+
+
+def test_a_policy_that_failed_but_stopped_is_a_confirmed_halt(mocker):
+    app = MagicMock()
+    app.get_module.return_value.stop_rollout.return_value = {
+        "active": False,
+        "last_error": "policy returned NaN",
+        "stop_error": None,
+    }
+    mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
+    mocker.patch.object(LiveEnvironment, "stop")
+    error = mocker.patch("dimos.evals.environments.hardware.logger.error")
+    env = environment(stop_rpc="LeRobotPolicyModule.stop_rollout")
+    env._recording = MagicMock()
+
+    env.stop()
+
+    error.assert_not_called()
 
 
 def test_a_failed_skill_halt_does_not_skip_the_rpc_halt(mocker):

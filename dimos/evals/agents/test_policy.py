@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from dimos.imitation.policy.lerobot.module import RolloutControlSpec
     from dimos.porcelain.dimos import Dimos
 
-StopOutcome = Literal["stopped", "still_active", "cancel_failed", "raises"]
+StopOutcome = Literal["stopped", "still_active", "cancel_failed", "raises", "policy_failed"]
 
 JOINTS = ("arm/joint1", "arm/drive_joint")
 ENV = RunningEnvironment(mcp_url="", streams=(), artifacts={})
@@ -48,6 +48,8 @@ def _status(**overrides: Any) -> RolloutStatus:
         "observations_ready": True,
         "chunks_accepted": 0,
         "last_error": None,
+        "rollout_error": None,
+        "stop_error": None,
     }
     return cast("RolloutStatus", {**status, **overrides})
 
@@ -116,7 +118,7 @@ class FakePolicy:
             self.loaded = True
         if self.fail_after is not None and self.polls >= self.fail_after:
             self.active = False
-            return self._now(last_error="policy returned NaN")
+            return self._now(last_error="policy returned NaN", rollout_error="policy returned NaN")
         return self._now()
 
     def stop_rollout(self) -> RolloutStatus:
@@ -124,10 +126,15 @@ class FakePolicy:
         if self.stop == "raises":
             raise TimeoutError("RPC call timed out")
         if self.stop == "still_active":
-            return self._now(last_error="policy rollout did not stop within 2.0 seconds")
+            problem = "policy rollout did not stop within 2.0 seconds"
+            return self._now(last_error=problem, stop_error=problem)
         if self.stop == "cancel_failed":
             self.active = False
-            return self._now(last_error="Failed to cancel policy trajectory")
+            problem = "Failed to cancel policy trajectory"
+            return self._now(last_error=problem, stop_error=problem)
+        if self.stop == "policy_failed":
+            self.active = False
+            return self._now(last_error="policy returned NaN", rollout_error="policy returned NaN")
         self.active = False
         return self._now()
 
@@ -224,6 +231,15 @@ def test_a_policy_that_never_gets_ready_is_an_error(tmp_path: Path) -> None:
 
     assert (trajectory.extra.ended_by, trajectory.extra.error) == ("error", "no image")
     assert "start_rollout" not in policy.calls
+    assert app.stopped
+
+
+def test_a_policy_error_first_seen_in_the_stop_reply_is_an_error(tmp_path: Path) -> None:
+    policy, app = FakePolicy(stop="policy_failed"), FakeApp()
+
+    trajectory = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0)
+
+    assert (trajectory.extra.ended_by, trajectory.extra.error) == ("error", "policy returned NaN")
     assert app.stopped
 
 

@@ -124,6 +124,9 @@ class HardwareEnvironment(LiveEnvironment):
             return
         module, method = self.config.stop_rpc.split(".")
         status = getattr(app.get_module(module), method)()
-        if isinstance(status, dict) and (status.get("active") or status.get("last_error")):
-            problem = status.get("last_error") or "still active"
-            raise RuntimeError(f"{self.config.stop_rpc}: {problem}")
+        if not isinstance(status, dict):
+            return
+        # A policy's own failure stays in last_error after a clean stop; stop_error is the halt's.
+        failed = status.get("stop_error") if "stop_error" in status else status.get("last_error")
+        if status.get("active") or failed:
+            raise RuntimeError(f"{self.config.stop_rpc}: {failed or 'still active'}")
