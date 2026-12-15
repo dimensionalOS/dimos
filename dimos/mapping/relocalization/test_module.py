@@ -176,6 +176,23 @@ def test_relocalizer_refuses_below_its_own_threshold(monkeypatch):
     np.testing.assert_allclose(tf.to_matrix(), np.linalg.inv(placement), atol=1e-9)
 
 
+def test_gravity_aligned_maps_exclude_an_upside_down_match_even_when_it_scores_well(monkeypatch):
+    from dimos.mapping.relocalization import cloud_relocalizer
+
+    matrix = np.diag([-1.0, 1.0, -1.0, 1.0])
+    result = SimpleNamespace(transformation=matrix, fitness=0.834, inlier_rmse=0.021)
+    cls = cloud_relocalizer.CloudRelocalizer
+    monkeypatch.setattr(cls, "_prepare", lambda self, cloud: None)
+    monkeypatch.setattr(cls, "align", lambda self, cloud, initial=None: result)
+    config = cloud_relocalizer.MID360_NAV
+    assert cls(None, config).relocalize(None, "lio", "map") is not None
+    limited = cls(None, config.model_copy(update={"max_tilt_deg": 5}))
+    assert limited.relocalize(None, "lio", "map") is None
+    # Same score, a 180 degree yaw is a legitimate starting orientation.
+    matrix[:3, :3] = np.diag([-1.0, -1.0, 1.0])
+    assert limited.relocalize(None, "lio", "map") is not None
+
+
 def test_no_config_without_naming_a_rig():
     """The scales are per-rig, so there is no bare RelocalizeConfig() to fall into."""
     import pydantic

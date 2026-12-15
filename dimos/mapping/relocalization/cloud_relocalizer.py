@@ -31,6 +31,7 @@ import functools
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
+from pydantic import Field
 
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.protocol.service.spec import BaseConfig
@@ -83,6 +84,9 @@ class RelocalizeConfig(BaseConfig):
     ransac_restarts: int
     # ICP fitness a fix must clear to be published
     fitness_threshold: float
+    # When both clouds have a gravity reference, a rotated floor can match
+    # the ceiling remarkably well. Leave unset for arbitrary sensor frames.
+    max_tilt_deg: float | None = Field(default=None, ge=0, le=180)
     # Scan window: first try at `min_frames`, hold at most `max_frames`
     min_frames: int
     max_frames: int
@@ -172,6 +176,10 @@ class CloudRelocalizer:
         lo, hi = points.min(axis=0) - _ICP_MARGIN_M, points.max(axis=0) + _ICP_MARGIN_M
         return self._target.fine.crop(o3d.geometry.AxisAlignedBoundingBox(lo, hi))
 
+    def _consistent_with_gravity(self, result: RegistrationResult) -> bool:
+        limit = self.config.max_tilt_deg
+        return limit is None or bool(result.transformation[2, 2] >= np.cos(np.deg2rad(limit)))
+
     def align(self, local_map: PointCloud, initial: np.ndarray | None = None) -> RegistrationResult:
         """Best registration of ``local_map`` against the prior map, however poor.
 
@@ -226,7 +234,9 @@ class CloudRelocalizer:
             refine(source.fine, np.asarray(hypothesis().transformation))
             for _ in range(max(cfg.ransac_restarts, 1))
         ]
-        return max(scored, key=lambda r: r.fitness)
+        # Rank admissible poses first. Keep the best rejected registration
+        # for diagnostics when none are admissible.
+        return max(scored, key=lambda r: (self._consistent_with_gravity(r), r.fitness))
 
     def relocalize(
         self, local_map: PointCloud, world_frame: str, map_frame: str
@@ -248,7 +258,14 @@ class CloudRelocalizer:
         initial = None if initial_fix is None else np.asarray(initial_fix.inverse().to_matrix())
         result = self.align(local_map, initial)
         logger.info(f"align: fitness={result.fitness:.3f} rmse={result.inlier_rmse:.3f}")
-        if result.fitness < self.config.fitness_threshold:
+        if not self._consistent_with_gravity(result):
+            logger.warning(
+                "relocalize: rejected inconsistent gravity",
+                up_dot=float(result.transformation[2, 2]),
+                max_tilt_deg=self.config.max_tilt_deg,
+            )
+            return RelocAttempt(None, result)
+        if not np.isfinite(result.fitness) or result.fitness < self.config.fitness_threshold:
             return RelocAttempt(None, result)
         placement = Transform.from_matrix(
             np.asarray(result.transformation), frame_id=map_frame, child_frame_id=world_frame

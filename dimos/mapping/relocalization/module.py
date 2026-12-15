@@ -391,7 +391,7 @@ class PremapModule(Module):
             self._refusals += 1
             logger.info(
                 f"relocalize lidar: refused after {dt:.1f}s n_pts={len(msg)} "
-                f"(below fitness_threshold={self.config.relocalize.fitness_threshold})"
+                f"fitness={attempt.result.fitness:.3f}, threshold={self.config.relocalize.fitness_threshold}"
             )
             if n_global > 0 and self._refusals == n_global and self.fix is not None:
                 logger.warning(
