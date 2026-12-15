@@ -20,6 +20,9 @@ from collections.abc import Callable, Mapping
 import importlib
 from typing import Any
 
+import numpy as np
+import torch
+
 from dimos.training.online.runtime import OnlineChunkRuntime, OnlineRuntimeConfig
 from dimos.training.online.spec import OnlineLearnerSpec, OnlineModelSpec
 
@@ -112,6 +115,10 @@ def build_learner(
     (for example an online RL / HIL-SERL backend), it is returned directly.
     """
     factory = _load_factory(backend)
+    torch.manual_seed(config.seed)
+    np.random.seed(config.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(config.seed)
     built = factory(spec, norm, config, backend_kwargs or {})
     if isinstance(built, OnlineLearnerSpec):
         return built

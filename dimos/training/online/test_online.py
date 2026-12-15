@@ -932,3 +932,65 @@ def test_online_chunk_runtime_frozen_skips_backward_and_optimizers(
         server._train_loop()
     finally:
         server.stop()
+
+
+def test_build_learner_seeds_initial_weights_deterministically() -> None:
+    spec = _tiny_spec()
+    norm = _tiny_norm()
+    config = OnlineRuntimeConfig(
+        batch=4,
+        micro=4,
+        updates=1,
+        seed=123,
+        device="cpu",
+        precision="fp32",
+        frozen=True,
+    )
+
+    for backend_name in ("residual", "live_diffusion"):
+        first_learner = build_learner(backend_name, spec, norm, config)
+        # Advance global RNGs between calls so identical weights must come from build_learner.
+        _unused_torch = torch.randn(64)
+        _unused_numpy = np.random.rand(64)
+        second_learner = build_learner(backend_name, spec, norm, config)
+        try:
+            assert isinstance(first_learner, OnlineChunkRuntime)
+            assert isinstance(second_learner, OnlineChunkRuntime)
+            assert isinstance(first_learner.model, torch.nn.Module)
+            assert isinstance(second_learner.model, torch.nn.Module)
+            first_params = dict(first_learner.model.named_parameters())
+            second_params = dict(second_learner.model.named_parameters())
+            assert set(first_params.keys()) == set(second_params.keys())
+            assert len(first_params) > 0
+            for param_name, first_tensor in first_params.items():
+                assert torch.equal(first_tensor, second_params[param_name]), (
+                    f"{backend_name} parameter {param_name} differed across identical seeds"
+                )
+        finally:
+            first_learner.close()
+            second_learner.close()
+
+    other_config = OnlineRuntimeConfig(
+        batch=4,
+        micro=4,
+        updates=1,
+        seed=456,
+        device="cpu",
+        precision="fp32",
+        frozen=True,
+    )
+    seed_a_learner = build_learner("residual", spec, norm, config)
+    seed_b_learner = build_learner("residual", spec, norm, other_config)
+    try:
+        assert isinstance(seed_a_learner, OnlineChunkRuntime)
+        assert isinstance(seed_b_learner, OnlineChunkRuntime)
+        assert isinstance(seed_a_learner.model, torch.nn.Module)
+        assert isinstance(seed_b_learner.model, torch.nn.Module)
+        params_a = dict(seed_a_learner.model.named_parameters())
+        params_b = dict(seed_b_learner.model.named_parameters())
+        assert any(
+            not torch.equal(params_a[param_name], params_b[param_name]) for param_name in params_a
+        )
+    finally:
+        seed_a_learner.close()
+        seed_b_learner.close()
