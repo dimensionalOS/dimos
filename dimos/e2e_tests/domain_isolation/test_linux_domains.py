@@ -109,11 +109,8 @@ class LogTests(DomainLab):
         own = self.execute([*prefix, CLI, "log", "-n", "1"], cwd=self.alpha)
         self.assertTrue(own.stdout.strip())
         self.assertNotIn(marker, own.stdout)
-        missing = self.execute(
-            [*prefix, CLI, "--domain-id", "missing", "log"], cwd=self.beta, check=False
-        )
-        self.assertEqual(missing.returncode, 1)
-        self.assertIn("No log files found", missing.stdout)
+        missing = self.execute([*prefix, CLI, "--domain-id", "missing", "log"], cwd=self.beta)
+        self.assertIn(marker, missing.stdout)
         implicit = self.execute([*prefix, CLI, "log"], cwd=self.beta)
         self.assertIn(marker, implicit.stdout)
 

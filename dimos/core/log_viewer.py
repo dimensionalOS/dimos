@@ -40,7 +40,7 @@ def resolve_log_path(
     domain_id: str | None = None,
     include_legacy: bool = False,
 ) -> Path | None:
-    """Find the requested log or the latest eligible log for this domain."""
+    """Find the requested log, the domain's live log, or the latest stopped log."""
     # A run leaves the registry when it exits, but its log stays in LOG_DIR.
     if run_id:
         for entry in list_runs(alive_only=False):
@@ -52,9 +52,6 @@ def resolve_log_path(
     alive = get_most_recent(alive_only=True, domain_id=domain_id, include_legacy=include_legacy)
     if alive is not None:
         return _log_path_if_exists(alive.log_dir)
-    # Never fall back to unscoped logs when an explicit domain was requested.
-    if domain_id is not None and not include_legacy:
-        return None
     other_alive_dirs = {Path(run.log_dir).resolve() for run in list_runs(alive_only=True)}
     candidates = (
         p for p in LOG_DIR.glob("*/main.jsonl") if p.parent.resolve() not in other_alive_dirs

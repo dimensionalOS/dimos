@@ -14,6 +14,7 @@
 
 """Load CLI settings before imports that read the environment."""
 
+from collections.abc import MutableMapping
 import json
 import os
 
@@ -28,6 +29,18 @@ DOTENV_KEYS_ENV = "_DIMOS_DOTENV_KEYS"
 
 def dotenv_keys() -> set[str]:
     return set(json.loads(os.environ.get(DOTENV_KEYS_ENV, "[]")))
+
+
+def set_domain_env(environment: MutableMapping[str, str], domain_id: str | None) -> None:
+    """Replace domain aliases with one explicit domain, or clear them for automatic selection."""
+    for key in list(environment):
+        name = key.lower()
+        if name.startswith("g__"):
+            name = name.removeprefix("g__").replace("-", "_")
+        if name in {"dimos_domain_id", "domain_id", "zenoh_domain"}:
+            del environment[key]
+    if domain_id is not None:
+        environment["DIMOS_DOMAIN_ID"] = domain_id
 
 
 def load_cli_dotenv() -> None:

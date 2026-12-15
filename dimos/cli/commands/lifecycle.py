@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 import typer
 
+from dimos.cli.environment import set_domain_env
 from dimos.constants import CONFIG_DIR, LOG_DIR
 from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningError
 from dimos.core.daemon import (
@@ -543,18 +544,6 @@ def _print_run_status(entry: RunEntry) -> None:
     typer.echo(f"  Log:       {entry.log_dir}")
 
 
-def _clear_domain_env() -> None:
-    """Remove every bare or grouped env var spelling that sets ``GlobalConfig.domain_id``."""
-    domain_aliases = {"dimos_domain_id", "domain_id", "zenoh_domain"}
-    for key in list(os.environ):
-        lowered = key.lower()
-        parts = tuple(part.replace("-", "_") for part in lowered.split("__"))
-        if lowered in domain_aliases or (
-            len(parts) == 2 and parts[0] == "g" and parts[1] in domain_aliases
-        ):
-            os.environ.pop(key, None)
-
-
 def _argv_has_domain_flag(argv: list[str]) -> bool:
     return any(
         arg in ("--domain-id", "--zenoh-domain", "--g.domain-id", "--g.zenoh-domain")
@@ -726,10 +715,9 @@ def restart(
     if entry.cwd and Path(entry.cwd).is_dir():
         os.chdir(entry.cwd)
     if entry.domain_pinned_by_blueprint:
-        _clear_domain_env()
+        set_domain_env(os.environ, None)
     elif entry.domain_id is not None and not _argv_has_domain_flag(entry.original_argv):
-        _clear_domain_env()
-        os.environ["DIMOS_DOMAIN_ID"] = entry.domain_id
+        set_domain_env(os.environ, entry.domain_id)
 
     typer.echo(f"  Running: {' '.join(argv)}")
     try:

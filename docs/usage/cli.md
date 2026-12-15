@@ -300,8 +300,9 @@ dimos log --json | jq .event # raw JSONL, extract events
 dimos log -r 20260306-143022-a3f1-unitree-go2  # specific run
 ```
 
-`dimos log` shows the running instance. When nothing is running it shows the most recently started run,
-so the log of a stopped run or of a failed start can still be read.
+`dimos log` shows the live run in the selected domain. If there is no match, it searches the
+log directory for stopped runs and failed starts across all domains and shows the one with
+the latest start time. Use `--run` to select a specific run.
 
 All processes (main + workers) write to the same `main.jsonl`. Filter by module:
 

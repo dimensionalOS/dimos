@@ -164,6 +164,18 @@ class TestLogCLI:
         assert result.exit_code == 0
         assert "from older" in result.output
 
+    @pytest.mark.parametrize("domain", ["lab", ""], ids=["named", "empty"])
+    def test_log_finds_stopped_run_when_only_another_domain_is_live(
+        self, domain: str, log_dir: Path
+    ) -> None:
+        _entry(_NEWER_RUN_ID, os.getpid(), domain_id="other", log_dir=str(log_dir / _NEWER_RUN_ID))
+
+        result = CliRunner().invoke(main, ["--domain-id", domain, "log"])
+
+        assert result.exit_code == 0
+        assert "from older" in result.output
+        assert "from newer" not in result.output
+
     def test_log_prefers_running_instance(self, sleeper, log_dir: Path):
         _entry(_OLDER_RUN_ID, sleeper().pid, log_dir=str(log_dir / _OLDER_RUN_ID))
 
