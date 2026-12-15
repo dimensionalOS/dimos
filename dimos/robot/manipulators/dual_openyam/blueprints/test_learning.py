@@ -14,17 +14,25 @@
 
 
 import numpy as np
+import pytest
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.global_config import global_config
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
 from dimos.imitation.dataprep.core import resolve_field
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.protocol.tf.static_tf_publisher import StaticTfPublisher
+from dimos.robot.manipulators.damiao.mujoco_sim import DamiaoMujocoSim
 from dimos.robot.manipulators.dual_openyam.blueprints.learning_collection import (
     DUAL_OPENYAM_COLLECTION_JOINTS,
+    build_dual_openyam_quest_collection,
     dual_openyam_quest_collection,
 )
 from dimos.robot.manipulators.dual_openyam.blueprints.teleop import teleop_webxr_dual_openyam
+from dimos.robot.manipulators.dual_openyam.overhead_camera_tf import OverheadCameraTf
+from dimos.teleop.webxr.headset_feed import HeadsetFeedModule
 
 DUAL_OPENYAM_COLLECTION = next(
     atom.kwargs["recording_schema"]
@@ -150,3 +158,75 @@ def test_collection_exposes_inherited_viser_without_changing_teleop(tmp_path, mo
     ).module_kwargs("manipulationmodule")
     assert restricted["visualization"] == teleop["visualization"]
     download.assert_not_called()
+
+
+def test_overhead_cloud_goes_to_the_headset_in_the_world_frame():
+    blueprint = dual_openyam_quest_collection.solidify()
+    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
+    overhead = atoms["overhead_camera"].kwargs
+    assert overhead["enable_pointcloud"] is True
+    assert overhead["align_depth_to_color"] is True
+    assert overhead["enable_depth"] is False
+    assert (overhead["pointcloud_fps"], overhead["pointcloud_decimation"]) == (5.0, 4)
+    assert overhead["depth_trunc_m"] == 1.0
+    for wrist in ("left_wrist_camera", "right_wrist_camera"):
+        assert "enable_pointcloud" not in atoms[wrist].kwargs
+        assert atoms[wrist].kwargs["enable_depth"] is False
+    assert atoms["overhead_camera_tf"].module is OverheadCameraTf
+    feed = atoms["overhead_cloud"]
+    assert feed.module is HeadsetFeedModule
+    assert feed.kwargs == {
+        "instance_name": "overhead_cloud",
+        "accumulate": False,
+        "cloud_hz": 5.0,
+        "cloud_voxel_m": 0.0075,
+    }
+    remaps = blueprint.remapping_map
+    assert remaps[("overhead_camera", "pointcloud")] == "overhead_pointcloud"
+    assert remaps[("overhead_camera", "depth_image")] == "overhead_depth_image"
+    assert remaps[("overhead_cloud", "pointcloud")] == "overhead_pointcloud"
+    assert remaps[("overhead_cloud", "vr_cloud")] == "scene_pointcloud"
+    assert ("overhead_cloud", "color_image") not in remaps
+    color_sources = [
+        atom.name
+        for atom in blueprint.active_blueprints
+        for port in atom.streams
+        if port.direction == "out"
+        and remaps.get((atom.name, port.name), port.name) == "color_image"
+    ]
+    assert color_sources == []
+
+
+def test_the_recorder_takes_no_cloud_or_depth():
+    [recorder] = [
+        atom
+        for atom in dual_openyam_quest_collection.solidify().active_blueprints
+        if atom.name == "recorder"
+    ]
+    inputs = [port for port in recorder.streams if port.direction == "in"]
+    recorded = {
+        feature.stream
+        for feature in (
+            *DUAL_OPENYAM_COLLECTION.observation.values(),
+            *DUAL_OPENYAM_COLLECTION.action.values(),
+        )
+    }
+
+    assert not any(port.type is PointCloud2 for port in inputs)
+    for name in [*(port.name for port in inputs), *recorded]:
+        assert "pointcloud" not in name
+        assert "depth" not in name
+
+
+@pytest.mark.self_hosted
+def test_simulation_keeps_its_own_scene_cloud_and_drops_the_overhead_one(mocker):
+    mocker.patch.object(global_config, "simulation", "mujoco")
+    blueprint = build_dual_openyam_quest_collection().solidify()
+
+    modules = [atom.module for atom in blueprint.active_blueprints]
+    assert not any(
+        issubclass(module, (RealSenseCamera, HeadsetFeedModule, StaticTfPublisher))
+        for module in modules
+    )
+    [sim] = [atom for atom in blueprint.active_blueprints if atom.module is DamiaoMujocoSim]
+    assert blueprint.remapping_map[(sim.name, "pointcloud")] == "scene_pointcloud"
