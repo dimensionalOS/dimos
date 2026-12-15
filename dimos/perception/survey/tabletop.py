@@ -21,7 +21,6 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.perception.survey.landmarks import CameraView, MetricSurvey
 from dimos.manipulation.grasping.tote import (
     PICKUP_XY,
     SMALL_SIZE,
@@ -30,6 +29,7 @@ from dimos.manipulation.grasping.tote import (
     TableObstacle,
     TransferRoles,
 )
+from dimos.perception.survey.landmarks import CameraView, MetricSurvey
 
 # Starting at the left of the near edge, continue right then away from the operator.
 TABLE = ("near_left", "near_right", "far_right", "far_left")
@@ -256,3 +256,16 @@ def project_fixture(
             corners * layout.tote_m[1::-1] + destination.landing_xy_m + offset, elevation
         )
     return TableProjection(table, rim, pixels(patch + layout.pickup_m), boxes, worktop, landing)
+
+
+def table_frame(
+    survey: MetricSurvey, layout: TableFixture
+) -> dict[str, tuple[float, float, float]]:
+    """Use the exact axes and origin of fit_table to express every point in task metres."""
+    top = np.asarray([survey.landmarks[key].position_m for key in TABLE])
+    _, basis, _ = _rectangle(top)
+    origin = top.mean(axis=0)
+    return {
+        name: tuple((np.asarray(point.position_m) - origin) @ basis.T + layout.top_center)
+        for name, point in survey.landmarks.items()
+    }

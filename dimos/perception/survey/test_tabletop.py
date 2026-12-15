@@ -20,7 +20,11 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.mapping.relocalization.utils import load_premap, map_cloud_stream
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.perception.survey.landmarks import CameraView, Landmark, MetricSurvey
+from dimos.perception.survey.registration import MapReview, register_survey
 from dimos.perception.survey.tabletop import (
     DELIVERY,
     RIM,
@@ -265,3 +269,72 @@ def test_review_cannot_assign_arbitrary_or_incomplete_boxes(
             review=fitted.review,
             obstacles_m={name: extent},
         )
+
+
+def test_navigation_survey_uses_only_fit_points_and_keeps_map_time(
+    fitted: TableFixture, tmp_path: Path
+) -> None:
+    survey = tmp_path / "survey.json"
+    measured = MetricSurvey.model_validate_json(survey.read_bytes())
+    measured = measured.model_copy(update={"check_errors_m": (0.001,)})
+    survey.write_text(measured.model_dump_json())
+    layout = fit_table(survey, clear_interval_m=(-0.15, 0.04), review=fitted.review)
+    fixture = tmp_path / "layout.json"
+    fixture.write_text(layout.model_dump_json())
+    source = tmp_path / "scan.db"
+    # Synthetic map is unrelated to the arbitrary camera frame in fitted.
+    top = np.asarray(layout.top_center)
+    points = (
+        np.array(
+            [
+                [0.7, -0.4, 0],
+                [0.7, 0.4, 0],
+                [-0.7, 0.4, 0],
+                [-0.7, -0.4, 0],
+                [0.6, -0.3, -0.708],
+                [0.6, 0.3, -0.708],
+            ]
+        )
+        + top
+    )
+    robot = Rotation.from_euler("z", 1.22).apply(points) + np.array([8, -2, 1])
+    with SqliteStore(path=source) as store:
+        store.stream(map_cloud_stream("room", slashed=False), PointCloud2).append(
+            PointCloud2.from_numpy(robot.astype(np.float32), frame_id="lidar_map", timestamp=12.0),
+            ts=12.0,
+        )
+    check = {"foot_left": tuple(robot[4]), "foot_right": tuple(robot[5])}
+    review = MapReview(
+        frame_id="lidar_map",
+        fit=dict(zip(TABLE, robot[:4], strict=True)),
+        check=check,
+        max_error_m=0.015,
+        max_pick_distance_m=0.04,
+    )
+    target = tmp_path / "registered"
+    result = register_survey(source, survey, fixture, review, target)
+    cloud = load_premap(str(target / "map.db"))
+    assert cloud.frame_id == "map" and cloud.ts == 12.0
+    np.testing.assert_allclose(cloud.points_f32(), points, atol=1e-6)
+    assert result.yaw_rad == pytest.approx(-1.22)
+    with pytest.raises(ValueError, match="Check point foot_left"):
+        register_survey(
+            source,
+            survey,
+            fixture,
+            review.model_copy(
+                update={"check": {**check, "foot_left": tuple(robot[4] + [0, 0, 0.025])}}
+            ),
+            tmp_path / "rejected",
+        )
+    assert not (tmp_path / "rejected").exists()
+    with pytest.raises(ValueError, match="Movable"):
+        MapReview.model_validate(
+            {
+                **review.model_dump(),
+                "check": {"foot_left": check["foot_left"], "rim_a": check["foot_right"]},
+            }
+        )
+    with pytest.raises(ValueError, match="does not belong"):
+        fixture.write_text(fitted.model_dump_json())
+        register_survey(source, survey, fixture, review, tmp_path / "another")

@@ -31,6 +31,8 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
+from dimos.manipulation.grasping.tote import TableFixture
+from dimos.perception.fiducial.marker_pose import create_aruco_detector
 from dimos.perception.survey.landmarks import (
     CameraView,
     MetricLength,
@@ -42,8 +44,6 @@ from dimos.perception.survey.landmarks import (
     review_regions,
 )
 from dimos.perception.survey.tabletop import fit_table, project_fixture
-from dimos.manipulation.grasping.tote import TableFixture
-from dimos.perception.fiducial.marker_pose import create_aruco_detector
 
 if TYPE_CHECKING:
     import cv2
