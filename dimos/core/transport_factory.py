@@ -37,16 +37,11 @@ from dimos.protocol.rpc.pubsubrpc import LCMRPC
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
-from dimos.protocol.service.zenohservice import ZenohConfig
+from dimos.protocol.service.zenohservice import ZenohConfig, zenoh_prefix as zenoh_prefix
 
 if TYPE_CHECKING:
     from dimos.core.transport import PubSubTransport
     from dimos.protocol.rpc.spec import RPCSpec
-
-
-def zenoh_prefix(g: GlobalConfig = global_config) -> str:
-    """The zenoh key prefix of every stream: ``dimos/``, or ``dimos-domains/<domain>/``."""
-    return f"dimos-domains/{g.zenoh_domain}/" if g.zenoh_domain else "dimos/"
 
 
 def transport_topic(name: str, g: GlobalConfig = global_config) -> str:

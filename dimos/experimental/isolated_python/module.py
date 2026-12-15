@@ -246,6 +246,10 @@ class IsolatedPythonModule(NativeModule):
         if self._runtime_name is None:
             raise RuntimeError("Isolated Python runtime did not choose an RPC name")
         self._runtime_client = RPCClient.remote(type(self), remote_name=self._runtime_name)
+        # The forwarded contract calls keep this module's own RPC timeouts (the client's RPC
+        # starts with the global defaults).
+        self._runtime_client.rpc.rpc_timeouts = dict(self.config.rpc_timeouts)
+        self._runtime_client.rpc.default_rpc_timeout = self.config.default_rpc_timeout
         for name, stream in {**self.inputs, **self.outputs, **self.ios}.items():
             transport = getattr(stream, "_transport", None)
             if transport is not None:

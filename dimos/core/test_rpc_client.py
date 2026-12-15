@@ -24,7 +24,7 @@ from dimos.core.coordination.blueprints import DisabledModuleProxy
 from dimos.core.coordination.python_worker import Actor
 from dimos.core.demos.stress_test_module import StressTestModule
 from dimos.core.module import Module
-from dimos.core.rpc_client import AsyncSpecProxy, RPCClient
+from dimos.core.rpc_client import AsyncSpecProxy, RPCClient, with_rpc_timeout
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.spec import RPCSpec
 
@@ -96,3 +96,16 @@ def test_async_spec_proxy_roundtrip_keeps_its_async_methods() -> None:
     assert type(restored) is AsyncSpecProxy
     assert object.__getattribute__(restored, "_async_methods") == frozenset({"foo"})
     assert isinstance(object.__getattribute__(restored, "_inner"), DisabledModuleProxy)
+
+
+def test_with_rpc_timeout_waits_as_long_as_its_caller_asks(proxy):
+    client, transport = proxy
+    transport.call_sync.return_value = ("echoed", lambda: None)
+
+    assert with_rpc_timeout(client.echo, 900.0)("hi") == "echoed"
+
+    transport.call_sync.assert_called_once_with(
+        f"{client.remote_name}/echo", (("hi",), {}), rpc_timeout=900.0
+    )
+    local = len
+    assert with_rpc_timeout(local, 900.0) is local

@@ -260,7 +260,7 @@ def test_second_run_keeps_first_relay_alive(unused_tcp_port_factory, same_port) 
         def start_second() -> list[zenoh.Reply]:
             return list(
                 second.rpc.session.get(
-                    f"dimos/rpc/{second.remote_name}/start",
+                    second.rpc.call_address(f"{second.remote_name}/start")["key"],
                     payload=encode(([], {})),
                     target=zenoh.QueryTarget.ALL,
                     consolidation=zenoh.ConsolidationMode.NONE,

@@ -16,7 +16,12 @@ import pytest
 
 from dimos.agents.annotation import skill
 from dimos.core.core import rpc
-from dimos.experimental.isolated_python.bootstrap import load_class, validate_runtime
+from dimos.core.global_config import GlobalConfig, global_config
+from dimos.experimental.isolated_python.bootstrap import (
+    adopt_host_config,
+    load_class,
+    validate_runtime,
+)
 from dimos.experimental.isolated_python.module import (
     IsolatedPythonModule,
     IsolatedPythonModuleConfig,
@@ -117,3 +122,10 @@ def test_load_class_rejects_non_class_reference() -> None:
 def test_load_class_preserves_import_errors(reference: str, error: type[Exception]) -> None:
     with pytest.raises(error):
         load_class(reference)
+
+
+def test_the_runtime_serves_on_its_parents_zenoh_domain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(global_config, "zenoh_domain", "")
+    host = GlobalConfig(zenoh_domain="robodojo-8001").model_dump()
+    adopt_host_config({"model_path": "x", "g": host})
+    assert global_config.zenoh_domain == "robodojo-8001"

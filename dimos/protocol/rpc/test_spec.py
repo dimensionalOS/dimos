@@ -28,6 +28,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from dimos.core.global_config import global_config
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.pubsubrpc import LCMRPC, RPC_WIRE_VERSION
@@ -99,7 +100,7 @@ def test_call_sync_unsubscribes_timed_out_callback(mocker) -> None:
     client.rpc_timeouts = {}
     client.default_rpc_timeout = 0.0
     unsubscribe = mocker.Mock()
-    client.call.return_value = unsubscribe
+    client.call_with_timeout.return_value = unsubscribe
 
     with pytest.raises(TimeoutError):
         RPCSpec.call_sync(client, "missing", ([], {}), rpc_timeout=0.0)
@@ -554,3 +555,33 @@ def test_lcm_request_from_another_wire_version_is_ignored() -> None:
             assert calls == [1]
         finally:
             unsub()
+
+
+def test_zenoh_rpc_stays_inside_its_zenoh_domain(mocker) -> None:
+    """Runs on one host with different zenoh domains never answer each other's calls."""
+    with zenoh_rpc_context() as (server, client):
+        mocker.patch.object(global_config, "zenoh_domain", "run-a")
+        assert client.call_address("Probe/who")["key"] == "dimos-domains/run-a/rpc/Probe/who"
+        server.serve_rpc(lambda: "a", "Probe/who")
+        result, unsub = client.call_sync("Probe/who", ([], {}), rpc_timeout=2.0)
+        unsub()
+        assert result == "a"
+
+        mocker.patch.object(global_config, "zenoh_domain", "run-b")
+        with pytest.raises(TimeoutError):
+            client.call_sync("Probe/who", ([], {}), rpc_timeout=0.5)
+
+
+def test_zenoh_rpc_waits_as_long_as_its_caller() -> None:
+    """A call given a longer timeout than its method's default still gets its reply."""
+    with zenoh_rpc_context() as (server, client):
+        client.default_rpc_timeout = 0.3
+
+        def slow() -> str:
+            time.sleep(0.8)
+            return "done"
+
+        server.serve_rpc(slow, "Probe/slow")
+        result, unsub = client.call_sync("Probe/slow", ([], {}), rpc_timeout=5.0)
+        unsub()
+        assert result == "done"

@@ -62,6 +62,15 @@ class RPCClient(Protocol):
 
     def call_nowait(self, name: str, arguments: Args) -> None: ...
 
+    def call_with_timeout(
+        self, name: str, arguments: Args, cb: Callable[[Any], None], timeout: float
+    ) -> Callable[[], Any]:
+        """``call`` with a callback, for a caller that waits ``timeout`` seconds for it.
+
+        A transport whose requests expire on their own keeps this one alive that long.
+        """
+        return self.call(name, arguments, cb)
+
     def call_sync(
         self, name: str, arguments: Args, rpc_timeout: float | None = None
     ) -> tuple[Any, Callable[[], None]]:
@@ -76,7 +85,7 @@ class RPCClient(Protocol):
             event.result = val  # type: ignore[attr-defined]  # attach to event
             event.set()
 
-        unsub_fn = self.call(name, arguments, receive_value)
+        unsub_fn = self.call_with_timeout(name, arguments, receive_value, rpc_timeout)
         if not event.wait(rpc_timeout):
             # Retries register new callbacks. Remove this expired callback so
             # repeated timeouts do not accumulate entries in the shared response map.
