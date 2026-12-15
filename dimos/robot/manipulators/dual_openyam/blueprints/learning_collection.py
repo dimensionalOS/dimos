@@ -12,11 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Dual OpenYAM collection using ordinary blueprint configuration."""
+"""Dual OpenYAM Quest collection recording the rig's three D405 cameras."""
 
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.hardware.sensors.camera.module import WebcamModule
-from dimos.hardware.sensors.camera.webcam import WebcamConfig
 from dimos.imitation.collection.episode_monitor import EpisodeMonitorModule
 from dimos.imitation.collection.profile import CollectionProfile
 from dimos.imitation.collection.recorder import collect
@@ -25,6 +23,10 @@ from dimos.manipulation.visualization.viser.config import ViserVisualizationConf
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.damiao.damiao_blueprint import robot_cameras
+from dimos.robot.manipulators.dual_openyam.blueprints.leader_collection import (
+    DUAL_OPENYAM_CAMERAS,
+    dual_openyam_collection_camera,
+)
 from dimos.robot.manipulators.dual_openyam.blueprints.teleop import build_dual_openyam_webxr
 from dimos.robot.manipulators.dual_openyam.joints import DUAL_OPENYAM_JOINTS
 
@@ -41,22 +43,17 @@ _state = FeatureSpec(
 )
 _profile = CollectionProfile(
     observations={
-        "observation.images.left_wrist": FeatureSpec(
-            stream="left_wrist_image",
-            message_type=Image,
-            field="data",
-            dtype="video",
-            shape=(480, 640, 3),
-            names=["height", "width", "channels"],
-        ),
-        "observation.images.right_wrist": FeatureSpec(
-            stream="right_wrist_image",
-            message_type=Image,
-            field="data",
-            dtype="video",
-            shape=(480, 640, 3),
-            names=["height", "width", "channels"],
-        ),
+        **{
+            f"observation.images.{camera}": FeatureSpec(
+                stream=f"{camera}_color_image",
+                message_type=Image,
+                field="data",
+                dtype="video",
+                shape=(480, 640, 3),
+                names=["height", "width", "channels"],
+            )
+            for camera in DUAL_OPENYAM_CAMERAS
+        },
         "observation.state": _state,
     },
     actions={
@@ -76,27 +73,6 @@ dual_openyam_quest_collection = autoconnect(
     EpisodeMonitorModule.blueprint(instance_name="episodes"),
     build_dual_openyam_webxr(visualization=ViserVisualizationConfig(host="0.0.0.0")),
     robot_cameras(
-        autoconnect(
-            WebcamModule.blueprint(
-                instance_name="left_wrist",
-                hardware=WebcamConfig(camera_index=0, fps=30, frame_id_prefix="left_wrist_image"),
-                frame_id="left_wrist_camera_link",
-            ),
-            WebcamModule.blueprint(
-                instance_name="right_wrist",
-                hardware=WebcamConfig(camera_index=1, fps=30, frame_id_prefix="right_wrist_image"),
-                frame_id="right_wrist_camera_link",
-            ),
-        ).remappings(
-            [
-                ("left_wrist", "color_image", "left_wrist_image"),
-                ("left_wrist", "camera_info", "left_wrist_camera_info"),
-                ("left_wrist", "tf", "left_wrist_tf"),
-                ("right_wrist", "color_image", "right_wrist_image"),
-                ("right_wrist", "camera_info", "right_wrist_camera_info"),
-                ("right_wrist", "tf", "right_wrist_tf"),
-            ]
-        ),
-        streams={f"{side}_wrist_color_image": f"{side}_wrist_image" for side in ("left", "right")},
+        autoconnect(*[dual_openyam_collection_camera(name) for name in DUAL_OPENYAM_CAMERAS])
     ),
 )

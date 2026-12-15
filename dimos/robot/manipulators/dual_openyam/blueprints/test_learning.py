@@ -16,7 +16,7 @@
 import numpy as np
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.hardware.sensors.camera.module import WebcamModule
+from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
 from dimos.imitation.dataprep.core import resolve_field
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -33,7 +33,7 @@ DUAL_OPENYAM_COLLECTION = next(
 )
 
 
-def test_dual_profile_projects_canonical_joint_order_and_records_both_cameras():
+def test_dual_profile_projects_canonical_joint_order_and_records_the_three_d405s():
     schema = DUAL_OPENYAM_COLLECTION
     message = JointState(
         name=list(reversed(DUAL_OPENYAM_COLLECTION_JOINTS)), position=list(reversed(range(14)))
@@ -49,8 +49,9 @@ def test_dual_profile_projects_canonical_joint_order_and_records_both_cameras():
         for key, feature in schema.observation.items()
         if feature.dtype == "video"
     } == {
-        "observation.images.left_wrist": "left_wrist_image",
-        "observation.images.right_wrist": "right_wrist_image",
+        "observation.images.overhead": "overhead_color_image",
+        "observation.images.left_wrist": "left_wrist_color_image",
+        "observation.images.right_wrist": "right_wrist_color_image",
     }
     [recorder] = [
         atom
@@ -61,15 +62,16 @@ def test_dual_profile_projects_canonical_joint_order_and_records_both_cameras():
     assert {
         port.name for port in recorder.streams if port.direction == "in" and port.name != "tf"
     } == {
-        "left_wrist_image",
-        "right_wrist_image",
+        "overhead_color_image",
+        "left_wrist_color_image",
+        "right_wrist_color_image",
         "coordinator_joint_state",
         "coordinator_joint_command",
         "status",
     }
 
 
-def test_dual_collection_configures_both_cameras_and_buses_through_run(tmp_path):
+def test_dual_collection_configures_three_cameras_and_buses_through_run(tmp_path):
     blueprint = dual_openyam_quest_collection.solidify()
     parsed = BlueprintConfigParser(blueprint).parse(
         [
@@ -81,22 +83,29 @@ def test_dual_collection_configures_both_cameras_and_buses_through_run(tmp_path)
             "follower_l",
             "--right-can-port",
             "follower_r",
-            "--left-wrist.hardware.camera-index",
-            "/dev/video2",
-            "--right-wrist.hardware.camera-index",
-            "/dev/video4",
+            "--overhead-camera.serial-number",
+            "230322272156",
+            "--left-wrist-camera.serial-number",
+            "260322272983",
+            "--right-wrist-camera.serial-number",
+            "260322276650",
         ],
         environ={},
     )
-    cameras = [atom for atom in blueprint.active_blueprints if atom.module is WebcamModule]
-    assert [camera.name for camera in cameras] == ["left_wrist", "right_wrist"]
-    assert blueprint.remapping_map[("left_wrist", "color_image")] == "left_wrist_image"
-    assert blueprint.remapping_map[("right_wrist", "color_image")] == "right_wrist_image"
+    cameras = [atom for atom in blueprint.active_blueprints if atom.module is RealSenseCamera]
+    assert [camera.name for camera in cameras] == [
+        "overhead_camera",
+        "left_wrist_camera",
+        "right_wrist_camera",
+    ]
+    for name in ("overhead", "left_wrist", "right_wrist"):
+        assert blueprint.remapping_map[(f"{name}_camera", "color_image")] == f"{name}_color_image"
     connection = parsed.module_kwargs("dualopenyamconnection")
     assert connection["left_can_port"] == "follower_l"
     assert connection["right_can_port"] == "follower_r"
-    assert parsed.module_configs["left_wrist"]["hardware"]["camera_index"] == "/dev/video2"
-    assert parsed.module_configs["right_wrist"]["hardware"]["camera_index"] == "/dev/video4"
+    assert parsed.module_configs["overhead_camera"]["serial_number"] == "230322272156"
+    assert parsed.module_configs["left_wrist_camera"]["serial_number"] == "260322272983"
+    assert parsed.module_configs["right_wrist_camera"]["serial_number"] == "260322276650"
 
 
 def test_collection_exposes_inherited_viser_without_changing_teleop(tmp_path, mocker):
