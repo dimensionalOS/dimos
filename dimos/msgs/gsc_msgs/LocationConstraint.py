@@ -63,11 +63,10 @@ import time
 from typing import BinaryIO
 
 from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import sec_nsec
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.gsc_msgs.LocationConstraint import LocationConstraint as LCMLocationConstraint
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, to_ros_stamp
 
 # pose degrees of freedom: rotation(3) + translation(3)
 _POSE_DOF = 6
@@ -129,7 +128,8 @@ class LocationConstraint(Timestamped):
 
     def lcm_encode(self) -> bytes:
         msg = LCMLocationConstraint()
-        msg.header.stamp.sec, msg.header.stamp.nsec = sec_nsec(self.ts)
+        stamp = to_ros_stamp(self.ts)
+        msg.header.stamp.sec, msg.header.stamp.nsec = stamp.sec, stamp.nanosec
         msg.header.frame_id = self.frame_id
         msg.to_id = self.to_id
         msg.map_id = self.map_id

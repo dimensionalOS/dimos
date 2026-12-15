@@ -52,11 +52,10 @@ import time
 from typing import BinaryIO
 
 from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import sec_nsec
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.gsc_msgs.ClosureCandidate import ClosureCandidate as LCMClosureCandidate
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, to_ros_stamp
 
 # pose degrees of freedom: rotation(3) + translation(3)
 _POSE_DOF = 6
@@ -127,7 +126,8 @@ class ClosureCandidate(Timestamped):
 
     def lcm_encode(self) -> bytes:
         msg = LCMClosureCandidate()
-        msg.header.stamp.sec, msg.header.stamp.nsec = sec_nsec(self.ts)
+        stamp = to_ros_stamp(self.ts)
+        msg.header.stamp.sec, msg.header.stamp.nsec = stamp.sec, stamp.nanosec
         msg.source = self.source
         msg.query_time = self.query_time
         msg.match_time = self.match_time
