@@ -77,6 +77,7 @@ def _classify_probe(
     min_infer_mem_gb: float = 2.0,
     max_infer_ms: float = 25.0,
     max_micro_ms: float = 40.0,
+    benchmark_skipped: bool = False,
 ) -> GpuProbeResult:
     """Classify measured memory and latency into an online-learning compute tier."""
     if device == "cpu":
@@ -96,6 +97,35 @@ def _classify_probe(
         )
 
     rec_micro = 64 if free_mem_gb >= 12.0 else 32
+    if benchmark_skipped:
+        if free_mem_gb >= min_train_mem_gb:
+            tier: OnlineComputeTier = "local_train_infer"
+            micro_choice = rec_micro
+            note = f"local GPU meets VRAM budget ({free_mem_gb:.1f} GB free; benchmark skipped)"
+        elif free_mem_gb >= min_infer_mem_gb:
+            tier = "local_infer_only"
+            micro_choice = 16
+            note = (
+                f"local GPU meets infer VRAM budget ({free_mem_gb:.1f} GB free; benchmark skipped)"
+            )
+        else:
+            tier = "remote_required"
+            micro_choice = 16
+            note = f"local GPU below VRAM budget ({free_mem_gb:.1f} GB free; benchmark skipped)"
+        return GpuProbeResult(
+            tier=tier,
+            device=device,
+            device_name=device_name,
+            hardware=hardware,
+            unified_memory=unified_memory,
+            free_mem_gb=round(free_mem_gb, 2),
+            total_mem_gb=round(total_mem_gb, 2),
+            infer_ms=None,
+            micro_ms=None,
+            recommended_micro=micro_choice,
+            recommended_precision=precision,
+            reason=note,
+        )
     can_train = (
         free_mem_gb >= min_train_mem_gb
         and infer_ms is not None
@@ -333,8 +363,6 @@ def probe_local_gpu(
             )
         except RuntimeError:
             infer_ms, micro_ms = None, None
-    elif not run_benchmark and device != "cpu":
-        infer_ms, micro_ms = 10.0, 15.0
 
     return _classify_probe(
         device=device,
@@ -349,6 +377,7 @@ def probe_local_gpu(
         min_train_mem_gb=min_train_mem_gb,
         max_infer_ms=max_infer_ms,
         max_micro_ms=max_micro_ms,
+        benchmark_skipped=not run_benchmark,
     )
 
 

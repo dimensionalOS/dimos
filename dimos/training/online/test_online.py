@@ -160,6 +160,10 @@ def test_gpu_probe_classification_and_endpoint_routing() -> None:
 
     quick_probe = probe_local_gpu(run_benchmark=False)
     assert quick_probe.tier in ("local_train_infer", "local_infer_only", "remote_required")
+    assert quick_probe.infer_ms is None
+    assert quick_probe.micro_ms is None
+    if quick_probe.device != "cpu":
+        assert "benchmark skipped" in quick_probe.reason
 
 
 def test_frozen_base_residual_model_starts_at_base_and_checkpoints_only_residual(

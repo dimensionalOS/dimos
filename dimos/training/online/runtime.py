@@ -36,6 +36,7 @@ import torch
 from torch.amp.autocast_mode import autocast
 from torch.amp.grad_scaler import GradScaler
 
+from dimos.imitation.live.client import read_local_token
 from dimos.imitation.live.episode import ReplayBuffer, bc_rows, policy_rows
 from dimos.inference.chunking import SmoothingKind, pick_candidate, smooth_chunks
 from dimos.inference.wire import recv_frame, send_frame
@@ -659,29 +660,6 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
-def _local_token_path(port: int) -> Path:
-    xdg_dir = os.environ.get("XDG_RUNTIME_DIR", "").strip()
-    if xdg_dir:
-        xdg_path = Path(xdg_dir)
-        if xdg_path.is_dir():
-            return xdg_path / "dimos" / f"live_learner_{port}.token"
-    return Path.home() / ".cache" / "dimos" / f"live_learner_{port}.token"
-
-
-def _read_local_token(port: int) -> str:
-    token_path = _local_token_path(port)
-    try:
-        if token_path.is_symlink() or not token_path.is_file():
-            return ""
-        stat_info = token_path.stat()
-        getuid = getattr(os, "getuid", None)
-        if callable(getuid) and stat_info.st_uid != getuid():
-            return ""
-        return token_path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-
-
 class RemoteWeightSyncClient:
     """Background client pulling compact trainable weights from a remote cloud/LAN trainer.
 
@@ -727,7 +705,7 @@ class RemoteWeightSyncClient:
         is_loopback = _is_loopback_host(self._host)
         effective_token = self._token
         if not effective_token and is_loopback:
-            effective_token = _read_local_token(self._port)
+            effective_token = read_local_token(self._port)
         if not is_loopback and not self._tls and not self._allow_insecure_remote:
             raise ValueError(
                 "Refusing unencrypted remote TCP weight sync; use an SSH tunnel to 127.0.0.1, "

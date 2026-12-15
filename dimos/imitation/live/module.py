@@ -200,6 +200,15 @@ class LiveImitationConfig(ModuleConfig):
             raise ValueError(f"execute ({self.execute}) must be <= chunk ({self.chunk})")
         if self.prefetch is not None and self.prefetch >= self.chunk:
             raise ValueError(f"prefetch ({self.prefetch}) must be < chunk ({self.chunk})")
+        if (
+            self.prefetch is not None
+            and self.prefetch > 0
+            and self.chunk - self.prefetch < self.execute
+        ):
+            raise ValueError(
+                f"chunk - prefetch ({self.chunk} - {self.prefetch}) "
+                f"must be >= execute ({self.execute})"
+            )
         return self
 
 
@@ -1565,9 +1574,12 @@ class LiveImitationModule(Module):
                     self._phase = "READY"
                     self._message = "Replay aborted: coordinator rejected trajectory"
                     return
+                sent_cmd = np.asarray(
+                    self._clamp_qpos(np.asarray(cmd, dtype=np.float32)), dtype=np.float32
+                )
                 self._replay_idx += 1
-                ep.begin(snap, "replay", command=cmd)
-                self._last_cmd = cmd.copy()
+                ep.begin(snap, "replay", command=sent_cmd)
+                self._last_cmd = sent_cmd.copy()
             elif phase == "PRIMING":
                 uploading = self._upload_future is not None and not self._upload_future.done()
                 if not uploading and self._inflight is None and not self._committed:
