@@ -1,0 +1,211 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from dimos.autoresearch.artifact import RuntimeRequirements, open_candidate, pack_candidate
+from dimos.autoresearch.session import Budget, Evaluation, Session, SessionInfo, Trial
+
+
+@pytest.fixture
+def session(tmp_path: Path) -> Session:
+    return Session.create(
+        tmp_path / "research",
+        SessionInfo(
+            task="Find a smaller encoding",
+            experiment="test",
+            metric="bytes",
+            direction="minimize",
+            budget=Budget(max_candidates=2, dev_trials=2, heldout_trials=3),
+        ),
+    )
+
+
+def test_snapshot_budget_and_numeric_leaderboard(session: Session) -> None:
+    first = session.submit("candidate.bin", b"\x00\xff", "baseline")
+    second = session.submit("candidate.bin", b"\xff", "omit padding")
+
+    def size(trial: Trial) -> Evaluation:
+        return Evaluation(score=trial.artifact.stat().st_size + trial.index)
+
+    session.evaluate(first, "dev", size)
+    assert session.leaderboard()[-1].dev_score is None
+    session.evaluate(second, "dev", size)
+
+    (session.artifact(first).parent / "__pycache__").mkdir()
+    other = Session(session.dir)
+    assert other.artifact(first).read_bytes() == b"\x00\xff"
+    assert [(s.candidate, s.dev_score) for s in other.leaderboard()] == [
+        (second, 1.5),
+        (first, 2.5),
+    ]
+    with pytest.raises(RuntimeError, match="budget"):
+        other.submit("another", b"", "too late")
+    with pytest.raises(RuntimeError, match="call freeze"):
+        other.evaluate(second, "heldout", size)
+
+
+def test_resume_interrupted_heldout_without_reusing_evidence_or_rescoring(session: Session) -> None:
+    candidate = session.submit("answer.txt", b"plain text", "baseline")
+    alternate = session.submit("answer.txt", b"different", "alternate")
+    session.freeze(candidate)
+
+    def fails_on_second(trial: Trial) -> Evaluation:
+        (trial.directory / "partial").touch()
+        if trial.index == 1:
+            raise RuntimeError("evaluator unavailable")
+        return Evaluation(score=-3)
+
+    with pytest.raises(RuntimeError, match="unavailable"):
+        session.evaluate(candidate, "heldout", fails_on_second)
+    assert [r.score for r in session.results(candidate)] == [-3]
+    assert session.info().status == "frozen"
+    other = Session(session.dir)
+    with pytest.raises(RuntimeError, match="frozen"):
+        other.freeze(alternate)
+    with pytest.raises(RuntimeError, match="frozen"):
+        other.submit("third", b"", "late")
+    with pytest.raises(RuntimeError, match="frozen"):
+        other.evaluate(candidate, "dev", fails_on_second)
+
+    indexes = []
+
+    def resumed(trial: Trial) -> Evaluation:
+        assert not (trial.directory / "partial").exists()
+        indexes.append(trial.index)
+        return Evaluation(score=0, note="measured")
+
+    other.freeze(candidate)
+    with pytest.raises(RuntimeError, match="Unresolved evaluation"):
+        other.evaluate(candidate, "heldout", resumed)
+    assert indexes == []
+    failed = [a for a in other.attempts(candidate) if a.status == "failed"]
+    assert len(failed) == 1
+    assert failed[0].error == "RuntimeError: evaluator unavailable"
+    assert failed[0].wall_seconds >= 0
+    other.confirm_recovery(
+        candidate,
+        failed[0].trial.directory,
+        "Isolated evaluator exited; no hardware resources were acquired",
+    )
+    other.evaluate(candidate, "heldout", resumed)
+    other.evaluate(candidate, "heldout", resumed)
+    assert indexes == [1, 2]
+    assert (session.info().status, session.info().heldout_score) == ("scored", -1)
+
+
+def test_running_evaluation_excludes_other_writers_but_allows_status(session: Session) -> None:
+    candidate = session.submit("data", b"", "baseline")
+    other = Session(session.dir)
+
+    def measure(trial: Trial) -> Evaluation:
+        assert other.info().status == "running"
+        with pytest.raises(RuntimeError, match="in progress"):
+            other.freeze(candidate)
+        with pytest.raises(RuntimeError, match="in progress"):
+            other.evaluate(candidate, "dev", measure)
+        return Evaluation(score=trial.index)
+
+    session.evaluate(candidate, "dev", measure)
+    assert session.info().status == "idle"
+
+
+def test_library_note_survives_reopen(session: Session) -> None:
+    note = session.note("Remove padding", "Keep trailing bytes only for partial blocks.")
+    assert [note] == Session(session.dir).library()
+    assert note.read_text().startswith("# Remove padding\n")
+
+
+def test_portable_bundle_uses_existing_freeze_and_trial_lifecycle(session, tmp_path):
+    payload = tmp_path / "program.txt"
+    payload.write_text("measured payload")
+    contract = tmp_path / "contract.json"
+    contract.write_text('{"period_s":0.02}')
+    expected = contract.read_bytes()
+    archive = tmp_path / "candidate.zip"
+    pack_candidate(
+        archive,
+        {"program.txt": payload, "contract.json": contract},
+        runtime="test/v1",
+        entrypoint="program.txt",
+        contract="contract.json",
+        requirements=RuntimeRequirements.installed("pydantic"),
+        source_revision="a" * 40,
+    )
+    candidate = session.submit(archive.name, archive.read_bytes(), "portable candidate")
+    payload.unlink()
+    contract.unlink()
+    archive.unlink()
+
+    def evaluate(trial):
+        with open_candidate(trial.artifact, runtime="test/v1", contract=expected) as resolved:
+            assert resolved.entrypoint.read_text() == "measured payload"
+            return Evaluation(score=1, evidence={"runtime": resolved.manifest.runtime})
+
+    session.evaluate(candidate, "dev", evaluate)
+    session.freeze(candidate)
+    Session(session.dir).evaluate(candidate, "heldout", evaluate)
+    assert session.info().heldout_score == 1
+    assert len(session.results(candidate)) == 5
+
+
+def test_uncertain_stop_blocks_other_candidates_and_retains_failure(session):
+    first = session.submit("first", b"", "baseline")
+    second = session.submit("second", b"", "alternative")
+
+    def interrupted(trial):
+        (trial.directory / "partial-evidence.txt").write_text("last observation")
+        raise KeyboardInterrupt("stop was not confirmed")
+
+    with pytest.raises(KeyboardInterrupt):
+        session.evaluate(first, "dev", interrupted)
+    attempt = session.attempts(first)[0]
+    with pytest.raises(RuntimeError, match="Unresolved evaluation"):
+        Session(session.dir).evaluate(second, "dev", lambda _: Evaluation(score=1))
+    with pytest.raises(ValueError, match="stop/reset evidence"):
+        session.confirm_recovery(first, attempt.trial.directory, " ")
+    with pytest.raises(ValueError, match="Choose an unresolved"):
+        session.confirm_recovery(second, attempt.trial.directory, "wrong candidate")
+    assert (attempt.trial.directory / "partial-evidence.txt").read_text() == "last observation"
+    session.confirm_recovery(
+        first, attempt.trial.directory, "Executor stopped; simulated reset verified"
+    )
+    session.evaluate(second, "dev", lambda _: Evaluation(score=1))
+    recovered = session.attempts(first)[0]
+    assert recovered.status == "recovered"
+    assert recovered.error == "KeyboardInterrupt: stop was not confirmed"
+
+
+def test_abrupt_exit_leaves_a_receipt_that_blocks_replay(session):
+    candidate = session.submit("candidate", b"", "baseline")
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os,sys; from pathlib import Path; from dimos.autoresearch.session import Session; Session(Path(sys.argv[1])).evaluate(1, 'dev', lambda _: os._exit(17))",
+            str(session.dir),
+        ],
+        env=dict(os.environ),
+        check=False,
+    )
+    assert completed.returncode == 17
+    attempt = Session(session.dir).attempts(candidate)[0]
+    assert attempt.status == "running"
+    with pytest.raises(RuntimeError, match="Unresolved evaluation"):
+        Session(session.dir).evaluate(candidate, "dev", lambda _: Evaluation(score=1))
