@@ -273,7 +273,14 @@ mod tests {
     fn hostile_map_names_read_their_own_table() {
         let path =
             std::env::temp_dir().join(format!("gsc_premap_{}_hostile.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        // a leftover from an earlier run is replaced; only "not there" is fine
+        if let Err(error) = std::fs::remove_file(&path) {
+            assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::NotFound,
+                "remove {path:?}: {error}"
+            );
+        }
         let connection = Connection::open(&path).unwrap();
         connection
             .execute_batch("CREATE TABLE victim (x INTEGER); INSERT INTO victim VALUES (1);")

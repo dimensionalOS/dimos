@@ -16,8 +16,8 @@
 
 use std::sync::Arc;
 
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_module::lcm_msgs::nav_msgs::Odometry;
+use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
 
 use crate::closure_check::alignment_memo::target_from_world;
 use crate::location_constraint::LocationConstraint;
@@ -141,7 +141,7 @@ pub fn load_premap(
         .unwrap_or_default();
     let scan_context = file
         .read(&stream("scan_context"), |_, data| {
-            let message = lcm_msgs::std_msgs::String::decode(data).ok()?;
+            let message = dimos_module::lcm_msgs::std_msgs::String::decode(data).ok()?;
             let json: serde_json::Value = serde_json::from_str(&message.data).ok()?;
             Some(PremapScanContext {
                 num_rings: json["rings"].as_i64()? as i32,
@@ -274,7 +274,7 @@ mod tests {
         let mut rows = Vec::new();
         for i in 0..3 {
             let ts = 10.0 + i as f64;
-            let mut pose = lcm_msgs::geometry_msgs::PoseStamped {
+            let mut pose = dimos_module::lcm_msgs::geometry_msgs::PoseStamped {
                 header: crate::publish::make_header("world", ts),
                 ..Default::default()
             };

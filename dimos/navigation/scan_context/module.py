@@ -36,7 +36,7 @@ from dimos.msgs.std_msgs.Int32 import Int32
 class ScanContextConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/navigation/scan_context/rust"
     executable: str = "result/bin/scan-context"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-scan-context"
     stdin_config: bool = True
 
     # descriptor grid (Kim & Kim 2018's 20 rings x 60 sectors); a sector is the yaw error a match's seed carries

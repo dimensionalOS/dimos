@@ -21,10 +21,10 @@ use crate::gsc_pgo::{ClosureEdgeEvent, CLOSURE_EDGE_RECORD_BYTES};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::PointCloud;
 use crate::store::KeyFrames;
-use lcm_msgs::geometry_msgs::{Point, Quaternion};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::geometry_msgs::{Point, Quaternion};
+use dimos_module::lcm_msgs::nav_msgs::Odometry;
+use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 
 /// Bytes per pose-change record: a keyframe record then the delta.
 const POSE_CHANGE_RECORD_BYTES: usize =
@@ -469,51 +469,8 @@ pub fn build_closure_edge_records(
     )
 }
 
-#[derive(Debug)]
-pub struct ExtractError(String);
-impl std::fmt::Display for ExtractError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-/// Parse a PointCloud2's x/y/z (assumed float32) into points; other fields are dropped.
-pub fn extract_xyz(msg: &PointCloud2) -> Result<PointCloud, ExtractError> {
-    let mut ox = None;
-    let mut oy = None;
-    let mut oz = None;
-    for f in &msg.fields {
-        match f.name.as_str() {
-            "x" => ox = Some(f.offset as usize),
-            "y" => oy = Some(f.offset as usize),
-            "z" => oz = Some(f.offset as usize),
-            _ => {}
-        }
-    }
-    let (ox, oy, oz) = match (ox, oy, oz) {
-        (Some(a), Some(b), Some(c)) => (a, b, c),
-        _ => return Err(ExtractError("missing x/y/z fields".into())),
-    };
-    let step = msg.point_step as usize;
-    if step == 0 {
-        return Err(ExtractError("zero point_step".into()));
-    }
-    let num_points = (msg.width as usize) * (msg.height as usize);
-    let data = &msg.data;
-    let mut out = Vec::with_capacity(num_points);
-    for i in 0..num_points {
-        let base = i * step;
-        if base + step > data.len() {
-            break;
-        }
-        let read = |off: usize| -> f32 {
-            let b = &data[base + off..base + off + 4];
-            f32::from_le_bytes([b[0], b[1], b[2], b[3]])
-        };
-        out.push([read(ox), read(oy), read(oz)]);
-    }
-    Ok(out)
-}
+/// The shared checked parser: every wire count is untrusted, so a malformed cloud is an error, never an abort.
+pub use dimos_module::pointcloud::extract_xyz;
 
 #[cfg(test)]
 mod tests {
@@ -529,5 +486,29 @@ mod tests {
         let mut heard = HeardPoses::new(0.04, 1e-3);
         heard.add_new(&key_poses);
         assert!(heard.take_changes(&key_poses).is_none());
+    }
+
+    #[test]
+    fn a_cloud_claiming_more_points_than_it_carries_is_an_error() {
+        let field = |name: &str, offset: i32| PointField {
+            name: name.into(),
+            offset,
+            datatype: PointField::FLOAT32 as u8,
+            count: 1,
+        };
+        let mut cloud = PointCloud2 {
+            width: 1_000_000_000,
+            height: 1,
+            point_step: 12,
+            fields: vec![field("x", 0), field("y", 4), field("z", 8)],
+            data: vec![0; 16],
+            ..Default::default()
+        };
+        assert!(extract_xyz(&cloud).is_err());
+        cloud.width = -1;
+        assert!(extract_xyz(&cloud).is_err());
+        cloud.width = 1;
+        cloud.fields[2].offset = 12;
+        assert!(extract_xyz(&cloud).is_err());
     }
 }

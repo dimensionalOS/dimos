@@ -20,11 +20,11 @@ use std::sync::{Arc, Condvar};
 use dimos_gsc_pgo::gsc_pgo::{GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 use dimos_gsc_pgo::publish::{build_closure_edge_records, build_odometry, build_xyz_cloud};
+use dimos_module::lcm_msgs::nav_msgs::Odometry;
+use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_module::lcm_msgs::std_msgs;
 use dimos_module::nalgebra::{Isometry3, Matrix3, Rotation3, Translation3, UnitQuaternion};
 use dimos_module::{Output, Tf, Transform};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::PointCloud2;
-use lcm_msgs::std_msgs;
 use tracing::{error, warn};
 
 use crate::config::Config;

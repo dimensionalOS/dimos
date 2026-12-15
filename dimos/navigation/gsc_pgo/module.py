@@ -86,7 +86,7 @@ class PGOConfig(NativeModuleConfig):
     )
     source_dir: str | None = "dimos/navigation/gsc_pgo/rust"
     executable: str = "result/bin/gsc-pgo"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-gsc-pgo"
     stdin_config: bool = True
 
     # tf poses body_frame in odom_frame; the map_frame -> odom_frame correction goes back on tf

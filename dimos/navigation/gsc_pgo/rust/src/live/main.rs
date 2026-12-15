@@ -23,10 +23,10 @@ use dimos_gsc_pgo::gsc_pgo::CloudWithPose;
 use dimos_gsc_pgo::location_constraint::LocationConstraint;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 use dimos_gsc_pgo::publish::extract_xyz;
+use dimos_module::lcm_msgs::nav_msgs::Odometry;
+use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_module::lcm_msgs::std_msgs;
 use dimos_module::{run_with_transport, Input, Module, Output, Tf};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::PointCloud2;
-use lcm_msgs::std_msgs;
 use tokio::sync::Notify;
 use tracing::{error, info, warn};
 
