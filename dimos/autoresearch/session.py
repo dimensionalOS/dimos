@@ -59,6 +59,7 @@ class SessionInfo(BaseModel):
     model: str = ""
     status: SessionStatus = "idle"
     frozen_candidate: int | None = None
+    reference_candidate: int | None = None
     heldout_score: FiniteFloat | None = Field(
         default=None, validation_alias=AliasChoices("heldout_score", "heldout_rate")
     )
@@ -297,7 +298,10 @@ class Session:
             raise RuntimeError(
                 f"the session is frozen on candidate {info.frozen_candidate}; dev runs are over"
             )
-        if split == "heldout" and info.frozen_candidate != candidate:
+        if split == "heldout" and (
+            info.frozen_candidate is None
+            or candidate not in (info.frozen_candidate, info.reference_candidate)
+        ):
             raise RuntimeError("held-out trials run on the frozen candidate: call freeze")
         done = {r.index for r in self.results(candidate) if r.split == split}
         count = info.budget.dev_trials if split == "dev" else info.budget.heldout_trials
@@ -315,15 +319,25 @@ class Session:
         finally:
             lock.release()
 
-    def freeze(self, candidate: int) -> None:
+    def freeze(self, candidate: int, *, reference: int | None = None) -> None:
         """Commit to one candidate. Repeating the same choice permits resuming evaluation."""
         with self._exclusive_run(), FileLock(self.dir / ".session.lock"):
             self.artifact(candidate)
             info = self.info()
             if info.frozen_candidate == candidate:
+                if reference is not None and reference != info.reference_candidate:
+                    raise RuntimeError("Cannot change the frozen comparison")
                 return
             if info.frozen_candidate is not None:
                 raise RuntimeError(f"session is frozen on candidate {info.frozen_candidate}")
+            if reference is not None:
+                if reference == candidate or digest(self.artifact(reference)) == digest(
+                    self.artifact(candidate)
+                ):
+                    raise ValueError("Paired evaluation requires distinct candidates")
+                if self.pending(reference, "dev") or self.pending(candidate, "dev"):
+                    raise RuntimeError("Complete both development sets before paired evaluation")
+                info.reference_candidate = reference
             info.frozen_candidate = candidate
             info.status = "frozen"
             self._save(info)
@@ -420,7 +434,16 @@ class Session:
                     attempt.status = "completed"
                     write_text(receipt, attempt.model_dump_json(indent=2))
                 if split == "heldout":
-                    self._set_phase("scored", fmean(r.score for r in records if r.split == split))
+                    selected = info.frozen_candidate
+                    assert selected is not None
+                    if not self.pending(selected, split) and (
+                        info.reference_candidate is None
+                        or not self.pending(info.reference_candidate, split)
+                    ):
+                        self._set_phase(
+                            "scored",
+                            fmean(r.score for r in self.results(selected) if r.split == split),
+                        )
             finally:
                 if split == "dev":
                     self._set_phase("idle")

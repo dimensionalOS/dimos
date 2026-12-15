@@ -258,3 +258,27 @@ def test_retries_consume_the_same_budget_across_restarts(tmp_path: Path) -> None
     assert session.usage().attempts == 2
     assert session.usage().recoveries == 1
     assert len(session.results(number)) == 1
+
+
+def test_paired_comparison_pins_both_artifacts_before_any_reserve_trial(session: Session) -> None:
+    baseline = session.submit("a", b"baseline", "control")
+    selected = session.submit("b", b"repair", "reduce misses")
+
+    def score(trial: Trial) -> Evaluation:
+        return Evaluation(score=float(trial.artifact.read_bytes() == b"repair"))
+
+    session.evaluate(baseline, "dev", score)
+    with pytest.raises(RuntimeError, match="development"):
+        session.freeze(selected, reference=baseline)
+    session.evaluate(selected, "dev", score)
+    session.freeze(selected, reference=baseline)
+    session.evaluate(selected, "heldout", score)
+    assert session.info().heldout_score is None
+    resumed = Session(session.dir)
+    with pytest.raises(RuntimeError, match="frozen comparison"):
+        resumed.freeze(selected, reference=selected)
+    resumed.evaluate(baseline, "heldout", score)
+    assert resumed.info().heldout_score == 1
+    assert resumed.info().reference_candidate == baseline
+    assert resumed.info().status == "scored"
+    assert len(resumed.results(baseline)) == 5
