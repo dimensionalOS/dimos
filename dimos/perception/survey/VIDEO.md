@@ -306,3 +306,50 @@ the outside of the tote. Red boxes mark the reviewed exclusions. Check
 that each one encloses the object in every unused view. Exclude any
 unmodelled obstruction from the work area before rehearsal. Keep all
 source images and overlays local.
+
+### Check the geometry before using it
+
+Reserve whole camera views before marking fit pixels. Pick a pixel
+tolerance before evaluating. The acceptance test projects the actual task
+proxy through the recovered camera and requires independent evidence for
+every required corner. Keep the original files so a reviewer can see the
+same pixels.
+
+```python
+from dimos.perception.survey.video import verify_fixture
+
+errors_by_view = verify_fixture(folder, layout, max_error_px=pixel_limit)
+```
+
+For a second, depth-equipped capture, choose a calibration and a pose at
+exposure time. Register each view independently. Two recordings of a
+stationary desk do not need a shared clock. They do need the same metric
+frame. Do not match a moving actor across asynchronous passes.
+
+```python
+from dimos.perception.survey.depth import compare_depth, support_depth
+
+table = layout.surface
+rendered = support_depth(
+    lens, world_from_optical, x_m=table.x, y_m=table.y, height_m=table.height
+)
+report = compare_depth(
+    measured_axial_m, rendered, reserved_mask, tolerance_m=distance_limit
+)
+```
+
+Use `CameraIntrinsics.from_info` for the matching depth camera. Supply
+`world_from_optical` as a `Registration` in the work surface frame and
+correct any measured depth bias once on the observation side. Depth is
+optical Z in metres. Positive residuals mean something was closer than
+the rendered model. The isolated support renderer is useful on a clear
+patch. A tote, arm or table edge can occlude the surface. Keep an
+unmasked result for inspection. Specify the clear patch independently
+of the measured errors. For a complete scene pass the full renderer
+depth on identical rays to the same comparison. Inspect missing coverage,
+signed bias and tail errors separately. One low median does not establish
+clearance at the rim.
+
+This uses the per-view comparison from [AHa-3D](https://kevinxu02.github.io/real2sim-indoor-site/aha3d/)
+as a review method. Geometry and instance labels are still reviewed by
+the operator. Continue with [the paired walk](../../../docs/usage/g1-workspace.md#register-a-separate-walk).
