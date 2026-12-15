@@ -58,11 +58,23 @@ from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 
 
 class _FakeControl:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        reject_after: int | None = None,
+        reject_status: TrajectoryExecutionStatus = TrajectoryExecutionStatus.ESTOPPED,
+    ) -> None:
         self.trajectories: list[JointTrajectory] = []
         self.cancelled = 0
+        self.reject_after = reject_after
+        self.reject_status = reject_status
 
     def execute_trajectory(self, trajectory: JointTrajectory) -> TrajectoryExecutionResult:
+        if self.reject_after is not None and len(self.trajectories) >= self.reject_after:
+            return TrajectoryExecutionResult(
+                status=self.reject_status,
+                message="coordinator rejected trajectory",
+            )
         self.trajectories.append(trajectory)
         return TrajectoryExecutionResult(status=TrajectoryExecutionStatus.ACCEPTED)
 
@@ -1762,3 +1774,90 @@ def test_slowloris_hello_disconnects_and_frees_semaphore_slot(tmp_path: Path) ->
         server.stop()
         if srv_thread is not None:
             srv_thread.join(timeout=5.0)
+
+
+def test_replay_aborts_cleanly_when_coordinator_rejects_trajectory(tmp_path: Path) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    actor = LiveImitationModule(
+        joint_names=joint_names,
+        learner_address="127.0.0.1:1",
+        cameras=["external"],
+        bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+        max_step=[0.2, 0.2],
+        accel_limits=[300.0, 300.0],
+        rate=20.0,
+        chunk=5,
+        execute=4,
+        prefetch=1,
+        image_size=32,
+        task_config_path=str(tmp_path / "replay_reject_task.json"),
+    )
+    try:
+        # Prepare a recorded demo to replay.
+        demo_actions = [
+            np.array([0.05, -0.02], dtype=np.float32),
+            np.array([0.10, -0.04], dtype=np.float32),
+            np.array([0.15, -0.06], dtype=np.float32),
+        ]
+        actor._last_demo_actions = [action.copy() for action in demo_actions]
+        actor._last_demo_number = 1
+
+        # Case 1: coordinator rejects the very first replay command.
+        reject_immediately = _FakeControl(reject_after=0)
+        actor._control = reject_immediately
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        status = actor.replay_last()
+        assert status["phase"] == "REPLAY"
+        episode_first = actor._episode
+        assert episode_first is not None
+        assert actor._replay_idx == 0
+
+        actor._tick()
+
+        assert actor._replay_idx == 0
+        assert episode_first.pending is None
+        assert episode_first.rows == []
+        assert actor._episode is None
+        assert actor._phase == "READY"
+        assert actor._replay_of == -1
+        assert reject_immediately.cancelled == 1
+        assert "rejected" in actor.get_status()["message"].lower()
+
+        # Case 2: first replay command is accepted, second is rejected (start state unavailable).
+        reject_on_second = _FakeControl(
+            reject_after=1,
+            reject_status=TrajectoryExecutionStatus.START_STATE_UNAVAILABLE,
+        )
+        actor._control = reject_on_second
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        status = actor.replay_last()
+        assert status["phase"] == "REPLAY"
+        episode_second = actor._episode
+        assert episode_second is not None
+
+        actor._tick()
+        assert actor._replay_idx == 1
+        assert actor._phase == "REPLAY"
+        assert len(reject_on_second.trajectories) == 1
+
+        time.sleep(0.055)
+        _feed_obs(actor, joint_names, [0.05, -0.02])
+        actor._tick()
+
+        assert actor._replay_idx == 1
+        assert episode_second.pending is None
+        assert len(episode_second.rows) == 1
+        assert np.allclose(episode_second.rows[0]["action"], demo_actions[0])
+        assert actor._episode is None
+        assert actor._phase == "READY"
+        assert actor._replay_of == -1
+        assert reject_on_second.cancelled == 1
+        assert "rejected" in actor.get_status()["message"].lower()
+
+        # Calling mark_success after an aborted replay must not enqueue any broken episode.
+        after_save = actor.mark_success()
+        assert after_save["phase"] == "READY"
+        assert after_save["pending_uploads"] == 0
+        assert actor._saved_history == []
+    finally:
+        actor.stop()

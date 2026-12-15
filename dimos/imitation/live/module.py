@@ -1553,6 +1553,10 @@ class LiveImitationModule(Module):
                     return
                 cmd = self._last_demo_actions[self._replay_idx]
                 if not self._send_target(snap["qpos"], cmd):
+                    logger.warning(
+                        "aborting replay after coordinator rejected trajectory",
+                        replay_idx=self._replay_idx,
+                    )
                     self._control.cancel_trajectory()
                     self._committed.clear()
                     self._inflight = None

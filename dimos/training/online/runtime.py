@@ -67,6 +67,7 @@ class OnlineRuntimeConfig:
     include_policy: bool = False
     human_weight: int = 4
     policy_mask_s: float = 1.5
+    frozen: bool = False
 
 
 class InferenceGate:
@@ -238,12 +239,21 @@ class OnlineChunkRuntime:
         self.infer_amp_dtype = _resolve_amp_dtype(self.infer_device, config.precision)
         self.amp_dtype = self.train_amp_dtype
 
+        self.frozen = bool(config.frozen)
         self.model.prepare_device(self.train_device)
+        if self.frozen:
+            self.model.eval()
         set_norm = getattr(self.model, "set_norm", None)
         if callable(set_norm):
             set_norm(norm)
-        self.optimizers = self.model.make_optimizers()
-        use_scaler = self.train_device.type == "cuda" and self.train_amp_dtype == torch.float16
+        self.optimizers: dict[str, torch.optim.Optimizer] = (
+            {} if self.frozen else self.model.make_optimizers()
+        )
+        use_scaler = (
+            not self.frozen
+            and self.train_device.type == "cuda"
+            and self.train_amp_dtype == torch.float16
+        )
         self.scaler = GradScaler("cuda", enabled=use_scaler)
 
         self.infer_model: OnlineModelSpec = (
@@ -281,6 +291,7 @@ class OnlineChunkRuntime:
             train_device=str(self.train_device),
             infer_device=str(self.infer_device),
             split_devices=self.split_devices,
+            frozen=self.frozen,
             amp=str(self.train_amp_dtype),
             batch=config.batch,
             micro=config.micro,
@@ -328,6 +339,10 @@ class OnlineChunkRuntime:
                 "velocity": zeros_qpos,
             },
         )
+        if self.frozen:
+            if self.infer_device.type == "cuda":
+                torch.cuda.synchronize(self.infer_device)
+            return
         micro = min(self.config.micro, 4) if self.train_device.type == "cpu" else self.config.micro
         dummy: dict[str, NDArray[Any]] = {
             "images": np.zeros((micro, height, width, channels), dtype=np.uint8),
@@ -433,7 +448,7 @@ class OnlineChunkRuntime:
                 .numpy()
                 .astype(np.float64)
             )
-            if not self.split_devices:
+            if not self.split_devices and not self.frozen:
                 self.infer_model.train()
             return raw_np
 
@@ -478,7 +493,7 @@ class OnlineChunkRuntime:
 
     def train_block(self, updates: int | None = None) -> dict[str, float | int] | None:
         """Run ``updates`` optimizer steps, returning throughput and loss metrics."""
-        if len(self.rows) < self.config.min_rows:
+        if self.frozen or len(self.rows) < self.config.min_rows:
             return None
         n_updates = self.config.updates if updates is None else updates
         start = time.perf_counter()
@@ -501,6 +516,8 @@ class OnlineChunkRuntime:
         }
 
     def step(self, batch: dict[str, NDArray[Any]]) -> float:
+        if self.frozen:
+            raise RuntimeError("cannot run training step on a frozen OnlineChunkRuntime")
         total_samples = len(next(iter(batch.values())))
         micro = min(self.config.micro, total_samples)
         with self.gpu_lock:
@@ -573,26 +590,28 @@ class OnlineChunkRuntime:
             return dst
 
     def load_checkpoint(self, path: Path, *, weights_only_init: bool = False) -> bool:
-        """Load trainable weights (and optimizer states unless ``weights_only_init=True``)."""
+        """Load trainable weights (and optimizer states unless frozen or ``weights_only_init=True``)."""
         if not path.exists():
             return False
-        ckpt = torch.load(path, map_location=self.train_device, weights_only=False)
+        skip_optimizers = self.frozen or weights_only_init
+        map_location: torch.device | str = "cpu" if skip_optimizers else self.train_device
+        ckpt = torch.load(path, map_location=map_location, weights_only=False)
         model_state = ckpt["model"] if "model" in ckpt else ckpt
         with self.gpu_lock:
             self.model.load_trainable_state_dict(model_state)
             set_norm = getattr(self.model, "set_norm", None)
             if callable(set_norm):
                 set_norm(self.norm)
-            if not weights_only_init:
+            if self.frozen:
+                self.model.eval()
+            if not skip_optimizers:
                 saved_opts = ckpt.get("optimizers", {})
                 for name, opt in self.optimizers.items():
                     if name in saved_opts:
                         opt.load_state_dict(saved_opts[name])
                     elif name in ckpt:
                         opt.load_state_dict(ckpt[name])
-                self.updates = int(ckpt.get("updates", 0))
-            else:
-                self.updates = 0
+            self.updates = 0 if weights_only_init else int(ckpt.get("updates", 0))
         if self.split_devices:
             self._sync_infer_replica()
         return True

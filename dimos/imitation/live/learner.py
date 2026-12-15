@@ -257,6 +257,7 @@ class LiveLearnerServer:
             infer_device=self.config.infer_device,
             train_device=self.config.train_device,
             sync_every=self.config.sync_every,
+            frozen=self.config.frozen,
         )
 
     def _require_frozen_checkpoint(self) -> None:
@@ -320,16 +321,17 @@ class LiveLearnerServer:
             with self._lock:
                 if self._stop.is_set() or self.algo is not None:
                     return
-                for entry in self.ledger:
-                    if self._stop.is_set():
-                        return
-                    if entry.get("outcome") == "success":
-                        ep = load_episode(self.run_dir / "episodes" / entry["file"])
-                        algo.add_episode(ep)
-                    else:
-                        algo.add_episode(
-                            {"attrs": {"outcome": entry.get("outcome", "")}, "human": []}
-                        )
+                if not self.config.frozen:
+                    for entry in self.ledger:
+                        if self._stop.is_set():
+                            return
+                        if entry.get("outcome") == "success":
+                            ep = load_episode(self.run_dir / "episodes" / entry["file"])
+                            algo.add_episode(ep)
+                        else:
+                            algo.add_episode(
+                                {"attrs": {"outcome": entry.get("outcome", "")}, "human": []}
+                            )
                 if self._stop.is_set():
                     return
                 self.algo = algo
@@ -356,6 +358,8 @@ class LiveLearnerServer:
             self._starting = False
 
     def _train_loop(self) -> None:
+        if self.config.frozen:
+            return
         last_save = time.monotonic()
         blocks = 0
         while not self._stop.is_set():
@@ -735,7 +739,7 @@ class LiveLearnerServer:
             ep_path.unlink(missing_ok=True)
             ledger_bytes = "".join(json.dumps(item) + "\n" for item in self.ledger).encode("utf-8")
             save_bytes_atomic(self.run_dir / "episodes.jsonl", ledger_bytes)
-            if self.algo is not None:
+            if self.algo is not None and not self.config.frozen:
                 self.algo.pop_last_episode()
                 self.status = {**self.status, "rows": self.algo.num_rows}
             return {**self._state(), "discarded": removed["file"]}

@@ -271,12 +271,16 @@ def test_registry_resolves_builtins_and_external_factory() -> None:
         build_learner("nonexistent_backend", _tiny_spec(), _tiny_norm(), cfg)
 
 
-def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(tmp_path: Path) -> None:
+def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import json
     import threading
     import time
 
     from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer
+
+    monkeypatch.setattr(LiveLearnerServer, "_train_loop", lambda _self: None)
 
     spec = _tiny_spec()
     norm = _tiny_norm()
@@ -292,7 +296,7 @@ def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(tmp_path
             port=0,
             token="sync-tok",
             backend="residual",
-            frozen=True,
+            frozen=False,
             batch=4,
             micro=4,
             updates=2,
@@ -709,7 +713,9 @@ def test_remote_weight_sync_rejects_plaintext_non_loopback(monkeypatch: pytest.M
         local_runtime.close()
 
 
-def test_remote_weight_sync_transfers_weights_over_tls(tmp_path: Path) -> None:
+def test_remote_weight_sync_transfers_weights_over_tls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import json
     import shutil
     import ssl
@@ -718,6 +724,8 @@ def test_remote_weight_sync_transfers_weights_over_tls(tmp_path: Path) -> None:
     import time
 
     from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer
+
+    monkeypatch.setattr(LiveLearnerServer, "_train_loop", lambda _self: None)
 
     openssl_bin = shutil.which("openssl")
     if openssl_bin is None:
@@ -762,7 +770,7 @@ def test_remote_weight_sync_transfers_weights_over_tls(tmp_path: Path) -> None:
             port=0,
             token="tls-tok",
             backend="residual",
-            frozen=True,
+            frozen=False,
             batch=4,
             micro=4,
             updates=2,
@@ -817,3 +825,110 @@ def test_remote_weight_sync_transfers_weights_over_tls(tmp_path: Path) -> None:
         srv.stop()
         if srv_thread is not None:
             srv_thread.join(timeout=5.0)
+
+
+def test_online_chunk_runtime_frozen_skips_backward_and_optimizers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import time
+
+    from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer
+
+    spec = _tiny_spec()
+    norm = _tiny_norm()
+
+    # 1. Produce a real trained checkpoint containing optimizer states.
+    train_dir = tmp_path / "trained_run"
+    train_dir.mkdir()
+    train_cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=2, device="cpu", precision="fp32")
+    train_runtime = build_learner("residual", spec, norm, train_cfg)
+    assert isinstance(train_runtime, OnlineChunkRuntime)
+    try:
+        train_runtime.add_episode(_tiny_episode(rows=10))
+        stats = train_runtime.train_block(updates=2)
+        assert stats is not None and stats["updates"] == 2
+        ckpt_path = train_runtime.save_checkpoint(train_dir)
+    finally:
+        train_runtime.close()
+
+    # 2. Frozen OnlineChunkRuntime must never call model.loss() or make_optimizers().
+    frozen_model = FrozenBaseResidualModel((16, 16, 3), dim=3, horizon=5)
+
+    def _forbid_loss(*_args: Any, **_kwargs: Any) -> torch.Tensor:
+        raise AssertionError("must not call loss/backward in frozen mode")
+
+    def _forbid_make_optimizers(*_args: Any, **_kwargs: Any) -> dict[str, torch.optim.Optimizer]:
+        raise AssertionError("must not allocate optimizers in frozen mode")
+
+    monkeypatch.setattr(frozen_model, "loss", _forbid_loss)
+    monkeypatch.setattr(frozen_model, "make_optimizers", _forbid_make_optimizers)
+
+    frozen_cfg = OnlineRuntimeConfig(
+        batch=4, micro=4, updates=2, device="cpu", precision="fp32", frozen=True
+    )
+    frozen_runtime = OnlineChunkRuntime(frozen_model, spec, norm, frozen_cfg)
+    try:
+        assert frozen_runtime.frozen is True
+        assert frozen_runtime.optimizers == {}
+        assert frozen_model.training is False
+
+        actions, info = frozen_runtime.infer(
+            {"delay": 0, "smoothing": "poly2"}, _dummy_infer_arrays()
+        )
+        assert actions.shape == (4, 3)
+        assert np.isfinite(actions).all()
+        assert info["updates"] == 0
+        assert frozen_model.training is False
+
+        frozen_runtime.add_episode(_tiny_episode(rows=10))
+        assert frozen_runtime.train_block(updates=1) is None
+
+        assert frozen_runtime.load_checkpoint(ckpt_path) is True
+        assert frozen_runtime.updates == 2
+        assert frozen_runtime.optimizers == {}
+        assert frozen_model.training is False
+
+        saved_frozen_dir = tmp_path / "frozen_saved"
+        saved_frozen_dir.mkdir()
+        saved_frozen_ckpt = frozen_runtime.save_checkpoint(saved_frozen_dir)
+        saved_payload = torch.load(saved_frozen_ckpt, map_location="cpu", weights_only=False)
+        assert saved_payload["optimizers"] == {}
+        assert saved_payload["updates"] == 2
+    finally:
+        frozen_runtime.close()
+
+    # 3. LiveLearnerServer(frozen=True) forwards frozen=True and never runs backward or training.
+    (train_dir / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    (train_dir / "norm.json").write_text(json.dumps(norm), encoding="utf-8")
+    monkeypatch.setattr(FrozenBaseResidualModel, "loss", _forbid_loss)
+    monkeypatch.setattr(FrozenBaseResidualModel, "make_optimizers", _forbid_make_optimizers)
+
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=train_dir,
+            host="127.0.0.1",
+            port=0,
+            backend="residual",
+            frozen=True,
+            batch=4,
+            micro=4,
+            updates=2,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    try:
+        deadline = time.monotonic() + 15.0
+        while server.algo is None and time.monotonic() < deadline:
+            assert server._start_error is None, server._start_error
+            time.sleep(0.05)
+        assert server.algo is not None
+        assert isinstance(server.algo, OnlineChunkRuntime)
+        assert server.algo.frozen is True
+        assert server.algo.optimizers == {}
+        assert server.algo.updates == 2
+        assert server._train_thread is None
+        server._train_loop()
+    finally:
+        server.stop()
