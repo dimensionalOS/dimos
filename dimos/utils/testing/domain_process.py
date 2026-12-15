@@ -27,8 +27,8 @@ def run_in_workspace(
     args: list[str], *, cwd: Path, env: dict[str, str] | None = None, timeout: float = 45
 ) -> subprocess.CompletedProcess[str]:
     environment = {
-        k: os.environ[k]
-        for k in (
+        key: os.environ[key]
+        for key in (
             "PATH",
             "LANG",
             "LC_ALL",
@@ -38,7 +38,7 @@ def run_in_workspace(
             "ZENOH_SCOUT_ADDR",
             "DIMOS_PYTEST_RUN_ID",
         )
-        if k in os.environ
+        if key in os.environ
     }
     environment.update(
         HOME=str(cwd),

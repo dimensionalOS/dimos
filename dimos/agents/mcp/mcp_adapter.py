@@ -50,9 +50,10 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _same_endpoint(url_a: str, url_b: str) -> bool:
-    a, b = urlsplit(url_a), urlsplit(url_b)
-    return a.port == b.port and (
-        a.hostname == b.hostname or {a.hostname, b.hostname} <= _LOOPBACK_HOSTS
+    first_url, second_url = urlsplit(url_a), urlsplit(url_b)
+    return first_url.port == second_url.port and (
+        first_url.hostname == second_url.hostname
+        or {first_url.hostname, second_url.hostname} <= _LOOPBACK_HOSTS
     )
 
 
