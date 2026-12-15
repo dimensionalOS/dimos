@@ -179,8 +179,11 @@ bin/check-packages /tmp/dimos-packages
 
 The folder has to be new or empty. It receives the sdists, the wheels and
 `wheel-files.json`, the files of each wheel. The script needs `uv` and the network. It
-takes about a minute once pip has the downloads in its cache. The smoke test of core starts
-dimos, so stop a running dimos first.
+takes about a minute once pip has the downloads in its cache.
+
+The installed code gets none of your dimos settings: no environment variable but `HOME`
+and `PATH`, an empty config folder and a bus of its own. A dimos that runs on the same
+machine does not disturb it.
 
 1. It builds each package with `uv build --no-sources`: the sdist, the wheel from the sdist
    and the wheel from the tree. Both wheels must list the same files.
@@ -188,8 +191,8 @@ dimos, so stop a running dimos first.
    file, a crate or a docs page. The wheel of `dimos-core` holds the class of every message
    definition.
 3. It installs each wheel with pip into a fresh virtual environment outside the checkout.
-   Sibling packages come from the built wheels, everything else from PyPI. `pip check` must
-   pass.
+   Sibling packages come from the built wheels, even when PyPI has the same version.
+   Everything else comes from PyPI. `pip check` must pass.
 4. It imports every module of the wheel, each in a process of its own. A module may fail
    only when `optional_modules.txt` lists it with the module it misses, such as
    `dimos.protocol.pubsub.impl.ddspubsub cyclonedds`. A listed module that imports fails
@@ -201,7 +204,8 @@ dimos, so stop a running dimos first.
    public package has one.
 7. With `--previous <wheel-files.json>` it compares the wheels with those of the last
    release (rule 10). A file that left a wheel may only sit in a wheel that requires its
-   old owner. The job takes the lists from the assets of the last release.
+   old owner on every platform and without an extra. The job takes the lists from the
+   assets of the last release.
 
 When step 4 fails, the module imports something that the package does not declare. Declare
 the library in the `pyproject.toml` of the package, or import it inside the function that
