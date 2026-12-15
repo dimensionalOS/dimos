@@ -18,7 +18,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 from statistics import fmean
@@ -29,6 +31,7 @@ from typing import Literal
 from filelock import FileLock, Timeout
 from pydantic import AliasChoices, BaseModel, Field, FiniteFloat, JsonValue
 
+from dimos.autoresearch.artifact import digest
 from dimos.autoresearch.storage import artifact_path, read_manifest, read_trials, write_text
 
 Split = Literal["dev", "heldout"]
@@ -40,6 +43,10 @@ class Budget(BaseModel):
     max_candidates: int = Field(default=15, gt=0)
     dev_trials: int = Field(default=5, gt=0)
     heldout_trials: int = Field(default=10, gt=0)
+    max_attempts: int | None = Field(default=None, gt=0)
+    max_wall_seconds: FiniteFloat | None = Field(default=None, gt=0)
+    max_cpu_seconds: FiniteFloat | None = Field(default=None, gt=0)
+    max_recoveries: int | None = Field(default=None, ge=0)
 
 
 class SessionInfo(BaseModel):
@@ -65,6 +72,7 @@ class Trial(BaseModel):
     directory: Path
     split: Split
     index: int
+    remaining_seconds: FiniteFloat | None = Field(default=None, gt=0)
 
 
 class Evaluation(BaseModel):
@@ -89,8 +97,44 @@ class Attempt(BaseModel):
     started_at: FiniteFloat
     wall_seconds: FiniteFloat | None = None
     session_cpu_seconds: FiniteFloat | None = None
+    child_cpu_seconds: FiniteFloat | None = None
     error: str | None = None
     recovery_note: str | None = None
+
+
+class Usage(BaseModel):
+    """Local accounting across all attempts, including failed ones.
+
+    Child CPU covers reaped subprocesses on POSIX. Remote jobs and accelerator
+    use must be reported by the evaluator, never inferred from wall time.
+    """
+
+    attempts: int
+    recoveries: int
+    wall_seconds: float
+    cpu_seconds: float
+    unknown_wall: int
+    unknown_cpu: int
+
+    def remaining(self, budget: Budget) -> float | None:
+        """Admission check before starting the next evaluation."""
+        if budget.max_attempts is not None and self.attempts >= budget.max_attempts:
+            raise RuntimeError("Attempt budget spent")
+        if budget.max_recoveries is not None and self.recoveries > budget.max_recoveries:
+            raise RuntimeError("Recovery budget exceeded")
+        if budget.max_cpu_seconds is not None:
+            if self.unknown_cpu or os.name != "posix":
+                raise RuntimeError("Cannot enforce CPU budget with incomplete accounting")
+            if self.cpu_seconds >= budget.max_cpu_seconds:
+                raise RuntimeError("CPU budget spent")
+        if budget.max_wall_seconds is None:
+            return None
+        if self.unknown_wall:
+            raise RuntimeError("Cannot enforce time budget with incomplete accounting")
+        remaining = budget.max_wall_seconds - self.wall_seconds
+        if remaining <= 0:
+            raise RuntimeError("Time budget spent")
+        return remaining
 
 
 class CandidateScore(BaseModel):
@@ -145,7 +189,13 @@ class Session:
         return path
 
     def artifact(self, candidate: int) -> Path:
-        return artifact_path(self.candidate_dir(candidate))
+        directory = self.candidate_dir(candidate)
+        path = artifact_path(directory)
+        pin = directory / "artifact.sha256"
+        # Legacy sessions predate the pin. Do not retrospectively certify them.
+        if pin.exists() and digest(path) != pin.read_text().strip():
+            raise ValueError(f"Candidate {candidate} artifact digest changed")
+        return path
 
     def hypothesis(self, candidate: int) -> str:
         return (self.candidate_dir(candidate) / "hypothesis.md").read_text()
@@ -171,6 +221,7 @@ class Session:
                 (path / "artifact-name").write_text(filename)
                 artifact.write_bytes(content)
                 artifact.chmod(0o444)
+                (path / "artifact.sha256").write_text(hashlib.sha256(content).hexdigest())
                 (path / "hypothesis.md").write_text(hypothesis)
                 (path / "results.json").write_text("[]")
                 path.rename(candidates / f"{number:02d}")
@@ -186,6 +237,21 @@ class Session:
             Attempt.model_validate_json(path.read_text())
             for path in sorted((self.candidate_dir(candidate) / "trials").glob("*/attempt.json"))
         ]
+
+    def usage(self) -> Usage:
+        attempts = [a for c in self.candidates() for a in self.attempts(c)]
+        return Usage(
+            attempts=len(attempts),
+            recoveries=sum(a.status == "recovered" for a in attempts),
+            wall_seconds=sum(a.wall_seconds or 0 for a in attempts),
+            cpu_seconds=sum(
+                (a.session_cpu_seconds or 0) + (a.child_cpu_seconds or 0) for a in attempts
+            ),
+            unknown_wall=sum(a.wall_seconds is None for a in attempts),
+            unknown_cpu=sum(
+                a.session_cpu_seconds is None or a.child_cpu_seconds is None for a in attempts
+            ),
+        )
 
     def confirm_recovery(self, candidate: int, directory: Path, note: str) -> None:
         """Record confirmed stop/reset evidence before retrying an interrupted action.
@@ -252,7 +318,7 @@ class Session:
     def freeze(self, candidate: int) -> None:
         """Commit to one candidate. Repeating the same choice permits resuming evaluation."""
         with self._exclusive_run(), FileLock(self.dir / ".session.lock"):
-            self.candidate_dir(candidate)
+            self.artifact(candidate)
             info = self.info()
             if info.frozen_candidate == candidate:
                 return
@@ -296,6 +362,7 @@ class Session:
             try:
                 records = self.results(candidate)
                 for index in pending:
+                    remaining = self.usage().remaining(info.budget)
                     if on_trial is not None:
                         on_trial(index)
                     directory = base / "trials" / f"{split}-{index:02d}"
@@ -312,21 +379,30 @@ class Session:
                         directory=directory,
                         split=split,
                         index=index,
+                        remaining_seconds=remaining,
                     )
                     attempt = Attempt(trial=trial, status="running", started_at=time.time())
                     receipt = directory / "attempt.json"
                     write_text(receipt, attempt.model_dump_json(indent=2))
+                    children = os.times()
                     started, cpu_started = time.monotonic(), time.process_time()
                     try:
                         measurement = evaluator(trial)
+                        self.artifact(candidate)  # Refuse a result after a payload mutation.
                     except BaseException as exc:
                         attempt.status = "failed"
                         attempt.error = f"{type(exc).__name__}: {exc}"
                         raise
                     finally:
                         attempt.wall_seconds = time.monotonic() - started
-                        # Parent/session CPU only; evaluator subprocess/GPU cost
-                        # belongs in Evaluation.evidence, never inferred here.
+                        if os.name == "posix":
+                            end = os.times()
+                            attempt.child_cpu_seconds = (
+                                end.children_user
+                                - children.children_user
+                                + end.children_system
+                                - children.children_system
+                            )
                         attempt.session_cpu_seconds = time.process_time() - cpu_started
                         write_text(receipt, attempt.model_dump_json(indent=2))
                     records.append(

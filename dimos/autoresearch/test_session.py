@@ -209,3 +209,52 @@ def test_abrupt_exit_leaves_a_receipt_that_blocks_replay(session):
     assert attempt.status == "running"
     with pytest.raises(RuntimeError, match="Unresolved evaluation"):
         Session(session.dir).evaluate(candidate, "dev", lambda _: Evaluation(score=1))
+
+
+def test_changed_candidate_cannot_be_frozen_or_scored(session: Session) -> None:
+    number = session.submit("policy", b"before", "baseline")
+
+    def mutate(trial: Trial) -> Evaluation:
+        trial.artifact.chmod(0o644)
+        trial.artifact.write_bytes(b"after")
+        return Evaluation(score=1)
+
+    with pytest.raises(ValueError, match="digest changed"):
+        session.evaluate(number, "dev", mutate)
+    assert not session.results(number)
+    assert session.attempts(number)[0].status == "failed"
+    with pytest.raises(ValueError, match="digest changed"):
+        session.freeze(number)
+
+
+def test_retries_consume_the_same_budget_across_restarts(tmp_path: Path) -> None:
+    session = Session.create(
+        tmp_path,
+        SessionInfo(
+            task="test",
+            metric="score",
+            experiment="test",
+            budget=Budget(max_attempts=2, max_wall_seconds=20, dev_trials=2),
+        ),
+    )
+    number = session.submit("answer", b"42", "first")
+
+    def fail(trial: Trial) -> Evaluation:
+        assert trial.remaining_seconds == 20
+        raise RuntimeError("lost device")
+
+    with pytest.raises(RuntimeError, match="lost device"):
+        session.evaluate(number, "dev", fail)
+    session.confirm_recovery(
+        number, session.attempts(number)[0].trial.directory, "simulation reset"
+    )
+
+    def done(trial: Trial) -> Evaluation:
+        assert trial.remaining_seconds is not None and 0 < trial.remaining_seconds < 20
+        return Evaluation(score=1)
+
+    with pytest.raises(RuntimeError, match="Attempt budget"):
+        Session(tmp_path).evaluate(number, "dev", done)
+    assert session.usage().attempts == 2
+    assert session.usage().recoveries == 1
+    assert len(session.results(number)) == 1

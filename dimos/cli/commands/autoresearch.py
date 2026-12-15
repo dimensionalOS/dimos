@@ -47,6 +47,10 @@ def init(
     candidates: Annotated[int, typer.Option(min=1)] = 15,
     dev_trials: Annotated[int, typer.Option(min=1)] = 5,
     heldout_trials: Annotated[int, typer.Option(min=1)] = 10,
+    max_attempts: Annotated[int | None, typer.Option(min=1)] = None,
+    max_wall_seconds: Annotated[float | None, typer.Option(min=0.001)] = None,
+    max_cpu_seconds: Annotated[float | None, typer.Option(min=0.001)] = None,
+    max_recoveries: Annotated[int | None, typer.Option(min=0)] = None,
     timeout: Annotated[
         float, typer.Option(help="Seconds per evaluator invocation", min=0.001)
     ] = 120,
@@ -70,7 +74,13 @@ def init(
         direction="minimize" if minimize else "maximize",
         settings=backend.model_dump(mode="json"),
         budget=Budget(
-            max_candidates=candidates, dev_trials=dev_trials, heldout_trials=heldout_trials
+            max_candidates=candidates,
+            dev_trials=dev_trials,
+            heldout_trials=heldout_trials,
+            max_attempts=max_attempts,
+            max_wall_seconds=max_wall_seconds,
+            max_cpu_seconds=max_cpu_seconds,
+            max_recoveries=max_recoveries,
         ),
     )
     session = Session.create(session_dir, info)
@@ -132,6 +142,7 @@ def status(session_dir: Path) -> None:
         json.dumps(
             dict(
                 session=session.info().model_dump(mode="json"),
+                usage=session.usage().model_dump(),
                 leaderboard=[s.model_dump() for s in session.leaderboard()],
                 notes=[str(path) for path in session.library()],
                 unresolved_attempts=[

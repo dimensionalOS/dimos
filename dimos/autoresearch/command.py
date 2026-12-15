@@ -40,6 +40,7 @@ class CommandEvaluator(BaseModel):
         return cls.model_validate(info.settings)
 
     def __call__(self, trial: Trial) -> Evaluation:
+        timeout = min(self.timeout_s, trial.remaining_seconds or self.timeout_s)
         log = trial.directory / "stderr.log"
         output = trial.directory / "evaluation.json"
         with log.open("wb") as stderr, output.open("w+b") as stdout:
@@ -52,7 +53,9 @@ class CommandEvaluator(BaseModel):
                 start_new_session=True,
             )
             try:
-                process.communicate(trial.model_dump_json().encode(), timeout=self.timeout_s)
+                process.communicate(
+                    trial.model_dump_json(exclude_none=True).encode(), timeout=timeout
+                )
             except BaseException:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
