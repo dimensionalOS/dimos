@@ -192,7 +192,7 @@ class M20ControllerConfig(NativeModuleConfig):
     shutdown_timeout: float = 15.0
     source_dir: str | None = "dimos/robot/deeprobotics/m20/controller/rust"
     executable: str = "result/bin/m20_controller_module"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-m20-controller"
     stdin_config: bool = True
     # frame_id is a NativeModuleConfig field the native config needs too
     base_fields: frozenset[str] = frozenset({"frame_id"})

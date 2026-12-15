@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 class FiducialDetectorConfig(NativeModuleConfig, TfModuleConfig):
     source_dir: str | None = "dimos/perception/fiducial/rust"
     executable: str = "result/bin/fiducial_detector"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-fiducial-detector"
     stdin_config: bool = True
 
     # Side of the tags' black square

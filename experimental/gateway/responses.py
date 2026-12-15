@@ -130,6 +130,8 @@ class ChoiceOption(Body):
     description: str | None
     modules: list[ChoiceModule]
     choices: list[Choice]
+    # annotations.yaml abilities picking it gives: its modules' and its nested choices' options'
+    abilities: list[str]
 
 
 class Choice(Body):
@@ -239,7 +241,7 @@ class BlueprintFields(Body, total=False):
     optional_dependency: bool | None
     suggested_extras: list[str]
     scanned_at: str | None
-    # annotations.yaml abilities it has: its modules'
+    # annotations.yaml abilities it has under some pick of its choices: its modules' and every option's
     abilities: list[str]
     # its ChoiceAtoms, labelled by annotations.yaml
     choices: list[Choice]
@@ -257,6 +259,9 @@ class BlueprintDetail(BlueprintFields, total=False):
     file: str | None
     line: int | None
     modules: list[BlueprintModule]
+    # the blueprint as its code wrote it, no choice applied, as YAML (the default) or, with ?format=json, as JSON
+    composition_yaml: str
+    composition: dict[str, Any]
     # set while it runs from another checkout: the one it was read from, or why that failed
     checkout: str | None
     checkoutError: str | None
@@ -278,6 +283,8 @@ ModuleFields = TypedDict(
         "name": str,
         "class": str,
         "doc": str,
+        # the traits a native launch line names for it ("tf", "hardware"), Python modules too
+        "traits": list[str],
         "inputs": list[PortType],
         "outputs": list[PortType],
         "robots": list[str],
@@ -294,12 +301,35 @@ class CatalogModule(ModuleFields, total=False):
     rpcs: list[str]
 
 
+class NativeBuild(Body):
+    """A native module's default build: its command (None to fetch a prebuilt), where it runs, the binary it makes and whether that binary is there (maybe stale)."""
+
+    command: str | None
+    cwd: str
+    executable: str
+    built: bool
+
+
 class ModuleDetail(ModuleFields, total=False):
-    """A module, the blueprints using it, and its RPCs."""
+    """A module, the blueprints using it, and its RPCs; `build` for a native module."""
 
     rpcs: list[Method]
     file: str | None
     line: int | None
+    build: NativeBuild
+
+
+class BaseUsd(Body):
+    """A hardware module's default USD, as it provides it: its files are named under `filesDir`, at /hardware_files/<that name>."""
+
+    usd: str
+    filesDir: str
+
+
+class HardwareFiles(Body):
+    """Each asked-for file base_usd names, base64; null for a name it doesn't have."""
+
+    files: dict[str, str | None]
 
 
 class ModuleList(Body, total=False):

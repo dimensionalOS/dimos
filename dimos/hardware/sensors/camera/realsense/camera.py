@@ -37,7 +37,7 @@ class RealSenseCameraConfig(NativeModuleConfig, DepthCameraConfig):
     source_dir: str | None = "dimos/hardware/sensors/camera/realsense/rust"
     executable: str = "result/bin/realsense_native"
     # Own flake: librealsense2 isn't in the root shell.
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-realsense"
     stdin_config: bool = True
     # The frame stem and its namespace cross to rust like any other field.
     base_fields: frozenset[str] = frozenset({"frame_id", "frame_id_prefix"})

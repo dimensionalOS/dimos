@@ -408,6 +408,11 @@ drone = [
     "pymavlink"
 ]
 
+# Luxonis OAK cameras (dimos/hardware/sensors/camera/oak/).
+oak = [
+    "depthai>=3.11,<4",
+]
+
 dds = [
     "cyclonedds>=11.1.0",
 ]
@@ -435,19 +440,15 @@ apriltag = [
 # Offline preparation only. Neither simulation nor live perception imports COLMAP.
 scene-video = ["av==16.1.0", "pycolmap==4.2.1"]
 
-# Offline scene-package cooking + loading: USD import (usd-core), convex
-# decomposition for collision (coacd), and mesh ops (trimesh). open3d is
-# already a core dependency. The Blender visual bake is an optional external
-# `blender` binary, not a wheel.
+# USD support for loading robot and scene assets.
 scene = [
-    "trimesh>=4.0.0",
-    "coacd>=1.0.0",
     "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
-    "usd-core>=26.11; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version >= '3.11'",
+    # 26.11 is the first usd-core with linux-aarch64 wheels, and only for Python 3.11 and up.
+    "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 
 all = [
-    "dimos[apriltag,cuda,drone,manipulation,misc,scene,unitree,webrtc]",
+    "dimos[apriltag,cuda,drone,manipulation,misc,oak,scene,unitree,webrtc]",
 ]
 
 [dependency-groups]
@@ -513,10 +514,6 @@ tests = [
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
     "dimos[apriltag,mapping,drone,cpu,learning]",
-    # Scene-cooking tests need these two from the `scene` extra. The full
-    # extra can't be included: usd-core has no Python 3.10 linux-aarch64 wheel.
-    "coacd>=1.0.0",
-    "trimesh>=4.0.0",
     # RoboPlan 0.7 splits its bindings into packages. The roboplan meta-package
     # in the manipulation extra includes core, RRT, Cartesian and TOPPRA.
     # Tests-only installs need core for native point-cloud Narrowphase queries.
@@ -833,6 +830,8 @@ module = [
     "cel_expr_python.*",
     "cyclonedds",
     "cyclonedds.*",
+    "depthai",
+    "depthai.*",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",
@@ -894,7 +893,6 @@ module = [
     "websocket",
     "xarm.*",
     "ament_index_python.*",
-    "coacd",
     "open3d",
     "open3d.*",
     "pycolmap",
@@ -966,6 +964,8 @@ ignore = [
     "uv.lock",
     # an evolved planner: one generated rust file, not hand-edited source
     "dimos/navigation/local_planner/rust/src/planner.rs",
+    # its provides' response schemas are generated from the gateway's OpenAPI (experimental/gateway/provides.py)
+    "dimos.yaml",
     "*/uv.lock",
     "*/package-lock.json",
     "Cargo.lock",

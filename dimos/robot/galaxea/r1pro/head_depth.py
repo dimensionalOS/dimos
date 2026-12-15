@@ -39,7 +39,9 @@ BASE_FRAME = R1ProLioConfig.model_fields["base_frame"].default
 class R1ProHeadDepthConfig(Depth2DepthCloudConfig, NativeModuleConfig):
     source_dir: str | None = "dimos/robot/galaxea/r1pro/floor_prior/rust"
     executable: str = "result/bin/r1pro_head_depth"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = (
+        "nix build -L -f ../../../../../../native/rust dimos-r1pro-floor-prior"
+    )
     # Which head cameras get depth; each one runs its own model.
     head_left: bool = True
     head_right: bool = False
