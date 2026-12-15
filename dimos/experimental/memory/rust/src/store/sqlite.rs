@@ -54,9 +54,9 @@ impl RecordingStore for SqliteRecordingStore {
 
 fn ensure_stream_tables(connection: &Connection, stream: &StreamConfig) -> Result<()> {
     validate_identifier(&stream.name)?;
-    let name = quote_identifier(&stream.name, "");
-    let blob = quote_identifier(&stream.name, "_blob");
-    let rtree = quote_identifier(&stream.name, "_rtree");
+    let name = quote_identifier(&stream.name, "")?;
+    let blob = quote_identifier(&stream.name, "_blob")?;
+    let rtree = quote_identifier(&stream.name, "_rtree")?;
     connection.execute_batch(&format!(
         r#"
         CREATE TABLE IF NOT EXISTS {name} (
@@ -77,7 +77,7 @@ fn ensure_stream_tables(connection: &Connection, stream: &StreamConfig) -> Resul
         "#
     ))?;
     if !stream.is_tf() {
-        let index = quote_identifier(&stream.name, "_tag_reception_ts");
+        let index = quote_identifier(&stream.name, "_tag_reception_ts")?;
         connection.execute(
             &format!(
                 "CREATE INDEX IF NOT EXISTS {index} ON {name}(json_extract(tags, '$.reception_ts'))"
@@ -89,7 +89,7 @@ fn ensure_stream_tables(connection: &Connection, stream: &StreamConfig) -> Resul
 }
 
 fn insert_observation(connection: &Connection, observation: &Observation) -> Result<()> {
-    let name = quote_identifier(&observation.stream.name, "");
+    let name = quote_identifier(&observation.stream.name, "")?;
     if observation.stream.is_tf() {
         connection.execute(
             &format!("INSERT INTO {name} (ts) VALUES (?1)"),
@@ -106,7 +106,7 @@ fn insert_observation(connection: &Connection, observation: &Observation) -> Res
     connection.execute(
         &format!(
             "INSERT INTO {} (id, data) VALUES (?1, ?2)",
-            quote_identifier(&observation.stream.name, "_blob")
+            quote_identifier(&observation.stream.name, "_blob")?
         ),
         params![id, observation.data],
     )?;
@@ -127,12 +127,18 @@ fn validate_identifier(name: &str) -> Result<()> {
 }
 
 /// `name` + `suffix` as an SQL identifier: double-quoted, with any `"` inside doubled, so no name can end the quote.
-pub(crate) fn quote_identifier(name: &str, suffix: &str) -> String {
-    format!(
+pub(crate) fn quote_identifier(name: &str, suffix: &str) -> Result<String> {
+    if name.contains('\0') || suffix.contains('\0') {
+        anyhow::bail!(
+            "table name {:?} contains a NUL byte",
+            format!("{name}{suffix}")
+        );
+    }
+    Ok(format!(
         "\"{}{}\"",
         name.replace('"', "\"\""),
         suffix.replace('"', "\"\"")
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -184,7 +190,14 @@ mod tests {
     }
 
     #[test]
-    fn quote_identifier_doubles_quotes() {
-        assert_eq!(quote_identifier(r#"a"b"#, "_blob"), r#""a""b_blob""#);
+    fn quote_identifier_doubles_quotes_and_refuses_nul() {
+        assert_eq!(
+            quote_identifier(r#"a"b/c"#, "_blob").unwrap(),
+            r#""a""b/c_blob""#
+        );
+        assert_eq!(
+            quote_identifier("foo\0bar", "").unwrap_err().to_string(),
+            r#"table name "foo\0bar" contains a NUL byte"#
+        );
     }
 }

@@ -928,8 +928,8 @@ mod tests {
         for (name, _, sent) in cases {
             let query = format!(
                 "SELECT ts, json_extract(tags, '$.reception_ts'), data FROM {} JOIN {} USING(id)",
-                crate::store::quote_identifier(name, ""),
-                crate::store::quote_identifier(name, "_blob")
+                crate::store::quote_identifier(name, "").unwrap(),
+                crate::store::quote_identifier(name, "_blob").unwrap()
             );
             let (source, received, stored): (f64, f64, Vec<u8>) = db
                 .query_row(&query, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
