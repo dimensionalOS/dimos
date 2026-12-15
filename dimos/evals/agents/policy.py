@@ -68,6 +68,9 @@ logger = setup_logger()
 
 class PolicySubjectConfig(SubjectConfig):
     modules: tuple[str, ...] = (POLICY_MODULE,)
+    policy_instance: str = Field(default=POLICY_INSTANCE, min_length=1)
+    """The policy module's instance name. For a blueprint that already has the module under
+    another name, set this and ``modules=[]``."""
     policy_path: str = Field(min_length=1)
     joint_names: tuple[str, ...] = Field(min_length=1)
     fps: float | None = Field(default=None, gt=0)
@@ -102,7 +105,7 @@ class PolicySubject(EvalSubject):
             "IMAGE_WIDTH": self.config.image_width,
             "IMAGE_HEIGHT": self.config.image_height,
         }
-        prefix = f"{config_key(POLICY_INSTANCE).upper()}__"
+        prefix = f"{config_key(self.config.policy_instance).upper()}__"
         return {prefix + name: str(value) for name, value in settings.items() if value is not None}
 
     def run(
@@ -158,14 +161,16 @@ class PolicySubject(EvalSubject):
             app = None
             try:
                 app = Dimos.connect(timeout=min(5.0, max(0.1, ready_by - time.monotonic())))
-                policy = app.find_module_by_spec(RolloutControlSpec, instance_name=POLICY_INSTANCE)
+                policy = app.find_module_by_spec(
+                    RolloutControlSpec, instance_name=self.config.policy_instance
+                )
                 return app, policy
             except (RuntimeError, LookupError, TimeoutError) as exc:
                 if app is not None:
                     app.stop()
                 last_error = exc
                 time.sleep(self.config.poll_s)
-        raise TimeoutError(f"no {POLICY_INSTANCE} in the running dimos: {last_error}")
+        raise TimeoutError(f"no {self.config.policy_instance} in the running dimos: {last_error}")
 
     def _prepare(self, policy: RolloutControlSpec, task: str, ready_by: float) -> RolloutStatus:
         refused = _call(policy.set_task, RPC_S, task)["last_error"]

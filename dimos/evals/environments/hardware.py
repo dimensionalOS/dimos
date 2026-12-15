@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from dimos.e2e_tests.dimos_cli_call import DimosCliCall
     from dimos.evals.agents.base import EvalSubject
     from dimos.evals.types import RunningEnvironment
+    from dimos.porcelain.dimos import Dimos
 
 logger = setup_logger()
 
@@ -94,16 +95,15 @@ class HardwareEnvironment(LiveEnvironment):
 
                     app = Dimos.connect(timeout=5.0)
                     try:
-                        if self.config.stop_tool is not None:
-                            getattr(app.skills, self.config.stop_tool)()
-                        if self.config.stop_rpc is not None:
-                            module, method = self.config.stop_rpc.split(".")
-                            status = getattr(app.get_module(module), method)()
-                            if isinstance(status, dict) and (
-                                status.get("active") or status.get("last_error")
-                            ):
-                                problem = status.get("last_error") or "still active"
-                                raise RuntimeError(f"{self.config.stop_rpc}: {problem}")
+                        # Each halt runs whatever the other did: one that fails must not skip it.
+                        problems: list[str] = []
+                        for halt in (self._halt_by_tool, self._halt_by_rpc):
+                            try:
+                                halt(app)
+                            except Exception as e:
+                                problems.append(f"{type(e).__name__}: {e}")
+                        if problems:
+                            raise RuntimeError("; ".join(problems))
                     finally:
                         app.stop()
                 except Exception as e:
@@ -114,3 +114,16 @@ class HardwareEnvironment(LiveEnvironment):
                     )
         finally:
             super().stop()
+
+    def _halt_by_tool(self, app: Dimos) -> None:
+        if self.config.stop_tool is not None:
+            getattr(app.skills, self.config.stop_tool)()
+
+    def _halt_by_rpc(self, app: Dimos) -> None:
+        if self.config.stop_rpc is None:
+            return
+        module, method = self.config.stop_rpc.split(".")
+        status = getattr(app.get_module(module), method)()
+        if isinstance(status, dict) and (status.get("active") or status.get("last_error")):
+            problem = status.get("last_error") or "still active"
+            raise RuntimeError(f"{self.config.stop_rpc}: {problem}")

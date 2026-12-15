@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pytest
 from pytest_mock import MockerFixture
@@ -27,6 +27,10 @@ from dimos.evals.agents.policy import LAUNCH_TASK, STATUS_FILE, PolicySubject
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.types import RunningEnvironment
 from dimos.imitation.policy.lerobot.module import RolloutStatus
+
+if TYPE_CHECKING:
+    from dimos.imitation.policy.lerobot.module import RolloutControlSpec
+    from dimos.porcelain.dimos import Dimos
 
 StopOutcome = Literal["stopped", "still_active", "cancel_failed", "raises"]
 
@@ -45,8 +49,7 @@ def _status(**overrides: Any) -> RolloutStatus:
         "chunks_accepted": 0,
         "last_error": None,
     }
-    status.update(overrides)  # type: ignore[typeddict-item]
-    return status
+    return cast("RolloutStatus", {**status, **overrides})
 
 
 class FakePolicy:
@@ -138,7 +141,11 @@ class FakeApp:
 
 
 def _subject(policy: FakePolicy, app: FakeApp, **config: Any) -> PolicySubject:
-    subject = PolicySubject(
+    class Connected(PolicySubject):
+        def _connect(self, ready_by: float) -> tuple[Dimos, RolloutControlSpec]:
+            return cast("tuple[Dimos, RolloutControlSpec]", (app, policy))
+
+    return Connected(
         **{
             "policy_path": "ckpt",
             "joint_names": JOINTS,
@@ -148,8 +155,6 @@ def _subject(policy: FakePolicy, app: FakeApp, **config: Any) -> PolicySubject:
             **config,
         }
     )
-    subject._connect = lambda deadline: (app, policy)  # type: ignore[method-assign]
-    return subject
 
 
 def test_module_env_configures_the_launched_policy_module() -> None:
@@ -162,6 +167,12 @@ def test_module_env_configures_the_launched_policy_module() -> None:
         "LEROBOTPOLICYMODULE__FPS": "15.0",
         "LEROBOTPOLICYMODULE__DEVICE": "cuda",
     }
+
+
+def test_module_env_follows_the_policy_instance_name() -> None:
+    subject = PolicySubject(policy_path="ckpt", joint_names=JOINTS, policy_instance="policy")
+
+    assert subject.module_env()["POLICY__POLICY_PATH"] == "ckpt"
 
 
 def test_live_environment_launches_with_the_subject_module_env() -> None:
@@ -297,10 +308,12 @@ class StalledStatus:
         raise TimeoutError("RPC call timed out")
 
 
-def test_a_stalled_status_call_does_not_hold_back_the_stop(tmp_path: Path) -> None:
+def test_a_stalled_status_call_does_not_hold_back_the_stop(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     policy, app = FakePolicy(), FakeApp()
     stalled = StalledStatus()
-    policy.rollout_status = stalled  # type: ignore[method-assign, assignment]
+    mocker.patch.object(policy, "rollout_status", stalled)
 
     trajectory = _subject(policy, app, rollout_s=30.0).run("pick", ENV, tmp_path, timeout_s=60.0)
 
