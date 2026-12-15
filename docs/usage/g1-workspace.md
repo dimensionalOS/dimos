@@ -279,7 +279,7 @@ camera never selects it. A calibration tied to another survey is rejected.
 
 ## Bind a reconstructed workspace
 
-Follow [measuring a task from video](/dimos/experimental/scene_cooking/VIDEO.md).
+Follow [measuring a task from video](/dimos/perception/survey/VIDEO.md).
 The video needs scale, held-out distances and independently marked views.
 The kit's optional walkaround cards use IDs 20 to 34. Use them only
 to measure the stationary scene. The fixed camera and the moving bodies
@@ -293,7 +293,7 @@ when geometry changes.
 
 ```python
 from pathlib import Path
-from dimos.experimental.scene_cooking.tabletop import fit_table
+from dimos.perception.survey.tabletop import fit_table
 from dimos.manipulation.grasping.tote import TransferRoles
 
 folder = Path("review")

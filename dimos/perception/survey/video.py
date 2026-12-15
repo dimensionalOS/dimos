@@ -31,7 +31,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
-from dimos.experimental.scene_cooking.landmarks import (
+from dimos.perception.survey.landmarks import (
     CameraView,
     MetricLength,
     MetricSurvey,
@@ -41,7 +41,7 @@ from dimos.experimental.scene_cooking.landmarks import (
     measure,
     review_regions,
 )
-from dimos.experimental.scene_cooking.tabletop import fit_table, project_fixture
+from dimos.perception.survey.tabletop import fit_table, project_fixture
 from dimos.manipulation.grasping.tote import TableFixture
 from dimos.perception.fiducial.marker_pose import create_aruco_detector
 

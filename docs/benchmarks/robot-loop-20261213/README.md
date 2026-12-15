@@ -12,7 +12,7 @@ Desktop and uses two independent sets of fresh starting states.
 
 ## Inspect the geometry
 
-Follow the [capture and landmark guide](/dimos/experimental/scene_cooking/VIDEO.md)
+Follow the [capture and landmark guide](/dimos/perception/survey/VIDEO.md)
 for new footage. We selected 45 views at 3 Hz, registered 45 with COLMAP,
 marked five manually and used the 940 mm front edge to set scale.
 One far corner was ambiguous. We removed that one observation after
@@ -27,7 +27,7 @@ export WORK="$(mktemp -d)"
 python - <<'PY'
 import json, os
 from pathlib import Path
-from dimos.experimental.scene_cooking.tabletop import fit_table
+from dimos.perception.survey.tabletop import fit_table
 
 spec = json.loads(Path("table_protocol.json").read_text())["table_fixture"]
 fixture = fit_table(Path("survey.json"), clear_interval_m=(-0.15, 0.06),

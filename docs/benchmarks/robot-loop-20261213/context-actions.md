@@ -867,7 +867,7 @@ placement, execution or recovery.
 **December 13 follow-up.** dimOS `40c5728725` and Spatial Desktop
 `ed6f5ea` add point selection and a bounded surface preview to this path.
 For the video-derived table, pass the reviewed `--kitchenliving.table-fixture`
-as described in the [survey guide](/dimos/experimental/scene_cooking/VIDEO.md).
+as described in the [survey guide](/dimos/perception/survey/VIDEO.md).
 The unmodified apartment and the measured table are separate scenes.
 
 1. Open Control, choose Room and arm. Walk with W, A, S, D, Q and E.

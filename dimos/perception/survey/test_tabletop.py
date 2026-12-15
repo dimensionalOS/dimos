@@ -20,8 +20,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from dimos.experimental.scene_cooking.landmarks import CameraView, Landmark, MetricSurvey
-from dimos.experimental.scene_cooking.tabletop import (
+from dimos.perception.survey.landmarks import CameraView, Landmark, MetricSurvey
+from dimos.perception.survey.tabletop import (
     DELIVERY,
     RIM,
     TABLE,

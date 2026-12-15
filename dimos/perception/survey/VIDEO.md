@@ -25,7 +25,7 @@ uv sync --extra scene-video --inexact --locked
 
 ```python
 from pathlib import Path
-from dimos.experimental.scene_cooking.video import extract_views, reconstruct, sha256
+from dimos.perception.survey.video import extract_views, reconstruct, sha256
 
 folder = Path("review")
 clip = extract_views(Path("walkthrough.mov"), folder)
@@ -61,9 +61,9 @@ so another installation can use other IDs. Choose actual image names
 and replace the example dimensions with measured lengths.
 
 ```python
-from dimos.experimental.scene_cooking.landmarks import MetricLength
-from dimos.experimental.scene_cooking.tabletop import DELIVERY, FLOOR, RIM, TABLE
-from dimos.experimental.scene_cooking.video import marker_review
+from dimos.perception.survey.landmarks import MetricLength
+from dimos.perception.survey.tabletop import DELIVERY, FLOOR, RIM, TABLE
+from dimos.perception.survey.video import marker_review
 
 markers = dict(enumerate((*TABLE, *RIM, *FLOOR, *DELIVERY), start=20))
 draft = marker_review(
@@ -102,7 +102,7 @@ views first. Replace the image names and pixels here with actual selections.
 
 ```python
 import cv2
-from dimos.experimental.scene_cooking.video import review_sheet
+from dimos.perception.survey.video import review_sheet
 
 anchors = {
     "rule_start": {"frame_00000003.jpg": (451, 320), "frame_00000103.jpg": (430, 335)},
@@ -134,7 +134,7 @@ alongside `cameras.json`. Illustrative data follows.
 ```
 
 ```python
-from dimos.experimental.scene_cooking.landmarks import measure
+from dimos.perception.survey.landmarks import measure
 
 survey = measure(folder)
 (folder / "survey.json").write_text(survey.model_dump_json(indent=2))
@@ -197,7 +197,7 @@ The long axis of this tote faces the operator. Supply only a range that
 you actually inspected for the whole swept tote and grippers.
 
 ```python
-from dimos.experimental.scene_cooking.tabletop import fit_table
+from dimos.perception.survey.tabletop import fit_table
 
 layout = fit_table(
     folder / "survey.json",
@@ -288,7 +288,7 @@ survey used by the fixture. A changed source or a frame already used
 to fit a point cannot provide a confirmation.
 
 ```python
-from dimos.experimental.scene_cooking.video import review_table
+from dimos.perception.survey.video import review_table
 
 for image in survey.image_errors_px:
     annotated = review_table(folder, image, layout)

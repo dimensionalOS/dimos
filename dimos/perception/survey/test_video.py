@@ -21,10 +21,10 @@ import numpy as np
 import pytest
 
 av = pytest.importorskip("av")
-from dimos.experimental.scene_cooking.landmarks import MetricLength, Reconstruction, Review, measure
-from dimos.experimental.scene_cooking.tabletop import RIM, TABLE, fit_table
-from dimos.experimental.scene_cooking.test_landmarks import cameras, project
-from dimos.experimental.scene_cooking.video import (
+from dimos.perception.survey.landmarks import MetricLength, Reconstruction, Review, measure
+from dimos.perception.survey.tabletop import RIM, TABLE, fit_table
+from dimos.perception.survey.test_landmarks import cameras, project
+from dimos.perception.survey.video import (
     Clip,
     VideoFrame,
     extract_views,

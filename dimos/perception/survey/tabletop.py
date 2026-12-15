@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.experimental.scene_cooking.landmarks import CameraView, MetricSurvey
+from dimos.perception.survey.landmarks import CameraView, MetricSurvey
 from dimos.manipulation.grasping.tote import (
     PICKUP_XY,
     SMALL_SIZE,

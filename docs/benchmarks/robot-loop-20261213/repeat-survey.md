@@ -14,7 +14,7 @@ the rim in five fresh views reduced it to −4.1 mm with the old table
 points. We then repeated every point, including both floor contacts.
 Two extra marks on a hidden corner would have been guesses. Those
 views are absent. One far corner needed three more views to bound
-leave-one-out sensitivity. The [video guide](/dimos/experimental/scene_cooking/VIDEO.md)
+leave-one-out sensitivity. The [video guide](/dimos/perception/survey/VIDEO.md)
 explains the checked image crops and separate measurements.
 
 The final [review](/docs/benchmarks/robot-loop-20261213/repeat-review.json)
@@ -67,7 +67,7 @@ export WORK="$(mktemp -d)"
 python - <<'PY'
 import hashlib, json, os
 from pathlib import Path
-from dimos.experimental.scene_cooking.tabletop import fit_table
+from dimos.perception.survey.tabletop import fit_table
 
 work = Path(os.environ["WORK"])
 data = json.loads(Path("repeat-evidence.json").read_text())

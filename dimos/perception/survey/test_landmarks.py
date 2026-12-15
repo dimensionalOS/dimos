@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.experimental.scene_cooking.landmarks import (
+from dimos.perception.survey.landmarks import (
     CameraView,
     MetricLength,
     Pixel,
