@@ -167,24 +167,27 @@ def _check_sibling_endpoint(sibling: str) -> None:
 
 def test_same_domain_selects_local_run_before_looking_for_endpoint(tmp_path: Path) -> None:
     state = tmp_path / "state"
-    a, b = (tmp_path / name for name in ("a", "b"))
-    for path in (a, b):
+    checkout_a, checkout_b = (tmp_path / name for name in ("a", "b"))
+    for path in (checkout_a, checkout_b):
         (path / ".git").mkdir(parents=True)
-    sub = a / "subdir"
+    sub = checkout_a / "subdir"
     sub.mkdir()
     common = {"domain_id": "", "domain_pinned_by_blueprint": True}
     url_a = LOCAL_ENDPOINT
     url_b = mcp_url("127.0.0.1", DEFAULT_MCP_PORT + 1)
-    _entry(state, "run-a", cwd=str(a), mcp_url=url_a, **common)
-    _entry(state, "run-b", cwd=str(b), mcp_url=url_b, **common)
+    _entry(state, "run-a", cwd=str(checkout_a), mcp_url=url_a, **common)
+    _entry(state, "run-b", cwd=str(checkout_b), mcp_url=url_b, **common)
     env = {"XDG_STATE_HOME": str(state)}
-    for cwd, own, other, url in ((sub, "run-a", "run-b", url_a), (b, "run-b", "run-a", url_b)):
+    for cwd, own, other, url in (
+        (sub, "run-a", "run-b", url_a),
+        (checkout_b, "run-b", "run-a", url_b),
+    ):
         result = _status(cwd, state, "status")
         assert own in result and other not in result
         assert run_domain_probe(_selected_runs, cwd=cwd, env=env) == [url, url, "run-b"]
-    _entry(state, "run-a", cwd=str(a), **common)
+    _entry(state, "run-a", cwd=str(checkout_a), **common)
     for sibling in (url_b, url_a):
-        _entry(state, "run-b", cwd=str(b), mcp_url=sibling, **common)
+        _entry(state, "run-b", cwd=str(checkout_b), mcp_url=sibling, **common)
         run_domain_probe(_check_sibling_endpoint, sibling, cwd=sub, env=env)
 
 

@@ -92,25 +92,28 @@ class ExplicitPair(DomainLab):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        cls.a = {"DIMOS_DOMAIN_ID": ROBOT_A}
-        cls.b = {"ZENOH_DOMAIN": ROBOT_B}
+        cls.alpha_env = {"DIMOS_DOMAIN_ID": ROBOT_A}
+        cls.beta_env = {"ZENOH_DOMAIN": ROBOT_B}
         cls.first = cls.stack(
             "alpha",
             cls.alpha,
-            env=cls.a,
+            env=cls.alpha_env,
             extra=["episode-monitor-module", "--task", "alpha-episode-marker"],
         )
-        cls.ready(cls.first, "inspect", env=cls.a)
+        cls.ready(cls.first, "inspect", env=cls.alpha_env)
         cls.second = cls.stack(
             "beta",
             cls.alpha,
             flags=["--zenoh-domain", ROBOT_B],
             extra=["episode-monitor-module", "--task", "beta-episode-marker"],
         )
-        cls.ready(cls.second, "inspect", env=cls.b)
+        cls.ready(cls.second, "inspect", env=cls.beta_env)
 
     def test_sdk_module_calls_and_stream_inventory(self) -> None:
-        for name, domain, foreign in [("alpha", self.a, "beta"), ("beta", self.b, "alpha")]:
+        for name, domain, foreign in [
+            ("alpha", self.alpha_env, "beta"),
+            ("beta", self.beta_env, "alpha"),
+        ]:
             with self.subTest(robot=name):
                 snapshot = self.client("inspect", cwd=self.beta, env=domain)
                 self.assertEqual(snapshot["robot"], name)
@@ -121,14 +124,19 @@ class ExplicitPair(DomainLab):
                 self.assertNotIn(foreign + "_only", streams)
 
     def test_coordinator_and_wire_keys(self) -> None:
-        for env, domain, marker in [(self.a, ROBOT_A, "AlphaOnly"), (self.b, ROBOT_B, "BetaOnly")]:
+        for env, domain, marker in [
+            (self.alpha_env, ROBOT_A, "AlphaOnly"),
+            (self.beta_env, ROBOT_B, "BetaOnly"),
+        ]:
             result = self.client("coordinator", "list_modules", env=env)
             self.assertIn(marker, result)
-            with self.router.declare_querier(f"dimos-domains/{domain}/rpc/Coordinator/ping") as q:
-                eventually(lambda: self.assertTrue(q.matching_status.matching))
+            with self.router.declare_querier(
+                f"dimos-domains/{domain}/rpc/Coordinator/ping"
+            ) as querier:
+                eventually(lambda: self.assertTrue(querier.matching_status.matching))
         for prefix in ("dimos", "dimos-domains/unoccupied"):
-            with self.router.declare_querier(f"{prefix}/rpc/Coordinator/ping") as q:
-                self.assertFalse(q.matching_status.matching)
+            with self.router.declare_querier(f"{prefix}/rpc/Coordinator/ping") as querier:
+                self.assertFalse(querier.matching_status.matching)
         for domain in ("unoccupied", ""):
             with self.subTest(domain=domain):
                 result = self.execute(
@@ -141,13 +149,15 @@ class ExplicitPair(DomainLab):
 
     def test_discovered_stream_delivers_only_its_own_domain(self) -> None:
         clients = []
-        for env in (self.a, self.b):
-            p = self.child([PYTHON, str(HERE / "domain_client.py"), "listen"], env=env)
-            self.addCleanup(p.close)
-            clients.append(p)
-        for p in clients:
+        for env in (self.alpha_env, self.beta_env):
+            listener = self.child([PYTHON, str(HERE / "domain_client.py"), "listen"], env=env)
+            self.addCleanup(listener.close)
+            clients.append(listener)
+        for listener in clients:
             eventually(
-                lambda p=p: self.assertIn("ready", records(p.output()), diagnostic(p.output()))
+                lambda listener=listener: self.assertIn(
+                    "ready", records(listener.output()), diagnostic(listener.output())
+                )
             )
         observed = []
         token = uuid4().hex
@@ -155,16 +165,18 @@ class ExplicitPair(DomainLab):
             "**/samples/**", lambda sample: observed.append(str(sample.key_expr))
         ):
             for _ in range(2):
-                for env in (self.a, self.b):
+                for env in (self.alpha_env, self.beta_env):
                     self.client("emit", token, env=env)
         for index, (robot, foreign, domain) in enumerate(
             [("alpha", "beta", ROBOT_A), ("beta", "alpha", ROBOT_B)]
         ):
-            p = clients[index]
+            listener = clients[index]
             eventually(
-                lambda p=p, robot=robot: self.assertIn(f"{robot}:{token}", records(p.output()))
+                lambda listener=listener, robot=robot: self.assertIn(
+                    f"{robot}:{token}", records(listener.output())
+                )
             )
-            self.assertNotIn(f"{foreign}:{token}", records(p.output()))
+            self.assertNotIn(f"{foreign}:{token}", records(listener.output()))
             self.assertTrue(
                 any(key.startswith(f"dimos-domains/{domain}/") for key in observed), observed
             )
@@ -289,8 +301,10 @@ class ScoutingTests(DomainLab):
             for name, cwd in [("alpha", self.alpha), ("beta", self.beta)]:
                 self.assertEqual(self.client("inspect", cwd=cwd, env=env)["robot"], name)
                 domain = self.config(cwd, env=env)["domain_id"]
-                with observer.declare_querier(f"dimos-domains/{domain}/rpc/Coordinator/ping") as q:
-                    eventually(lambda: self.assertTrue(q.matching_status.matching))
+                with observer.declare_querier(
+                    f"dimos-domains/{domain}/rpc/Coordinator/ping"
+                ) as querier:
+                    eventually(lambda: self.assertTrue(querier.matching_status.matching))
 
 
 class HostTests(DomainLab):
@@ -315,10 +329,10 @@ class HostTests(DomainLab):
             return json.loads(output.stdout)
 
         eventually(lambda: self.assertTrue(describe(ROBOT_A)), 25)
-        a, b = (describe(domain) for domain in (ROBOT_A, ROBOT_B))
-        self.assertEqual(a["host_id"], b["host_id"], a)
-        self.assertEqual(a["name"], "domain-fixture-host")
-        key = f"rpc/hosts/{a['host_id']}/describe"
+        host_a, host_b = (describe(domain) for domain in (ROBOT_A, ROBOT_B))
+        self.assertEqual(host_a["host_id"], host_b["host_id"], host_a)
+        self.assertEqual(host_a["name"], "domain-fixture-host")
+        key = f"rpc/hosts/{host_a['host_id']}/describe"
         with zenoh_session("client", endpoint) as observer:
             with observer.declare_querier("dimos/" + key) as shared:
                 eventually(lambda: self.assertTrue(shared.matching_status.matching))
@@ -422,8 +436,8 @@ class TransportTests(DomainLab):
         finally:
             for stop in stops:
                 stop.touch()
-            for p in publishers:
-                p.process.wait(timeout=5)
+            for publisher in publishers:
+                publisher.process.wait(timeout=5)
 
     def test_lcm_port_buckets_deliver_to_native_subscribers(self) -> None:
         envs, urls = self.wire_domains()

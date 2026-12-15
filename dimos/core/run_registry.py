@@ -208,14 +208,14 @@ def list_runs(
     """List registered runs, optionally filtering to alive processes and/or *domain_id*."""
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
     entries: list[RunEntry] = []
-    for f in sorted(REGISTRY_DIR.glob("*.json")):
+    for registry_path in sorted(REGISTRY_DIR.glob("*.json")):
         try:
-            entry = RunEntry.load(f)
+            entry = RunEntry.load(registry_path)
         except FileNotFoundError:
             continue
         except Exception:
-            logger.warning("Corrupt registry entry, removing", path=str(f))
-            f.unlink(missing_ok=True)
+            logger.warning("Corrupt registry entry, removing", path=str(registry_path))
+            registry_path.unlink(missing_ok=True)
             continue
 
         if alive_only and not is_pid_alive(entry.pid):
@@ -238,9 +238,9 @@ def cleanup_stale() -> int:
 
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
     removed = 0
-    for f in list(REGISTRY_DIR.glob("*.json")):
+    for registry_path in list(REGISTRY_DIR.glob("*.json")):
         try:
-            entry = RunEntry.load(f)
+            entry = RunEntry.load(registry_path)
             if not is_pid_alive(entry.pid):
                 try:
                     killed = kill_run_processes(entry.run_id)
@@ -258,7 +258,7 @@ def cleanup_stale() -> int:
         except FileNotFoundError:
             continue
         except Exception:
-            f.unlink(missing_ok=True)
+            registry_path.unlink(missing_ok=True)
             removed += 1
     return removed
 
@@ -297,15 +297,15 @@ def workspace_pinned_domain(cwd: str | Path | None = None) -> str | None:
     return None
 
 
-def adopt_workspace_pinned_domain(g: GlobalConfig) -> None:
+def adopt_workspace_pinned_domain(config: GlobalConfig) -> None:
     """Resolve the workspace domain again unless the caller selected one explicitly."""
-    if "domain_id" in g.model_fields_set:
+    if "domain_id" in config.model_fields_set:
         return
     pinned = workspace_pinned_domain()
     effective = pinned if pinned is not None else default_domain_id()
-    if g.domain_id != effective:
-        g.domain_id = effective
-        g.model_fields_set.discard("domain_id")
+    if config.domain_id != effective:
+        config.domain_id = effective
+        config.model_fields_set.discard("domain_id")
 
 
 def stop_entry(entry: RunEntry, force: bool = False) -> tuple[str, bool]:

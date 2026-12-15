@@ -378,10 +378,10 @@ def _check_default_host_namespace() -> None:
         with root_rpc([daemon.client_endpoint]) as client_rpc:
             assert client_rpc.domain == ""
             descriptors = wait_for_hosts(client_rpc, {"lab"}, timeout=10.0)
-            assert [d.host_id for d in descriptors] == ["lab-id"]
+            assert [descriptor.host_id for descriptor in descriptors] == ["lab-id"]
 
         found = merge(probe_all([daemon.client_endpoint], timeout=2.0))
-        assert [f.descriptor.host_id for f in found] == ["lab-id"]
+        assert [host.descriptor.host_id for host in found] == ["lab-id"]
 
 
 def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
@@ -406,20 +406,26 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
         assert result.read_text() == "42"
 
         with root.in_domain("scoped-run-1") as run_rpc:
-            names = [run_coordinator_rpc_name(run_rpc.domain, d.host_id) for d in descriptors]
+            names = [
+                run_coordinator_rpc_name(run_rpc.domain, descriptor.host_id)
+                for descriptor in descriptors
+            ]
             modules = HostedRunCoordinator(run_rpc, names).list_modules()
             assert {module.instance_name for module in modules} >= {"Adder", "Consumer"}
 
         edge_zid = str(edge_rpc.session.zid())
         prefix = f"@/{edge_zid}/router/queryable/"
         queryables = [
-            str(r.ok.key_expr).removeprefix(prefix)
-            for r in edge_rpc.session.get(f"{prefix}**", timeout=2.0)
-            if r.ok is not None
+            str(reply.ok.key_expr).removeprefix(prefix)
+            for reply in edge_rpc.session.get(f"{prefix}**", timeout=2.0)
+            if reply.ok is not None
         ]
         assert any(
-            q == "dimos-domains/scoped-run-1/rpc/runs/scoped-run-1/hosts/edge-id/modules/adder/add"
-            for q in queryables
+            key
+            == "dimos-domains/scoped-run-1/rpc/runs/scoped-run-1/hosts/edge-id/modules/adder/add"
+            for key in queryables
         ), queryables
-        assert not any(q.startswith("dimos/rpc/runs/scoped-run-1/") for q in queryables), queryables
-        assert not any(q.startswith("dimos/rpc/Coordinator/") for q in queryables), queryables
+        assert not any(key.startswith("dimos/rpc/runs/scoped-run-1/") for key in queryables), (
+            queryables
+        )
+        assert not any(key.startswith("dimos/rpc/Coordinator/") for key in queryables), queryables

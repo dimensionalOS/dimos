@@ -91,8 +91,8 @@ def main(action: str, *args: str) -> None:
             report(
                 {
                     "robot": app.find_module_by_spec(DomainProbeSpec).identify(),
-                    "modules": [m.name for m in app.list_modules()],
-                    "streams": [[s.name, s.channel] for s in app.list_streams()],
+                    "modules": [module.name for module in app.list_modules()],
+                    "streams": [[stream.name, stream.channel] for stream in app.list_streams()],
                 }
             )
         elif action == "listen":

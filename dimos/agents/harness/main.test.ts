@@ -203,7 +203,7 @@ test("the agent runs with no DimOS at all: the model answers and runtime tool ca
   }
 });
 
-test("a new run wakes the connection from backoff on its reported port", { timeout: 30_000 }, async (t) => {
+test("a new run wakes the connection from backoff on its reported port", { timeout: 30_000 }, async (context) => {
   const dir = mkdtempSync(join(tmpdir(), "dimos-agent-retry-"));
   const cli = join(dir, "dimos");
   mkdirSync(join(dir, "runs"));
@@ -217,7 +217,7 @@ test("a new run wakes the connection from backoff on its reported port", { timeo
   };
   reportEndpoint(endpoint);
   const attempts: string[] = [];
-  t.mock.method(globalThis, "fetch", async (url: URL) => {
+  context.mock.method(globalThis, "fetch", async (url: URL) => {
     attempts.push(url.href);
     throw new TypeError("offline");
   });

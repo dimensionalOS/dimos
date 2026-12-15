@@ -45,12 +45,12 @@ _DEFAULT_LCM_URL = os.getenv(
 )
 
 
-def default_lcm_url(g: GlobalConfig = global_config) -> str:
+def default_lcm_url(config: GlobalConfig = global_config) -> str:
     """Resolve the LCM URL: explicit ``LCM_DEFAULT_URL`` wins, else map ``domain_id``."""
     env_url = os.getenv("LCM_DEFAULT_URL")
     if env_url:
         return env_url
-    return lcm_url_for_domain(g.domain_id)
+    return lcm_url_for_domain(config.domain_id)
 
 
 def autoconf(check_only: bool = False) -> None:

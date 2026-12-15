@@ -45,14 +45,14 @@ async function until(
   return connection.status.value;
 }
 
-test("a changed endpoint replaces both a live client and an unfinished handshake", async (t) => {
+test("a changed endpoint replaces both a live client and an unfinished handshake", async (context) => {
   const system = dimos();
-  if (system === null) return t.skip("no .venv in the checkout");
+  if (system === null) return context.skip("no .venv in the checkout");
   const url = system.install.mcpUrl;
   const connection = new DimosConnection({ url, connectTimeoutMs: 5_000, maxBackoffMs: 5_000, report: () => {} });
-  t.after(() => connection.close());
+  context.after(() => connection.close());
   connection.start();
-  assert.equal((await until(connection, (s) => s.state === "up", 10_000)).state, "up");
+  assert.equal((await until(connection, (status) => status.state === "up", 10_000)).state, "up");
 
   connection.retryNow(new URL("/old", url));
   assert.equal(connection.status.value.state, "connecting");

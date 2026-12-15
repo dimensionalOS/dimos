@@ -183,9 +183,9 @@ class DomainLab(unittest.TestCase):
         cls.endpoint = free_endpoint()
         cls.router = resources.enter_context(zenoh_session("router", cls.endpoint))
         cls.env = {
-            k: v
-            for k, v in os.environ.items()
-            if k
+            key: value
+            for key, value in os.environ.items()
+            if key
             in (
                 "PATH",
                 "LANG",
@@ -256,7 +256,7 @@ class DomainLab(unittest.TestCase):
         check: bool = True,
         timeout: float = 20,
     ) -> subprocess.CompletedProcess[str]:
-        p = subprocess.run(
+        result = subprocess.run(
             args,
             cwd=cwd or cls.root,
             env=cls.env | (env or {}),
@@ -266,17 +266,19 @@ class DomainLab(unittest.TestCase):
             stderr=subprocess.STDOUT,
             timeout=timeout,
         )
-        if check and p.returncode:
-            raise AssertionError(f"{args[0]} exited {p.returncode}\n{diagnostic(p.stdout)}")
-        return p
+        if check and result.returncode:
+            raise AssertionError(
+                f"{args[0]} exited {result.returncode}\n{diagnostic(result.stdout)}"
+            )
+        return result
 
     @classmethod
     def child(
         cls, args: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None
     ) -> Child:
-        p = Child(args, cwd or cls.root, cls.env | (env or {}), cls.root / f"{uuid4().hex}.log")
-        cls.addClassCleanup(p.close)
-        return p
+        child = Child(args, cwd or cls.root, cls.env | (env or {}), cls.root / f"{uuid4().hex}.log")
+        cls.addClassCleanup(child.close)
+        return child
 
     @classmethod
     def stack(
@@ -314,10 +316,12 @@ class DomainLab(unittest.TestCase):
         env: dict[str, str] | None = None,
         prefix: Sequence[str] = (),
     ) -> Any:
-        p = cls.execute([*prefix, PYTHON, str(HERE / "domain_client.py"), *args], cwd=cwd, env=env)
-        data = records(p.stdout)
+        result = cls.execute(
+            [*prefix, PYTHON, str(HERE / "domain_client.py"), *args], cwd=cwd, env=env
+        )
+        data = records(result.stdout)
         if not data:
-            raise AssertionError(f"no client result\n{diagnostic(p.stdout)}")
+            raise AssertionError(f"no client result\n{diagnostic(result.stdout)}")
         return data[-1]
 
     @classmethod

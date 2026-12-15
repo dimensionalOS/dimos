@@ -80,7 +80,10 @@ class MachineTests(DomainLab):
             if dbus_id.is_file() and not dbus_id.samefile("/etc/machine-id"):
                 prefix += ["--ro-bind", str(machine_id), "/var/lib/dbus/machine-id"]
             machines.append([*prefix, "--"])
-        domains = [self.config(self.alpha, prefix=p)["domain_id"] for p in machines]
+        domains = [
+            self.config(self.alpha, prefix=machine_prefix)["domain_id"]
+            for machine_prefix in machines
+        ]
         self.assertNotEqual(*domains)
         first = self.stack("alpha", self.alpha, prefix=machines[0])
         self.ready(first, "inspect", cwd=self.alpha, prefix=machines[0])

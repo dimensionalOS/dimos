@@ -149,7 +149,7 @@ def _clean_env(
     extra: dict[str, str] | None = None, *, strip: set[str] | None = None
 ) -> dict[str, str]:
     drop = {"DIMOS_DOMAIN_ID", "DOMAIN_ID", "ZENOH_DOMAIN"} | (strip or set())
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env = {key: value for key, value in os.environ.items() if key not in drop}
     if extra:
         env.update(extra)
     return env
@@ -505,19 +505,21 @@ def test_real_module_coordinator_workers_and_native_module_isolate_by_worktree(
                 text=True,
             )
 
-            def _stop_proc(p: subprocess.Popen[str] = proc) -> None:
-                if p.poll() is None:
-                    p.terminate()
+            def _stop_proc(process: subprocess.Popen[str] = proc) -> None:
+                if process.poll() is None:
+                    process.terminate()
                     try:
-                        p.wait(timeout=10)
+                        process.wait(timeout=10)
                     except subprocess.TimeoutExpired:
-                        p.kill()
-                        p.wait(timeout=5)
+                        process.kill()
+                        process.wait(timeout=5)
 
             cleanup.callback(_stop_proc)
 
-            def _is_ready(rf: Path = ready_file, p: subprocess.Popen[str] = proc) -> bool:
-                return rf.exists() or p.poll() is not None
+            def _is_ready(
+                ready_path: Path = ready_file, process: subprocess.Popen[str] = proc
+            ) -> bool:
+                return ready_path.exists() or process.poll() is not None
 
             wait_until(_is_ready, timeout=30.0)
             assert ready_file.exists(), log_file.read_text()
@@ -762,7 +764,9 @@ def test_daemons_in_sibling_worktrees_isolate_registry_mcp_and_restart(tmp_path:
 
         entries = {
             data["domain_id"]: data
-            for data in (json.loads(p.read_text()) for p in state_dir.glob("dimos/runs/*.json"))
+            for data in (
+                json.loads(path.read_text()) for path in state_dir.glob("dimos/runs/*.json")
+            )
         }
         assert set(entries) == {domain_a, domain_b}
         entry_a, entry_b = entries[domain_a], entries[domain_b]
@@ -1122,7 +1126,7 @@ def test_blueprint_pinning_empty_domain_auto_binds_same_checkout_tools(tmp_path:
     )
 
     py_path = os.pathsep.join(
-        p for p in (str(ep_root), str(_REPO_ROOT), os.environ.get("PYTHONPATH", "")) if p
+        path for path in (str(ep_root), str(_REPO_ROOT), os.environ.get("PYTHONPATH", "")) if path
     )
     base_env = _clean_env(
         {
@@ -1283,7 +1287,7 @@ def test_pinned_blueprint_with_grouped_env_override_is_not_recorded_as_blueprint
     )
 
     py_path = os.pathsep.join(
-        p for p in (str(ep_root), str(_REPO_ROOT), os.environ.get("PYTHONPATH", "")) if p
+        path for path in (str(ep_root), str(_REPO_ROOT), os.environ.get("PYTHONPATH", "")) if path
     )
     base_env = _clean_env(
         {

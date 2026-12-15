@@ -54,10 +54,12 @@ def resolve_log_path(
         return _log_path_if_exists(alive.log_dir)
     other_alive_dirs = {Path(run.log_dir).resolve() for run in list_runs(alive_only=True)}
     candidates = (
-        p for p in LOG_DIR.glob("*/main.jsonl") if p.parent.resolve() not in other_alive_dirs
+        path
+        for path in LOG_DIR.glob("*/main.jsonl")
+        if path.parent.resolve() not in other_alive_dirs
     )
     # Timestamped run IDs sort by start time, matching the registry's ordering.
-    return max(candidates, key=lambda p: p.parent.name, default=None)
+    return max(candidates, key=lambda path: path.parent.name, default=None)
 
 
 def format_line(raw: str, *, json_output: bool = False) -> str:

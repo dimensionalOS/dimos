@@ -74,7 +74,8 @@ class AgentEndpointTests(DomainLab):
             def entries() -> dict[str, str | None]:
                 paths = (Path(self.env["XDG_STATE_HOME"]) / "dimos" / "runs").glob("*.json")
                 return {
-                    row["cwd"]: row["mcp_url"] for row in (json.loads(p.read_text()) for p in paths)
+                    row["cwd"]: row["mcp_url"]
+                    for row in (json.loads(path.read_text()) for path in paths)
                 }
 
             before = {str(self.alpha): None, str(self.beta): sibling_url}
