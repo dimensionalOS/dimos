@@ -180,7 +180,7 @@ def test_invalid_ports_fail_at_factory_boundary(stream, tmp_path):
 
 
 def test_native_collection_uses_the_recorder_build_directory(recorder):
-    root = DIMOS_PROJECT_ROOT / "dimos/experimental/memory/rust"
+    root = DIMOS_PROJECT_ROOT / "packages/dimos-core/crates/dimos-memory-recorder"
     cwd, executable = recorder.config.resolve_paths()
     assert Path(cwd) == root
     assert Path(executable) == root / "result/bin/dimos-memory-recorder"
@@ -277,7 +277,7 @@ def test_same_ports_keep_independent_dataset_projections(tmp_path):
     assert second.kwargs["recording_schema"].observation["state"].names == ["other_joint"]
 
 
-_RECORDER_DIR = "dimos/experimental/memory/rust"
+_RECORDER_DIR = "packages/dimos-core/crates/dimos-memory-recorder"
 _RECORDER = "result/bin/dimos-memory-recorder"
 
 

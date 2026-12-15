@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Embeds every .lcm file of dimos/messages, since a module's Nix build has no dimos checkout to read them from.
+//! Embeds every .lcm file of packages/dimos-core/msgs, since a module's Nix build has no dimos checkout to read them from.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -30,7 +30,7 @@ fn main() {
     );
     let messages_dir = messages_dir.canonicalize().unwrap_or_else(|error| {
         panic!(
-            "{}: {error} (dimos-module-macros reads the dimos messages from <dimos repo>/dimos/messages)",
+            "{}: {error} (dimos-module-macros reads the dimos messages from <dimos repo>/packages/dimos-core/msgs)",
             messages_dir.display()
         )
     });
