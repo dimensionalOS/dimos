@@ -43,12 +43,15 @@ FRAGMENT_TIMEOUT_S = 2.0
 
 
 class HostedRunCoordinator:
-    """``Coordinator`` for a hosted run over ``owners``: module name to its fragment's coordinator."""
+    """``Coordinator`` for a hosted run; ``owners`` and ``class_names`` map each module to its fragment and class."""
 
-    def __init__(self, rpc: RPCSpec, owners: Mapping[str, str]) -> None:
+    def __init__(
+        self, rpc: RPCSpec, owners: Mapping[str, str], class_names: Mapping[str, str]
+    ) -> None:
         fragments = {name: CoordinatorRPC(rpc, name) for name in sorted(set(owners.values()))}
         self._fragments = list(fragments.values())
         self._owners = {module: fragments[name] for module, name in owners.items()}
+        self._class_names = dict(class_names)
 
     @property
     def rpcs(self) -> dict[str, Callable[..., Any]]:
@@ -95,49 +98,39 @@ class HostedRunCoordinator:
         return self._owners[name]
 
     def _owner_of_class(self, class_name: str) -> CoordinatorRPC:
-        answers = self._ask_all("list_modules")
-        silent = [fragment.name for fragment, modules in answers if modules is None]
-        if silent:
-            # A silent fragment may run the class too, so picking among the rest could act on the wrong one.
-            raise TimeoutError(f"Can't find {class_name!r}: {', '.join(silent)} did not answer")
-        owners = [
-            fragment
-            for fragment, modules in answers
-            if modules is not None and any(module.class_name == class_name for module in modules)
-        ]
-        if not owners:
+        modules = [module for module, name in self._class_names.items() if name == class_name]
+        if not modules:
             raise ValueError(f"No deployed module with class name {class_name!r}")
-        if len(owners) > 1:
+        if len(modules) > 1:
             raise ValueError(f"Multiple instances of {class_name!r} are deployed")
-        return owners[0]
+        return self._owner(modules[0])
 
     def _gather(self, method: str) -> list[Any]:
-        return [item for _, answer in self._ask_all(method) for item in answer or []]
-
-    def _ask_all(self, method: str) -> list[tuple[CoordinatorRPC, list[Any] | None]]:
         if not self._fragments:
             return []
 
-        def ask(fragment: CoordinatorRPC) -> list[Any] | None:
+        def ask(fragment: CoordinatorRPC) -> list[Any]:
             try:
                 return list(fragment.call(method, rpc_timeout=FRAGMENT_TIMEOUT_S))
             except TimeoutError:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
-                return None
+                return []
 
         with ThreadPoolExecutor(max_workers=len(self._fragments)) as pool:
             answers = list(pool.map(ask, self._fragments))
-        return list(zip(self._fragments, answers, strict=True))
+        return [item for answer in answers for item in answer]
 
 
-def serve_hosted_run_coordinator(rpc: RPCSpec, owners: Mapping[str, str]) -> CoordinatorRPC | None:
+def serve_hosted_run_coordinator(
+    rpc: RPCSpec, owners: Mapping[str, str], class_names: Mapping[str, str]
+) -> CoordinatorRPC | None:
     """Publish a ``Coordinator`` over the given fragment coordinators; None (with a warning) if one already answers.
 
     ``rpc`` reaches the fragments: the client of the Host router that deployed them (``root_rpc``). A default peer
     session would not link to that router, which has multicast off, and every fragment would time out.
     """
     try:
-        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, owners))
+        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, owners, class_names))
     except RuntimeError as error:
         logger.warning(f"hosted run: not serving Coordinator: {error}")
         return None

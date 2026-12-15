@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import threading
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -45,7 +44,7 @@ def test_lists_every_fragments_modules_and_streams_and_skips_a_silent_one() -> N
             "runs/r/hosts/gos/coordinator/list_streams": ["odom"],
         }
     )
-    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS})  # type: ignore[arg-type]
+    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS}, {})  # type: ignore[arg-type]
 
     assert coordinator.ping() == "pong"
     assert coordinator.list_modules() == ["controller", "imu", "planner"]
@@ -57,20 +56,21 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
         {
             f"{AOS}/restart_module_by_name": None,
             f"{AOS}/unload_module_by_name": None,
-            f"{AOS}/list_modules": [SimpleNamespace(class_name="Controller")],
-            f"{GOS}/list_modules": [SimpleNamespace(class_name="Planner")],
             f"{AOS}/restart_module_by_class_name": None,
         }
     )
-    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS})  # type: ignore[arg-type]
+    coordinator = HostedRunCoordinator(
+        rpc,  # type: ignore[arg-type]
+        {"controller": AOS, "planner": GOS},
+        {"controller": "Controller", "planner": "Planner"},
+    )
 
     new_config = {"rate": 1}
     coordinator.restart_module_by_name("controller", config=new_config)
     coordinator.unload_module_by_name("controller")
     coordinator.restart_module_by_class_name("Controller", reload_source=False)
 
-    forwarded = [call for call in rpc.calls if not call[0].endswith("/list_modules")]
-    assert forwarded == [
+    assert rpc.calls == [
         (
             f"{AOS}/restart_module_by_name",
             (["controller"], {"reload_source": True, "config": new_config}),
@@ -82,18 +82,19 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
         coordinator.restart_module_by_name("slam")
 
 
-def test_a_class_command_is_refused_while_a_fragment_that_may_run_the_class_is_silent() -> None:
-    rpc = FakeRPC(
-        {
-            f"{AOS}/list_modules": [SimpleNamespace(class_name="Camera")],
-            f"{AOS}/restart_module_by_class_name": None,
-        }
+def test_a_class_command_is_refused_when_the_class_runs_twice_or_not_at_all() -> None:
+    rpc = FakeRPC({})
+    coordinator = HostedRunCoordinator(
+        rpc,  # type: ignore[arg-type]
+        {"camera_a": AOS, "camera_b": GOS},
+        {"camera_a": "Camera", "camera_b": "Camera"},
     )
-    coordinator = HostedRunCoordinator(rpc, {"camera_a": AOS, "camera_b": GOS})  # type: ignore[arg-type]
 
-    with pytest.raises(TimeoutError, match=GOS):
+    with pytest.raises(ValueError, match="Multiple"):
         coordinator.restart_module_by_class_name("Camera")
-    assert f"{AOS}/restart_module_by_class_name" not in [topic for topic, _ in rpc.calls]
+    with pytest.raises(ValueError, match="No deployed"):
+        coordinator.unload_module_by_class_name("Lidar")
+    assert rpc.calls == []
 
 
 class BarrierRPC(FakeRPC):
@@ -110,6 +111,6 @@ class BarrierRPC(FakeRPC):
 
 def test_fragments_are_asked_together_not_one_after_another() -> None:
     rpc = BarrierRPC({f"{GOS}/list_modules": ["planner"]}, fragments=3)
-    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS})  # type: ignore[arg-type]
+    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS}, {})  # type: ignore[arg-type]
 
     assert coordinator.list_modules() == ["planner"]

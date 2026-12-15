@@ -171,6 +171,7 @@ def _run_hosted(
                             module: run_coordinator_rpc_name(entry.run_id, host_id)
                             for module, host_id in placement.items()
                         },
+                        {atom.name: atom.module.__name__ for atom in blueprint.active_blueprints},
                     )
                 try:
                     stop.wait()

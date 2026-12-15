@@ -55,6 +55,8 @@ from dimos.protocol.service.zenohservice import ZenohSessionPool
 from dimos.utils.testing.waiting import wait_until
 
 PAYLOAD_BYTES = 32_000
+# Payloads Sink must hear locally before the leak check, and the most of that which may cross Hosts is 1 / this.
+LOCAL_SAMPLE_PAYLOADS = 20
 
 
 class SourceConfig(ModuleConfig):
@@ -242,7 +244,8 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
         bytes_before, local_before = _received_on(src, dst), cast("int", _local_bytes(result))
         # Measure over a window that carried enough locally for the comparison below to mean something.
         wait_until(
-            lambda: cast("int", _local_bytes(result)) - local_before > 20 * PAYLOAD_BYTES,
+            lambda: cast("int", _local_bytes(result)) - local_before
+            > LOCAL_SAMPLE_PAYLOADS * PAYLOAD_BYTES,
             timeout=math.inf,
         )
         bytes_after, local_after = _received_on(src, dst), cast("int", _local_bytes(result))
@@ -251,8 +254,7 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
     assert any(host == "edge" and "Deployed module" in line for host, line in logs), logs[:20]
     carried_locally = local_after - local_before
     crossed = bytes_after - bytes_before
-    assert carried_locally > 20 * PAYLOAD_BYTES
-    assert crossed < carried_locally / 20, (crossed, carried_locally)
+    assert crossed < carried_locally / LOCAL_SAMPLE_PAYLOADS, (crossed, carried_locally)
 
 
 def test_a_module_ref_calls_its_provider_on_another_host(

@@ -40,6 +40,7 @@ from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
 from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig, native_rpc
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import IO, In, Out
 from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport import LCMTransport, ZenohTransport
@@ -335,7 +336,6 @@ def test_restart_relaunches_the_binary_with_new_config_on_the_same_address(
     try:
         wait_until(lambda: args_written(args_file), timeout=math.inf)
         before = read_json_file(args_file)
-        address = coordinator.get_instance(StubNativeModule).remote_name
         Path(args_file).unlink()
 
         new_param = float(before["some_param"]) + 1
@@ -345,8 +345,11 @@ def test_restart_relaunches_the_binary_with_new_config_on_the_same_address(
 
         wait_until(lambda: args_written(args_file), timeout=math.inf)
         assert read_json_file(args_file) == {**before, "some_param": str(new_param)}
-        assert address.startswith(f"{namespace}/")
-        assert coordinator.get_instance(StubNativeModule).remote_name == address
+        same_address = RPCClient.remote(StubNativeModule, f"{namespace}/StubNativeModule")
+        try:
+            assert same_address.get_config()["some_param"] == new_param
+        finally:
+            same_address.stop_rpc_client()
     finally:
         coordinator.stop()
 
