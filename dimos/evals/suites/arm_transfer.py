@@ -22,9 +22,11 @@ from dimos.evals.environments.arm_transfer import ArmTransferEnvironment, grade_
 from dimos.evals.types import EvalCase
 from dimos.robot.manipulators.xarm.config import XARM7_SIM_PATH
 
+# V1's two failing nominal poses penetrate the basket by 10 and 20 mm.
+# Keep the first positive control and use new targets for both reserve cases.
 SUITE = [
     EvalCase(
-        id=f"xarm_transfer_{split}_{index}",
+        id=f"xarm_transfer_v2_{split}_{index}",
         inputs="Pick the cylinder, move it to the declared target, open the gripper and retract.",
         environment=ArmTransferEnvironment(
             blueprint=["xarm-sim"],
@@ -46,8 +48,8 @@ SUITE = [
         timeout_s=90,
     )
     for split, targets in (
-        ("dev", ((0.54, 0.18, 0.15), (0.49, 0.20, 0.15))),
-        ("heldout", ((0.57, 0.22, 0.15), (0.50, 0.26, 0.15))),
+        ("dev", ((0.54, 0.18, 0.15), (0.56, 0.29, 0.15))),
+        ("heldout", ((0.55, 0.19, 0.15), (0.58, 0.26, 0.15))),
     )
     for index, target in enumerate(targets)
 ]

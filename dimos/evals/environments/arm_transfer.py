@@ -25,6 +25,7 @@ import json
 from pathlib import Path
 import tempfile
 
+import mujoco
 import numpy as np
 
 from dimos.constants import STATE_DIR
@@ -38,10 +39,39 @@ class ArmTransferConfig(MujocoEnvironmentConfig):
     agent_artifacts: tuple[str, ...] = ("recording", "task")
 
 
+def check_target(config: ArmTransferConfig) -> None:
+    """Reject invalid task declarations before allocating the live environment.
+
+    Check the requested rest pose using the exact simulator shapes, including
+    nearby props. This checks fit only. The approach and grasp still have to
+    succeed in the trial and are graded from the recording.
+    """
+    if config.scene is None or not np.isfinite(config.target).all():
+        raise ValueError("A scene and finite physical target are required")
+    model = mujoco.MjModel.from_xml_path(str(config.scene))
+    state = mujoco.MjData(model)
+    body = model.body(config.body).id
+    joint = model.body_jntadr[body]
+    if joint < 0 or model.jnt_type[joint] != mujoco.mjtJoint.mjJNT_FREE:
+        raise ValueError(f"{config.body} needs a free joint")
+    start = model.jnt_qposadr[joint]
+    state.qpos[start : start + 3] = config.target
+    mujoco.mj_forward(model, state)
+    for contact in state.contact:
+        bodies = model.geom_bodyid[contact.geom]
+        if body in bodies and contact.dist < -1e-5:
+            other = int(contact.geom[int(bodies[0] == body)])
+            name = model.geom(other).name or model.body(model.geom_bodyid[other]).name
+            raise ValueError(
+                f"{config.body} at {config.target} intersects {name} by {-contact.dist * 1000:.2f} mm"
+            )
+
+
 class ArmTransferEnvironment(MujocoEnvironment):
     config: ArmTransferConfig
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
+        check_target(self.config)
         env = super().start(modules, requires_mcp=requires_mcp)
         root = STATE_DIR / "evals" / "arm-transfer"
         root.mkdir(parents=True, exist_ok=True)
