@@ -27,10 +27,10 @@ front_camera_info = "sensor_msgs.CameraInfo"
 rear_camera_info = "sensor_msgs.CameraInfo"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "b6c75b7d2a6744a455edd9387f0f7a8450230865" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util"] }
-serde = { version = "1", features = ["derive"] }
-tracing = "0.1"
-validator = { version = "0.21", features = ["derive"] }
-anyhow = "1"
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util"] }
+serde = { workspace = true, features = ["derive"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+anyhow = { workspace = true }
 rockchip-h264 = "0.4.1"

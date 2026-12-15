@@ -51,6 +51,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.data import get_data
 
 _LIDAR = DIMOS_PROJECT_ROOT / "dimos" / "hardware" / "sensors" / "lidar"
+_WORKSPACE = DIMOS_PROJECT_ROOT / "native" / "rust"
 _MODULE_OF = {
     "mid360_native": (_LIDAR / "livox" / "rust", "dimos-livox"),
     "virtual_mid360": (_LIDAR / "virtual_mid360", "dimos-virtual-mid360"),
@@ -131,7 +132,9 @@ def _require_binary(name: str) -> Path:
     module_dir, package = _MODULE_OF[name]
     binary = module_dir / "result" / "bin" / name
     if not binary.exists():
-        pytest.fail(f"{binary} missing; run: (cd {module_dir} && nix build -L path:.#{package})")
+        pytest.fail(
+            f"{binary} missing; run: (cd {module_dir} && nix build -L -f {_WORKSPACE} {package})"
+        )
     return binary
 
 

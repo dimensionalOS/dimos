@@ -4,8 +4,5 @@ version = "0.1.0"
 edition = "2021"
 description = "dimos's USD layer work: namespacing, frame names and composing hardware USDs"
 license = "Apache-2.0"
-
-[workspace]
-
 [dependencies]
-openusd = "0.9"
+openusd = { workspace = true }
