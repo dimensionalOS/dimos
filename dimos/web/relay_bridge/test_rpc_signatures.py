@@ -24,11 +24,13 @@ from collections.abc import Callable
 import dataclasses
 import importlib
 import inspect
+import sys
 import typing
 from typing import Any
 
 import numpy as np
 from pydantic import BaseModel
+import pytest
 
 from dimos.robot.all_blueprints import all_modules
 from dimos.web.lcm_codec import schema_class_for
@@ -100,14 +102,20 @@ def blockers(fn: Callable[..., Any]) -> set[str]:
     return found
 
 
-def test_only_live_objects_generators_and_varargs_are_not_callable() -> None:
+def test_only_live_objects_generators_and_varargs_are_not_callable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # gstreamer_camera.py puts the system's packages first on sys.path when it is imported.
+    monkeypatch.setattr(sys, "path", list(sys.path))
     definitions: dict[str, set[str]] = {}
     for path in all_modules.values():
         module_path, _, class_name = path.rpartition(".")
         try:
             cls = getattr(importlib.import_module(module_path), class_name)
-        except ImportError:
-            continue  # behind an optional dependency that is not installed
+        except (ImportError, ValueError):
+            # Behind an optional dependency that is not installed. gi raises ValueError
+            # for a GStreamer without its typelib.
+            continue
         # Every definition a registered module has or inherits, overridden ones too.
         for base in cls.__mro__:
             for fn in vars(base).values():
