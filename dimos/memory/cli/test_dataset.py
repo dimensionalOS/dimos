@@ -233,7 +233,7 @@ def test_legacy_json_selection_respects_encoding_and_metadata(
 def dataset_dirs(tmp_path, monkeypatch):
     project = tmp_path / "project"
     data_dir = project / "data"
-    (data_dir / ".lfs").mkdir(parents=True)
+    data_dir.mkdir(parents=True)
     downloads = tmp_path / "downloads"
     recordings = tmp_path / "recordings"
     downloads.mkdir()
@@ -242,7 +242,6 @@ def dataset_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "WRITE_ROOT", project)
     monkeypatch.setattr(data, "get_project_root", lambda: project)
     monkeypatch.setattr(data, "get_data_dir", lambda: data_dir)
-    monkeypatch.setattr(data, "_get_lfs_dir", lambda: data_dir / ".lfs")
     monkeypatch.setattr(constants, "WRITE_ROOT", project)
     monkeypatch.setattr(constants, "DOWNLOADS_DIR", downloads)
     monkeypatch.setattr(constants, "RECORDINGS_DIR", recordings)

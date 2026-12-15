@@ -35,8 +35,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
 
-# get_data() auto-pulls + decompresses data/.lfs/<name>.tar.gz on first use.
-_DEFAULT_TRAJECTORY_NAME = "g1_wholebody_replay.json"
+_DEFAULT_TRAJECTORY_NAME = "8bffca753401f78587ba743d19fc3493/g1_wholebody_replay.json"
 
 NUM_DOF = 29
 # The g1 coordinator blueprints publish this robot's joints here.
@@ -78,7 +77,7 @@ def main() -> None:
     p.add_argument(
         "--file",
         default=None,
-        help=f"trajectory JSON path (defaults to LFS-bundled {_DEFAULT_TRAJECTORY_NAME})",
+        help=f"trajectory JSON path (defaults to the dataset {_DEFAULT_TRAJECTORY_NAME})",
     )
     p.add_argument(
         "--ramp",

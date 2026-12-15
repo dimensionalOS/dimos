@@ -17,9 +17,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
+use dimos_module::lcm_msgs::sensor_msgs::CameraInfo;
 use dimos_module::{native_config, Module, Output, Tf};
-use lcm_msgs::foxglove_msgs::CompressedVideo;
-use lcm_msgs::sensor_msgs::CameraInfo;
 use tracing::warn;
 
 use rockchip_h264::deskew::{new_camera, Interpolation, Model, Options, Projection};

@@ -33,7 +33,7 @@ Below we set up replay of real camera and lidar data from the Unitree Go2 robot.
 <details>
 <summary>Stream Setup</summary>
 
-You can read more about [sensor storage here](/docs/usage/data_streams/storage_replay.md) and [LFS data storage here](/docs/development/large_file_management.md).
+You can read more about [sensor storage here](/docs/usage/data_streams/storage_replay.md) and [data storage here](/docs/development/large_file_management.md).
 
 ```python skip session=align no-result
 from reactivex import Subject
@@ -43,8 +43,8 @@ from reactivex import operators as ops
 import reactivex as rx
 
 # Load recorded Go2 sensor streams
-video_replay = TimedSensorReplay("go2_bigoffice/color_image")
-lidar_replay = TimedSensorReplay("go2_bigoffice/lidar")
+video_replay = TimedSensorReplay("e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice/color_image")
+lidar_replay = TimedSensorReplay("e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice/lidar")
 
 # This is a bit tricky. We find the first video frame timestamp, then add 2 seconds to it.
 seek_ts = video_replay.first_timestamp() + 2
