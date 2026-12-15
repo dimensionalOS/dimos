@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-08T03:57:23.918875Z"
+exclude-newer = "2026-12-08T13:27:32.769741Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -1493,21 +1493,6 @@ wheels = [
 ]
 
 [[package]]
-name = "coacd"
-version = "1.0.11"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1d/3b/434beab9e1754ca0ae3a619b383243dd85aa65d03a4dc7333c8296c97a92/coacd-1.0.11-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:adbc58259a721cc5ede24cc8c2671a95e75a8a52dc1ee4d953d80d236b192da9", size = 3299264, upload-time = "2026-05-04T19:23:36.183Z" },
-    { url = "https://files.pythonhosted.org/packages/cb/a7/06f63baa29198f681ba60848e3271cc625eddd61cd4e59071f56ffce9362/coacd-1.0.11-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:e376fadb22790444c7253f0cee9104a1af01ec965488c1318e84e3b2dbf1e2a3", size = 2573832, upload-time = "2026-05-04T19:23:38.008Z" },
-    { url = "https://files.pythonhosted.org/packages/0e/b4/057c78f7b16b87871cfcecc6febe70522e77a2a33f8788960377152c224d/coacd-1.0.11-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:a60f700a52e5b40462e508c14bb756cd63ce7e6a95ff72ae0b1592be1dbb0106", size = 2640170, upload-time = "2026-05-04T19:23:39.322Z" },
-    { url = "https://files.pythonhosted.org/packages/00/83/c50472ce98175fddd86d4aba861fea89f30350a5487880b3a81d34915a85/coacd-1.0.11-cp39-abi3-win_amd64.whl", hash = "sha256:4de22f70d1a3fa8c44698c8006a223fe5fb0ee84b76adecf3726cf2003e9145f", size = 1465079, upload-time = "2026-05-04T19:23:41.604Z" },
-]
-
-[[package]]
 name = "coal"
 version = "3.0.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2592,7 +2577,6 @@ all = [
     { name = "av" },
     { name = "can-motor-control" },
     { name = "chromadb" },
-    { name = "coacd" },
     { name = "depthai" },
     { name = "dimos-viewer" },
     { name = "drake", version = "1.45.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
@@ -2834,10 +2818,6 @@ planning = [
     { name = "xarm-python-sdk" },
     { name = "yourdfpy" },
 ]
-scene = [
-    { name = "coacd" },
-    { name = "trimesh" },
-]
 sim = [
     { name = "mjcf-to-urdf" },
     { name = "mujoco" },
@@ -3055,7 +3035,6 @@ tests = [
     { name = "can-motor-control" },
     { name = "chromadb" },
     { name = "click" },
-    { name = "coacd" },
     { name = "coverage" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "mapping", "visualization", "web", "webrtc"] },
@@ -3101,7 +3080,6 @@ tests = [
     { name = "tqdm" },
     { name = "traitlets" },
     { name = "transformers", extra = ["torch"] },
-    { name = "trimesh" },
     { name = "unitree-webrtc-connect" },
     { name = "viser", extra = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "watchdog" },
@@ -3112,7 +3090,6 @@ tests-self-hosted = [
     { name = "can-motor-control" },
     { name = "chromadb" },
     { name = "click" },
-    { name = "coacd" },
     { name = "coverage" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "dim-odom" },
@@ -3163,7 +3140,6 @@ tests-self-hosted = [
     { name = "tqdm" },
     { name = "traitlets" },
     { name = "transformers", extra = ["torch"] },
-    { name = "trimesh" },
     { name = "unitree-webrtc-connect" },
     { name = "viser", extra = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "watchdog" },
@@ -3189,7 +3165,6 @@ requires-dist = [
     { name = "chromadb", marker = "extra == 'perception'", specifier = ">=1.0.0" },
     { name = "clip-anytorch", marker = "extra == 'yolo'", specifier = ">=2.6" },
     { name = "cmeel-tinyxml2", specifier = ">=11,<12" },
-    { name = "coacd", marker = "extra == 'scene'", specifier = ">=1.0.0" },
     { name = "cryptography", specifier = ">=46.0.5" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
     { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
@@ -3306,7 +3281,6 @@ requires-dist = [
     { name = "transformers", extras = ["torch"], marker = "extra == 'perception'", specifier = ">=4.53.0,<4.54" },
     { name = "trimesh", marker = "extra == 'apriltag'", specifier = ">=4.0.0" },
     { name = "trimesh", marker = "extra == 'planning'" },
-    { name = "trimesh", marker = "extra == 'scene'", specifier = ">=4.0.0" },
     { name = "typer", specifier = ">=0.19.2,<1" },
     { name = "typing-extensions", marker = "python_full_version < '3.13'", specifier = ">=4.7" },
     { name = "ultralytics", marker = "extra == 'yolo'", specifier = ">=8.3.70" },
@@ -3412,7 +3386,6 @@ tests = [
     { name = "can-motor-control", specifier = "==0.0.12" },
     { name = "chromadb", specifier = ">=1.0.0" },
     { name = "click", specifier = ">=8.3" },
-    { name = "coacd", specifier = ">=1.0.0" },
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
     { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"] },
@@ -3459,7 +3432,6 @@ tests = [
     { name = "tqdm", specifier = ">=4.67" },
     { name = "traitlets", specifier = ">=5.14" },
     { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
-    { name = "trimesh", specifier = ">=4.0.0" },
     { name = "unitree-webrtc-connect", specifier = ">=2.1.2" },
     { name = "viser", extras = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=1.0.29" },
     { name = "watchdog", specifier = ">=3.0.0" },
@@ -3470,7 +3442,6 @@ tests-self-hosted = [
     { name = "can-motor-control", specifier = "==0.0.12" },
     { name = "chromadb", specifier = ">=1.0.0" },
     { name = "click", specifier = ">=8.3" },
-    { name = "coacd", specifier = ">=1.0.0" },
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
     { name = "dim-odom", specifier = ">=0.4.1" },
@@ -3523,7 +3494,6 @@ tests-self-hosted = [
     { name = "tqdm", specifier = ">=4.67" },
     { name = "traitlets", specifier = ">=5.14" },
     { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
-    { name = "trimesh", specifier = ">=4.0.0" },
     { name = "unitree-webrtc-connect", specifier = ">=2.1.2" },
     { name = "viser", extras = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=1.0.29" },
     { name = "watchdog", specifier = ">=3.0.0" },

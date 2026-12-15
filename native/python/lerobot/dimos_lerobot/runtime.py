@@ -111,7 +111,10 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     _thread: Thread | None
     _chunks_accepted: int
     _last_error: str | None
+    _rollout_error: str | None
+    _stop_error: str | None
     _active: bool
+    _task: str
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -124,8 +127,11 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         self._thread = None
         self._chunks_accepted = 0
         self._last_error = None
+        self._rollout_error = None
+        self._stop_error = None
         self._active = False
         self._manual_control = False
+        self._task = self.config.task
 
     @rpc
     def start(self) -> None:
@@ -205,6 +211,8 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             self._stop_event.clear()
             self._chunks_accepted = 0
             self._last_error = None
+            self._rollout_error = None
+            self._stop_error = None
             self._active = True
             self._thread = Thread(
                 target=self._run_rollout,
@@ -225,6 +233,19 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         with self._lock:
             return self._status_locked()
 
+    @rpc
+    def set_task(self, task: str) -> RolloutStatus:
+        """Set the instruction for the next rollout."""
+        with self._lock:
+            if self._active:
+                self._last_error = "cannot change the task while a policy rollout is active"
+            elif not task.strip():
+                self._last_error = "task must not be blank"
+            else:
+                self._task = task
+                self._last_error = None
+            return self._status_locked()
+
     def _status_locked(self) -> RolloutStatus:
         try:
             self._snapshot_observation(time.time())
@@ -234,12 +255,14 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         return {
             "active": self._active,
             "policy_path": self.config.policy_path,
-            "task": self.config.task,
+            "task": self._task,
             "device": self.config.device,
             "policy_ready": self._loaded_policy is not None,
             "observations_ready": observations_ready,
             "chunks_accepted": self._chunks_accepted,
             "last_error": self._last_error,
+            "rollout_error": self._rollout_error,
+            "stop_error": self._stop_error,
         }
 
     def _on_color_image(self, image: Image) -> None:
@@ -423,7 +446,8 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             while not self._stop_event.is_set():
                 with self._lock:
                     image, state, state_ts = self._snapshot_observation(time.time())
-                action_chunk = self._predict(loaded_policy, image, state, task=self.config.task)
+                    task = self._task
+                action_chunk = self._predict(loaded_policy, image, state, task=task)
                 expected_width = len(self.config.joint_names)
                 if action_chunk.ndim != 3 or action_chunk.shape[0] != 1:
                     raise RuntimeError(
@@ -477,7 +501,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                 self._stop_event.wait(loaded_policy.n_action_steps / self.config.fps)
         except Exception as exc:
             with self._lock:
-                self._last_error = str(exc)
+                self._last_error = self._rollout_error = str(exc)
             logger.exception("LeRobot policy execution stopped", error=str(exc))
         finally:
             self._stop_event.set()
@@ -486,6 +510,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                 self._reset_policy(loaded_policy)
             with self._lock:
                 if cancellation_error is not None:
+                    self._stop_error = cancellation_error
                     self._last_error = (
                         f"{self._last_error}; {cancellation_error}"
                         if self._last_error is not None
@@ -512,7 +537,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         timeout_error = f"policy rollout did not stop within {DEFAULT_THREAD_JOIN_TIMEOUT} seconds"
         cancellation_error = self._cancel_trajectory()
         with self._lock:
-            self._last_error = (
+            self._last_error = self._stop_error = (
                 f"{timeout_error}; {cancellation_error}"
                 if cancellation_error is not None
                 else timeout_error

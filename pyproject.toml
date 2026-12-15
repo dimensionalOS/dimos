@@ -407,13 +407,8 @@ apriltag = [
     "manifold3d>=2.5.0",
 ]
 
-# Offline scene-package cooking + loading: convex decomposition for collision
-# (coacd) and mesh ops (trimesh). open3d and usd-core (USD import) are
-# already core dependencies. The Blender visual bake is an optional external
-# `blender` binary, not a wheel.
+# USD support for loading robot and scene assets: usd-core is a core dependency now, so this extra adds nothing; kept so `dimos[scene]` still installs.
 scene = [
-    "trimesh>=4.0.0",
-    "coacd>=1.0.0",
 ]
 
 all = [
@@ -482,9 +477,6 @@ tests = [
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
     "dimos[apriltag,mapping,drone,cpu,learning]",
-    # Scene-cooking tests need these two from the `scene` extra (usd-core is a core dependency).
-    "coacd>=1.0.0",
-    "trimesh>=4.0.0",
     # RoboPlan 0.7 splits its bindings into packages. The roboplan meta-package
     # in the manipulation extra includes core, RRT, Cartesian and TOPPRA.
     # Tests-only installs need core for native point-cloud Narrowphase queries.
@@ -857,7 +849,6 @@ module = [
     "websocket",
     "xarm.*",
     "ament_index_python.*",
-    "coacd",
     "open3d",
     "open3d.*",
     "pxr",
