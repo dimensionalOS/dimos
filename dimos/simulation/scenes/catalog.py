@@ -65,7 +65,7 @@ def resolve_scene_package(
             metadata_path = candidate
         else:
             raise ValueError(
-                "scene paths must point to a cooked scene.meta.json or package directory; "
+                "scene paths must point to a scene.meta.json or package directory; "
                 f"got raw asset path: {candidate}"
             )
         return load_scene_package(metadata_path)
@@ -82,7 +82,9 @@ def _resolve_named_scene_package(name: str) -> ScenePackage:
     relative = Path(_PACKAGE_DIRS[name]) / "scene.meta.json"
     metadata_path = _scene_package_dir() / relative
     if not metadata_path.exists():
-        raise FileNotFoundError(f"scene package '{name}' is not cooked yet: {metadata_path}")
+        raise FileNotFoundError(
+            f"scene package '{name}' is missing its manifest at {metadata_path}"
+        )
     package = load_scene_package(metadata_path)
     _validate_package_artifacts(package, name, metadata_path)
     return package
@@ -104,8 +106,7 @@ def _validate_package_artifacts(
         return
 
     raise ValueError(
-        f"scene package '{name}' is incomplete or has missing artifacts: "
-        f"{metadata_path}. Recook it from the source scene."
+        f"scene package '{name}' is incomplete or has missing artifacts: {metadata_path}"
     )
 
 
