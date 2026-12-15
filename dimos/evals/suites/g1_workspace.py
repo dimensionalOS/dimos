@@ -167,9 +167,6 @@ def experiment(
     ]
 
 
-SUITE = experiment()
-
-
 def survey_board(bench: WorkspaceEvidence) -> BoardCapture:
     """Keep only the surveyed marker positions and independent bench readings."""
     marks = MarkerSurvey(
@@ -333,6 +330,28 @@ def validation_profiles(sites: Sequence[KitchenConfig], seed: int) -> list[Kitch
                 )
             )
     return profiles
+
+
+def search_cases() -> list[EvalCase]:
+    """Keep all previously published cases on the development side.
+
+    Reserve one new perturbation per site. These are paired engineering
+    checks, not a statistical claim or a previously unseen workplace.
+    """
+    development = experiment()
+    sites = []
+    for test in development[:2]:
+        assert isinstance(test.environment, KitchenEnvironment)
+        sites.append(test.environment.config)
+    reserve = validation_profiles(sites, seed=151220263)[len(sites) : 2 * len(sites)]
+    cases = [replace(test, tags=test.tags | {"dev"}) for test in development]
+    for i, profile in enumerate(reserve):
+        test = case(f"reserve_{i}", profile)
+        cases.append(replace(test, tags=test.tags | {"heldout"}))
+    return cases
+
+
+SUITE = search_cases()
 
 
 def run(

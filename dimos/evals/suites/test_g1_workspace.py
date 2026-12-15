@@ -48,3 +48,21 @@ def test_repeated_profiles_are_paired_independent_and_replayable() -> None:
     assert len({p.feedback_noise.seed for p in profiles if p.feedback_noise}) == len(profiles)
     with pytest.raises(ValueError, match="body sensor"):
         validation_profiles([sites[0].model_copy(update={"feedback_noise": None})], 91)
+
+
+def test_previously_observed_cases_are_never_used_for_acceptance() -> None:
+    development = [test for test in SUITE if "dev" in test.tags]
+    reserved = [test for test in SUITE if "heldout" in test.tags]
+    assert len(development) == 4
+    assert len(reserved) == 2
+    assert len({test.id for test in SUITE}) == len(SUITE)
+    for test, original in zip(reserved, development[:2], strict=True):
+        assert isinstance(test.environment, KitchenEnvironment)
+        assert isinstance(original.environment, KitchenEnvironment)
+        config = test.environment.config
+        prior = original.environment.config
+        assert config.layout == prior.layout
+        assert config.calibration == prior.calibration
+        assert config.dynamics != prior.dynamics
+        assert config.optics and prior.optics and config.optics.seed != prior.optics.seed
+        assert test.grade is original.grade
