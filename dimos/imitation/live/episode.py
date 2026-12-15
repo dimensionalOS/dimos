@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import io
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -29,6 +30,16 @@ from numpy.typing import NDArray
 
 SourceName = Literal["policy", "human", "replay"]
 SOURCES: tuple[SourceName, ...] = ("policy", "human", "replay")
+MAX_EPISODE_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+_ALLOWED_ROW_KEYS = frozenset(
+    {"time", "image", "qpos", "qvel", "action", "source", "segment", "plan", "complete"}
+)
+_REQUIRED_ROW_KEYS = frozenset({"image", "qpos", "action", "source", "segment", "complete"})
+_ALLOWED_FINAL_KEYS = frozenset({"image", "qpos"})
+_REQUIRED_EPISODE_KEYS = frozenset(
+    {"image", "qpos", "action", "source", "segment", "complete", "final_image", "final_qpos"}
+)
+_OPTIONAL_ROW_KEYS = ("qvel", "time", "plan")
 
 
 class EpisodeRecorder:
@@ -127,18 +138,197 @@ def segment_ends(segment: NDArray[np.int64]) -> NDArray[np.int64]:
     return end
 
 
-def load_episode(path: Path) -> dict[str, Any]:
+def _inspect_hdf5_group(
+    handle: Any,
+    group_name: str,
+    allowed_keys: frozenset[str],
+    required_keys: frozenset[str],
+    h5py_mod: Any,
+    *,
+    prior_bytes: int,
+    max_uncompressed_bytes: int,
+) -> tuple[Any, list[str], int]:
+    link = handle.get(group_name, getlink=True)
+    if not isinstance(link, h5py_mod.HardLink):
+        raise ValueError(f"episode HDF5 group {group_name!r} must be a hard link")
+    group = handle[group_name]
+    if not isinstance(group, h5py_mod.Group):
+        raise ValueError(f"episode HDF5 member {group_name!r} must be a group")
+    keys = list(group.keys())
+    unknown = set(keys) - allowed_keys
+    if unknown:
+        raise ValueError(f"unexpected keys in episode HDF5 group {group_name!r}: {sorted(unknown)}")
+    missing = required_keys - set(keys)
+    if missing:
+        raise ValueError(
+            f"missing required keys in episode HDF5 group {group_name!r}: {sorted(missing)}"
+        )
+    total_bytes = prior_bytes
+    for key in keys:
+        member_link = group.get(key, getlink=True)
+        if not isinstance(member_link, h5py_mod.HardLink):
+            raise ValueError(f"episode HDF5 dataset '{group_name}/{key}' must be a hard link")
+        member = group[key]
+        if not isinstance(member, h5py_mod.Dataset):
+            raise ValueError(f"episode HDF5 member '{group_name}/{key}' must be a dataset")
+        if member.dtype.kind not in ("b", "i", "u", "f"):
+            raise ValueError(
+                f"episode HDF5 dataset '{group_name}/{key}' has unsupported dtype {member.dtype!r}"
+            )
+        total_bytes += math.prod(member.shape) * int(member.dtype.itemsize)
+        if total_bytes > max_uncompressed_bytes:
+            raise ValueError(
+                f"episode uncompressed size {total_bytes} bytes exceeds "
+                f"limit {max_uncompressed_bytes} bytes"
+            )
+    return group, keys, total_bytes
+
+
+def load_episode(
+    path: Path,
+    *,
+    max_uncompressed_bytes: int = MAX_EPISODE_UNCOMPRESSED_BYTES,
+) -> dict[str, Any]:
     """Load an episode HDF5 file into NumPy arrays plus metadata."""
     import h5py
 
+    if max_uncompressed_bytes <= 0:
+        raise ValueError(f"max_uncompressed_bytes must be positive, got {max_uncompressed_bytes}")
+
     with h5py.File(path, "r") as handle:
-        ep: dict[str, Any] = {key: handle[f"rows/{key}"][:] for key in handle["rows"]}
-        ep["final_image"] = handle["final/image"][:]
-        ep["final_qpos"] = handle["final/qpos"][:]
+        rows_group, row_keys, rows_bytes = _inspect_hdf5_group(
+            handle,
+            "rows",
+            _ALLOWED_ROW_KEYS,
+            _REQUIRED_ROW_KEYS,
+            h5py,
+            prior_bytes=0,
+            max_uncompressed_bytes=max_uncompressed_bytes,
+        )
+        final_group, _, _ = _inspect_hdf5_group(
+            handle,
+            "final",
+            _ALLOWED_FINAL_KEYS,
+            _ALLOWED_FINAL_KEYS,
+            h5py,
+            prior_bytes=rows_bytes,
+            max_uncompressed_bytes=max_uncompressed_bytes,
+        )
+        ep: dict[str, Any] = {key: rows_group[key][:] for key in row_keys}
+        ep["final_image"] = final_group["image"][:]
+        ep["final_qpos"] = final_group["qpos"][:]
         ep["attrs"] = dict(handle.attrs)
+    if ep["segment"].ndim != 1:
+        raise ValueError(f"episode rows/segment must be 1D, got shape {ep['segment'].shape}")
     ep["human"] = ep["source"] != SOURCES.index("policy")
     ep["segment_end"] = segment_ends(np.asarray(ep["segment"], dtype=np.int64))
     return ep
+
+
+def validate_episode(ep: dict[str, Any], spec: dict[str, Any] | None = None) -> None:
+    """Validate loaded episode keys, array ranks/dtypes, shapes, finiteness, and spec match."""
+    missing = _REQUIRED_EPISODE_KEYS - set(ep.keys())
+    if missing:
+        raise ValueError(f"episode missing required keys: {sorted(missing)}")
+
+    image = np.asarray(ep["image"])
+    qpos = np.asarray(ep["qpos"])
+    action = np.asarray(ep["action"])
+    source = np.asarray(ep["source"])
+    segment = np.asarray(ep["segment"])
+    complete = np.asarray(ep["complete"])
+    final_image = np.asarray(ep["final_image"])
+    final_qpos = np.asarray(ep["final_qpos"])
+
+    if image.ndim != 4 or image.dtype != np.uint8:
+        raise ValueError(f"episode image must be 4D uint8, got {image.shape} {image.dtype}")
+    if final_image.ndim != 3 or final_image.dtype != np.uint8:
+        raise ValueError(
+            f"episode final_image must be 3D uint8, got {final_image.shape} {final_image.dtype}"
+        )
+    if qpos.ndim != 2 or qpos.dtype.kind not in ("i", "u", "f"):
+        raise ValueError(f"episode qpos must be 2D numeric, got {qpos.shape} {qpos.dtype}")
+    if action.ndim != 2 or action.dtype.kind not in ("i", "u", "f"):
+        raise ValueError(f"episode action must be 2D numeric, got {action.shape} {action.dtype}")
+    if final_qpos.ndim != 1 or final_qpos.dtype.kind not in ("i", "u", "f"):
+        raise ValueError(
+            f"episode final_qpos must be 1D numeric, got {final_qpos.shape} {final_qpos.dtype}"
+        )
+    if source.ndim != 1 or source.dtype.kind not in ("i", "u"):
+        raise ValueError(f"episode source must be 1D integer, got {source.shape} {source.dtype}")
+    if segment.ndim != 1 or segment.dtype.kind not in ("i", "u"):
+        raise ValueError(f"episode segment must be 1D integer, got {segment.shape} {segment.dtype}")
+    if complete.ndim != 1 or complete.dtype.kind not in ("b", "i", "u"):
+        raise ValueError(
+            f"episode complete must be 1D bool/integer, got {complete.shape} {complete.dtype}"
+        )
+
+    num_rows = int(qpos.shape[0])
+    if num_rows < 1:
+        raise ValueError("episode must contain at least 1 row")
+
+    for row_name, row_arr in (
+        ("image", image),
+        ("qpos", qpos),
+        ("action", action),
+        ("source", source),
+        ("segment", segment),
+        ("complete", complete),
+    ):
+        if row_arr.shape[0] != num_rows:
+            raise ValueError(
+                f"episode {row_name} row count {row_arr.shape[0]} does not match qpos rows {num_rows}"
+            )
+
+    finite_checks: list[tuple[str, NDArray[Any]]] = [
+        ("qpos", qpos),
+        ("action", action),
+        ("final_qpos", final_qpos),
+    ]
+    for opt_key in _OPTIONAL_ROW_KEYS:
+        if opt_key not in ep:
+            continue
+        opt_arr = np.asarray(ep[opt_key])
+        if opt_arr.ndim < 1 or opt_arr.shape[0] != num_rows:
+            raise ValueError(
+                f"episode {opt_key} shape {opt_arr.shape} does not match qpos rows {num_rows}"
+            )
+        if opt_key in ("qvel", "time"):
+            if opt_arr.dtype.kind not in ("i", "u", "f"):
+                raise ValueError(f"episode {opt_key} must be numeric, got {opt_arr.dtype}")
+            finite_checks.append((opt_key, opt_arr))
+
+    dim = int(qpos.shape[1])
+    if dim < 1:
+        raise ValueError(f"episode qpos dim must be >= 1, got {dim}")
+    if action.shape[1] != dim or final_qpos.shape[0] != dim:
+        raise ValueError(
+            f"episode joint dims mismatch: qpos={dim}, action={action.shape[1]}, "
+            f"final_qpos={final_qpos.shape[0]}"
+        )
+    if image.shape[1:] != final_image.shape:
+        raise ValueError(
+            f"episode image shape {image.shape[1:]} does not match final_image {final_image.shape}"
+        )
+    if any(side <= 0 for side in final_image.shape):
+        raise ValueError(f"episode image shape must be positive, got {final_image.shape}")
+
+    for finite_name, finite_arr in finite_checks:
+        if not bool(np.all(np.isfinite(finite_arr))):
+            raise ValueError(f"episode {finite_name} contains non-finite values")
+
+    if spec is not None:
+        if "dim" in spec:
+            expected_dim = int(spec["dim"])
+            if dim != expected_dim:
+                raise ValueError(f"episode qpos dim {dim} does not match spec dim {expected_dim}")
+        if "image_shape" in spec:
+            expected_image_shape = [int(val) for val in spec["image_shape"]]
+            if list(image.shape[1:]) != expected_image_shape:
+                raise ValueError(
+                    f"episode image shape {list(image.shape[1:])} does not match "
+                    f"spec image_shape {expected_image_shape}"
+                )
 
 
 def _complete_run_ends(

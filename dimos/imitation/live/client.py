@@ -17,9 +17,12 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 from pathlib import Path
 import socket
 import ssl
+import stat
+import tempfile
 import threading
 from typing import Any
 import uuid
@@ -43,6 +46,59 @@ def _is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(host.strip()).is_loopback
     except ValueError:
         return False
+
+
+def local_token_path(port: int) -> Path:
+    """Return the per-user loopback auth token file path for ``port``."""
+    xdg_runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg_runtime:
+        xdg_path = Path(xdg_runtime)
+        if xdg_path.is_dir():
+            return xdg_path / "dimos" / f"live_learner_{port}.token"
+    return Path.home() / ".cache" / "dimos" / f"live_learner_{port}.token"
+
+
+def write_local_token(port: int, token: str) -> Path:
+    """Atomically write ``token`` for ``port`` with ``0o600`` permissions."""
+    token_path = local_token_path(port)
+    token_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(token_path.parent, 0o700)
+    except OSError:
+        pass
+    tmp_fd, tmp_name = tempfile.mkstemp(
+        dir=str(token_path.parent),
+        prefix=f".{token_path.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
+            handle.write(f"{token}\n")
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, token_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return token_path
+
+
+def read_local_token(port: int) -> str:
+    """Read the per-user loopback auth token for ``port`` if owned by the current user."""
+    token_path = local_token_path(port)
+    try:
+        file_stat = token_path.lstat()
+    except OSError:
+        return ""
+    if not stat.S_ISREG(file_stat.st_mode):
+        return ""
+    getuid = getattr(os, "getuid", None)
+    if callable(getuid) and file_stat.st_uid != getuid():
+        return ""
+    try:
+        return token_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 class _LearnerClient:
@@ -81,11 +137,15 @@ class _LearnerClient:
 
     def connect(self, timeout_s: float = 2.0) -> dict[str, Any]:
         with self._lock:
-            if (
-                not self._tls
-                and not _is_loopback_host(self._host)
-                and not self._allow_insecure_remote
-            ):
+            is_loopback = _is_loopback_host(self._host)
+            effective_token = self._token
+            if not effective_token and is_loopback:
+                effective_token = read_local_token(self._port)
+            if not is_loopback and not effective_token:
+                raise ValueError(
+                    "Refusing unauthenticated remote TCP learner connection; set LI_TOKEN"
+                )
+            if not self._tls and not is_loopback and not self._allow_insecure_remote:
                 raise ValueError(
                     "Refusing unencrypted remote TCP learner connection; use an SSH tunnel "
                     "to 127.0.0.1, enable tls=True, or set allow_insecure_remote=True on a "
@@ -104,7 +164,7 @@ class _LearnerClient:
                 ctx.minimum_version = ssl.TLSVersion.TLSv1_2
                 sock = ctx.wrap_socket(sock, server_hostname=self._host)
             try:
-                send_frame(sock, {"op": "hello", "token": self._token, **self._hello})
+                send_frame(sock, {"op": "hello", "token": effective_token, **self._hello})
                 reply, _ = recv_frame(sock)
                 if "error" in reply:
                     raise RuntimeError(str(reply["error"]))

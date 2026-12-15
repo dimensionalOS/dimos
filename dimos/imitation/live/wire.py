@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import socket
 import struct
+import time
 from typing import Any
 
 import numpy as np
@@ -31,14 +32,23 @@ from numpy.typing import NDArray
 
 DEFAULT_LEARNER_PORT = 8299
 MAX_HEADER_BYTES = 16 * 1024 * 1024
-MAX_HELLO_HEADER_BYTES = 64 * 1024
+MAX_HELLO_HEADER_BYTES = 16 * 1024
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
 MAX_EPISODE_BYTES = 2 * 1024 * 1024 * 1024
 _READ_CHUNK_BYTES = 1024 * 1024
 _LENGTH_STRUCT = struct.Struct(">I")
 
 
-def _recv_exact(sock: socket.socket, count: int) -> bytes:
+def _apply_deadline(sock: socket.socket, deadline: float | None) -> None:
+    if deadline is None:
+        return
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.0:
+        raise TimeoutError("wire read deadline exceeded")
+    sock.settimeout(remaining)
+
+
+def _recv_exact(sock: socket.socket, count: int, deadline: float | None = None) -> bytes:
     if count == 0:
         return b""
     if count <= _READ_CHUNK_BYTES:
@@ -46,6 +56,7 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
         view = memoryview(buf)
         received = 0
         while received < count:
+            _apply_deadline(sock, deadline)
             n_read = sock.recv_into(view[received:], count - received)
             if n_read == 0:
                 raise ConnectionError("peer closed connection")
@@ -55,6 +66,7 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
     chunks: list[bytes] = []
     remaining = count
     while remaining > 0:
+        _apply_deadline(sock, deadline)
         chunk = sock.recv(min(_READ_CHUNK_BYTES, remaining))
         if not chunk:
             raise ConnectionError("peer closed connection")
@@ -87,49 +99,64 @@ def recv_frame(
     max_header_bytes: int | None = None,
     max_array_bytes: int | None = None,
     allow_arrays: bool = True,
+    deadline: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, NDArray[Any]]]:
     """Receive one framed message, returning ``(header, arrays)``."""
     header_limit = MAX_HEADER_BYTES if max_header_bytes is None else max_header_bytes
     array_limit = MAX_ARRAY_BYTES if max_array_bytes is None else max_array_bytes
-    length = int(_LENGTH_STRUCT.unpack(_recv_exact(sock, _LENGTH_STRUCT.size))[0])
-    if length == 0 or length > header_limit:
-        raise ValueError(f"wire header length {length} outside (0, {header_limit}]")
-    header = json.loads(_recv_exact(sock, length).decode("utf-8"))
-    if not isinstance(header, dict):
-        raise ValueError("wire header must be a JSON object")
-    raw_arrays = header.pop("_arrays", {})
-    if raw_arrays and not allow_arrays:
-        raise ValueError("arrays are not permitted in this wire frame")
-    if not isinstance(raw_arrays, dict):
-        raise ValueError("wire _arrays metadata must be a JSON object")
+    prev_timeout: float | None = None
+    if deadline is not None:
+        prev_timeout = sock.gettimeout()
+    try:
+        length = int(
+            _LENGTH_STRUCT.unpack(_recv_exact(sock, _LENGTH_STRUCT.size, deadline=deadline))[0]
+        )
+        if length == 0 or length > header_limit:
+            raise ValueError(f"wire header length {length} outside (0, {header_limit}]")
+        header = json.loads(_recv_exact(sock, length, deadline=deadline).decode("utf-8"))
+        if not isinstance(header, dict):
+            raise ValueError("wire header must be a JSON object")
+        raw_arrays = header.pop("_arrays", {})
+        if raw_arrays and not allow_arrays:
+            raise ValueError("arrays are not permitted in this wire frame")
+        if not isinstance(raw_arrays, dict):
+            raise ValueError("wire _arrays metadata must be a JSON object")
 
-    array_specs: list[tuple[str, np.dtype[Any], tuple[int, ...], int]] = []
-    total_array_bytes = 0
-    for key, spec in raw_arrays.items():
-        if not isinstance(spec, list) or len(spec) != 2:
-            raise ValueError(f"invalid array metadata for {key!r}")
-        dtype_name, raw_shape = spec
-        if not isinstance(raw_shape, list):
-            raise ValueError(f"invalid array shape for {key!r}")
-        shape = tuple(int(dim) for dim in raw_shape)
-        if any(dim < 0 for dim in shape):
-            raise ValueError(f"negative dimension in shape {shape} for {key!r}")
-        dtype = np.dtype(dtype_name)
-        num_elements = 1
-        for dim in shape:
-            num_elements *= dim
-            if num_elements * dtype.itemsize > array_limit:
-                raise ValueError(f"wire array {key!r} exceeds maximum payload size {array_limit}")
-        nbytes = num_elements * dtype.itemsize
-        total_array_bytes += nbytes
-        if total_array_bytes > array_limit:
-            raise ValueError(
-                f"total wire array bytes {total_array_bytes} exceeds maximum {array_limit}"
-            )
-        array_specs.append((str(key), dtype, shape, nbytes))
+        array_specs: list[tuple[str, np.dtype[Any], tuple[int, ...], int]] = []
+        total_array_bytes = 0
+        for key, spec in raw_arrays.items():
+            if not isinstance(spec, list) or len(spec) != 2:
+                raise ValueError(f"invalid array metadata for {key!r}")
+            dtype_name, raw_shape = spec
+            if not isinstance(raw_shape, list):
+                raise ValueError(f"invalid array shape for {key!r}")
+            shape = tuple(int(dim) for dim in raw_shape)
+            if any(dim < 0 for dim in shape):
+                raise ValueError(f"negative dimension in shape {shape} for {key!r}")
+            dtype = np.dtype(dtype_name)
+            num_elements = 1
+            for dim in shape:
+                num_elements *= dim
+                if num_elements * dtype.itemsize > array_limit:
+                    raise ValueError(
+                        f"wire array {key!r} exceeds maximum payload size {array_limit}"
+                    )
+            nbytes = num_elements * dtype.itemsize
+            total_array_bytes += nbytes
+            if total_array_bytes > array_limit:
+                raise ValueError(
+                    f"total wire array bytes {total_array_bytes} exceeds maximum {array_limit}"
+                )
+            array_specs.append((str(key), dtype, shape, nbytes))
 
-    arrays: dict[str, NDArray[Any]] = {}
-    for key, dtype, shape, nbytes in array_specs:
-        raw = _recv_exact(sock, nbytes)
-        arrays[key] = np.frombuffer(raw, dtype=dtype).reshape(shape).copy()
-    return header, arrays
+        arrays: dict[str, NDArray[Any]] = {}
+        for key, dtype, shape, nbytes in array_specs:
+            raw = _recv_exact(sock, nbytes, deadline=deadline)
+            arrays[key] = np.frombuffer(raw, dtype=dtype).reshape(shape).copy()
+        return header, arrays
+    finally:
+        if deadline is not None:
+            try:
+                sock.settimeout(prev_timeout)
+            except OSError:
+                pass

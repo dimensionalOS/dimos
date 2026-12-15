@@ -248,3 +248,52 @@ def test_action_windows_stops_at_incomplete_transition_gap(tmp_path: Path) -> No
     assert np.array_equal(valid[5], np.ones(5, dtype=np.float32))
     assert np.allclose(actions[5, 0], ep["action"][5])
     assert np.allclose(actions[5, 4], ep["action"][9])
+
+
+def test_load_episode_rejects_bomb_softlink_and_unexpected_keys(tmp_path: Path) -> None:
+    import h5py
+
+    rec = EpisodeRecorder(number=1, rate=20.0)
+    for step in range(3):
+        sample = _sample(step * 0.05, np.array([step * 0.05, 0.02], dtype=np.float32))
+        rec.finish(sample)
+        rec.begin(sample, "human")
+    rec.finish(_sample(0.15, np.array([0.15, 0.02], dtype=np.float32)))
+    base_bytes = rec.to_hdf5_bytes("success", replay_of=-1)
+
+    # 1. Compressed dataset whose uncompressed size exceeds max_uncompressed_bytes is rejected pre-read.
+    bomb_path = tmp_path / "bomb.hdf5"
+    with h5py.File(bomb_path, "w") as handle:
+        rows_group = handle.create_group("rows")
+        rows_group.create_dataset(
+            "image",
+            data=np.zeros((64, 32, 32, 3), dtype=np.uint8),
+            compression="gzip",
+        )
+        rows_group.create_dataset("qpos", data=np.zeros((64, 2), dtype=np.float32))
+        rows_group.create_dataset("action", data=np.zeros((64, 2), dtype=np.float32))
+        rows_group.create_dataset("source", data=np.ones(64, dtype=np.uint8))
+        rows_group.create_dataset("segment", data=np.zeros(64, dtype=np.int64))
+        rows_group.create_dataset("complete", data=np.ones(64, dtype=np.bool_))
+        final_group = handle.create_group("final")
+        final_group.create_dataset("image", data=np.zeros((32, 32, 3), dtype=np.uint8))
+        final_group.create_dataset("qpos", data=np.zeros(2, dtype=np.float32))
+    with pytest.raises(ValueError, match="uncompressed size"):
+        load_episode(bomb_path, max_uncompressed_bytes=1024)
+
+    # 2. Unexpected dataset key is rejected.
+    extra_path = tmp_path / "extra.hdf5"
+    extra_path.write_bytes(base_bytes)
+    with h5py.File(extra_path, "r+") as handle:
+        handle["rows"].create_dataset("extra_payload", data=np.zeros(3, dtype=np.float32))
+    with pytest.raises(ValueError, match="unexpected keys"):
+        load_episode(extra_path)
+
+    # 3. SoftLink inside HDF5 group is rejected before reading.
+    link_path = tmp_path / "softlink.hdf5"
+    link_path.write_bytes(base_bytes)
+    with h5py.File(link_path, "r+") as handle:
+        del handle["rows/qvel"]
+        handle["rows/qvel"] = h5py.SoftLink("/rows/qpos")
+    with pytest.raises(ValueError, match="hard link"):
+        load_episode(link_path)

@@ -18,6 +18,7 @@ from concurrent.futures import Future
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import socket
 import struct
@@ -45,7 +46,7 @@ from dimos.imitation.live.blueprints import (
 )
 from dimos.imitation.live.cli import _dispatch_key, _toggle_gui_setup_step
 import dimos.imitation.live.client as live_client
-from dimos.imitation.live.episode import load_episode
+from dimos.imitation.live.episode import EpisodeRecorder, load_episode
 from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer, train_offline
 import dimos.imitation.live.module as live_module
 from dimos.imitation.live.module import LiveImitationConfig, LiveImitationModule
@@ -506,7 +507,7 @@ def test_actor_pending_upload_undo_prefetch_zero_and_fallback_safety(tmp_path: P
 
 
 def test_tls_wire_and_remote_security_guards(tmp_path: Path) -> None:
-    # Non-loopback server without token is refused unless allow_insecure_remote=True.
+    # Non-loopback server without token is refused even with allow_insecure_remote=True.
     with pytest.raises(ValueError, match="unauthenticated non-loopback"):
         LiveLearnerServer(
             LearnerConfig(
@@ -514,6 +515,17 @@ def test_tls_wire_and_remote_security_guards(tmp_path: Path) -> None:
                 host="0.0.0.0",
                 port=0,
                 token="",
+                device="cpu",
+            )
+        )
+    with pytest.raises(ValueError, match="unauthenticated non-loopback"):
+        LiveLearnerServer(
+            LearnerConfig(
+                run_dir=tmp_path / "remote_no_tok_insecure",
+                host="0.0.0.0",
+                port=0,
+                token="",
+                allow_insecure_remote=True,
                 device="cpu",
             )
         )
@@ -530,7 +542,7 @@ def test_tls_wire_and_remote_security_guards(tmp_path: Path) -> None:
             )
         )
 
-    # Non-loopback client without token and without TLS is refused too.
+    # Non-loopback client without token is refused even when allow_insecure_remote=True.
     remote_actor = LiveImitationModule(
         joint_names=["arm/joint1", "arm/joint2"],
         learner_address="192.0.2.10:8299",
@@ -539,10 +551,19 @@ def test_tls_wire_and_remote_security_guards(tmp_path: Path) -> None:
         task_config_path=str(tmp_path / "remote_notok_task.json"),
     )
     try:
-        with pytest.raises(ValueError, match="unencrypted remote"):
+        with pytest.raises(ValueError, match="unauthenticated remote"):
             remote_actor.connect_learner()
     finally:
         remote_actor.stop()
+
+    insecure_remote_client = live_client._LearnerClient(
+        address="192.0.2.10:8299",
+        token="",
+        hello={},
+        allow_insecure_remote=True,
+    )
+    with pytest.raises(ValueError, match="unauthenticated remote"):
+        insecure_remote_client.connect()
 
     # recv_frame must never pass non-zero flags (SSLSocket.recv_into rejects MSG_WAITALL).
     class _StrictNoFlagsSocket:
@@ -1527,3 +1548,216 @@ def test_sim_piper_blueprint_remaps_external_image_and_lazy_imports() -> None:
         env=env,
     )
     assert probe_a1z.returncode == 0, probe_a1z.stderr
+
+
+def _build_demo_hello(dim: int = 2, image_side: int = 16) -> dict[str, object]:
+    return {
+        "rate": 20.0,
+        "chunk": 5,
+        "execute": 4,
+        "prefetch": 1,
+        "dim": dim,
+        "image_shape": [image_side, image_side, 3],
+        "bounds": [[-2.0, 2.0] for _ in range(dim)],
+        "step": [0.2 for _ in range(dim)],
+        "accel_limits": [300.0 for _ in range(dim)],
+        "cameras": ["external"],
+        "joint_names": [f"arm/joint{idx}" for idx in range(dim)],
+    }
+
+
+def _build_episode_bytes(qpos_dim: int, *, inject_nan: bool = False) -> bytes:
+    rec = EpisodeRecorder(number=1, rate=20.0)
+    image = np.full((16, 16, 3), 100, dtype=np.uint8)
+    for step in range(4):
+        qpos = np.full(qpos_dim, step * 0.05, dtype=np.float32)
+        if inject_nan and step == 1:
+            qpos[0] = float("nan")
+        sample = {
+            "time": step * 0.05,
+            "qpos": qpos,
+            "qvel": np.zeros(qpos_dim, dtype=np.float32),
+            "image": image,
+        }
+        rec.finish(sample)
+        rec.begin(sample, "human")
+    rec.finish(
+        {
+            "time": 0.20,
+            "qpos": np.full(qpos_dim, 0.20, dtype=np.float32),
+            "qvel": np.zeros(qpos_dim, dtype=np.float32),
+            "image": image,
+        }
+    )
+    return rec.to_hdf5_bytes("success", replay_of=-1)
+
+
+def test_loopback_auto_token_enforced_and_cleaned_up(tmp_path: Path) -> None:
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "auto_tok_run",
+            host="127.0.0.1",
+            port=0,
+            token="",
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    client: live_client._LearnerClient | None = None
+    token_path: Path | None = None
+    try:
+        port = server.bind()
+        token_path = live_client.local_token_path(port)
+        assert token_path.is_file()
+        assert (token_path.stat().st_mode & 0o777) == 0o600
+        assert token_path.read_text(encoding="utf-8").strip() == server._active_token
+
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        # Unauthenticated raw socket is rejected on loopback.
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as raw_sock:
+            raw_sock.settimeout(2.0)
+            send_frame(raw_sock, {"op": "hello", "token": "", **_build_demo_hello()})
+            with pytest.raises((ConnectionError, OSError)):
+                recv_frame(raw_sock)
+
+        # Same-UID _LearnerClient with empty token auto-reads the 0o600 token file.
+        client = live_client._LearnerClient(
+            address=f"127.0.0.1:{port}",
+            token="",
+            hello=_build_demo_hello(),
+        )
+        reply = client.connect(timeout_s=2.0)
+        assert "error" not in reply
+    finally:
+        if client is not None:
+            client.close()
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
+    assert token_path is not None
+    assert not token_path.exists()
+
+
+def test_malformed_episode_upload_rejected_without_corrupting_run(tmp_path: Path) -> None:
+    run_dir = tmp_path / "malformed_run"
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=run_dir,
+            host="127.0.0.1",
+            port=0,
+            autonorm=5,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    client: live_client._LearnerClient | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        client = live_client._LearnerClient(
+            address=f"127.0.0.1:{port}",
+            token="",
+            hello=_build_demo_hello(dim=2, image_side=16),
+        )
+        client.connect(timeout_s=2.0)
+
+        # Wrong qpos dim and NaN values are rejected before committing to disk or ledger.
+        for bad_bytes in (
+            _build_episode_bytes(qpos_dim=3),
+            _build_episode_bytes(qpos_dim=2, inject_nan=True),
+        ):
+            bad_reply, _ = client._call(
+                {"op": "episode", "outcome": "success", "replay_of": -1},
+                {"data": np.frombuffer(bad_bytes, dtype=np.uint8)},
+            )
+            assert "error" in bad_reply
+            episodes_dir = run_dir / "episodes"
+            saved_files = list(episodes_dir.glob("*.hdf5")) if episodes_dir.is_dir() else []
+            assert saved_files == []
+            assert not (run_dir / "episodes.jsonl").exists()
+
+        # Subsequent valid upload still succeeds cleanly.
+        valid_reply = client.upload_episode(_build_episode_bytes(qpos_dim=2), "success")
+        assert valid_reply["saved_file"] == "000000.hdf5"
+        assert valid_reply["episodes"] == 1
+        assert len(list((run_dir / "episodes").glob("*.hdf5"))) == 1
+    finally:
+        if client is not None:
+            client.close()
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
+
+    # Restarting on the same run directory reloads cleanly.
+    restarted = LiveLearnerServer(
+        LearnerConfig(run_dir=run_dir, host="127.0.0.1", port=0, device="cpu", precision="fp32")
+    )
+    try:
+        assert restarted._state()["episodes"] == 1
+    finally:
+        restarted.stop()
+
+
+def test_slowloris_hello_disconnects_and_frees_semaphore_slot(tmp_path: Path) -> None:
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "slowloris_run",
+            host="127.0.0.1",
+            port=0,
+            hello_timeout_s=0.25,
+            max_clients=1,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    client: live_client._LearnerClient | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as slow_sock:
+            started = time.monotonic()
+            slow_sock.sendall(struct.pack(">I", 1024))
+            disconnected = False
+            while time.monotonic() - started < 1.5:
+                readable, _, _ = select.select([slow_sock], [], [], 0.05)
+                if readable:
+                    try:
+                        chunk = slow_sock.recv(16)
+                    except OSError:
+                        disconnected = True
+                        break
+                    if chunk == b"":
+                        disconnected = True
+                        break
+                try:
+                    slow_sock.sendall(b"{")
+                except OSError:
+                    disconnected = True
+                    break
+            elapsed = time.monotonic() - started
+            assert disconnected is True
+            assert elapsed < 0.8
+
+        # The single max_clients=1 semaphore slot is freed immediately for a valid client.
+        client = live_client._LearnerClient(
+            address=f"127.0.0.1:{port}",
+            token="",
+            hello=_build_demo_hello(),
+        )
+        reply = client.connect(timeout_s=2.0)
+        assert "error" not in reply
+    finally:
+        if client is not None:
+            client.close()
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)

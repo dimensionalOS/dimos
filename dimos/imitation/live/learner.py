@@ -24,6 +24,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import secrets
 import select
 import socket
 import ssl
@@ -33,10 +34,12 @@ import time
 from typing import TYPE_CHECKING, Any
 import uuid
 
+from dimos.imitation.live.client import write_local_token
 from dimos.imitation.live.episode import (
     compute_normalization,
     load_episode,
     save_bytes_atomic,
+    validate_episode,
 )
 from dimos.imitation.live.wire import (
     DEFAULT_LEARNER_PORT,
@@ -169,6 +172,8 @@ class LiveLearnerServer:
         self._train_thread: threading.Thread | None = None
         self._listener: socket.socket | None = None
         self._bound_port = config.port
+        self._active_token: str = self.config.token or secrets.token_urlsafe(24)
+        self._auto_token_path: Path | None = None
         self._client_semaphore = threading.BoundedSemaphore(max(1, int(config.max_clients)))
         self._clients_lock = threading.Lock()
         self._client_socks: set[socket.socket] = set()
@@ -188,11 +193,10 @@ class LiveLearnerServer:
 
     def _build_ssl_context(self) -> ssl.SSLContext | None:
         is_remote = not _is_loopback_host(self.config.host)
-        if is_remote and not self.config.token and not self.config.allow_insecure_remote:
+        if is_remote and not self.config.token:
             raise ValueError(
                 "Refusing to expose an unauthenticated non-loopback learner; set LI_TOKEN "
-                "with --tls-cert/--tls-key, bind to 127.0.0.1 with an SSH tunnel, or pass "
-                "allow_insecure_remote=True on a trusted private LAN"
+                "with --tls-cert/--tls-key, or bind to 127.0.0.1 with an SSH tunnel"
             )
         if self.config.tls_cert is None and self.config.tls_key is None:
             if is_remote and not self.config.allow_insecure_remote:
@@ -200,6 +204,12 @@ class LiveLearnerServer:
                     "Refusing to serve LI_TOKEN over unencrypted non-loopback TCP; bind to "
                     "127.0.0.1 with an SSH tunnel, pass --tls-cert/--tls-key, or set "
                     "allow_insecure_remote=True for a trusted private LAN"
+                )
+            if is_remote and self.config.allow_insecure_remote:
+                logger.warning(
+                    "serving non-loopback learner without TLS (trusted private LAN only)",
+                    host=self.config.host,
+                    port=self.config.port,
                 )
             return None
         if self.config.tls_cert is None or self.config.tls_key is None:
@@ -441,12 +451,23 @@ class LiveLearnerServer:
                 for existing in reversed(self.ledger):
                     if existing.get("upload_id") == upload_id:
                         return {**self._state(), "saved_file": str(existing["file"])}
-            ep = load_episode(staged_path)
+            spec_snapshot = self.spec
+
+        ep = load_episode(staged_path)
+        validate_episode(ep, spec=spec_snapshot)
+
+        with self._lock:
+            if upload_id is not None:
+                for existing in reversed(self.ledger):
+                    if existing.get("upload_id") == upload_id:
+                        return {**self._state(), "saved_file": str(existing["file"])}
+            if self.spec != spec_snapshot:
+                validate_episode(ep, spec=self.spec)
+
             idx = len(self.ledger)
             filename = f"{idx:06d}.hdf5"
             ep_path = self.run_dir / "episodes" / filename
             ep_path.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(staged_path, ep_path)
             entry: dict[str, Any] = {
                 "file": filename,
                 "outcome": outcome,
@@ -456,38 +477,74 @@ class LiveLearnerServer:
             }
             if upload_id is not None:
                 entry["upload_id"] = upload_id
-            self.ledger.append(entry)
-            with (self.run_dir / "episodes.jsonl").open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(entry) + "\n")
+            entry_line = json.dumps(entry, allow_nan=False) + "\n"
 
+            norm_json: str | None = None
             if self.algo is None and not self._starting:
                 usable = [
                     item
-                    for item in self.ledger
+                    for item in (*self.ledger, entry)
                     if item["outcome"] == "success"
                     and item["replay_of"] < 0
                     and item["human"] > 0.0
                 ]
                 if len(usable) >= self.config.autonorm:
-                    eps = [
-                        load_episode(self.run_dir / "episodes" / item["file"]) for item in usable
+                    autonorm_eps = [
+                        ep
+                        if item is entry
+                        else load_episode(self.run_dir / "episodes" / item["file"])
+                        for item in usable[: self.config.autonorm]
                     ]
                     bounds = self.spec.get("bounds") if self.spec is not None else None
-                    norm = compute_normalization(eps[: self.config.autonorm], bounds=bounds)
-                    (self.run_dir / "norm.json").write_text(
-                        json.dumps(norm, indent=1) + "\n", encoding="utf-8"
-                    )
+                    norm = compute_normalization(autonorm_eps, bounds=bounds)
+                    norm_json = json.dumps(norm, indent=1, allow_nan=False) + "\n"
+
+            ledger_path = self.run_dir / "episodes.jsonl"
+            norm_path = self.run_dir / "norm.json"
+            replaced = False
+            ledger_appended = False
+            norm_written = False
+            try:
+                os.replace(staged_path, ep_path)
+                replaced = True
+                self.ledger.append(entry)
+                ledger_appended = True
+                with ledger_path.open("a", encoding="utf-8") as handle:
+                    handle.write(entry_line)
+                if norm_json is not None:
+                    save_bytes_atomic(norm_path, norm_json.encode("utf-8"))
+                    norm_written = True
                     self._launch_algorithm()
-            elif self.algo is not None and not self.config.frozen:
-                self.algo.add_episode(ep)
+                elif self.algo is not None and not self.config.frozen:
+                    self.algo.add_episode(ep)
+            except Exception:
+                if norm_written:
+                    norm_path.unlink(missing_ok=True)
+                if ledger_appended:
+                    self.ledger.pop()
+                    if self.ledger:
+                        ledger_bytes = "".join(
+                            json.dumps(item) + "\n" for item in self.ledger
+                        ).encode("utf-8")
+                        save_bytes_atomic(ledger_path, ledger_bytes)
+                    else:
+                        ledger_path.unlink(missing_ok=True)
+                if replaced:
+                    ep_path.unlink(missing_ok=True)
+                raise
             return {**self._state(), "saved_file": filename}
 
     def _receive_episode(self, header: dict[str, Any], arrays: dict[str, Any]) -> dict[str, Any]:
+        if "data" not in arrays:
+            return {"error": "invalid episode payload: missing data array"}
         raw = bytes(arrays["data"].tobytes())
         raw_upload_id = header.get("upload_id")
         upload_id = str(raw_upload_id) if raw_upload_id else None
         outcome = str(header.get("outcome", "success"))
-        replay_of = int(header.get("replay_of", -1))
+        try:
+            replay_of = int(header.get("replay_of", -1))
+        except (TypeError, ValueError) as exc:
+            return {"error": f"invalid episode payload: {exc}"}
         with self._lock:
             if upload_id is not None:
                 for existing in reversed(self.ledger):
@@ -503,6 +560,8 @@ class LiveLearnerServer:
                 replay_of=replay_of,
                 upload_id=upload_id,
             )
+        except (OSError, KeyError, ValueError, TypeError, IndexError) as exc:
+            return {"error": f"invalid episode payload: {exc}"}
         finally:
             staged_path.unlink(missing_ok=True)
 
@@ -533,7 +592,10 @@ class LiveLearnerServer:
         if not chunk_bytes:
             return {"error": "episode_chunk data must be non-empty"}
         outcome = str(header.get("outcome", "success"))
-        replay_of = int(header.get("replay_of", -1))
+        try:
+            replay_of = int(header.get("replay_of", -1))
+        except (TypeError, ValueError) as exc:
+            return {"error": f"invalid episode payload: {exc}"}
 
         existing_file: str | None = None
         existing_state: dict[str, Any] | None = None
@@ -632,8 +694,8 @@ class LiveLearnerServer:
                 replay_of=completed_staged.replay_of,
                 upload_id=completed_staged.upload_id,
             )
-        except (OSError, KeyError, ValueError) as exc:
-            return {"error": f"invalid staged episode payload: {exc}"}
+        except (OSError, KeyError, ValueError, TypeError, IndexError) as exc:
+            return {"error": f"invalid episode payload: {exc}"}
         finally:
             completed_staged.path.unlink(missing_ok=True)
 
@@ -723,6 +785,9 @@ class LiveLearnerServer:
                 self.algo = None
                 should_save = (not self._stopped_once) and (not self.config.frozen)
             self._stopped_once = True
+        if self._auto_token_path is not None:
+            self._auto_token_path.unlink(missing_ok=True)
+            self._auto_token_path = None
         if algo_to_close is not None:
             if should_save:
                 algo_to_close.save_checkpoint(self.run_dir)
@@ -735,7 +800,9 @@ class LiveLearnerServer:
         conn: socket.socket = sock
         conn_staged: dict[str, _StagedEpisode] = {}
         try:
-            conn.settimeout(self.config.hello_timeout_s)
+            hello_timeout_s = self.config.hello_timeout_s
+            hello_deadline = (time.monotonic() + hello_timeout_s) if hello_timeout_s > 0 else None
+            conn.settimeout(hello_timeout_s if hello_timeout_s > 0 else None)
             if self._ssl_context is not None:
                 wrapped = self._ssl_context.wrap_socket(conn, server_side=True)
                 with self._clients_lock:
@@ -744,19 +811,26 @@ class LiveLearnerServer:
                     if self._stop.is_set():
                         return
                     self._client_socks.add(conn)
-            if not self._wait_readable(conn, self.config.hello_timeout_s):
+            if hello_deadline is not None:
+                remaining = hello_deadline - time.monotonic()
+                if remaining <= 0.0:
+                    return
+                wait_timeout_s = remaining
+            else:
+                wait_timeout_s = 0.0
+            if not self._wait_readable(conn, wait_timeout_s):
                 return
             header, _ = recv_frame(
                 conn,
                 max_header_bytes=MAX_HELLO_HEADER_BYTES,
                 allow_arrays=False,
+                deadline=hello_deadline,
             )
-            if self.config.token:
-                provided_token = header.get("token")
-                if not isinstance(provided_token, str) or not hmac.compare_digest(
-                    provided_token, self.config.token
-                ):
-                    return
+            provided_token = header.get("token")
+            if not isinstance(provided_token, str) or not hmac.compare_digest(
+                provided_token, self._active_token
+            ):
+                return
             try:
                 send_frame(conn, self._hello(header))
             except (FileNotFoundError, ValueError) as exc:
@@ -839,6 +913,12 @@ class LiveLearnerServer:
         listener.settimeout(0.5)
         self._listener = listener
         self._bound_port = int(listener.getsockname()[1])
+        if not self.config.token:
+            self._auto_token_path = write_local_token(self._bound_port, self._active_token)
+            logger.info(
+                "auto-generated loopback auth token",
+                token_file=str(self._auto_token_path),
+            )
         return self._bound_port
 
     def serve(self) -> None:

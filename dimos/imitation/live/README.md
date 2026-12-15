@@ -45,7 +45,7 @@ local or remote GPU while serving smooth 20 Hz action chunks to any dimOS manipu
 
 ## Quick Start
 
-Install extras (in a checkout, `uv sync` also installs the default `tests` group which includes PyTorch; for minimal/wheel installs or `--no-default-groups`, also install `torch` via `--extra perception` or `uv pip install torch`) and optionally set a shared auth token (`export LI_TOKEN=my-token`):
+Install extras (in a checkout, `uv sync` also installs the default `tests` group which includes PyTorch; for minimal/wheel installs or `--no-default-groups`, also install `torch` via `--extra perception` or `uv pip install torch`). For local `127.0.0.1` runs, leaving `LI_TOKEN` unset automatically creates a `0o600` per-user auth token shared between same-user local processes (blocking other local UIDs on shared GPU hosts), or you can set `export LI_TOKEN=my-token` explicitly:
 
 ```bash
 uv sync --extra learning --extra control
@@ -86,7 +86,7 @@ dimos imitation live control --gui
 - **Step 1 (Setup):** `1` toggles 0-grav float to position the arm; `Arrows/WASD` + `+/-` + `c` frame square crops; `Enter` saves and locks (`Tab` returns from `READY`).
 - **Step 2 (Teach & Rollout):** `1` starts an episode and toggles `POLICY <-> HUMAN` takeover live; `3` saves **SUCCESS** (background upload); `2` **DISCARDS** active episode; `x` undoes the last **saved** episode; `g` reset pose; `r` hands-free replay; `o` first-frame ghost overlay; `m` toggle default start mode.
 
-> **Remote GPU Learner:** Keep the learner bound to `127.0.0.1` and forward it over an encrypted SSH tunnel (`ssh -L 8299:127.0.0.1:8299 <user>@<gpu-host>`), or pass `--host 0.0.0.0 --tls-cert cert.pem --tls-key key.pem` on the learner with `--LiveImitation.learner-address <host>:8299 --LiveImitation.tls true --LiveImitation.tls-ca ca.pem` on the robot. Direct unencrypted remote connections with `LI_TOKEN` are rejected by default.
+> **Remote GPU Learner:** Set a shared token (`export LI_TOKEN=<secret>`) on both the GPU host and the robot host, keep the learner bound to `127.0.0.1`, and forward it over an encrypted SSH tunnel (`ssh -L 8299:127.0.0.1:8299 <user>@<gpu-host>`). Alternatively, bind remotely with `--host 0.0.0.0 --tls-cert cert.pem --tls-key key.pem` (and `LI_TOKEN` set) on the learner and `--LiveImitation.learner-address <host>:8299 --LiveImitation.tls true --LiveImitation.tls-ca ca.pem` on the robot. Non-loopback connections always require `LI_TOKEN`, and unencrypted remote TCP is rejected by default. Local `127.0.0.1` sessions on the same host automatically use a `0o600` per-user token when `LI_TOKEN` is unset.
 >
 > **Tip (Ubuntu Wi-Fi latency):** Ubuntu enables Wi-Fi power-save by default (100 ms beacon sleep ticks), adding 50–250 ms of LAN chunk RTT. Use Ethernet or disable power-save on both machines (`sudo iw dev <wifi-iface> set power_save off`, or `wifi.powersave = 2` in `/etc/NetworkManager/conf.d/wifi-powersave-off.conf`).
 
