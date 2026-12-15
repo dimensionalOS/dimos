@@ -24,7 +24,7 @@ import pytest
 
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
-from dimos.evals.autoresearch import evaluate, load_cases, regrade, select_case
+from dimos.evals.autoresearch import archive_evidence, evaluate, load_cases, regrade, select_case
 from dimos.evals.environments.base import Environment
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, EvalResult, RunningEnvironment
@@ -171,7 +171,18 @@ def test_command_stdout_is_one_evaluation_despite_native_output(tmp_path, split,
     evidence = measurement["evidence"]
     case = select_case(SUITE, split, 0)
     assert regrade(case, evidence) == score
+    archived = archive_evidence(evidence, tmp_path / "receipt")
+    new = archived.parent.rename(tmp_path / "moved") / archived.name
     Path(evidence["trajectory"]["path"]).write_text("{}")
+    assert regrade(case, new) == score
+    with pytest.raises(ValueError, match="modified"):
+        archive_evidence(evidence, tmp_path / "damaged")
+    assert not (tmp_path / "damaged" / "evidence.json").exists()
+    changed = json.loads(new.read_text())
+    changed["trajectory"]["path"] = "../original.json"
+    new.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match="Invalid candidate payload"):
+        regrade(case, new)
     with pytest.raises(ValueError, match="modified"):
         regrade(case, evidence)
     assert measurement["evidence"]["result"]["case_id"] == split

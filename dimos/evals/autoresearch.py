@@ -28,13 +28,14 @@ import importlib
 import inspect
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from typing import Any
 
 from pydantic import TypeAdapter
 
-from dimos.autoresearch.artifact import digest
+from dimos.autoresearch.artifact import digest, relative_name
 from dimos.evals.cli import agent_class, agent_kwargs, run_provenance
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, Outcome, Trajectory
@@ -77,23 +78,69 @@ def _grader(case: EvalCase) -> str:
     return digest(Path(path)) if path and Path(path).is_file() else ""
 
 
-def regrade(case: EvalCase, evidence: dict[str, Any]) -> float:
+def archive_evidence(evidence: dict[str, Any], folder: Path) -> Path:
+    """Materialize all grading files under a new directory. Write the manifest last.
+
+    This copies trusted, closed recordings, never a running database. Retain
+    original provenance but use portable paths for every input to the grader.
+    """
+    if not evidence.get("trajectory") or not evidence.get("grader_sha256"):
+        raise ValueError("This measurement predates offline regrading")
+    folder.mkdir(parents=True, exist_ok=False)
+
+    def save(item: dict[str, Any], index: int) -> dict[str, Any]:
+        src = Path(item["path"])
+        if not item.get("sha256") or not src.is_file():
+            raise ValueError(f"Missing grading evidence {src}")
+        wal = src.with_name(src.name + "-wal")
+        if wal.is_file() and wal.stat().st_size:
+            raise ValueError(f"Checkpoint and close recording before copying {src}")
+        relative = relative_name(f"inputs/{index}/{src.name}")
+        dest = folder / relative
+        dest.parent.mkdir(parents=True)
+        shutil.copyfile(src, dest)
+        if digest(dest) != item["sha256"]:
+            raise ValueError(f"Missing or modified grading evidence {src}")
+        return {**item, "path": relative}
+
+    result = {
+        **evidence,
+        "trajectory": save(evidence["trajectory"], 0),
+        "artifacts": {k: save(v, i) for i, (k, v) in enumerate(evidence["artifacts"].items(), 1)},
+    }
+    target = folder / "evidence.json"
+    target.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    return target
+
+
+def regrade(case: EvalCase, evidence: dict[str, Any] | Path) -> float:
     """Run the original grader over trusted local files without launching a subject or robot."""
+    root: Path | None = None
+    receipt: dict[str, Any]
+    if isinstance(evidence, Path):
+        root = evidence.resolve(strict=True).parent
+        receipt = json.loads(evidence.read_bytes())
+    else:
+        receipt = evidence
     if (
-        case.id != evidence["result"]["case_id"]
-        or not evidence.get("grader_sha256")
-        or _grader(case) != evidence["grader_sha256"]
+        case.id != receipt["result"]["case_id"]
+        or not receipt.get("grader_sha256")
+        or _grader(case) != receipt["grader_sha256"]
     ):
         raise ValueError("Case or grader differs from the original measurement")
 
     def checked(item: dict[str, Any]) -> Path:
         path = Path(item["path"])
+        if root is not None:
+            path = (root / relative_name(item["path"])).resolve()
+            if not path.is_relative_to(root):
+                raise ValueError("Evidence path escapes the exported trial")
         if not path.is_file() or not item["sha256"] or digest(path) != item["sha256"]:
             raise ValueError(f"Missing or modified grading evidence {path}")
         return path
 
-    files = {key: checked(item) for key, item in evidence["artifacts"].items()}
-    path = checked(evidence["trajectory"])
+    files = {key: checked(item) for key, item in receipt["artifacts"].items()}
+    path = checked(receipt["trajectory"])
     trajectory = TypeAdapter(Trajectory).validate_json(path.read_bytes())
     return case.grade(Outcome(trajectory=trajectory, artifacts=files))
 
