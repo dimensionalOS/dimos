@@ -1090,3 +1090,44 @@ def test_multichunk_episode_upload_and_idempotent_retry(
         server.stop()
         if srv_thread is not None:
             srv_thread.join(timeout=5.0)
+
+
+def test_save_task_config_rejects_unconfigured_or_outside_paths(tmp_path: Path) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    outside = tmp_path / "outside.json"
+
+    unconfigured = LiveImitationModule(
+        joint_names=joint_names,
+        cameras=["external"],
+        task_config_path=None,
+    )
+    try:
+        with pytest.raises(ValueError, match="task_config_path must be configured"):
+            unconfigured.save_task_config()
+        with pytest.raises(ValueError, match="task_config_path must be configured"):
+            unconfigured.save_task_config(str(outside))
+        assert not outside.exists()
+    finally:
+        unconfigured.stop()
+
+    configured_path = tmp_path / "allowed_task.json"
+    configured = LiveImitationModule(
+        joint_names=joint_names,
+        cameras=["external"],
+        task_config_path=str(configured_path),
+    )
+    try:
+        with pytest.raises(ValueError, match="must match configured task_config_path"):
+            configured.save_task_config(str(outside))
+        with pytest.raises(ValueError, match="must match configured task_config_path"):
+            configured.save_task_config("")
+        assert not outside.exists()
+
+        saved_default = Path(configured.save_task_config())
+        assert saved_default == configured_path.resolve()
+        assert saved_default.is_file()
+
+        saved_explicit = Path(configured.save_task_config(str(configured_path)))
+        assert saved_explicit == configured_path.resolve()
+    finally:
+        configured.stop()

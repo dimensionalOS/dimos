@@ -1392,11 +1392,16 @@ class LiveImitationModule(Module):
 
     @rpc
     def save_task_config(self, path: str | None = None) -> str:
-        """Persist reset pose and camera crops to JSON and return the written path."""
-        target_str = path or self.config.task_config_path
-        if not target_str:
-            raise ValueError("provide path or configure task_config_path")
-        target = Path(target_str).expanduser().resolve()
+        """Persist reset pose and camera crops to the configured task_config_path JSON."""
+        if not self.config.task_config_path:
+            raise ValueError("task_config_path must be configured to save task config")
+        configured = Path(self.config.task_config_path).expanduser().resolve()
+        if path is not None:
+            target = Path(path).expanduser().resolve()
+            if target != configured:
+                raise ValueError("save_task_config path must match configured task_config_path")
+        else:
+            target = configured
         target.parent.mkdir(parents=True, exist_ok=True)
         with self._state_lock:
             data = {
