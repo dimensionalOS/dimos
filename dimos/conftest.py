@@ -241,6 +241,8 @@ def pytest_configure(config):
 
     if config.pluginmanager.hasplugin("_cov"):
         os.environ["COVERAGE_PROCESS_START"] = str(config.rootpath / "pyproject.toml")
+        # Children launched from other workspaces must write beside pytest's coverage data.
+        os.environ["COVERAGE_FILE"] = os.path.abspath(os.environ.get("COVERAGE_FILE", ".coverage"))
 
     # Only spawn on the controller, without doing it on xdist workers.
     if not hasattr(config, "workerinput"):
@@ -254,8 +256,11 @@ def _global_config_guard():
     from dimos.core.global_config import global_config
 
     snapshot = global_config.model_dump()
+    fields_set = set(global_config.model_fields_set)
     yield
     global_config.update(**snapshot)
+    global_config.model_fields_set.clear()
+    global_config.model_fields_set.update(fields_set)
 
 
 # Undo global_config mutations when the scope that made them ends. Without

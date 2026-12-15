@@ -3039,6 +3039,7 @@ lint = [
     { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
     { name = "transformers", extra = ["torch"] },
     { name = "trimesh" },
+    { name = "types-pexpect" },
     { name = "types-pyaudio" },
     { name = "types-pyyaml" },
     { name = "types-reportlab" },
@@ -3096,6 +3097,7 @@ tests = [
     { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "ollama" },
     { name = "openai" },
+    { name = "pexpect", marker = "sys_platform != 'win32'" },
     { name = "pre-commit" },
     { name = "py-spy" },
     { name = "pygame-ce" },
@@ -3159,6 +3161,7 @@ tests-self-hosted = [
     { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "ollama" },
     { name = "openai" },
+    { name = "pexpect", marker = "sys_platform != 'win32'" },
     { name = "pre-commit" },
     { name = "py-spy" },
     { name = "pybind11" },
@@ -3401,6 +3404,7 @@ lint = [
     { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
     { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
     { name = "trimesh", specifier = ">=4.12" },
+    { name = "types-pexpect" },
     { name = "types-pyaudio" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20250915,<7" },
     { name = "types-reportlab", specifier = ">=4.5.0" },
@@ -3459,6 +3463,7 @@ tests = [
     { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=4.0.0" },
     { name = "ollama", specifier = ">=0.6.0" },
     { name = "openai" },
+    { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
     { name = "pre-commit", specifier = "==4.2.0" },
     { name = "py-spy" },
     { name = "pygame-ce", specifier = ">=2.5.5" },
@@ -3524,6 +3529,7 @@ tests-self-hosted = [
     { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=4.0.0" },
     { name = "ollama", specifier = ">=0.6.0" },
     { name = "openai" },
+    { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
     { name = "pre-commit", specifier = "==4.2.0" },
     { name = "py-spy" },
     { name = "pybind11", specifier = ">=2.12" },
@@ -13792,6 +13798,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/fd/07/b822e1b307d40e263e8253d2384cf98c51aa2368cc7ba9a07e523a1d964b/typer-0.23.1.tar.gz", hash = "sha256:2070374e4d31c83e7b61362fd859aa683576432fd5b026b060ad6b4cd3b86134", size = 120047, upload-time = "2026-02-13T10:04:30.984Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d5/91/9b286ab899c008c2cb05e8be99814807e7fbbd33f0c0c960470826e5ac82/typer-0.23.1-py3-none-any.whl", hash = "sha256:3291ad0d3c701cbf522012faccfbb29352ff16ad262db2139e6b01f15781f14e", size = 56813, upload-time = "2026-02-13T10:04:32.008Z" },
+]
+
+[[package]]
+name = "types-pexpect"
+version = "4.9.0.20261204"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ec/26/b5ec42a763a0e2f50142e6cfab990006f230619bf904667c0ed8bc0f222d/types_pexpect-4.9.0.20261204.tar.gz", hash = "sha256:d6c8d24f31c00476a3a9194dbc1a5ce372424260c47dbe295a12de795b986a80", size = 13854, upload-time = "2026-12-04T02:38:00.079Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/50/2f74bcb5a6e1e1810ee61a113d2312bfbaf2ee91f4471a36c914f86e6f7a/types_pexpect-4.9.0.20261204-py3-none-any.whl", hash = "sha256:9685d6d6cae43826639de1291c8263ea5580cfa0e32bb3d7fc64f8159e0fb29e", size = 17256, upload-time = "2026-12-04T02:37:59.231Z" },
 ]
 
 [[package]]

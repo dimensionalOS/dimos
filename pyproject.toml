@@ -471,6 +471,7 @@ tests = [
     "coverage>=7.0",
     "requests-mock==1.12.1",
     "click>=8.3",  # click.testing in cli tests
+    "pexpect>=4.9; sys_platform != 'win32'",
     "tqdm>=4.67",  # dimos/conftest.py
     "traitlets>=5.14",  # IPython config in rpc/sdk tests
 
@@ -535,6 +536,7 @@ lint = [
     "watchdog>=3.0.0",
 
     "pandas-stubs>=2.3.2.250926,<3",
+    "types-pexpect",
     "types-pyaudio",
     "types-PyYAML>=6.0.12.20250915,<7",
     "types-reportlab>=4.5.0",

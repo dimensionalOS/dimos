@@ -271,7 +271,7 @@ def _get_all_python_files(root: Path) -> Generator[Path, None, None]:
         children[:] = [
             name
             for name in children
-            if name != "__pycache__"
+            if name not in ("__pycache__", "e2e_tests")
             and (
                 not (parent / name / "pyproject.toml").is_file()
                 or (parent / name).is_relative_to(root / "packages")
@@ -386,3 +386,17 @@ def test_packages_contribute_modules_and_blueprints(tmp_path: Path) -> None:
         "sensor-blueprint": "dimos.packages.robot.modules.sensor.module:sensor_blueprint"
     }
     assert modules == {"sensor": "dimos.packages.robot.modules.sensor.module.Sensor"}
+
+
+def test_e2e_tests_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    fixture_dir = root / "e2e_tests" / "domain_isolation"
+    fixture_dir.mkdir(parents=True)
+    (fixture_dir / "domain_fixture.py").write_text(
+        "class ControlCoordinator(Module): pass\nalpha = ControlCoordinator.blueprint()\n"
+    )
+
+    blueprints, modules = _scan_for_blueprints(root)
+
+    assert blueprints == {}
+    assert modules == {}
