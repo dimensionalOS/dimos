@@ -49,6 +49,7 @@ class WorkspaceLocalizerConfig(ModuleConfig):
     world_frame: str = "workspace"
     table_fixture: Path | None = None
     calibration_file: Path | None = None
+    simulation_rig: WorkspaceCalibration | None = None
     allow_unregistered_capture: bool = False
 
     def load(self) -> tuple[TableFixture, WorkspaceCalibration]:
@@ -57,7 +58,15 @@ class WorkspaceLocalizerConfig(ModuleConfig):
         layout = TableFixture.model_validate_json(self.table_fixture.read_bytes())
         if layout.obstacles or not layout.delivery:
             raise ValueError("Select a reviewed two-surface crossing with an isolated load")
-        if self.calibration_file is not None:
+        if self.simulation_rig is not None:
+            if (
+                not self.simulation
+                or self.calibration_file
+                or self.simulation_rig.source != "simulation"
+            ):
+                raise ValueError("Use a simulation rig exclusively for simulated localization")
+            rig = self.simulation_rig
+        elif self.calibration_file is not None:
             fit = WorkspaceFit.model_validate_json(self.calibration_file.read_bytes())
             if issues := fit.issues():
                 raise ValueError(", ".join(issues))

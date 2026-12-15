@@ -30,6 +30,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from dimos.control.calibration.contact import LoadDynamics
 from dimos.evals.agents.g1_kitchen import KitchenSubject
 from dimos.evals.cli import run_provenance
 from dimos.evals.environments.g1_kitchen import (
@@ -47,7 +48,6 @@ from dimos.evals.environments.lib.g1_transfer import (
     identify_transfer,
     identify_workspace,
 )
-from dimos.evals.environments.lib.load_dynamics import LoadDynamics
 from dimos.evals.environments.lib.scene_rgbd import CameraInstallation, SceneRGBD
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, EvalResult, Outcome

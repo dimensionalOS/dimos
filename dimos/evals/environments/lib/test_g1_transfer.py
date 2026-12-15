@@ -16,6 +16,7 @@
 """Calibrate from real recording types. Verify the parameters used by the next run."""
 
 import hashlib
+import json
 import math
 from pathlib import Path
 from queue import Queue
@@ -28,6 +29,7 @@ from scipy.spatial.transform import Rotation
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.policy_record import PolicyCommandRecord
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.evals.environments.g1_kitchen import (
     HZ,
     POLICY,
@@ -40,11 +42,13 @@ from dimos.evals.environments.lib.g1_transfer import (
     BoardCapture,
     HeadingFit,
     TransferFit,
+    export_desktop,
     identify_transfer,
     identify_workspace,
 )
 from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming, recorded_delivery
 from dimos.evals.suites.g1_workspace import CAMERA, FIRST, MEASUREMENTS, SECOND
+from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1SimConfig
 from dimos.imitation.dataprep.schema import Episode
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -68,8 +72,12 @@ from dimos.robot.unitree.g1.workspace import (
     WorkspaceReading,
     simulated_calibration,
 )
+from dimos.robot.unitree.g1.workspace_localizer import WorkspaceLocalizerConfig
+from dimos.sim2.sensors.camera.module import CameraModuleConfig
 from dimos.simulation.scenes.kitchen_living._test_optics import OverheadCamera
 from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
+from dimos.simulation.scenes.kitchen_living.room import KitchenLivingConfig
+from dimos.utils.usd_utils.pxr import open_stage
 
 
 def test_unseen_plant_geometry_is_excluded_from_the_review_and_camera_binding() -> None:
@@ -87,6 +95,67 @@ def test_unseen_plant_geometry_is_excluded_from_the_review_and_camera_binding() 
         KitchenConfig.model_validate(
             {**config.model_dump(), "layout": SECOND, "plant_layout": FIRST}
         )
+
+
+def test_desktop_config_separates_the_camera_fit_from_the_plant(tmp_path: Path) -> None:
+    config = (
+        _fit(tmp_path)
+        .delivery(FIRST, CAMERA)
+        .model_copy(update={"plant_layout": SECOND, "camera_hz": 35})
+    )
+    target = export_desktop(config, tmp_path / "live")
+    blueprint = unitree_g1_sonic_wbc.solidify(
+        choices={
+            "backend": "mujoco",
+            "scene": "kitchen_living",
+            "policy": "holosoma_global_mocap",
+            "localization": "workspace",
+            "locomotion": "sonic",
+            "recording": "on",
+        }
+    )
+    parsed = BlueprintConfigParser(blueprint).parse(
+        config_path=target, global_overrides={"transport": "zenoh"}
+    )
+    modules = {
+        atom.name: {**atom.kwargs, **parsed.module_kwargs(atom.name)}
+        for atom in blueprint.blueprints
+    }
+    scene = KitchenLivingConfig(**modules["kitchenliving"])
+    assert scene.layout == SECOND and scene.overhead == config.physical_camera.mount
+    assert config.dynamics and scene.load_dynamics == config.dynamics
+    view = CameraModuleConfig(**modules["overhead/simcameramodule"])
+    assert view.sensor.hz == 35
+    station = open_stage(scene.usd.usd, root=scene.usd.asset_root)
+    tote = station.GetPrimAtPath("/apartment/tote_sand")
+    assert tote.GetAttribute("physics:mass").Get() == pytest.approx(config.dynamics.mass_kg)
+    mu = config.dynamics.sliding_coefficient
+    assert station.GetPrimAtPath("/apartment/PhysicsMaterials/polypropylene").GetAttribute(
+        "physics:dynamicFriction"
+    ).Get() == pytest.approx(mu)
+    for side in ("left", "right"):
+        hand = Dex1SimConfig(**modules[f"main/{side}_hand/dex1sim"])
+        stage = open_stage(hand.usd.usd, root=hand.usd.asset_root)
+        for finger in ("finger_1", "finger_2"):
+            collider = stage.GetPrimAtPath(f"/dex1/base/{finger}/collision")
+            (path,) = collider.GetRelationship("material:binding:physics").GetTargets()
+            material = stage.GetPrimAtPath(path)
+            assert material.GetAttribute("physics:dynamicFriction").Get() == pytest.approx(mu)
+    localizer = WorkspaceLocalizerConfig(**modules["main/workspacelocalizer"])
+    layout, rig = localizer.load()
+    assert layout == FIRST and rig.source == "simulation"
+    assert config.calibration and rig.camera.origin_m == config.calibration.camera.origin_m
+    assert rig.camera.depth_bias_m == 0 and rig.imu_yaw_rad == 0
+    assert rig.pad_n_per_nm == simulated_calibration(FIRST).pad_n_per_nm
+    assert SECOND.survey_sha256 not in json.dumps(
+        json.loads(target.read_text())["main/workspacelocalizer"]
+    )
+    with pytest.raises(ValueError, match="exclusively for simulated"):
+        localizer.model_copy(update={"simulation": False}).load()
+    with pytest.raises(FileExistsError):
+        export_desktop(config, target.parent)
+    with pytest.raises(ValueError, match="calibrated"):
+        export_desktop(config.model_copy(update={"dynamics": None}), tmp_path / "unfit")
 
 
 def test_slow_camera_is_graded_only_against_matching_capture_times() -> None:

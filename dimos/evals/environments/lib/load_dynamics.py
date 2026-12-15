@@ -20,15 +20,8 @@ from typing import Any
 
 import mujoco
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
 
-
-class LoadDynamics(BaseModel):
-    """Mass of the complete object and sliding coefficient of the finger/object pair."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    mass_kg: float = Field(gt=0, le=50)
-    sliding_coefficient: float = Field(gt=0, le=3)
+from dimos.control.calibration.contact import LoadDynamics
 
 
 def apply_load(

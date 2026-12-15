@@ -27,7 +27,9 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
+from dimos.control.calibration.contact import LoadDynamics
 from dimos.core.stream import Out
+from dimos.perception.fiducial.registration import Registration
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.projection import DeviceState
@@ -325,6 +327,8 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
 
 
 class KitchenLivingConfig(SimSceneConfig):
+    overhead: Registration | None = None
+    load_dynamics: LoadDynamics | None = None
     load_markers: tuple[PrintedTag, ...] | Literal["kit"] = ()
     usd: UsdModel = Field(default_factory=lambda: scene_usd(SCENE))
     main_spawn: Literal["default", "tote_approach", "sage_approach", "tin_approach"] = "default"
@@ -375,7 +379,27 @@ class KitchenLivingConfig(SimSceneConfig):
         pxr = load_pxr()
         layer = layer_from(pxr, self.usd.usd, "kitchen-living table approach", self.usd.asset_root)
         stage = pxr.Usd.Stage.Open(layer)
-        if not stage.GetPrimAtPath("/apartment/overhead"):
+        if self.load_dynamics is not None:
+            if self.layout is None or not self.layout.delivery:
+                raise ValueError("Measured load dynamics require an isolated delivery station")
+            load = stage.GetPrimAtPath("/apartment/tote_sand")
+            mass = load.GetAttribute("physics:mass")
+            inertia = load.GetAttribute("physics:diagonalInertia")
+            inertia.Set(inertia.Get() * (self.load_dynamics.mass_kg / mass.Get()))
+            mass.Set(self.load_dynamics.mass_kg)
+            resin = stage.GetPrimAtPath("/apartment/PhysicsMaterials/polypropylene")
+            for name in ("physics:staticFriction", "physics:dynamicFriction"):
+                resin.GetAttribute(name).Set(self.load_dynamics.sliding_coefficient)
+        if self.overhead is not None:
+            if self.overhead.frame_id != "workspace":
+                raise ValueError("The overhead camera must be registered to the workspace")
+            mount = pxr.UsdGeom.Xform.Define(stage, "/apartment/overhead")
+            x, y, z, w = self.overhead.rotation_xyzw
+            pose = pxr.Gf.Matrix4d(1)
+            pose.SetRotate(pxr.Gf.Quatd(w, x, y, z))
+            pose.SetTranslateOnly(pxr.Gf.Vec3d(*self.overhead.origin_m))
+            mount.MakeMatrixXform().Set(pose)
+        elif not stage.GetPrimAtPath("/apartment/overhead"):
             mount = pxr.UsdGeom.Xform.Define(stage, "/apartment/overhead")
             mount.AddTranslateOp().Set(pxr.Gf.Vec3d(-0.48, 1.30, 3.0))
             mount.AddRotateXOp().Set(180.0)

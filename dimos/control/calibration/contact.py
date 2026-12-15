@@ -27,6 +27,14 @@ from pydantic import BaseModel, ConfigDict, Field
 Positive = Annotated[float, Field(gt=0)]
 
 
+class LoadDynamics(BaseModel):
+    """Mass of the complete object and sliding coefficient of the finger/object pair."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    mass_kg: float = Field(gt=0, le=50)
+    sliding_coefficient: float = Field(gt=0, le=3)
+
+
 class SlidingSample(BaseModel):
     """Forces on a coupon at constant sliding speed, after subtracting tare."""
 

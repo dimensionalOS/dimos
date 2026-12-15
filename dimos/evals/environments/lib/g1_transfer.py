@@ -16,7 +16,9 @@
 """Calibrate a surveyed delivery from a high-rate DimOS recording and independent bench data."""
 
 import argparse
+from dataclasses import asdict
 import hashlib
+import json
 import math
 from pathlib import Path
 
@@ -24,11 +26,10 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial.transform import Rotation
 
-from dimos.control.calibration.contact import ContactBench, fit_contact
+from dimos.control.calibration.contact import ContactBench, LoadDynamics, fit_contact
 from dimos.evals.environments.g1_kitchen import HZ, POLICY, SOLVES, KitchenConfig
 from dimos.evals.environments.lib.g1_effort import Array, EffortCheck, check_effort
 from dimos.evals.environments.lib.g1_plant import FeedbackNoise
-from dimos.evals.environments.lib.load_dynamics import LoadDynamics
 from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming, recorded_delivery
 from dimos.imitation.dataprep.schema import Episode
 from dimos.manipulation.grasping.tote import TableFixture
@@ -46,8 +47,10 @@ from dimos.robot.unitree.g1.workspace import (
     WorkspaceFit,
     WorkspaceMounts,
     WorkspaceTracker,
+    simulated_calibration,
 )
-from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
+from dimos.simulation.scene_assets.fiducial import PrintedTag
+from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise, station_sensor
 
 MAX_COMMAND_GAP_S = 0.030
 
@@ -410,9 +413,71 @@ def identify_transfer(
     )
 
 
+def export_desktop(profile: KitchenConfig, output: Path) -> Path:
+    """Configure the existing live Sim2 blueprint. Timing and noise injections stay in replay."""
+    scene, survey = profile.scene, profile.survey
+    rig, dynamics = profile.calibration, profile.dynamics
+    if profile.scenario != "delivery" or not (scene and survey and rig and dynamics):
+        raise ValueError("Desktop needs a calibrated two-surface delivery with load dynamics")
+    if profile.camera_timeline or profile.setup_error:
+        raise ValueError(
+            "Use the fitted delivery before replay-only timeline or setup perturbations"
+        )
+    view = profile.physical_camera
+    nominal = simulated_calibration(survey)
+    # Live Sim2 publishes a rectified pinhole view, depth in metres, world-aligned IMU
+    # and simulated shaft effort. Keep registration error and the actual tag mounts.
+    lens = (rig.intrinsics or view.intrinsics).model_copy(update={"distortion": (0.0,) * 5})
+    if lens != view.intrinsics.model_copy(update={"distortion": (0.0,) * 5}):
+        raise ValueError("The fixed camera must match the calibrated pinhole projection")
+    camera = rig.camera.model_copy(
+        update={"optical_frame": nominal.camera.optical_frame, "depth_bias_m": 0.0}
+    )
+    estimate = nominal.model_copy(
+        update={
+            "torso": rig.torso,
+            "load": rig.load,
+            "tag_size_m": rig.tag_size_m,
+            "intrinsics": lens,
+            "camera": camera,
+        }
+    )
+    physical = rig if rig.source == "measured" else simulated_calibration(scene)
+    body = PrintedTag(**physical.torso.model_dump(), size_m=physical.tag_size_m)
+    tags = [PrintedTag(**tag.model_dump(), size_m=physical.tag_size_m) for tag in physical.load]
+    output = output.resolve()
+    config = {
+        "kitchenliving": {
+            "table_fixture": str(output / "scene.json"),
+            "load_markers": [tag.model_dump() for tag in tags],
+            "overhead": view.mount.model_dump(),
+            "load_dynamics": dynamics.model_dump(),
+        },
+        "overhead/simcameramodule": {"sensor": asdict(station_sensor(lens, profile.camera_hz))},
+        "main/g1dex1bodysim": {"torso_marker": body.model_dump()},
+        "main/workspacelocalizer": {
+            "table_fixture": str(output / "survey.json"),
+            "simulation_rig": estimate.model_dump(),
+        },
+        **{
+            f"main/{side}_hand/dex1sim": {"pad_friction": dynamics.sliding_coefficient}
+            for side in ("left", "right")
+        },
+    }
+    output.mkdir(parents=True, exist_ok=False)
+    for path, layout in (("scene.json", scene), ("survey.json", survey)):
+        (output / path).write_text(layout.model_dump_json(indent=2) + "\n")
+    target = output / "desktop.json"
+    target.write_text(json.dumps(config, indent=2, allow_nan=False) + "\n")
+    return target
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="command", required=True)
+    desktop = modes.add_parser("desktop", help="Export a live Sim2 blueprint --config file")
+    desktop.add_argument("delivery", type=Path)
+    desktop.add_argument("output", type=Path)
     sensors = modes.add_parser(
         "sensors", help="Check registration and the bench sweeps before the first body trial"
     )
@@ -450,6 +515,13 @@ def main() -> None:
         mode.add_argument("output", type=Path)
     fit.add_argument("--optics", type=Path)
     args = parser.parse_args()
+    if args.command == "desktop":
+        print(
+            export_desktop(
+                KitchenConfig.model_validate_json(args.delivery.read_bytes()), args.output
+            )
+        )
+        return
     if args.command == "timing":
         profile = KitchenConfig.model_validate_json(args.delivery.read_bytes())
         with SqliteStore(path=args.recording, read_only=True) as db:

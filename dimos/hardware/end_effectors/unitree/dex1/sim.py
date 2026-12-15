@@ -15,18 +15,50 @@
 """Dex1 IO through sim2 world actions, sharing the hardware command contract."""
 
 from collections.abc import AsyncIterator
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
+
+from pydantic import Field, model_validator
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
-from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Base
+from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Base, Dex1Config
 from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import SimulatedRobot, SimulatedWorldSpec
 from dimos.sim2.projection import DeviceState, JointTargets
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+
+class Dex1SimConfig(Dex1Config):
+    pad_friction: float | None = Field(default=None, gt=0, le=3)
+
+    @model_validator(mode="after")
+    def apply_pad_material(self) -> Self:
+        """Bind the measured sliding coefficient only to the two finger colliders."""
+        if self.pad_friction is None:
+            return self
+        pxr = load_pxr()
+        layer = layer_from(pxr, self.usd.usd, "Dex1 pad material", self.usd.asset_root)
+        stage = pxr.Usd.Stage.Open(layer)
+        root = stage.GetDefaultPrim()
+        material = stage.DefinePrim(root.GetPath().AppendChild("pad_material"), "Material")
+        physics = pxr.UsdPhysics.MaterialAPI.Apply(material)
+        physics.CreateDynamicFrictionAttr(self.pad_friction)
+        physics.CreateStaticFrictionAttr(self.pad_friction)
+        for finger in ("finger_1", "finger_2"):
+            collider = root.GetChild("base").GetChild(finger).GetChild("collision")
+            if not collider or not collider.HasAPI(pxr.UsdPhysics.CollisionAPI):
+                raise ValueError(f"Dex1 pad material requires a collision mesh on {finger}")
+            collider.CreateRelationship("material:binding:physics", custom=False).SetTargets(
+                [material.GetPath()]
+            )
+        self.usd = UsdModel.from_layer(layer.ExportToString(), self.usd.source_path)
+        return self
 
 
 class Dex1Sim(Dex1Base):
+    config: Dex1SimConfig
     feedback_source: ClassVar[str] = "sim2"
     world: SimulatedWorldSpec
     observations: In[WorldState]

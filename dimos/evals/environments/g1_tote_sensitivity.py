@@ -24,9 +24,10 @@ import json
 
 from pydantic import Field
 
+from dimos.control.calibration.contact import LoadDynamics
 from dimos.evals.environments.g1_tote import OBJECT_BODY, ToteConfig, ToteEnvironment, ToteRun
 from dimos.evals.environments.lib.g1_plant import DEX1_PADS
-from dimos.evals.environments.lib.load_dynamics import LoadDynamics, apply_load
+from dimos.evals.environments.lib.load_dynamics import apply_load
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 
 

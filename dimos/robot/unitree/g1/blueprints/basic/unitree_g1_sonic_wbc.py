@@ -88,7 +88,6 @@ from dimos.sim2.module import SimModule
 from dimos.sim2.odom_tf import OdomTf
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.scene import SimScene
-from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.sim2.sensors.camera.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
@@ -96,8 +95,8 @@ from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.simulation.scenes.kitchen_living.optics import (
     BODY_TAG,
-    DEFAULT_VIEW,
     TAG_SIZE_M,
+    station_sensor,
 )
 from dimos.simulation.scenes.kitchen_living.room import KitchenLiving
 from dimos.simulation.scenes.kitchen_living.table import REHEARSAL
@@ -243,20 +242,8 @@ def _usb_wrist_cameras() -> MetaBlueprint:
 
 def _station_camera() -> MetaBlueprint:
     """Fixed RGB-D camera alongside the three views on the G1, in one rendering worker."""
-    lens = DEFAULT_VIEW
     mount = KitchenLiving.mounts.overhead
-    sensor = CameraConfig(
-        frame_id="workspace_camera_optical",
-        hz=40,
-        width=lens.width,
-        height=lens.height,
-        fx=lens.fx,
-        fy=lens.fy,
-        cx=lens.cx,
-        cy=lens.cy,
-        min_depth_m=0.1,
-        max_depth_m=10,
-    )
+    sensor = station_sensor()
     outputs = {
         "color_image": "main/workspace_color",
         "depth_image": "main/workspace_depth",

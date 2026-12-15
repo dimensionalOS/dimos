@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.constants import STATE_DIR
+from dimos.control.calibration.contact import LoadDynamics
 from dimos.control.sonic.models import MODEL_FILES as SONIC_MODELS
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
@@ -38,7 +39,7 @@ from dimos.evals.environments.lib.gait import (
     measure_landings,
     measure_path,
 )
-from dimos.evals.environments.lib.load_dynamics import LoadDynamics, apply_load
+from dimos.evals.environments.lib.load_dynamics import apply_load
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.environments.lib.scene_rgbd import CameraInstallation, SceneRGBD
 from dimos.evals.types import Outcome, RunningEnvironment, recording
@@ -265,6 +266,19 @@ class KitchenConfig(EnvironmentConfig):
         return self.layout
 
     @property
+    def physical_camera(self) -> CameraInstallation:
+        """Use an independent installation when available, otherwise reconstruct the measured rig."""
+        if self.camera_installation:
+            return self.camera_installation
+        if self.calibration and self.calibration.source == "measured":
+            if self.calibration.intrinsics is None:
+                raise ValueError("Measured replay requires calibrated camera intrinsics")
+            return CameraInstallation(
+                intrinsics=self.calibration.intrinsics, mount=self.calibration.camera
+            )
+        return CameraInstallation()
+
+    @property
     def tote_id(self) -> str:
         return self.layout.roles.item if self.layout and self.layout.roles else "tote_sand"
 
@@ -392,12 +406,7 @@ class KitchenEnvironment(Environment):
         )
         camera = None
         if self.config.optics is not None:
-            view = self.config.camera_installation
-            if view is None and measured is not None:
-                if measured.intrinsics is None:
-                    raise ValueError("Measured replay requires calibrated camera intrinsics")
-                view = CameraInstallation(intrinsics=measured.intrinsics, mount=measured.camera)
-            view = view or CameraInstallation()
+            view = self.config.physical_camera
             camera = SceneRGBD(
                 self._resources,
                 plant.backend.model,

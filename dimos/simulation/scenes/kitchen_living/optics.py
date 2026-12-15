@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from dimos.manipulation.grasping.tote import SMALL_SIZE
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.perception.fiducial.rgbd import TagMount
+from dimos.sim2.sensors.camera.config import CameraConfig
 
 TAG_SIZE_M = 0.08
 BODY_TAG = TagMount(marker_id=8, offset_m=(0, 0, 0.54))
@@ -42,6 +43,22 @@ DEFAULT_MOUNT = Registration(
     rotation_xyzw=(1, 0, 0, 0),
     depth_bias_m=0,
 )
+
+
+def station_sensor(lens: CameraIntrinsics = DEFAULT_VIEW, hz: float = 40) -> CameraConfig:
+    """Rectified, metric RGB-D camera on the fixed workspace mount."""
+    return CameraConfig(
+        frame_id="workspace_camera_optical",
+        hz=hz,
+        width=lens.width,
+        height=lens.height,
+        fx=lens.fx,
+        fy=lens.fy,
+        cx=lens.cx,
+        cy=lens.cy,
+        min_depth_m=0.1,
+        max_depth_m=10,
+    )
 
 
 class OpticalNoise(BaseModel):
