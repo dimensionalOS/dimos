@@ -24,6 +24,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import ssl
 import sys
@@ -75,6 +76,32 @@ def _is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(host.strip()).is_loopback
     except ValueError:
         return False
+
+
+def _wait_readable(conn: socket.socket, stop_event: threading.Event, idle_timeout_s: float) -> bool:
+    """Wait until ``conn`` has buffered TLS data or OS-readable bytes, checking ``stop_event``."""
+    deadline = time.monotonic() + idle_timeout_s if idle_timeout_s > 0 else None
+    while not stop_event.is_set():
+        pending_fn = getattr(conn, "pending", None)
+        if callable(pending_fn):
+            try:
+                if pending_fn() > 0:
+                    return True
+            except (OSError, ValueError):
+                return False
+        poll_s = 0.2
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise TimeoutError("client idle timeout")
+            poll_s = min(poll_s, remaining)
+        try:
+            readable, _, _ = select.select([conn], [], [], poll_s)
+        except (OSError, ValueError):
+            return False
+        if readable:
+            return not stop_event.is_set()
+    return False
 
 
 @dataclass(frozen=True)
@@ -643,7 +670,10 @@ class LiveLearnerServer:
 
     def stop(self) -> None:
         """Stop the training thread, save checkpoint if ready, and close the listener."""
-        self._stop.set()
+        with self._clients_lock:
+            self._stop.set()
+            active_socks = list(self._client_socks)
+            active_threads = list(self._client_threads)
         listener = self._listener
         if listener is not None:
             try:
@@ -654,8 +684,6 @@ class LiveLearnerServer:
                 listener.close()
             except OSError:
                 pass
-        with self._clients_lock:
-            active_socks = list(self._client_socks)
         for client_sock in active_socks:
             try:
                 client_sock.shutdown(socket.SHUT_RDWR)
@@ -666,8 +694,6 @@ class LiveLearnerServer:
             except OSError:
                 pass
         current_thread = threading.current_thread()
-        with self._clients_lock:
-            active_threads = list(self._client_threads)
         for client_thread in active_threads:
             if client_thread is not current_thread and client_thread.is_alive():
                 client_thread.join(timeout=5.0)
@@ -702,6 +728,9 @@ class LiveLearnerServer:
                 algo_to_close.save_checkpoint(self.run_dir)
             algo_to_close.close()
 
+    def _wait_readable(self, conn: socket.socket, idle_timeout_s: float) -> bool:
+        return _wait_readable(conn, self._stop, idle_timeout_s)
+
     def _handle_client(self, sock: socket.socket) -> None:
         conn: socket.socket = sock
         conn_staged: dict[str, _StagedEpisode] = {}
@@ -715,6 +744,8 @@ class LiveLearnerServer:
                     if self._stop.is_set():
                         return
                     self._client_socks.add(conn)
+            if not self._wait_readable(conn, self.config.hello_timeout_s):
+                return
             header, _ = recv_frame(
                 conn,
                 max_header_bytes=MAX_HELLO_HEADER_BYTES,
@@ -731,10 +762,11 @@ class LiveLearnerServer:
             except (FileNotFoundError, ValueError) as exc:
                 send_frame(conn, {"error": str(exc)})
                 return
-            conn.settimeout(
-                self.config.client_idle_timeout_s if self.config.client_idle_timeout_s > 0 else None
-            )
+            idle_timeout_s = self.config.client_idle_timeout_s
+            conn.settimeout(idle_timeout_s if idle_timeout_s > 0 else None)
             while not self._stop.is_set():
+                if not self._wait_readable(conn, idle_timeout_s):
+                    return
                 header, arrays = recv_frame(conn)
                 op = header.get("op")
                 if op == "infer":
@@ -788,15 +820,15 @@ class LiveLearnerServer:
                     for uid, staged in list(conn_staged.items()):
                         self._cleanup_staged_unlocked(uid, expected=staged)
                     conn_staged.clear()
-            with self._clients_lock:
-                self._client_socks.discard(sock)
-                self._client_socks.discard(conn)
-                self._client_threads.discard(threading.current_thread())
             try:
                 conn.close()
             except OSError:
                 pass
             self._client_semaphore.release()
+            with self._clients_lock:
+                self._client_socks.discard(sock)
+                self._client_socks.discard(conn)
+                self._client_threads.discard(threading.current_thread())
 
     def bind(self) -> int:
         """Bind and listen on ``config.host:config.port``; returns the bound port."""

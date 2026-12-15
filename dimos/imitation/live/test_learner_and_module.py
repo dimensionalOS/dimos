@@ -44,6 +44,7 @@ from dimos.imitation.live.blueprints import (
     live_imitation_piper,
 )
 from dimos.imitation.live.cli import _dispatch_key, _toggle_gui_setup_step
+import dimos.imitation.live.client as live_client
 from dimos.imitation.live.episode import load_episode
 from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer, train_offline
 import dimos.imitation.live.module as live_module
@@ -1039,7 +1040,7 @@ def test_multichunk_episode_upload_and_idempotent_retry(
         actor.connect_learner()
 
         # Shrink MAX_ARRAY_BYTES on both client and wire receiver so the episode requires multiple bounded frames.
-        monkeypatch.setattr(live_module, "MAX_ARRAY_BYTES", 4096)
+        monkeypatch.setattr(live_client, "MAX_ARRAY_BYTES", 4096)
         monkeypatch.setattr(live_wire, "MAX_ARRAY_BYTES", 4096)
 
         rng = np.random.default_rng(7)
