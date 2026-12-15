@@ -69,9 +69,5 @@ codegen-units = 1
 [profile.dev]
 debug = 0
 
-# always use opt 3 for performance
-[profile.dev.package."*"]
-opt-level = 3
-
 [profile.test]
 debug = 0
