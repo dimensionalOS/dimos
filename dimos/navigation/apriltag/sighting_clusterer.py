@@ -63,7 +63,7 @@ def _huber_weights(residuals: np.ndarray, delta: float) -> np.ndarray:
     return weights
 
 
-def glimpse_passes(detection: Detection, gates: SightingClustering) -> str | None:
+def glimpse_passes(detection: Detection, gates: SightingClusteringConfig) -> str | None:
     """None when a glimpse passes every per-glimpse quality gate, else the rejection reason
     (a gate whose field the detection lacks passes)."""
     if detection.get("sharpness") is not None and detection["sharpness"] < gates.min_sharpness:
@@ -91,7 +91,7 @@ STABLE_POSE_KEY = "t_odom_marker"
 
 
 @dataclass(frozen=True)
-class SightingClustering:
+class SightingClusteringConfig:
     """How `SightingClusterer` turns a tag's detections into sightings. The glimpse gates are loose on purpose: the
     medoid and its Huber outlier test reject the noisy glimpses, and a glance never reaches `min_inliers`."""
 
@@ -170,8 +170,8 @@ class SightingClusterer:
     `cooldown_s` of each other are one sighting, published once `min_inliers` agree with their medoid and republished
     under the same id whenever that medoid moves."""
 
-    def __init__(self, clustering: SightingClustering | None = None) -> None:
-        self.clustering = clustering or SightingClustering()
+    def __init__(self, clustering: SightingClusteringConfig | None = None) -> None:
+        self.clustering = clustering or SightingClusteringConfig()
         self.rejected: dict[str, int] = defaultdict(int)
         self._open: dict[int, _OpenSighting] = {}
         self._next_sighting_id = 0

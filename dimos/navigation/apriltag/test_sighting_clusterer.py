@@ -22,7 +22,7 @@ import pytest
 from dimos.navigation.apriltag.sighting_clusterer import (
     STABLE_POSE_KEY,
     SightingClusterer,
-    SightingClustering,
+    SightingClusteringConfig,
 )
 
 
@@ -35,13 +35,13 @@ def feed(clusterer, detections):
 
 
 def test_a_glance_is_never_published():
-    clusterer = SightingClusterer(SightingClustering(min_inliers=3))
+    clusterer = SightingClusterer(SightingClusteringConfig(min_inliers=3))
     assert feed(clusterer, [detection(0.0, 1.0), detection(0.1, 1.0)]) == []
     assert len(feed(clusterer, [detection(0.2, 1.0)])) == 1
 
 
 def test_detections_within_the_cooldown_are_one_sighting():
-    clusterer = SightingClusterer(SightingClustering(cooldown_s=5.0, min_inliers=2))
+    clusterer = SightingClusterer(SightingClusteringConfig(cooldown_s=5.0, min_inliers=2))
     updates = feed(clusterer, [detection(ts, 1.0) for ts in (0.0, 4.0, 8.5)])
     assert [update.sighting_id for update in updates] == [0]
     # past the cooldown the tag starts a new sighting
@@ -50,7 +50,7 @@ def test_detections_within_the_cooldown_are_one_sighting():
 
 
 def test_other_tags_are_their_own_sightings():
-    clusterer = SightingClusterer(SightingClustering(min_inliers=2))
+    clusterer = SightingClusterer(SightingClusteringConfig(min_inliers=2))
     updates = feed(
         clusterer,
         [
@@ -67,7 +67,7 @@ def test_other_tags_are_their_own_sightings():
 
 
 def test_huber_outliers_do_not_count_or_move_the_medoid():
-    clustering = SightingClustering(min_inliers=3, huber_delta_m=0.05, min_huber_weight=0.25)
+    clustering = SightingClusteringConfig(min_inliers=3, huber_delta_m=0.05, min_huber_weight=0.25)
     clusterer = SightingClusterer(clustering)
     # two agree, two are 0.5 m off in different directions: not enough inliers yet
     assert (
@@ -85,7 +85,7 @@ def test_huber_outliers_do_not_count_or_move_the_medoid():
 
 def test_a_moved_medoid_supersedes_the_published_sighting():
     clusterer = SightingClusterer(
-        SightingClustering(min_inliers=2, republish_shift_m=0.02, huber_delta_m=0.5)
+        SightingClusteringConfig(min_inliers=2, republish_shift_m=0.02, huber_delta_m=0.5)
     )
     (first,) = feed(clusterer, [detection(0.0, 1.0), detection(0.1, 1.0)])
     # the same medoid again: nothing new to send
@@ -98,6 +98,6 @@ def test_a_moved_medoid_supersedes_the_published_sighting():
 
 
 def test_noisy_glimpses_are_gated():
-    clusterer = SightingClusterer(SightingClustering(min_inliers=1, min_sharpness=30.0))
+    clusterer = SightingClusterer(SightingClusteringConfig(min_inliers=1, min_sharpness=30.0))
     assert feed(clusterer, [{**detection(0.0, 1.0), "sharpness": 5.0}]) == []
     assert clusterer.rejected == {"blur": 1}

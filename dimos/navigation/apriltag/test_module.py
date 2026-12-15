@@ -31,7 +31,7 @@ from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.navigation.apriltag.module import AprilTags
-from dimos.navigation.apriltag.sighting_clusterer import SightingClustering
+from dimos.navigation.apriltag.sighting_clusterer import SightingClusteringConfig
 from dimos.protocol.tf.tf import MultiTBuffer
 
 
@@ -49,7 +49,9 @@ def test_raw_detections_and_a_republished_sighting_keeps_its_instance_id():
     module = AprilTags(
         marker_length_m=0.1,
         camera_frame="",
-        clustering=SightingClustering(min_inliers=2, huber_delta_m=0.5, republish_shift_m=0.02),
+        clustering=SightingClusteringConfig(
+            min_inliers=2, huber_delta_m=0.5, republish_shift_m=0.02
+        ),
     )
     published, raw = [], []
     unsubscribe = module.landmark_factor.subscribe(published.append)

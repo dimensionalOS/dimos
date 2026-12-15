@@ -45,7 +45,7 @@ from dimos.navigation.apriltag.sighting_clusterer import (
     STABLE_POSE_KEY,
     Detection,
     SightingClusterer,
-    SightingClustering,
+    SightingClusteringConfig,
     SightingUpdate,
 )
 from dimos.perception.fiducial.marker_detection_stream_module import (
@@ -86,7 +86,7 @@ class AprilTagsConfig(MarkerDetectionStreamModuleConfig):
     rotation_sd_rad: float = -1.0
     # prior chance a published sighting is real (not a false or moved tag); 0 = unset, GSC uses its own default
     inlier_probability: float = 0.0
-    clustering: SightingClustering = Field(default_factory=SightingClustering)
+    clustering: SightingClusteringConfig = Field(default_factory=SightingClusteringConfig)
 
 
 class AprilTags(MarkerDetectionStreamModule):

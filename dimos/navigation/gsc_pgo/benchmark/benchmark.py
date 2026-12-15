@@ -23,7 +23,6 @@ then score every run against ground truth.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -344,8 +343,8 @@ def main() -> None:
     r.add_argument(
         "--data-dir",
         type=Path,
-        default=Path(os.environ.get("GSC_BENCHMARK_DATA", CACHE_DIR / "gsc_benchmark")),
-        help="where cloud recordings are pulled to (default $GSC_BENCHMARK_DATA or the dimos cache)",
+        default=CACHE_DIR / "gsc_benchmark",
+        help="where cloud recordings are pulled to (default the dimos cache)",
     )
     r.add_argument("--jobs", type=int, default=1, help="pgo-eval runs at once")
     r.add_argument(

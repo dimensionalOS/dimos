@@ -279,8 +279,7 @@ impl GraphOutputs {
         }
     }
 
-    /// This snapshot's messages (`pose_graph_requested` or-ed over skipped ones); new closures ride the next event that moves.
-    /// `frame_id` is the corrected map frame (pose_graph, loop_closure_event); `odom_frame` holds new_keyframe's raw poses.
+    /// This snapshot's messages (pose_graph and loop_closure_event in `frame_id`, new_keyframe in `odom_frame`); new closures ride the next moving event.
     pub fn step(
         &mut self,
         key_poses: &KeyFrames,
