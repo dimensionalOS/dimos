@@ -129,7 +129,8 @@ class RPCServer(Protocol):
     def serve_module_rpc(
         self, module: RPCInspectable, name: str | None = None, *, skip: Collection[str] = ()
     ) -> None:
-        for fname in module.rpcs.keys():
+        rpcs = module.rpcs
+        for fname in rpcs:
             # Served at the same address by someone else, e.g. a native module's own process.
             if fname in skip:
                 continue
@@ -144,8 +145,11 @@ class RPCServer(Protocol):
 
         def call_from_page(fname: str, call: WebRpcCall) -> Any:
             # Only a page call needs the web codec in the module's worker.
-            from dimos.web.relay_bridge.rpc_codec import invoke_web_rpc
+            from dimos.web.relay_bridge.rpc_codec import RefusedCall, invoke_web_rpc
 
+            # Any peer on the bus can call this address, so the bridge's checks do not cover it.
+            if fname not in rpcs:
+                return RefusedCall("unknown_method", f"the module has no RPC named {fname!r}")
             return invoke_web_rpc(getattr(module, fname), call)
 
         self.serve_rpc(call_from_page, f"{name or module.__class__.__name__}/{WEB_CALL}")
