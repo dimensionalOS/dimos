@@ -12,10 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-dimos_module::messages!(
-    dir = "../../../../../../messages",
-    builtin_interfaces::Time,
-    foxglove_msgs::CompressedVideo
-);
+pub use dimos_module::lcm_msgs;
 
 pub mod module;

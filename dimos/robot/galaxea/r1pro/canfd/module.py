@@ -87,7 +87,7 @@ from dimos.robot.galaxea.r1pro.joints import (
 class R1ProCanFdConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/robot/galaxea/r1pro/canfd/rust"
     executable: str = "result/bin/r1pro_canfd"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-r1pro-canfd"
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
 

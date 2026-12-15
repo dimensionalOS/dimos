@@ -1388,6 +1388,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-r1pro-canfd"
+version = "0.1.0"
+dependencies = [
+ "dimos-module",
+ "r1-canfd",
+ "serde",
+ "tokio",
+ "tracing",
+ "validator",
+]
+
+[[package]]
 name = "dimos-r1pro-floor-prior"
 version = "0.1.0"
 dependencies = [
@@ -1397,6 +1409,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "validator",
+]
+
+[[package]]
+name = "dimos-r1pro-h264-camera"
+version = "0.1.0"
+dependencies = [
+ "dimos-module",
+ "jetson-h264",
+ "libc",
+ "serde",
+ "tokio",
+ "tracing",
  "validator",
 ]
 
@@ -2732,6 +2757,16 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jetson-h264"
+version = "0.1.0"
+source = "git+https://github.com/jeff-hykin/jetson-h264?rev=24b98396ecc53bba6aa79d374c4d5eac073d77fe#24b98396ecc53bba6aa79d374c4d5eac073d77fe"
+dependencies = [
+ "anyhow",
+ "libc",
+ "libloading",
+]
 
 [[package]]
 name = "jiff"
@@ -4318,6 +4353,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "r1-canfd"
+version = "0.1.0"
+source = "git+https://github.com/jeff-hykin/r1-canfd-rust?rev=82f83eb0a64bea30ba902650ca666b36deff6c61#82f83eb0a64bea30ba902650ca666b36deff6c61"
+dependencies = [
+ "libc",
+ "roxmltree",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rand"
 version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4639,6 +4685,12 @@ dependencies = [
  "typeid",
  "unicode-ident",
 ]
+
+[[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rsqlite-vfs"

@@ -39,20 +39,8 @@ tf = "tf2_msgs.TFMessage"
 [dependencies]
 # `transmit` only compiles Bus::send in; the module's own `transmit` config decides whether it is called.
 r1-canfd = { git = "https://github.com/jeff-hykin/r1-canfd-rust", rev = "82f83eb0a64bea30ba902650ca666b36deff6c61", features = ["transmit"] }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "66c16108abbef05ddca6518ad495145d6283249f" }
-serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-tracing = "0.1"
-validator = { version = "0.21", features = ["derive"] }
-
-[workspace]
-
-[profile.release]
-lto = "thin"
-codegen-units = 1
-
-[profile.dev]
-debug = 0
-
-[profile.test]
-debug = 0
+dimos-module = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }

@@ -20,7 +20,7 @@ Annex-B access unit per message, SPS/PPS before each IDR). The gateway's ``dimos
 the rerun bridge both take it. Needs ``/dev/v4l2-nvenc`` access (the ``video`` group) and the L4T R36.3.0 the
 encoder checks for.
 
-Building before ``jetson-h264`` is published (cargo, from ``rust/``), against a local checkout of it::
+Building before ``jetson-h264`` is published (cargo, from ``rust/``, into the repo root's ``target/``), against a local checkout of it::
 
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file://$HOME/repos/jetson-h264.insteadOf \\
         GIT_CONFIG_VALUE_0=https://github.com/jeff-hykin/jetson-h264 CARGO_NET_GIT_FETCH_WITH_CLI=true \\
@@ -51,8 +51,10 @@ from dimos.robot.galaxea.r1pro.head_cameras import (
 
 class R1ProH264CameraConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/robot/galaxea/r1pro/rust_stack/h264_camera/rust"
-    executable: str = "target/release/r1pro_h264_camera"
-    build_command: str | None = "cargo build --release"
+    executable: str = "result/bin/r1pro_h264_camera"
+    build_command: str | None = (
+        "nix build -L -f ../../../../../../../native/rust dimos-r1pro-h264-camera"
+    )
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
 

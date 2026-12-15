@@ -2,11 +2,18 @@
 // Cross-builds r1pro-rust's native binaries for the R1's Orin and stages them on the robot (`--help` for usage).
 import { $ } from "https://esm.sh/dax-sh@0.42.0"
 import { Command } from "jsr:@cliffy/command@1.0.0-rc.7"
+import { parse as parseToml } from "jsr:@std/toml@1.0.11"
 
 const repo = (await $`git rev-parse --show-toplevel`.cwd(import.meta.dirname).text()).trim()
 const stackDir = `${repo}/dimos/robot/galaxea/r1pro/rust_stack`
 // The robot's glibc, recorded by `sysroot`: binaries link against no newer symbol versions than it has.
 const targetFor = (out) => `aarch64-unknown-linux-gnu.${Deno.readTextFileSync(`${out}/sysroot/glibc_version`).trim()}`
+
+// What every crate builds from besides its own folder: the workspace manifest and lock, and dimos-module with the messages it embeds.
+const sharedInputs = ["Cargo.toml", "Cargo.lock", ".cargo", "native/rust", "dimos/messages"]
+const inputsOf = (binary) => [binary.crate, ...sharedInputs]
+// cargo reads every member's manifest, so a builder gets them all.
+const workspaceMembers = parseToml(Deno.readTextFileSync(`${repo}/Cargo.toml`)).workspace.members
 
 // Each binary: its crate, and the robot libraries it links against (sysroot entries below), if any.
 const binaries = [
@@ -73,7 +80,10 @@ const dimosSha = async (crates) => {
 }
 
 const pinnedRev = (crate, url) => {
-    const lock = Deno.readTextFileSync(`${repo}/${crate}/Cargo.lock`)
+    if (!Deno.readTextFileSync(`${repo}/${crate}/Cargo.toml`).includes(url)) {
+        return undefined
+    }
+    const lock = Deno.readTextFileSync(`${repo}/Cargo.lock`)
     return lock.match(new RegExp(`source = "git\\+${url.replaceAll("/", "\\/")}\\?rev=[0-9a-f]+#([0-9a-f]+)"`))?.[1]
 }
 
@@ -88,7 +98,7 @@ const carryOver = async (out, sha, bin, manifest, names) => {
             const old = path.readJsonSync()
             const entry = old.binaries[binary.name]
             const unchanged = entry &&
-                (await $`git diff --quiet ${old.dimos_sha} ${sha} -- ${binary.crate}`.cwd(repo).noThrow()).code == 0
+                (await $`git diff --quiet ${old.dimos_sha} ${sha} -- ${inputsOf(binary)}`.cwd(repo).noThrow()).code == 0
             if (unchanged) {
                 Deno.linkSync(
                     path.parentOrThrow().join("bin", binary.name).toString(),
@@ -146,7 +156,7 @@ command
         const chosen = binaries.filter((binary) =>
             (!only || only.includes(binary.name)) && !skip?.includes(binary.name)
         )
-        const sha = await dimosSha(chosen.map((binary) => binary.crate))
+        const sha = await dimosSha(chosen.flatMap(inputsOf))
         const bin = $.path(`${out}/${sha}/bin`)
         bin.mkdirSync({ recursive: true })
         const target = targetFor(out)
@@ -167,9 +177,7 @@ command
         if (builder) {
             console.log(`== sending sources @${sha}, sysroot and local git deps to ${builder}`)
             await $`ssh ${builder} ${`mkdir -p ${remoteRoot}/git && rm -rf ${remoteRoot}/src/${sha} && mkdir -p ${remoteRoot}/src/${sha}`}`
-            await $`git archive ${sha} ${
-                chosen.map((binary) => binary.crate)
-            } | ssh ${builder} ${`tar -x -C ${remoteRoot}/src/${sha}`}`.cwd(repo)
+            await $`git archive ${sha} ${[...sharedInputs, ...workspaceMembers]} | ssh ${builder} ${`tar -x -C ${remoteRoot}/src/${sha}`}`.cwd(repo)
             await $`rsync -a --delete ${out}/sysroot/ ${builder}:${remoteRoot}/sysroot/`
         }
         // Tarred sysroot directories unpacked on the build machine (needs a case-sensitive disk: not a Mac's).
@@ -261,7 +269,7 @@ command
                 }
                 manifest.binaries[binary.name] = {
                     crate: binary.crate,
-                    crate_sha: (await $`git log -1 --format=%h ${sha} -- ${binary.crate}`.cwd(repo).text()).trim(),
+                    crate_sha: (await $`git log -1 --format=%h ${sha} -- ${inputsOf(binary)}`.cwd(repo).text()).trim(),
                     git_deps: Object.fromEntries(
                         Object.keys(localGit).map((url) => [url, pinnedRev(binary.crate, url)]).filter(([, rev]) =>
                             rev
