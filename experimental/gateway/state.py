@@ -25,6 +25,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, Query, Request
 from pydantic import BeforeValidator
+import yaml
 
 from dimos.utils.logging_config import setup_logger
 from experimental.gateway import constants, events, introspect, store
@@ -33,11 +34,13 @@ from experimental.gateway.errors import ApiError as ApiError
 from experimental.gateway.launches import RunSource
 from experimental.gateway.live import Live
 from experimental.gateway.process_stats import ProcessStats
+from experimental.gateway.provides import DIMOS_YAML
 from experimental.gateway.uploads import Uploads
 
 logger = setup_logger()
 
-API_VERSION = "9.5.0"
+# the gateway API's version, as dimos.yaml declares it to Desktop
+API_VERSION: str = yaml.safe_load(DIMOS_YAML.read_text())["provides"]["info"]["version"]
 
 
 @dataclass

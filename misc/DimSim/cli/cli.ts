@@ -229,8 +229,12 @@ async function run(browsers: BrowserLifecycle) {
   // Materialize dist/ (and node_modules/) ahead of `dev`, so a cold checkout
   // doesn't build inside the caller's startup window. CI runs this first.
   if (subcommand === "build") {
-    const distDir = await resolveDistDir();
-    console.log(`[dimsim] Frontend ready: ${distDir}`);
+    // Always rebuild: a dist/ left from an older checkout does not match src/.
+    if (!await tryBuildFromSource(PROJECT_DIR, LOCAL_DIST_DIR)) {
+      console.error(`[dimsim] Building dist/ from source failed.`);
+      Deno.exit(1);
+    }
+    console.log(`[dimsim] Frontend ready: ${LOCAL_DIST_DIR}`);
     Deno.exit(0);
   }
 

@@ -39,6 +39,8 @@ def controls(mocker):
         "active": False,
         "task": "pick",
         "last_error": None,
+        "rollout_error": None,
+        "stop_error": None,
         "policy_ready": True,
         "observations_ready": True,
     }

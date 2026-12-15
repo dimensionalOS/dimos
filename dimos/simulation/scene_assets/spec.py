@@ -14,8 +14,7 @@
 
 """Runtime scene package metadata contract.
 
-Runtime modules consume the artifacts described here; cook-time policy lives
-under ``dimos.experimental.scene_cooking``.
+Load existing manifests and resolve the assets they reference.
 """
 
 from __future__ import annotations
@@ -38,8 +37,7 @@ ARTIFACT_FRAMES = {
 class SceneMeshAlignment:
     """Transform from a raw scene asset frame into DimOS world frame.
 
-    Cookers use this to produce artifacts; runtime consumers keep it in
-    package metadata so viewers and simulators know each artifact's frame.
+    Viewers and simulators read this transform from the package metadata.
     """
 
     scale: float = 1.0
@@ -53,7 +51,7 @@ class MujocoComposedBinary:
     """A precompiled robot+scene MuJoCo model.
 
     These binaries are cache artifacts. They are specific to the robot, spawn
-    pose, entity policy, scene revision, and MuJoCo version used by the cooker.
+    pose, entity policy, scene revision, and MuJoCo version used at compilation.
     """
 
     key: str
@@ -66,7 +64,7 @@ class MujocoComposedBinary:
 
 @dataclass(frozen=True)
 class ScenePackage:
-    """Cooked scene outputs for runtime modules."""
+    """Scene assets available to runtime modules."""
 
     package_dir: Path
     source_path: Path
@@ -120,7 +118,7 @@ class ScenePackage:
         conservative GLBs, while Babylon can use more web-oriented output.
 
         Older packages only have ``browser_visual``. Rerun may use that legacy
-        artifact; other targets should cook their own named asset.
+        artifact. Other targets need a named visual or a default.
         """
         target_key = target.strip().lower()
         if target_key in self.browser_visuals:
@@ -224,7 +222,7 @@ def _validate_artifact_frames(raw: dict[str, Any], metadata_path: Path) -> None:
     if frames is None:
         raise ValueError(
             f"scene package is missing artifact frame metadata: {metadata_path}. "
-            "Recook it with dimos.experimental.scene_cooking.cook."
+            "Provide a scene.meta.json with artifact_frames."
         )
 
     artifacts = raw.get("artifacts", {})
@@ -239,7 +237,7 @@ def _validate_artifact_frames(raw: dict[str, Any], metadata_path: Path) -> None:
             raise ValueError(
                 f"scene package artifact frame mismatch in {metadata_path}: "
                 f"{frame_name}={frames.get(frame_name)!r}, "
-                f"expected {ARTIFACT_FRAMES[frame_name]!r}. Recook the scene package."
+                f"expected {ARTIFACT_FRAMES[frame_name]!r}."
             )
 
     if (
@@ -249,7 +247,7 @@ def _validate_artifact_frames(raw: dict[str, Any], metadata_path: Path) -> None:
         raise ValueError(
             f"scene package artifact frame mismatch in {metadata_path}: "
             f"mujoco_binary={frames.get('mujoco_binary')!r}, "
-            f"expected {ARTIFACT_FRAMES['mujoco_binary']!r}. Recook the scene package."
+            f"expected {ARTIFACT_FRAMES['mujoco_binary']!r}."
         )
 
 

@@ -52,7 +52,7 @@ from dimos.control.calibration.schema import (
 )
 from dimos.control.calibration.spec import (
     ArmCalibrationSpec,
-    specs_from_damiao_robot,
+    specs_from_robot,
     urdf_sha256,
 )
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
@@ -68,15 +68,15 @@ from dimos.robot.manipulators.damiao.robot import DamiaoBus, DamiaoMotor, Damiao
 
 
 def robot_specs_or_skip(robot: DamiaoRobot, what: str, **options: Any) -> list[ArmCalibrationSpec]:
-    """``specs_from_damiao_robot(robot, **options)`` when its gravity model is on disk, else skip."""
+    """``specs_from_robot(robot, **options)`` when its gravity model is on disk, else skip."""
     require_model(robot.gravity_model, what)
-    return specs_from_damiao_robot(robot, **options)
+    return specs_from_robot(robot, **options)
 
 
 # A camera and bracket on the gripper, a heavier forearm: what the rig likely has.
 # Link: (d mass kg, d(m*c) kg m).
 PERTURBATION: dict[str, tuple[float, NDArray[np.float64]]] = {
-    "left_gripper": (0.25, np.array([-0.02, 0.0, -0.01])),
+    "left_link6": (0.25, np.array([-0.02, 0.0, -0.01])),
     "left_link3": (0.15, np.array([0.0, 0.0, -0.02])),
 }
 
