@@ -778,6 +778,21 @@ def test_a_command_takes_feedback_the_reader_has_not_got_to_yet(rig: Rig) -> Non
     rig.sdk.ServoMoveStart.assert_called_once_with(cmdType=1)
 
 
+def test_a_gripper_command_takes_feedback_the_reader_has_not_got_to_yet(
+    rig: Rig, mocker: MockerFixture
+) -> None:
+    rig.arm.config.gripper = True
+    controller = mocker.patch.object(connection, "_rpc", return_value=0)
+    # The reader is held up for longer than the link timeout.
+    mocker.patch.object(rig.arm, "_read_loop", side_effect=rig.arm._stop_reader.wait)
+    rig.arm.start()
+    connection.time.sleep(connection.LINK_TIMEOUT_S * 1.5)
+    rig.openings.publish(Float32(data=1))
+
+    wait_until(lambda: controller.call_count == 1 and not rig.arm._gripper_busy, timeout=1)
+    assert rig.arm.status().last_error is None
+
+
 def test_a_disabled_arm_takes_no_command_until_clear_errors_enables_it(rig: Rig) -> None:
     rig.sdk.feedback.rbtEnableState = 0
 
