@@ -64,9 +64,21 @@ tar -C "$stage_dir" -cf - . | ssh \
     sudo systemctl daemon-reload
 
     sudo systemctl stop drdds-zenoh-bridge.service localization.service
-    sudo systemctl mask --now multicast-relay.service
-    sudo systemctl mask --now hsLidar.service
-    sudo systemctl mask --now planner.service
+    # The vendor planner sends its own velocity commands. The traversability
+    # and global planner services of release 1.2 feed only that planner and
+    # run at real-time priority on the cores the LIO uses. A release that has
+    # no such unit is left alone.
+    for unit in multicast-relay hsLidar planner traversability_estimation global_planner; do
+      if [ -z "$(systemctl list-unit-files --no-legend "$unit.service")" ]; then
+        continue
+      fi
+      sudo systemctl mask --now "$unit.service"
+      if systemctl is-active --quiet "$unit.service"; then
+        echo "$unit.service is still running after the mask" >&2
+        exit 1
+      fi
+      test "$(systemctl is-enabled "$unit.service")" = masked
+    done
 
     sudo systemctl unmask rsdriver.service localization.service \
       drdds-zenoh-bridge.service
@@ -83,12 +95,6 @@ tar -C "$stage_dir" -cf - . | ssh \
     systemctl is-enabled --quiet localization.service
     systemctl is-enabled --quiet drdds-zenoh-bridge.service
     test -e /run/dimos-m20-lio-ready
-    ! systemctl is-active --quiet hsLidar.service
-    ! systemctl is-active --quiet multicast-relay.service
-    ! systemctl is-active --quiet planner.service
-    test "$(systemctl is-enabled hsLidar.service)" = masked
-    test "$(systemctl is-enabled multicast-relay.service)" = masked
-    test "$(systemctl is-enabled planner.service)" = masked
   '
 
 echo "M20 setup complete."
