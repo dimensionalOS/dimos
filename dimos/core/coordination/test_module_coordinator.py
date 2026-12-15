@@ -95,7 +95,8 @@ class ModuleB(Module):
 
     @rpc
     def what_is_as_name(self) -> str:
-        return self.module_a.get_name()
+        # Waits on ModuleA's reply, never on the clock.
+        return self.module_a.get_name.call_with_timeout(threading.TIMEOUT_MAX)
 
     @rpc
     def module_a_rpc_name(self) -> str:
@@ -900,7 +901,8 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
 
         consumer.restart_module("moduleb", reload_source=False)
 
-        assert consumer.get_instance(ModuleB).what_is_as_name() == "A, Module A"
+        restarted = consumer.get_instance(ModuleB)
+        assert restarted.what_is_as_name.call_with_timeout(threading.TIMEOUT_MAX) == "A, Module A"
     finally:
         consumer.stop()
         provider.stop()

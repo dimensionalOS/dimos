@@ -403,9 +403,17 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
         .global_config(n_workers=1)
     )
 
+    # Every wait below ends on a reply, never on the clock.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+
     descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
-        app, root, run_id="scoped-run-1", local_host_id="base-id", descriptors=descriptors
+        app,
+        root,
+        run_id="scoped-run-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
     ) as placement:
         wait_until(result.exists, timeout=math.inf)
         assert result.read_text() == "42"
