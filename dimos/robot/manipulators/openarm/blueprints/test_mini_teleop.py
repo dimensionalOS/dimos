@@ -14,8 +14,14 @@
 
 from typing import Any
 
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.msgs.std_msgs.Bool import Bool
-from dimos.robot.manipulators.openarm.blueprints.mini_teleop import OpenArmMiniArmConnection
+from dimos.robot.manipulators.openarm.blueprints.mini_teleop import (
+    OpenArmMiniArmConnection,
+    teleop_openarm_mini_follower,
+    teleop_openarm_mini_joycon_leader,
+    teleop_openarm_mini_leader,
+)
 
 
 def test_follow_off_holds_the_follower_until_follow_is_on_again(mocker: Any) -> None:
@@ -38,3 +44,23 @@ def test_follow_off_holds_the_follower_until_follow_is_on_again(mocker: Any) -> 
     assert hold.velocity == [0.0] * 14
     # On again: the right leader's targets flow.
     assert len(joints.call_args.args[0].position) == 7
+
+
+def test_split_blueprints_pin_default_namespace() -> None:
+    for bp in (
+        teleop_openarm_mini_leader,
+        teleop_openarm_mini_joycon_leader,
+    ):
+        solid = bp.solidify() if hasattr(bp, "solidify") else bp
+        assert BlueprintConfigParser(solid).parse([], environ={}).global_config["domain_id"] == ""
+
+    follower_parsed = BlueprintConfigParser(teleop_openarm_mini_follower.solidify()).parse(
+        [
+            "--openarmconnection.left-can-port",
+            "can0",
+            "--openarmconnection.right-can-port",
+            "can1",
+        ],
+        environ={},
+    )
+    assert follower_parsed.global_config["domain_id"] == ""

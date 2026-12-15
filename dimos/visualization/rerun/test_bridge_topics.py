@@ -22,9 +22,13 @@ the bytes arrive.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack
 from functools import partial
+import threading
+import time
 from typing import Any
 from unittest.mock import patch
+import uuid
 
 import pytest
 from pytest_mock import MockerFixture
@@ -32,7 +36,9 @@ import rerun as rr
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.global_config import GlobalConfig
+from dimos.core.transport_factory import make_transport
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.String import String
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic, Zenoh
 from dimos.visualization.rerun.bridge import (
     RerunBridgeModule,
@@ -188,3 +194,73 @@ def test_multi_entries_log_their_static_flag_and_pin_the_frame_once(
 def test_region_cells_unpack_from_the_seq_the_planner_packs() -> None:
     assert region_entity("world/surface_map", (-3 << 16) | (5 & 0xFFFF)) == "world/surface_map/-3_5"
     assert region_entity("world/node_edges", (7 << 16) | (-2 & 0xFFFF)) == "world/node_edges/7_-2"
+
+
+def test_rerun_bridge_default_subscription_isolates_domains_on_live_zenoh() -> None:
+    """Default RerunBridgeModule receives only its own domain; `all_domains=True` receives all."""
+    token = uuid.uuid4().hex[:8]
+    domain_a = f"bridge-a-{token}"
+    domain_b = f"bridge-b-{token}"
+
+    scoped_msgs: list[str] = []
+    all_msgs: list[str] = []
+    scoped_got = threading.Event()
+    all_got_both = threading.Event()
+
+    def _capture_scoped(msg: String) -> None:
+        scoped_msgs.append(msg.data)
+        scoped_got.set()
+
+    def _capture_all(msg: String) -> None:
+        all_msgs.append(msg.data)
+        if {"from-a", "from-b"} <= set(all_msgs):
+            all_got_both.set()
+
+    with ExitStack() as cleanup:
+        scoped_pubsub = Zenoh()
+        scoped_pubsub.start()
+        cleanup.callback(scoped_pubsub.stop)
+
+        all_pubsub = Zenoh()
+        all_pubsub.start()
+        cleanup.callback(all_pubsub.stop)
+
+        scoped_bridge = RerunBridgeModule(
+            pubsubs=[],
+            g=GlobalConfig(transport="zenoh", domain_id=domain_a),
+            visual_override={"world/chatter": _capture_scoped},
+        )
+        cleanup.callback(scoped_bridge.stop)
+        cleanup.callback(scoped_bridge._subscribe(scoped_pubsub))
+
+        all_bridge = RerunBridgeModule(
+            pubsubs=[],
+            g=GlobalConfig(transport="zenoh", domain_id=domain_a),
+            all_domains=True,
+            visual_override={"world/chatter": _capture_all},
+        )
+        cleanup.callback(all_bridge.stop)
+        cleanup.callback(all_bridge._subscribe(all_pubsub))
+
+        pub_a = make_transport(
+            "/chatter", String, g=GlobalConfig(transport="zenoh", domain_id=domain_a)
+        )
+        pub_b = make_transport(
+            "/chatter", String, g=GlobalConfig(transport="zenoh", domain_id=domain_b)
+        )
+        cleanup.callback(pub_a.stop)
+        cleanup.callback(pub_b.stop)
+        pub_a.start()
+        pub_b.start()
+
+        # Publish repeatedly until both bridges have observed delivery.
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not (scoped_got.is_set() and all_got_both.is_set()):
+            pub_b.broadcast(None, String("from-b"))
+            pub_a.broadcast(None, String("from-a"))
+            time.sleep(0.05)
+
+        assert scoped_got.is_set()
+        assert all_got_both.is_set()
+        assert set(scoped_msgs) == {"from-a"}
+        assert {"from-a", "from-b"} <= set(all_msgs)
