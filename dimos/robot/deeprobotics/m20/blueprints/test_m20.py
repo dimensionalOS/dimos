@@ -13,8 +13,8 @@
 # limitations under the License.
 
 
-"""``m20`` builds without hardware in each mode: real (no vendor bridge, the drivers placed on AOS and NOS, and the
-navigation and relocalization m20 ran on the vendor's sensors), sim (the same navigation) and sim-bench."""
+"""``m20`` builds without hardware in each mode: vendor (all of it where the run starts), rust (no vendor bridge, the
+drivers placed on AOS and NOS), sim (the same navigation) and sim-bench."""
 
 from dataclasses import replace
 import math
@@ -46,6 +46,7 @@ from dimos.robot.deeprobotics.m20.blueprints.m20 import (
     m20_nav_stack,
     m20_relocalization,
 )
+from dimos.robot.deeprobotics.m20.connection import M20Connection
 from dimos.robot.deeprobotics.m20.constants import MAP_FRAME, NOS_SLAM_CPUS
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
@@ -69,12 +70,12 @@ _NOS_LIDARS = {"front_lidar/airy", "rear_lidar/airy"}
 _NOS_DRIVERS = _NOS_LIDARS | {"dimslam", "m20dockdetector"}
 
 
-# m20 on the vendor's sensors was these with the vendor bridge; the real mode keeps their settings
-_VENDOR_NAV = autoconnect(m20_nav_stack(), m20_relocalization())
+# the navigation and relocalization as their defaults set them, which the rust mode keeps
+_DEFAULT_NAV = autoconnect(m20_nav_stack(), m20_relocalization())
 
 
 def _solid() -> Blueprint:
-    blueprint = m20.solidify(choices={"M20Mode": "real"})
+    blueprint = m20.solidify(choices={"M20Mode": "rust"})
     verify_no_name_conflicts(blueprint)
     return blueprint
 
@@ -195,7 +196,7 @@ def test_the_controllers_status_leds_reach_the_ctrlmcu() -> None:
 
 def test_the_ray_tracer_subsamples_as_m20() -> None:
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
-    m20_atoms = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
+    m20_atoms = {atom.name: atom for atom in _DEFAULT_NAV.solidify().active_blueprints}
     for key in ("pre_trace_subsample", "ray_subsample"):
         assert (
             atoms["raytracingvoxelmap"].kwargs[key] == m20_atoms["raytracingvoxelmap"].kwargs[key]
@@ -215,24 +216,24 @@ def test_dimslam_keeps_its_own_lidar_and_imu_frames() -> None:
 
 def test_navigation_and_relocalization_match_m20() -> None:
     rust = {atom.name: atom for atom in _solid().active_blueprints}
-    vendor = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
+    default = {atom.name: atom for atom in _DEFAULT_NAV.solidify().active_blueprints}
     shared = {atom.name for atom in m20_nav_stack().solidify().active_blueprints} | {
         atom.name for atom in m20_relocalization().active_blueprints
     }
-    # only the per-sweep pacing of two lidars differs (checked in its own test), and the real robot matches scans
+    # only the per-sweep pacing of two lidars differs (checked in its own test), and the rust mode matches scans
     # against the map frame alone (checked in the test below)
     thinning = {"emit_every", "attempt_after_frames", "attempt_every_sweeps", "odom_frame"}
     for name in shared:
         rust_kwargs = {k: v for k, v in rust[name].kwargs.items() if k not in thinning}
-        vendor_kwargs = {k: v for k, v in vendor[name].kwargs.items() if k not in thinning}
-        assert (rust[name].module, rust_kwargs) == (vendor[name].module, vendor_kwargs)
+        default_kwargs = {k: v for k, v in default[name].kwargs.items() if k not in thinning}
+        assert (rust[name].module, rust_kwargs) == (default[name].module, default_kwargs)
 
 
-def test_the_real_ray_tracer_matches_scans_against_the_map_frame_only() -> None:
-    """The sim publishes just world -> base_link, so only the real robot (SLAM's map frame) pins the frame."""
+def test_the_rust_ray_tracer_matches_scans_against_the_map_frame_only() -> None:
+    """The sim publishes just world -> base_link, so only the rust mode (SLAM's map frame) pins the frame."""
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
     assert atoms["raytracingvoxelmap"].kwargs["odom_frame"] == MAP_FRAME
-    sim = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
+    sim = {atom.name: atom for atom in _DEFAULT_NAV.solidify().active_blueprints}
     assert sim["raytracingvoxelmap"].kwargs["odom_frame"] == ""
 
 
@@ -259,7 +260,7 @@ def test_the_controller_walks_on_cmd_vel_and_never_sends_gains() -> None:
 def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars() -> None:
     """Each Airy publishes its own cloud per sweep: the ray tracer emits a local map per cloud (none waits for the next), and the relocalizer waits for both."""
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
-    m20_atoms = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
+    m20_atoms = {atom.name: atom for atom in _DEFAULT_NAV.solidify().active_blueprints}
     assert atoms["raytracingvoxelmap"].kwargs["emit_every"] == 1
     lidar_frames = {
         atoms[name].kwargs["frame_id"] for name in ("front_lidar/airy", "rear_lidar/airy")
@@ -311,7 +312,8 @@ def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
 # The robot's connection gates nav velocity, the sim world takes it directly.
 _SIM = m20.solidify(choices={"M20Mode": "sim"})
 _SIM_BENCH = m20.solidify(choices={"M20Mode": "sim-bench"})
-_REAL = m20.solidify(choices={"M20Mode": "real"})
+_RUST = m20.solidify(choices={"M20Mode": "rust"})
+_VENDOR = m20.solidify(choices={"M20Mode": "vendor"})
 
 
 def _atoms(blueprint: Blueprint) -> dict[str, BlueprintAtom]:
@@ -352,7 +354,7 @@ def test_the_world_feeds_the_streams_the_vendor_lio_and_the_urdf_manager_read() 
     }
 
 
-@pytest.mark.parametrize("blueprint", [_REAL, _SIM], ids=["real", "sim"])
+@pytest.mark.parametrize("blueprint", [_VENDOR, _RUST, _SIM], ids=["vendor", "rust", "sim"])
 def test_teleop_cancel_reaches_the_planner(blueprint: Blueprint) -> None:
     def goal_topic(module: type[ModuleBase]) -> tuple[str | type[ModuleBase] | type[Spec], type]:
         (atom,) = (a for a in blueprint.active_blueprints if a.module is module)
@@ -362,15 +364,15 @@ def test_teleop_cancel_reaches_the_planner(blueprint: Blueprint) -> None:
     assert goal_topic(MLSPlannerNative) == goal_topic(MovementManager)
 
 
-def test_only_the_controller_takes_velocity_on_the_real_robot() -> None:
+def test_only_the_controller_takes_velocity_on_the_rust_stack() -> None:
     """The navigation's cmd_vel reaches the M20 controller and nothing else."""
     readers = [
         atom.module
-        for atom in _REAL.active_blueprints
+        for atom in _RUST.active_blueprints
         for stream in atom.streams
         if stream.type is Twist
         and stream.direction == "in"
-        and _REAL.remapping_map.get((atom.name, stream.name), stream.name) == "cmd_vel"
+        and _RUST.remapping_map.get((atom.name, stream.name), stream.name) == "cmd_vel"
     ]
     assert readers == [M20Controller]
 
@@ -392,10 +394,11 @@ def test_one_worker_per_module_with_gossip_off(blueprint: Blueprint) -> None:
     assert overrides["zenoh_gossip"] is False
 
 
-def test_real_is_the_default_mode() -> None:
-    assert [a.name for a in m20.solidify().active_blueprints] == [
-        a.name for a in _REAL.active_blueprints
-    ]
+def test_every_mode_solidifies_and_vendor_is_the_default() -> None:
+    for mode in ("vendor", "rust", "sim", "sim-bench"):
+        verify_no_name_conflicts(m20.solidify(choices={"M20Mode": mode}))
+    assert _atoms(m20.solidify()).keys() == _atoms(_VENDOR).keys()
+    assert M20Connection in {atom.module for atom in _VENDOR.active_blueprints}
 
 
 def test_sim_bench_is_sim_with_an_episode_driver() -> None:
@@ -444,6 +447,6 @@ def test_the_patrol_is_a_choice_on_by_default() -> None:
             atom.module is Orchestrator for atom in m20.solidify(choices=choices).active_blueprints
         )
 
-    assert has_orchestrator({"M20Mode": "real"})
-    assert has_orchestrator({"M20Mode": "real", "M20Orchestrator": "on"})
-    assert not has_orchestrator({"M20Mode": "real", "M20Orchestrator": "off"})
+    assert has_orchestrator({"M20Mode": "rust"})
+    assert has_orchestrator({"M20Mode": "rust", "M20Orchestrator": "on"})
+    assert not has_orchestrator({"M20Mode": "rust", "M20Orchestrator": "off"})
