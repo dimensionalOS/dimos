@@ -40,21 +40,22 @@ Field meanings:
 - ``guess_yaw``: the guess's yaw (rad) exactly, since a quaternion can't carry a yaw bit for bit; NaN = none.
 - ``walked``: how deep the source's look-alike walk went for this query (matches ranked past it were not looked
   for, so GSC reads no deeper); -1 = every ranked keyframe.
-- ``inlier_probability``: optional trailing field, as planned on LocationConstraint; missing or NaN = unset.
-- ``match_map``: optional trailing field after it: the map the match keyframe is in; empty (or missing) = the live run,
-  else a prior map's name (a cross-map candidate). When it is set, ``inlier_probability`` is sent too (NaN if unset).
+- ``inlier_probability``: prior chance the match is real; NaN = unset (sent as ``has_inlier_probability`` false).
+- ``match_map``: the map the match keyframe is in; empty = the live run, else a prior map's name (a cross-map
+  candidate).
 """
 
 from __future__ import annotations
 
 import math
-import struct
 import time
 from typing import BinaryIO
 
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import sec_nsec
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.gsc_msgs.ClosureCandidate import ClosureCandidate as LCMClosureCandidate
 from dimos.types.timestamped import Timestamped
 
 # pose degrees of freedom: rotation(3) + translation(3)
@@ -125,61 +126,52 @@ class ClosureCandidate(Timestamped):
         self.match_map = match_map
 
     def lcm_encode(self) -> bytes:
-        source = self.source.encode("utf-8")
-        p = self.guess
-        parts: list[bytes] = [
-            struct.pack(">d", self.ts),
-            struct.pack(">I", len(source)),
-            source,
-            struct.pack(
-                ">9d",
-                self.query_time,
-                self.match_time,
-                p.position.x,
-                p.position.y,
-                p.position.z,
-                p.orientation.x,
-                p.orientation.y,
-                p.orientation.z,
-                p.orientation.w,
-            ),
-            struct.pack(f">{_COVARIANCE_LENGTH}d", *self.guess_covariance),
-            struct.pack(
-                ">didiBdi",
-                self.score,
-                self.look_alikes,
-                self.distinctiveness,
-                self.rank,
-                int(self.proposed),
-                self.guess_yaw,
-                self.walked,
-            ),
-        ]
-        # the optional tail rides only when set, so a decoder that stops before it still reads the message
-        if not math.isnan(self.inlier_probability) or self.match_map:
-            parts.append(struct.pack(">d", self.inlier_probability))
-        if self.match_map:
-            match_map = self.match_map.encode("utf-8")
-            parts += [struct.pack(">I", len(match_map)), match_map]
-        return b"".join(parts)
+        msg = LCMClosureCandidate()
+        msg.header.stamp.sec, msg.header.stamp.nsec = sec_nsec(self.ts)
+        msg.source = self.source
+        msg.query_time = self.query_time
+        msg.match_time = self.match_time
+        msg.guess = self.guess
+        msg.guess_covariance = list(self.guess_covariance)
+        msg.score = self.score
+        msg.look_alikes = self.look_alikes
+        msg.distinctiveness = self.distinctiveness
+        msg.rank = self.rank
+        msg.proposed = self.proposed
+        msg.guess_yaw = self.guess_yaw
+        msg.walked = self.walked
+        msg.has_inlier_probability = not math.isnan(self.inlier_probability)
+        msg.inlier_probability = self.inlier_probability if msg.has_inlier_probability else 0.0
+        msg.match_map = self.match_map
+        return msg.lcm_encode()  # type: ignore[no-any-return]
 
     @classmethod
     def lcm_decode(cls, data: bytes | BinaryIO) -> ClosureCandidate:
-        buf = data if isinstance(data, (bytes, bytearray)) else data.read()
-        offset = 0
-        (ts,) = struct.unpack_from(">d", buf, offset)
-        offset += 8
-        (length,) = struct.unpack_from(">I", buf, offset)
-        offset += 4
-        source = buf[offset : offset + length].decode("utf-8")
-        offset += length
-        query_time, match_time, px, py, pz, qx, qy, qz, qw = struct.unpack_from(">9d", buf, offset)
-        offset += 9 * 8
-        guess_covariance = list(struct.unpack_from(f">{_COVARIANCE_LENGTH}d", buf, offset))
-        offset += _COVARIANCE_LENGTH * 8
-        layout = ">didiBdi"
-        score, look_alikes, distinctiveness, rank, proposed, guess_yaw, walked = struct.unpack_from(
-            layout, buf, offset
+        msg = LCMClosureCandidate.lcm_decode(data)
+        guess = Pose()
+        guess.position = Vector3(msg.guess.position.x, msg.guess.position.y, msg.guess.position.z)
+        guess.orientation = Quaternion(
+            msg.guess.orientation.x,
+            msg.guess.orientation.y,
+            msg.guess.orientation.z,
+            msg.guess.orientation.w,
+        )
+        return cls(
+            source=msg.source,
+            query_time=msg.query_time,
+            match_time=msg.match_time,
+            guess=guess,
+            guess_covariance=list(msg.guess_covariance),
+            score=msg.score,
+            look_alikes=msg.look_alikes,
+            distinctiveness=msg.distinctiveness,
+            rank=msg.rank,
+            proposed=bool(msg.proposed),
+            guess_yaw=msg.guess_yaw,
+            walked=msg.walked,
+            inlier_probability=msg.inlier_probability if msg.has_inlier_probability else math.nan,
+            match_map=msg.match_map,
+            ts=msg.header.stamp.sec + msg.header.stamp.nsec / 1e9,
         )
         offset += struct.calcsize(layout)
         inlier_probability, match_map = math.nan, ""

@@ -1,0 +1,14 @@
+package gsc_msgs;
+
+// A pose of a named location seen from an observation frame (header.frame_id) (see dimos/msgs/gsc_msgs/LocationConstraint.py).
+struct LocationConstraint {
+    std_msgs.Header header;
+    string to_id;
+    string map_id;
+    string kind;
+    string constraint_instance_id;
+    geometry_msgs.Pose pose;
+    double covariance[36];
+    boolean has_inlier_probability;
+    double inlier_probability;
+}

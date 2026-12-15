@@ -16,9 +16,9 @@
 
 use std::sync::Arc;
 
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::PointCloud2;
-use lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
+use dimos_module::lcm_msgs::nav_msgs::Odometry;
+use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_module::lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
 
 use crate::closure_check::alignment_memo::target_from_world;
 use crate::location_constraint::LocationConstraint;
@@ -130,9 +130,17 @@ pub fn load_premap(
     } else {
         Vec::new()
     };
+    // a landmark that does not decode fails the load (an old premap must be saved again), rather than quietly dropping it
+    let mut landmark_error = None;
     let landmarks = file
         .read(&stream("landmarks"), |_, data| {
-            let constraint = LocationConstraint::decode(data).ok()?;
+            let constraint = match LocationConstraint::decode(data) {
+                Ok(constraint) => constraint,
+                Err(e) => {
+                    landmark_error.get_or_insert(e.to_string());
+                    return None;
+                }
+            };
             let covariance: Mat3 = std::array::from_fn(|i| {
                 std::array::from_fn(|j| constraint.covariance[(3 + i) * 6 + 3 + j])
             });
@@ -145,6 +153,9 @@ pub fn load_premap(
             })
         })
         .unwrap_or_default();
+    if let Some(e) = landmark_error {
+        return Err(format!("premap landmarks: {e}"));
+    }
     // the Map Editor's named locations (its newest list), each a landmark on its nearest keyframe, bent with the map
     let named = file
         .read(&stream("named_locations"), |_, data| {
@@ -179,7 +190,7 @@ pub fn load_premap(
     let landmarks: Vec<PremapLandmark> = landmarks.into_iter().chain(named).collect();
     let scan_context = file
         .read(&stream("scan_context"), |_, data| {
-            let message = lcm_msgs::std_msgs::String::decode(data).ok()?;
+            let message = dimos_module::lcm_msgs::std_msgs::String::decode(data).ok()?;
             let json: serde_json::Value = serde_json::from_str(&message.data).ok()?;
             Some(PremapScanContext {
                 num_rings: json["rings"].as_i64()? as i32,
@@ -198,7 +209,7 @@ pub fn load_premap(
     // the premap's ranked fit costs; a run refuses a premap without them (`GscPgo::load_premap`)
     let calibration = file
         .read(&stream("calibration"), |_, data| {
-            let message = lcm_msgs::std_msgs::String::decode(data).ok()?;
+            let message = dimos_module::lcm_msgs::std_msgs::String::decode(data).ok()?;
             calibration_from_json(&message.data)
         })
         .ok()
@@ -326,7 +337,7 @@ mod tests {
         let mut rows = Vec::new();
         for i in 0..3 {
             let ts = 10.0 + i as f64;
-            let mut pose = lcm_msgs::geometry_msgs::PoseStamped {
+            let mut pose = dimos_module::lcm_msgs::geometry_msgs::PoseStamped {
                 header: crate::publish::make_header("world", ts),
                 ..Default::default()
             };
@@ -358,7 +369,7 @@ mod tests {
             half_range: 5,
             inlier_probability: 0.95,
         };
-        let text = lcm_msgs::std_msgs::String {
+        let text = dimos_module::lcm_msgs::std_msgs::String {
             data: calibration.to_json(),
         };
         rows.push(("calibration", 10.0, text.encode()));

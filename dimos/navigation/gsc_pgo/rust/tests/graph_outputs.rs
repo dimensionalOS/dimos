@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Mat3};
-use dimos_gsc_pgo::publish::{GraphOutputs, CLOSED_WITH_NONE};
-use lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_gsc_pgo::publish::GraphOutputs;
+use dimos_module::lcm_msgs::gsc_msgs::{LoopClosureEvent, PoseChange};
 
 /// A scan at (x, 0, 0) facing +x whose body-frame points span x in [1, 3], y in [-1, 1], z in [0, 0.5].
 fn scan_at(x: f64, time: f64) -> CloudWithPose {
@@ -65,23 +65,6 @@ fn moved_graph(scans: usize, dx: f64, yaw: f64) -> GscPgo {
     pgo
 }
 
-/// Field `name` of record `index` as little-endian bytes.
-fn field<'a>(msg: &'a PointCloud2, index: usize, name: &str) -> &'a [u8] {
-    let f = msg
-        .fields
-        .iter()
-        .find(|f| f.name == name)
-        .unwrap_or_else(|| panic!("no field {name}"));
-    let start = index * msg.point_step as usize + f.offset as usize;
-    &msg.data[start..start + 4]
-}
-fn f32_at(msg: &PointCloud2, index: usize, name: &str) -> f32 {
-    f32::from_le_bytes(field(msg, index, name).try_into().unwrap())
-}
-fn u32_at(msg: &PointCloud2, index: usize, name: &str) -> u32 {
-    u32::from_le_bytes(field(msg, index, name).try_into().unwrap())
-}
-
 #[test]
 fn a_keyframe_box_covers_every_scan_since_the_previous_keyframe() {
     let pgo = graph(7);
@@ -110,11 +93,12 @@ fn new_keyframe_goes_out_once_per_keyframe_with_its_raw_pose_and_box() {
         "odom",
     );
     let msg = first.new_keyframe.expect("the first keyframes");
-    assert_eq!(msg.width, 2);
-    assert_eq!(u32_at(&msg, 1, "node_id"), 1);
-    assert!((f32_at(&msg, 1, "x") - 1.2).abs() < 1e-5);
-    assert!((f32_at(&msg, 1, "min_x") - 0.2).abs() < 1e-5);
-    assert_eq!(f32_at(&msg, 1, "max_z"), 0.5);
+    assert_eq!(msg.keyframes.len(), 2);
+    let second = &msg.keyframes[1];
+    assert_eq!((second.node_id, second.ts), (1, 3.0));
+    assert!((second.pose.position.x - 1.2).abs() < 1e-5);
+    assert!((second.scan_min.x - 0.2).abs() < 1e-5);
+    assert_eq!(second.scan_max.z, 0.5);
     // nothing new: nothing sent; a new keyframe: only it
     assert!(outputs
         .step(
@@ -139,7 +123,7 @@ fn new_keyframe_goes_out_once_per_keyframe_with_its_raw_pose_and_box() {
         )
         .new_keyframe
         .expect("keyframe 2");
-    assert_eq!((msg.width, u32_at(&msg, 0, "node_id")), (1, 2));
+    assert_eq!((msg.keyframes.len(), msg.keyframes[0].node_id), (1, 2));
 }
 
 #[test]
@@ -157,15 +141,16 @@ fn pose_graph_goes_out_only_when_asked() {
         .pose_graph
         .is_none());
     let asked = outputs.step(pgo.key_poses(), pgo.committed_closures(), true, 1.0, "odom");
-    assert_eq!(asked.pose_graph.expect("asked for").width, 2);
+    let path = asked.pose_graph.expect("asked for");
+    assert_eq!(path.poses.len(), 2);
+    assert!((path.poses[1].pose.position.x - 1.2).abs() < 1e-9);
 }
 
 /// One step of `outputs` on `pgo`'s graph: its loop_closure_event, if any.
-fn event(outputs: &mut GraphOutputs, pgo: &GscPgo, ts: f64) -> Option<PointCloud2> {
+fn event(outputs: &mut GraphOutputs, pgo: &GscPgo, ts: f64) -> Option<LoopClosureEvent> {
     outputs
         .step(pgo.key_poses(), pgo.committed_closures(), false, ts, "odom")
         .loop_closure_event
-        .map(|(records, _)| records)
 }
 
 #[test]
@@ -227,13 +212,19 @@ fn a_move_under_the_threshold_sends_nothing_and_adds_up_until_it_crosses() {
     assert!(event(&mut outputs, &moved_graph(7, 0.03, 0.0), 2.0).is_none());
     let crossed =
         event(&mut outputs, &moved_graph(7, 0.06, 0.0), 3.0).expect("6 cm since last heard");
-    assert_eq!(crossed.width, 3);
+    assert_eq!(crossed.changes.len(), 3);
     assert!(
-        (0..3).all(|k| (f32_at(&crossed, k, "dx") - 0.06).abs() < 1e-5),
+        crossed
+            .changes
+            .iter()
+            .all(|c| (c.delta.position.x - 0.06).abs() < 1e-5),
         "the whole move since last heard"
     );
     assert!(
-        (0..3).all(|k| (f32_at(&crossed, k, "x") - (1.2 * k as f32)).abs() < 1e-5),
+        crossed
+            .changes
+            .iter()
+            .all(|c| (c.before.position.x - 1.2 * c.node_id as f64).abs() < 1e-5),
         "from the pose last heard"
     );
     // heard at 6 cm now: 2 cm further is under again
@@ -254,23 +245,22 @@ fn a_closure_that_moves_nothing_sends_nothing_and_its_pair_rides_the_next_event(
     let mut moved = moved_graph(7, 0.05, 0.0);
     moved.commit_closure(2, 0, mat3::identity(), [-2.4, 0.0, 0.0], 0.1);
     let first = event(&mut outputs, &moved, 3.0).expect("moved 5 cm");
-    assert_eq!(first.width, 3);
+    assert_eq!((first.changes.len(), first.version), (3, 1));
     assert_eq!(
-        (0..3)
-            .map(|k| u32_at(&first, k, "version"))
+        first
+            .changes
+            .iter()
+            .map(|c| c.closed_with)
             .collect::<Vec<_>>(),
-        [1, 1, 1]
-    );
-    assert_eq!(
-        (0..3)
-            .map(|k| u32_at(&first, k, "closed_with"))
-            .collect::<Vec<_>>(),
-        [2, CLOSED_WITH_NONE, 0]
+        [2, PoseChange::CLOSED_WITH_NONE, 0]
     );
     // the next event is version 2 and reports no closure twice
     let mut further = moved_graph(7, 0.1, 0.0);
     further.commit_closure(2, 0, mat3::identity(), [-2.4, 0.0, 0.0], 0.1);
     let second = event(&mut outputs, &further, 4.0).expect("moved 5 cm more");
-    assert_eq!(u32_at(&second, 0, "version"), 2);
-    assert!((0..3).all(|k| u32_at(&second, k, "closed_with") == CLOSED_WITH_NONE));
+    assert_eq!(second.version, 2);
+    assert!(second
+        .changes
+        .iter()
+        .all(|c| c.closed_with == PoseChange::CLOSED_WITH_NONE));
 }

@@ -19,13 +19,14 @@ use std::sync::{Arc, Condvar};
 
 use dimos_gsc_pgo::gsc_pgo::{GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
-use dimos_gsc_pgo::publish::{build_closure_edge_records, build_odometry, build_xyz_cloud};
+use dimos_gsc_pgo::publish::{build_closure_edges, build_odometry, build_xyz_cloud};
+use dimos_module::lcm_msgs::gsc_msgs::{ClosureEdgeArray, KeyframeArray, LoopClosureEvent};
+use dimos_module::lcm_msgs::nav_msgs::{Odometry, Path as PosePath};
+use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_module::lcm_msgs::std_msgs;
+use dimos_module::lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
 use dimos_module::nalgebra::{Isometry3, Matrix3, Rotation3, Translation3, UnitQuaternion};
 use dimos_module::{Output, Tf, Transform};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::PointCloud2;
-use lcm_msgs::std_msgs;
-use lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
 use tracing::{error, warn};
 
 use crate::config::Config;
@@ -37,15 +38,15 @@ pub(crate) struct Worker {
     pub(crate) config: Config,
     pub(crate) corrected_odometry: Output<Odometry>,
     pub(crate) tf: Tf,
-    pub(crate) pose_graph: Output<PointCloud2>,
-    pub(crate) new_keyframe: Output<PointCloud2>,
+    pub(crate) pose_graph: Output<PosePath>,
+    pub(crate) new_keyframe: Output<KeyframeArray>,
     pub(crate) keyframe_cloud: Output<PointCloud2>,
     pub(crate) premap_keyframe_count: Output<std_msgs::Int32>,
     pub(crate) premap_keyframe_cloud: Output<PointCloud2>,
     pub(crate) named_locations: Output<InteractiveMarkerUpdate>,
     pub(crate) pressure: Output<std_msgs::Float32>,
-    pub(crate) loop_closure_event: Output<PointCloud2>,
-    pub(crate) closure_edges: Output<PointCloud2>,
+    pub(crate) loop_closure_event: Output<LoopClosureEvent>,
+    pub(crate) closure_edges: Output<ClosureEdgeArray>,
     pub(crate) debug_log: Output<std_msgs::String>,
     pub(crate) rt: tokio::runtime::Handle,
     pub(crate) stop: Arc<AtomicBool>,
@@ -426,7 +427,7 @@ impl Worker {
             return;
         }
         let ts = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
-        let msg = build_closure_edge_records(&events[*sent..], pgo.key_poses(), ts, frame_id);
+        let msg = build_closure_edges(&events[*sent..], pgo.key_poses(), ts, frame_id);
         self.publish(&self.closure_edges, &msg, "closure_edges");
         *sent = events.len();
     }

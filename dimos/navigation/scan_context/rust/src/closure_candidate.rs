@@ -16,6 +16,9 @@
 
 use std::io;
 
+#[cfg(feature = "native")]
+use dimos_module::lcm_msgs::gsc_msgs::ClosureCandidate as Wire;
+
 use crate::index::{Match, QueryAnswer};
 
 /// One place a place-recognition source matched to a query keyframe; keyframes are named by their data time.
@@ -45,124 +48,75 @@ pub struct ClosureCandidate {
     pub guess_yaw: f64,
     /// How deep the source's look-alike walk went for this query: matches ranked past it were not looked for (-1 = all).
     pub walked: i32,
-    /// Optional trailing field; NaN = unset.
+    /// Prior chance the match is real; NaN = unset.
     pub inlier_probability: f64,
-    /// Optional trailing field after it: the map the match is in; empty = the live run, else a prior map's name.
+    /// The map the match is in; empty = the live run, else a prior map's name.
     pub match_map: String,
 }
 
-/// Reads big-endian fields off the front of a buffer.
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn take(&mut self, n: usize) -> io::Result<&[u8]> {
-        if self.0.len() < n {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "ClosureCandidate too short",
-            ));
-        }
-        let (head, rest) = self.0.split_at(n);
-        self.0 = rest;
-        Ok(head)
-    }
-    fn f64(&mut self) -> io::Result<f64> {
-        Ok(f64::from_be_bytes(
-            self.take(size_of::<f64>())?.try_into().expect("8 bytes"),
-        ))
-    }
-    fn i32(&mut self) -> io::Result<i32> {
-        Ok(i32::from_be_bytes(
-            self.take(size_of::<i32>())?.try_into().expect("4 bytes"),
-        ))
-    }
-    fn text(&mut self) -> io::Result<String> {
-        let length =
-            u32::from_be_bytes(self.take(size_of::<u32>())?.try_into().expect("4 bytes")) as usize;
-        String::from_utf8(self.take(length)?.to_vec())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
-    }
-}
-
+#[cfg(feature = "native")]
 impl ClosureCandidate {
-    /// ts, source, query_time, match_time, guess (xyz, xyzw), covariance, score, look_alikes, distinctiveness, rank, proposed, guess_yaw, walked[, inlier_probability[, match_map]].
+    /// From `gsc_msgs.ClosureCandidate`'s LCM bytes.
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
-        let mut reader = Reader(bytes);
-        let ts = reader.f64()?;
-        let source = reader.text()?;
-        let (query_time, match_time) = (reader.f64()?, reader.f64()?);
-        let mut pose = [0.0; 7];
-        for value in pose.iter_mut() {
-            *value = reader.f64()?;
-        }
-        let mut guess_covariance = [0.0; 36];
-        for value in guess_covariance.iter_mut() {
-            *value = reader.f64()?;
-        }
-        let score = reader.f64()?;
-        let look_alikes = reader.i32()?;
-        let distinctiveness = reader.f64()?;
-        let rank = reader.i32()?;
-        let proposed = reader.take(1)?[0] != 0;
-        let guess_yaw = reader.f64()?;
-        let walked = reader.i32()?;
-        let inlier_probability = if reader.0.is_empty() {
-            f64::NAN
-        } else {
-            reader.f64()?
-        };
-        let match_map = if reader.0.is_empty() {
-            String::new()
-        } else {
-            reader.text()?
-        };
+        let m = Wire::decode(bytes)?;
+        let (p, q) = (&m.guess.position, &m.guess.orientation);
         Ok(Self {
-            ts,
-            source,
-            query_time,
-            match_time,
-            guess_position: [pose[0], pose[1], pose[2]],
-            guess_orientation_xyzw: [pose[3], pose[4], pose[5], pose[6]],
-            guess_covariance,
-            score,
-            look_alikes,
-            distinctiveness,
-            rank,
-            proposed,
-            guess_yaw,
-            walked,
-            inlier_probability,
-            match_map,
+            ts: m.header.stamp.sec as f64 + m.header.stamp.nsec as f64 * 1e-9,
+            source: m.source,
+            query_time: m.query_time,
+            match_time: m.match_time,
+            guess_position: [p.x, p.y, p.z],
+            guess_orientation_xyzw: [q.x, q.y, q.z, q.w],
+            guess_covariance: m.guess_covariance,
+            score: m.score,
+            look_alikes: m.look_alikes,
+            distinctiveness: m.distinctiveness,
+            rank: m.rank,
+            proposed: m.proposed,
+            guess_yaw: m.guess_yaw,
+            walked: m.walked,
+            inlier_probability: if m.has_inlier_probability {
+                m.inlier_probability
+            } else {
+                f64::NAN
+            },
+            match_map: m.match_map,
         })
     }
-    /// The wire bytes `decode` reads (the trailing inlier_probability only when it or a match_map is set, the match_map only when set).
+
+    /// As `gsc_msgs.ClosureCandidate`'s LCM bytes.
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = self.ts.to_be_bytes().to_vec();
-        bytes.extend((self.source.len() as u32).to_be_bytes());
-        bytes.extend(self.source.as_bytes());
-        let pose = self
-            .guess_position
-            .iter()
-            .chain(&self.guess_orientation_xyzw)
-            .chain(&self.guess_covariance);
-        for value in [self.query_time, self.match_time].iter().chain(pose) {
-            bytes.extend(value.to_be_bytes());
-        }
-        bytes.extend(self.score.to_be_bytes());
-        bytes.extend(self.look_alikes.to_be_bytes());
-        bytes.extend(self.distinctiveness.to_be_bytes());
-        bytes.extend(self.rank.to_be_bytes());
-        bytes.push(self.proposed as u8);
-        bytes.extend(self.guess_yaw.to_be_bytes());
-        bytes.extend(self.walked.to_be_bytes());
-        if !self.inlier_probability.is_nan() || !self.match_map.is_empty() {
-            bytes.extend(self.inlier_probability.to_be_bytes());
-        }
-        if !self.match_map.is_empty() {
-            bytes.extend((self.match_map.len() as u32).to_be_bytes());
-            bytes.extend(self.match_map.as_bytes());
-        }
-        bytes
+        let mut m = Wire::default();
+        let sec = self.ts.floor();
+        m.header.stamp.sec = sec as i32;
+        m.header.stamp.nsec = ((self.ts - sec) * 1e9).round().min(999_999_999.0) as i32;
+        m.source = self.source.clone();
+        m.query_time = self.query_time;
+        m.match_time = self.match_time;
+        [m.guess.position.x, m.guess.position.y, m.guess.position.z] = self.guess_position;
+        let [x, y, z, w] = self.guess_orientation_xyzw;
+        (
+            m.guess.orientation.x,
+            m.guess.orientation.y,
+            m.guess.orientation.z,
+            m.guess.orientation.w,
+        ) = (x, y, z, w);
+        m.guess_covariance = self.guess_covariance;
+        m.score = self.score;
+        m.look_alikes = self.look_alikes;
+        m.distinctiveness = self.distinctiveness;
+        m.rank = self.rank;
+        m.proposed = self.proposed;
+        m.guess_yaw = self.guess_yaw;
+        m.walked = self.walked;
+        m.has_inlier_probability = !self.inlier_probability.is_nan();
+        m.inlier_probability = if m.has_inlier_probability {
+            self.inlier_probability
+        } else {
+            0.0
+        };
+        m.match_map = self.match_map.clone();
+        m.encode()
     }
 }
 
@@ -287,6 +241,7 @@ pub fn premap_candidates(
         .collect()
 }
 
+#[cfg(feature = "native")]
 /// A candidate file (`scan-context-offline --output`): each candidate's wire bytes after their length (u32, little-endian).
 pub fn write_candidates(
     out: &mut impl io::Write,
@@ -300,14 +255,17 @@ pub fn write_candidates(
     Ok(())
 }
 
-/// Every candidate of a candidate file, in order.
-pub fn read_candidates(bytes: &[u8]) -> io::Result<Vec<ClosureCandidate>> {
+/// Every candidate of a candidate file (each one's bytes after their length, u32 little-endian), in order.
+#[cfg(feature = "native")]
+pub fn read_candidates(mut bytes: &[u8]) -> io::Result<Vec<ClosureCandidate>> {
     let mut candidates = Vec::new();
-    let mut reader = Reader(bytes);
-    while !reader.0.is_empty() {
-        let length = u32::from_le_bytes(reader.take(size_of::<u32>())?.try_into().expect("4 bytes"))
-            as usize;
-        candidates.push(ClosureCandidate::decode(reader.take(length)?)?);
+    while !bytes.is_empty() {
+        let too_short = || io::Error::new(io::ErrorKind::UnexpectedEof, "candidate file cut short");
+        let (length, rest) = bytes.split_first_chunk::<4>().ok_or_else(too_short)?;
+        let length = u32::from_le_bytes(*length) as usize;
+        let (candidate, rest) = rest.split_at_checked(length).ok_or_else(too_short)?;
+        candidates.push(ClosureCandidate::decode(candidate)?);
+        bytes = rest;
     }
     Ok(candidates)
 }
@@ -337,7 +295,7 @@ mod tests {
         }
     }
 
-    /// Encode then decode gives the same candidate, bit for bit (a -0.0 yaw included), with or without the optional tail.
+    /// Encode then decode gives the same candidate, bit for bit (a -0.0 yaw included), with an inlier probability or without.
     #[test]
     fn round_trips() {
         let candidate = sample();
@@ -363,14 +321,12 @@ mod tests {
         assert_eq!((read[0].clone(), read[1].inlier_probability), (tail, 0.0));
     }
 
-    /// A cross-map candidate carries its map name after a NaN inlier probability; one without decodes as the live run.
+    /// A cross-map candidate keeps its map name (with no inlier probability); one without decodes as the live run.
     #[test]
-    fn match_map_round_trips_after_the_inlier_probability() {
+    fn match_map_round_trips() {
         let mut cross = sample();
         cross.match_map = "v1".into();
-        let bytes = cross.encode();
-        assert_eq!(bytes.len(), sample().encode().len() + 8 + 4 + 2);
-        let decoded = ClosureCandidate::decode(&bytes).expect("decodes");
+        let decoded = ClosureCandidate::decode(&cross.encode()).expect("decodes");
         assert_eq!(decoded.match_map, "v1");
         assert!(decoded.inlier_probability.is_nan());
         assert_eq!(
@@ -379,34 +335,6 @@ mod tests {
                 .match_map,
             ""
         );
-    }
-
-    /// The bytes ClosureCandidate.lcm_encode packs decode here (field order and widths agree with the Python codec).
-    #[test]
-    fn decodes_the_python_layout() {
-        let mut bytes = 12.5f64.to_be_bytes().to_vec();
-        bytes.extend(2u32.to_be_bytes());
-        bytes.extend(b"sc");
-        for value in (0..45).map(|i| i as f64) {
-            bytes.extend(value.to_be_bytes());
-        }
-        bytes.extend(0.5f64.to_be_bytes());
-        bytes.extend(4i32.to_be_bytes());
-        bytes.extend(0.125f64.to_be_bytes());
-        bytes.extend((-1i32).to_be_bytes());
-        bytes.push(1);
-        bytes.extend(0.25f64.to_be_bytes());
-        bytes.extend((-1i32).to_be_bytes());
-        let decoded = ClosureCandidate::decode(&bytes).expect("decodes");
-        assert_eq!((decoded.query_time, decoded.match_time), (0.0, 1.0));
-        assert_eq!(decoded.guess_position, [2.0, 3.0, 4.0]);
-        assert_eq!(decoded.guess_orientation_xyzw, [5.0, 6.0, 7.0, 8.0]);
-        assert_eq!(decoded.guess_covariance[35], 44.0);
-        assert_eq!(
-            (decoded.score, decoded.look_alikes, decoded.rank),
-            (0.5, 4, -1)
-        );
-        assert!(decoded.proposed && decoded.guess_yaw == 0.25 && decoded.walked == -1);
     }
 
     /// A live query numbered past the premap's last keyframe gets cross-map candidates (its time is never a premap lookup).

@@ -1,0 +1,9 @@
+package gsc_msgs;
+
+// The keyframes one solve moved.
+struct LoopClosureEvent {
+    int32_t changes_length;
+    std_msgs.Header header;
+    int32_t version;
+    PoseChange changes[changes_length];
+}

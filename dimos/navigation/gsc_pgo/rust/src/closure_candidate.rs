@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `gsc_msgs.ClosureCandidate`'s big-endian wire format, read (see its Python docstring); the scan_context module writes it.
+//! `gsc_msgs.ClosureCandidate` (dimos/messages/gsc_msgs/ClosureCandidate.lcm) as this crate uses it; the scan_context module sends it.
 
 use std::io;
+
+#[cfg(feature = "native")]
+use dimos_module::lcm_msgs::gsc_msgs::ClosureCandidate as Wire;
 
 /// One place a place-recognition source matched to a query keyframe; keyframes are named by their data time.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,94 +46,39 @@ pub struct ClosureCandidate {
     pub guess_yaw: f64,
     /// How deep the source's look-alike walk went for this query: matches ranked past it were not looked for (-1 = all).
     pub walked: i32,
-    /// Optional trailing field; NaN = unset.
+    /// Prior chance the match is real; NaN = unset.
     pub inlier_probability: f64,
-    /// Optional trailing field after it: the map the match is in; empty = the live run, else a prior map's name.
+    /// The map the match is in; empty = the live run, else a prior map's name.
     pub match_map: String,
 }
 
-/// Reads big-endian fields off the front of a buffer.
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn take(&mut self, n: usize) -> io::Result<&[u8]> {
-        if self.0.len() < n {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "ClosureCandidate too short",
-            ));
-        }
-        let (head, rest) = self.0.split_at(n);
-        self.0 = rest;
-        Ok(head)
-    }
-    fn f64(&mut self) -> io::Result<f64> {
-        Ok(f64::from_be_bytes(
-            self.take(size_of::<f64>())?.try_into().expect("8 bytes"),
-        ))
-    }
-    fn i32(&mut self) -> io::Result<i32> {
-        Ok(i32::from_be_bytes(
-            self.take(size_of::<i32>())?.try_into().expect("4 bytes"),
-        ))
-    }
-    fn text(&mut self) -> io::Result<String> {
-        let length =
-            u32::from_be_bytes(self.take(size_of::<u32>())?.try_into().expect("4 bytes")) as usize;
-        String::from_utf8(self.take(length)?.to_vec())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
-    }
-}
-
+#[cfg(feature = "native")]
 impl ClosureCandidate {
-    /// ts, source, query_time, match_time, guess (xyz, xyzw), covariance, score, look_alikes, distinctiveness, rank, proposed, guess_yaw, walked[, inlier_probability[, match_map]].
+    /// From `gsc_msgs.ClosureCandidate`'s LCM bytes.
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
-        let mut reader = Reader(bytes);
-        let ts = reader.f64()?;
-        let source = reader.text()?;
-        let (query_time, match_time) = (reader.f64()?, reader.f64()?);
-        let mut pose = [0.0; 7];
-        for value in pose.iter_mut() {
-            *value = reader.f64()?;
-        }
-        let mut guess_covariance = [0.0; 36];
-        for value in guess_covariance.iter_mut() {
-            *value = reader.f64()?;
-        }
-        let score = reader.f64()?;
-        let look_alikes = reader.i32()?;
-        let distinctiveness = reader.f64()?;
-        let rank = reader.i32()?;
-        let proposed = reader.take(1)?[0] != 0;
-        let guess_yaw = reader.f64()?;
-        let walked = reader.i32()?;
-        let inlier_probability = if reader.0.is_empty() {
-            f64::NAN
-        } else {
-            reader.f64()?
-        };
-        let match_map = if reader.0.is_empty() {
-            String::new()
-        } else {
-            reader.text()?
-        };
+        let m = Wire::decode(bytes)?;
+        let (p, q) = (&m.guess.position, &m.guess.orientation);
         Ok(Self {
-            ts,
-            source,
-            query_time,
-            match_time,
-            guess_position: [pose[0], pose[1], pose[2]],
-            guess_orientation_xyzw: [pose[3], pose[4], pose[5], pose[6]],
-            guess_covariance,
-            score,
-            look_alikes,
-            distinctiveness,
-            rank,
-            proposed,
-            guess_yaw,
-            walked,
-            inlier_probability,
-            match_map,
+            ts: m.header.stamp.sec as f64 + m.header.stamp.nsec as f64 * 1e-9,
+            source: m.source,
+            query_time: m.query_time,
+            match_time: m.match_time,
+            guess_position: [p.x, p.y, p.z],
+            guess_orientation_xyzw: [q.x, q.y, q.z, q.w],
+            guess_covariance: m.guess_covariance,
+            score: m.score,
+            look_alikes: m.look_alikes,
+            distinctiveness: m.distinctiveness,
+            rank: m.rank,
+            proposed: m.proposed,
+            guess_yaw: m.guess_yaw,
+            walked: m.walked,
+            inlier_probability: if m.has_inlier_probability {
+                m.inlier_probability
+            } else {
+                f64::NAN
+            },
+            match_map: m.match_map,
         })
     }
 }
@@ -140,47 +88,17 @@ pub fn distance_of_score(score: f64) -> f32 {
     ((1.0 - score) * 2.0) as f32
 }
 
-/// Every candidate of a candidate file, in order.
-pub fn read_candidates(bytes: &[u8]) -> io::Result<Vec<ClosureCandidate>> {
+/// Every candidate of a candidate file (each one's bytes after their length, u32 little-endian), in order.
+#[cfg(feature = "native")]
+pub fn read_candidates(mut bytes: &[u8]) -> io::Result<Vec<ClosureCandidate>> {
     let mut candidates = Vec::new();
-    let mut reader = Reader(bytes);
-    while !reader.0.is_empty() {
-        let length = u32::from_le_bytes(reader.take(size_of::<u32>())?.try_into().expect("4 bytes"))
-            as usize;
-        candidates.push(ClosureCandidate::decode(reader.take(length)?)?);
+    while !bytes.is_empty() {
+        let too_short = || io::Error::new(io::ErrorKind::UnexpectedEof, "candidate file cut short");
+        let (length, rest) = bytes.split_first_chunk::<4>().ok_or_else(too_short)?;
+        let length = u32::from_le_bytes(*length) as usize;
+        let (candidate, rest) = rest.split_at_checked(length).ok_or_else(too_short)?;
+        candidates.push(ClosureCandidate::decode(candidate)?);
+        bytes = rest;
     }
     Ok(candidates)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ClosureCandidate;
-
-    /// The bytes ClosureCandidate.lcm_encode packs decode here (field order and widths agree with the Python codec).
-    #[test]
-    fn decodes_the_python_layout() {
-        let mut bytes = 12.5f64.to_be_bytes().to_vec();
-        bytes.extend(2u32.to_be_bytes());
-        bytes.extend(b"sc");
-        for value in (0..45).map(|i| i as f64) {
-            bytes.extend(value.to_be_bytes());
-        }
-        bytes.extend(0.5f64.to_be_bytes());
-        bytes.extend(4i32.to_be_bytes());
-        bytes.extend(0.125f64.to_be_bytes());
-        bytes.extend((-1i32).to_be_bytes());
-        bytes.push(1);
-        bytes.extend(0.25f64.to_be_bytes());
-        bytes.extend((-1i32).to_be_bytes());
-        let decoded = ClosureCandidate::decode(&bytes).expect("decodes");
-        assert_eq!((decoded.query_time, decoded.match_time), (0.0, 1.0));
-        assert_eq!(decoded.guess_position, [2.0, 3.0, 4.0]);
-        assert_eq!(decoded.guess_orientation_xyzw, [5.0, 6.0, 7.0, 8.0]);
-        assert_eq!(decoded.guess_covariance[35], 44.0);
-        assert_eq!(
-            (decoded.score, decoded.look_alikes, decoded.rank),
-            (0.5, 4, -1)
-        );
-        assert!(decoded.proposed && decoded.guess_yaw == 0.25 && decoded.walked == -1);
-    }
 }

@@ -51,28 +51,28 @@ Field meanings:
   ``"reloc"``), so URL-style producers get it for free.
 - ``inlier_probability``: optional prior probability that the constraint is
   real rather than an outlier (a false detection, a moved marker), NOT its
-  noise (that is ``covariance``). ``0`` (or NaN, or absent on older payloads)
-  means unset: the consumer uses its own default. ``1`` means a known inlier
+  noise (that is ``covariance``). ``0`` or NaN
+  means unset (sent as ``has_inlier_probability`` false): the consumer uses its own default. ``1`` means a known inlier
   that robust estimation must never reject.
 """
 
 from __future__ import annotations
 
-import struct
+import math
 import time
 from typing import BinaryIO
 
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import sec_nsec
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.gsc_msgs.LocationConstraint import LocationConstraint as LCMLocationConstraint
 from dimos.types.timestamped import Timestamped
 
 # pose degrees of freedom: rotation(3) + translation(3)
 _POSE_DOF = 6
 # 6x6 covariance, row-major
 _COVARIANCE_LENGTH = _POSE_DOF * _POSE_DOF
-# leading length-prefixed strings: to_id, frame_id, constraint_instance_id
-_HEAD_TEXT_COUNT = 3
 
 
 def _identity_covariance() -> list[float]:
@@ -128,75 +128,40 @@ class LocationConstraint(Timestamped):
             self.covariance = list(covariance)
 
     def lcm_encode(self) -> bytes:
-        parts: list[bytes] = [struct.pack(">d", self.ts)]
-        for text in (self.to_id, self.frame_id, self.constraint_instance_id):
-            encoded = text.encode("utf-8")
-            parts.append(struct.pack(">I", len(encoded)))
-            parts.append(encoded)
-        p = self.pose
-        parts.append(
-            struct.pack(
-                ">7d",
-                p.position.x,
-                p.position.y,
-                p.position.z,
-                p.orientation.x,
-                p.orientation.y,
-                p.orientation.z,
-                p.orientation.w,
-            )
+        msg = LCMLocationConstraint()
+        msg.header.stamp.sec, msg.header.stamp.nsec = sec_nsec(self.ts)
+        msg.header.frame_id = self.frame_id
+        msg.to_id = self.to_id
+        msg.map_id = self.map_id
+        msg.kind = self.kind
+        msg.constraint_instance_id = self.constraint_instance_id
+        msg.pose = self.pose
+        msg.covariance = list(self.covariance)
+        msg.has_inlier_probability = (
+            not math.isnan(self.inlier_probability) and self.inlier_probability != 0
         )
-        parts.append(struct.pack(">36d", *self.covariance))
-        # map_id, kind, then inlier_probability ride at the tail so older payloads and decoders still read the message
-        for text in (self.map_id, self.kind):
-            encoded = text.encode("utf-8")
-            parts.append(struct.pack(">I", len(encoded)))
-            parts.append(encoded)
-        parts.append(struct.pack(">d", self.inlier_probability))
-        return b"".join(parts)
+        msg.inlier_probability = self.inlier_probability if msg.has_inlier_probability else 0.0
+        return msg.lcm_encode()  # type: ignore[no-any-return]
 
     @classmethod
     def lcm_decode(cls, data: bytes | BinaryIO) -> LocationConstraint:
-        buf = data if isinstance(data, (bytes, bytearray)) else data.read()
-        offset = 0
-        (ts,) = struct.unpack_from(">d", buf, offset)
-        offset += 8
-        texts: list[str] = []
-        for _ in range(_HEAD_TEXT_COUNT):
-            (length,) = struct.unpack_from(">I", buf, offset)
-            offset += 4
-            texts.append(buf[offset : offset + length].decode("utf-8"))
-            offset += length
-        to_id, frame_id, constraint_instance_id = texts
-        px, py, pz, qx, qy, qz, qw = struct.unpack_from(">7d", buf, offset)
-        offset += 56
+        msg = LCMLocationConstraint.lcm_decode(data)
         pose = Pose()
-        pose.position = Vector3(px, py, pz)
-        pose.orientation = Quaternion(qx, qy, qz, qw)
-        covariance = list(struct.unpack_from(">36d", buf, offset))
-        offset += _COVARIANCE_LENGTH * 8
-        tail: list[str] = []
-        for _ in range(2):  # map_id, kind — absent on pre-merge payloads
-            if offset + 4 > len(buf):
-                tail.append("")
-                continue
-            (length,) = struct.unpack_from(">I", buf, offset)
-            offset += 4
-            tail.append(buf[offset : offset + length].decode("utf-8"))
-            offset += length
-        map_id, kind = tail
-        # absent on payloads from before it existed: unset
-        inlier_probability = 0.0
-        if offset + 8 <= len(buf):
-            (inlier_probability,) = struct.unpack_from(">d", buf, offset)
+        pose.position = Vector3(msg.pose.position.x, msg.pose.position.y, msg.pose.position.z)
+        pose.orientation = Quaternion(
+            msg.pose.orientation.x,
+            msg.pose.orientation.y,
+            msg.pose.orientation.z,
+            msg.pose.orientation.w,
+        )
         return cls(
-            to_id=to_id,
-            frame_id=frame_id,
+            to_id=msg.to_id,
+            frame_id=msg.header.frame_id,
             pose=pose,
-            covariance=covariance,
-            constraint_instance_id=constraint_instance_id,
-            map_id=map_id,
-            kind=kind,
-            ts=ts,
-            inlier_probability=inlier_probability,
+            covariance=list(msg.covariance),
+            constraint_instance_id=msg.constraint_instance_id,
+            map_id=msg.map_id,
+            kind=msg.kind,
+            ts=msg.header.stamp.sec + msg.header.stamp.nsec / 1e9,
+            inlier_probability=msg.inlier_probability if msg.has_inlier_probability else 0.0,
         )

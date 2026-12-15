@@ -85,7 +85,7 @@ impl GraphPublisher {
                             "new_keyframe",
                         );
                     }
-                    if let Some((records, _)) = &messages.loop_closure_event {
+                    if let Some(records) = &messages.loop_closure_event {
                         publish(
                             &|| {
                                 rt.block_on(loop_closure_event.publish(records))

@@ -28,8 +28,12 @@ from pydantic import Field, model_validator
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
 from dimos.msgs.gsc_msgs.ClosureCandidate import ClosureCandidate
+from dimos.msgs.gsc_msgs.ClosureEdgeArray import ClosureEdgeArray
+from dimos.msgs.gsc_msgs.KeyframeArray import KeyframeArray
 from dimos.msgs.gsc_msgs.LocationConstraint import LocationConstraint
+from dimos.msgs.gsc_msgs.LoopClosureEvent import LoopClosureEvent
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Float32 import Float32
@@ -86,7 +90,7 @@ class PGOConfig(NativeModuleConfig):
     )
     source_dir: str | None = "dimos/navigation/gsc_pgo/rust"
     executable: str = "result/bin/gsc-pgo"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-gsc-pgo"
     stdin_config: bool = True
 
     # tf poses body_frame in odom_frame; the map_frame -> odom_frame correction goes back on tf
@@ -290,10 +294,10 @@ class GscPGO(NativeModule):
     corrected_odometry: Out[Odometry]
     # in: odom_frame -> body_frame and the scans' frames; out: the map_frame -> odom_frame correction, identity until the first one
     tf: IO[TFMessage]
-    # on each pose_graph_request, a packed record per keyframe at its current pose: x, y, z, node_id, ts, qx, qy, qz, qw
-    pose_graph: Out[PointCloud2]
-    # per new keyframe: x, y, z, node_id, ts, qx, qy, qz, qw (raw odometry pose), then its scans' bounding box min/max xyz
-    new_keyframe: Out[PointCloud2]
+    # on each pose_graph_request, every keyframe at its current pose (index = node id, stamped with its time)
+    pose_graph: Out[Path]
+    # the new keyframes: node id, time, raw odometry pose and its scans' bounding box
+    new_keyframe: Out[KeyframeArray]
     # per new keyframe: its cloud in body_frame as it arrived, stamped with its time (what place recognition indexes)
     keyframe_cloud: Out[PointCloud2]
     # at startup and per premap_request: how many premap_keyframe_cloud messages follow (0 = no premap)
@@ -304,9 +308,9 @@ class GscPGO(NativeModule):
     named_locations: Out[InteractiveMarkerUpdate]
     # the loop-overlap pressure (unresolved-loop probability) each time it changes; scan_context sizes its look-alike walks by it
     pressure: Out[Float32]
-    # per solve that moved keyframes: each pre pose, delta (post = delta * pre), version, closed_with (u32::MAX = none)
-    loop_closure_event: Out[PointCloud2]
-    # closure candidate lifecycle events as packed records, for drawing closure edges
-    closure_edges: Out[PointCloud2]
+    # per solve that moved keyframes: each one's pose before, delta (after = delta * before) and closed_with
+    loop_closure_event: Out[LoopClosureEvent]
+    # closure candidate lifecycle events, for drawing closure edges
+    closure_edges: Out[ClosureEdgeArray]
     # JSON lines tagged "kind" (pressure, closure, keyframe, solve, odometry_drift) and "ts"
     debug_log: Out[String]

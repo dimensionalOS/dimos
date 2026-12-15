@@ -67,21 +67,9 @@ def test_roundtrip_preserves_all_fields() -> None:
     assert math.isnan(decoded.inlier_probability)
 
 
-def test_optional_inlier_probability_rides_at_the_tail() -> None:
-    plain = _candidate()
-    with_tail = _candidate(inlier_probability=0.95)
-    assert len(with_tail.lcm_encode()) == len(plain.lcm_encode()) + 8
-    assert ClosureCandidate.lcm_decode(with_tail.lcm_encode()).inlier_probability == 0.95
-
-
-def test_match_map_rides_after_the_inlier_probability() -> None:
-    plain = _candidate()
-    cross = _candidate(match_map="v1")
-    # an unset inlier probability is sent as NaN so the map name has a fixed place
-    assert len(cross.lcm_encode()) == len(plain.lcm_encode()) + 8 + 4 + 2
-    decoded = ClosureCandidate.lcm_decode(cross.lcm_encode())
-    assert decoded.match_map == "v1" and math.isnan(decoded.inlier_probability)
-    assert ClosureCandidate.lcm_decode(plain.lcm_encode()).match_map == ""
+def test_inlier_probability_and_match_map_roundtrip_and_stay_unset_when_unset() -> None:
+    plain = ClosureCandidate.lcm_decode(_candidate().lcm_encode())
+    assert math.isnan(plain.inlier_probability) and plain.match_map == ""
     both = ClosureCandidate.lcm_decode(
         _candidate(inlier_probability=0.5, match_map="m").lcm_encode()
     )
@@ -96,13 +84,9 @@ def test_a_query_with_no_match_keeps_nan_and_sign_bits() -> None:
     assert math.copysign(1.0, decoded.guess_yaw) == -1.0
 
 
-def test_layout_matches_the_rust_decoder() -> None:
-    """The byte layout gsc_pgo's Rust codec reads (see closure_candidate.rs `decodes_the_python_layout`)."""
-    encoded = _candidate(source="sc").lcm_encode()
-    head = struct.pack(">dI", 1781565208.0, 2) + b"sc"
-    assert encoded.startswith(head)
-    # ts, source, 9 doubles (times + guess), 36 covariance, then score/look_alikes/distinctiveness/rank/proposed/yaw/walked
-    assert len(encoded) == len(head) + 9 * 8 + 36 * 8 + struct.calcsize(">didiBdi")
+def test_a_payload_of_another_type_is_refused() -> None:
+    with pytest.raises(ValueError):
+        ClosureCandidate.lcm_decode(struct.pack(">dI", 1781565208.0, 2) + b"sc" + bytes(400))
 
 
 def test_defaults() -> None:

@@ -1,0 +1,13 @@
+package gsc_msgs;
+
+// A keyframe a solve moved: its pose before, and delta (after = delta * before).
+struct PoseChange {
+    const int32_t CLOSED_WITH_NONE = -1;
+
+    int32_t node_id;
+    double ts;
+    geometry_msgs.Pose before;
+    geometry_msgs.Pose delta;
+    // the keyframe a closure since the last event joined it to, or CLOSED_WITH_NONE
+    int32_t closed_with;
+}

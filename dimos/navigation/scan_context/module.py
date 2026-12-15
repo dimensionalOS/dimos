@@ -17,12 +17,15 @@
 Each keyframe cloud joins the index and is queried against the older ones (Kim & Kim 2018: polar max-z descriptor,
 ring-key retrieval, column-shift cosine distance). Every match goes out as a ClosureCandidate: the closest of the
 ring key's top k under the threshold is proposed, the others count as look-alike places. Run it beside GscPGO (its
-keyframe_cloud, pressure and premap streams in, closure_candidate back); num_rings, num_sectors and top_k must equal
-GscPGO's scan_context_* fields. A premap GscPGO loaded arrives as its place-recognition clouds (asked for once at
+keyframe_cloud, pressure and premap streams in, closure_candidate back); num_rings, num_sectors, top_k and
+recent_keyframes_skipped default to what GscPGO's defaults need, so set GscPGO's scan_context_* fields to match any
+change here. A premap GscPGO loaded arrives as its place-recognition clouds (asked for once at
 startup), and each keyframe's best match there goes out as a cross-map candidate.
 """
 
 from __future__ import annotations
+
+import math
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
@@ -31,28 +34,35 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Int32 import Int32
+from dimos.navigation.gsc_pgo.module import PGOConfig
+
+_GSC = PGOConfig.model_fields
 
 
 class ScanContextConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/navigation/scan_context/rust"
     executable: str = "result/bin/scan-context"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-scan-context"
     stdin_config: bool = True
 
     # descriptor grid (Kim & Kim 2018's 20 rings x 60 sectors); a sector is the yaw error a match's seed carries
-    num_rings: int = 20
-    num_sectors: int = 60
+    num_rings: int = _GSC["scan_context_num_rings"].default
+    num_sectors: int = _GSC["scan_context_num_sectors"].default
     # ring range (m); 0 = set once from the first cloud's extent (scan_reach_share of its points); a premap sets its own
     max_range_m: float = 0.0
     # ring-key neighbours a proposal is scored from
-    top_k: int = 10
+    top_k: int = _GSC["scan_context_top_k"].default
     # cosine distance (0..2) under which descriptors match (Kim & Kim's 0.4)
     match_threshold: float = 0.4
     # added to body-frame z so ground cells are positive
     lidar_height_m: float = 2.0
     scan_reach_share: float = 0.95
     # the newest keyframes before a query never match it: GscPGO's target_half_range(1) + 1 at its defaults
-    recent_keyframes_skipped: int = 6
+    recent_keyframes_skipped: int = (
+        math.ceil(1 + _GSC["closure_target_extra_fraction"].default)
+        + _GSC["closure_target_extra_keyframes"].default
+        + 1
+    )
 
 
 class ScanContext(NativeModule):

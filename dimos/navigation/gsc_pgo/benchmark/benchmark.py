@@ -55,18 +55,21 @@ def log(message: str) -> None:
 
 
 def cargo_build(crate: Path, name: str = "pgo-eval") -> Path:
-    """Build the `name` binary in `crate` (cargo, else the crate's nix flake) and return it."""
-    cargo = ["cargo", "build", "--release", "--features", "native", "--bin", name]
+    """Build the `name` binary in `crate` with cargo and return it."""
     if not shutil.which("cargo"):
-        cargo = ["nix", "develop", "path:.", "--command", *cargo]
+        sys.exit("building pgo-eval needs cargo on PATH")
     log(f"building {name} in {crate}")
-    subprocess.run(cargo, cwd=crate, check=True)
-    return target_dir(crate, cargo[: cargo.index("cargo")]) / "release" / name
+    subprocess.run(
+        ["cargo", "build", "--release", "--features", "native", "--bin", name],
+        cwd=crate,
+        check=True,
+    )
+    return target_dir(crate) / "release" / name
 
 
-def target_dir(crate: Path, prefix: list[str] | None = None) -> Path:
+def target_dir(crate: Path) -> Path:
     """The crate's cargo target dir (honours CARGO_TARGET_DIR and the workspace)."""
-    command = [*(prefix or []), "cargo", "metadata", "--format-version", "1", "--no-deps"]
+    command = ["cargo", "metadata", "--format-version", "1", "--no-deps"]
     metadata = subprocess.run(command, cwd=crate, check=True, capture_output=True, text=True)
     return Path(json.loads(metadata.stdout)["target_directory"])
 

@@ -23,14 +23,13 @@ required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:serde", "dep:serde_json", "dep:validator"]
+native = ["dep:dimos-module", "dep:tokio", "dep:serde", "dep:serde_json", "dep:validator"]
 
 [dependencies]
-rayon = "1"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "bb6b9596ec4429550a7cca8670fc6485338d2ce9", optional = true }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
-tracing = "0.1"
-validator = { version = "0.21", features = ["derive"], optional = true }
+rayon = { workspace = true }
+dimos-module = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, features = ["float_roundtrip"], optional = true }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"], optional = true }

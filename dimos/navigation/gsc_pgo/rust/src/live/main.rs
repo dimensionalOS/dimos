@@ -23,11 +23,12 @@ use dimos_gsc_pgo::gsc_pgo::CloudWithPose;
 use dimos_gsc_pgo::location_constraint::LocationConstraint;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 use dimos_gsc_pgo::publish::extract_xyz;
+use dimos_module::lcm_msgs::gsc_msgs::{ClosureEdgeArray, KeyframeArray, LoopClosureEvent};
+use dimos_module::lcm_msgs::nav_msgs::{Odometry, Path as PosePath};
+use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_module::lcm_msgs::std_msgs;
+use dimos_module::lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
 use dimos_module::{run_with_transport, Input, Module, Output, Tf};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::PointCloud2;
-use lcm_msgs::std_msgs;
-use lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
 use tokio::sync::Notify;
 use tracing::{error, info, warn};
 
@@ -140,13 +141,13 @@ struct GscPgoModule {
     #[tf]
     tf: Tf,
 
-    // every keyframe at its current pose, once per pose_graph_request
-    #[output(encode = PointCloud2::encode)]
-    pose_graph: Output<PointCloud2>,
+    // every keyframe at its current pose (index = node id, stamped with its time), once per pose_graph_request
+    #[output(encode = PosePath::encode)]
+    pose_graph: Output<PosePath>,
 
     // once per keyframe: its raw odometry pose and the box around every scan since the previous keyframe
-    #[output(encode = PointCloud2::encode)]
-    new_keyframe: Output<PointCloud2>,
+    #[output(encode = KeyframeArray::encode)]
+    new_keyframe: Output<KeyframeArray>,
 
     // once per keyframe: its cloud in the body frame as it arrived (stamped with the keyframe's time), for place recognition
     #[output(encode = PointCloud2::encode)]
@@ -169,12 +170,12 @@ struct GscPgoModule {
     pressure: Output<std_msgs::Float32>,
 
     // per keyframe when a solve moved any: its pose before, the delta, the event's version and closed_with
-    #[output(encode = PointCloud2::encode)]
-    loop_closure_event: Output<PointCloud2>,
+    #[output(encode = LoopClosureEvent::encode)]
+    loop_closure_event: Output<LoopClosureEvent>,
 
     // closure candidate lifecycle events with both keyframes' positions, for drawing closure edges
-    #[output(encode = PointCloud2::encode)]
-    closure_edges: Output<PointCloud2>,
+    #[output(encode = ClosureEdgeArray::encode)]
+    closure_edges: Output<ClosureEdgeArray>,
 
     // JSON lines tagged "kind" (pressure, closure, keyframe, solve, odometry_drift, timing) and "ts"
     #[output(encode = std_msgs::String::encode)]

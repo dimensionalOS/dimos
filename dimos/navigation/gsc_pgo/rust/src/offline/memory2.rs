@@ -16,10 +16,10 @@
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::publish::extract_xyz;
-use lcm_msgs::geometry_msgs::PoseStamped;
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::PointCloud2;
-use lcm_msgs::tf2_msgs::TFMessage;
+use dimos_module::lcm_msgs::geometry_msgs::PoseStamped;
+use dimos_module::lcm_msgs::nav_msgs::Odometry;
+use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_module::lcm_msgs::tf2_msgs::TFMessage;
 use rusqlite::Connection;
 
 /// World pose at a timestamp: `frame_id` is its parent frame, `child_frame_id` the frame it moves (empty for PoseStamped).

@@ -89,8 +89,7 @@ def test_kind_defaults_to_to_id_scheme() -> None:
     assert LocationConstraint(to_id="bare-uuid").kind == ""
 
 
-def test_pre_merge_payload_decodes_tail_as_empty() -> None:
-    """A payload written before map_id/kind existed (stops after covariance)."""
+def test_a_hand_packed_payload_from_before_the_lcm_definition_is_refused() -> None:
     parts: list[bytes] = [struct.pack(">d", 123.0)]
     for text in ("to", "frame", "instance"):
         encoded = text.encode("utf-8")
@@ -98,21 +97,16 @@ def test_pre_merge_payload_decodes_tail_as_empty() -> None:
         parts.append(encoded)
     parts.append(struct.pack(">7d", 0, 0, 0, 0, 0, 0, 1))
     parts.append(struct.pack(">36d", *([0.0] * 36)))
-    decoded = LocationConstraint.lcm_decode(b"".join(parts))
-    assert decoded.to_id == "to"
-    assert decoded.map_id == ""
-    assert decoded.kind == ""
-    assert decoded.inlier_probability == 0.0
+    with pytest.raises(ValueError):
+        LocationConstraint.lcm_decode(b"".join(parts))
 
 
-def test_payload_without_inlier_probability_decodes_it_as_unset() -> None:
-    """A payload from before inlier_probability existed (stops after map_id and kind)."""
-    constraint = LocationConstraint(to_id="to", map_id="m", kind="k", inlier_probability=0.5)
-    old = constraint.lcm_encode()[:-8]
-    decoded = LocationConstraint.lcm_decode(old)
-    assert decoded.map_id == "m"
-    assert decoded.kind == "k"
-    assert decoded.inlier_probability == 0.0
+def test_unset_inlier_probability_stays_unset() -> None:
+    assert (
+        LocationConstraint.lcm_decode(LocationConstraint().lcm_encode()).inlier_probability == 0.0
+    )
+    known = LocationConstraint(inlier_probability=0.5)
+    assert LocationConstraint.lcm_decode(known.lcm_encode()).inlier_probability == 0.5
 
 
 def test_full_6x6_covariance_roundtrips_offdiagonals() -> None:
