@@ -31,6 +31,8 @@ import uuid
 
 # Every domain ID is a single Zenoh key expression segment (no slashes or wildcards).
 DOMAIN_ID_PATTERN = r"^[A-Za-z0-9_.-]*$"
+DOMAIN_ENV_ALIASES = ("DIMOS_DOMAIN_ID", "domain_id", "ZENOH_DOMAIN", "zenoh_domain")
+_DOMAIN_ENV_NAMES = frozenset(alias.lower() for alias in DOMAIN_ENV_ALIASES)
 _DOMAIN_ID_RE = re.compile(DOMAIN_ID_PATTERN)
 _DISALLOWED_SEGMENT_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 _UNSIGNED_INT_RE = re.compile(r"0|[1-9][0-9]*")
@@ -55,6 +57,14 @@ _CONTAINER_MARKER_PATHS = (
     Path("/.dockerenv"),
     Path("/run/.containerenv"),
 )
+
+
+def domain_env_alias(name: str) -> str | None:
+    """Return the ungrouped domain alias used by the blueprint parser."""
+    group, separator, field = name.partition("__")
+    if separator and group.lower() == "g":
+        name = field.replace("-", "_")
+    return name if name.lower() in _DOMAIN_ENV_NAMES else None
 
 
 def validate_domain_id(domain_id: str) -> str:

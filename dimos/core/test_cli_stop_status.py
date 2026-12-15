@@ -28,8 +28,10 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.core import log_viewer, run_registry
+from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
 from dimos.core.run_registry import RunEntry
+from dimos.utils.testing.domain_process import run_in_workspace
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -195,6 +197,27 @@ class TestLogCLI:
 
 class TestStopCLI:
     """Tests for `dimos stop` command."""
+
+    def test_grouped_domain_stops_only_the_requested_run(
+        self,
+        sleeper: Callable[[], subprocess.Popen[bytes]],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "state" / "dimos" / "runs")
+        selected, sibling = sleeper(), sleeper()
+        _entry("alpha-run", selected.pid, domain_id="alpha")
+        _entry("default-run", sibling.pid, domain_id=default_domain_id(tmp_path))
+
+        result = run_in_workspace(
+            [sys.executable, "-m", "dimos.cli.dimos", "stop", "--force"],
+            cwd=tmp_path,
+            env={"G__DOMAIN_ID": "alpha"},
+        )
+
+        assert result.returncode == 0, result.stdout
+        assert selected.wait(timeout=5) == -signal.SIGKILL
+        assert sibling.poll() is None
 
     def test_stop_no_instances(self):
         result = CliRunner().invoke(main, ["stop"])

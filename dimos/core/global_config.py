@@ -20,18 +20,24 @@ Module and subsystem settings belong to their owners' configuration classes.
 import importlib.util
 import os
 from pathlib import Path
-from typing import Literal, TypeAlias
+from typing import Any, Literal, TypeAlias
 
 from pydantic import AliasChoices, Field, ValidationInfo, field_validator
 from pydantic_settings import (
     BaseSettings,
-    DotEnvSettingsSource,
+    EnvSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
 )
 
 from dimos.constants import DEFAULT_BUILD_NATIVE
-from dimos.core.domain_id import DOMAIN_ID_PATTERN, default_domain_id, workspace_dotenv_paths
+from dimos.core.domain_id import (
+    DOMAIN_ENV_ALIASES,
+    DOMAIN_ID_PATTERN,
+    default_domain_id,
+    domain_env_alias,
+    workspace_dotenv_paths,
+)
 from dimos.visualization.rerun.constants import ViewerBackend
 
 TransportBackend: TypeAlias = Literal["lcm", "zenoh"]
@@ -108,12 +114,7 @@ class GlobalConfig(BaseSettings):
     domain_id: str = Field(
         default_factory=default_domain_id,
         pattern=DOMAIN_ID_PATTERN,
-        validation_alias=AliasChoices(
-            "DIMOS_DOMAIN_ID",
-            "domain_id",
-            "ZENOH_DOMAIN",
-            "zenoh_domain",
-        ),
+        validation_alias=AliasChoices(*DOMAIN_ENV_ALIASES),
         description=(
             "Isolate streams and RPCs across transports (Zenoh key prefix, LCM port bucket, "
             "DDS domain 0..101). Auto-generated per machine and directory when unset; "
@@ -147,11 +148,15 @@ class GlobalConfig(BaseSettings):
     bridge discovers its WebTransport endpoint through /api/info."""
 
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore",
         validate_assignment=True,
     )
+
+    def __init__(self, **values: Any) -> None:
+        if "_env_file" not in values:
+            values["_env_file"] = dotenv_files(ENV_FILE) or None
+        super().__init__(**values)
 
     @classmethod
     def settings_customise_sources(
@@ -162,13 +167,16 @@ class GlobalConfig(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        files = dotenv_files(ENV_FILE)
-        dynamic_dotenv = DotEnvSettingsSource(
-            settings_cls,
-            env_file=files or None,
-            env_file_encoding="utf-8",
-        )
-        return (init_settings, env_settings, dynamic_dotenv, file_secret_settings)
+        for source in (env_settings, dotenv_settings):
+            if not isinstance(source, EnvSettingsSource):
+                continue
+            # Keep the first spelling of each alias, then let AliasChoices rank them.
+            normalized: dict[str, str | None] = {}
+            for name, value in source.env_vars.items():
+                if value is not None:
+                    normalized.setdefault(domain_env_alias(name) or name, value)
+            source.env_vars = normalized
+        return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
     @field_validator("record_engine")
     @classmethod

@@ -225,7 +225,9 @@ def test_gateway_leaves_the_hosted_domain_implicit_for_restarts(local_run: RunEn
     assert "DIMOS_DOMAIN_ID" not in child
 
 
-def test_build_waits_out_another_build_before_using_the_tree(tmp_path: Path, mocker) -> None:
+def test_build_waits_out_another_build_before_using_the_tree(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     package = tmp_path
     (package / "dist").mkdir()
     lock_path = package / "dist" / ".build.lock"
@@ -260,7 +262,7 @@ def test_build_waits_out_another_build_before_using_the_tree(tmp_path: Path, moc
 
 
 def test_node_environment_drops_what_either_env_file_loaded(
-    tmp_path: Path, monkeypatch, mocker
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -285,8 +287,21 @@ def test_node_environment_drops_what_either_env_file_loaded(
     assert child["EXPORTED_KEY"] == "kept"
 
 
+def test_node_environment_keeps_grouped_domain_from_dotenv(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (checkout / ".env").write_text("g__zenoh-domain=alpha\nG__UNRELATED=secret\n")
+    monkeypatch.setattr(environment, "IS_CHECKOUT", False)
+    environment.load_cli_dotenv()
+
+    child = agent._node_environment(resolve_mcp=False)
+
+    assert child["g__zenoh-domain"] == "alpha"
+    assert "G__UNRELATED" not in child
+
+
 def test_node_environment_keeps_mcp_settings_from_the_working_directory(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / ".env").write_text("MCPSERVER__PORT=9000\nOPENAI_API_KEY=secret\n")
     monkeypatch.chdir(tmp_path)

@@ -113,8 +113,10 @@ class ExplicitPair(DomainLab):
         for name, domain, foreign in [
             ("alpha", self.alpha_env, "beta"),
             ("beta", self.beta_env, "alpha"),
+            ("alpha", {"G__DIMOS_DOMAIN_ID": ROBOT_A}, "beta"),
+            ("beta", {"g__zenoh-domain": ROBOT_B}, "alpha"),
         ]:
-            with self.subTest(robot=name):
+            with self.subTest(robot=name, environment=domain):
                 snapshot = self.client("inspect", cwd=self.beta, env=domain)
                 self.assertEqual(snapshot["robot"], name)
                 self.assertIn(name.title() + "Only", snapshot["modules"])

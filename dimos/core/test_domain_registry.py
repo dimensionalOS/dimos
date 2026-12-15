@@ -135,6 +135,27 @@ def _selected_runs() -> tuple[str, str, str]:
     return McpAdapter.from_run_entry().url, mcp_server_url(), newest.run_id
 
 
+@pytest.mark.parametrize("hosted", [False, True], ids=["default", "hosted"])
+def test_grouped_domain_selects_the_requested_run_for_clients(tmp_path: Path, hosted: bool) -> None:
+    state = tmp_path / "state"
+    workspace_domain = "workspace-run" if hosted else default_domain_id(tmp_path)
+    _entry(state, "workspace-run", cwd=str(tmp_path), domain_id=workspace_domain)
+    endpoint = mcp_url("127.0.0.1", DEFAULT_MCP_PORT + 1)
+    _entry(state, "alpha-run", cwd=str(tmp_path), domain_id="alpha", mcp_url=endpoint)
+    environment = {"G__DOMAIN_ID": "alpha"}
+
+    status = run_in_workspace(
+        [sys.executable, "-m", "dimos.cli.dimos", "status"], cwd=tmp_path, env=environment
+    )
+
+    assert status.returncode == 0, status.stdout
+    assert "Run ID:    alpha-run" in status.stdout
+    assert run_domain_probe(_selected_runs, cwd=tmp_path, env=environment)[:2] == [
+        endpoint,
+        endpoint,
+    ]
+
+
 def test_hosted_run_is_discovered_only_in_its_checkout(tmp_path: Path) -> None:
     state = tmp_path / "state"
     checkout = tmp_path / "checkout"

@@ -21,7 +21,7 @@ import os
 from dotenv import load_dotenv
 
 from dimos import DIMOS_PROJECT_ROOT, IS_CHECKOUT
-from dimos.core.domain_id import workspace_dotenv_paths
+from dimos.core.domain_id import domain_env_alias, workspace_dotenv_paths
 
 # A daemon can re-exec the CLI. Carry the names across exec without copying values.
 DOTENV_KEYS_ENV = "_DIMOS_DOTENV_KEYS"
@@ -34,10 +34,7 @@ def dotenv_keys() -> set[str]:
 def set_domain_env(environment: MutableMapping[str, str], domain_id: str | None) -> None:
     """Replace domain aliases with one explicit domain, or clear them for automatic selection."""
     for key in list(environment):
-        name = key.lower()
-        if name.startswith("g__"):
-            name = name.removeprefix("g__").replace("-", "_")
-        if name in {"dimos_domain_id", "domain_id", "zenoh_domain"}:
+        if domain_env_alias(key) is not None:
             del environment[key]
     if domain_id is not None:
         environment["DIMOS_DOMAIN_ID"] = domain_id

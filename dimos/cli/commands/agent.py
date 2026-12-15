@@ -35,7 +35,7 @@ from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys, set_domain_env
 from dimos.constants import CONFIG_DIR, DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.sources import global_environment_names
-from dimos.core.domain_id import resolve_workspace_dir
+from dimos.core.domain_id import domain_env_alias, resolve_workspace_dir
 from dimos.core.global_config import global_config
 from dimos.core.run_registry import REGISTRY_DIR
 
@@ -356,6 +356,7 @@ def _node_environment(*, resolve_mcp: bool = True) -> dict[str, str]:
         for name, value in os.environ.items()
         if name not in loaded
         or name.lower() in settings
+        or domain_env_alias(name) is not None
         # The loader starts in the checkout and cannot reread the caller's .env.
         or name.lower().startswith("mcpserver__")
     }
