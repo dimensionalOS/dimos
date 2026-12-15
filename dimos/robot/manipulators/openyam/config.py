@@ -51,6 +51,9 @@ OPENYAM_KP = [40.0, 65.0, 65.0, 25.0, 12.0, 12.0]
 OPENYAM_KD = [3.0, 4.5, 4.5, 0.7, 0.2, 0.2]
 #: rad/s, joint1 to joint6.
 OPENYAM_MAX_JOINT_SPEEDS = [*[math.radians(216.0)] * 3, *[math.radians(720.0)] * 3]
+#: rad/s, joint1 to joint6: Quest teleop's cap, well under the arm's top speeds.
+#: The wrists get more, so the solver turns the hand with the wrist rather than the base.
+OPENYAM_TELEOP_JOINT_SPEEDS = [*[2.0] * 3, *[4.0] * 3]
 OPENYAM_DESCRIPTION_SOURCE = RobotDescriptionSource(
     url="https://github.com/dimensionalOS/dim_description",
     ref="f396bbbe4b3c321f22ef3b22f0ee344125373c2c",

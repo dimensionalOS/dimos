@@ -41,8 +41,8 @@ from dimos.robot.manipulators.openyam.config import (
     OPENYAM,
     OPENYAM_ARM_JOINTS,
     OPENYAM_HOME_JOINTS,
-    OPENYAM_MAX_JOINT_SPEEDS,
     OPENYAM_MODEL_PATH,
+    OPENYAM_TELEOP_JOINT_SPEEDS,
     make_openyam_model_config,
 )
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection
@@ -150,7 +150,7 @@ def test_simulated_quest_keeps_pink_response_tuning(monkeypatch) -> None:
 
     assert teleop.params["pink"].gain == 1.0
     assert teleop.params["solver_type"] is OpenYamPinkPoseTargetSolver
-    assert teleop.params["max_joint_velocity_rad_s"] == max(OPENYAM_MAX_JOINT_SPEEDS)
+    assert teleop.params["max_joint_velocity_rad_s"] == max(OPENYAM_TELEOP_JOINT_SPEEDS)
     assert teleop.params["joint_command_filter_cutoff_hz"] == 30.0
 
 
