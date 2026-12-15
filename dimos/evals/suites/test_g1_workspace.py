@@ -100,3 +100,17 @@ def test_repair_uses_closed_contact_and_placement_evidence_without_moving_the_ta
     assert gait is not None and gait[0].step_seconds == walk.step_seconds + 0.02
     assert gait[0].descent_drift_per_m is None
     assert revise_walk([(walk, [TransferFeedback(True, False, False, True, (0, 0))])]) is None
+
+
+def test_unresolved_slip_changes_load_coupling_after_testing_both_step_directions():
+    base = ToteWalk()
+    slip = TransferFeedback(False, True, False, False, (0.05, 0))
+    better = TransferFeedback(False, True, False, False, (0.03, 0))
+    faster = base.model_copy(update={"step_seconds": 0.48})
+    slower = base.model_copy(update={"step_seconds": 0.52})
+    result = revise_walk([(base, [slip]), (slower, [slip]), (faster, [better])])
+    assert result is not None
+    changed, _ = result
+    assert changed.step_seconds == faster.step_seconds
+    assert changed.hand_sway_fraction != faster.hand_sway_fraction
+    assert changed.model_copy(update={"hand_sway_fraction": faster.hand_sway_fraction}) == faster

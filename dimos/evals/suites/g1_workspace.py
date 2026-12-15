@@ -467,13 +467,35 @@ def revise_walk(
         return None
     changes: list[tuple[str, dict[str, Any]]] = []
     if any(r.weak_contact or r.impact for r in failed):
-        for step in (0.02, -0.02, 0.04, -0.04):
-            changes.append(
-                (
-                    "Shift the timing of loaded steps to reduce foot impacts and pad unloading.",
-                    dict(step_seconds=round(walk.step_seconds + step, 3)),
-                )
-            )
+        # Poll one pair of neighbours per axis. Once both timing probes
+        # leave a contact failure, test load coupling before widening the
+        # timing range. A smaller final miss alone does not resolve a slip.
+        timing = (
+            "step_seconds",
+            0.02,
+            "Shift the timing of loaded steps to reduce foot impacts and pad unloading.",
+        )
+        coupling = (
+            "hand_sway_fraction",
+            0.05,
+            "Change how much lateral torso sway reaches the load during each step.",
+        )
+        axes = [timing]
+        if any(r.weak_contact for r in failed):
+            axes.append(coupling)
+
+        # Count distinct values tried across the whole history, including
+        # rejected programs. Moving the incumbent must not reset the poll.
+        def pairs_tested(axis: tuple[str, float, str]) -> int:
+            distinct = {getattr(w, axis[0]) for w, _ in history}
+            return (len(distinct) - 1) // 2
+
+        axes.sort(key=pairs_tested)
+        for scale in (1, 2):
+            for field, increment, reason in axes:
+                for sign in (1, -1):
+                    value = getattr(walk, field) + sign * scale * increment
+                    changes.append((reason, {field: round(value, 3)}))
     settled = [r for r in failed if r.supported]
     if settled:
         # Only contact while lowering identifies descent drift. A missed hover
