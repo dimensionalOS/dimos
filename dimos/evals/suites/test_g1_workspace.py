@@ -20,7 +20,14 @@ import json
 import pytest
 
 from dimos.evals.environments.g1_kitchen import KitchenEnvironment
-from dimos.evals.suites.g1_workspace import SUITE, load_cases, validation_profiles
+from dimos.evals.suites.g1_workspace import (
+    SUITE,
+    TransferFeedback,
+    load_cases,
+    revise_walk,
+    validation_profiles,
+)
+from dimos.robot.unitree.g1.tote_walk import ToteWalk
 
 
 def test_repeated_profiles_are_paired_independent_and_replayable() -> None:
@@ -80,3 +87,16 @@ def test_frozen_plan_distinguishes_plant_from_output_paths(tmp_path):
         load_cases(
             json.dumps({"dev": [a], "heldout": [dict(a, output_root=str(tmp_path))]}).encode()
         )
+
+
+def test_repair_uses_closed_contact_and_placement_evidence_without_moving_the_target():
+    walk = ToteWalk()
+    miss = TransferFeedback(False, False, False, True, (0.02, 0))
+    drift = revise_walk([(walk, [miss])])
+    assert drift is not None
+    assert drift[0].descent_drift_per_m == pytest.approx((0.01 / walk.hover_clearance, 0))
+    slip = TransferFeedback(False, True, False, True, (0.02, 0))
+    gait = revise_walk([(walk, [slip])])
+    assert gait is not None and gait[0].step_seconds == walk.step_seconds + 0.02
+    assert gait[0].descent_drift_per_m is None
+    assert revise_walk([(walk, [TransferFeedback(True, False, False, True, (0, 0))])]) is None

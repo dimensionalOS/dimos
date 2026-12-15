@@ -20,20 +20,26 @@ the module also identifies the first recording, tests its exported plant
 with a new sensor seed and transfers to a reconstructed assembly bench.
 """
 
+from __future__ import annotations
+
 import argparse
 from collections.abc import Sequence
 from contextlib import ExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
+import tempfile
+from typing import Any, cast
 
 import mujoco
 import numpy as np
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
+from dimos.autoresearch.session import TrialRecord
 from dimos.control.calibration.contact import LoadDynamics
 from dimos.evals.agents.g1_kitchen import KitchenSubject
+from dimos.evals.autoresearch import Development, Practice, Proposal
 from dimos.evals.cli import run_provenance
 from dimos.evals.environments.g1_kitchen import (
     POLICY,
@@ -59,6 +65,10 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.perception.fiducial.rgbd import MarkerSurvey
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.unitree.g1.tote_actions import SURVEYED_TOTE
+from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate, pack_tote_candidate
+from dimos.robot.unitree.g1.tote_program import ToteCandidate
+from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
@@ -385,6 +395,152 @@ def search_cases() -> list[EvalCase]:
         test = case(f"reserve_{i}", profile)
         cases.append(replace(test, tags=test.tags | {"heldout"}))
     return cases
+
+
+@dataclass(frozen=True)
+class TransferFeedback:
+    """One closed trial. These diagnostics never enter a controller observation."""
+
+    passed: bool
+    weak_contact: bool
+    impact: bool
+    supported: bool
+    miss: tuple[float, float]
+
+    @classmethod
+    def read(cls, trial: TrialRecord) -> TransferFeedback | None:
+        files = trial.evidence["artifacts"]
+        assert isinstance(files, dict)
+
+        def read_file(key: str) -> dict[str, Any]:
+            item = files[key]
+            assert isinstance(item, dict) and isinstance(item["path"], str)
+            return cast("dict[str, Any]", json.loads(Path(item["path"]).read_bytes()))
+
+        metrics = read_file("metrics")
+        profile = KitchenConfig.model_validate(read_file("manifest")["config"])
+        layout = profile.scene
+        if (
+            not layout
+            or not layout.delivery
+            or profile.scenario != "delivery"
+            or metrics.get("perception", {}).get("issues")
+            or metrics.get("min_pelvis_m", 0) < 0.68
+            or metrics.get("unsupported_s", 1) > 0
+            or metrics.get("peak_fixture_force_n", 1) > 0.5
+            or not metrics.get("carry_contacts", {}).get("solver_samples")
+        ):
+            return None
+        obj = metrics["objects"][profile.tote_id]
+        x, y = obj["object_position"][:2]
+        gx, gy = layout.delivery.landing_xy_m
+        return cls(
+            bool(trial.score),
+            bool(metrics["carry_contacts"]["below_one_n"]),
+            metrics["peak_foot_force_n"] > 850,
+            obj["support_force"] > 0.5,
+            (x - gx, y - gy),
+        )
+
+
+def revise_walk(
+    history: Sequence[tuple[ToteWalk, Sequence[TransferFeedback]]],
+) -> tuple[ToteWalk, str] | None:
+    """Bounded pattern search. Protect completed tasks and fix the earliest weak phase."""
+
+    def rank(item: tuple[ToteWalk, Sequence[TransferFeedback]]) -> tuple[int, int, float]:
+        rows = item[1]
+        return (
+            sum(not r.passed for r in rows),
+            sum(r.weak_contact or r.impact for r in rows),
+            max(float(np.linalg.norm(r.miss)) for r in rows),
+        )
+
+    allowed = [
+        h
+        for h in history
+        if all(not a.passed or b.passed for a, b in zip(history[0][1], h[1], strict=True))
+    ]
+    walk, rows = min(allowed, key=rank)
+    failed = [r for r in rows if not r.passed]
+    if not failed:
+        return None
+    changes: list[tuple[str, dict[str, Any]]] = []
+    if any(r.weak_contact or r.impact for r in failed):
+        for step in (0.02, -0.02, 0.04, -0.04):
+            changes.append(
+                (
+                    "Shift the timing of loaded steps to reduce foot impacts and pad unloading.",
+                    dict(step_seconds=round(walk.step_seconds + step, 3)),
+                )
+            )
+    settled = [r for r in failed if r.supported]
+    if settled:
+        # Only contact while lowering identifies descent drift. A missed hover
+        # is poor evidence for changing the landing model.
+        bias = np.mean([r.miss for r in settled], axis=0)
+        drift = np.asarray(walk.descent_drift_per_m or (0.0, 0.0))
+        for gain in (0.5, 0.25):
+            offset = drift + gain * bias / walk.hover_clearance
+            offset = offset / max(1.0, float(np.linalg.norm(offset)) / 0.98)
+            changes.append(
+                (
+                    "Cancel measured horizontal drift at support, scaled by the descent height.",
+                    dict(descent_drift_per_m=tuple(offset)),
+                )
+            )
+    for step in (0.01, -0.01, 0.02, -0.02):
+        changes.append(
+            (
+                "Shift the final stance to leave both wrists room to correct the hover.",
+                dict(landing_reach_m=round(walk.landing_reach_m + step, 3)),
+            )
+        )
+    for why, patch in changes:
+        try:
+            new = ToteWalk.model_validate({**walk.model_dump(), **patch})
+        except ValidationError:
+            continue
+        if all(new != prior for prior, _ in history):
+            return new, f"{why} {patch}"
+    return None
+
+
+def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> Proposal | None:
+    source = ToteCandidate.model_validate_json(SURVEYED_TOTE.read_bytes())
+    hypothesis = "Measure the installed surveyed transfer before changing it."
+    if history:
+        feedback: list[tuple[ToteWalk, list[TransferFeedback]]] = []
+        for program in history:
+            walk = load_tote_candidate(program.artifact).walk
+            if not walk:
+                return None
+            rows = []
+            for trial in program.trials:
+                row = TransferFeedback.read(trial)
+                if row is None:
+                    return None
+                rows.append(row)
+            feedback.append((walk, rows))
+        revision_data = revise_walk(feedback)
+        if revision_data is None:
+            return None
+        walk, hypothesis = revision_data
+        source = source.model_copy(update={"walk": walk, "hypothesis": hypothesis})
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "program.json"
+        path.write_text(source.model_dump_json())
+        bundle = path.with_suffix(".zip")
+        pack_tote_candidate(path, bundle, source_revision=revision, lockfile=lockfile)
+        return Proposal(hypothesis, bundle.read_bytes())
+
+
+PRACTICE = Practice(
+    agent="dimos.evals.agents.g1_kitchen",
+    propose=propose,
+    artifact_field="tote_action_bundle",
+    overrides=("locomotion=sonic",),
+)
 
 
 SUITE = search_cases()
