@@ -659,6 +659,29 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
+def _local_token_path(port: int) -> Path:
+    xdg_dir = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if xdg_dir:
+        xdg_path = Path(xdg_dir)
+        if xdg_path.is_dir():
+            return xdg_path / "dimos" / f"live_learner_{port}.token"
+    return Path.home() / ".cache" / "dimos" / f"live_learner_{port}.token"
+
+
+def _read_local_token(port: int) -> str:
+    token_path = _local_token_path(port)
+    try:
+        if token_path.is_symlink() or not token_path.is_file():
+            return ""
+        stat_info = token_path.stat()
+        getuid = getattr(os, "getuid", None)
+        if callable(getuid) and stat_info.st_uid != getuid():
+            return ""
+        return token_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 class RemoteWeightSyncClient:
     """Background client pulling compact trainable weights from a remote cloud/LAN trainer.
 
@@ -701,11 +724,17 @@ class RemoteWeightSyncClient:
     def _ensure_connected(self) -> socket.socket:
         if self._sock is not None:
             return self._sock
-        if not self._tls and not _is_loopback_host(self._host) and not self._allow_insecure_remote:
+        is_loopback = _is_loopback_host(self._host)
+        effective_token = self._token
+        if not effective_token and is_loopback:
+            effective_token = _read_local_token(self._port)
+        if not is_loopback and not self._tls and not self._allow_insecure_remote:
             raise ValueError(
                 "Refusing unencrypted remote TCP weight sync; use an SSH tunnel to 127.0.0.1, "
                 "enable tls=True, or set allow_insecure_remote=True on a trusted private LAN"
             )
+        if not is_loopback and not effective_token:
+            raise ValueError("Refusing unauthenticated remote TCP weight sync; set LI_TOKEN")
         sock: socket.socket = socket.create_connection(
             (self._host, self._port), timeout=self._timeout_s
         )
@@ -720,7 +749,7 @@ class RemoteWeightSyncClient:
                 )
                 ctx.minimum_version = ssl.TLSVersion.TLSv1_2
                 sock = ctx.wrap_socket(sock, server_hostname=self._host)
-            send_frame(sock, {"op": "hello", "token": self._token, **self._hello})
+            send_frame(sock, {"op": "hello", "token": effective_token, **self._hello})
             reply, _ = recv_frame(sock)
             if "error" in reply:
                 raise RuntimeError(str(reply["error"]))

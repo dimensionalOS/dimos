@@ -1004,3 +1004,86 @@ def test_build_learner_seeds_initial_weights_deterministically() -> None:
     finally:
         seed_a_learner.close()
         seed_b_learner.close()
+
+
+def test_remote_weight_sync_rejects_unauthenticated_non_loopback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+
+    def _forbid_connect(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("socket.create_connection must not be called without a token")
+
+    monkeypatch.setattr(socket, "create_connection", _forbid_connect)
+
+    spec = _tiny_spec()
+    norm = _tiny_norm()
+    local_cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=1, device="cpu", precision="fp32")
+    local_runtime = build_learner("residual", spec, norm, local_cfg)
+    assert isinstance(local_runtime, OnlineChunkRuntime)
+    try:
+        insecure_lan_client = RemoteWeightSyncClient(
+            "198.51.100.10:8299",
+            "",
+            spec,
+            local_runtime,
+            allow_insecure_remote=True,
+        )
+        with pytest.raises(ValueError, match="unauthenticated remote TCP"):
+            insecure_lan_client.pull_once()
+
+        tls_no_token_client = RemoteWeightSyncClient(
+            "198.51.100.10:8299",
+            "",
+            spec,
+            local_runtime,
+            tls=True,
+        )
+        with pytest.raises(ValueError, match="unauthenticated remote TCP"):
+            tls_no_token_client.pull_once()
+    finally:
+        local_runtime.close()
+
+
+def test_wire_recv_frame_deadline_rejects_slow_drip() -> None:
+    import socket
+    import struct
+    import threading
+    import time
+
+    from dimos.inference.wire import MAX_HELLO_HEADER_BYTES, recv_frame
+
+    assert MAX_HELLO_HEADER_BYTES == 16 * 1024
+
+    server_sock, client_sock = socket.socketpair()
+    stop_drip = threading.Event()
+
+    def _drip_sender() -> None:
+        try:
+            client_sock.sendall(struct.pack(">I", 1024))
+            while not stop_drip.is_set():
+                client_sock.sendall(b"a")
+                stop_drip.wait(0.04)
+        except OSError:
+            pass
+
+    drip_thread = threading.Thread(target=_drip_sender, daemon=True)
+    try:
+        server_sock.settimeout(2.0)
+        drip_thread.start()
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            recv_frame(
+                server_sock,
+                max_header_bytes=MAX_HELLO_HEADER_BYTES,
+                allow_arrays=False,
+                deadline=started + 0.2,
+            )
+        elapsed = time.monotonic() - started
+        assert elapsed < 0.8
+        assert server_sock.gettimeout() == pytest.approx(2.0)
+    finally:
+        stop_drip.set()
+        client_sock.close()
+        server_sock.close()
+        drip_thread.join(timeout=2.0)
