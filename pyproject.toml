@@ -403,13 +403,8 @@ apriltag = [
     "manifold3d>=2.5.0",
 ]
 
-# Offline scene-package cooking + loading: USD import (usd-core), convex
-# decomposition for collision (coacd), and mesh ops (trimesh). open3d is
-# already a core dependency. The Blender visual bake is an optional external
-# `blender` binary, not a wheel.
+# USD support for loading robot and scene assets.
 scene = [
-    "trimesh>=4.0.0",
-    "coacd>=1.0.0",
     "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
     # 26.11 is the first usd-core with linux-aarch64 wheels, and only for Python 3.11 and up.
     "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
@@ -463,6 +458,7 @@ tests = [
     "coverage>=7.0",
     "requests-mock==1.12.1",
     "click>=8.3",  # click.testing in cli tests
+    "pexpect>=4.9; sys_platform != 'win32'",
     "tqdm>=4.67",  # dimos/conftest.py
     "traitlets>=5.14",  # IPython config in rpc/sdk tests
 
@@ -481,10 +477,6 @@ tests = [
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
     "dimos[apriltag,mapping,drone,cpu,learning]",
-    # Scene-cooking tests need these two from the `scene` extra. The full
-    # extra can't be included: usd-core ships no linux-aarch64 wheel.
-    "coacd>=1.0.0",
-    "trimesh>=4.0.0",
     # RoboPlan 0.7 splits its bindings into packages. The roboplan meta-package
     # in the manipulation extra includes core, RRT, Cartesian and TOPPRA.
     # Tests-only installs need core for native point-cloud Narrowphase queries.
@@ -529,6 +521,7 @@ lint = [
     "watchdog>=3.0.0",
 
     "pandas-stubs>=2.3.2.250926,<3",
+    "types-pexpect",
     "types-pyaudio",
     "types-PyYAML>=6.0.12.20250915,<7",
     "types-reportlab>=4.5.0",
@@ -857,7 +850,6 @@ module = [
     "websocket",
     "xarm.*",
     "ament_index_python.*",
-    "coacd",
     "open3d",
     "open3d.*",
     "pxr",

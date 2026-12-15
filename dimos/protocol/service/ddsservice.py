@@ -24,6 +24,10 @@ except ImportError:
     DDS_AVAILABLE = False
     DomainParticipant = None  # type: ignore[assignment, misc]
 
+from pydantic import Field
+
+from dimos.core.domain_id import dds_domain_id
+from dimos.core.global_config import global_config
 from dimos.protocol.service.spec import BaseConfig, Service
 from dimos.utils.logging_config import setup_logger
 
@@ -33,10 +37,14 @@ _participants: dict[int, DomainParticipant] = {}
 _participants_lock = threading.Lock()
 
 
+def _default_dds_domain_id() -> int:
+    return dds_domain_id(global_config.domain_id)
+
+
 class DDSConfig(BaseConfig):
     """Configuration for DDS service."""
 
-    domain_id: int = 0
+    domain_id: int = Field(default_factory=_default_dds_domain_id)
 
 
 class DDSService(Service):

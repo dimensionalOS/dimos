@@ -40,7 +40,9 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 class RockchipH264CamerasConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/camera/rockchip_h264/rust"
     executable: str = "result/bin/rockchip_h264_cameras"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = (
+        "nix build -L -f ../../../../../../native/rust dimos-rockchip-h264-cameras"
+    )
     stdin_config: bool = True
 
     # V4L2 device nodes of the two cameras (MJPEG)

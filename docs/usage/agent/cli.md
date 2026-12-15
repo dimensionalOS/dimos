@@ -99,7 +99,7 @@ there stay out of the gateway, and adds six that say where dimOS is. Then it rep
 | `DIMOS_ROOT`      | The dimOS checkout                                                              |
 | `DIMOS_PYTHON`    | The venv's Python                                                               |
 | `DIMOS_CLI`       | The venv's `dimos` script, which the gateway runs as `dimos agent load`         |
-| `DIMOS_MCP_URL`   | McpServer's URL, from `MCPSERVER__HOST` and `MCPSERVER__PORT` or their defaults |
+| `DIMOS_MCP_URL`   | Initial server address. Each successful `dimos agent load` reports the current address. |
 | `DIMOS_RUNS_DIR`  | The run registry, `~/.local/state/dimos/runs/`                                  |
 | `DIMOS_STATE_DIR` | dimOS's state directory, `~/.local/state/dimos/`                                |
 
