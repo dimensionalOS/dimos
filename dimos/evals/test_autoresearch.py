@@ -22,6 +22,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from dimos.autoresearch.session import Session
+from dimos.autoresearch.skill import export_artifact
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.autoresearch import (
@@ -248,6 +250,9 @@ def test_search_rechecks_selected_program_and_baseline_on_the_same_unseen_case(t
     assert [r["dev_score"] for r in report["development"]] == [1.0, 0.0]
     assert report["usage"]["attempts"] == 4
     assert run() == report
+    with pytest.raises(ValueError, match="accepted comparison"):
+        export_artifact(Session(root), tmp_path / "skills", "Use the winner")
+    assert not (tmp_path / "skills").exists()
     lock.write_text("changed")
     with pytest.raises(ValueError, match="Study changed"):
         run()

@@ -27,6 +27,7 @@ import tempfile
 
 import yaml
 
+from dimos.autoresearch.artifact import digest
 from dimos.autoresearch.session import Session
 
 # The gateway's agentPaths() watches this user data directory.
@@ -69,6 +70,24 @@ def export_artifact(
         raise ValueError("provide instructions for using the winning artifact")
     candidate = info.frozen_candidate
     artifact = session.artifact(candidate)
+    comparison = None
+    if info.reference_candidate is not None or "minimum_gain" in info.settings:
+        receipt = session.dir / "comparison.json"
+        comparison = json.loads(receipt.read_text()) if receipt.is_file() else {}
+        reference = info.reference_candidate
+        if (
+            reference is None
+            or comparison.get("decision") != "accept"
+            or comparison.get("selected") != candidate
+            or comparison.get("reference") != reference
+            or comparison.get("minimum_gain") != info.settings.get("minimum_gain")
+            or comparison.get("candidate_sha256", {}).get(str(candidate)) != digest(artifact)
+            or comparison.get("candidate_sha256", {}).get(str(reference))
+            != digest(session.artifact(reference))
+        ):
+            raise ValueError(
+                "Paired evaluation requires an accepted comparison for these artifacts"
+            )
     name = name or skill_name(info.task)
     with skill_directory(root, name) as folder:
         asset = Path("assets") / "candidate" / artifact.name
@@ -82,6 +101,8 @@ def export_artifact(
             heldout_score=info.heldout_score,
             trials=[r.model_dump(mode="json") for r in session.results(candidate)],
         )
+        if comparison is not None:
+            validation["comparison"] = comparison
         (folder / "assets/validation.json").write_text(json.dumps(validation, indent=2))
         front = yaml.safe_dump(
             {"name": name, "description": " ".join(info.task.split())[:1024]}, sort_keys=False

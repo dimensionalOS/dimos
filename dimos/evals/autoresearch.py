@@ -384,12 +384,22 @@ def practice(
         return rows
 
     def report(decision: str, **details: Any) -> dict[str, Any]:
+        usage = session.usage()
+        if (
+            budget.max_cpu_seconds is not None
+            and (usage.unknown_cpu or usage.cpu_seconds > budget.max_cpu_seconds)
+        ) or (
+            budget.max_wall_seconds is not None
+            and (usage.unknown_wall or usage.wall_seconds > budget.max_wall_seconds)
+        ):
+            decision = "over_budget"
         result = dict(
             decision=decision,
             minimum_gain=minimum_gain,
             plan_sha256=plan_sha256,
+            candidate_sha256={str(n): digest(session.artifact(n)) for n in session.candidates()},
             development=[row.model_dump() for row in session.leaderboard()],
-            usage=session.usage().model_dump(),
+            usage=usage.model_dump(),
             **details,
         )
         write_text(session.dir / "comparison.json", json.dumps(result, indent=2))
