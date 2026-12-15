@@ -19,10 +19,12 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
+import math
 import threading
 from typing import TYPE_CHECKING, Literal
 
 import attrs
+from scipy.spatial.transform import Rotation
 
 from dimos.control.task import CoordinatorState
 from dimos.control.tasks.pose_target_ik import (
@@ -37,6 +39,7 @@ from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.protocol.service.spec import BaseConfig
 from dimos.teleop.webxr.controller_types import Buttons
 
@@ -55,6 +58,28 @@ def _binding_tuple_converter(
     values: Iterable[TeleopHandBinding],
 ) -> tuple[TeleopHandBinding, ...]:
     return tuple(values)
+
+
+_MAX_MOTION_SCALE = 2.0
+
+
+def _validate_motion_scale(
+    _instance: object,
+    attribute: attrs.Attribute[float],
+    value: float,
+) -> None:
+    if not math.isfinite(value) or not 0.0 < value <= _MAX_MOTION_SCALE:
+        raise ValueError(
+            f"TeleopIKTask {attribute.name} must be greater than 0 and at most {_MAX_MOTION_SCALE}"
+        )
+
+
+def _scale_rotation(rotation: Quaternion, scale: float) -> Quaternion:
+    """The same turn about the same axis, its angle multiplied by ``scale``."""
+    if scale == 1.0:
+        return rotation
+    rotvec = Rotation.from_quat(rotation.to_numpy()).as_rotvec()
+    return Quaternion(Rotation.from_rotvec(rotvec * scale).as_quat())
 
 
 @attrs.frozen(slots=False)
@@ -82,6 +107,12 @@ class TeleopIKTaskConfig:
     max_command_tracking_error_deg: float = 10.0
     feedback_limit_tolerance: float = 1e-3
     command_limit_margin: float = 1e-4
+    position_scale: float = attrs.field(
+        default=1.0, converter=float, validator=_validate_motion_scale
+    )
+    rotation_scale: float = attrs.field(
+        default=1.0, converter=float, validator=_validate_motion_scale
+    )
 
     def __attrs_post_init__(self) -> None:
         if not 1 <= len(self.bindings) <= 2:
@@ -271,14 +302,16 @@ class TeleopIKTask(PoseTargetIKTask):
                 if current is None or controller_reference is None or robot_reference is None:
                     return None
                 delta = current - controller_reference
+                translation = delta.position * self._teleop_config.position_scale
+                rotation = _scale_rotation(delta.orientation, self._teleop_config.rotation_scale)
                 targets[binding.target_frame] = PoseStamped(
                     frame_id=(
                         robot_reference.frame_id
                         if self.direct_pose
                         else self._teleop_config.robot_model.base_pose.frame_id
                     ),
-                    position=robot_reference.position + delta.position,
-                    orientation=delta.orientation * robot_reference.orientation,
+                    position=robot_reference.position + translation,
+                    orientation=rotation * robot_reference.orientation,
                 )
                 update_times.append(hand_state.last_update_time)
             return FrameTargetSnapshot(
@@ -316,6 +349,8 @@ class TeleopIKTaskParams(PoseTargetIKTaskParams):
     solver_type: type[PinkPoseTargetSolver] = PinkPoseTargetSolver
     # Teleop still rejects feedback past the model limits.
     feedback_limit_tolerance: float = 1e-3
+    position_scale: float = 1.0
+    rotation_scale: float = 1.0
 
 
 def create_task(
@@ -344,6 +379,8 @@ def create_task(
         max_command_tracking_error_deg=params.max_command_tracking_error_deg,
         feedback_limit_tolerance=params.feedback_limit_tolerance,
         command_limit_margin=params.command_limit_margin,
+        position_scale=params.position_scale,
+        rotation_scale=params.rotation_scale,
     )
     return TeleopIKTask(
         cfg.name,
