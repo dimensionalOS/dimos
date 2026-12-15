@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from enum import IntEnum
 from functools import lru_cache
+import math
 import time
 from typing import TYPE_CHECKING, BinaryIO
 
@@ -505,8 +506,8 @@ class OccupancyGrid(Timestamped):
 
     def cell_value(self, world_position: Vector3) -> int:
         grid_position = self.world_to_grid(world_position)
-        x = int(grid_position.x)
-        y = int(grid_position.y)
+        x = math.floor(grid_position.x)
+        y = math.floor(grid_position.y)
 
         if not (0 <= x < self.width and 0 <= y < self.height):
             return CostValues.UNKNOWN
