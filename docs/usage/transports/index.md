@@ -29,8 +29,10 @@ So: treat the API as uniform, but pick a backend whose semantics match the task.
 
 ## Choosing a backend
 
-* `zenoh`: is our default. Reliable delivery and the same typed message model through `LCM` binary encoding of messages
-* `lcm`: the legacy path, opt-in. Fast and simple, but UDP multicast is best-effort.
+dimOS uses **Zenoh** by default. It carries typed messages between modules without a ROS 2 installation. The LCM binary encoding of a message is independent of the transport. For example, a camera frame can use that encoding over Zenoh.
+
+* To connect to a ROS 2 graph, bind the streams you need to [`ROSTransport`](#using-transports-with-blueprints). This requires `rclpy`. ROS 2 is not a global `--transport` option.
+* To work with an existing LCM multicast system, select `lcm`. UDP multicast is best-effort.
 
 At the CLI level, you can select the stream transport globally with:
 
@@ -39,7 +41,7 @@ dimos --transport=lcm run unitree-go2
 dimos --transport=zenoh run unitree-go2
 ```
 
-Generally LCM is legacy and we suggest using zenoh (the default) going forward
+For delivery settings, including best-effort camera and point cloud streams, see [per-topic QoS](#per-topic-qos).
 
 ## Zenoh
 
@@ -524,6 +526,6 @@ commands in the [benchmark guide](/dimos/protocol/pubsub/benchmarks/README.md).
 |----------------|-------------------------------------|---------------|---------|--------------------------------------|
 | `Memory`       | Testing only, single process        | No            | No      | Minimal reference impl               |
 | `LCM`          | Robot LAN broadcast (UDP multicast) | Yes           | Yes     | Best-effort; can drop packets on LAN |
-| `Zenoh`        | Reliable network stream transport   | Yes           | Yes     | Recommended on macOS for heavy replay |
+| `Zenoh`        | Default stream transport            | Yes           | Opt-in  | Delivery depends on per-topic QoS |
 | `ROS`          | ROS 2 topic communication           | Yes           | Yes     | Integrates with RViz/ROS tools       |
 | `DDS`          | Cyclone DDS without ROS (WIP)       | Yes           | Yes     | WIP                                  |
