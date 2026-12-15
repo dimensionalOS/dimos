@@ -4,6 +4,10 @@ This is an offline authoring workflow. A standard single-lens walkaround
 gives relative shape. It needs one independently known metric distance.
 Keep private clips and recovered scenes outside version control.
 
+For unmarked room proposals, multi-view refinement and a Sim2 scene,
+see [the phone walkthrough workflow](../../../docs/usage/real2sim.md).
+The tabletop workflow below uses the same camera and landmark formats.
+
 ## Record the space
 
 Use a normal 1× lens, good light and a still workspace. Move sideways in an

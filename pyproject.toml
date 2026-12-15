@@ -48,6 +48,7 @@ exclude = [
     "sim2/mujoco/assets/*.npz",
     "sim2/physics/dimsim/*.ts",
     "sim2/physics/dimsim/deno.lock",
+    "agents/harness/skills/*/SKILL.md",
     "**/*.html",
     "**/*.css",
     "**/*.js",

@@ -229,11 +229,15 @@ These high-bandwidth options default to off.
 
 ### Register a separate walk
 
+For [offline reconstruction from a phone alone](/docs/usage/real2sim.md),
+use the survey tools independently. Their occupancy grid covers a
+reviewed approach. Onboard G1 localization still requires its own premap.
+
 Use this path when a phone survey provides the task geometry and a walk
 provides the localization map. It uses the head RGB-D camera in simulation.
 The fixed station below is a separate comparison.
 
-1. Follow the [video survey](../../dimos/perception/survey/VIDEO.md).
+1. Follow the [video survey](/dimos/perception/survey/VIDEO.md).
    Keep the original clip, one measured length for scale, independent
    lengths and unused views for checks. Mark both worktops, the floor,
    the load rim and the landing patch. Measure outside dimensions, lip

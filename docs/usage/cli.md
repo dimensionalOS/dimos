@@ -45,6 +45,17 @@ Replays log their source, duration (in recorded seconds), speed and loop setting
 
 ## Commands
 
+### `dimos real2sim`
+
+[Prepare a Sim2 workspace](/docs/usage/real2sim.md) offline with the `scene-video` and `sim` extras.
+
+| Command | Purpose |
+| --- | --- |
+| `dimos real2sim draft VIDEO CAPTURE` | Recover camera poses and propose surfaces, edge tracks and overlays in relative units |
+| `dimos real2sim refine CAPTURE EDITS ITERATION` | Refit selected top outlines using only development views |
+| `dimos real2sim export CAPTURE PLAN OUTPUT` | Check a measured review and emit a USD scene, map and revision |
+| `dimos real2sim verify OUTPUT REVISION` | Check the pinned files, recompile the scene and repeat contact checks |
+
 ### `dimos imitation`
 
 | Command | Purpose |

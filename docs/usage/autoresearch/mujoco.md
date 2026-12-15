@@ -108,7 +108,7 @@ them fails at build. The coding agent's tools are its skills,
 served over MCP: `task`, `scene`, `submit`, `run`, `stop_run`, `results`,
 `leaderboard`, `freeze` and `note`. `run` and `freeze` run the trials on a
 background thread and return at once; `results` is polled. The world is
-`MujocoWorld` ([`mujoco/world.py`](/dimos/autoresearch/mujoco/world.py#L83)): a seeded reset places `judge_body` through
+`MujocoWorld` ([`autoresearch/mujoco/world.py`](/dimos/autoresearch/mujoco/world.py#L83)): a seeded reset places `judge_body` through
 `SimSceneSpec`, drives the arm home through the controller's trajectory task
 (no plan, so it works from any pose), waits for it to hold still and for an
 obstacle map of the new scene, then puts back whatever the last program
