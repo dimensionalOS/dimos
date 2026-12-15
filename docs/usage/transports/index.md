@@ -152,22 +152,22 @@ We’ll go through these layers top-down.
 
 See [Blueprints](/docs/usage/blueprints.md) for the blueprint API.
 
-From [`unitree/go2/blueprints/smart/unitree_go2.py`](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py).
+The default Zenoh backend does not need ROS 2. The
+[`unitree-go2-ros` blueprint](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_ros.py)
+selects ROS 2 per stream, not with a global `--transport` option. It needs a local ROS 2
+installation with `rclpy` built for the CPython version running dimOS.
+See [system requirements](/docs/requirements.md#hardware) for compatible versions.
 
 Example: rebind a few streams from the default backend to `ROSTransport` (defined at [`transport.py`](/dimos/core/transport.py#L207)) so you can visualize in **rviz2**.
 
 ```python skip
-nav = autoconnect(
-    unitree_go2_basic,
-    PGOVoxelMapper.blueprint(emit_every=5),
-    CostMapper.blueprint(),
-    ReplanningAStarPlanner.blueprint(),
-    WavefrontFrontierExplorer.blueprint(),
-    PatrollingModule.blueprint(),
-    MovementManager.blueprint(),
-).global_config(n_workers=10, robot_model="unitree_go2")
+from dimos.core.transport import ROSTransport
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.robot.unitree.go2.blueprints.smart.unitree_go2 import unitree_go2
 
-ros = nav.transports(
+unitree_go2_ros = unitree_go2.transports(
     {
         ("lidar", PointCloud2): ROSTransport("lidar", PointCloud2),
         ("global_map", PointCloud2): ROSTransport("global_map", PointCloud2),
