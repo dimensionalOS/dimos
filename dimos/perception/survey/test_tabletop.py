@@ -107,7 +107,7 @@ def test_second_surface_and_landing_follow_the_reviewed_pickup_frame(
     ]
     for key, corner in zip(DELIVERY, corners, strict=True):
         survey.landmarks[key] = survey.landmarks["rim_a"].model_copy(
-            update={"position_m": np.add(rotation.apply(corner), [4, 3, -2]).tolist()}
+            update={"position_m": tuple(np.add(rotation.apply(corner), [4, 3, -2]))}
         )
     path.write_text(survey.model_dump_json())
     layout = fit_table(
