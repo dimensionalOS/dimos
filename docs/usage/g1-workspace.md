@@ -2,8 +2,9 @@
 
 This is one instrumented task. Pick a small rimmed tote, carry it along
 a reviewed aisle and place it on another worktop. The G1 implementation
-uses GlobalMocap, the two Dex1-1 grippers and a fixed RGB-D view. This
-procedure has three distinct results.
+uses GlobalMocap and the two Dex1-1 grippers. In Spatial Desktop choose
+onboard LiDAR and head depth or the fixed RGB-D station. This procedure
+has three distinct results.
 
 * The simulator experiment measures delivery, grip and posture under
   controlled perturbations. A separate observer scores physical contacts.
@@ -144,14 +145,7 @@ cargo install --locked --root "$DIMOS_NATIVE_DIR/voxel_ray_tracing" \
 ```
 
 Use the complete native module directory on a machine that also runs
-the camera drivers. Start the existing blueprint as follows.
-
-```bash
-dimos --simulation mujoco --transport zenoh --viewer none run unitree-g1-sonic-wbc \
-  --choice backend=mujoco --choice policy=holosoma_global_mocap \
-  --choice scene=kitchen_living --choice localization=workspace \
-  --choice locomotion=sonic --choice recording=on
-```
+the camera drivers. Choose one of the two launch options below.
 
 In Control, arm the inputs. The simulated controller starts automatically.
 Wait for the camera to recover the stationary load and show Pick. Select
@@ -161,6 +155,91 @@ W/S and the stick use the learned planner for free driving. The autonomous
 crossing uses a retargeted five-point trajectory. A manual drive, gripper
 takeover or competing control mode can interrupt a running action.
 The shared E-stop latches until the stack is restarted.
+
+### Use onboard localization and depth
+
+For the onboard experiment, install Point-LIO in the same native directory.
+Create a survey once, then keep the file fixed across starts and trials. Use a
+new filename when repeating the survey.
+
+```bash
+cargo install --locked --root "$DIMOS_NATIVE_DIR/pointlio_native" \
+  --path dimos/hardware/sensors/lidar/pointlio/rust --bin pointlio_native
+python -m dimos.evals.environments.lib.g1_transfer apartment-premap \
+  dimos/simulation/scenes/kitchen_living/surveyed_aisle.json "$PWD/aisle.db"
+dimos --simulation mujoco --transport zenoh --viewer none run unitree-g1-sonic-wbc \
+  --choice backend=mujoco --choice policy=holosoma_global_mocap \
+  --choice scene=kitchen_living --choice localization=premap \
+  --choice locomotion=sonic --choice recording=on \
+  --premapmodule.map-file="$PWD/aisle.db"
+```
+
+The example survey casts simulated Mid-360 scans through an empty version of
+the apartment with the tote removed. It shares the reviewed architectural
+geometry with Sim2. It contains neither a starting pose nor live robot or
+object state. A field recording needs a separate survey of the real space.
+Use a navigation `.db` or `.mcap` with its named map cloud registered to
+the work surfaces. Giving two frames the name `map` does not register them.
+
+1. Point-LIO integrates the simulated Mid-360 returns and its own IMU in
+   `main/lio`. RayTracingVoxelMap supplies the live local cloud to PremapModule.
+   The first accepted gravity-consistent match fixes the surveyed map in
+   that frame. No new match or manual recentering is allowed during a task.
+2. G1Lio composes the inverse map transform, the LiDAR odometry and the
+   calibrated kinematic chain through the moving waist. Only new registered
+   pelvis measurements reach the controller. Check `main/g1lio.status` for
+   the fix, rejection reason and count. A missing map leaves the robot
+   waiting. A changed fix requires a fresh run.
+3. OnboardWorkspace projects metric head depth into the map at capture time.
+   It uses measured waist angles, gyro and the latest LiDAR velocity between
+   fixes for at most 65 ms. A later bracketing fix can recover an image if
+   gyro samples were lost. Neither path refreshes the controller's odometry
+   clock. Check `main/onboardworkspace.status` for gaps and rejection counts.
+4. The detector expects one known-size, open rectangular tote on an empty
+   reviewed worktop. Each new estimate needs measured rim geometry. It
+   checks the worktop plane, estimates grip from both Dex1 shafts and stops
+   supplying observations on occlusion. The controller rejects observations
+   older than 100 ms. Keep both worktops and the loaded route in view of
+   the robot where needed. Multiple indistinguishable totes, heavy clutter
+   and arbitrary objects remain outside this experiment.
+
+The simulation uses the normal head camera and both wrist cameras. The
+wrist views are for operators and recording. No overhead camera or tags are
+present. Sim2 sends the body pose to `comparison_odom` for grading. It
+publishes no object pose or contact stream to the controller.
+
+For a separate surveyed layout and test scene, use
+`--main-onboardworkspace.table-fixture=/path/to/review.json` and
+`--kitchenliving.table-fixture=/path/to/scene.json`. To include identified
+load dynamics, export the delivery with the existing command below. Supply
+the resulting `--config ./onboard/desktop.json` in place of the map flag.
+The controller sees the review. Only Sim2 consumes the test scene and
+physical load parameters.
+
+```bash
+python -m dimos.evals.environments.lib.g1_transfer desktop \
+  delivery.json ./onboard --premap "$PWD/aisle.db"
+```
+
+For short diagnostic recordings, `--main-g1sonicrecorder.record-lidar-inputs=true`
+adds raw LiDAR and LiDAR IMU. The independent option
+`--main-g1sonicrecorder.record-workspace-images=true` adds metric head depth
+to `workspace_depth`. Use the primary `camera_info` and `color_image` streams.
+These high-bandwidth options default to off.
+
+### Use the fixed station
+
+The original station is still the default for this kitchen policy when
+no localization option is selected. It requires the overhead camera and
+tags and remains available as a comparison.
+
+
+```bash
+dimos --simulation mujoco --transport zenoh --viewer none run unitree-g1-sonic-wbc \
+  --choice backend=mujoco --choice policy=holosoma_global_mocap \
+  --choice scene=kitchen_living --choice localization=workspace \
+  --choice locomotion=sonic --choice recording=on
+```
 
 To substitute a reviewed layout at the **same simulated camera installation**,
 give the same file to the scene and the localizer.
@@ -175,7 +254,7 @@ entry point for testing an identified plant, different camera installation,
 noise, delay or an independently authored physical scene. A reconstruction
 that puts a marker outside the view needs a different camera installation.
 
-## What the controller sees
+## What the controller sees with the fixed station
 
 | Input | Meaning | Failure handling |
 | --- | --- | --- |

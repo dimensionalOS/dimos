@@ -21,6 +21,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +35,7 @@ from dimos.evals.environments.lib.g1_premap import apartment_premap
 from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming, recorded_delivery
 from dimos.imitation.dataprep.schema import Episode
 from dimos.manipulation.grasping.tote import TableFixture
+from dimos.mapping.relocalization.utils import load_premap
 from dimos.memory.store.base import Store
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -414,16 +416,12 @@ def identify_transfer(
     )
 
 
-def export_desktop(profile: KitchenConfig, output: Path) -> Path:
-    """Configure the existing live Sim2 blueprint. Timing and noise injections stay in replay."""
-    scene, survey = profile.scene, profile.survey
-    rig, dynamics = profile.calibration, profile.dynamics
-    if profile.scenario != "delivery" or not (scene and survey and rig and dynamics):
-        raise ValueError("Desktop needs a calibrated two-surface delivery with load dynamics")
-    if profile.camera_timeline or profile.setup_error:
-        raise ValueError(
-            "Use the fitted delivery before replay-only timeline or setup perturbations"
-        )
+def _station_overrides(
+    profile: KitchenConfig, scene: TableFixture, survey: TableFixture, output: Path
+) -> dict[str, dict[str, Any]]:
+    rig = profile.calibration
+    if rig is None:
+        raise ValueError("The fixed station requires camera calibration")
     view = profile.physical_camera
     nominal = simulated_calibration(survey)
     # Live Sim2 publishes a rectified pinhole view, depth in metres, world-aligned IMU
@@ -446,13 +444,10 @@ def export_desktop(profile: KitchenConfig, output: Path) -> Path:
     physical = rig if rig.source == "measured" else simulated_calibration(scene)
     body = PrintedTag(**physical.torso.model_dump(), size_m=physical.tag_size_m)
     tags = [PrintedTag(**tag.model_dump(), size_m=physical.tag_size_m) for tag in physical.load]
-    output = output.resolve()
-    config = {
+    return {
         "kitchenliving": {
-            "table_fixture": str(output / "scene.json"),
             "load_markers": [tag.model_dump() for tag in tags],
             "overhead": view.mount.model_dump(),
-            "load_dynamics": dynamics.model_dump(),
         },
         "overhead/simcameramodule": {"sensor": asdict(station_sensor(lens, profile.camera_hz))},
         "main/g1dex1bodysim": {"torso_marker": body.model_dump()},
@@ -460,11 +455,37 @@ def export_desktop(profile: KitchenConfig, output: Path) -> Path:
             "table_fixture": str(output / "survey.json"),
             "simulation_rig": estimate.model_dump(),
         },
-        **{
-            f"main/{side}_hand/dex1sim": {"pad_friction": dynamics.sliding_coefficient}
-            for side in ("left", "right")
-        },
     }
+
+
+def export_desktop(profile: KitchenConfig, output: Path, *, premap: Path | None = None) -> Path:
+    """Configure the existing live Sim2 blueprint. Timing and noise injections stay in replay."""
+    scene, survey = profile.scene, profile.survey
+    dynamics = profile.dynamics
+    if profile.scenario != "delivery" or not (scene and survey and dynamics):
+        raise ValueError("Desktop needs a calibrated two-surface delivery with load dynamics")
+    if profile.camera_timeline or profile.setup_error:
+        raise ValueError(
+            "Use the fitted delivery before replay-only timeline or setup perturbations"
+        )
+    output = output.resolve()
+    config: dict[str, dict[str, Any]]
+    if premap is None:
+        config = _station_overrides(profile, scene, survey, output)
+    else:
+        premap = premap.resolve(strict=True)
+        if not len(load_premap(str(premap))):
+            raise ValueError("The premap contains no points")
+        config = {
+            "kitchenliving": {},
+            "premapmodule": {"map_file": str(premap)},
+            "main/onboardworkspace": {"table_fixture": str(output / "survey.json")},
+        }
+    config["kitchenliving"].update(
+        table_fixture=str(output / "scene.json"), load_dynamics=dynamics.model_dump()
+    )
+    for side in ("left", "right"):
+        config[f"main/{side}_hand/dex1sim"] = {"pad_friction": dynamics.sliding_coefficient}
     output.mkdir(parents=True, exist_ok=False)
     for path, layout in (("scene.json", scene), ("survey.json", survey)):
         (output / path).write_text(layout.model_dump_json(indent=2) + "\n")
@@ -485,6 +506,11 @@ def main() -> None:
     desktop = modes.add_parser("desktop", help="Export a live Sim2 blueprint --config file")
     desktop.add_argument("delivery", type=Path)
     desktop.add_argument("output", type=Path)
+    desktop.add_argument(
+        "--premap",
+        type=Path,
+        help="Register onboard LiDAR against this saved navigation map instead of using a fixed camera",
+    )
     sensors = modes.add_parser(
         "sensors", help="Check registration and the bench sweeps before the first body trial"
     )
@@ -529,7 +555,9 @@ def main() -> None:
     if args.command == "desktop":
         print(
             export_desktop(
-                KitchenConfig.model_validate_json(args.delivery.read_bytes()), args.output
+                KitchenConfig.model_validate_json(args.delivery.read_bytes()),
+                args.output,
+                premap=args.premap,
             )
         )
         return

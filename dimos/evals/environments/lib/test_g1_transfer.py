@@ -38,6 +38,7 @@ from dimos.evals.environments.g1_kitchen import (
     KitchenSample,
     workspace_metrics,
 )
+from dimos.evals.environments.lib.g1_premap import apartment_premap
 from dimos.evals.environments.lib.g1_transfer import (
     BoardCapture,
     HeadingFit,
@@ -50,6 +51,7 @@ from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming, recor
 from dimos.evals.suites.g1_workspace import CAMERA, FIRST, MEASUREMENTS, SECOND
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1SimConfig
 from dimos.imitation.dataprep.schema import Episode
+from dimos.mapping.relocalization.utils import load_premap
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -95,6 +97,44 @@ def test_unseen_plant_geometry_is_excluded_from_the_review_and_camera_binding() 
         KitchenConfig.model_validate(
             {**config.model_dump(), "layout": SECOND, "plant_layout": FIRST}
         )
+
+
+@pytest.mark.self_hosted
+def test_preloaded_apartment_needs_no_station_or_known_start(tmp_path: Path) -> None:
+    config = (
+        _fit(tmp_path)
+        .delivery(FIRST, CAMERA)
+        .model_copy(update={"plant_layout": SECOND, "calibration": None})
+    )
+    survey = tmp_path / "layout.json"
+    survey.write_text(FIRST.model_dump_json())
+    cloud = tmp_path / "survey.db"
+    apartment_premap(survey, cloud)
+    loaded = load_premap(str(cloud))
+    assert loaded.frame_id == "map" and len(loaded) > 10_000
+    with pytest.raises(ValueError, match="new .db"):
+        apartment_premap(survey, cloud)
+    target = export_desktop(config, tmp_path / "onboard", premap=cloud)
+    bp = unitree_g1_sonic_wbc.solidify(
+        choices=dict(
+            backend="mujoco",
+            scene="kitchen_living",
+            policy="holosoma_global_mocap",
+            localization="premap",
+            locomotion="sonic",
+            recording="on",
+        )
+    )
+    parsed = BlueprintConfigParser(bp).parse(
+        config_path=target, global_overrides={"transport": "zenoh"}
+    )
+    assert parsed.module_kwargs("premapmodule")["map_file"] == str(cloud.resolve())
+    assert not any(
+        "overhead" in key or "workspacelocalizer" in key for key in json.loads(target.read_text())
+    )
+    for module, expected in (("main/onboardworkspace", FIRST), ("kitchenliving", SECOND)):
+        layout = Path(parsed.module_kwargs(module)["table_fixture"])
+        assert json.loads(layout.read_text()) == expected.model_dump(mode="json")
 
 
 def test_desktop_config_separates_the_camera_fit_from_the_plant(tmp_path: Path) -> None:
