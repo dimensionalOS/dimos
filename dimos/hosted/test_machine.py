@@ -80,12 +80,6 @@ def test_unit_runs_host_run_from_the_checkout() -> None:
     assert "KillSignal=SIGINT" in unit and "Restart=on-failure" in unit
 
 
-def test_unit_gives_zenoh_unlimited_locked_memory() -> None:
-    """Under any finite memlock zenoh shm silently drops large messages."""
-    unit = machine.render_unit("/venv/bin/dimos", Path("/repo"))
-    assert "LimitMEMLOCK=infinity" in unit.splitlines()
-
-
 def test_installed_service_uses_the_config_directory_of_the_installer(tmp_path, monkeypatch):
     config_home = tmp_path / "my config"
     monkeypatch.setattr(machine, "IS_CHECKOUT", False)

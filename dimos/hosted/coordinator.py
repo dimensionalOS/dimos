@@ -70,18 +70,22 @@ class HostedModuleCoordinator(ModuleCoordinator):
             # The base stops these with its own remote clients.
             self._remote_module_ref_clients.append(client)
             self._remote_modules.append(client)
+        # Fetched once at discovery: a remote module's streams are fixed by its fragment.
+        self._remote_streams: list[StreamDescriptor] = []
 
     def list_modules(self) -> list[ModuleDescriptor]:
         return [*super().list_modules(), *self.remote_modules]
 
     def list_streams(self) -> list[StreamDescriptor]:
-        remote = safe_thread_map(self._remote_modules, _remote_stream_descriptors)
-        return [*super().list_streams(), *(descriptor for found in remote for descriptor in found)]
+        return [*super().list_streams(), *self._remote_streams]
 
     def _send_on_system_modules(self) -> None:
         if self._before_first_discovery is not None:
             self._before_first_discovery()
             self._before_first_discovery = None
+        if self.remote_modules and not self._remote_streams:
+            remote = safe_thread_map(self._remote_modules, _remote_stream_descriptors)
+            self._remote_streams = [descriptor for found in remote for descriptor in found]
         local = list(self._deployed_modules.values())
         modules = [*local, *self._remote_modules]
         for hook in ("on_system_modules", "on_system_modules_ready"):
