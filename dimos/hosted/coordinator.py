@@ -24,7 +24,7 @@ import zenoh
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
 from dimos.core.rpc_client import RPCClient
-from dimos.hosted.protocol import RUN_WIRED_KEY, run_module_rpc_namespace
+from dimos.hosted.protocol import RUN_READY_KEY, RUN_WIRED_KEY, run_module_rpc_namespace
 from dimos.protocol.service.zenohservice import ZenohConfig, default_session_pool
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
@@ -48,35 +48,29 @@ class RunBoards:
         self._all_wired = threading.Event()
         self._on_leave: dict[str, list[Callable[[], None]]] = {}
         self._config: ZenohConfig | None = None
-        self._token: zenoh.LivelinessToken | None = None
-        self._subscriber: zenoh.Subscriber[Any] | None = None
+        # The fragment's session's liveliness, opened by join().
+        self._liveliness: zenoh.Liveliness
+        # How to take back each token and subscriber this fragment declared.
+        self._undeclare: list[Callable[[], None]] = []
 
     def join(self) -> None:
         """Mark this fragment wired, then wait until every other fragment has been."""
         # The fragment's own session: its config is only known once the build applied the run's pins.
         self._config = ZenohConfig()
-        liveliness = default_session_pool.acquire(self._config).liveliness()
-        self._token = liveliness.declare_token(
+        self._liveliness = default_session_pool.acquire(self._config).liveliness()
+        liveliness = self._liveliness
+        token = liveliness.declare_token(
             RUN_WIRED_KEY.format(run_id=self.run_id, host_id=self.host_id)
         )
-        self._subscriber = liveliness.declare_subscriber(
+        subscriber = liveliness.declare_subscriber(
             RUN_WIRED_KEY.format(run_id=self.run_id, host_id="*"), self._on_token, history=True
         )
+        self._undeclare += [subscriber.undeclare, token.undeclare]
         self._all_wired.wait()
 
     def present(self) -> set[str]:
         with self._lock:
             return set(self._present)
-
-    def host_of(self, module: RPCClient) -> str | None:
-        return next(
-            (
-                host
-                for host in self.other_host_ids
-                if module.remote_name.startswith(run_module_rpc_namespace(self.run_id, host) + "/")
-            ),
-            None,
-        )
 
     def when_gone(self, host_id: str, callback: Callable[[], None]) -> Callable[[], None]:
         """Call ``callback`` once ``host_id`` leaves the run (now, if it is not in it); returns an unregister."""
@@ -98,10 +92,37 @@ class RunBoards:
 
         return forget
 
+    def mark_ready(self) -> None:
+        """Say this fragment's modules ran their discovery hooks."""
+        token = self._liveliness.declare_token(
+            RUN_READY_KEY.format(run_id=self.run_id, host_id=self.host_id)
+        )
+        self._undeclare.append(token.undeclare)
+
+    def when_all_ready(self, callback: Callable[[], None]) -> None:
+        """Call ``callback`` once, on a thread of its own, when every other fragment is ready."""
+        waiting = set(self.other_host_ids)
+        lock = threading.Lock()
+
+        def on_ready(sample: zenoh.Sample) -> None:
+            if sample.kind != zenoh.SampleKind.PUT:
+                return
+            with lock:
+                if not waiting:
+                    return
+                waiting.discard(str(sample.key_expr).rsplit("/", 1)[1])
+                if waiting:
+                    return
+            threading.Thread(target=callback, name="run-all-ready", daemon=True).start()
+
+        subscriber = self._liveliness.declare_subscriber(
+            RUN_READY_KEY.format(run_id=self.run_id, host_id="*"), on_ready, history=True
+        )
+        self._undeclare.append(subscriber.undeclare)
+
     def close(self) -> None:
-        for declared in (self._subscriber, self._token):
-            if declared is not None:
-                declared.undeclare()
+        for undeclare in reversed(self._undeclare):
+            undeclare()
         if self._config is not None:
             default_session_pool.release(self._config)
 
@@ -161,7 +182,9 @@ class HostedModuleCoordinator(ModuleCoordinator):
         return [*super().list_modules(), *self.remote_modules]
 
     def list_streams(self) -> list[StreamDescriptor]:
-        remote = list(self._remote_streams.values())
+        boards = type(self).boards
+        present = boards.present() if boards is not None else set()
+        remote = [found for host, found in self._remote_streams.items() if host in present]
         return [*super().list_streams(), *(stream for found in remote for stream in found)]
 
     def _send_on_system_modules(self) -> None:
@@ -184,7 +207,8 @@ class HostedModuleCoordinator(ModuleCoordinator):
         joined = [
             (module, host)
             for module in self._remote_modules
-            if (host := boards.host_of(module)) in present and host not in streams
+            for host in present - streams.keys()
+            if module.remote_name.startswith(run_module_rpc_namespace(boards.run_id, host) + "/")
         ]
         fetched = safe_thread_map(joined, lambda pair: _streams_until_gone(boards, *pair))
         for (_module, host), found in zip(joined, fetched, strict=True):

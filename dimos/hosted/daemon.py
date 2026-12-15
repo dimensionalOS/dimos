@@ -32,7 +32,6 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import psutil
-import zenoh
 
 from dimos.constants import LOG_DIR
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
@@ -64,6 +63,8 @@ from dimos.utils.logging_config import set_run_log_dir, setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
 
 if TYPE_CHECKING:
+    import zenoh
+
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
     from dimos.protocol.rpc.zenohrpc import ZenohRPC
 
@@ -431,12 +432,31 @@ def _run_fragment(
             global_overrides={**(payload.global_overrides or {}), **_pins(fragment.run_id, router)},
         )
         with ExitStack() as cleanup:
+            boards = cleanup.enter_context(
+                _run_boards(fragment.run_id, fragment.host_id, payload.other_host_ids)
+            )
+            served: list[CoordinatorRPC] = []
+
+            def stop_served() -> None:
+                for service in served:
+                    service.stop()
+
+            cleanup.callback(stop_served)
+
+            def serve(coordinator: ModuleCoordinator) -> None:
+                service = _serve_run_coordinator(coordinator)
+                if service is not None:
+                    served.append(service)
 
             def on_ready(coordinator: ModuleCoordinator) -> None:
+                if boards is not None:
+                    boards.mark_ready()
                 if payload.serves_coordinator:
-                    served = _serve_run_coordinator(coordinator)
-                    if served is not None:
-                        cleanup.callback(served.stop)
+                    # Outside clients reach the run once every board's modules ran their discovery hooks.
+                    if boards is None:
+                        serve(coordinator)
+                    else:
+                        boards.when_all_ready(lambda: serve(coordinator))
                 ready.send((True, None))
 
             run_coordinator(
@@ -449,10 +469,7 @@ def _run_fragment(
                 remote_module_refs=remote_module_refs,
                 on_ready=on_ready,
                 coordinator_class=HostedModuleCoordinator.for_fragment(
-                    payload.remote_modules,
-                    cleanup.enter_context(
-                        _run_boards(fragment.run_id, fragment.host_id, payload.other_host_ids)
-                    ),
+                    payload.remote_modules, boards
                 ),
             )
     except Exception as exc:
