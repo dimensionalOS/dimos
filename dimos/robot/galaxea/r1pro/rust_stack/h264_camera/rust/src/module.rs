@@ -16,7 +16,7 @@
 
 use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
 use dimos_module::{native_config, Module, Output};
-use tracing::{error, warn};
+use tracing::warn;
 #[cfg(target_os = "linux")]
 use {
     crate::lcm_msgs::builtin_interfaces::Time,
@@ -98,7 +98,7 @@ fn run(config: &Config, output: &Output<CompressedVideo>, runtime: &tokio::runti
         let failure = stream(config, output, runtime, &mut warned);
         // Nothing signals an encoder's recovery, so stop and let the native-module host report the exit.
         if let Failure::Encoder(message) = &failure {
-            error!(device = %config.device, error = %message, "encoder failed; stopping");
+            tracing::error!(device = %config.device, error = %message, "encoder failed; stopping");
             std::process::exit(1);
         }
         if !warned {
