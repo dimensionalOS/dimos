@@ -100,14 +100,30 @@ def export_scene(folder: Path, plan: Path, output: Path) -> None:
 
 
 @real2sim_app.command()
-def verify(output: Path, revision: str) -> None:
+def verify(
+    output: Path,
+    revision: str,
+    g1: bool = typer.Option(
+        False, "--g1", help="Also fit the simulated G1 with hands and sensors at spawn."
+    ),
+) -> None:
     """Check a pinned revision, recompile the sensor and physics scenes and retest gravity."""
     with _errors():
         room = import_module("dimos.perception.survey.room")
         survey = import_module("dimos.simulation.scenes.survey")
-        import_module("dimos.simulation.scenes.surveyed_room").load_room(output, revision)
+        config = import_module("dimos.simulation.scenes.surveyed_room").load_room(output, revision)
         fitted = room.Room.model_validate_json((output / "room.json").read_bytes())
         boxes = survey.geometry(fitted)
         survey.clearances(fitted, boxes)
         checks = survey.inspect(output / "scene.usda", fitted, boxes)
+        if g1:
+            try:
+                plant = import_module("dimos.evals.environments.lib.g1_plant")
+            except ImportError as exc:
+                raise ValueError(
+                    f"The optional G1 check also needs dimos[g1-holosoma]. {exc}"
+                ) from exc
+            checks["g1_spawn"] = plant.check_surveyed_spawn(
+                config, fitted.plan.approach_xy_m[0], fitted.plan.envelope_m
+            )
         typer.echo(json.dumps({"revision": revision, **checks}))

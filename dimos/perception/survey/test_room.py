@@ -237,7 +237,7 @@ def test_pinned_mount_accepts_a_fitting_model_and_refuses_an_oversize_one(
         runtime.load_room(output, "0" * 64)
     revision = sha256(output / "report.json")
     config = runtime.load_room(output, revision)
-    frame = runtime.SurveyedRoom.mounts.spawn.frame
+    frame = runtime.SurveyedRoom.mounts.main.frame
     toy = scene.UsdModel.from_file(scene.TOY)
     fitting = layers.usd_under_namespace(toy.usd.replace("(9, 9, 9)", "(0,0,.12)"), frame)
     world = description.compose_usds([(config.usd.usd, None), (fitting, frame)])
@@ -251,3 +251,28 @@ def test_pinned_mount_accepts_a_fitting_model_and_refuses_an_oversize_one(
     (output / "occupancy.lcm").write_bytes(b"edited")
     with pytest.raises(ValueError, match="Changed occupancy"):
         runtime.load_room(output, revision)
+
+
+@pytest.mark.self_hosted
+def test_g1_must_fit_with_its_grippers_and_sensors(tmp_path: Path, plan: RoomPlan) -> None:
+    simulation = pytest.importorskip("dimos.simulation.scenes.survey")
+    runner = CliRunner()
+    for width in (0.50, 0.8):
+        output = tmp_path / f"g1-{width}"
+        spec = plan.model_copy(update={"envelope_m": (0.8, width, 1.52)})
+        simulation.export_room(fit_room(tmp_path, spec, output), output)
+        revision = sha256(output / "report.json")
+        result = runner.invoke(
+            real2sim_app,
+            ["verify", str(output), revision, "--g1"],
+            catch_exceptions=False,
+        )
+        if width == 0.50:
+            assert result.exit_code != 0
+            assert "attachments" in result.output
+        else:
+            assert result.exit_code == 0, result.output
+            report = json.loads(result.stdout.splitlines()[-1])["g1_spawn"]
+            assert report["parts"].count("Dex1Sim") == 2
+            assert "LivoxSim" in report["parts"] and report["parts"].count("SimCamera") == 3
+            assert report["pelvis_m"][:2] == pytest.approx(plan.approach_xy_m[0])

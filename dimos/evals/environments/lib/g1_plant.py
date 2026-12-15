@@ -36,7 +36,10 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
+from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
+    _robot,
+    unitree_g1_sonic_wbc,
+)
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
@@ -47,12 +50,14 @@ from dimos.sim2.module import SimModule
 from dimos.sim2.mujoco.names import resolve
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import JointTargets
+from dimos.sim2.scene import SimSceneConfig
 from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.simulation.scenes.kitchen_living.room import (
     KitchenLiving,
     ToteScale,
 )
 from dimos.simulation.scenes.procedural import Box
+from dimos.simulation.scenes.surveyed_room import SurveyedRoom
 
 DEX1_PADS = tuple(
     f"main/{side}_hand/finger_{finger}" for side in ("left", "right") for finger in (1, 2)
@@ -430,3 +435,47 @@ def apartment_plant(
         scene=next(part for part in parts if isinstance(part, KitchenLiving)),
         control=coordinator,
     )
+
+
+def check_surveyed_spawn(
+    config: SimSceneConfig, start_xy_m: tuple[float, float], envelope_m: tuple[float, float, float]
+) -> dict[str, Any]:
+    """Compile the G1 and all attachments at the reviewed start, without starting a controller."""
+    blueprint = _robot(
+        simulation=True, policy="holosoma_global_mocap", scene=SurveyedRoom
+    ).solidify(choices={"localization": "truth"})
+    with ExitStack() as resources:
+        parts: list[HardwareModule] = []
+        for atom in blueprint.blueprints:
+            if issubclass(atom.module, HardwareModule):
+                options = {"usd": config.usd} if atom.module is SurveyedRoom else {}
+                part = atom.module(**{**atom.kwargs, **options})
+                resources.callback(part.stop)
+                parts.append(part)
+        world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
+        robots = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
+        backend = MujocoBackend(world, robots)
+        resources.callback(backend.close)
+        model, data = backend.model, backend.data
+        mujoco.mj_forward(model, data)
+        pelvis = data.xpos[model.body("main/pelvis").id]
+        if not np.allclose(pelvis[:2], start_xy_m, rtol=0, atol=1e-5):
+            raise ValueError("G1 pelvis is off the reviewed spawn")
+        # Sim2 checks the body on its direct mount. Include nested tools and sensors too.
+        bodies = _robot_body_ids(model)
+        ids = np.flatnonzero(np.isin(model.geom_bodyid, list(bodies)))
+        rotation = data.geom_xmat[ids].reshape(-1, 3, 3)
+        delta = np.einsum("ijk,ik->ij", rotation, model.geom_aabb[ids, :3])
+        reach = np.einsum("ijk,ik->ij", np.abs(rotation), model.geom_aabb[ids, 3:])
+        centres = data.geom_xpos[ids] + delta - np.array([*start_xy_m, 0.0])
+        low, high = (centres - reach).min(axis=0), (centres + reach).max(axis=0)
+        bounds = np.array(envelope_m) / [2, 2, 1]
+        if not (np.all(low >= [-bounds[0], -bounds[1], 0]) and np.all(high <= bounds)):
+            raise ValueError(f"G1 with attachments exceeds the reviewed envelope: {low} to {high}")
+        return {
+            "parts": [type(p).__name__ for p in parts],
+            "pelvis_m": pelvis.tolist(),
+            "min_m": low.tolist(),
+            "max_m": high.tolist(),
+            "geometries": len(ids),
+        }

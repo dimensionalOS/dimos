@@ -27,7 +27,7 @@ class SurveyedRoom(SimScene):
     """Mount hardware at the reviewed start of a phone-derived workspace."""
 
     config: SimSceneConfig
-    mounts = Mounts("world/spawn")
+    mounts = Mounts(main="world/spawn")
 
 
 def load_room(output: Path, revision: str) -> SimSceneConfig:

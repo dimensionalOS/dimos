@@ -241,8 +241,8 @@ def annotate(folder: Path) -> None:
                 source_name="Pickup bench",
                 destination="drop",
             ),
-            approach_xy_m=[[-1.2, -0.33], [1.1, -0.33]],
-            envelope_m=[0.4, 0.46, 1.35],
+            approach_xy_m=[[-1.2, -0.2], [1.1, -0.2]],
+            envelope_m=[0.8, 0.8, 1.52],
             uncertainty_m=0.012,
             assumptions="Reviewed empty strip. Solid rectangular plinths. Assumed mass, default friction and wall thickness.",
             omissions=[

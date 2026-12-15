@@ -129,7 +129,7 @@ from dimos.simulation.scenes.surveyed_room import SurveyedRoom, load_room
 
 config = load_room(Path("world"), revision)
 scene = SurveyedRoom.blueprint(usd=config.usd)
-mount = SurveyedRoom.mounts.spawn
+mount = SurveyedRoom.mounts.main
 ```
 
 Compose the ordinary simulated hardware on that mount. Its full model
@@ -165,3 +165,44 @@ plane, a wall, two rectangular plinths and a box. The fixture binds the
 highest top to its nearest support. Real site identities require review.
 A failed attempt can be diagnosed from the retained tracks and the
 development overlays. Preserve its result when testing a correction.
+
+## Check an assembled G1 in simulation
+
+Install the additional G1 dependencies in the locked environment. Pass the
+revision printed by export. Only the simulator parts of the G1 blueprint
+are instantiated. This check needs the standard local G1 assets.
+
+```sh
+uv sync --locked --extra scene-video --extra g1-holosoma --python 3.12
+dimos real2sim verify world "$REVISION" --g1
+```
+
+The check compares the simulated pelvis with the reviewed start and the
+bounds of every attached geometry with the declared volume. The reported
+bounds are relative to the spawn floor frame. A body can fit while its
+hands extend beyond the volume. Revisit the approach if clearance fails.
+A static fit leaves balance, reach, controller behavior, grasp, camera
+delivery and localization untested.
+
+## Fixture evidence
+
+On macOS with Python 3.12 the four walkthroughs yielded these maximum
+errors. Length uses the independent segment. Corners compare projected
+geometry with separate pixel labels. Size compares each of the nine box
+dimensions with the generator after export.
+
+| Layout | Registered frames | Length | Corner | Size |
+| --- | ---: | ---: | ---: | ---: |
+| A | 26/26 | 1.884 mm | 1.311 px | 2.50 mm |
+| B | 26/26 | 0.660 mm | 1.467 px | 5.40 mm |
+| C | 22/22 | 2.469 mm | 1.429 px | 3.18 mm |
+| D | 26/26 | 2.386 mm | 1.370 px | 3.07 mm |
+
+A–C informed development. An earlier A fit missed a corner by 6.7 px.
+C initially missed the parcel. D cleared the image and measurement checks
+on its first attempt. The original 0.46 m wide volume failed the G1 test.
+Expanding it left only 9.8 mm of floor margin in A against a required
+24 mm. Moving the fixture route 0.13 m farther inside the observed floor
+allowed the new 0.8 × 0.8 × 1.52 m volume. Each change required a new
+revision. No image, camera or box fit changed for this step. These results
+apply to the synthetic fixtures only.
