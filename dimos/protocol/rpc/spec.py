@@ -15,7 +15,6 @@
 import asyncio
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from functools import partial
 import threading
 from types import MappingProxyType
 from typing import Any, Protocol, overload
@@ -27,9 +26,14 @@ class Empty: ...
 Args = tuple[Sequence[Any], dict[str, Any]]
 
 
+# Where a module takes the calls of web pages, as (method name, WebRpcCall). Python serves
+# it for every method, also those a native process serves: that process cannot read a WebRpcCall.
+WEB_CALL = "_web_call"
+
+
 @dataclass(frozen=True)
 class WebRpcCall:
-    """Unbound page arguments for the method addressed by a native RPC request."""
+    """Unbound page arguments for one method of the module that gets them."""
 
     payload: bytes
     deadline: float  # monotonic clock of the bridge and workers on this host
@@ -125,21 +129,26 @@ class RPCServer(Protocol):
     def serve_module_rpc(
         self, module: RPCInspectable, name: str | None = None, *, skip: Collection[str] = ()
     ) -> None:
-        def invoke(fname: str, /, *args: Any, **kwargs: Any) -> Any:
-            method = getattr(module, fname)
-            if len(args) == 1 and isinstance(args[0], WebRpcCall) and not kwargs:
-                # Only a page call needs the web codec in the module's worker.
-                from dimos.web.relay_bridge.rpc_codec import invoke_web_rpc
-
-                return invoke_web_rpc(method, args[0])
-            return method(*args, **kwargs)
-
-        prefix = name or module.__class__.__name__
-        for fname in module.rpcs:
+        for fname in module.rpcs.keys():
             # Served at the same address by someone else, e.g. a native module's own process.
             if fname in skip:
                 continue
-            self.serve_rpc(partial(invoke, fname), f"{prefix}/{fname}")
+            if not name:
+                name = module.__class__.__name__
+
+            def override_f(*args, fname=fname, **kwargs):  # type: ignore[no-untyped-def]
+                return getattr(module, fname)(*args, **kwargs)
+
+            topic = name + "/" + fname
+            self.serve_rpc(override_f, topic)
+
+        def call_from_page(fname: str, call: WebRpcCall) -> Any:
+            # Only a page call needs the web codec in the module's worker.
+            from dimos.web.relay_bridge.rpc_codec import invoke_web_rpc
+
+            return invoke_web_rpc(getattr(module, fname), call)
+
+        self.serve_rpc(call_from_page, f"{name or module.__class__.__name__}/{WEB_CALL}")
 
 
 class RPCSpec(RPCServer, RPCClient):

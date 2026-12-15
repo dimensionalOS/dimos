@@ -54,7 +54,7 @@ import zenoh.handlers
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.rpc_utils import RemoteError, deserialize_exception
-from dimos.protocol.rpc.spec import Args, RPCClient, WebRpcCall
+from dimos.protocol.rpc.spec import WEB_CALL, Args, RPCClient, WebRpcCall
 from dimos.protocol.rpc.zenohrpc import EXCEPTION_ENCODING, ZenohRPC
 from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge import rpc_codec
@@ -229,8 +229,9 @@ class RpcHandler:
             if method == _LIST_MODULES:
                 self._on_result(call, self._listing())
                 return
-            address = self._resolve(method)
-            arguments: Args = ([WebRpcCall(payload, call.deadline)], {})
+            module, name = self._resolve(method)
+            address = f"{module}/{WEB_CALL}"
+            arguments: Args = ([name, WebRpcCall(payload, call.deadline)], {})
             answered = functools.partial(self._on_result, call)
             gone = _error(
                 call.id, "unknown", "no_answer", "the module went away before it answered"
@@ -262,8 +263,8 @@ class RpcHandler:
         else:
             call.cancel = cancel
 
-    def _resolve(self, method: str) -> str:
-        """The native RPC address of a declared method on this run."""
+    def _resolve(self, method: str) -> tuple[str, str]:
+        """The RPC address of the module of a declared method on this run, and the method's name."""
         instance, _, name = method.rpartition(".")
         with self._lock:
             stale = time.monotonic() - self._listed_at > _LISTING_TTL_S
@@ -275,7 +276,7 @@ class RpcHandler:
             address, rpc_names = module
             if name not in rpc_names:
                 raise RpcRefusedError("unknown_method", f"{instance} has no RPC named {name!r}")
-        return f"{address}/{name}"
+        return address, name
 
     def _listing(self) -> dict[str, list[str]]:
         """What a page gets for the listing: instance name -> RPC names, asked anew."""

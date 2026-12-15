@@ -24,7 +24,7 @@ import pytest
 
 from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.protocol.rpc.rpc_utils import RemoteError
-from dimos.protocol.rpc.spec import Args, RPCClient, WebRpcCall
+from dimos.protocol.rpc.spec import WEB_CALL, Args, RPCClient, WebRpcCall
 from dimos.web.relay_bridge import rpc, rpc_codec
 from dimos.web.relay_bridge.protocol import MAX_RPC_BODY_BYTES, DataFrame, FrameHeader
 from dimos.web.relay_bridge.rpc import RpcHandler
@@ -78,14 +78,15 @@ class FakeRpc(RPCClient):
             if self.modules is not None:
                 cb(self.modules)
             return lambda: None
-        method = name.rsplit("/", 1)[1]
-        (request,) = arguments[0]
+        module, address = name.rsplit("/", 1)
+        assert address == WEB_CALL
+        method, request = arguments[0]
         assert isinstance(request, WebRpcCall)
         result = rpc_codec.invoke_web_rpc(getattr(self.module, method), request)
         if isinstance(result, rpc_codec.RefusedCall):
             cb(result)
             return self._cancel
-        self.calls.append(name)
+        self.calls.append(f"{module}/{method}")
         if method in self.results:
             cb(self.results[method])
         else:

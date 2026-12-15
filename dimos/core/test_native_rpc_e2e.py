@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -28,6 +29,8 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.global_config import global_config
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.transport_factory import rpc_backend
+from dimos.protocol.rpc.spec import WEB_CALL, WebRpcCall
+from dimos.web.relay_bridge import rpc_codec
 
 pytestmark = pytest.mark.native_e2e
 
@@ -177,5 +180,27 @@ def test_another_process_calls_the_rust_module(counter: Counter) -> None:
     try:
         result, _ = client.call_sync("counter/add", ((4,), {}))
         assert result == 4.0
+    finally:
+        client.stop()
+
+
+def test_a_web_page_calls_the_rust_module(counter: Counter) -> None:
+    client = rpc_backend()()
+    client.start()
+
+    def call_from_page(method: str, arguments: object) -> object:
+        call = WebRpcCall(rpc_codec.dumps(arguments), time.monotonic() + 30)
+        result, _ = client.call_sync(f"counter/{WEB_CALL}", ((method, call), {}))
+        return result
+
+    try:
+        assert call_from_page("add", {"amount": 2}) == 2.0
+        assert call_from_page("describe", ["count", 1]) == "count=2.0"
+        refused = call_from_page("add", {"amount": "lots"})
+        assert refused == rpc_codec.RefusedCall(
+            "bad_argument", "amount: expected a number, got a string"
+        )
+        with pytest.raises(RuntimeError, match="out of cheese"):
+            call_from_page("fail", {"message": "out of cheese"})
     finally:
         client.stop()
