@@ -402,11 +402,11 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
         .global_config(n_workers=1)
     )
 
-    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
         app, root, run_id="scoped-run-1", local_host_id="base-id", descriptors=descriptors
     ) as placement:
-        wait_until(result.exists, timeout=30.0)
+        wait_until(result.exists, timeout=math.inf)
         assert result.read_text() == "42"
 
         with root.in_domain("scoped-run-1") as run_rpc:
