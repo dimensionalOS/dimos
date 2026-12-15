@@ -40,14 +40,13 @@ from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.daemon import run_coordinator
 from dimos.core.global_config import global_config
 from dimos.hosted.config import HostConfig
-from dimos.hosted.coordinator import HostedModuleCoordinator
+from dimos.hosted.coordinator import HostedModuleCoordinator, RunBoards
 from dimos.hosted.fragment import HostFragment
 from dimos.hosted.protocol import (
     HOST_CONTROL_RPC_NAME,
     HOST_LIVELINESS_KEY,
     RUN_LIVELINESS_KEY,
     RUN_LOG_KEY,
-    RUN_WIRED_KEY,
     DeploymentState,
     DeploymentStatus,
     HostDescriptor,
@@ -452,9 +451,7 @@ def _run_fragment(
                 coordinator_class=HostedModuleCoordinator.for_fragment(
                     payload.remote_modules,
                     cleanup.enter_context(
-                        _other_hosts_wired(
-                            fragment.run_id, fragment.host_id, payload.other_host_ids
-                        )
+                        _run_boards(fragment.run_id, fragment.host_id, payload.other_host_ids)
                     ),
                 ),
             )
@@ -483,50 +480,18 @@ def _serve_run_coordinator(coordinator: ModuleCoordinator) -> CoordinatorRPC | N
 
 
 @contextmanager
-def _other_hosts_wired(
+def _run_boards(
     run_id: str, host_id: str, other_host_ids: tuple[str, ...]
-) -> Iterator[Callable[[], None] | None]:
-    """Mark this fragment wired, then wait for the run's other fragments: on_system_modules may ask for their streams."""
+) -> Iterator[RunBoards | None]:
+    """The run's other fragments, for discovery to wait on and to stop asking once they leave."""
     if not other_host_ids:
         yield None
         return
-    # The fragment's own session: its config is only known once the build applied the run's pins.
-    configs: list[ZenohConfig] = []
-    tokens: list[zenoh.LivelinessToken] = []
-
-    def barrier() -> None:
-        configs.append(ZenohConfig())
-        liveliness = default_session_pool.acquire(configs[0]).liveliness()
-        tokens.append(
-            liveliness.declare_token(RUN_WIRED_KEY.format(run_id=run_id, host_id=host_id))
-        )
-        waiting = set(other_host_ids)
-        lock = threading.Lock()
-        all_wired = threading.Event()
-
-        def on_token(sample: zenoh.Sample) -> None:
-            if sample.kind != zenoh.SampleKind.PUT:
-                return
-            with lock:
-                waiting.discard(str(sample.key_expr).rsplit("/", 1)[1])
-                if not waiting:
-                    all_wired.set()
-
-        subscriber = liveliness.declare_subscriber(
-            RUN_WIRED_KEY.format(run_id=run_id, host_id="*"), on_token, history=True
-        )
-        try:
-            all_wired.wait()
-        finally:
-            subscriber.undeclare()
-
+    boards = RunBoards(run_id, host_id, other_host_ids)
     try:
-        yield barrier
+        yield boards
     finally:
-        for token in tokens:
-            token.undeclare()
-        for config in configs:
-            default_session_pool.release(config)
+        boards.close()
 
 
 def _pins(run_id: str, router: str | None) -> dict[str, Any]:

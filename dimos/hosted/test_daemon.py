@@ -26,13 +26,17 @@ from pytest_mock import MockerFixture
 
 from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.rpc_client import RPCClient
 from dimos.hosted.config import HostConfig
-from dimos.hosted.daemon import HostDaemon, _other_hosts_wired, _run_fragment, _terminate
+from dimos.hosted.coordinator import RunBoards, _streams_until_gone
+from dimos.hosted.daemon import HostDaemon, _run_boards, _run_fragment, _terminate
 from dimos.hosted.fragment import (
     HostFragment,
     PythonFragmentPayload,
     RemoteModuleReference,
 )
+from dimos.hosted.protocol import run_module_rpc_name
+from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import LOOPBACK_INTERFACE
 
 
@@ -672,13 +676,50 @@ def test_a_shutdown_during_a_start_in_flight_is_prompt_and_leaves_no_fragment(
 def test_a_fragment_starts_its_discovery_only_once_the_other_host_is_wired() -> None:
     wired: list[str] = []
     with (
-        _other_hosts_wired("run-wired", "host-a", ("host-b",)) as host_a_barrier,
-        _other_hosts_wired("run-wired", "host-b", ("host-a",)) as host_b_barrier,
+        _run_boards("run-wired", "host-a", ("host-b",)) as host_a,
+        _run_boards("run-wired", "host-b", ("host-a",)) as host_b,
     ):
-        assert host_a_barrier is not None and host_b_barrier is not None
-        host_a = threading.Thread(target=lambda: (host_a_barrier(), wired.append("host-a passed")))
-        host_a.start()
+        assert host_a is not None and host_b is not None
+        joiner = threading.Thread(target=lambda: (host_a.join(), wired.append("host-a passed")))
+        joiner.start()
         wired.append("host-b wired")
-        host_b_barrier()
-        host_a.join()
+        host_b.join()
+        joiner.join()
     assert wired == ["host-b wired", "host-a passed"]
+
+
+def test_a_stream_list_fetch_ends_when_its_board_leaves_the_run() -> None:
+    asked, release = threading.Event(), threading.Event()
+    board = ZenohRPC()
+    board.start()
+    # The fake board's module takes the question and never answers it.
+    board.serve_rpc(
+        lambda: (asked.set(), release.wait()),
+        run_module_rpc_name("run-leave", "host-b", "silent") + "/get_stream_descriptors",
+    )
+    client = RPCClient(
+        None,
+        None,
+        run_module_rpc_name("run-leave", "host-b", "silent"),
+        ["get_stream_descriptors"],
+    )
+    client.rpc.rpc_timeouts["get_stream_descriptors"] = threading.TIMEOUT_MAX
+    found: list[list[Any]] = []
+    with _run_boards("run-leave", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        host_b = RunBoards("run-leave", "host-b", ("host-a",))
+        joiner = threading.Thread(target=host_b.join)
+        joiner.start()
+        host_a.join()
+        joiner.join()
+        fetch = threading.Thread(
+            target=lambda: found.append(_streams_until_gone(host_a, client, "host-b"))
+        )
+        fetch.start()
+        asked.wait()
+        host_b.close()
+        fetch.join()
+    release.set()
+    client.stop_rpc_client()
+    board.stop()
+    assert found == [[]]
