@@ -62,7 +62,7 @@ CREDENTIALS_PATH = CONFIG_DIR / "credentials"
 
 # The one channel every native process registers on; the launch line hands it to the process.
 REGISTER_CHANNEL = "core/register"
-# What a native module's registration says it is; native/rust/dimos-module/src/rpc.rs writes the same word.
+# What a native module's registration says it is; packages/dimos-core/crates/dimos-module/src/rpc.rs writes the same word.
 MODULE_REGISTRATION_KIND = "module"
 
 # From https://github.com/lcm-proj/lcm.git

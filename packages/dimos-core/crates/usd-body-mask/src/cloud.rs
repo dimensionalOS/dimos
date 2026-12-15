@@ -29,7 +29,7 @@ pub struct PointField {
     pub count: u32,
 }
 
-// The datatype codes are dimos/messages/sensor_msgs/PointField.lcm's constants.
+// The datatype codes are packages/dimos-core/msgs/sensor_msgs/PointField.lcm's constants.
 impl PointField {
     pub const INT8: u8 = 1;
     pub const UINT8: u8 = 2;

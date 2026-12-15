@@ -37,8 +37,9 @@ Modes (exactly one):
                  the same crate graph with the test targets compiled and run
                  inside the derivation. Both check modes ask the workspace for
                  its crates and `git ls-files` for the flakes, not the module
-                 classes, so the shared crates under native/rust are covered
-                 too, and what does not build on this system is not listed.
+                 classes, so the shared crates under packages/dimos-core/crates
+                 are covered too, and what does not build on this system is not
+                 listed.
   --record-links Print `result-symlink store-path` per built module. The
                  publish job stores this in the marker cache entry so consumers
                  can materialise binaries without evaluating anything.

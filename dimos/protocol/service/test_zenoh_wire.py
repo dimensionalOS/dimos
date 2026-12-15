@@ -22,7 +22,15 @@ from dimos.protocol.service.zenohservice import ALL_INTERFACES, ZenohConfig
 
 # One owner for the wire shape. The Rust suite parses these same files into
 # SessionSettings, so a field either side renames fails one of the two suites.
-_GOLDENS = DIMOS_PROJECT_ROOT / "native" / "rust" / "dimos-module" / "tests" / "fixtures"
+_GOLDENS = (
+    DIMOS_PROJECT_ROOT
+    / "packages"
+    / "dimos-core"
+    / "crates"
+    / "dimos-module"
+    / "tests"
+    / "fixtures"
+)
 
 
 def _golden(name: str) -> dict[str, object]:

@@ -52,7 +52,7 @@ _dimos_type_cache: dict[str, type[DimosMsg] | None] = {}
 _lcm_type_cache: dict[str, type[Any]] = {}
 
 # Field name mappings between ROS and LCM (ROS name -> LCM name)
-# This is some mixup in dimos/messages having ROS1 and ROS2 message definitions?
+# This is some mixup in packages/dimos-core/msgs having ROS1 and ROS2 message definitions?
 # Would be good to clarify later, but this works for now
 _ROS_TO_LCM_FIELD_MAP: dict[str, str] = {
     "nanosec": "nsec",  # ROS2 Time.nanosec -> LCM Time.nsec

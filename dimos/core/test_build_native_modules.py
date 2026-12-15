@@ -194,7 +194,7 @@ def test_recorder_is_in_the_publish_manifest() -> None:
         for module in _SCRIPT.discover()
         if module.qualname == "dimos.experimental.memory.rust_recorder.RustRecorderConfig"
     )
-    assert recorder.build_dir == "dimos/experimental/memory/rust"
+    assert recorder.build_dir == "packages/dimos-core/crates/dimos-memory-recorder"
     assert recorder.crate == "dimos-memory-recorder"
 
 

@@ -4,7 +4,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "dimos/experimental/memory/rust",
     "dimos/experimental/memory/transport_recorder",
     "dimos/hardware/sensors/camera/realsense/rust",
     "dimos/hardware/sensors/camera/rockchip_h264/rust",
@@ -30,17 +29,18 @@ members = [
     "dimos/robot/unitree/go2/dds/rust/vendor/cyclonedds-rs",
     "dimos/robot/unitree/go2/dds/rust/vendor/cyclonedds-sys",
     "examples/native-modules/rust",
-    "native/rust/dimos-hardware-loader",
-    "native/rust/dimos-module",
-    "native/rust/dimos-module-macros",
-    "native/rust/dimos-usd",
-    "native/rust/usd-body-mask",
+    "packages/dimos-core/crates/dimos-hardware-loader",
+    "packages/dimos-core/crates/dimos-memory-recorder",
+    "packages/dimos-core/crates/dimos-module",
+    "packages/dimos-core/crates/dimos-module-macros",
+    "packages/dimos-core/crates/dimos-usd",
+    "packages/dimos-core/crates/usd-body-mask",
 ]
 
 # A dependency two or more crates share has its version here.
 [workspace.dependencies]
-dimos-module = { version = "=0.1.0", path = "native/rust/dimos-module" }
-dimos-module-macros = { version = "=0.1.0", path = "native/rust/dimos-module-macros" }
+dimos-module = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module" }
+dimos-module-macros = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module-macros" }
 ahash = "0.8"
 anyhow = "1"
 libc = "0.2"
