@@ -181,3 +181,41 @@ async def test_measured_rim_without_synchronous_jaws_cannot_grant_a_pick(rig):
     await module.handle_depth_image(image)
     assert not output
     assert "out of sync" in module.status()["reason"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("later", [False, True])
+async def test_continuous_calibrated_imu_can_cover_one_lost_scan_at_original_exposure(rig, later):
+    module, clock, output = rig
+    image, root, target = await capture(module)
+    module._lever = np.array([0.01, 0.0, 0.03])
+    force = Rotation.from_quat(tuple(root.orientation)).inv().apply([0, 0, 9.81])
+    stamp = EXPOSURE - 0.08
+    await module.handle_odom(registered(stamp, root))
+    for dt in np.arange(-0.09, 0.02, 0.01):
+        await module.handle_imu(Imu(ts=EXPOSURE + dt, linear_acceleration=Vector3(*force)))
+    if later:
+        await module.handle_odom(registered(EXPOSURE + 0.01, root))
+    await module.handle_depth_image(image)
+    assert len(output) == 1, module.status()
+    assert output[0].ts == image.ts == EXPOSURE
+    np.testing.assert_allclose(output[0].position_m, target, atol=0.003)
+    assert module.status()["inertial_bridges"] == 1
+    assert module._roots.samples[0].ts == stamp
+
+
+@pytest.mark.asyncio
+async def test_prediction_never_hides_discontinuity_or_conflicting_acceleration(rig):
+    module, _, _ = rig
+    image, root, _ = await capture(module)
+    module._lever = np.zeros(3)
+    await module.handle_odom(registered(EXPOSURE - 0.08, root))
+    await module.handle_depth_image(image)
+    with pytest.raises(ValueError, match="gyro history"):
+        module._camera_root(EXPOSURE)
+    for dt in np.arange(-0.09, 0.02, 0.01):
+        await module.handle_imu(Imu(ts=EXPOSURE + dt))
+    with pytest.raises(ValueError, match="disagrees"):
+        module._camera_root(EXPOSURE)
+    with pytest.raises(ValueError, match="deadline"):
+        module._camera_root(EXPOSURE + 0.03)

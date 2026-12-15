@@ -40,6 +40,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.perception.localize.rim import RimTracker
 from dimos.robot.unitree.g1.body_sim import G1_CAMERA, G1BodySimConfig
+from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE
 from dimos.robot.unitree.g1.lio import (
     WAIST_JOINTS,
     OdometryHistory,
@@ -129,6 +130,7 @@ class OnboardWorkspace(Module):
         self._last_stamp = 0.0
         self._longest_gap = 0.0
         self._last_age = 0.0
+        self._inertial_bridges = 0
         self._changed = False
 
     def _reject(self, reason: str) -> None:
@@ -274,18 +276,36 @@ class OnboardWorkspace(Module):
     def _camera_root(self, stamp: float) -> Pose:
         current = self._roots.samples[-1]
         if stamp <= current.ts:
-            return self._roots.at(stamp)
-        # One scan plus its delivery time. A missed scan never extends the
-        # controller's localization deadline or turns into a new root fix.
-        if stamp - current.ts > 0.065:
-            raise ValueError("No recent LiDAR fix at depth capture")
+            try:
+                return self._roots.at(stamp)
+            except ValueError:
+                # If a later scan arrived while waiting for waist feedback,
+                # use the same causal IMU window as for an in-order exposure.
+                prior = next((fix for fix in reversed(self._roots.samples) if fix.ts < stamp), None)
+                if self._lever is None or prior is None:
+                    raise
+                current = prior
+        elapsed = stamp - current.ts
         if self._lever is None:
+            # No calibrated accelerometer transform. Keep the original
+            # one-scan limit on velocity-only prediction.
+            if elapsed > self._roots.maximum_gap:
+                raise ValueError("No recent LiDAR fix at depth capture")
             delta = self._gyro.rotation(current.ts, stamp)
             position, orientation = predict_root(current, stamp, delta)
         else:
+            # Only simulation supplies the measured IMU lever arm today.
+            # Reconstruct the *exposure*, never publish a new LiDAR fix.
             position, _, orientation = self._gyro.propagate(
-                current, stamp, self._lever, max_age=0.065
+                current, stamp, self._lever, max_age=MAX_AGE
             )
+            if elapsed > self._roots.maximum_gap:
+                # Require consistent short-term translation during a missing
+                # scan. A rapid acceleration must wait for a measured fix.
+                steady, _ = predict_root(current, stamp, Rotation.identity())
+                if np.linalg.norm(position - steady) > 0.01:
+                    raise ValueError("Inertial bridge disagrees with pelvis velocity by over 10 mm")
+                self._inertial_bridges += 1
         return Pose(position=position, orientation=orientation.as_quat())
 
     def _measure(self, image: Image, root: Pose) -> WorkspaceEstimate:
@@ -325,6 +345,7 @@ class OnboardWorkspace(Module):
             "rejections": dict(self._rejections),
             "seen": self._received,
             "loads": self._published,
+            "inertial_bridges": self._inertial_bridges,
             "max_gap_s": self._longest_gap,
             "last_processing_age_s": self._last_age,
             "last_load_age_s": time.time() - self._last_stamp if self._last_stamp else None,
