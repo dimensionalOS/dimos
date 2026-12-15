@@ -43,6 +43,7 @@ from dimos.robot.manipulators.arx_x5.config import (
     DUAL_X5_SIDES,
     X5_GRASP_FRAME_TO_TCP,
     X5_GRIPPER_SWEEP_VOLUME,
+    X5_JOINT_SPEED_RAD_S,
     dual_x5_coordinator_connection,
     dual_x5_model_config,
 )
@@ -82,7 +83,14 @@ def dual_x5_coordinator() -> MetaBlueprint:
             # can step slower than that; only a longer gap is a stall.
             reading_timeout_s=5.0,
             tasks=[
-                joint_trajectory_task([f"arm/{joint}" for joint in DUAL_X5_ARM_JOINTS]),
+                joint_trajectory_task(
+                    [f"arm/{joint}" for joint in DUAL_X5_ARM_JOINTS],
+                    # The task holds a joint to 1 rad/s unless told the arm's limit: a
+                    # trajectory planned faster would play back slower than planned.
+                    velocity_limits=dict.fromkeys(
+                        [f"arm/{joint}" for joint in DUAL_X5_ARM_JOINTS], X5_JOINT_SPEED_RAD_S
+                    ),
+                ),
                 *[
                     TaskConfig(
                         name=DUAL_X5_GRIPPER_TASKS[f"{side}_manipulator"],
