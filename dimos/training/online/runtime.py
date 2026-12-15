@@ -572,7 +572,7 @@ class OnlineChunkRuntime:
                         "model_type": type(self.model).__name__,
                         "model": trainable,
                         "optimizers": optimizers,
-                        "updates": self.updates,
+                        "updates": int(self.updates),
                         "norm": self.norm,
                         "spec": self.spec,
                     }
@@ -595,7 +595,9 @@ class OnlineChunkRuntime:
             return False
         skip_optimizers = self.frozen or weights_only_init
         map_location: torch.device | str = "cpu" if skip_optimizers else self.train_device
-        ckpt = torch.load(path, map_location=map_location, weights_only=False)
+        ckpt = torch.load(path, map_location=map_location, weights_only=True)
+        if not isinstance(ckpt, dict):
+            raise ValueError(f"invalid checkpoint payload in {path}: expected dict")
         model_state = ckpt["model"] if "model" in ckpt else ckpt
         with self.gpu_lock:
             self.model.load_trainable_state_dict(model_state)

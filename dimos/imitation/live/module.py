@@ -198,7 +198,7 @@ class LiveImitationConfig(ModuleConfig):
     def _validate_chunk_schedule(self) -> LiveImitationConfig:
         if self.execute > self.chunk:
             raise ValueError(f"execute ({self.execute}) must be <= chunk ({self.chunk})")
-        if self.prefetch >= self.chunk:
+        if self.prefetch is not None and self.prefetch >= self.chunk:
             raise ValueError(f"prefetch ({self.prefetch}) must be < chunk ({self.chunk})")
         return self
 

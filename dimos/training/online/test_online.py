@@ -188,7 +188,7 @@ def test_frozen_base_residual_model_starts_at_base_and_checkpoints_only_residual
         stats = runtime.train_block(updates=2)
         assert stats is not None and stats["updates"] == 2
         ckpt = runtime.save_checkpoint(tmp_path)
-        payload = torch.load(ckpt, map_location="cpu", weights_only=False)
+        payload = torch.load(ckpt, map_location="cpu", weights_only=True)
         assert set(payload["model"].keys()) == {"residual_stem", "residual_head", "qpos_to_act"}
         # Snapshot helper and CPU half=False wire pack must not alias live tensors.
         from dimos.training.online.runtime import _pack_state_for_wire, _snapshot_cpu
@@ -363,6 +363,12 @@ def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(
         run_dir_2.mkdir()
         (run_dir_2 / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
         (run_dir_2 / "norm.json").write_text(json.dumps(norm), encoding="utf-8")
+        fresh_frozen_src = build_learner("residual", spec, norm, local_cfg)
+        assert isinstance(fresh_frozen_src, OnlineChunkRuntime)
+        try:
+            fresh_frozen_src.save_checkpoint(run_dir_2)
+        finally:
+            fresh_frozen_src.close()
         srv_restarted = LiveLearnerServer(
             LearnerConfig(
                 run_dir=run_dir_2,
@@ -406,6 +412,10 @@ def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(
             srv_restarted.stop()
         if srv_restarted_thread is not None:
             srv_restarted_thread.join(timeout=5.0)
+    leaked_handlers = [
+        thr.name for thr in threading.enumerate() if thr.is_alive() and "_handle_client" in thr.name
+    ]
+    assert leaked_handlers == [], f"leaked client handler threads: {leaked_handlers}"
 
 
 def test_frozen_base_residual_keeps_module_base_in_eval_mode_during_training() -> None:
@@ -892,7 +902,7 @@ def test_online_chunk_runtime_frozen_skips_backward_and_optimizers(
         saved_frozen_dir = tmp_path / "frozen_saved"
         saved_frozen_dir.mkdir()
         saved_frozen_ckpt = frozen_runtime.save_checkpoint(saved_frozen_dir)
-        saved_payload = torch.load(saved_frozen_ckpt, map_location="cpu", weights_only=False)
+        saved_payload = torch.load(saved_frozen_ckpt, map_location="cpu", weights_only=True)
         assert saved_payload["optimizers"] == {}
         assert saved_payload["updates"] == 2
     finally:
