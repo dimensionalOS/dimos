@@ -49,14 +49,22 @@ class FakeZenoh(Zenoh):
     def __init__(self) -> None:
         self.keys: list[str] = []
         self.subscribed_all = False
+        self.subscribe_all_prefix: str | None = None
         self.keyed: list[str] = []
 
     def subscribe(self, topic: Any, callback: Any) -> Any:
         self.keys.append(topic.key_expr)
         return lambda: None
 
-    def subscribe_all(self, callback: Any, keyed: Mapping[str, Any] | None = None) -> Any:
+    def subscribe_all(
+        self,
+        callback: Any,
+        keyed: Mapping[str, Any] | None = None,
+        *,
+        prefix: str | None = None,
+    ) -> Any:
         self.subscribed_all = True
+        self.subscribe_all_prefix = prefix
         self.keyed = list(keyed or {})
         return lambda: None
 
@@ -78,7 +86,7 @@ def make_bridge() -> Iterator[Callable[..., RerunBridgeModule]]:
 
 def test_named_topics_become_one_key_each(make_bridge: Callable[..., RerunBridgeModule]) -> None:
     pubsub = FakeZenoh()
-    make_bridge(topics=["tf", "/local_map"])._subscribe(pubsub)
+    make_bridge(topics=["tf", "/local_map"], g=GlobalConfig(domain_id=""))._subscribe(pubsub)
     # The trailing wildcard is the key's type segment, resolved per sample.
     assert pubsub.keys == ["dimos/tf/*", "dimos/local_map/*"]
     assert not pubsub.subscribed_all
@@ -102,12 +110,20 @@ def test_another_domains_keys_land_on_the_plain_entity(
     assert make_bridge()._get_entity_path(topic) == "world/map_regions"
 
 
-def test_no_topics_keeps_the_firehose(make_bridge: Callable[..., RerunBridgeModule]) -> None:
+def test_no_topics_scopes_firehose_to_the_runs_domain(
+    make_bridge: Callable[..., RerunBridgeModule],
+) -> None:
     pubsub = FakeZenoh()
-    make_bridge()._subscribe(pubsub)
+    make_bridge(g=GlobalConfig(domain_id="worktree-a"))._subscribe(pubsub)
     assert pubsub.subscribed_all
+    assert pubsub.subscribe_all_prefix == "dimos-domains/worktree-a/"
     assert pubsub.keys == []
     assert pubsub.keyed == []
+
+    all_pubsub = FakeZenoh()
+    make_bridge(g=GlobalConfig(domain_id="worktree-a"), all_domains=True)._subscribe(all_pubsub)
+    assert all_pubsub.subscribed_all
+    assert all_pubsub.subscribe_all_prefix is None
 
 
 def test_the_firehose_takes_keyed_renderers_per_seq(

@@ -333,7 +333,7 @@ def test_run_fragment_runs_the_payload_through_run_coordinator(
 
     built_blueprint, built_config = run.call_args.args
     built_config.assert_matches(built_blueprint)
-    assert built_config.global_config["zenoh_domain"] == "20260101-000000-abcd-daemon"
+    assert built_config.global_config["domain_id"] == "20260101-000000-abcd-daemon"
     assert built_config.global_config["zenoh_mode"] == "client"
     assert run.call_args.kwargs["run_id"] == fragment.run_id
     assert run.call_args.kwargs["log_dir"] == tmp_path
@@ -476,7 +476,11 @@ def test_a_run_stops_once_its_root_is_gone(host_setup: dict[str, Any], tmp_path:
     with daemon.serve():
         pool = ZenohSessionPool()
         root = ZenohRPC(
-            session_pool=pool, mode="client", connect=[daemon.client_endpoint], multicast=False
+            session_pool=pool,
+            domain="",
+            mode="client",
+            connect=[daemon.client_endpoint],
+            multicast=False,
         )
         root.start()
         # Held for the block: a dropped token is undeclared at once.
@@ -586,7 +590,11 @@ def test_a_run_stops_once_its_root_is_gone_across_linked_routers(
     with edge.serve(), base.serve():
         pool = ZenohSessionPool()
         root = ZenohRPC(
-            session_pool=pool, mode="client", connect=[base.client_endpoint], multicast=False
+            session_pool=pool,
+            domain="",
+            mode="client",
+            connect=[base.client_endpoint],
+            multicast=False,
         )
         root.start()
         token = root.session.liveliness().declare_token(RUN_LIVELINESS_KEY.format(run_id="run-1"))
@@ -651,7 +659,11 @@ def test_a_shutdown_during_a_start_in_flight_is_prompt_and_leaves_no_fragment(
     pool = ZenohSessionPool()
     with daemon.serve():
         root = ZenohRPC(
-            session_pool=pool, mode="client", connect=[daemon.client_endpoint], multicast=False
+            session_pool=pool,
+            domain="",
+            mode="client",
+            connect=[daemon.client_endpoint],
+            multicast=False,
         )
         root.start()
         client = HostClient(root, "host-1", timeout=60.0)

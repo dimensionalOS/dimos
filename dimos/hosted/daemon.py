@@ -131,8 +131,11 @@ class HostDaemon:
         from dimos.protocol.rpc.zenohrpc import ZenohRPC
 
         # connect_timeout 0: zenoh dials the connect routers itself, before and after any loss.
+        # domain "": the Host control plane is shared across all runs (matching dimos/hosts/*/live),
+        # unaffected by any DIMOS_DOMAIN_ID / ZENOH_DOMAIN in the Host's environment.
         rpc = ZenohRPC(
             session_pool=self._pool,
+            domain="",
             mode="router",
             listen=self.listen,
             connect=self.connect,
@@ -521,7 +524,7 @@ def _run_boards(
 
 def _pins(run_id: str, router: str | None) -> dict[str, Any]:
     """Globals every fragment of a run gets last: zenoh in the run's domain, via its Host."""
-    pins: dict[str, Any] = {"transport": "zenoh", "zenoh_domain": run_id}
+    pins: dict[str, Any] = {"transport": "zenoh", "domain_id": run_id}
     if router is not None:
         pins.update(
             zenoh_mode="client", zenoh_connect=router, zenoh_multicast=False, zenoh_scouting=False

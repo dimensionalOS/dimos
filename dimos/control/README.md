@@ -380,7 +380,7 @@ reads `/g1/joints`, and the Go2 controller blueprints pin the connection's
 
 The G1 replay script follows the same transport settings as the coordinator.
 Use the same `DIMOS_TRANSPORT` in both processes (default `zenoh`, or `lcm`)
-and, when using a Zenoh domain, the same `ZENOH_DOMAIN`.
+and the same `DIMOS_DOMAIN_ID` (or run both from the same workspace directory).
 
 ### Unitree connection boundary
 
