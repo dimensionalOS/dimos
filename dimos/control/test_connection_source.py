@@ -237,6 +237,85 @@ def test_a_position_outside_its_limit_is_refused_and_the_holds_kept() -> None:
     assert source.command({}) == {f"{J1}/position": 0.4, f"{J2}/position": 0.1}
 
 
+def test_an_out_of_bounds_joint_may_recover_inward_but_not_move_further_out() -> None:
+    """A joint pushed past its model limit by hand may hold or step back toward
+    its limit while still measured out of bounds, never further out."""
+    source = arm_at(1.3, -1.2)
+
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J1: (1.35, ControlMode.POSITION)})
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J2: (-1.25, ControlMode.POSITION)})
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J1: (-1.3, ControlMode.POSITION)})
+
+    # Holding where it sits and stepping inward are accepted.
+    assert source.command({J1: (1.3, ControlMode.POSITION), J2: (-1.1, ControlMode.POSITION)}) == {
+        f"{J1}/position": 1.3,
+        f"{J2}/position": -1.1,
+    }
+    # Still out of bounds: moving further out than live measured is refused, stepping inward works.
+    source.on_message("joint_state", reading(1.20, -0.9))
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J1: (1.25, ControlMode.POSITION)})
+    assert source.command({J1: (1.15, ControlMode.POSITION)})[f"{J1}/position"] == 1.15
+    # Once feedback is back inside [-1, 1], any out-of-bounds target is refused even with out-of-bounds hold.
+    source.on_message("joint_state", reading(0.95, -0.9))
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J1: (1.05, ControlMode.POSITION)})
+    assert source.command({J1: (0.95, ControlMode.POSITION)})[f"{J1}/position"] == 0.95
+
+
+def test_stale_feedback_does_not_unlock_out_of_bounds_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+
+    # Fresh out-of-bounds feedback allows inward recovery; once stale past timeout, recovery is refused.
+    source = arm(timeout=TIMEOUT)
+    source.on_message("joint_state", reading(1.3, 0.0))
+    clock[0] += TIMEOUT * 0.5
+    assert source.command({J1: (1.25, ControlMode.POSITION)})[f"{J1}/position"] == 1.25
+
+    clock[0] += TIMEOUT + 0.01
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J1: (1.20, ControlMode.POSITION)})
+
+    # Without any prior hold, stale measured feedback also refuses out-of-bounds recovery.
+    unheld = arm(timeout=TIMEOUT)
+    unheld.on_message("joint_state", reading(1.3, 0.0))
+    clock[0] += TIMEOUT + 0.01
+    with pytest.raises(ValueError, match="outside"):
+        unheld.command({J1: (1.25, ControlMode.POSITION)})
+
+    # Dropping holds also invalidates cached feedback for out-of-bounds recovery until new readings arrive.
+    dropped = arm(timeout=TIMEOUT)
+    dropped.on_message("joint_state", reading(1.3, 0.0))
+    dropped.drop_holds()
+    with pytest.raises(ValueError, match="outside"):
+        dropped.command({J1: (1.25, ControlMode.POSITION)})
+
+
+def test_idle_clamped_hold_updates_stored_hold_to_clamped_value() -> None:
+    # First idle hold on an out-of-bounds reading clamps and stores the clamped bound.
+    source = arm_at(1.3, -1.2)
+    assert source.command({}) == {f"{J1}/position": 1.0, f"{J2}/position": -1.0}
+    assert source._holds == {J1: 1.0, J2: -1.0}
+
+    # An idle tick after an accepted out-of-bounds recovery command also updates _holds to the clamped bound.
+    recovering = arm_at(1.3, -1.2)
+    assert recovering.command(
+        {J1: (1.25, ControlMode.POSITION), J2: (-1.15, ControlMode.POSITION)}
+    ) == {
+        f"{J1}/position": 1.25,
+        f"{J2}/position": -1.15,
+    }
+    assert recovering._holds == {J1: 1.25, J2: -1.15}
+    assert recovering.command({}) == {f"{J1}/position": 1.0, f"{J2}/position": -1.0}
+    assert recovering._holds == {J1: 1.0, J2: -1.0}
+
+
 def test_velocity_winners_then_hold_where_each_joint_stopped() -> None:
     source = arm_at(0.3, -0.2)
     source.command({J1: (0.1, ControlMode.POSITION)})

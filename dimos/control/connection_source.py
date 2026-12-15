@@ -42,6 +42,7 @@ from dimos.control.contract.convert import (
 )
 from dimos.control.contract.keys import SEPARATOR, Interface, Key
 from dimos.control.contract.limits import Limits, limits as limits_of
+from dimos.control.contract.validate import recovering_toward_limit
 from dimos.control.task import ControlMode, JointStateSnapshot, MotorCommand
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -419,52 +420,70 @@ class ConnectionSource:
                 its holds are left as they were.
         """
         interfaces = {name: _INTERFACE_BY_MODE.get(mode) for name, (_, mode) in winners.items()}
-        # Check every task value first: the connection module refuses the
-        # whole message if one is out of range, so no hold may change unless
-        # all of them are sendable.
         joints = {joint.name: joint for joint in self._joints}
-        for name, (value, _) in winners.items():
-            if name not in joints:
-                raise ValueError(f"Unknown joint {name}")
-            joint = joints[name]
-            if isinstance(value, MotorCommand):
-                raise ValueError(f"{name}: {self._robot!r} takes no MOTOR_COMMAND output")
-            interface = interfaces[name]
-            if interface is None or interface not in joint.command_keys:
-                raise ValueError(f"{joint.name} cannot be told its {interface}")
-            if not math.isfinite(value):
-                raise ValueError(f"{name} told {value}, not a finite speed")
-            limit = self._limits[joint.command_keys[interface]]
-            if not limit.clamp and not _within(value, limit):
-                raise ValueError(f"{joint.name} told {value}, outside {limit.lo}..{limit.hi}")
+        now = time.monotonic()
         with self._lock:
             latest = self._latest
-            if self._resumed:
+            resumed = self._resumed
+            joint_receipt = self._port_receipts.get(JOINT_STATE)
+            joint_state_fresh = (
+                not self._restart
+                and joint_receipt is not None
+                and now - joint_receipt <= self._timeout
+            )
+            # Check every task value first: the connection module refuses the
+            # whole message if one is out of range, so no hold may change unless
+            # all of them are sendable.
+            for name, (value, _) in winners.items():
+                if name not in joints:
+                    raise ValueError(f"Unknown joint {name}")
+                joint = joints[name]
+                if isinstance(value, MotorCommand):
+                    raise ValueError(f"{name}: {self._robot!r} takes no MOTOR_COMMAND output")
+                interface = interfaces[name]
+                if interface is None or interface not in joint.command_keys:
+                    raise ValueError(f"{joint.name} cannot be told its {interface}")
+                if not math.isfinite(value):
+                    raise ValueError(f"{name} told {value}, not a finite speed")
+                limit = self._limits[joint.command_keys[interface]]
+                if not limit.clamp and not _within(value, limit):
+                    pos_key = joint.state_keys.get(Interface.POSITION)
+                    measured = (
+                        latest.get(pos_key) if joint_state_fresh and pos_key is not None else None
+                    )
+                    held = None if resumed or not joint_state_fresh else self._holds.get(joint.name)
+                    if interface != Interface.POSITION or not recovering_toward_limit(
+                        value, limit, measured, held
+                    ):
+                        raise ValueError(
+                            f"{joint.name} told {value}, outside {limit.lo}..{limit.hi}"
+                        )
+            if resumed:
                 self._holds.clear()
             self._resumed = False
-        values: Values = {}
-        for joint in self._joints:
-            if joint.name in winners:
-                interface = interfaces[joint.name]
-                assert interface is not None
-                value, _ = winners[joint.name]
-                assert not isinstance(value, MotorCommand)
-                limit = self._limits[joint.command_keys[interface]]
-                if limit.clamp:
-                    assert limit.lo is not None and limit.hi is not None
-                    value = max(limit.lo, min(value, limit.hi))
-                values[joint.command_keys[interface]] = value
-                if interface == Interface.POSITION:
-                    self._holds[joint.name] = value
-                else:
-                    self._holds.pop(joint.name, None)
-                continue
-            velocity_key = joint.command_keys.get(Interface.VELOCITY)
-            hold = self._hold(joint, latest)
-            if hold is not None:
-                values[joint.command_keys[Interface.POSITION]] = hold
-            elif velocity_key is not None:
-                values[velocity_key] = 0.0
+            values: Values = {}
+            for joint in self._joints:
+                if joint.name in winners:
+                    interface = interfaces[joint.name]
+                    assert interface is not None
+                    value, _ = winners[joint.name]
+                    assert not isinstance(value, MotorCommand)
+                    limit = self._limits[joint.command_keys[interface]]
+                    if limit.clamp:
+                        assert limit.lo is not None and limit.hi is not None
+                        value = max(limit.lo, min(value, limit.hi))
+                    values[joint.command_keys[interface]] = value
+                    if interface == Interface.POSITION:
+                        self._holds[joint.name] = value
+                    else:
+                        self._holds.pop(joint.name, None)
+                    continue
+                velocity_key = joint.command_keys.get(Interface.VELOCITY)
+                hold = self._hold(joint, latest)
+                if hold is not None:
+                    values[joint.command_keys[Interface.POSITION]] = hold
+                elif velocity_key is not None:
+                    values[velocity_key] = 0.0
         return values
 
     def command_messages(self, values: Mapping[str, float], ts: float) -> list[PortMessage]:
@@ -505,12 +524,12 @@ class ConnectionSource:
             if measured_key not in latest:
                 return None
             held = latest[measured_key]
-            self._holds[joint.name] = held
         limit = joint.position_limit
         if limit.lo is not None:
             held = max(held, limit.lo)
         if limit.hi is not None:
             held = min(held, limit.hi)
+        self._holds[joint.name] = held
         return held
 
 

@@ -115,3 +115,80 @@ def test_one_refused_value_refuses_the_whole_command() -> None:
     assert isinstance(result, Rejected)
     result = validate_command({"arm/joint1/position": 0.1, "arm/joint1/effort": 1.0}, ARM)
     assert isinstance(result, Rejected)
+
+
+def test_out_of_bounds_position_allows_hold_and_inward_recovery_only() -> None:
+    measured_high = {"arm/joint1/position": 3.4}
+    # Holding at or stepping inward from measured overtravel is allowed.
+    assert validate_command(
+        {"arm/joint1/position": 3.4}, ARM, measured=measured_high
+    ) == CommandBatch(values={"arm/joint1/position": 3.4}, clamped=())
+    assert validate_command(
+        {"arm/joint1/position": 3.25}, ARM, measured=measured_high
+    ) == CommandBatch(values={"arm/joint1/position": 3.25}, clamped=())
+    # Stepping further outward is still rejected.
+    outward = validate_command({"arm/joint1/position": 3.45}, ARM, measured=measured_high)
+    assert isinstance(outward, Rejected)
+    # Outward past measured is rejected even if previous was higher.
+    outward_past_measured = validate_command(
+        {"arm/joint1/position": 3.30},
+        ARM,
+        measured={"arm/joint1/position": 3.25},
+        previous={"arm/joint1/position": 3.40},
+    )
+    assert isinstance(outward_past_measured, Rejected)
+    # Once measured is back in-bounds, out-of-bounds targets are rejected even with out-of-bounds previous.
+    reentered_high = validate_command(
+        {"arm/joint1/position": 3.20},
+        ARM,
+        measured={"arm/joint1/position": 3.10},
+        previous={"arm/joint1/position": 3.25},
+    )
+    assert isinstance(reentered_high, Rejected)
+    reentered_low = validate_command(
+        {"arm/joint1/position": -3.20},
+        ARM,
+        measured={"arm/joint1/position": -3.10},
+        previous={"arm/joint1/position": -3.25},
+    )
+    assert isinstance(reentered_low, Rejected)
+    # When measured is None, strictly inward steps from an out-of-bounds previous are allowed.
+    assert validate_command(
+        {"arm/joint1/position": 3.20},
+        ARM,
+        measured=None,
+        previous={"arm/joint1/position": 3.25},
+    ) == CommandBatch(values={"arm/joint1/position": 3.20}, clamped=())
+    assert validate_command(
+        {"arm/joint1/position": -3.20},
+        ARM,
+        measured=None,
+        previous={"arm/joint1/position": -3.25},
+    ) == CommandBatch(values={"arm/joint1/position": -3.20}, clamped=())
+    stalled_without_measured = validate_command(
+        {"arm/joint1/position": 3.25},
+        ARM,
+        measured=None,
+        previous={"arm/joint1/position": 3.25},
+    )
+    assert isinstance(stalled_without_measured, Rejected)
+    # Non-finite measured or previous values never unlock out-of-bounds recovery.
+    nonfinite_measured = validate_command(
+        {"arm/joint1/position": 3.20},
+        ARM,
+        measured={"arm/joint1/position": math.inf},
+        previous={"arm/joint1/position": 3.30},
+    )
+    assert isinstance(nonfinite_measured, Rejected)
+    nonfinite_previous = validate_command(
+        {"arm/joint1/position": 3.20},
+        ARM,
+        measured=None,
+        previous={"arm/joint1/position": math.inf},
+    )
+    assert isinstance(nonfinite_previous, Rejected)
+    # Velocity interface never uses position recovery.
+    vel_rejected = validate_command(
+        {"arm/joint1/velocity": 1.5}, ARM, measured={"arm/joint1/velocity": 2.0}
+    )
+    assert isinstance(vel_rejected, Rejected)
