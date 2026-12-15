@@ -25,7 +25,7 @@
   };
 
   outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
-    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
+    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         name = "dimos-r1pro-canfd";

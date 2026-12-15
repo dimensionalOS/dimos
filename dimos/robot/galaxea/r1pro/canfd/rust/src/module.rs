@@ -233,8 +233,6 @@ fn odometry_message(config: &Config, odometry: &WheelOdometry) -> Odometry {
     }
 }
 
-// Off Linux nothing reads the bus, so the feedback outputs are never published.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Module)]
 #[module(setup = start)]
 pub struct R1ProCanFd {

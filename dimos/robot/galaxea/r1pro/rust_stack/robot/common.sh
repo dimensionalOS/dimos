@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Shared by r1_rust_on.sh / r1_rust_off.sh (sourced, robot side). Paths follow build_prebuilt.js's staging.
+
+# Sourced on the robot by r1_rust_on.sh / r1_rust_off.sh; paths follow build_prebuilt.js's staging.
 set -euo pipefail
 STACK=${R1PRO_RUST_STACK:-$HOME/.dimos/rust_stack}
 CURRENT=$STACK/current
