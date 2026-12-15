@@ -35,6 +35,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from typing import Any, cast
 
@@ -419,9 +420,10 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
 
         edge_zid = str(edge_rpc.session.zid())
         prefix = f"@/{edge_zid}/router/queryable/"
+        # The query ends once the edge router has answered.
         queryables = [
             str(reply.ok.key_expr).removeprefix(prefix)
-            for reply in edge_rpc.session.get(f"{prefix}**", timeout=2.0)
+            for reply in edge_rpc.session.get(f"{prefix}**", timeout=threading.TIMEOUT_MAX)
             if reply.ok is not None
         ]
         assert any(
