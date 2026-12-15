@@ -18,8 +18,23 @@ Use a separate configured transport bus from any interactive stack. No changes
 are made to the generic evaluator, transport, coordinator or arm blueprint.
 """
 
-from dimos.evals.environments.arm_transfer import ArmTransferEnvironment, grade_arm_transfer
+from dataclasses import replace
+import json
+from pathlib import Path
+import tempfile
+
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
+
+from dimos.autoresearch.artifact import RuntimeRequirements, pack_candidate
+from dimos.evals.agents.raw_arm import RUNTIME, ArmCandidate, arm_contract, candidate_config
+from dimos.evals.autoresearch import Development, Practice, Proposal
+from dimos.evals.environments.arm_transfer import (
+    ArmTransferEnvironment,
+    check_target,
+    grade_arm_transfer,
+)
 from dimos.evals.types import EvalCase
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.robot.manipulators.xarm.config import XARM7_SIM_PATH
 
 # V1's two failing nominal poses penetrate the basket by 10 and 20 mm.
@@ -53,3 +68,106 @@ SUITE = [
     )
     for index, target in enumerate(targets)
 ]
+
+
+class Target(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    body: str = Field(min_length=1)
+    target: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+
+
+def load_cases(data: bytes) -> list[EvalCase]:
+    """Change the physical task while keeping the existing blueprint and grader."""
+    plan = TypeAdapter(dict[str, list[Target]]).validate_json(data)
+    if set(plan) != {"dev", "heldout"} or not all(plan.values()):
+        raise ValueError("Require development and reserved arm targets")
+    seen = set()
+    result = []
+    template = SUITE[0]
+    assert isinstance(template.environment, ArmTransferEnvironment)
+    for split, goals in plan.items():
+        for i, goal in enumerate(goals):
+            if goal in seen:
+                raise ValueError("Repeated arm target")
+            seen.add(goal)
+            cfg = template.environment.config.model_copy(
+                update={"body": goal.body, "target": goal.target, "tracked_bodies": (goal.body,)}
+            )
+            check_target(cfg)
+            result.append(
+                replace(
+                    template,
+                    id=f"arm_{split}_{i}_{goal.body}",
+                    inputs=f"Pick {goal.body}, place it at the declared target, open and retract.",
+                    environment=ArmTransferEnvironment(**cfg.model_dump()),
+                    tags=frozenset({"xarm", split}),
+                )
+            )
+    return result
+
+
+def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> Proposal | None:
+    """Use recorded object motion to separate missed lifts from transport failures."""
+    program = ArmCandidate()
+    reason = "Start from the installed cylinder program on the declared targets."
+    if history:
+        if len(history) >= 3:
+            return None
+        parent = max(history, key=lambda h: sum(t.score for t in h.trials))
+        with candidate_config(parent.artifact) as candidate:
+            program = candidate
+        lifted = []
+        for row in parent.trials:
+            if row.score:
+                continue
+            files = row.evidence["artifacts"]
+            assert isinstance(files, dict)
+            task, record = files["task"], files["recording"]
+            assert isinstance(task, dict) and isinstance(record, dict)
+            assert isinstance(task["path"], str) and isinstance(record["path"], str)
+            body = json.loads(Path(task["path"]).read_bytes())["body"]
+            with SqliteStore(path=Path(record["path"]), read_only=True) as store:
+                z = [
+                    pose.translation.z
+                    for sample in store.streams["body_poses"]
+                    for pose in sample.data.transforms
+                    if pose.child_frame_id == body
+                ]
+            if not z:
+                return None
+            lifted.append(max(z) - z[0] >= 0.05)
+        if not lifted:
+            return None
+        with candidate_config(history[-1].artifact) as last:
+            if not all(lifted):
+                reason = "No verified lift. Reduce the downward tool offset to clear the support."
+                patch = {"tcp_below_center": max(0.01, last.tcp_below_center - 0.008)}
+            else:
+                reason = "Recorded lift but failed delivery. Reduce transport speed to limit slip."
+                patch = {"speed": max(0.04, last.speed - 0.01)}
+        program = ArmCandidate.model_validate({**program.model_dump(), **patch})
+        for item in history:
+            with candidate_config(item.artifact) as prior:
+                if program == prior:
+                    return None
+    with tempfile.TemporaryDirectory() as name:
+        root = Path(name)
+        code, contract = root / "program.json", root / "contract.json"
+        code.write_text(program.model_dump_json())
+        contract.write_bytes(arm_contract())
+        artifact = root / "candidate.zip"
+        pack_candidate(
+            artifact,
+            {"program.json": code, "contract.json": contract, "environment.lock": lockfile},
+            runtime=RUNTIME,
+            entrypoint="program.json",
+            contract="contract.json",
+            requirements=RuntimeRequirements.installed(
+                "dimos", "numpy", "scipy", "mujoco", "pydantic", "eclipse-zenoh"
+            ),
+            source_revision=revision,
+        )
+        return Proposal(reason, artifact.read_bytes())
+
+
+PRACTICE = Practice(agent="dimos.evals.agents.raw_arm", propose=propose)
