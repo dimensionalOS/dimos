@@ -25,22 +25,36 @@ from dimos.constants import RECORDINGS_DIR
 from dimos.memory.cli.dataset import open_store
 
 DIMOS = Path(sys.executable).with_name("dimos")
+# The streams of the default recording, 8a19846a0adf5755815fd039492c0255/go2_short.
+STREAMS = {"color_image", "color_image_embedded", "lidar", "odom"}
+# A run takes about 10 s, and the first one downloads the recording. A replay that cannot
+# read its recording never ends.
+RUN_TIMEOUT = 300
 
 
 def record(*options: str) -> Path:
     """Replay a recording next to a second module and record what it publishes."""
     before = set(RECORDINGS_DIR.glob("*/memory.db"))
     command = [DIMOS, "--viewer", "none", "--record", "sqlite", "run", "replay", "memory-module"]
-    subprocess.run([*command, "--exit-on-end", "true", *options], check=True)
+    run = subprocess.Popen([*command, "--exit-on-end", "true", *options])
+    try:
+        code = run.wait(RUN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # dimos stops its workers before it exits.
+        run.terminate()
+        run.wait()
+        raise
+    assert code == 0, f"dimos exited with {code}"
     (recording,) = set(RECORDINGS_DIR.glob("*/memory.db")) - before
     store = open_store(recording)
     store.start()
     try:
-        messages = sum(store.stream(name).count() for name in store.list_streams())
+        messages = {name: store.stream(name).count() for name in store.list_streams()}
     finally:
         store.stop()
-    print(f"{recording}: {messages} messages")
-    assert messages
+    print(f"{recording}: {messages}")
+    missing = {name for name in STREAMS if not messages.get(name)}
+    assert not missing, f"no messages of {sorted(missing)}"
     return recording
 
 
