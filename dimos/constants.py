@@ -17,6 +17,7 @@ from pathlib import Path
 import sys
 
 from dimos import DIMOS_PROJECT_ROOT as DIMOS_PROJECT_ROOT, IS_CHECKOUT as IS_CHECKOUT
+from dimos.utils import desktop_settings
 
 try:
     # Not a dependency, just the best way to get config path if available.
@@ -34,9 +35,9 @@ else:
 _USER_RUN = Path(f"/run/user/{os.getuid()}") if hasattr(os, "getuid") else None
 if os.environ.get("XDG_RUNTIME_DIR"):
     RUNTIME_DIR = Path(os.environ["XDG_RUNTIME_DIR"]) / "dimos"
-elif sys.platform == "darwin":
-    # _CS_DARWIN_USER_TEMP_DIR from <unistd.h>. os.confstr_names doesn't list it.
-    RUNTIME_DIR = Path(os.confstr(65537)) / "dimos"
+# _CS_DARWIN_USER_TEMP_DIR from <unistd.h>. os.confstr_names doesn't list it.
+elif sys.platform == "darwin" and (_darwin_user_temp := os.confstr(65537)):
+    RUNTIME_DIR = Path(_darwin_user_temp) / "dimos"
 elif _USER_RUN is not None and _USER_RUN.is_dir():
     RUNTIME_DIR = _USER_RUN / "dimos"
 else:
@@ -54,10 +55,15 @@ HARNESS_STATE_DIR = STATE_DIR / "harness"
 WRITE_ROOT = DIMOS_PROJECT_ROOT if IS_CHECKOUT else STATE_DIR
 
 LOG_DIR = WRITE_ROOT / "logs"
-RECORDINGS_DIR = WRITE_ROOT / "recordings"
+RECORDINGS_DIR = desktop_settings.recordings_dir(WRITE_ROOT / "recordings")
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"
+
+# The one channel every native process registers on; the launch line hands it to the process.
+REGISTER_CHANNEL = "core/register"
+# What a native module's registration says it is; native/rust/dimos-module/src/rpc.rs writes the same word.
+MODULE_REGISTRATION_KIND = "module"
 
 # From https://github.com/lcm-proj/lcm.git
 LCM_MAX_CHANNEL_NAME_LENGTH = 63

@@ -17,11 +17,10 @@
 `audio_in` carries one utterance per button hold as ordered AudioChunk
 slices (dimos/web/relay_bridge/audio_codec.py pins the wire contract). The
 reassembled container bytes go through the owned local STT chain - PyAV
-decode to PCM, AudioNormalizer, WhisperNode (the exact pipeline behind the
-legacy WebInput upload) - and the transcript is published on `human_input`,
-entering the agent conversation exactly like a typed chat message. A
-cancelled hold simply stops sending; its half-built utterance is reaped
-after `stale_utterance_s`.
+decode to PCM, AudioNormalizer, WhisperNode - and the transcript is
+published on `human_input`, entering the agent conversation exactly like a
+typed chat message. A cancelled hold simply stops sending; its half-built
+utterance is reaped after `stale_utterance_s`.
 """
 
 from dataclasses import dataclass, field

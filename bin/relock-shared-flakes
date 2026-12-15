@@ -2,7 +2,8 @@
 """Relock every module onto the pushed revision that holds this commit's shared code.
 
 The shared code lives in this repository: native/cpp is a flake input of the C++
-modules, native/rust/dimos-module a git dependency of the rust ones. A change
+modules, native/rust/dimos-module a git dependency of the rust ones, and
+dimos/messages is built into dimos-module's macro crate. A change
 there lands while every module still pins the revision before it, and the modules
 keep building against the older code.
 
@@ -233,14 +234,24 @@ def cargo_manifests() -> list[Path]:
 
 
 @cache
-def _crate_dirs() -> dict[str, str]:
-    """Crate name -> its repo-relative directory, for every crate in this repository."""
-    dirs = {}
+def _all_crate_trees() -> dict[str, tuple[str, ...]]:
+    """Crate name -> the repo-relative directories it is built from, for every crate in this repository."""
+    trees = {}
     for p in _git("ls-files", "*Cargo.toml").splitlines():
-        name = tomllib.loads((REPO_ROOT / p).read_text()).get("package", {}).get("name")
-        if name:
-            dirs[name] = Path(p).parent.as_posix()
-    return dirs
+        package = tomllib.loads((REPO_ROOT / p).read_text()).get("package", {})
+        if "name" not in package:
+            continue
+        subdir = Path(p).parent.as_posix()
+        # The message definitions the crate's build.rs embeds.
+        messages = package.get("metadata", {}).get("dimos", {}).get("messages")
+        embedded = (os.path.normpath(f"{subdir}/{messages}"),) if messages else ()
+        trees[package["name"]] = (subdir, *embedded)
+    return trees
+
+
+def _crate_trees(name: str) -> tuple[str, ...]:
+    """The repo-relative directories a crate of this repository is built from. Empty for an unknown crate."""
+    return _all_crate_trees().get(name, ())
 
 
 def _git_packages(lock: Path) -> list[tuple[str, str, str]]:
@@ -300,9 +311,11 @@ def _stale_pin(manifest: Path, lock: Path) -> list[str]:
     for name, _, rev in _pinned_crates(lock):
         if rev not in revs:
             stale.append(f"{name}: Cargo.lock pins {rev[:10]}, Cargo.toml another revision")
-        subdir = _crate_dirs().get(name)
-        pinned = tree_at(rev, subdir) if subdir else None
-        if subdir is None or (pinned is not None and pinned != tree_at("HEAD", subdir)):
+        subdirs = _crate_trees(name)
+        pinned = {subdir: tree_at(rev, subdir) for subdir in subdirs}
+        if not subdirs or any(
+            tree is not None and tree != tree_at("HEAD", subdir) for subdir, tree in pinned.items()
+        ):
             stale.append(f"{name} @ {rev[:10]}")
     return stale
 
@@ -339,7 +352,7 @@ def relock_cargo(manifest: Path) -> tuple[Path, bool, list[str]]:
     if _stale_pin(manifest, lock):
         names = [m.group("name") for m in _GIT_DEP.finditer(manifest.read_text())]
         crates = {name for name, _, _ in _pinned_crates(lock)} | set(names)
-        subdirs = tuple(sorted(d for d in (_crate_dirs().get(c) for c in crates) if d))
+        subdirs = tuple(sorted({tree for crate in crates for tree in _crate_trees(crate)}))
         rev = pushed_revision_holding(subdirs)
         if rev is None:
             return manifest, False, [_unpushed(manifest, " and ".join(subdirs))]

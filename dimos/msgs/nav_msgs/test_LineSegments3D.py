@@ -12,17 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.geometry_msgs.Point import Point
-from dimos_lcm.geometry_msgs.Pose import Pose
-from dimos_lcm.geometry_msgs.PoseStamped import PoseStamped
-from dimos_lcm.geometry_msgs.Quaternion import Quaternion
-from dimos_lcm.nav_msgs.Path import Path
-from dimos_lcm.std_msgs.Header import Header
-from dimos_lcm.std_msgs.Time import Time
 import numpy as np
 import pytest
 
 from dimos.msgs.nav_msgs.LineSegments3D import LineSegments3D
+from dimos.msgs.raw.geometry_msgs.Point import Point
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.raw.nav_msgs.Path import Path
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
 
 
 def encode_edges(n_segments: int, frame_ids: list[str] | None = None, seq: int = 0) -> bytes:

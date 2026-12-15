@@ -73,6 +73,24 @@
         "type": "github"
       }
     },
+    "dimos-messages": {
+      "flake": false,
+      "locked": {
+        "dir": "dimos/messages",
+        "lastModified": 1796785112,
+        "narHash": "sha256-LitQfIlTpcR3hQ7dW/OY02ARC2TM0NFEQ51KPoc93ME=",
+        "owner": "dimensionalOS",
+        "repo": "dimos",
+        "rev": "913ba6b26661bac049030610977553b8e5171927",
+        "type": "github"
+      },
+      "original": {
+        "dir": "dimos/messages",
+        "owner": "dimensionalOS",
+        "repo": "dimos",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "locked": {
         "lastModified": 1733328505,
@@ -291,6 +309,7 @@
     "root": {
       "inputs": {
         "crate2nix": "crate2nix",
+        "dimos-messages": "dimos-messages",
         "flake-utils": "flake-utils",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"

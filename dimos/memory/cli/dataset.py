@@ -46,30 +46,25 @@ def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bo
     """
     s = str(path)
     if s.endswith(".mcap"):
-        from mcap.reader import make_reader
+        from dimos.memory.store.mcap import McapStore, read_summary
 
-        from dimos.memory.store.mcap import McapStore
-
-        with open(s, "rb") as recording:
-            reader = make_reader(recording)
-            summary = reader.get_summary()
-            channels = list(summary.channels.values()) if summary else []
-            legacy_topics = {
-                channel.topic
-                for channel in channels
-                if (
-                    channel.message_encoding == "cdr"
-                    and (
-                        channel.topic.startswith(("rt/utlidar/", "rt/frontvideo"))
-                        or channel.topic in {"rt/lowstate", "rt/lowcmd", "rt/sportmodestate"}
-                    )
+        summary, _ = read_summary(s)
+        legacy_topics = {
+            channel.topic
+            for channel in summary.channels.values()
+            if (
+                channel.message_encoding == "cdr"
+                and (
+                    channel.topic.startswith(("rt/utlidar/", "rt/frontvideo"))
+                    or channel.topic in {"rt/lowstate", "rt/lowcmd", "rt/sportmodestate"}
                 )
-                or (
-                    channel.message_encoding == "json"
-                    and channel.topic in {"telemetry", "control_log"}
-                    and "dimos.payload_type" not in channel.metadata
-                )
-            }
+            )
+            or (
+                channel.message_encoding == "json"
+                and channel.topic in {"telemetry", "control_log"}
+                and "dimos.payload_type" not in channel.metadata
+            )
+        }
         if legacy_topics:
             # Inject only legacy channels: a mixed file's native channels must
             # still select their own codec from encoding/type metadata.
@@ -92,10 +87,10 @@ def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bo
 
 
 def resolve_dataset(dataset: str | Path, *, suffix: str | None = None) -> Path:
-    """Resolve a path, existing LFS name, recording folder, or downloaded dataset name.
+    """Resolve a path, a data reference or name, a recording folder, or a downloaded dataset name.
 
-    Existing cwd, project, and data/LFS lookup takes precedence over recording
-    and download aliases. LFS lookup may need network access before local fallback.
+    Existing cwd, project, and data lookup takes precedence over recording
+    and download aliases. A reference is downloaded on first use.
 
     Args:
         dataset: Path or name of the dataset to resolve.
@@ -138,7 +133,7 @@ def resolve_dataset(dataset: str | Path, *, suffix: str | None = None) -> Path:
         return matches[0]
     raise FileNotFoundError(
         f"Dataset {name!r} not found. Searched {Path.cwd()}, {constants.WRITE_ROOT}, "
-        f"{data.get_data_dir()} (including LFS), {constants.RECORDINGS_DIR}, "
+        f"{data.get_data_dir()}, {constants.RECORDINGS_DIR}, "
         f"and {constants.DOWNLOADS_DIR}."
     )
 

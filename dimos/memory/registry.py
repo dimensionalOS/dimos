@@ -23,6 +23,7 @@ from typing import Any
 
 from pydantic import Field
 
+from dimos.memory.errors import InvalidDatasetError
 from dimos.memory.utils.sqlite import conn_lock
 from dimos.protocol.service.spec import BaseConfig, Configurable
 
@@ -44,7 +45,7 @@ class RegistryStoreConfig(BaseConfig):
     conn: sqlite3.Connection = Field(exclude=True)
 
 
-class InvalidRecordingError(sqlite3.DatabaseError):
+class InvalidRecordingError(InvalidDatasetError, sqlite3.DatabaseError):
     """The database has no DimOS stream registry."""
 
 

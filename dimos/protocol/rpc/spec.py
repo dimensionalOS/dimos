@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 import threading
 from types import MappingProxyType
 from typing import Any, Protocol, overload
@@ -108,8 +108,17 @@ class RPCClient(Protocol):
 class RPCServer(Protocol):
     def serve_rpc(self, f: Callable, name: str) -> Callable[[], None]: ...  # type: ignore[type-arg]
 
-    def serve_module_rpc(self, module: RPCInspectable, name: str | None = None) -> None:
+    def call_address(self, name: str) -> dict[str, str]:
+        """Where rpc ``name`` is served on the wire, for a process that serves it without this class."""
+        raise NotImplementedError
+
+    def serve_module_rpc(
+        self, module: RPCInspectable, name: str | None = None, *, skip: Collection[str] = ()
+    ) -> None:
         for fname in module.rpcs.keys():
+            # Served at the same address by someone else, e.g. a native module's own process.
+            if fname in skip:
+                continue
             if not name:
                 name = module.__class__.__name__
 

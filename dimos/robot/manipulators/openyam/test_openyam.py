@@ -19,6 +19,7 @@ import pytest
 
 from dimos.control.contract.limits import movable_joints
 from dimos.control.coordinator import ControlCoordinator
+from dimos.control.mit.arm import PhysicalModel
 from dimos.control.tasks.registry import control_task_registry
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint
@@ -26,7 +27,6 @@ from dimos.core.global_config import global_config
 from dimos.core.stream import In, Out
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.robot.manipulators.damiao.arm import PhysicalModel
 from dimos.robot.manipulators.openyam.blueprints.basic import (
     coordinator_openyam,
     openyam_planner_coordinator,

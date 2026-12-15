@@ -31,10 +31,10 @@ use std::time::{Duration, Instant};
 use depth2depth::{
     Anchor, Calibration, CalibrationConfig, CloudOptions, Config as ModelConfig, Depth2Depth,
 };
+use dimos_module::lcm_msgs::sensor_msgs::{CameraInfo, CompressedImage, PointCloud2, PointField};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::pointcloud::extract_xyz;
 use dimos_module::{native_config, warn_throttled, Input, Module, Output, Tf};
-use lcm_msgs::sensor_msgs::{CameraInfo, CompressedImage, PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
 use nalgebra::{Isometry3, Point3};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;

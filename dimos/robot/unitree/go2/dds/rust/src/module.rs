@@ -29,19 +29,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::clock::HostClock;
 use cyclonedds_rs::{DdsWriter, SampleBuffer, TopicType};
-use dimos_module::nalgebra::{Isometry3, Quaternion as NQuaternion, Translation3, UnitQuaternion};
-use dimos_module::{native_config, Input, Module, Output, Tf, Transform};
-use lcm_msgs::builtin_interfaces::Time as VideoTime;
-use lcm_msgs::control_msgs::{DynamicJointState, InterfaceValue};
-use lcm_msgs::foxglove_msgs::CompressedVideo;
-use lcm_msgs::geometry_msgs::{
+use dimos_module::lcm_msgs::builtin_interfaces::Time as VideoTime;
+use dimos_module::lcm_msgs::control_msgs::{DynamicJointState, InterfaceValue};
+use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
+use dimos_module::lcm_msgs::geometry_msgs::{
     Point, Pose, PoseWithCovariance, Quaternion, Twist, TwistWithCovariance, Vector3,
 };
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::{
+use dimos_module::lcm_msgs::nav_msgs::Odometry;
+use dimos_module::lcm_msgs::sensor_msgs::{
     BatteryState, CameraInfo, CompressedImage, Imu, JointState, Joy, PointCloud2, PointField,
 };
-use lcm_msgs::std_msgs::{self, Header, Time};
+use dimos_module::lcm_msgs::std_msgs::{self, Header, Time};
+use dimos_module::nalgebra::{Isometry3, Quaternion as NQuaternion, Translation3, UnitQuaternion};
+use dimos_module::{native_config, Input, Module, Output, Tf, Transform};
 use tokio::runtime::Handle;
 use tracing::{info, warn};
 
@@ -142,8 +142,8 @@ pub struct Config {
 
 /// python's `CameraInfo` config dict <-> the message; the stamp is set per publish.
 mod camera_info_dict {
-    use lcm_msgs::sensor_msgs::CameraInfo;
-    use lcm_msgs::std_msgs::Header;
+    use dimos_module::lcm_msgs::sensor_msgs::CameraInfo;
+    use dimos_module::lcm_msgs::std_msgs::Header;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -1179,6 +1179,8 @@ impl DdsLoop {
             }
             std::thread::sleep(POLL);
         }
+        // Lie down on the way out, as the Python wrapper used to on stop.
+        request(&mut sport, topics::sport::STAND_DOWN, "{}");
     }
 }
 

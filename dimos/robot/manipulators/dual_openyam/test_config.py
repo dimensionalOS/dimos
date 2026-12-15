@@ -15,7 +15,7 @@
 import numpy as np
 import pytest
 
-from dimos.robot.manipulators.damiao.arm import PhysicalModel
+from dimos.control.mit.arm import PhysicalModel
 from dimos.robot.manipulators.dual_openyam.config import (
     DUAL_OPENYAM,
     DUAL_OPENYAM_HOME_JOINTS,
