@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-07T21:37:23.108955Z"
+exclude-newer = "2026-12-08T03:57:05.014561Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -2450,6 +2450,22 @@ wheels = [
 ]
 
 [[package]]
+name = "depthai"
+version = "3.12.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/13/05/99cd24cd1189ebd10a638cf2118da77e29dd7bf8ca840b93cac63dda7e87/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-macosx_11_0_arm64.whl", hash = "sha256:1bf55a4d40d0e7c452496754baef6e236ce29cdc8ff76fc9aa00bb616f13cb23", size = 70735565, upload-time = "2026-11-11T13:09:12.896Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/fc/8a3ac8ccdf9857e001d44b6a9a94c2d4af9b96784dfc2c28591cf43c7974/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-macosx_11_0_x86_64.whl", hash = "sha256:4440e4a7df8962ab38760945ac78e7fec584b03fb81ddb7eeff11c6ca2f50c4f", size = 76299777, upload-time = "2026-11-11T13:09:17.655Z" },
+    { url = "https://files.pythonhosted.org/packages/46/a3/e38c8fab5999599b8aa354babffbf44d751fb037c9d7bbbb9860e51810cb/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-manylinux_2_28_aarch64.whl", hash = "sha256:d2c81106ac94ed4e722ab558e464b7d41712cfe6ec51344f7585eeeeb711602e", size = 89688900, upload-time = "2026-11-11T13:09:22.473Z" },
+    { url = "https://files.pythonhosted.org/packages/00/71/2d700d2519f2372ad34ed772ed097cbe8dcc8efeb208b9dc453ef9364449/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-manylinux_2_28_x86_64.whl", hash = "sha256:c534be8e0be5864f8ea9140a93b859ead9082636020c810d2b3e1bcff06c29d5", size = 96163858, upload-time = "2026-11-11T13:09:27.856Z" },
+    { url = "https://files.pythonhosted.org/packages/96/df/d70dd0ca4a9e5bb04dfd091706ad7f60a1478f0b37cb99e94c5fba999360/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-win_amd64.whl", hash = "sha256:3163bbe4579717642963eee199ffdb46874c24b0eeff43bfe1c682397de08c92", size = 78935921, upload-time = "2026-11-11T13:09:32.967Z" },
+]
+
+[[package]]
 name = "deptry"
 version = "0.25.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2599,6 +2615,7 @@ all = [
     { name = "can-motor-control" },
     { name = "chromadb" },
     { name = "coacd" },
+    { name = "depthai" },
     { name = "dimos-viewer" },
     { name = "drake", version = "1.45.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
     { name = "drake", version = "1.49.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin')" },
@@ -2813,6 +2830,9 @@ misc = [
     { name = "googlemaps" },
     { name = "ipykernel" },
     { name = "portal" },
+]
+oak = [
+    { name = "depthai" },
 ]
 perception = [
     { name = "chromadb" },
@@ -3219,8 +3239,9 @@ requires-dist = [
     { name = "cryptography", specifier = ">=46.0.5" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
     { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
+    { name = "depthai", marker = "extra == 'oak'", specifier = ">=3.11,<4" },
     { name = "dimos", extras = ["agents", "web", "perception", "visualization"], marker = "extra == 'base'", editable = "." },
-    { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "scene", "unitree", "webrtc"], marker = "extra == 'all'", editable = "." },
+    { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "oak", "scene", "unitree", "webrtc"], marker = "extra == 'all'", editable = "." },
     { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'", editable = "." },
     { name = "dimos", extras = ["control"], marker = "extra == 'planning'", editable = "." },
     { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'", editable = "." },
@@ -3354,7 +3375,7 @@ requires-dist = [
     { name = "yourdfpy", marker = "(platform_machine != 'aarch64' and extra == 'visualization') or (sys_platform != 'linux' and extra == 'visualization')", specifier = ">=0.0.60" },
     { name = "yourdfpy", marker = "extra == 'planning'", specifier = ">=0.0.60" },
 ]
-provides-extras = ["misc", "spot", "visualization", "learning", "agents", "web", "perception", "yolo", "unitree", "unitree-dds", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "drone", "dds", "webrtc", "base", "apriltag", "scene", "all"]
+provides-extras = ["misc", "spot", "visualization", "learning", "agents", "web", "perception", "yolo", "unitree", "unitree-dds", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "drone", "oak", "dds", "webrtc", "base", "apriltag", "scene", "all"]
 
 [package.metadata.requires-dev]
 autofix = [{ name = "ruff", specifier = "==0.14.3" }]
@@ -8107,11 +8128,11 @@ wheels = [
 
 [[package]]
 name = "newton-usd-schemas"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/8e/91/987ba07915cc63dff0253d64496e64b8a557de481d03cfab7dbb17a8c003/newton_usd_schemas-0.8.0.tar.gz", hash = "sha256:c04fadc30053f699245634518d66b57a7e333ca08161a400b7a35f9fc64a5564", size = 130768, upload-time = "2026-11-25T19:23:45.67Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/4b/a243f11524ac1bb267d92f2efa58a460447b2dce79063cc4918490489b12/newton_usd_schemas-0.9.0.tar.gz", hash = "sha256:69ff4a493db7fbe0a97514e730447b0f7dda1fa556856ca8a3fde724c93a79a6", size = 146880, upload-time = "2026-12-07T22:59:43.3Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/54/bc0b6ffb77cff6e194421149a5673139512db65e3ca7fd04c002e0c2fa28/newton_usd_schemas-0.8.0-py3-none-any.whl", hash = "sha256:192432ab5304ff1db0a4eb6b081f49fd1d3d968ba35b3fccc1c662f54cb72637", size = 44137, upload-time = "2026-11-25T19:23:44.476Z" },
+    { url = "https://files.pythonhosted.org/packages/03/fc/d33e4141ea6c31c9a2d92bb87d4b5f7b2ab5bff0968772e23036a6b5aa98/newton_usd_schemas-0.9.0-py3-none-any.whl", hash = "sha256:a864f35dab78860ef92428937044fd3073f5bc14cd89b3d8be9befcceb4b1390", size = 51010, upload-time = "2026-12-07T22:59:42.126Z" },
 ]
 
 [[package]]
