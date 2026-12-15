@@ -39,11 +39,9 @@ pub struct ScanRow {
     pub frame_id: String,
 }
 
-fn quote_ident(name: &str) -> Result<String, String> {
-    if name.contains('"') {
-        return Err(format!("illegal stream name {name:?}"));
-    }
-    Ok(format!("\"{name}\""))
+/// `name` as an SQL identifier: double-quoted, with any `"` inside doubled, so a table name from the file cannot end the quote.
+pub(crate) fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 /// Each `(ts, blob)` of a stream, in time order, through `decode`; rows it returns `None` for (e.g. corrupt) are skipped.
@@ -69,8 +67,8 @@ fn for_each_row(
     until_s: f64,
     mut visit: impl FnMut(f64, &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
-    let table = quote_ident(stream)?;
-    let blob_table = quote_ident(&format!("{stream}_blob"))?;
+    let table = quote_ident(stream);
+    let blob_table = quote_ident(&format!("{stream}_blob"));
     // sort only the small metadata, then fetch each blob by id: sorting joined blobs spills the stream to a temp b-tree (GBs)
     let sql = format!("SELECT id, ts FROM {table} ORDER BY ts");
     let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;

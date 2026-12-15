@@ -22,7 +22,7 @@ use mcap::sans_io::indexed_reader::{IndexedReadEvent, IndexedReader, IndexedRead
 use mcap::{Channel, Summary};
 use rusqlite::Connection;
 
-use crate::offline::memory2::{read_stream, TfTree};
+use crate::offline::memory2::{quote_ident, read_stream, TfTree};
 
 /// The Map Editor's channel metadata: when a generation step wrote the channel (a re-run appends a newer one).
 const GENERATION_KEY: &str = "map_builder_generation";
@@ -150,8 +150,8 @@ impl PremapFile {
         match self {
             PremapFile::Db(connection) => {
                 let sql = format!(
-                    "SELECT json_extract(tags, '$.frame') FROM \"{}\" LIMIT 1",
-                    keyframes.replace('"', "")
+                    "SELECT json_extract(tags, '$.frame') FROM {} LIMIT 1",
+                    quote_ident(keyframes)
                 );
                 connection
                     .query_row(&sql, [], |row| row.get::<_, Option<String>>(0))
@@ -261,5 +261,78 @@ impl PremapFile {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Map names come from the file's table names, so a hostile one must still read its own table and nothing else.
+    #[test]
+    fn hostile_map_names_read_their_own_table() {
+        let path =
+            std::env::temp_dir().join(format!("gsc_premap_{}_hostile.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch("CREATE TABLE victim (x INTEGER); INSERT INTO victim VALUES (1);")
+            .unwrap();
+        let hostile = [
+            r#"a" UNION SELECT 'injected' --"#,
+            r#"b"; DROP TABLE victim; --"#,
+            "c' OR 1=1 --",
+            "d; DELETE FROM victim",
+            "e f",
+        ];
+        for (index, name) in hostile.iter().enumerate() {
+            let table = quote_ident(&format!("map_{name}_keyframe_poses"));
+            let blob_table = quote_ident(&format!("map_{name}_keyframe_poses_blob"));
+            connection
+                .execute_batch(&format!(
+                    "CREATE TABLE {table} (id INTEGER PRIMARY KEY, ts REAL, tags TEXT); \
+                     CREATE TABLE {blob_table} (id INTEGER PRIMARY KEY, data BLOB);"
+                ))
+                .unwrap();
+            connection
+                .execute(
+                    &format!(
+                        "INSERT INTO {table} (ts, tags) VALUES (?1, json_object('frame', ?2))"
+                    ),
+                    rusqlite::params![index as f64, format!("frame_{index}")],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    &format!("INSERT INTO {blob_table} (id, data) VALUES (?1, ?2)"),
+                    rusqlite::params![connection.last_insert_rowid(), vec![index as u8]],
+                )
+                .unwrap();
+        }
+        drop(connection);
+
+        let premap = PremapFile::open(&path).unwrap();
+        let mut expected: Vec<String> = hostile.iter().map(|name| name.to_string()).collect();
+        expected.sort();
+        assert_eq!(premap.premap_names(), expected);
+        for (index, name) in hostile.iter().enumerate() {
+            let stream = premap.stream(name, "keyframe_poses");
+            assert!(premap.has(&stream), "{name:?}");
+            assert_eq!(
+                premap.keyframe_frame(&stream).unwrap(),
+                format!("frame_{index}")
+            );
+            let rows = premap
+                .read(&stream, |ts, data| Some((ts, data.to_vec())))
+                .unwrap();
+            assert_eq!(rows, vec![(index as f64, vec![index as u8])], "{name:?}");
+        }
+        drop(premap);
+        let victim: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT count(*) FROM victim", [], |row| row.get(0))
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(victim, 1);
     }
 }

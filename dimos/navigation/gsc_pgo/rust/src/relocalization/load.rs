@@ -216,6 +216,7 @@ fn edge_in_body(from: usize, to: usize, message: &Odometry, body_in_frame: &Rigi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::offline::memory2::quote_ident;
     use rusqlite::Connection;
 
     /// Deletes a test's temp file; only "not there" is fine.
@@ -302,11 +303,12 @@ mod tests {
     fn write_db(path: &std::path::Path, rows: &[(&str, f64, Vec<u8>)]) {
         let connection = Connection::open(path).unwrap();
         for (leaf, ts, data) in rows {
-            let table = format!("map_v1_{leaf}");
+            let table = quote_ident(&format!("map_v1_{leaf}"));
+            let blob_table = quote_ident(&format!("map_v1_{leaf}_blob"));
             connection
                 .execute_batch(&format!(
                     "CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY, ts REAL, tags TEXT); \
-                     CREATE TABLE IF NOT EXISTS {table}_blob (id INTEGER PRIMARY KEY, data BLOB);"
+                     CREATE TABLE IF NOT EXISTS {blob_table} (id INTEGER PRIMARY KEY, data BLOB);"
                 ))
                 .unwrap();
             connection
@@ -315,7 +317,7 @@ mod tests {
             let id = connection.last_insert_rowid();
             connection
                 .execute(
-                    &format!("INSERT INTO {table}_blob (id, data) VALUES (?1, ?2)"),
+                    &format!("INSERT INTO {blob_table} (id, data) VALUES (?1, ?2)"),
                     rusqlite::params![id, data],
                 )
                 .unwrap();
