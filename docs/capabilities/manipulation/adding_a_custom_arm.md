@@ -165,10 +165,12 @@ stroke it moves freely (holding torque at most 0.29 N m, against 2.87 N m on the
   opening follows the command all the way: step the opening up in 1 % steps (0.80 to 1.00), let the jaw settle at
   each step, find the first step where the settled torque jumps above its free-motion level, and use the step before
   it (0.99 on the B601).
-- Do not leave a jaw at a stop after a calibration that drives it there. A Damiao gripper with an `open_limit`
-  below 1.0 is brought in to it when the arm is enabled.
-- Check it on the arm: read the gripper motor's torque with the jaw open and still (near zero), and its temperature
-  after a while open.
+- Do not leave a jaw at a stop after a calibration that drives it there. Activation requests the retreat: enabling
+  a Damiao gripper with an `open_limit` below 1.0 commands the jaw to the limit after calibration. It does not
+  check that the jaw got there.
+- Judge unloading on the arm by the gripper motor's raw torque once it has settled, and by its temperature over
+  time, not by the displayed position. At the limit and on the stop the jaw can display the same fully open
+  aperture and zero jaw effort.
 
 ## Prerequisites
 

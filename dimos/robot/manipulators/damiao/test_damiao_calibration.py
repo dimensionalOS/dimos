@@ -157,10 +157,7 @@ ROWS_BEFORE_CALIBRATION: dict[str, Any] = json.loads(
     Path(__file__).with_name("damiao_rows_before_calibration.json").read_text()
 )["cases"]
 
-# Sends that changed on purpose since that recording. The B601's gripper has an
-# open_limit of 0.99: it is brought in from its open stop at enable, and an
-# opening the coordinator commands is scaled by 0.99 (a hold at the jaw's own
-# reading sends the same as before).
+# Changed on purpose since that recording: the B601 jaw's bring-in at enable and its 0.99 scaling.
 CHANGED_SINCE_RECORDING: dict[str, dict[str, list[float]]] = {
     "b601": {"gripper": [0.99, 0.3 * 0.99, 0.4, 0.4]},
 }
