@@ -420,12 +420,18 @@ def _patrol_file_checked_against(blueprint: Blueprint) -> tuple[str, ...]:
             f"{atom.name}.{stream.name}": stream.type for atom in atoms for stream in atom.streams
         },
     )
-    definition = resolve(load_and_check(orchestrator.kwargs["file"]), "", deployed.modules)
+    definition = resolve(
+        load_and_check(orchestrator.kwargs["file"]),
+        "",
+        deployed.modules,
+        orchestrator.kwargs["aliases"],
+    )
     return bind(definition, deployed).problems
 
 
-def test_the_patrol_file_binds_to_the_real_robots_modules() -> None:
-    assert _patrol_file_checked_against(_solid()) == ()
+@pytest.mark.parametrize("blueprint", [_VENDOR, _RUST], ids=["vendor", "rust"])
+def test_the_patrol_file_binds_to_either_stacks_modules(blueprint: Blueprint) -> None:
+    assert _patrol_file_checked_against(blueprint) == ()
 
 
 def test_the_patrol_waits_idle_for_a_patrol_request() -> None:
@@ -447,6 +453,7 @@ def test_the_patrol_is_a_choice_on_by_default() -> None:
             atom.module is Orchestrator for atom in m20.solidify(choices=choices).active_blueprints
         )
 
-    assert has_orchestrator({"M20Mode": "rust"})
-    assert has_orchestrator({"M20Mode": "rust", "M20Orchestrator": "on"})
-    assert not has_orchestrator({"M20Mode": "rust", "M20Orchestrator": "off"})
+    for mode in ("vendor", "rust"):
+        assert has_orchestrator({"M20Mode": mode})
+        assert has_orchestrator({"M20Mode": mode, "M20Orchestrator": "on"})
+        assert not has_orchestrator({"M20Mode": mode, "M20Orchestrator": "off"})

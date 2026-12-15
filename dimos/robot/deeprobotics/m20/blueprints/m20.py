@@ -22,9 +22,11 @@ tf. The voxel map, MLS planning, local planner, follower and continuous relocali
 machine that starts the run (GOS).
 
 ``rust`` runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
-voxel map, MLS planning, local planner, follower, continuous relocalization and the patrol orchestrator
-(``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``, then patrols the premap's named
-locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` leaves it out).
+voxel map, MLS planning, local planner, follower and continuous relocalization.
+
+Both run the patrol orchestrator (``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``,
+then patrols the premap's named locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off``
+leaves it out).
 
 ``sim`` drives the simulated walking M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim``
 with one nav-bench case driven against it (``dimos nav-bench`` runs it).
@@ -50,6 +52,7 @@ from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
+from dimos.core.module import Module
 from dimos.core.transport import ZenohTransport
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu
@@ -344,6 +347,21 @@ def _airys(**both: Any) -> MetaBlueprint:
     )
 
 
+def _patrol(robot: type[Module]) -> ChoiceAtom:
+    """The patrol as a choice: it patrols the premap's named locations and docks to charge, idle until "patrol" arrives
+    on orchestrator_request. `robot` is the module its file calls M20."""
+    return ChoiceAtom(
+        name="M20Orchestrator",
+        default="on",
+        choices={
+            "on": Orchestrator.blueprint(
+                file=Path(__file__).parent / "m20_patrol.toml", aliases={"M20": robot.name}
+            ),
+            "off": autoconnect(),
+        },
+    )
+
+
 _m20_vendor = (
     autoconnect(
         M20CameraRelay.blueprint(instance_name="M20CameraRelay"),
@@ -357,6 +375,7 @@ _m20_vendor = (
         # on 7 raw scans a right office match scores ~0.8 and the best wrong one ~0.6; fewer scans find wrong places
         # more often, more score right ones under the threshold
         m20_relocalization(scan_window=7),
+        _patrol(M20Connection),
     )
     .global_config(n_workers=5, transport="zenoh")
     .transports(
@@ -424,15 +443,7 @@ _m20_rust = autoconnect(
         attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
         attempt_every_sweeps=10,
     ),
-    # patrols the premap's named locations and docks to charge, idle until "patrol" arrives on orchestrator_request
-    ChoiceAtom(
-        name="M20Orchestrator",
-        default="on",
-        choices={
-            "on": Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
-            "off": autoconnect(),
-        },
-    ),
+    _patrol(M20Controller),
 ).global_config(
     n_workers=5,
     transport="zenoh",

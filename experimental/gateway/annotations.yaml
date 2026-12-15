@@ -573,7 +573,7 @@ robots:
       blueprints:
         m20:
           title: 'M20: navigation'
-          description: 'Runs on the M20 on the vendor''s stack (its LIO and motion control): ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer. --choice M20Mode=rust runs it on our own Rust drivers with dimSLAM instead, with a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. M20Mode=sim runs it on the simulated M20 (no robot needed); M20Mode=sim-bench is one nav-bench case against the sim.'
+          description: 'Runs on the M20 on the vendor''s stack (its LIO and motion control): ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=rust runs it on our own Rust drivers with dimSLAM instead. M20Mode=sim runs it on the simulated M20 (no robot needed); M20Mode=sim-bench is one nav-bench case against the sim.'
           recommended_config:
           - module: premapmodule
             field: map_file
@@ -591,7 +591,7 @@ robots:
                 sim-bench: {label: Nav-bench case, description: One nav-bench case against the simulated M20.}
             M20Orchestrator:
               label: Patrol
-              description: The patrol orchestrator (waits for "patrol", walks the premap's named locations, docks to charge when low). Rust stack only.
+              description: The patrol orchestrator (waits for "patrol", walks the premap's named locations, docks to charge when low). Real M20 only.
               options:
                 'on': {label: Patrol}
                 'off': {label: No patrol}
