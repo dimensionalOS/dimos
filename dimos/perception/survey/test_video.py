@@ -33,6 +33,7 @@ from dimos.perception.survey.video import (
     review_sheet,
     review_table,
     sha256,
+    verify_fixture,
 )
 
 
@@ -196,6 +197,15 @@ def test_checked_table_overlay_refuses_stale_inputs(tmp_path: Path) -> None:
     path = tmp_path / "survey.json"
     path.write_text(measure(tmp_path).model_dump_json())
     fixture = fit_table(path, clear_interval_m=(-0.15, 0.0), review="Flat test fixture")
+    errors = verify_fixture(tmp_path, fixture, max_error_px=0.1)
+    assert set(errors[image]) == set(TABLE + RIM)
+    # Preserve the exact same triangulated marks but give the simulation
+    # a slightly wider rigid object. Only the proxy check can catch this.
+    wider = fit_table(
+        path, clear_interval_m=(-0.15, 0.0), review=fixture.review, tote_m=(0.305, 0.20, 0.15)
+    )
+    with pytest.raises(ValueError, match="Proxy corner rim_"):
+        verify_fixture(tmp_path, wider, max_error_px=0.1)
     overlay = review_table(tmp_path, image, fixture)
     assert overlay.shape[0] > 480 and overlay.shape[1:] == (640, 3)
     x, y = checks["rim_a"]

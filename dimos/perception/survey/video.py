@@ -43,7 +43,14 @@ from dimos.perception.survey.landmarks import (
     measure,
     review_regions,
 )
-from dimos.perception.survey.tabletop import fit_table, project_fixture
+from dimos.perception.survey.tabletop import (
+    DELIVERY,
+    RIM,
+    TABLE,
+    TableProjection,
+    fit_table,
+    project_fixture,
+)
 
 if TYPE_CHECKING:
     import cv2
@@ -393,11 +400,8 @@ def review_sheet(
     return np.hstack(columns)
 
 
-def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.uint8]:
-    """Draw the simulated geometry on a checked image excluded from the landmark fit."""
+def _checked_layout(folder: Path, fixture: TableFixture) -> MetricSurvey:
     survey = measure(folder)
-    if image not in survey.image_errors_px:
-        raise ValueError(f"{image} needs an independent image check")
     source = folder / "survey.json"
     if (
         MetricSurvey.model_validate_json(source.read_bytes()) != survey
@@ -411,10 +415,71 @@ def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.
             delivery_depth_m=fixture.delivery.reviewed_depth_m if fixture.delivery else None,
             crossing_review=fixture.delivery.review if fixture.delivery else "",
             roles=fixture.roles,
+            tote_m=fixture.tote_m,
         )
         != fixture
     ):
         raise ValueError("The simulation fixture must match the checked survey")
+    return survey
+
+
+def _proxy_errors(projected: TableProjection, checks: dict[str, Pixel]) -> dict[str, float]:
+    # Compare the silhouette of the actual fitted proxy with independent marks.
+    # A landmark can triangulate accurately while the rigid shape is wrong.
+    points = dict(zip(TABLE, projected.table, strict=True))
+    points.update(zip(RIM, projected.rim, strict=True))
+    if projected.delivery is not None:
+        points.update(zip(DELIVERY[:4], projected.delivery, strict=True))
+    errors = {}
+    for name, pixel in checks.items():
+        if name in points:
+            errors[name] = float(np.linalg.norm(points[name] - pixel))
+        elif name in DELIVERY[:4]:
+            raise ValueError("The fitted destination is invisible in a labelled check view")
+    return errors
+
+
+def verify_fixture(
+    folder: Path, fixture: TableFixture, *, max_error_px: float
+) -> dict[str, dict[str, float]]:
+    """Check proxy corners against reserved annotations before admitting a scene.
+
+    Require coverage of each observed corner. A measured rear edge, landing
+    centre, clearance, floor, contact surfaces and obstacle depths need their
+    own dimensional or physical checks.
+    """
+    if not 0 < max_error_px < float("inf"):
+        raise ValueError("Specify a finite positive pixel tolerance")
+    survey = _checked_layout(folder, fixture)
+    review = Review.model_validate_json((folder / "review.json").read_bytes())
+    sources = set(review.image_checks).union(*review.observations.values())
+    model, indexed = _review_frames(folder, list(review.image_checks), sources)
+    missing = set(TABLE + RIM)
+    if fixture.delivery:
+        missing.update(set(DELIVERY[:4]) & survey.landmarks.keys())
+    result = {}
+    for image, checks in review.image_checks.items():
+        camera = model.views[image]
+        _frame_pixels(folder, indexed[image], camera)
+        errors = _proxy_errors(project_fixture(survey, fixture, camera), checks)
+        for name, error in errors.items():
+            if not error <= max_error_px:
+                raise ValueError(
+                    f"Proxy corner {name} misses {image} by {error:.2f} px, limit {max_error_px} px"
+                )
+            missing.discard(name)
+        if errors:
+            result[image] = errors
+    if missing:
+        raise ValueError(f"Missing independent proxy checks for {sorted(missing)}")
+    return result
+
+
+def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.uint8]:
+    """Draw the simulated geometry on a checked image excluded from the landmark fit."""
+    survey = _checked_layout(folder, fixture)
+    if image not in survey.image_errors_px:
+        raise ValueError(f"{image} needs an independent image check")
     review = Review.model_validate_json((folder / "review.json").read_bytes())
     sources = set(review.image_checks).union(*review.observations.values())
     model, indexed = _review_frames(folder, [image], sources)
@@ -423,9 +488,11 @@ def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.
     projection = project_fixture(survey, fixture, camera)
     legend = np.full((86, frame.shape[1], 3), (36, 27, 16), dtype=np.uint8)
     maximum = max(survey.image_errors_px[image].values())
+    errors = _proxy_errors(projection, review.image_checks[image])
+    proxy = f"{max(errors.values()):.1f} px" if errors else "unobserved"
     _label(
         legend,
-        f"Frame {indexed[image].frame_index}    /    Largest check error {maximum:.1f} px",
+        f"Frame {indexed[image].frame_index}   /   Points {maximum:.1f} px   /   Proxy {proxy}",
         (20, 32),
         0.62,
     )
