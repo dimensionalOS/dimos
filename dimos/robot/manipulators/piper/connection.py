@@ -664,7 +664,8 @@ class PiperConnection(ConnectionModule):
             try:
                 self._watch_status()
                 heard, positions = self._read_joints()
-                if heard != joints_heard:
+                fresh_joints = heard != joints_heard
+                if fresh_joints:
                     joints_heard = heard
                     self._measured = positions
                     self._measured_at = time.monotonic()
@@ -684,7 +685,9 @@ class PiperConnection(ConnectionModule):
                             if self._fault is not None:
                                 self._gravity_float = False
                             else:
-                                reading_age_s = time.monotonic() - self._measured_at
+                                reading_age_s = (
+                                    0.0 if fresh_joints else time.monotonic() - self._measured_at
+                                )
                                 if reading_age_s > _READING_MAX_AGE_S:
                                     self._abort_gravity_float_locked(
                                         self._sdk,
