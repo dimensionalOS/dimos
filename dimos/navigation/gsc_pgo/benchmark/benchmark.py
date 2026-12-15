@@ -46,10 +46,6 @@ DEFAULT_TIMING = "mac"
 FIXED_ARGS = ["--config", "config.json", "--output", "a.json", "--event-dump", "a.kf"]
 
 
-# overshoots listed per run in the score report, worst first (a display length)
-WORST_OVERSHOOTS = 5
-
-
 def log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
@@ -232,7 +228,11 @@ def run(args: argparse.Namespace) -> None:
                 )
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(lambda job: run_one(*job), jobs))
-    score(argparse.Namespace(out=args.out, write=None, db=args.db))
+    score(
+        argparse.Namespace(
+            out=args.out, write=None, db=args.db, worst_overshoots=args.worst_overshoots
+        )
+    )
 
 
 def parse_dbs(pairs: list[str]) -> dict[str, Path]:
@@ -265,7 +265,7 @@ def score(args: argparse.Namespace) -> None:
         scores[key] = score_run(run_dir, RECORDINGS[name], db)
         records = overshoots.read(run_dir)
         if records is not None:
-            scores[key]["overshoot_records"] = overshoots.summary(records, WORST_OVERSHOOTS)
+            scores[key]["overshoot_records"] = overshoots.summary(records, args.worst_overshoots)
     path = args.write or args.out / "scores.json"
     path.write_text(json.dumps(scores, indent=1) + "\n")
     print_table(scores)
@@ -368,6 +368,13 @@ def main() -> None:
     s = commands.add_parser("score", help="(re)score <out>/{cand,base}/<map>/")
     s.add_argument("out", type=Path)
     s.add_argument("--write", type=Path, help="scores file (default <out>/scores.json)")
+    for p in (r, s):
+        p.add_argument(
+            "--worst-overshoots",
+            type=int,
+            default=5,
+            help="overshoots listed per run in the score report, worst first",
+        )
     s.add_argument(
         "--db",
         action="append",
