@@ -114,8 +114,12 @@ class DimosBridge:
         self._step = 0
         # The arms start at rest where they are: no step is taken before the first target.
         self._steps_since_change = self._settle_steps
-        # The step at which the fingers have had time to reach their last target.
+        # The step by which the fingers count as at rest, whatever the observation says.
         self._gripper_done_step = 0
+        # The grippers as observed at each step since they were last given a target.
+        self._recent_grippers: deque[tuple[float, ...]] = deque(
+            maxlen=max(self._settle_steps, 2) + 1
+        )
         # The arm joints at each of the last steps, to see them at rest in.
         self._recent: deque[np.ndarray] = deque(maxlen=max(self._settle_steps, 2) + 1)
         self._released = False
@@ -177,7 +181,13 @@ class DimosBridge:
                     "with the dimos env_cfg (see dimos/simulation/robodojo/README.md)"
                 )
             frames.append(frame)
-        return {"q": q, "frames": frames}
+        observed = [state.get(f"{side}_ee_joint_state") for side in SIDES]
+        grippers = (
+            None
+            if any(g is None for g in observed)
+            else tuple(float(np.reshape(g, -1)[0]) for g in observed)
+        )
+        return {"q": q, "grippers": grippers, "frames": frames}
 
     def _publish_obs(self, extracted: dict[str, Any], paused: bool, camera: bool) -> None:
         stamp = {"step": self._step, "sim_time": self._step * self._period, "paused": paused}
@@ -221,19 +231,34 @@ class DimosBridge:
         gripper_changed = grippers != self._grippers
         self._target, self._grippers = target, grippers
         if gripper_changed:
-            # The fingers' position is not in the observation: give them time to travel.
+            # At rest once the observed grippers stop changing, or after this many steps.
             self._gripper_done_step = self._step + self._gripper_steps
+            self._recent_grippers.clear()
         return arm_changed or gripper_changed
 
     def _settled(self, q: np.ndarray) -> bool:
         assert self._target is not None
-        if self._steps_since_change < self._settle_steps or self._step < self._gripper_done_step:
+        if self._steps_since_change < self._settle_steps:
+            return False
+        if self._step < self._gripper_done_step and not self._grippers_at_rest():
             return False
         if float(np.max(np.abs(q - self._target))) < self._joint_tolerance:
             return True
         # Short of its target, and no joint has moved over the last steps.
         travel = float(np.max(np.abs(q - self._recent[0])))
         return len(self._recent) == self._recent.maxlen and travel < self._rest_travel
+
+    def _grippers_at_rest(self) -> bool:
+        """The observed grippers have not changed over the last steps.
+
+        RoboDojo moves a gripper a fifth of its range each step and observes how far it
+        has told the fingers to go, so the value stops when the fingers arrive or an
+        object holds them.
+        """
+        recent = self._recent_grippers
+        if len(recent) < (recent.maxlen or 0):
+            return False
+        return float(np.max(np.abs(np.asarray(recent) - np.asarray(recent[0])))) < 1e-3
 
     def _action(self) -> dict[str, np.ndarray]:
         assert self._target is not None
@@ -259,6 +284,8 @@ class DimosBridge:
         while not env.is_episode_end():
             q = extracted["q"]
             self._recent.append(q.copy())
+            if extracted["grippers"] is not None:
+                self._recent_grippers.append(extracted["grippers"])
             if self._target is None:
                 self._target = q.copy()
                 grippers = [obs["state"].get(f"{side}_ee_joint_state") for side in SIDES]

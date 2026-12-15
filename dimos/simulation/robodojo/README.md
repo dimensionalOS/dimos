@@ -89,8 +89,10 @@ time, and a task allows 200 to 1900 of them. RoboDojo steps only when a policy a
 
 - **No step is taken while the arms are at rest.** The time the agent thinks uses none of
   the limit. "At rest" is: both arms are at their targets, or no joint has moved over the
-  last steps (an arm that holds a load stops a little short). After a gripper target, the
-  fingers get 15 steps to travel: RoboDojo's observation does not have their position.
+  last steps (an arm that holds a load stops a little short). After a gripper target,
+  RoboDojo steps until the gripper it observes stops changing, 15 steps at most.
+- **The arms plan at RoboDojo's own limits:** 5 rad/s, its joint actuators' speed limit,
+  and 10 rad/s², its planner's acceleration. The agent asks for less with `speed_scale`.
 - **Motions play on RoboDojo's clock.** Isaac runs slower than the wall clock, so
   `RoboDojoConnection` sends each target of a trajectory when RoboDojo's clock reaches it.
 

@@ -105,6 +105,8 @@ dual_x5_robodojo_sim = autoconnect(
         model=dual_x5_model_config(robot="arm"),
         planning_timeout=10.0,
         visualization={"backend": "viser"},
+        # Straight-line moves at the arm's limits too, unless the caller asks for less.
+        linear_speed_scale=1.0,
         # Isaac runs slower than the wall clock: execute returns once the arms are there.
         arrival_tolerance=0.01,
         arrival_timeout=60.0,

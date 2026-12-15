@@ -36,9 +36,12 @@ X5_MODEL_PATH = LfsPath("robodojo_x5") / "x5.urdf"
 X5_ARM_JOINTS = [f"joint{i}" for i in range(1, 7)]
 # RoboDojo's URDF gives joint1 to joint5 +-10 rad; one turn keeps plans off wound-up poses.
 X5_JOINT_LIMIT_RAD = math.pi
-# The URDF's 1000 rad/s is no limit. The arm's motion counts against RoboDojo's step
-# limit, so this is the speed dimos plans at.
-X5_JOINT_SPEED_RAD_S = 2.0
+# The URDF's 1000 rad/s is no limit. These are RoboDojo's own for the arm: the speed
+# limit of its joint actuators (env/robot_manager/robot_config/x5.py) and the
+# acceleration its planner uses (the x5 curobo.yml). A caller that wants less asks for
+# it with ``speed_scale``.
+X5_JOINT_SPEED_RAD_S = 5.0
+X5_JOINT_ACCELERATION_RAD_S2 = 10.0
 # Midway between the open fingers, RoboDojo's ``gripper_bias`` out from link6 along its x:
 # z along the approach, y the direction the fingers close along.
 X5_GRASP_FRAME_OFFSET_M = 0.145
@@ -158,7 +161,9 @@ def dual_x5_model_config(*, robot: str | None = None) -> RobotModelConfig:
     """
     return named_for_robot(
         RobotModelConfig(
-            model=dual_x5_model().with_default_joint_acceleration_limit(4.0),
+            model=dual_x5_model().with_default_joint_acceleration_limit(
+                X5_JOINT_ACCELERATION_RAD_S2
+            ),
             joint_names=list(DUAL_X5_ARM_JOINTS),
             base_link=DUAL_X5_BASE_LINK,
             planning_groups=[

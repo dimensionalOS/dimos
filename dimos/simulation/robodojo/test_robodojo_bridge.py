@@ -83,6 +83,9 @@ class FakeEnv:
         # Set, the right arm's last joint stays this far (rad) under its target, as under a load.
         self.sag_rad: float | None = None
         self.depth = True
+        # Each gripper's opening as RoboDojo observes it, and where an object stops it.
+        self.grippers = [1.0, 1.0]
+        self.gripper_stop = 0.0
         self.succeeded = False
 
     @property
@@ -95,9 +98,10 @@ class FakeEnv:
             "right_arm_joint_state": self.q[6:].copy(),
         }
         if self.actions:
-            # RoboDojo gives the grippers as they were last told, once they were told.
-            state["left_ee_joint_state"] = [float(self.actions[-1]["left_ee_joint_state"][0])]
-            state["right_ee_joint_state"] = [float(self.actions[-1]["right_ee_joint_state"][0])]
+            # RoboDojo moves a gripper a fifth of its range each step, no further than
+            # ``gripper_stop``, and gives how far it has told the fingers to go.
+            state["left_ee_joint_state"] = [self.grippers[0]]
+            state["right_ee_joint_state"] = [self.grippers[1]]
         camera: dict[str, Any] = {"color": np.full((4, 6, 3), self.steps % 256, np.uint8)}
         if self.depth:
             camera["depth"] = np.full((4, 6), 1.5, np.float32)
@@ -114,6 +118,12 @@ class FakeEnv:
 
     def take_action(self, action: dict[str, np.ndarray]) -> None:
         self.actions.append({key: np.array(value) for key, value in action.items()})
+        # RoboDojo moves a gripper a fifth of its range each step, and observes how far it
+        # has told the fingers to go.
+        for index, side in enumerate(("left", "right")):
+            told = float(action[f"{side}_ee_joint_state"][0])
+            at = self.grippers[index] + max(-0.2, min(0.2, told - self.grippers[index]))
+            self.grippers[index] = max(at, self.gripper_stop)
         target = np.concatenate([action["left_arm_joint_state"], action["right_arm_joint_state"]])
         target = target.astype(np.float64)
         if self.sag_rad is not None:
@@ -323,16 +333,30 @@ def test_a_target_reaches_robodojo_as_the_action_it_takes(rig: Callable[..., Rig
     assert action["left_arm_joint_state"].dtype == np.float32
 
 
-def test_a_gripper_gets_steps_to_close_before_robodojo_waits(rig: Callable[..., Rig]) -> None:
-    r = rig(gripper_steps=10)
+def test_robodojo_steps_until_a_gripper_stops_closing(rig: Callable[..., Rig]) -> None:
+    r = rig(gripper_steps=40)
     wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
 
     r.move(left_gripper=0.0)
-    wait_until(lambda: r.env.steps >= 10, timeout=20.0)
+    wait_until(lambda: r.env.steps >= 1, timeout=20.0)
 
-    # The fingers' position is not in the observation, so they get a fixed number of steps.
-    assert r.wait_for_rest() <= 12
+    # Five steps of travel, then the steps it takes to see the gripper at rest.
+    assert 10 <= r.wait_for_rest() <= 13
+    assert r.env.grippers[0] == pytest.approx(0.0)
     assert r.readings()[-1].position[12] == pytest.approx(0.0)
+
+
+def test_a_gripper_stopped_by_an_object_comes_to_rest(rig: Callable[..., Rig]) -> None:
+    env = FakeEnv()
+    env.gripper_stop = 0.6
+    r = rig(env, gripper_steps=40)
+    wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
+
+    r.move(left_gripper=0.0)
+    wait_until(lambda: r.env.steps >= 1, timeout=20.0)
+
+    assert r.wait_for_rest() <= 10
+    assert r.env.grippers[0] == pytest.approx(0.6)
 
 
 def test_an_arm_held_short_of_its_target_by_a_load_still_comes_to_rest(
