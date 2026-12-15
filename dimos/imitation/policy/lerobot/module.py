@@ -59,6 +59,11 @@ class RolloutStatus(TypedDict):
     observations_ready: bool
     chunks_accepted: int
     last_error: str | None
+    """The latest problem of any kind, for the operator."""
+    rollout_error: str | None
+    """Why the rollout ended by itself: the policy or its trajectory failed."""
+    stop_error: str | None
+    """Why the halt is not confirmed: the worker did not stop or the cancel failed."""
 
 
 class RolloutControlSpec(Spec, Protocol):

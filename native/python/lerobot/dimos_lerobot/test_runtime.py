@@ -428,6 +428,8 @@ def test_uncertain_cancellation_is_reported(make_runtime: RuntimeFactory) -> Non
 
     assert status["active"] is False
     assert status["last_error"] == "coordinator did not confirm cancellation"
+    assert status["stop_error"] == "coordinator did not confirm cancellation"
+    assert status["rollout_error"] is None
 
 
 def test_stop_waits_for_delayed_submission_then_cancels_it(
@@ -485,6 +487,7 @@ def test_stop_waits_for_delayed_submission_then_cancels_it(
     assert results[0].status is TrajectoryExecutionStatus.ACCEPTED
     assert not task.is_active()
     assert "did not stop" in (module.rollout_status()["last_error"] or "")
+    assert "did not stop" in (module.rollout_status()["stop_error"] or "")
 
 
 @pytest.mark.parametrize(
@@ -508,6 +511,8 @@ def test_invalid_action_chunk_cancels_and_latches_rollout_off(
 
     wait_until(lambda: module.rollout_status()["active"] is False, timeout=1.0)
     assert message in (module.rollout_status()["last_error"] or "")
+    assert message in (module.rollout_status()["rollout_error"] or "")
+    assert module.rollout_status()["stop_error"] is None
     control.cancel_trajectory.assert_called_with()
 
 
