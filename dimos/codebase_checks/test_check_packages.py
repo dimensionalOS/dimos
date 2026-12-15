@@ -176,6 +176,12 @@ def test_moved_file_errors(previous, wheels, expected):
             id="an optional module misses something else",
         ),
         pytest.param(
+            {"dimos.theme": "misses None"},
+            {},
+            ["dimos.theme: misses None"],
+            id="a module that is not on the list and misses a module without a name",
+        ),
+        pytest.param(
             {"dimos.theme": "FileNotFoundError: dimos.tcss"},
             {},
             ["dimos.theme: FileNotFoundError: dimos.tcss"],
@@ -217,10 +223,17 @@ def test_required_siblings(tmp_path):
         "dimos-core": wheel("dimos-core", "numpy>=1.26.4", "cyclonedds>=11.1.0; extra == 'dds'"),
         "dimos-mapping": wheel("dimos-mapping", "dimos_core==0.1.0", "numba>=0.60.0"),
         "dimos-navigation": wheel("dimos-navigation", "Dimos-Mapping==0.1.0"),
+        "dimos-web": wheel(
+            "dimos-web",
+            "dimos-core==0.1.0",
+            "dimos-mapping==0.1.0; sys_platform == 'darwin'",
+            "dimos-navigation==0.1.0; extra == 'navigation'",
+        ),
     }
 
     assert check_packages.required_siblings(wheels) == {
         "dimos-core": set(),
         "dimos-mapping": {"dimos-core"},
         "dimos-navigation": {"dimos-mapping", "dimos-core"},
+        "dimos-web": {"dimos-core"},
     }

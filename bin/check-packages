@@ -49,6 +49,10 @@ NOT_WITH_CORE = {
     "piper-sdk",
     "can-motor-control",
     "pymavlink",
+    "bosdyn-client",
+    "bosdyn-api",
+    "bosdyn-core",
+    "ftservo-python-sdk",
 }
 IMPORT_TIMEOUT = 120
 # os._exit: nothing that runs at exit may print after the reason.
@@ -57,6 +61,8 @@ import importlib, os, sys
 try:
     importlib.import_module(sys.argv[1])
 except ModuleNotFoundError as error:
+    if error.name is None:
+        raise
     print(f"misses {error.name}", file=sys.stderr, flush=True)
     os._exit(1)
 """
@@ -97,13 +103,18 @@ def wheel_files(wheel: Path) -> set[str]:
 
 
 def required_siblings(wheels: dict[str, Path]) -> dict[str, set[str]]:
-    """For each package, the packages of `wheels` that it requires, directly or not."""
+    """For each package, the packages of `wheels` that it always requires, directly or not.
+
+    A requirement behind a marker, such as a platform or an extra, does not count: pip may
+    leave it out.
+    """
     direct = {}
     for package, wheel in wheels.items():
         with zipfile.ZipFile(wheel) as archive:
             (metadata,) = (n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
             lines = message_from_bytes(archive.read(metadata)).get_all("Requires-Dist", [])
-        names = {normalize(re.match(r"[\w.-]+", line).group()) for line in lines}
+        always = (line for line in lines if ";" not in line)
+        names = {normalize(re.match(r"[\w.-]+", line).group()) for line in always}
         direct[package] = names & wheels.keys()
     return {package: reachable(package, direct) for package in wheels}
 
@@ -181,7 +192,7 @@ def import_errors(
     errors = [
         f"{module}: {reason}"
         for module, reason in sorted(failures.items())
-        if reason != f"misses {optional.get(module)}"
+        if module not in optional or reason != f"misses {optional[module]}"
     ]
     for module in sorted(optional.keys() - failures.keys()):
         problem = "it imports" if module in modules else "it is not in the wheel"
@@ -221,23 +232,34 @@ def import_failure(python: Path, module: str, work: Path, env: dict[str, str]) -
     return (result.stderr.strip().splitlines() or [f"exit code {result.returncode}"])[-1]
 
 
-def check_install(package: str, wheel: Path, scratch: Path) -> None:
+def check_install(package: str, wheel: Path, constraints: Path, scratch: Path) -> None:
     """Install one wheel as a user does and check what the environment can do."""
     venv = scratch / f"venv-{package}"
     work = scratch / f"work-{package}"
     work.mkdir()
     python = venv / "bin" / "python"
-    # Nothing of the workspace may reach the environment, and its runs leave nothing behind.
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
-    env["XDG_STATE_HOME"] = str(scratch / "state")
+    # pip keeps the network settings of the caller, but nothing of the workspace.
+    pip_env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
+    # The installed code gets no dimos setting of the caller. It has config and state folders
+    # of its own and a bus of its own, as conftest.py gives the tests, so another dimos on the
+    # machine does not disturb it.
+    bucket = os.getpid() % 5000
+    env = {
+        "HOME": os.environ["HOME"],
+        "PATH": os.environ["PATH"],
+        "XDG_CONFIG_HOME": str(scratch / "config"),
+        "XDG_STATE_HOME": str(scratch / "state"),
+        "LCM_DEFAULT_URL": f"udpm://239.255.76.67:{7700 + bucket}?ttl=0",
+        "ZENOH_SCOUT_ADDR": f"224.0.0.224:{17700 + bucket}",
+    }
 
-    def run(*command: str | Path, **kwargs: object) -> str:
+    def run(*command: str | Path, env: dict[str, str] = env, **kwargs: object) -> str:
         return subprocess.run(command, cwd=work, env=env, check=True, text=True, **kwargs).stdout
 
     step(f"{package}: install with pip")
-    run(sys.executable, "-m", "venv", venv)
-    run(python, "-m", "pip", "install", "--find-links", wheel.parent, wheel)
-    run(python, "-m", "pip", "check")
+    run(sys.executable, "-m", "venv", venv, env=pip_env)
+    run(python, "-m", "pip", "install", "--constraint", constraints, wheel, env=pip_env)
+    run(python, "-m", "pip", "check", env=pip_env)
 
     step(f"{package}: import every module")
     modules = sorted(modules_of(wheel_files(wheel)))
@@ -302,8 +324,14 @@ def main() -> None:
         if errors:
             fail("The wheels hold the wrong files", errors)
 
+        # Pins every sibling to its built wheel. With --find-links alone, pip may take the
+        # same version from PyPI.
+        constraints = scratch / "constraints.txt"
+        constraints.write_text(
+            "".join(f"{package} @ {wheel.as_uri()}\n" for package, wheel in wheels.items())
+        )
         for package, wheel in wheels.items():
-            check_install(package, wheel, scratch)
+            check_install(package, wheel, constraints, scratch)
 
     print("\nThe packages are fine.")
 
