@@ -22,7 +22,7 @@ from typing import Annotated, Any, Literal, Self
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field, model_validator
+from pydantic import Field, FiniteFloat, model_validator
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
@@ -225,7 +225,54 @@ def retain_station(stage: Stage) -> None:
                 stage.RemovePrim(child.GetPath())
 
 
-def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
+def _restore_room(stage: Stage) -> None:
+    """Keep the original apartment's walls and stationary living room furniture.
+
+    The interaction fixture normally crops these away. Use the same authored
+    solids for range returns and collisions, without baking the original
+    sorting table, kitchen worktop or any movable object into the survey.
+    """
+    pxr = load_pxr()
+    source = pxr.Usd.Stage.Open(str(SCENE), load=pxr.Usd.Stage.LoadNone)
+    roots = (
+        "Architecture",
+        "Furniture/Sofa",
+        "Furniture/LoungeChair",
+        "Furniture/Credenza",
+        "Furniture/CoffeeTable",
+    )
+    layer = stage.GetRootLayer()
+    for name in roots:
+        prim = source.GetPrimAtPath("/apartment/" + name)
+        if not prim:
+            raise ValueError(f"Room fixture requires {name} in the source apartment")
+        for box in pxr.Usd.PrimRange(prim):
+            if not box.HasAPI(pxr.UsdPhysics.CollisionAPI):
+                continue
+            if not box.IsA(pxr.UsdGeom.Cube):
+                raise ValueError(f"Room shape is not a box: {box.GetPath()}")
+            path = box.GetPath()
+            parent = path.GetParentPath()
+            if stage.GetPrimAtPath(path):
+                continue
+            # The compact station has its own floor and physics materials.
+            # Preserve the hierarchy of nested components such as the sofa.
+            for ancestor in parent.GetPrefixes():
+                if not stage.GetPrimAtPath(ancestor):
+                    target = pxr.UsdGeom.Xform.Define(stage, ancestor)
+                    original = pxr.UsdGeom.Xformable(source.GetPrimAtPath(ancestor))
+                    if original:
+                        target.MakeMatrixXform().Set(original.GetLocalTransformation())
+            if not pxr.Sdf.CopySpec(source.GetRootLayer(), path, layer, path):
+                raise ValueError(f"Cannot copy room collision {path}")
+            shape = pxr.UsdGeom.Cube.Define(stage, parent.AppendChild(f"{box.GetName()}_visual"))
+            shape.CreateSizeAttr(pxr.UsdGeom.Cube(box).GetSizeAttr().Get())
+            shape.MakeMatrixXform().Set(pxr.UsdGeom.Xformable(box).GetLocalTransformation())
+            color = (0.74, 0.73, 0.68) if name == "Architecture" else (0.36, 0.31, 0.25)
+            shape.CreateDisplayColorAttr([pxr.Gf.Vec3f(*color)])
+
+
+def measured_table(usd: UsdModel, layout: TableFixture, *, retain_room: bool = False) -> UsdModel:
     """Replace the authored furniture with a reviewed table, one tote and a floor.
 
     Use the existing contact and mass assumptions. A common rigid translation
@@ -237,6 +284,8 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
     stage = pxr.Usd.Stage.Open(layer)
     root = stage.GetDefaultPrim()
     signature = hashlib.sha256(layout.model_dump_json().encode()).hexdigest()
+    if retain_room:
+        signature += "-room"
     marker = root.GetAttribute("dimos:tableFixture")
     if marker:
         if marker.Get() != signature:
@@ -244,6 +293,8 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
         return usd
     root.CreateAttribute("dimos:tableFixture", pxr.Sdf.ValueTypeNames.String).Set(signature)
     retain_station(stage)
+    if retain_room:
+        _restore_room(stage)
 
     # Keep only referenced artwork. Unused kitchen textures cost more
     # to stream than the entire tabletop scene.
@@ -288,10 +339,15 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
             layer, source, layer, pxr.Sdf.Path("/apartment/Furniture/Delivery")
         ):
             raise ValueError("Unable to compose delivery table")
+    floor = stage.GetPrimAtPath("/apartment/Architecture/floor")
     box(
         "Architecture/floor",
-        ((min_x + max_x) / 2, (min_y + max_y) / 2, -0.055),
-        (max_x - min_x + 5, max_y - min_y + 5, 0.11),
+        tuple(floor.GetAttribute("xformOp:translate").Get())
+        if retain_room
+        else ((min_x + max_x) / 2, (min_y + max_y) / 2, -0.055),
+        tuple(floor.GetChild("collision").GetAttribute("xformOp:scale").Get())
+        if retain_room
+        else (max_x - min_x + 5, max_y - min_y + 5, 0.11),
         (0.22, 0.25, 0.27),
     )
     # Each exclusion reuses the table's static collision and contact
@@ -327,6 +383,9 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
 
 
 class KitchenLivingConfig(SimSceneConfig):
+    # Change only the physical start. Neither the map nor odometry receives this pose.
+    spawn_xy_yaw: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
+    retain_room: bool = False
     overhead: Registration | None = None
     load_dynamics: LoadDynamics | None = None
     load_markers: tuple[PrintedTag, ...] | Literal["kit"] = ()
@@ -375,7 +434,7 @@ class KitchenLivingConfig(SimSceneConfig):
             )
         self.usd = scaled_totes(self.usd, self.tote_scale)
         if self.layout is not None:
-            self.usd = measured_table(self.usd, self.layout)
+            self.usd = measured_table(self.usd, self.layout, retain_room=self.retain_room)
         pxr = load_pxr()
         layer = layer_from(pxr, self.usd.usd, "kitchen-living table approach", self.usd.asset_root)
         stage = pxr.Usd.Stage.Open(layer)
@@ -403,7 +462,7 @@ class KitchenLivingConfig(SimSceneConfig):
             mount = pxr.UsdGeom.Xform.Define(stage, "/apartment/overhead")
             mount.AddTranslateOp().Set(pxr.Gf.Vec3d(-0.48, 1.30, 3.0))
             mount.AddRotateXOp().Set(180.0)
-        if self.main_spawn != "default":
+        if self.main_spawn != "default" or self.spawn_xy_yaw is not None:
             spawn = stage.GetPrimAtPath("/apartment/spawns/main")
             if self.load_markers:
                 tote = stage.GetPrimAtPath("/apartment/tote_sand")
@@ -415,7 +474,11 @@ class KitchenLivingConfig(SimSceneConfig):
             if not spawn:
                 raise ValueError("Apartment scene has no main spawn")
             transform = pxr.Gf.Matrix4d(1)
-            if self.main_spawn == "tin_approach":
+            if self.spawn_xy_yaw is not None:
+                x, y, yaw = self.spawn_xy_yaw
+                transform.SetRotate(pxr.Gf.Rotation(pxr.Gf.Vec3d(0, 0, 1), float(np.rad2deg(yaw))))
+                transform.SetTranslateOnly(pxr.Gf.Vec3d(x, y, 0))
+            elif self.main_spawn == "tin_approach":
                 transform.SetRotate(pxr.Gf.Rotation(pxr.Gf.Vec3d(0, 0, 1), -90))
                 transform.SetTranslateOnly(pxr.Gf.Vec3d(-1.30, 0.72, 0))
             elif self.main_spawn == "sage_approach":

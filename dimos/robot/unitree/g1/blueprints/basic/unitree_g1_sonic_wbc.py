@@ -28,7 +28,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
 import platform
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -54,6 +54,8 @@ from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.imitation.collection.episode_monitor import EpisodeMonitorModule
 from dimos.mapping.costmapper import CostMapper
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
+from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
+from dimos.mapping.relocalization.module import PremapModule
 from dimos.memory.module import Recorder, RecorderConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -81,13 +83,14 @@ from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
 from dimos.robot.unitree.g1.workspace_localizer import WorkspaceLocalizer
-from dimos.sim2.camera import SimCamera
+from dimos.sim2.camera import SimCamera, SimCameraConfig
 from dimos.sim2.devices import on_mount
 from dimos.sim2.livox import LivoxSim
 from dimos.sim2.module import SimModule
 from dimos.sim2.odom_tf import OdomTf
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.scene import SimScene
+from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.sim2.sensors.camera.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
@@ -240,6 +243,81 @@ def _usb_wrist_cameras() -> MetaBlueprint:
     )
 
 
+Localization = Literal["truth", "pointlio", "workspace", "premap"]
+
+
+def _mapping(mounted: str, scene_frame: str, onboard: bool) -> MetaBlueprint:
+    """Andrew's live map. Only the LIO branch should register to a saved map."""
+    if not onboard:
+        return autoconnect(
+            RayTracingVoxelMap.blueprint(
+                voxel_size=0.08,
+                max_range=15.0,
+                global_emit_every=50,
+                world_frame=scene_frame,
+            )
+        )
+    frame = f"{mounted}/lio"
+    # Indoor geometry needs a finer scale than the outdoor navigation preset.
+    # Both the saved map and Point-LIO are gravity-aligned.
+    indoor = MID360_NAV.model_copy(
+        update={
+            "max_tilt_deg": 5.0,
+            "voxel_coarse": 0.24,
+            "voxel_fine": 0.05,
+            "icp_dist_factor": 1.3,
+            "icp_stages": 3,
+            "ransac_iters": 120000,
+            "ransac_restarts": 2,
+            "threads": 2,
+        }
+    )
+    return autoconnect(
+        RayTracingVoxelMap.blueprint(
+            voxel_size=0.05,
+            max_range=15.0,
+            global_emit_every=50,
+            world_frame=frame,
+        ),
+        PremapModule.blueprint(
+            world_frame=frame,
+            map_frame="map",
+            live_cloud="local_map",
+            relocalize_once=True,
+            min_local_points=10000,
+            relocalize=indoor,
+        ),
+    ).remappings(
+        [
+            (RayTracingVoxelMap, "lidar", f"{mounted}/lio_lidar"),
+            (PremapModule, "lidar", f"{mounted}/lio_lidar"),
+        ]
+    )
+
+
+def _head_rgbd(mount: str) -> Blueprint:
+    """Keep the original housing, optical frame and shared renderer. Expose metric depth."""
+    camera = SimCameraConfig()
+    return SimCameraModule.blueprint(
+        attached_to=mount,
+        usd=camera.usd,
+        tf_frames_local=camera.tf_frames_local,
+        sensor=CameraConfig(
+            frame_id="camera_optical",
+            hz=30,
+            width=640,
+            height=480,
+            fx=415.6921938,
+            fy=415.6921938,
+            cx=320,
+            cy=240,
+            min_depth_m=0.1,
+            max_depth_m=5,
+        ),
+        renderer_name="main/camerarendermodule",
+    )
+
+
 def _station_camera() -> MetaBlueprint:
     """Fixed RGB-D camera alongside the three views on the G1, in one rendering worker."""
     mount = KitchenLiving.mounts.overhead
@@ -364,21 +442,27 @@ def _robot(
                 )
             )
 
-    def sensors(workspace: bool) -> MetaBlueprint:
+    def sensors(source: Localization) -> MetaBlueprint:
         return (
             autoconnect(
                 CameraRenderModule.blueprint(
                     renderer=MujocoRenderer,
-                    cameras=tuple(
-                        f"{mount}/simcamera"
-                        for mount in ("camera", "left_wrist_camera", "right_wrist_camera")
+                    cameras=(
+                        "camera/simcameramodule" if source == "premap" else "camera/simcamera",
+                        "left_wrist_camera/simcamera",
+                        "right_wrist_camera/simcamera",
                     )
-                    + (("/overhead/simcameramodule",) if workspace else ()),
+                    + (("/overhead/simcameramodule",) if source == "workspace" else ()),
                 ),
                 on_mount(
-                    SimCamera.blueprint(attached_to=body.mounts.camera.name, shared_renderer=True),
+                    _head_rgbd(body.mounts.camera.name)
+                    if source == "premap"
+                    else SimCamera.blueprint(
+                        attached_to=body.mounts.camera.name, shared_renderer=True
+                    ),
                     body.mounts.camera,
-                    shared={"color_image", "camera_info"},
+                    shared={"color_image", "camera_info"}
+                    | ({"depth_image"} if source == "premap" else set()),
                 ),
                 *(
                     on_mount(
@@ -478,9 +562,16 @@ def _robot(
             ),
         ).remappings([(G1SonicRecorder, "lidar_imu", "lidar/imu")])
 
-    def control(
-        *, estimated_root: bool = False, learned_global: bool = False, workspace: bool = False
-    ) -> MetaBlueprint:
+    def control(*, source: Localization, learned_global: bool = False) -> MetaBlueprint:
+        # Only the standalone qualification takes a simulator pose to seed LIO.
+        estimated_root = source == "pointlio"
+        alignment = {
+            "pointlio": "simulator_truth_once",
+            "premap": "premap",
+            "workspace": "survey",
+            "truth": "simulator_truth",
+        }
+        root_frames = {"premap": "map", "workspace": survey_frame}
         return autoconnect(
             *([ContextualSkills.blueprint()] if kitchen_actions and not estimated_root else []),
             coordinator.blueprint(
@@ -525,19 +616,13 @@ def _robot(
                             "auto_arm": simulation,
                             "auto_dry_run": not simulation,
                             "default_ramp_seconds": 0.0 if simulation else 3.0,
-                            "root_source": "workspace"
-                            if workspace
-                            else "pointlio"
-                            if estimated_root
+                            "root_source": "pointlio"
+                            if source in ("pointlio", "premap")
+                            else "workspace"
+                            if source == "workspace"
                             else "simulator_truth",
-                            "root_alignment_source": "survey"
-                            if workspace
-                            else "simulator_truth_once"
-                            if estimated_root
-                            else "simulator_truth",
-                            "root_frame": survey_frame
-                            if workspace
-                            else f"{mounted}/{G1_ODOM_FRAME}",
+                            "root_alignment_source": alignment[source],
+                            "root_frame": root_frames.get(source, f"{mounted}/{G1_ODOM_FRAME}"),
                             "pelvis_frame": imu_frame,
                             "gripper_sources": ("left_dex1", "right_dex1"),
                             "interactive_kitchen": kitchen_actions and not estimated_root,
@@ -584,12 +669,14 @@ def _robot(
 
     def with_control(
         *localization_modules: Blueprint | MetaBlueprint,
-        estimated_root: bool = False,
-        workspace: bool = False,
+        source: Localization = "truth",
     ) -> MetaBlueprint:
         # Select a reference generator without changing the tracker, actuator
         # owner or input wiring. Estimated-root control is a separate qualification.
-        controller = control(estimated_root=estimated_root, workspace=workspace)
+        estimated_root = source == "pointlio"
+        onboard = source == "premap"
+        workspace = source in ("premap", "workspace")
+        controller = control(source=source)
         if simulation and policy.startswith("holosoma_global_") and not estimated_root:
             controller = autoconnect(
                 ChoiceAtom(
@@ -597,7 +684,7 @@ def _robot(
                     default="procedural",
                     choices={
                         "procedural": controller,
-                        "sonic": control(learned_global=True, workspace=workspace),
+                        "sonic": control(learned_global=True, source=source),
                     },
                 )
             )
@@ -613,7 +700,7 @@ def _robot(
             attached_to=mounted,
             **(
                 {"torso_marker": PrintedTag(**BODY_TAG.model_dump(), size_m=TAG_SIZE_M)}
-                if simulation and workspace
+                if simulation and source == "workspace"
                 else {}
             ),
             **gains,
@@ -640,14 +727,15 @@ def _robot(
                 body_module = body_module.remappings([(body, "odom", "comparison_odom")])
             odometry.append(
                 OdomTf.blueprint(
-                    tf_frames_global={"odom": survey_frame}, tf_frames_local={"body": "base_link"}
+                    tf_frames_global={"odom": "map" if onboard else survey_frame},
+                    tf_frames_local={"body": "base_link"},
                 )
             )
         elif simulation:
             odometry.append(OdomTf.blueprint(**G1_ODOM_TF))
         robot = autoconnect(
             body_module,
-            sensors(workspace),
+            sensors(source),
             *odometry,
             *hands,
             controller,
@@ -683,7 +771,8 @@ def _robot(
                         {
                             "main_spawn": "tote_approach",
                             "table_fixture": REHEARSAL,
-                            "load_markers": "kit",
+                            "retain_room": onboard,
+                            "load_markers": () if onboard else "kit",
                         }
                         if workspace
                         else {}
@@ -695,21 +784,15 @@ def _robot(
                     backend=MujocoBackend,
                     object_contact_rates={"t*": 50.0} if kitchen_actions and not workspace else {},
                 ),
-                # Andrew's G1 mapper (#5640/#5641), registered to this scene's
-                # actual TF root. Mapping does not require autonomous navigation.
-                RayTracingVoxelMap.blueprint(
-                    voxel_size=0.08,
-                    max_range=15.0,
-                    global_emit_every=50,
-                    world_frame=spawn.frame.partition("/")[0],
-                ),
-                *([_station_camera()] if workspace else []),
+                _mapping(spawn.name, spawn.frame.partition("/")[0], onboard),
+                *([_station_camera()] if source == "workspace" else []),
                 on_mount(
                     robot,
                     spawn,
                     shared={
                         "odom",
                         "color_image",
+                        *({"depth_image"} if onboard else set()),
                         "camera_info",
                         "lidar",
                         "cmd_vel",
@@ -737,49 +820,52 @@ def _robot(
                 shared={"lidar"},
             )
 
-        localization = autoconnect(
-            PointLio.blueprint(
-                frame_id="lio",
-                sensor_frame_id="lio_imu",
-                scan_rate=20,
-                # Indoor root tracking needs finer geometry than the default
-                # mapping preset; qualify accuracy and delivery age together.
-                filter_size_surf=0.1,
-                filter_size_map=0.2,
-                # Simulated Livox points all share one time. For such dense
-                # updates pointlio-core 22a5403 multiplies the information
-                # matrix by this value (sparse updates use it as variance).
-                # Calibrated by replay on indoor sim scans only.
-                lidar_meas_cov=100.0,
-            ),
-            G1Lio.blueprint(
-                mount_source="simulated_usd",
-                sensor_frame=f"{mounted}/lio_imu",
-                odometry_frame=f"{mounted}/lio",
-                pelvis_frame=imu_frame,
-                alignment_source="simulator_truth_once",
-                world_frame=f"{mounted}/{G1_ODOM_FRAME}",
-            ),
-        ).remappings(
-            [
-                (PointLio, "lidar_raw", "lidar"),
-                (PointLio, "imu_raw", "lidar/imu"),
-                (PointLio, "lidar", "lio_lidar"),
-                (PointLio, "odometry", "lio_sensor_odometry"),
-                (G1Lio, "lidar_odometry", "lio_sensor_odometry"),
-                (G1Lio, "initial_world_odometry", "odom"),
-                (G1Lio, "pelvis_odometry", "estimated_odom"),
-            ]
-        )
+        def localization(*, premap: bool = False) -> MetaBlueprint:
+            return autoconnect(
+                PointLio.blueprint(
+                    frame_id="lio",
+                    sensor_frame_id="lio_imu",
+                    scan_rate=20,
+                    # Indoor root tracking needs finer geometry than the default
+                    # mapping preset; qualify accuracy and delivery age together.
+                    filter_size_surf=0.1,
+                    filter_size_map=0.2,
+                    # Simulated Livox points all share one time. For such dense
+                    # updates pointlio-core 22a5403 multiplies the information
+                    # matrix by this value (sparse updates use it as variance).
+                    # Calibrated by replay on indoor sim scans only.
+                    lidar_meas_cov=100.0,
+                ),
+                G1Lio.blueprint(
+                    mount_source="simulated_usd",
+                    sensor_frame=f"{mounted}/lio_imu",
+                    odometry_frame=f"{mounted}/lio",
+                    pelvis_frame=imu_frame,
+                    alignment_source="premap" if premap else "simulator_truth_once",
+                    world_frame="map" if premap else f"{mounted}/{G1_ODOM_FRAME}",
+                ),
+            ).remappings(
+                [
+                    (PointLio, "lidar_raw", "lidar"),
+                    (PointLio, "imu_raw", "lidar/imu"),
+                    (PointLio, "lidar", "lio_lidar"),
+                    (PointLio, "odometry", "lio_sensor_odometry"),
+                    (G1Lio, "lidar_odometry", "lio_sensor_odometry"),
+                    *([] if premap else [(G1Lio, "initial_world_odometry", "odom")]),
+                    (G1Lio, "pelvis_odometry", "odom" if premap else "estimated_odom"),
+                ]
+            )
+
         sources = {
             "truth": with_control(lidar(10)),
             # Same total Livox point rate, assembled into shorter scans so
             # localization has margin inside the unchanged root deadline.
-            "pointlio_validation": with_control(lidar(20), localization),
+            "pointlio_validation": with_control(lidar(20), localization()),
         }
         if policy.startswith("holosoma_global_"):
-            sources["pointlio"] = with_control(lidar(20), localization, estimated_root=True)
+            sources["pointlio"] = with_control(lidar(20), localization(), source="pointlio")
         if kitchen_actions:
+            sources["premap"] = with_control(lidar(20), localization(premap=True), source="premap")
             sources["workspace"] = with_control(
                 lidar(10),
                 WorkspaceLocalizer.blueprint(
@@ -788,7 +874,7 @@ def _robot(
                     table_fixture=REHEARSAL,
                     world_frame=survey_frame,
                 ),
-                workspace=True,
+                source="workspace",
             )
         robot = autoconnect(
             ChoiceAtom(
@@ -805,7 +891,7 @@ def _robot(
                 pelvis_frame=imu_frame,
                 allow_unregistered_capture=commissioning == "shadow",
             ),
-            workspace=True,
+            source="workspace",
         )
     else:
         robot = with_control()

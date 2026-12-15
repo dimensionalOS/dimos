@@ -119,7 +119,7 @@ class G1HolosomaTask(BaseControlTask):
             KitchenActions(
                 config.tote_action_bundle,
                 config.model_directory,
-                surveyed=config.root_source == "workspace",
+                surveyed=config.surveyed_workspace,
             )
             if config.interactive_kitchen
             else None
@@ -916,7 +916,7 @@ class G1HolosomaTask(BaseControlTask):
 
     def on_workspace_estimate(self, message: WorkspaceEstimate, t_now: float) -> None:
         with self.lock:
-            if self.config.root_source == "workspace" and self.kitchen:
+            if self.config.surveyed_workspace and self.kitchen:
                 if message.frame_id != self.config.root_frame:
                     self.kitchen.totes.invalidate("Load estimate and pelvis have different frames")
                     return
@@ -947,7 +947,7 @@ class G1HolosomaTask(BaseControlTask):
                 self.current_quat,
                 reason,
             )
-            if self.config.root_source == "workspace":
+            if self.config.surveyed_workspace:
                 return self.kitchen.surveyed_context(
                     context,
                     self.current_root.position if self.current_root else None,

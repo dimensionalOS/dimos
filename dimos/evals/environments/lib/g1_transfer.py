@@ -30,6 +30,7 @@ from dimos.control.calibration.contact import ContactBench, LoadDynamics, fit_co
 from dimos.evals.environments.g1_kitchen import HZ, POLICY, SOLVES, KitchenConfig
 from dimos.evals.environments.lib.g1_effort import Array, EffortCheck, check_effort
 from dimos.evals.environments.lib.g1_plant import FeedbackNoise
+from dimos.evals.environments.lib.g1_premap import apartment_premap
 from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming, recorded_delivery
 from dimos.imitation.dataprep.schema import Episode
 from dimos.manipulation.grasping.tote import TableFixture
@@ -475,6 +476,12 @@ def export_desktop(profile: KitchenConfig, output: Path) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="command", required=True)
+    premap = modes.add_parser(
+        "apartment-premap",
+        help="Save an independent simulated LiDAR survey of the unloaded apartment",
+    )
+    premap.add_argument("layout", type=Path)
+    premap.add_argument("output", type=Path)
     desktop = modes.add_parser("desktop", help="Export a live Sim2 blueprint --config file")
     desktop.add_argument("delivery", type=Path)
     desktop.add_argument("output", type=Path)
@@ -515,6 +522,10 @@ def main() -> None:
         mode.add_argument("output", type=Path)
     fit.add_argument("--optics", type=Path)
     args = parser.parse_args()
+    if args.command == "apartment-premap":
+        apartment_premap(args.layout, args.output)
+        print(args.output)
+        return
     if args.command == "desktop":
         print(
             export_desktop(

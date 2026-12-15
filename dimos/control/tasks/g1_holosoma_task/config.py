@@ -39,9 +39,9 @@ class HolosomaConfig(BaseConfig):
         default_factory=lambda: sonic_model_directory() / "planner_sonic.onnx"
     )
     root_source: Literal["simulator_truth", "pointlio", "workspace"] = "simulator_truth"
-    root_alignment_source: Literal["simulator_truth", "simulator_truth_once", "survey"] = (
-        "simulator_truth"
-    )
+    root_alignment_source: Literal[
+        "simulator_truth", "simulator_truth_once", "survey", "premap"
+    ] = "simulator_truth"
     root_frame: str = ""
     pelvis_frame: str = ""
     root_timeout: float = Field(default=0.15, gt=0.0)
@@ -64,6 +64,11 @@ class HolosomaConfig(BaseConfig):
     tote_action_bundle: Path | None = None
     tote_candidates: Path = Path(__file__).parents[3] / "evals/suites/g1_tote_candidates"
 
+    @property
+    def surveyed_workspace(self) -> bool:
+        """Manipulation consumes a measured object in a registered workspace."""
+        return self.root_alignment_source in ("survey", "premap")
+
     @model_validator(mode="after")
     def root_contract(self) -> "HolosomaConfig":
         if self.tote_action_bundle and not self.interactive_kitchen:
@@ -71,17 +76,19 @@ class HolosomaConfig(BaseConfig):
         if self.interactive_kitchen and not (
             self.simulation
             and self.variant == "global_mocap"
-            and self.root_source in ("simulator_truth", "workspace")
+            and (self.root_source == "simulator_truth" or self.surveyed_workspace)
         ):
             raise ValueError(
                 "GlobalMocap interaction requires simulator truth or a tracked workspace in simulation"
             )
         expected = {
-            "pointlio": "simulator_truth_once",
+            "pointlio": "premap"
+            if self.root_alignment_source == "premap"
+            else "simulator_truth_once",
             "workspace": "survey",
             "simulator_truth": "simulator_truth",
         }[self.root_source]
-        if self.root_source == "workspace" and (
+        if self.surveyed_workspace and (
             self.variant != "global_mocap"
             or not self.root_frame
             or not self.pelvis_frame

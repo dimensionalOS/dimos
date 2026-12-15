@@ -14,9 +14,9 @@
 
 """Carry lidar-IMU odometry through the moving waist to the G1 pelvis.
 
-This consumes a localizer, not simulator root motion. Only startup world
-alignment may use a labelled, one-time reference pose. Covariance is not
-reported by the current Point-LIO interface; no precision is inferred from it.
+Point-LIO supplies local motion. PremapModule can register that motion to
+a saved workspace. A separate simulation comparison can use one reference
+pose. Point-LIO reports no covariance through this interface.
 """
 
 from bisect import bisect_left
@@ -38,6 +38,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.g1.body_sim import G1_TORSO, G1BodySimConfig
 from dimos.robot.unitree.g1.config import G1_JOINT_MODEL
 from dimos.sim2.livox import LivoxSimConfig
@@ -142,12 +143,7 @@ class WaistHistory:
 
 
 class InitialWorldAlignment:
-    """One fixed local->world transform from capture-matched reference poses.
-
-    After initialization, reference updates are ignored. In particular a drift,
-    estimator reset or world-pose jump cannot silently re-anchor the estimate.
-    This does not detect or repair those events; qualification must measure them.
-    """
+    """One fixed local-to-world transform throughout the controller session."""
 
     def __init__(self, maximum_gap: float) -> None:
         self.samples: deque[Odometry] = deque(maxlen=1500)
@@ -206,7 +202,7 @@ class InitialWorldAlignment:
 
 
 class G1LioConfig(ModuleConfig):
-    """Explicit mount and frames; optional labelled one-time oracle alignment."""
+    """Explicit mount, frames and source of the initial odometry alignment."""
 
     sensor_frame: str
     pelvis_frame: str
@@ -215,7 +211,7 @@ class G1LioConfig(ModuleConfig):
     torso_from_imu_xyz: tuple[float, float, float] | None = None
     torso_from_imu_rpy: tuple[float, float, float] | None = None
     maximum_joint_gap: float = Field(default=0.02, gt=0)
-    alignment_source: Literal["none", "simulator_truth_once"] = "none"
+    alignment_source: Literal["none", "premap", "simulator_truth_once"] = "none"
     world_frame: str = ""
     maximum_alignment_gap: float = Field(default=0.03, gt=0)
 
@@ -232,19 +228,25 @@ class G1LioConfig(ModuleConfig):
             raise ValueError("simulated_usd derives its mount; do not also supply extrinsics")
         if self.alignment_source != "none" and not self.world_frame:
             raise ValueError("World alignment requires an explicit world_frame")
+        if (
+            self.alignment_source == "premap"
+            and len({self.world_frame, self.odometry_frame, self.pelvis_frame, self.sensor_frame})
+            != 4
+        ):
+            raise ValueError("The fixed map, odometry, pelvis and lidar frames must be distinct")
         return self
 
 
 class G1Lio(Module):
     """Timestamp-aligned pelvis pose from Point-LIO and waist encoders.
 
-    The default output retains the localizer's origin (not ground height).
-    Optional simulator_truth_once alignment is a labelled qualification aid,
-    not an estimated localization or ground-height initialization algorithm.
-    No TF edge is published over the existing robot or simulator tree.
+    Take the accepted odometry-to-map TF directly from PremapModule, keeping
+    the sensor clock and child-frame twist. The unaligned mode retains the
+    localizer's origin. The one-time truth comparison is simulation only.
     """
 
     config: G1LioConfig
+    tf: In[TFMessage]
     lidar_odometry: In[Odometry]
     joint_state: In[JointState]
     initial_world_odometry: In[Odometry]
@@ -260,6 +262,7 @@ class G1Lio(Module):
         self._reason: str | None = "Waiting for lidar odometry and waist encoders"
         self._published = 0
         self._rejected = 0
+        self._lost_alignment = False
 
     def _kinematics(self) -> PinocchioFK:
         if self._fk is None:
@@ -288,7 +291,10 @@ class G1Lio(Module):
         self._drain()
 
     async def handle_initial_world_odometry(self, msg: Odometry) -> None:
-        if self.config.alignment_source == "none" or self._alignment.transform is not None:
+        if (
+            self.config.alignment_source != "simulator_truth_once"
+            or self._alignment.transform is not None
+        ):
             return
         if (
             msg.frame_id != self.config.world_frame
@@ -305,7 +311,54 @@ class G1Lio(Module):
             return
         self._drain()
 
+    async def handle_tf(self, msg: TFMessage) -> None:
+        """Only a direct, accepted fix may establish the saved frame.
+
+        A TF tree search could find a path through the simulated body.
+        Discard any queued scan when the first fix arrives. Moving this
+        anchor under a running reference would move every active footfall.
+        """
+        if self.config.alignment_source != "premap" or self._lost_alignment:
+            return
+        for edge in msg:
+            if (edge.frame_id, edge.child_frame_id) != (
+                self.config.odometry_frame,
+                self.config.world_frame,
+            ):
+                continue
+            try:
+                if (
+                    not np.isfinite((*edge.translation, *edge.rotation, edge.ts)).all()
+                    or abs(np.linalg.norm(tuple(edge.rotation)) - 1) > 1e-3
+                ):
+                    raise ValueError("Invalid premap registration")
+                if edge.to_matrix()[2, 2] < np.cos(np.deg2rad(5)):
+                    raise ValueError("Premap registration disagrees with gravity")
+                inverse = edge.inverse()
+                pose = Pose(position=inverse.translation, orientation=inverse.rotation)
+                previous = self._alignment.transform
+                if previous is not None:
+                    if (
+                        np.linalg.norm(np.subtract(tuple(pose.position), tuple(previous.position)))
+                        > 1e-5
+                        or (rotation(previous).inv() * rotation(pose)).magnitude() > 1e-5
+                    ):
+                        raise ValueError("Premap registration changed. Stop and realign")
+                    continue
+                self._alignment.transform = pose
+                self._alignment.capture_time = edge.ts
+                self._pending = None
+                self._reason = "Waiting for a new scan after premap registration"
+            except ValueError as exc:
+                self._lost_alignment = True
+                self._reason = str(exc)
+                self._rejected += 1
+                self._pending = None
+                return
+
     async def handle_lidar_odometry(self, msg: Odometry) -> None:
+        if self._lost_alignment:
+            return
         if (
             msg.frame_id != self.config.odometry_frame
             or msg.child_frame_id != self.config.sensor_frame
@@ -318,6 +371,9 @@ class G1Lio(Module):
             self._rejected += 1
             return
         self._last_stamp = msg.ts
+        if self.config.alignment_source == "premap" and self._alignment.transform is None:
+            self._reason = "Waiting for a live lidar match to the saved map"
+            return
         self._pending = msg
         self._drain()
 
@@ -345,7 +401,7 @@ class G1Lio(Module):
         """Report frame ownership and why an estimated pelvis pose is unavailable."""
         return {
             "source": "pointlio",
-            "world_aligned": self._alignment.transform is not None,
+            "world_aligned": self._alignment.transform is not None and not self._lost_alignment,
             "alignment_source": self.config.alignment_source,
             "alignment_capture_time": self._alignment.capture_time,
             "alignment_pose": None

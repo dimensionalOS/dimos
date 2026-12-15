@@ -294,3 +294,46 @@ def test_hardware_measurements_do_not_mix_with_head_camera_or_activate_hands(sta
     assert str(localizer["table_fixture"]) == "/tmp/office/layout.json"
     assert str(localizer["calibration_file"]) == "/tmp/office/registration/rig.json"
     assert atoms["workspacelocalizer"].kwargs["allow_unregistered_capture"] == (stage == "shadow")
+
+
+def test_premap_root_has_no_path_from_simulated_pose_or_overhead_camera() -> None:
+    bp = unitree_g1_sonic_wbc.solidify(
+        choices={
+            "backend": "mujoco",
+            "scene": "kitchen_living",
+            "policy": "holosoma_global_mocap",
+            "locomotion": "sonic",
+            "localization": "premap",
+            "recording": "on",
+        }
+    )
+    atoms = {a.name: a for a in bp.blueprints}
+    remap = bp.remapping_map
+    assert "main/workspacelocalizer" not in atoms
+    assert "overhead/simcameramodule" not in atoms
+    assert "main/contextualskills" in atoms
+    assert atoms["kitchenliving"].kwargs["retain_room"]
+    assert not atoms["kitchenliving"].kwargs["load_markers"]
+    assert not atoms["kitchenliving"].kwargs["object_pose_rate_hz"]
+    assert not atoms["simmodule"].kwargs["object_contact_rates"]
+    assert "torso_marker" not in atoms["main/g1dex1bodysim"].kwargs
+    assert remap["main/g1dex1bodysim", "odom"] == "main/comparison_odom"
+    assert remap["main/g1lio", "initial_world_odometry"] == "main/initial_world_odometry"
+    assert (
+        remap["main/g1lio", "pelvis_odometry"]
+        == remap["main/ControlCoordinator", "g1_odom"]
+        == "odom"
+    )
+    assert remap["main/pointlio", "lidar_raw"] == "lidar"
+    assert remap["main/pointlio", "imu_raw"] == "main/lidar/imu"
+    assert remap["main/pointlio", "odometry"] == remap["main/g1lio", "lidar_odometry"]
+    for name in ("raytracingvoxelmap", "premapmodule"):
+        assert remap[name, "lidar"] == remap["main/pointlio", "lidar"] == "main/lio_lidar"
+        assert atoms[name].kwargs["world_frame"] == atoms["main/g1lio"].kwargs["odometry_frame"]
+    params = atoms["main/ControlCoordinator"].kwargs["tasks"][0].params
+    assert params["interactive_kitchen"] and params["learned_reference"]
+    assert params["root_alignment_source"] == "premap"
+    assert params["root_source"] == "pointlio"
+    assert params["root_frame"] == atoms["main/g1lio"].kwargs["world_frame"] == "map"
+    assert len(atoms["main/camerarendermodule"].kwargs["cameras"]) == 3
+    assert atoms["main/camera/simcameramodule"].kwargs["sensor"].depth

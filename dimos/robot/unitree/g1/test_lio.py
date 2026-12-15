@@ -20,9 +20,13 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.g1.lio import (
     WAIST_JOINTS,
     G1Lio,
@@ -208,6 +212,74 @@ def test_world_alignment_never_extrapolates_or_spans_missing_reference_data():
     with pytest.raises(ValueError, match="finite"):
         alignment.add(Odometry(ts=1.2, pose=Pose(position=[np.nan, 0, 0])))
     assert len(alignment.samples) == 2
+
+
+@pytest.mark.parametrize(
+    "module", [{"alignment_source": "premap", "world_frame": "map"}], indirect=True
+)
+@pytest.mark.asyncio
+async def test_rejects_inverted_manual_premap_fix(module):
+    await module.handle_tf(
+        TFMessage(
+            Transform(
+                ts=1.0,
+                frame_id="lio",
+                child_frame_id="map",
+                rotation=Quaternion(*Rotation.from_euler("x", np.pi).as_quat()),
+            )
+        )
+    )
+    assert not module.status()["world_aligned"]
+    assert "gravity" in module.status()["reason"]
+
+
+@pytest.mark.parametrize(
+    "module", [{"alignment_source": "premap", "world_frame": "map"}], indirect=True
+)
+@pytest.mark.asyncio
+async def test_only_a_fixed_lidar_match_can_locate_new_scans_in_the_saved_map(module):
+    observed = []
+    subscription = module.pelvis_odometry.subscribe(observed.append)
+
+    def scan(ts, x=2):
+        return Odometry(ts=ts, frame_id="lio", child_frame_id="imu", pose=Pose(position=[x, 1, 0]))
+
+    fix = Transform(
+        ts=1.01,
+        frame_id="lio",
+        child_frame_id="map",
+        translation=Vector3(2, 0, 0),
+        rotation=Quaternion(*Rotation.from_euler("z", np.pi / 2).as_quat()),
+    )
+    try:
+        await module.handle_joint_state(joints(1))
+        await module.handle_joint_state(joints(1.02))
+        await module.handle_initial_world_odometry(
+            Odometry(ts=1.001, frame_id="map", child_frame_id="pelvis")
+        )
+        await module.handle_tf(
+            TFMessage(fix.inverse(), Transform(frame_id="lio", child_frame_id="truth"))
+        )
+        await module.handle_lidar_odometry(scan(1.001))
+        assert not observed and not module.status()["world_aligned"]
+        await module.handle_tf(TFMessage(fix))
+        assert not observed
+        await module.handle_lidar_odometry(scan(1.012))
+        assert len(observed) == 1
+        assert observed[0].ts == 1.012 and observed[0].frame_id == "map"
+        assert observed[0].x == pytest.approx(1)
+        await module.handle_tf(TFMessage(fix))
+        await module.handle_lidar_odometry(scan(1.013, x=2.1))
+        assert len(observed) == 2
+        # A local +X displacement becomes saved -Y, independent of the waist offset.
+        assert observed[1].y - observed[0].y == pytest.approx(-0.1)
+        await module.handle_tf(TFMessage(Transform(frame_id="lio", child_frame_id="map")))
+        await module.handle_tf(TFMessage(fix))
+        await module.handle_lidar_odometry(scan(1.014))
+        assert len(observed) == 2 and not module.status()["world_aligned"]
+        assert "changed" in module.status()["reason"]
+    finally:
+        subscription()
 
 
 @pytest.mark.parametrize(
