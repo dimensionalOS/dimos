@@ -1,0 +1,481 @@
+{
+  "scope": "Unloaded raised pregrasp investigation; no grasp/carry/stack success or actual operator/headset qualification",
+  "reference_selection": "Exact wrist preparation goals; torso prescribed from constrained robot FK. Original rejected torso preference remains archived separately.",
+  "joint_limit_audit": {
+    "source": "~/Desktop/holosoma/src/holosoma_tracker/holosoma_tracker/robots/g1_model15.yaml",
+    "sha256": "3571b96057af24152c15b8d5c0d74523574e8f8a685757fee28c4c1674df88f7",
+    "maximum_composed_vs_training_range_difference_rad": 9.455429150762029e-08,
+    "training_soft_range_fraction": 0.9
+  },
+  "coordinator_cases": [
+    {
+      "mode": "three_point",
+      "run": "~/.local/state/dimos/evals/run-20261212-093649-a57l_9ec",
+      "metrics": {
+        "failure": "arrival timeout: body outside position tolerance",
+        "completed_stages": [],
+        "frames": 403,
+        "activated": true,
+        "played": true,
+        "arrival": {
+          "state": "failed",
+          "reason": "arrival timeout: body outside position tolerance",
+          "dwell": 0.0
+        },
+        "final_sample": {
+          "time": 8.039999999999354,
+          "position_errors": [
+            0.09314088502154325,
+            0.10763223379579763,
+            0.03782902006308386
+          ],
+          "orientation_errors": [
+            0.5986597936629995,
+            0.5886333574360897,
+            0.12368344039334876
+          ],
+          "linear_speeds": [
+            0.005411417256800626,
+            0.004178533925784216,
+            0.0005571962012704678
+          ],
+          "angular_speeds": [
+            0.02845840568631022,
+            0.025335463494262963,
+            0.004481601910726298
+          ]
+        },
+        "walking_approach": {
+          "requested_distance_m": 0.0,
+          "completed": false,
+          "arrival": null,
+          "final_sample": null
+        },
+        "postwalk": {
+          "requested_stages": 0,
+          "completed": [],
+          "final_sample": null,
+          "arrival": null
+        },
+        "control_timing": {
+          "max_tick_lateness_s": 0.02682070922106483,
+          "max_tick_work_s": 0.041747957933694124,
+          "max_tick_start_gap_s": 0.045372124994173646
+        },
+        "peak_arm_contact_force_n": 0.0,
+        "pd_reparameterized_frames": 0,
+        "max_added_feedforward_nm": 0.0
+      },
+      "error": "",
+      "trajectory": "~/.local/state/dimos/evals/run-20261212-093649-a57l_9ec/coordinator_sparse_1_waypoints/trajectory.json"
+    },
+    {
+      "mode": "dense",
+      "run": "~/.local/state/dimos/evals/run-20261212-093722-tepx9fw4",
+      "metrics": {
+        "failure": "arrival timeout: body outside position tolerance",
+        "completed_stages": [],
+        "frames": 453,
+        "activated": true,
+        "played": true,
+        "arrival": {
+          "state": "failed",
+          "reason": "arrival timeout: body outside position tolerance",
+          "dwell": 0.0
+        },
+        "final_sample": {
+          "time": 9.039999999999688,
+          "position_errors": [
+            0.0559341203491285,
+            0.057184836192924936,
+            0.03489050902303405
+          ],
+          "orientation_errors": [
+            0.6530323365660577,
+            0.5575242564254903,
+            0.07413928104589661
+          ],
+          "linear_speeds": [
+            0.0010116507660381255,
+            0.0013958952541946335,
+            0.0007498131764473201
+          ],
+          "angular_speeds": [
+            0.0018646768276412893,
+            0.001754973158194895,
+            0.0015067677864700456
+          ]
+        },
+        "walking_approach": {
+          "requested_distance_m": 0.0,
+          "completed": false,
+          "arrival": null,
+          "final_sample": null
+        },
+        "postwalk": {
+          "requested_stages": 0,
+          "completed": [],
+          "final_sample": null,
+          "arrival": null
+        },
+        "control_timing": {
+          "max_tick_lateness_s": 0.02904279092326778,
+          "max_tick_work_s": 0.04186866688542068,
+          "max_tick_start_gap_s": 0.045668707927688956
+        },
+        "peak_arm_contact_force_n": 0.0,
+        "pd_reparameterized_frames": 177,
+        "max_added_feedforward_nm": 7.046928066312394
+      },
+      "error": "",
+      "trajectory": "~/.local/state/dimos/evals/run-20261212-093722-tepx9fw4/coordinator_dense_1_waypoints/trajectory.json"
+    }
+  ],
+  "plant_counterfactuals": [
+    {
+      "plant": "composed",
+      "scope": "Bounded unloaded plant counterfactual, with the same native dense tracker.\n\nThis is not a tote-task or runtime acceptance test. Both plants use torque\nactuators with PD recomputed each 2 ms step, preserving declared effort limits.\nIt deliberately excludes the coordinator and replaces only body actuator\nrepresentation in the composed plant. Original plant snapshots stay untouched.\n",
+      "model_sha256": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+      "reference_sha256": "ec21d0086186202932d00543636955cd941221ba9ab6452793677b56e44d4041",
+      "source": "outputs/tote-approach-20261212/upstream-plant-counterfactual.json",
+      "frames": 501,
+      "failure": null,
+      "arm_mass_kg": 3.726517525408417,
+      "final_position_error_m": [
+        0.056016846600996435,
+        0.05741492136961338,
+        0.03464697012155574
+      ],
+      "final_orientation_error_rad": [
+        0.6522173289217418,
+        0.5590653970265126,
+        0.0750387708636454
+      ],
+      "final_height_m": 0.7809212119658013
+    },
+    {
+      "plant": "upstream",
+      "scope": "Bounded unloaded plant counterfactual, with the same native dense tracker.\n\nThis is not a tote-task or runtime acceptance test. Both plants use torque\nactuators with PD recomputed each 2 ms step, preserving declared effort limits.\nIt deliberately excludes the coordinator and replaces only body actuator\nrepresentation in the composed plant. Original plant snapshots stay untouched.\n",
+      "model_sha256": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+      "reference_sha256": "ec21d0086186202932d00543636955cd941221ba9ab6452793677b56e44d4041",
+      "source": "outputs/tote-approach-20261212/upstream-plant-counterfactual.json",
+      "frames": 501,
+      "failure": null,
+      "arm_mass_kg": 3.5190710000000003,
+      "final_position_error_m": [
+        0.0579206400922993,
+        0.0639347577503337,
+        0.03578306310308092
+      ],
+      "final_orientation_error_rad": [
+        0.6886529923157584,
+        0.5998263179192552,
+        0.08538129844811516
+      ],
+      "final_height_m": 0.7811796656460841
+    },
+    {
+      "plant": "upstream_model15",
+      "scope": "Bounded unloaded plant counterfactual, with the same native dense tracker.\n\nThis is not a tote-task or runtime acceptance test. Both plants use torque\nactuators with PD recomputed each 2 ms step, preserving declared effort limits.\nIt deliberately excludes the coordinator and replaces only body actuator\nrepresentation in the composed plant. Original plant snapshots stay untouched.\n",
+      "model_sha256": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+      "reference_sha256": "ec21d0086186202932d00543636955cd941221ba9ab6452793677b56e44d4041",
+      "source": "outputs/tote-approach-20261212/upstream-model15-counterfactual.json",
+      "frames": 501,
+      "failure": null,
+      "arm_mass_kg": 3.5190710000000003,
+      "final_position_error_m": [
+        0.058032457295003156,
+        0.06406144197688256,
+        0.03575963741398864
+      ],
+      "final_orientation_error_rad": [
+        0.6879000839188658,
+        0.6005857555377062,
+        0.08506657140635336
+      ],
+      "final_height_m": 0.7811782780345009
+    }
+  ],
+  "geometry_cases": [
+    {
+      "name": "planned-pregrasp",
+      "failure": null,
+      "last_constraint_sample": {
+        "frame": 350,
+        "stage": "0",
+        "support_margin_m": 0.02000465607748883,
+        "min_arm_clearance_m": 0.005000000000000227,
+        "min_torso_clearance_m": 0.05,
+        "foot_error": [
+          9.85318257843225e-05,
+          9.083750369531291e-05
+        ],
+        "com_xy_error_m": 0.062423095380959345,
+        "position_error_m": [
+          0.0006300225016916447,
+          0.0006418397680458036,
+          0.006493935481874764
+        ],
+        "orientation_error_rad": [
+          0.0014470799882799325,
+          0.0014806474199098834,
+          0.02811604986149063
+        ],
+        "root": [
+          0.13642668546459982,
+          0.08203232558153271,
+          0.7835898143632832
+        ],
+        "max_joint_range_fraction": 0.9000000000000018,
+        "limiting_joint": "left_knee_joint"
+      },
+      "goal_selection": "Wrists remain the exact task preparation goals; torso is prescribed from the collision/support/joint-constrained final robot configuration. Physical policy execution is unverified. Historical rows measure the original soft torso preference, not the selected torso.",
+      "planning_preferences": {
+        "source_report": "outputs/tote-approach-20261212/clearance-reserved-follow-torso/report.json",
+        "source_report_sha256": "3e97c01a416deb0ed79c6a6cb453258d373c7b077b2dbdda611cecc1e644d0d7",
+        "original_failure": "reference endpoint did not arrive",
+        "torso_position": [
+          0.12956613498494876,
+          0.08339767325592258,
+          0.8301366720561345
+        ],
+        "torso_orientation": [
+          -0.005614310433145824,
+          -0.0624570836712152,
+          -0.015302337083213742,
+          0.9979145407786376
+        ],
+        "preference_endpoint_position_error_m": 0.006493935481874764,
+        "preference_endpoint_orientation_error_rad": 0.02811604986149063
+      }
+    },
+    {
+      "name": "clearance-reserved-torso-plan",
+      "failure": null,
+      "last_constraint_sample": {
+        "frame": 350,
+        "stage": "0",
+        "support_margin_m": 0.02000424184383716,
+        "min_arm_clearance_m": 0.00500000000020477,
+        "min_torso_clearance_m": 0.05,
+        "foot_error": [
+          6.441081784861338e-05,
+          1.9032160563927337e-05
+        ],
+        "com_xy_error_m": 0.062409105243419985,
+        "position_error_m": [
+          0.004599969060831577,
+          0.004884992376550242
+        ],
+        "orientation_error_rad": [
+          0.014711463743954708,
+          0.015304995027070768
+        ],
+        "root": [
+          0.1366003914670586,
+          0.08251379662712738,
+          0.7865310837663411
+        ],
+        "max_joint_range_fraction": 0.9000000000000306,
+        "limiting_joint": "right_knee_joint"
+      },
+      "goal_selection": null,
+      "planning_preferences": null
+    },
+    {
+      "name": "clearance-reserved-pregrasp",
+      "failure": "reference endpoint did not arrive",
+      "last_constraint_sample": {
+        "frame": 350,
+        "stage": "0",
+        "support_margin_m": 0.02000210565698199,
+        "min_arm_clearance_m": 0.005000000001515848,
+        "min_torso_clearance_m": 0.04119494835209628,
+        "foot_error": [
+          8.33042553799982e-05,
+          8.168590053136462e-05
+        ],
+        "com_xy_error_m": 0.06237797409012751,
+        "position_error_m": [
+          0.003090807457639708,
+          0.006336412019282972,
+          0.02999658515079006
+        ],
+        "orientation_error_rad": [
+          0.008271894383077526,
+          0.01466816422470073,
+          0.14476459061429056
+        ],
+        "root": [
+          0.1529400603447755,
+          0.09518789685325389,
+          0.7867287259037952
+        ],
+        "max_joint_range_fraction": 0.9000000000000301,
+        "limiting_joint": "left_wrist_yaw_joint"
+      },
+      "goal_selection": null,
+      "planning_preferences": null
+    },
+    {
+      "name": "pregrasp-before-walk",
+      "failure": "RuntimeError(\"No admissible nonlinear step: {'arm_clearance_m': 0.004989999278194757}\")",
+      "last_constraint_sample": {
+        "frame": 322,
+        "stage": "0",
+        "support_margin_m": 0.0622003899893616,
+        "min_arm_clearance_m": 0.004990000368166561,
+        "min_torso_clearance_m": 0.015000260082399278,
+        "foot_error": [
+          5.62134665339962e-06,
+          3.8060550730210613e-06
+        ],
+        "com_xy_error_m": 0.03555212631883035,
+        "position_error_m": [
+          0.08404808631855606,
+          0.04916819096722708,
+          0.04054901351589878
+        ],
+        "orientation_error_rad": [
+          0.2654112528189667,
+          0.2075077337657822,
+          0.31060826509663064
+        ],
+        "root": [
+          0.1922435763261576,
+          0.05351336114432513,
+          0.790549345045905
+        ],
+        "max_joint_range_fraction": 0.900000000000013,
+        "limiting_joint": "right_knee_joint"
+      },
+      "goal_selection": null,
+      "planning_preferences": null
+    },
+    {
+      "name": "clearance-reserved-follow-torso",
+      "failure": "reference endpoint did not arrive",
+      "last_constraint_sample": {
+        "frame": 350,
+        "stage": "0",
+        "support_margin_m": 0.02000465607748883,
+        "min_arm_clearance_m": 0.005000000000000227,
+        "min_torso_clearance_m": 0.05,
+        "foot_error": [
+          9.85318257843225e-05,
+          9.083750369531291e-05
+        ],
+        "com_xy_error_m": 0.062423095380959345,
+        "position_error_m": [
+          0.0006300225016916447,
+          0.0006418397680458036,
+          0.006493935481874764
+        ],
+        "orientation_error_rad": [
+          0.0014470799882799325,
+          0.0014806474199098834,
+          0.02811604986149063
+        ],
+        "root": [
+          0.13642668546459982,
+          0.08203232558153271,
+          0.7835898143632832
+        ],
+        "max_joint_range_fraction": 0.9000000000000018,
+        "limiting_joint": "left_knee_joint"
+      },
+      "goal_selection": null,
+      "planning_preferences": null
+    },
+    {
+      "name": "pregrasp-original-orientation",
+      "failure": null,
+      "last_constraint_sample": {
+        "frame": 350,
+        "stage": "0",
+        "support_margin_m": 0.01999999999999992,
+        "min_arm_clearance_m": 0.007714613660987062,
+        "min_torso_clearance_m": 0.05,
+        "foot_error": [
+          5.650833432153205e-16,
+          4.863664723429877e-16
+        ],
+        "com_xy_error_m": 0.06259052332873385,
+        "position_error_m": [
+          1.4062740942158904e-05,
+          2.2785937568660048e-05,
+          0.0012619504890148798
+        ],
+        "orientation_error_rad": [
+          4.617810998155108e-05,
+          6.723167733957478e-05,
+          0.0028063675523433964
+        ],
+        "root": [
+          0.17369257761802046,
+          0.0807403504054229,
+          0.7764100448172415
+        ],
+        "max_joint_range_fraction": 0.9000000000000001,
+        "limiting_joint": "left_wrist_yaw_joint"
+      },
+      "goal_selection": null,
+      "planning_preferences": null
+    },
+    {
+      "name": "raise-before-walk",
+      "failure": "reference endpoint did not arrive",
+      "last_constraint_sample": {
+        "frame": 350,
+        "stage": "0",
+        "support_margin_m": 0.02211547090082118,
+        "min_arm_clearance_m": 0.00950213834240282,
+        "min_torso_clearance_m": 0.014999852801935292,
+        "foot_error": [
+          9.390351164247146e-05,
+          8.762161495802884e-05
+        ],
+        "com_xy_error_m": 0.06071452270504569,
+        "position_error_m": [
+          0.02418606782829775,
+          0.02413945141186001,
+          0.14001129922708602
+        ],
+        "orientation_error_rad": [
+          0.007648914190610771,
+          0.011361114248184718,
+          0.12488482652279437
+        ],
+        "root": [
+          0.07133729926400492,
+          0.07523292004428286,
+          0.7702986418730186
+        ],
+        "max_joint_range_fraction": 0.9000000000000058,
+        "limiting_joint": "left_wrist_roll_joint"
+      },
+      "goal_selection": null,
+      "planning_preferences": null
+    }
+  ],
+  "interpretation": [
+    "Geometric feasibility did not establish neural tracking accuracy.",
+    "The same failed endpoint occurs with upstream Model15, without cameras, workers, coordinator or Dex/camera masses; these are not necessary conditions for this failure.",
+    "Shared reference/inference-adapter behavior remains common across the plant comparison; this is not proof of an upstream model defect.",
+    "The comparison changes the composed body actuator representation to torque PD; its output closely matches the recorded runtime endpoint but is not a hardware or full-runtime equivalence qualification.",
+    "No trained joint-limit mismatch was found.",
+    "Do not repeat this pose/gain sweep or present its standing behavior as a tote success."
+  ],
+  "packaged_cli": {
+    "trajectory": "~/.local/state/dimos/evals/run-20261212-094442-exa4wn40/raised_pregrasp_seed_0/trajectory.json",
+    "metrics": "~/.local/state/dimos/evals/tracker-artifacts/g1-dense-spae8shj/metrics.json",
+    "score": 0.0,
+    "infrastructure_error": null,
+    "arrival": {
+      "state": "failed",
+      "reason": "arrival timeout: body outside position tolerance",
+      "dwell": 0.0
+    },
+    "scope": "Normal installed suite seed0 with 0.003 rad noise and explicit terminal reference hold; other two packaged seeds are not executed in this checkpoint"
+  }
+}
