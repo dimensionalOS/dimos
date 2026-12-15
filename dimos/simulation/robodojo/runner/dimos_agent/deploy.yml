@@ -1,0 +1,15 @@
+policy_name: dimos_agent
+protocol: ws
+host: localhost
+port: null
+bench_name: null
+task_name: null
+ckpt_name: null
+env_cfg_type: null
+seed: null
+action_type: joint
+gpu_id: null
+# dimos drives one robot: one RoboDojo environment for each eval client.
+eval_batch: false
+# dimos can take minutes over one answer; the policy server itself answers at once.
+request_timeout_s: 600.0

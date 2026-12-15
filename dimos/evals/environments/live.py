@@ -167,7 +167,7 @@ class LiveEnvironment(Environment):
             proc.global_args.append("--record")
             disabled = [arg for name in self.config.disable for arg in ("--disable", name)]
             if self.config.raw_bridge:
-                self._raw_endpoint = f"tcp/127.0.0.1:{_free_port()}"  # one bridge per run
+                self._raw_endpoint = f"tcp/127.0.0.1:{free_port()}"  # one bridge per run
                 proc.extra_env["RAWROBOTBRIDGE__ENDPOINT"] = self._raw_endpoint
             proc.demo_args = ["run", *self.config.blueprint, *modules, *disabled]
             self._resources.callback(self._stop_process, proc)
@@ -302,7 +302,7 @@ class LiveEnvironment(Environment):
             self._recording = None
 
 
-def _free_port() -> int:
+def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])

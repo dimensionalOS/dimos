@@ -110,6 +110,7 @@ dependencies = [
     # Transport Protocols
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
     "eclipse-zenoh==1.10.2",
+    "msgpack>=1.1.2", # RoboDojo bridge messages (simulation/robodojo/protocol.py)
     "imagecodecs>=2024.6.1", # JPEG-XL for CompressedImage
     "jsonlines>=4,<5",
     # Core
@@ -624,6 +625,8 @@ explicit = true
 ignore = ["DEP002", "DEP004", "DEP005"]
 ignore_notebooks = true
 known_first_party = ["dimos"]
+# The RoboDojo policy runs in RoboDojo's own Python (Isaac Lab), not dimos's environment.
+extend_exclude = ["dimos/simulation/robodojo/runner"]
 
 [tool.deptry.per_rule_ignores]
 # ROS, system bindings, vendor SDKs and in-tree native builds are installed

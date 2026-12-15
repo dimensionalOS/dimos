@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import time
 from typing import TYPE_CHECKING
 
 from pydantic import Field
@@ -79,20 +78,18 @@ class MujocoEnvironment(Sim):
 
     def wait_ready(self, recording: Store, *, deadline: float) -> None:
         """Wait for fresh samples on every ready stream and a pose for every tracked body."""
-        while time.monotonic() < deadline:
-            try:
-                ages = [
-                    time.time() - getattr(recording.streams, name).last().data.ts
-                    for name in self.config.ready_streams
-                    if name in recording.streams
-                ]
-                for body in self.config.tracked_bodies:
-                    last_body_transform(recording, body)
-            except (LookupError, AttributeError):
-                ages = []
-            if len(ages) == len(self.config.ready_streams) and all(age < 10.0 for age in ages):
-                return
-            time.sleep(0.1)
+
+        def tracked_bodies_have_poses() -> None:
+            for body in self.config.tracked_bodies:
+                last_body_transform(recording, body)
+
+        if self.wait_for_fresh_streams(
+            recording,
+            self.config.ready_streams,
+            deadline=deadline,
+            check=tracked_bodies_have_poses,
+        ):
+            return
         raise TimeoutError(
             f"MuJoCo did not publish fresh {', '.join(self.config.ready_streams)}"
             + (
