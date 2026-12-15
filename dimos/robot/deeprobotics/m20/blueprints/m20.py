@@ -377,7 +377,8 @@ _m20_vendor = (
         m20_relocalization(scan_window=7),
         _patrol(M20Connection),
     )
-    .global_config(n_workers=5, transport="zenoh")
+    # the bridge on NOS uses fixed dimos/ keys, so the run stays in the unscoped namespace
+    .global_config(n_workers=5, transport="zenoh", domain_id="")
     .transports(
         {
             ("front_camera", CompressedVideo): ZenohTransport.spec(
