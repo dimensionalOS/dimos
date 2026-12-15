@@ -1,0 +1,113 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Local reconstruction commands. Keep COLMAP, USD and MuJoCo optional at CLI startup."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from importlib import import_module
+import json
+from pathlib import Path
+
+import typer
+
+real2sim_app = typer.Typer(
+    help="Prepare an offline Sim2 scene from a static phone walkthrough.", no_args_is_help=True
+)
+
+
+@contextmanager
+def _errors() -> Iterator[None]:
+    try:
+        yield
+    except ImportError as exc:
+        raise typer.BadParameter(f"Use Python 3.12 with dimos[scene-video,sim]. {exc}") from exc
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+@real2sim_app.command()
+def draft(
+    clip: Path, folder: Path, hz: float = 3.0, max_size: int = 1600, threads: int = 4
+) -> None:
+    """Extract frames, recover cameras and propose unscaled surfaces in a fresh directory."""
+    with _errors():
+        if folder.exists():
+            raise ValueError(
+                f"{folder} already exists. Keep earlier attempts in separate directories"
+            )
+        video = import_module("dimos.perception.survey.video")
+        planes = import_module("dimos.perception.survey.planes")
+        video.extract_views(clip, folder, hz=hz, max_size=max_size)
+        model = video.reconstruct(folder, threads=threads)
+        result = planes.prepare(folder)
+        typer.echo(
+            json.dumps(
+                {
+                    "units": "relative",
+                    "registered": len(model.views),
+                    "total": model.total_views,
+                    "patches": list(result.patches),
+                    "unassigned_tracks": result.unassigned,
+                    "reserved": result.check_images,
+                    "review": str(folder / "overlays"),
+                }
+            )
+        )
+
+
+@real2sim_app.command()
+def refine(folder: Path, edits: Path, output: Path) -> None:
+    """Refit edited training tracks and draw overlays. No measured distance required."""
+    with _errors():
+        room = import_module("dimos.perception.survey.room")
+        errors = room.refine_room(folder, edits, output)
+        typer.echo(json.dumps({"fit_errors_px": errors, "review": str(output / "fit.json")}))
+        if not errors:
+            raise ValueError(f"No usable tops. Inspect {output / 'fit.json'} for rejected tracks")
+
+
+@real2sim_app.command("export")
+def export_scene(folder: Path, plan: Path, output: Path) -> None:
+    """Check independent measurements and publish an inspected USD revision."""
+    with _errors():
+        room = import_module("dimos.perception.survey.room")
+        survey = import_module("dimos.simulation.scenes.survey")
+        binding = room.RoomPlan.model_validate_json(plan.read_bytes())
+        fitted = room.fit_room(folder, binding, output)
+        report = survey.export_room(fitted, output)
+        typer.echo(
+            json.dumps(
+                {
+                    "revision": room.sha256(output / "report.json"),
+                    "scene": str(output / "scene.usda"),
+                    "settling_drift_m": report["settling_drift_m"],
+                }
+            )
+        )
+
+
+@real2sim_app.command()
+def verify(output: Path, revision: str) -> None:
+    """Check a pinned revision, recompile the sensor and physics scenes and retest gravity."""
+    with _errors():
+        room = import_module("dimos.perception.survey.room")
+        survey = import_module("dimos.simulation.scenes.survey")
+        import_module("dimos.simulation.scenes.surveyed_room").load_room(output, revision)
+        fitted = room.Room.model_validate_json((output / "room.json").read_bytes())
+        boxes = survey.geometry(fitted)
+        survey.clearances(fitted, boxes)
+        checks = survey.inspect(output / "scene.usda", fitted, boxes)
+        typer.echo(json.dumps({"revision": revision, **checks}))
