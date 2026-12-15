@@ -326,9 +326,9 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(module, monk
     m.premap = local_map([[0, 0, 0]])
     m._start_matching()
 
-    for x in (1, 2, 3, 4):
-        points = np.asarray([[x, 0, 0]], dtype=np.float32)
-        scans.on_next(PointCloud2.from_numpy(points, frame_id="base_link", timestamp=float(x)))
+    for scan_x in (1, 2, 3, 4):
+        points = np.asarray([[scan_x, 0, 0]], dtype=np.float32)
+        scans.on_next(PointCloud2.from_numpy(points, frame_id="base_link", timestamp=float(scan_x)))
     # Scans placed 1 m along by odometry; each match takes only the latest window of two
     assert seen == [[2.0, 3.0], [3.0, 4.0], [4.0, 5.0]]
 
