@@ -201,3 +201,34 @@ def export(
             raise typer.BadParameter("supply --instructions for using this artifact")
         target = export_artifact(session, root, instructions.read_text(), name)
     typer.echo(target)
+
+
+@autoresearch_app.command()
+def practice(
+    session_dir: Path,
+    suite: Annotated[str, typer.Option(help="Installed evaluation suite with a practice method")],
+    revision: Annotated[
+        str, typer.Option(help="Source revision used to build the installed wheel")
+    ],
+    lockfile: Annotated[Path, typer.Option(exists=True, dir_okay=False)],
+    plan: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
+    candidates: Annotated[int, typer.Option(min=1)] = 5,
+    seconds: Annotated[float, typer.Option(min=1)] = 1800,
+    cpu_seconds: Annotated[float, typer.Option(min=1)] = 3600,
+    minimum_gain: Annotated[float, typer.Option(min=0.001, max=1)] = 0.10,
+) -> None:
+    """Improve a program on development cases and check a frozen choice against its baseline."""
+    from dimos.evals.autoresearch import run_practice
+
+    result = run_practice(
+        session_dir,
+        suite,
+        revision,
+        lockfile,
+        plan=plan,
+        candidates=candidates,
+        seconds=seconds,
+        cpu_seconds=cpu_seconds,
+        minimum_gain=minimum_gain,
+    )
+    typer.echo(json.dumps(result, indent=2))

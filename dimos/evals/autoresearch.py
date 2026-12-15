@@ -21,8 +21,8 @@ without polluting the JSON contract or changing the caller's Python environment.
 """
 
 import argparse
-from collections.abc import Sequence
-from dataclasses import asdict, replace
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import importlib
 import inspect
@@ -33,10 +33,15 @@ import subprocess
 import sys
 from typing import Any
 
+from filelock import FileLock
 from pydantic import TypeAdapter
 
 from dimos.autoresearch.artifact import digest, relative_name
+from dimos.autoresearch.command import CommandEvaluator
+from dimos.autoresearch.session import Budget, Session, SessionInfo, Split, TrialRecord
+from dimos.autoresearch.storage import write_text
 from dimos.evals.cli import agent_class, agent_kwargs, run_provenance
+from dimos.evals.reports.reuse import paired_delta
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, Outcome, Trajectory
 
@@ -217,6 +222,219 @@ def evaluate(
             "artifact_sha256": payload,
         },
     }
+
+
+@dataclass(frozen=True)
+class Development:
+    """The proposal method only sees completed development trials."""
+
+    artifact: Path
+    trials: tuple[TrialRecord, ...]
+
+
+@dataclass(frozen=True)
+class Proposal:
+    hypothesis: str
+    bundle: bytes
+
+
+@dataclass(frozen=True)
+class Practice:
+    """A suite supplies the same subject and artifact binding as an ordinary eval."""
+
+    agent: str
+    propose: Callable[[tuple[Development, ...], str, Path], Proposal | None]
+    artifact_field: str = "candidate"
+    overrides: tuple[str, ...] = ()
+
+
+def run_practice(
+    directory: Path,
+    suite: str,
+    revision: str,
+    lockfile: Path,
+    *,
+    plan: Path | None,
+    candidates: int,
+    seconds: float,
+    cpu_seconds: float,
+    minimum_gain: float,
+) -> dict[str, Any]:
+    """Create or resume one local experiment pinned to the installed suite and world."""
+    directory = directory.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    lockfile = lockfile.resolve(strict=True)
+    if not revision.strip() or not 0 < minimum_gain <= 1:
+        raise ValueError("Declare the installed source revision and minimum gain")
+    module = importlib.import_module(suite)
+    if not module.__file__:
+        raise ValueError("Practice requires an installed suite source")
+    recipe: Practice = module.PRACTICE
+    plan_hash = digest(plan) if plan is not None else None
+    cases = load_cases(suite, plan, plan_hash)
+    dev = sum("dev" in case.tags for case in cases)
+    heldout = sum("heldout" in case.tags for case in cases)
+    if dev + heldout != len(cases) or not dev or not heldout:
+        raise ValueError("Declare separate development and reserved cases")
+    select_case(cases, "dev", 0)
+    command = [
+        sys.executable,
+        "-m",
+        "dimos.evals.autoresearch",
+        "--suite",
+        suite,
+        "--agent",
+        recipe.agent,
+        "--artifact-field",
+        recipe.artifact_field,
+    ]
+    for override in recipe.overrides:
+        command.extend(("--set", override))
+    if plan is not None and plan_hash is not None:
+        command.extend(("--plan", str(directory / "plan.json"), "--plan-sha256", plan_hash))
+    backend = CommandEvaluator(
+        argv=command, cwd=directory, timeout_s=max(c.timeout_s for c in cases) + 120
+    )
+    budget = Budget(
+        max_candidates=candidates,
+        dev_trials=dev,
+        heldout_trials=heldout,
+        max_attempts=dev * candidates + 2 * heldout + 1,
+        max_recoveries=1,
+        max_wall_seconds=seconds,
+        max_cpu_seconds=cpu_seconds,
+    )
+    settings = backend.model_dump(mode="json")
+    settings.update(
+        revision=revision,
+        lock_sha256=digest(lockfile),
+        minimum_gain=minimum_gain,
+        suite_sha256=digest(Path(module.__file__)),
+        runner_sha256=digest(Path(__file__)),
+        cases={case.id: _grader(case) for case in cases},
+    )
+    info = SessionInfo(
+        task=suite,
+        experiment="command",
+        settings=settings,
+        metric="complete success",
+        budget=budget,
+    )
+    with FileLock(directory / ".practice.lock", timeout=0):
+        if (directory / "session.json").exists():
+            session = Session(directory)
+            saved = session.info()
+            if saved.settings != info.settings or saved.budget != budget or saved.task != suite:
+                raise ValueError("Study changed. Start a separate session")
+        else:
+            if plan is not None:
+                shutil.copyfile(plan, directory / "plan.json")
+            session = Session.create(directory, info)
+        if plan_hash and digest(directory / "plan.json") != plan_hash:
+            raise ValueError("Session plan changed")
+        return practice(
+            session,
+            cases,
+            lambda history: recipe.propose(history, revision, lockfile),
+            minimum_gain=minimum_gain,
+            plan_sha256=plan_hash,
+        )
+
+
+def practice(
+    session: Session,
+    cases: Sequence[EvalCase],
+    propose: Callable[[tuple[Development, ...]], Proposal | None],
+    *,
+    minimum_gain: float,
+    plan_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Search a binary physical suite. Reopening the same session resumes it.
+
+    Candidate 1 is the installed baseline. Never trade an earlier failure against
+    a partial reward. Only a full dev pass can open the paired reserve, once.
+    The report is evidence for review and has no deployment side effects.
+    """
+    info = session.info()
+    budget = info.budget
+    if info.direction != "maximize" or not 0 < minimum_gain <= 1:
+        raise ValueError("Expected binary success and a positive minimum gain")
+    backend = CommandEvaluator.from_session(info)
+    checked: set[tuple[int, Split]] = set()
+
+    def measure(number: int, split: Split) -> tuple[TrialRecord, ...]:
+        if (number, split) not in checked and (split != "dev" or info.frozen_candidate is None):
+            session.evaluate(number, split, backend)
+        rows = tuple(r for r in session.results(number) if r.split == split)
+        count = budget.dev_trials if split == "dev" else budget.heldout_trials
+        if [r.index for r in rows] != list(range(count)):
+            raise ValueError("Incomplete or repeated trial indices")
+        if (number, split) not in checked:
+            artifact = digest(session.artifact(number))
+            for row in rows:
+                evidence = row.evidence
+                if (
+                    evidence.get("artifact_sha256") != artifact
+                    or evidence.get("plan_sha256") != plan_sha256
+                    or row.score not in (0, 1)
+                    or regrade(select_case(cases, split, row.index), evidence) != row.score
+                ):
+                    raise ValueError("Recorded score, plan or candidate failed verification")
+            checked.add((number, split))
+        return rows
+
+    def report(decision: str, **details: Any) -> dict[str, Any]:
+        result = dict(
+            decision=decision,
+            minimum_gain=minimum_gain,
+            plan_sha256=plan_sha256,
+            development=[row.model_dump() for row in session.leaderboard()],
+            usage=session.usage().model_dump(),
+            **details,
+        )
+        write_text(session.dir / "comparison.json", json.dumps(result, indent=2))
+        return result
+
+    while info.frozen_candidate is None:
+        history = tuple(
+            Development(session.artifact(n), measure(n, "dev")) for n in session.candidates()
+        )
+        solved = next(
+            (n for n, item in enumerate(history, 1) if all(t.score for t in item.trials)), None
+        )
+        if solved == 1:
+            return report("baseline_passed")
+        if solved is not None:
+            session.freeze(solved, reference=1)
+            info = session.info()
+            break
+        if len(history) >= budget.max_candidates:
+            return report("no_qualified_candidate")
+        new = propose(history)
+        if new is None:
+            return report("no_supported_change")
+        if not new.hypothesis.strip() or not new.bundle:
+            raise ValueError("A proposal needs a hypothesis and a packaged candidate")
+        if any(digest(h.artifact) == hashlib.sha256(new.bundle).hexdigest() for h in history):
+            raise ValueError("Repeated proposal")
+        session.submit("candidate.zip", new.bundle, new.hypothesis)
+
+    selected = info.frozen_candidate
+    if selected is None or info.reference_candidate != 1:
+        raise ValueError("Expected a frozen baseline comparison")
+    if all(r.score for r in measure(1, "dev")) or not all(
+        r.score for r in measure(selected, "dev")
+    ):
+        raise ValueError("The measured development evidence does not justify this comparison")
+    baseline = measure(1, "heldout")
+    improved = measure(selected, "heldout")
+    effect = paired_delta([bool(r.score) for r in improved], [bool(r.score) for r in baseline])
+    decision = "inconclusive"
+    if any(not r.score for r in improved) or effect["ci95"][1] < minimum_gain:
+        decision = "reject"
+    elif effect["ci95"][0] >= minimum_gain:
+        decision = "accept"
+    return report(decision, reference=1, selected=selected, effect=effect)
 
 
 def main() -> None:

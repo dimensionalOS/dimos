@@ -24,7 +24,16 @@ import pytest
 
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
-from dimos.evals.autoresearch import archive_evidence, evaluate, load_cases, regrade, select_case
+from dimos.evals.autoresearch import (
+    Practice,
+    Proposal,
+    archive_evidence,
+    evaluate,
+    load_cases,
+    regrade,
+    run_practice,
+    select_case,
+)
 from dimos.evals.environments.base import Environment
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, EvalResult, RunningEnvironment
@@ -201,3 +210,44 @@ def test_subject_settings_are_pinned_and_never_replace_the_artifact(command_tria
     with pytest.raises(ValueError, match="non-artifact"):
         evaluate(request, **options, overrides=["bundle=other"])
     runner.run.assert_called_once()
+
+
+def propose(history, revision, lockfile):
+    if not history:
+        return Proposal("Measure the unmodified answer", b"41")
+    assert len(history) == 1 and all(t.split == "dev" for t in history[0].trials)
+    return Proposal(
+        "Increment a wrong answer", str(int(history[0].artifact.read_bytes()) + 1).encode()
+    )
+
+
+PRACTICE = Practice(agent="dimos.evals.test_autoresearch", propose=propose)
+
+
+def test_search_rechecks_selected_program_and_baseline_on_the_same_unseen_case(tmp_path):
+    lock = tmp_path / "lock"
+    lock.write_text("dependencies")
+    root = tmp_path / "session"
+
+    def run():
+        return run_practice(
+            root,
+            "dimos.evals.test_autoresearch",
+            "revision",
+            lock,
+            plan=None,
+            candidates=3,
+            seconds=100,
+            cpu_seconds=100,
+            minimum_gain=0.1,
+        )
+
+    report = run()
+    assert report["decision"] == "reject"
+    assert report["effect"]["pairs"] == 1
+    assert [r["dev_score"] for r in report["development"]] == [1.0, 0.0]
+    assert report["usage"]["attempts"] == 4
+    assert run() == report
+    lock.write_text("changed")
+    with pytest.raises(ValueError, match="Study changed"):
+        run()

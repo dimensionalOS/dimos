@@ -56,7 +56,7 @@ class Trial(BaseModel):
     details: dict[str, Any]
 
 
-def _delta(left: Sequence[bool], right: Sequence[bool]) -> dict[str, Any]:
+def paired_delta(left: Sequence[bool], right: Sequence[bool]) -> dict[str, Any]:
     """Bound paired improvement from marginal win/loss rates, even with zero losses."""
     n = len(left)
     wins = sum(a and not b for a, b in zip(left, right, strict=True))
@@ -112,7 +112,7 @@ def compare(plan_bytes: bytes, trials: Sequence[Trial]) -> dict[str, Any]:
             raise ValueError("Unbalanced execution order")
         success = {c: [rows[c].passed is True for rows in cases] for c in CONDITIONS}
         deltas = {
-            f"{a}-{b}": _delta(success[a], success[b])
+            f"{a}-{b}": paired_delta(success[a], success[b])
             for a in CONDITIONS[1:]
             for b in CONDITIONS
             if b == "baseline" or (a == "both" and b in ("guidance", "code"))
