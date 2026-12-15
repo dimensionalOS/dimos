@@ -24,11 +24,13 @@ import argparse
 from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import replace
+import hashlib
 import json
 from pathlib import Path
 
 import mujoco
 import numpy as np
+from pydantic import TypeAdapter
 
 from dimos.control.calibration.contact import LoadDynamics
 from dimos.evals.agents.g1_kitchen import KitchenSubject
@@ -100,11 +102,17 @@ BODY = FeedbackNoise(
 
 
 def case(name: str, config: KitchenConfig) -> EvalCase:
-    if config.scenario != "delivery" or config.calibration is None or config.dynamics is None:
+    if (
+        config.scenario not in ("delivery", "repick")
+        or config.calibration is None
+        or config.dynamics is None
+        or not config.optics
+    ):
         raise ValueError("Provide a complete calibrated delivery profile")
     return EvalCase(
         id=f"g1_workspace_{name}",
-        inputs="Pick the observed tote, carry it to the surveyed destination, release and withdraw.",
+        inputs="Pick the observed tote, carry it to the surveyed destination, release and withdraw."
+        + (" Find it and pick it up again." if config.scenario == "repick" else ""),
         environment=KitchenEnvironment(**config.model_dump()),
         grade=grade_kitchen,
         tags=frozenset({"g1", "workspace", POLICY, name}),
@@ -330,6 +338,34 @@ def validation_profiles(sites: Sequence[KitchenConfig], seed: int) -> list[Kitch
                 )
             )
     return profiles
+
+
+def load_cases(data: bytes) -> list[EvalCase]:
+    """Read a frozen set of calibrated profiles. Only the suite sees the plant."""
+    profiles = TypeAdapter(dict[str, list[KitchenConfig]]).validate_json(data)
+    if set(profiles) != {"dev", "heldout"} or not all(profiles.values()):
+        raise ValueError("Declare development and heldout profiles")
+    seen = set()
+    cases = []
+    for split, entries in profiles.items():
+        for index, profile in enumerate(entries):
+            if profile.setup_error is None and not profile.plant_layout:
+                raise ValueError(
+                    "Separate survey from plant with a measured layout or explicit setup error"
+                )
+            # Relocating a recording is not a fresh case. Also ignore the
+            # optional motor log switch when checking the split.
+            identity = profile.model_dump_json(exclude={"output_root", "record_actuators"})
+            key = hashlib.sha256(identity.encode()).hexdigest()
+            if key in seen:
+                raise ValueError("Repeated physical case in trial plan")
+            seen.add(key)
+            profile = profile.model_copy(
+                update={"output_root": KitchenConfig.model_fields["output_root"].default}
+            )
+            test = case(f"{split}_{index}_{key[:12]}", profile)
+            cases.append(replace(test, tags=test.tags | {split}))
+    return cases
 
 
 def search_cases() -> list[EvalCase]:

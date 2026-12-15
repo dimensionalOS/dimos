@@ -15,10 +15,12 @@
 
 """Frozen repetitions must change the plant and sensor draws, never the acquired calibration."""
 
+import json
+
 import pytest
 
 from dimos.evals.environments.g1_kitchen import KitchenEnvironment
-from dimos.evals.suites.g1_workspace import SUITE, validation_profiles
+from dimos.evals.suites.g1_workspace import SUITE, load_cases, validation_profiles
 
 
 def test_repeated_profiles_are_paired_independent_and_replayable() -> None:
@@ -66,3 +68,15 @@ def test_previously_observed_cases_are_never_used_for_acceptance() -> None:
         assert config.dynamics != prior.dynamics
         assert config.optics and prior.optics and config.optics.seed != prior.optics.seed
         assert test.grade is original.grade
+
+
+def test_frozen_plan_distinguishes_plant_from_output_paths(tmp_path):
+    a, b = [c.environment.config.model_dump(mode="json") for c in SUITE[:2]]
+    b["scenario"] = "repick"
+    cases = load_cases(json.dumps({"dev": [a], "heldout": [b]}).encode())
+    assert "dev" in cases[0].tags and "heldout" in cases[1].tags
+    assert "again" in cases[1].inputs
+    with pytest.raises(ValueError, match="Repeated physical"):
+        load_cases(
+            json.dumps({"dev": [a], "heldout": [dict(a, output_root=str(tmp_path))]}).encode()
+        )

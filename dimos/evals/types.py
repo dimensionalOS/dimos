@@ -106,7 +106,7 @@ class FinalMetrics:
     total_prompt_tokens: int
     total_completion_tokens: int
     total_cached_tokens: int
-    total_cost_usd: float | None
+    total_cost_usd: float | None = None
     total_steps: int
 
 

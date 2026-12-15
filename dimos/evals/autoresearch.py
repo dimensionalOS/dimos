@@ -23,17 +23,21 @@ without polluting the JSON contract or changing the caller's Python environment.
 import argparse
 from collections.abc import Sequence
 from dataclasses import asdict, replace
+import hashlib
 import importlib
+import inspect
 import json
 from pathlib import Path
 import subprocess
 import sys
 from typing import Any
 
+from pydantic import TypeAdapter
+
 from dimos.autoresearch.artifact import digest
 from dimos.evals.cli import agent_class, agent_kwargs, run_provenance
 from dimos.evals.runner import EvalRunner
-from dimos.evals.types import EvalCase, Outcome
+from dimos.evals.types import EvalCase, Outcome, Trajectory
 
 
 def select_case(cases: Sequence[EvalCase], split: str, index: int) -> EvalCase:
@@ -47,6 +51,53 @@ def select_case(cases: Sequence[EvalCase], split: str, index: int) -> EvalCase:
     return selected[index]
 
 
+def load_cases(
+    suite: str, plan: Path | None = None, sha256: str | None = None
+) -> Sequence[EvalCase]:
+    """Suites own their data formats. The session pins the exact bytes before any launch."""
+    if (plan is None) != (sha256 is None):
+        raise ValueError("Pass both --plan and --plan-sha256")
+    module = importlib.import_module(suite)
+    if plan is None:
+        cases: Sequence[EvalCase] = module.SUITE
+    else:
+        data = plan.read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise ValueError("Trial plan changed since the session was created")
+        cases = module.load_cases(data)
+    if not cases or len({c.id for c in cases}) != len(cases):
+        raise ValueError("Declare a nonempty suite of unique case IDs")
+    return cases
+
+
+def _grader(case: EvalCase) -> str:
+    # Pin the grader source as well as its name. Transitive dependencies are
+    # pinned separately by the installed wheel and environment lock.
+    path = inspect.getsourcefile(case.grade)
+    return digest(Path(path)) if path and Path(path).is_file() else ""
+
+
+def regrade(case: EvalCase, evidence: dict[str, Any]) -> float:
+    """Run the original grader over trusted local files without launching a subject or robot."""
+    if (
+        case.id != evidence["result"]["case_id"]
+        or not evidence.get("grader_sha256")
+        or _grader(case) != evidence["grader_sha256"]
+    ):
+        raise ValueError("Case or grader differs from the original measurement")
+
+    def checked(item: dict[str, Any]) -> Path:
+        path = Path(item["path"])
+        if not path.is_file() or not item["sha256"] or digest(path) != item["sha256"]:
+            raise ValueError(f"Missing or modified grading evidence {path}")
+        return path
+
+    files = {key: checked(item) for key, item in evidence["artifacts"].items()}
+    path = checked(evidence["trajectory"])
+    trajectory = TypeAdapter(Trajectory).validate_json(path.read_bytes())
+    return case.grade(Outcome(trajectory=trajectory, artifacts=files))
+
+
 def evaluate(
     request: dict[str, Any],
     *,
@@ -54,6 +105,8 @@ def evaluate(
     agent: str,
     artifact_field: str,
     overrides: Sequence[str] = (),
+    plan: Path | None = None,
+    plan_sha256: str | None = None,
 ) -> dict[str, Any]:
     artifact = Path(request["artifact"])
     directory = Path(request["directory"])
@@ -61,7 +114,7 @@ def evaluate(
         raise ValueError(
             "Trial artifact and output directory must be absolute; artifact must exist"
         )
-    case = select_case(importlib.import_module(suite).SUITE, request["split"], request["index"])
+    case = select_case(load_cases(suite, plan, plan_sha256), request["split"], request["index"])
     options = agent_kwargs(overrides)
     if artifact_field in options or any("=" not in item for item in overrides):
         raise ValueError("Use --set field=value only for non-artifact subject settings")
@@ -89,6 +142,8 @@ def evaluate(
         "artifact_field": artifact_field,
         "artifact_sha256": payload,
     }
+    if plan_sha256 is not None:
+        source["plan_sha256"] = plan_sha256
     provenance = run_provenance(source, agent, {**options, artifact_field: str(artifact)})
     result = runner.run([replace(case, grade=grade)], subject, provenance=provenance)[0]
     if digest(artifact) != payload:
@@ -99,6 +154,7 @@ def evaluate(
         raise RuntimeError(
             f"Evaluation infrastructure failed: {result.error}; see {runner.run_dir}"
         )
+    trajectory = Path(result.trajectory) if result.trajectory else None
     return {
         "score": result.score,
         "note": f"{result.case_id}: {'passed' if result.passed else 'failed'}",
@@ -106,6 +162,11 @@ def evaluate(
             "run_dir": str(runner.run_dir),
             "result": asdict(result),
             "artifacts": files,
+            "grader_sha256": _grader(case),
+            "plan_sha256": plan_sha256,
+            "trajectory": {"path": str(trajectory.absolute()), "sha256": digest(trajectory)}
+            if trajectory and trajectory.is_file()
+            else None,
             "artifact_sha256": payload,
         },
     }
@@ -115,6 +176,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", required=True)
     parser.add_argument("--agent", required=True)
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--plan-sha256")
     parser.add_argument("--artifact-field", default="candidate")
     parser.add_argument(
         "--set", dest="overrides", action="append", default=[], metavar="FIELD=VALUE"
@@ -122,6 +185,8 @@ def main() -> None:
     parser.add_argument("--request", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--result", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if (args.plan is None) != (args.plan_sha256 is None):
+        parser.error("Pass both --plan and --plan-sha256")
     if args.request is not None:
         if args.result is None:
             parser.error("--request requires --result")
@@ -131,6 +196,8 @@ def main() -> None:
             agent=args.agent,
             artifact_field=args.artifact_field,
             overrides=args.overrides,
+            plan=args.plan,
+            plan_sha256=args.plan_sha256,
         )
         args.result.write_text(json.dumps(result, allow_nan=False) + "\n")
         return
@@ -154,6 +221,11 @@ def main() -> None:
                 "--artifact-field",
                 args.artifact_field,
                 *(f"--set={value}" for value in args.overrides),
+                *(
+                    ["--plan", str(args.plan.resolve()), "--plan-sha256", args.plan_sha256]
+                    if args.plan
+                    else []
+                ),
                 "--request",
                 str(request_path),
                 "--result",

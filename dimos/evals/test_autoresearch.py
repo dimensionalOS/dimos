@@ -24,7 +24,7 @@ import pytest
 
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
-from dimos.evals.autoresearch import evaluate, select_case
+from dimos.evals.autoresearch import evaluate, load_cases, regrade, select_case
 from dimos.evals.environments.base import Environment
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, EvalResult, RunningEnvironment
@@ -164,6 +164,16 @@ def test_command_stdout_is_one_evaluation_despite_native_output(tmp_path, split,
     )
     measurement = json.loads(completed.stdout)
     assert measurement["score"] == score
+    path = tmp_path / "plan.json"
+    path.write_text("[]")
+    with pytest.raises(ValueError, match="changed"):
+        load_cases("dimos.evals.test_autoresearch", path, "0" * 64)
+    evidence = measurement["evidence"]
+    case = select_case(SUITE, split, 0)
+    assert regrade(case, evidence) == score
+    Path(evidence["trajectory"]["path"]).write_text("{}")
+    with pytest.raises(ValueError, match="modified"):
+        regrade(case, evidence)
     assert measurement["evidence"]["result"]["case_id"] == split
     assert "native evaluator output" in (tmp_path / "eval.log").read_text()
     assert Path(measurement["evidence"]["run_dir"]).is_dir()
