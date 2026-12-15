@@ -22,9 +22,15 @@ from dimos.mapping.occupancy.visualizations import visualize_occupancy_grid
 from dimos.utils.data import get_data
 
 
-@pytest.mark.parametrize("palette", ["rainbow", "turbo"])
-def test_visualize_occupancy_grid(occupancy_gradient, palette) -> None:
-    expected = cv2.imread(get_data(f"visualize_occupancy_{palette}.png"), cv2.IMREAD_COLOR)
+@pytest.mark.parametrize(
+    ("palette", "expected_image"),
+    [
+        ("rainbow", "3dc1e3b6519f7d7ff25b16c3124ee447/visualize_occupancy_rainbow.png"),
+        ("turbo", "c21874bab6ec7cd9692d2b1e67498ddf/visualize_occupancy_turbo.png"),
+    ],
+)
+def test_visualize_occupancy_grid(occupancy_gradient, palette, expected_image) -> None:
+    expected = cv2.imread(get_data(expected_image), cv2.IMREAD_COLOR)
 
     result = visualize_occupancy_grid(occupancy_gradient, palette)
 
