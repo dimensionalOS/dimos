@@ -69,8 +69,7 @@ logger = setup_logger()
 class PolicySubjectConfig(SubjectConfig):
     modules: tuple[str, ...] = (POLICY_MODULE,)
     policy_instance: str = Field(default=POLICY_INSTANCE, min_length=1)
-    """The policy module's instance name. For a blueprint that already has the module under
-    another name, set this and ``modules=[]``."""
+    """Instance name of the policy module in the running blueprint."""
     policy_path: str = Field(min_length=1)
     joint_names: tuple[str, ...] = Field(min_length=1)
     fps: float | None = Field(default=None, gt=0)
