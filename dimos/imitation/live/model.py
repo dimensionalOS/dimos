@@ -692,7 +692,7 @@ class LiveDiffusionAlgorithm:
                         "denoiser": self.denoiser.state_dict(),
                         "opt_enc": self.opt_enc.state_dict(),
                         "opt_den": self.opt_den.state_dict(),
-                        "updates": self.updates,
+                        "updates": int(self.updates),
                     }
                 )
             ckpt_path = run_dir / "checkpoint.pt"
@@ -705,7 +705,9 @@ class LiveDiffusionAlgorithm:
         """Load a full checkpoint (resume) or encoder+denoiser weights only (fine-tuning)."""
         if not checkpoint_path.exists():
             return False
-        data = torch.load(checkpoint_path, map_location=self.device, weights_only=False)
+        data = torch.load(checkpoint_path, map_location=self.device, weights_only=True)
+        if not isinstance(data, dict):
+            raise ValueError(f"invalid checkpoint payload in {checkpoint_path}")
         with self.gpu_lock:
             self.encoder.load_state_dict(data["encoder"])
             self.denoiser.load_state_dict(data["denoiser"])

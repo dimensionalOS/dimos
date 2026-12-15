@@ -195,3 +195,56 @@ def test_policy_rows_masks_pre_takeover_and_keeps_terminal_policy_segment(tmp_pa
     # Row 5 (last kept before cutoff at 6) must NOT mark horizon steps >= 1 valid across the cutoff.
     assert p_rows["valid"][5, 0] == 1.0
     assert p_rows["valid"][5, 1] == 0.0
+
+
+def test_action_windows_stops_at_incomplete_transition_gap(tmp_path: Path) -> None:
+    rec = EpisodeRecorder(number=1, rate=20.0)
+    timestamps = [
+        0.00,
+        0.05,
+        0.10,
+        0.15,
+        0.20,
+        # 250ms stall between row 4 and row 5 -> row 4 has complete=False within segment 0.
+        0.45,
+        0.50,
+        0.55,
+        0.60,
+        0.65,
+        0.70,
+    ]
+    for step in range(len(timestamps) - 1):
+        sample = _sample(timestamps[step], np.array([step * 0.1, 0.02], dtype=np.float32))
+        rec.finish(sample)
+        rec.begin(sample, "human")
+    rec.finish(_sample(timestamps[-1], np.array([1.0, 0.02], dtype=np.float32)))
+
+    ep_path = tmp_path / "gap_episode.hdf5"
+    save_bytes_atomic(ep_path, rec.to_hdf5_bytes("success", replay_of=-1))
+    ep = load_episode(ep_path)
+
+    assert len(ep["qpos"]) == 10
+    assert bool(ep["complete"][4]) is False
+    assert bool(np.all(ep["complete"][:4])) is True
+    assert bool(np.all(ep["complete"][5:])) is True
+    assert bool(np.all(ep["segment"] == 0)) is True
+
+    starts = np.arange(len(ep["qpos"]), dtype=np.int64)
+    actions, valid = action_windows(ep, starts, horizon=5)
+
+    # Start at row 2: rows 2 and 3 are valid; window MUST stop before incomplete row 4
+    # and never pull post-gap actions from row 5+ into offsets 2..4.
+    assert np.array_equal(valid[2], np.array([1.0, 1.0, 0.0, 0.0, 0.0], dtype=np.float32))
+    assert np.allclose(actions[2, 0], ep["action"][2])
+    assert np.allclose(actions[2, 1], ep["action"][3])
+    assert np.allclose(actions[2, 2], ep["action"][3])
+    assert np.allclose(actions[2, 3], ep["action"][3])
+    assert np.allclose(actions[2, 4], ep["action"][3])
+
+    # Incomplete row 4 itself has zero valid horizon steps.
+    assert np.array_equal(valid[4], np.zeros(5, dtype=np.float32))
+
+    # Clean post-gap run starting at row 5 remains fully valid across horizon=5.
+    assert np.array_equal(valid[5], np.ones(5, dtype=np.float32))
+    assert np.allclose(actions[5, 0], ep["action"][5])
+    assert np.allclose(actions[5, 4], ep["action"][9])

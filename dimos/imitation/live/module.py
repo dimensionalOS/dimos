@@ -34,7 +34,7 @@ import uuid
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from reactivex.disposable import Disposable
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
@@ -193,6 +193,14 @@ class LiveImitationConfig(ModuleConfig):
         if len(set(names)) != len(names):
             raise ValueError("cameras must not contain duplicates")
         return names
+
+    @model_validator(mode="after")
+    def _validate_chunk_schedule(self) -> LiveImitationConfig:
+        if self.execute > self.chunk:
+            raise ValueError(f"execute ({self.execute}) must be <= chunk ({self.chunk})")
+        if self.prefetch >= self.chunk:
+            raise ValueError(f"prefetch ({self.prefetch}) must be < chunk ({self.chunk})")
+        return self
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -632,8 +640,22 @@ class LiveImitationModule(Module):
         if not path.is_file():
             return
         data = json.loads(path.read_text(encoding="utf-8"))
+        joints_match = True
+        if "joint_names" in data:
+            saved_joints = data["joint_names"]
+            if not isinstance(saved_joints, list) or list(saved_joints) != list(
+                self.config.joint_names
+            ):
+                logger.warning(
+                    "ignoring saved reset_pose due to joint_names mismatch",
+                    path=str(path),
+                    saved_joint_names=saved_joints,
+                    configured_joint_names=list(self.config.joint_names),
+                )
+                joints_match = False
         if (
-            "reset_pose" in data
+            joints_match
+            and "reset_pose" in data
             and data["reset_pose"] is not None
             and len(data["reset_pose"]) == self._dim
         ):
@@ -749,7 +771,11 @@ class LiveImitationModule(Module):
         arr = np.asarray(self._sanitize_start_qpos(qpos), dtype=np.float64)
         if self.config.bounds is not None and len(self.config.bounds) == self._dim:
             bounds = np.asarray(self.config.bounds, dtype=np.float64)
-            margin = np.minimum(0.06, 0.025 * (bounds[:, 1] - bounds[:, 0]))
+            spans = bounds[:, 1] - bounds[:, 0]
+            margin = np.minimum(0.06, 0.025 * spans)
+            for idx, joint_name in enumerate(self.config.joint_names):
+                if "gripper" in joint_name.lower() or float(spans[idx]) < 0.2:
+                    margin[idx] = 0.0
             arr = np.clip(arr, bounds[:, 0] + margin, bounds[:, 1] - margin)
         return [float(val) for val in arr]
 
@@ -1544,7 +1570,7 @@ class LiveImitationModule(Module):
 
     def _send_target(
         self, current: NDArray[Any] | Sequence[float], target: NDArray[Any] | Sequence[float]
-    ) -> None:
+    ) -> bool:
         duration = max(self.config.goal_time / self.config.rate, 1.0 / self.config.rate)
         cur_clamped = self._clamp_qpos(np.asarray(current, dtype=np.float32))
         tgt_clamped = self._clamp_qpos(np.asarray(target, dtype=np.float32))
@@ -1555,7 +1581,15 @@ class LiveImitationModule(Module):
                 TrajectoryPoint(time_from_start=duration, positions=tgt_clamped),
             ],
         )
-        self._control.execute_trajectory(traj)
+        result = self._control.execute_trajectory(traj)
+        if result.status != TrajectoryExecutionStatus.ACCEPTED:
+            logger.warning(
+                "live imitation trajectory rejected by coordinator",
+                status=result.status.name,
+                message=result.message,
+            )
+            return False
+        return True
 
     def _request_chunk(self, snap: dict[str, Any], delay: int) -> None:
         if self._inflight is not None:
@@ -1647,6 +1681,38 @@ class LiveImitationModule(Module):
         with self._state_lock:
             self._maybe_finish_reset_unlocked()
             if snap is None:
+                if self._phase == "POLICY" or (
+                    self._phase == "PRIMING"
+                    and (bool(self._committed) or self._inflight is not None)
+                ):
+                    self._control.cancel_trajectory()
+                    self._committed.clear()
+                    cancel_inflight = getattr(self._inflight, "cancel", None)
+                    if callable(cancel_inflight):
+                        cancel_inflight()
+                    self._inflight = None
+                    self._last_cmd = None
+                    self._prev_cmd = None
+                    self._late_ticks = 0
+                    if self._episode is not None:
+                        self._episode.pending = None
+                        self._episode.segment += 1
+                    self._phase = "PRIMING"
+                    self._message = "Observations stale; waiting to re-prime policy"
+                elif self._phase == "REPLAY":
+                    self._control.cancel_trajectory()
+                    self._committed.clear()
+                    cancel_inflight = getattr(self._inflight, "cancel", None)
+                    if callable(cancel_inflight):
+                        cancel_inflight()
+                    self._inflight = None
+                    self._last_cmd = None
+                    self._prev_cmd = None
+                    if self._episode is not None:
+                        self._episode.pending = None
+                        self._episode.segment += 1
+                    self._phase = "STOPPED"
+                    self._message = "Replay stopped: observations stale"
                 return
             phase = self._phase
             ep = self._episode
@@ -1661,8 +1727,16 @@ class LiveImitationModule(Module):
                     self._message = "Replay complete; mark success or failure"
                     return
                 cmd = self._last_demo_actions[self._replay_idx]
+                if not self._send_target(snap["qpos"], cmd):
+                    self._control.cancel_trajectory()
+                    self._committed.clear()
+                    self._inflight = None
+                    self._episode = None
+                    self._replay_of = -1
+                    self._phase = "READY"
+                    self._message = "Replay aborted: coordinator rejected trajectory"
+                    return
                 self._replay_idx += 1
-                self._send_target(snap["qpos"], cmd)
                 ep.begin(snap, "replay", command=cmd)
                 self._last_cmd = cmd.copy()
             elif phase == "PRIMING":
@@ -1684,20 +1758,29 @@ class LiveImitationModule(Module):
                         and self._late_ticks < 2
                         and self._last_cmd is not None
                     ):
+                        if not self._send_target(snap["qpos"], self._last_cmd):
+                            self._fallback_to_human_unlocked(
+                                snap, "Trajectory rejected by coordinator; switched to HUMAN"
+                            )
+                            return
                         self._late_ticks += 1
-                        self._send_target(snap["qpos"], self._last_cmd)
                         ep.begin(snap, "policy", command=self._last_cmd, plan=self._inflight_id)
                         self._prev_cmd = self._last_cmd
                         return
                     self._fallback_to_human_unlocked(snap, "Chunk queue drained; switched to HUMAN")
                     return
                 self._late_ticks = 0
+                next_cmd = self._committed[0]
+                if not self._send_target(snap["qpos"], next_cmd):
+                    self._fallback_to_human_unlocked(
+                        snap, "Trajectory rejected by coordinator; switched to HUMAN"
+                    )
+                    return
                 # Prefetch BEFORE popping so delay == len(self._committed) aligns the next chunk
                 # right after the command about to be executed (zero overlap, exact 1x velocity).
                 if self.config.prefetch > 0 and len(self._committed) <= self.config.prefetch:
                     self._request_chunk(snap, delay=len(self._committed))
                 cmd = self._committed.popleft()
-                self._send_target(snap["qpos"], cmd)
                 ep.begin(snap, "policy", command=cmd, plan=self._inflight_id)
                 self._prev_cmd = self._last_cmd
                 self._last_cmd = cmd.copy()

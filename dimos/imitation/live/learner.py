@@ -143,7 +143,11 @@ class LiveLearnerServer:
         self._listener: socket.socket | None = None
         self._bound_port = config.port
         self._client_semaphore = threading.BoundedSemaphore(max(1, int(config.max_clients)))
+        self._clients_lock = threading.Lock()
+        self._client_socks: set[socket.socket] = set()
+        self._client_threads: set[threading.Thread] = set()
         self._ssl_context = self._build_ssl_context()
+        self._require_frozen_checkpoint()
         self._staging_dir = self.run_dir / "episodes" / ".staging"
         self._staging_lock = threading.Lock()
         self._staged_episodes: dict[str, _StagedEpisode] = {}
@@ -152,7 +156,8 @@ class LiveLearnerServer:
                 leftover.unlink(missing_ok=True)
 
         if self.spec is not None and (self.run_dir / "norm.json").exists():
-            self._launch_algorithm()
+            with self._lock:
+                self._launch_algorithm()
 
     def _build_ssl_context(self) -> ssl.SSLContext | None:
         is_remote = not _is_loopback_host(self.config.host)
@@ -204,12 +209,27 @@ class LiveLearnerServer:
             device=self.config.device,
         )
 
+    def _require_frozen_checkpoint(self) -> None:
+        if not self.config.frozen:
+            return
+        has_run_ckpt = (self.run_dir / "checkpoint.pt").is_file()
+        has_init_ckpt = (
+            self.config.init_checkpoint is not None
+            and Path(self.config.init_checkpoint).expanduser().is_file()
+        )
+        if not has_run_ckpt and not has_init_ckpt:
+            raise FileNotFoundError(
+                f"frozen mode requires an existing checkpoint.pt in {self.run_dir} "
+                "or --init-checkpoint"
+            )
+
     def _launch_algorithm(self) -> None:
         """Start model initialization + warmup on a background thread (never blocks episode RPC)."""
-        if self._starting or self.algo is not None or self.spec is None:
+        if self._stop.is_set() or self._starting or self.algo is not None or self.spec is None:
             return
         if not (self.run_dir / "norm.json").exists():
             return
+        self._require_frozen_checkpoint()
         self._starting = True
         self._start_thread = threading.Thread(
             target=self._start_algorithm, daemon=True, name="LiveLearner-init"
@@ -217,18 +237,23 @@ class LiveLearnerServer:
         self._start_thread.start()
 
     def _start_algorithm(self) -> None:
+        algo: LiveDiffusionAlgorithm | None = None
+        published = False
         try:
             from dimos.imitation.live.model import LiveDiffusionAlgorithm
 
-            if self.algo is not None or self.spec is None:
+            if self._stop.is_set() or self.algo is not None or self.spec is None:
                 return
             norm_path = self.run_dir / "norm.json"
             if not norm_path.exists():
                 return
+            self._require_frozen_checkpoint()
             norm = json.loads(norm_path.read_text(encoding="utf-8"))
+            if self._stop.is_set():
+                return
             algo = LiveDiffusionAlgorithm(self.spec, norm, self._model_config())
             ckpt_path = self.run_dir / "checkpoint.pt"
-            if ckpt_path.exists():
+            if ckpt_path.is_file():
                 algo.load_checkpoint(ckpt_path, weights_only_init=False)
                 logger.info("restored checkpoint", path=str(ckpt_path), updates=algo.updates)
             elif self.config.init_checkpoint is not None:
@@ -236,9 +261,18 @@ class LiveLearnerServer:
                 if not algo.load_checkpoint(init_path, weights_only_init=True):
                     raise FileNotFoundError(f"init checkpoint not found: {init_path}")
                 logger.info("initialized weights for fine-tuning", init_checkpoint=str(init_path))
+            elif self.config.frozen:
+                raise FileNotFoundError(
+                    f"frozen mode requires an existing checkpoint.pt in {self.run_dir} "
+                    "or --init-checkpoint"
+                )
 
             with self._lock:
+                if self._stop.is_set() or self.algo is not None:
+                    return
                 for entry in self.ledger:
+                    if self._stop.is_set():
+                        return
                     if entry.get("outcome") == "success":
                         ep = load_episode(self.run_dir / "episodes" / entry["file"])
                         algo.add_episode(ep)
@@ -246,20 +280,29 @@ class LiveLearnerServer:
                         algo.add_episode(
                             {"attrs": {"outcome": entry.get("outcome", "")}, "human": []}
                         )
+                if self._stop.is_set():
+                    return
                 self.algo = algo
+                published = True
                 self._start_error = None
                 self.status = {"updates": algo.updates, "rows": len(algo.rows)}
+            if self._stop.is_set():
+                return
             gc.collect()
-            gc.freeze()
-            if not self.config.frozen and not self._stop.is_set():
-                self._train_thread = threading.Thread(
-                    target=self._train_loop, daemon=True, name="LiveLearner-train"
-                )
-                self._train_thread.start()
+            if not self._stop.is_set():
+                gc.freeze()
+            with self._lock:
+                if not self.config.frozen and not self._stop.is_set() and self.algo is algo:
+                    self._train_thread = threading.Thread(
+                        target=self._train_loop, daemon=True, name="LiveLearner-train"
+                    )
+                    self._train_thread.start()
         except Exception as exc:
             self._start_error = str(exc)
             logger.error("live learner algorithm startup failed", error=str(exc))
         finally:
+            if algo is not None and not published:
+                algo.close()
             self._starting = False
 
     def _train_loop(self) -> None:
@@ -601,27 +644,63 @@ class LiveLearnerServer:
     def stop(self) -> None:
         """Stop the training thread, save checkpoint if ready, and close the listener."""
         self._stop.set()
-        if self._listener is not None:
+        listener = self._listener
+        if listener is not None:
             try:
-                self._listener.close()
+                listener.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-        if self._start_thread is not None and self._start_thread.is_alive():
-            self._start_thread.join(timeout=15.0)
-        if self._train_thread is not None and self._train_thread.is_alive():
-            self._train_thread.join(timeout=5.0)
+            try:
+                listener.close()
+            except OSError:
+                pass
+        with self._clients_lock:
+            active_socks = list(self._client_socks)
+        for client_sock in active_socks:
+            try:
+                client_sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                client_sock.close()
+            except OSError:
+                pass
+        current_thread = threading.current_thread()
+        with self._clients_lock:
+            active_threads = list(self._client_threads)
+        for client_thread in active_threads:
+            if client_thread is not current_thread and client_thread.is_alive():
+                client_thread.join(timeout=5.0)
+        start_thread = self._start_thread
+        if (
+            start_thread is not None
+            and start_thread is not current_thread
+            and start_thread.is_alive()
+        ):
+            start_thread.join(timeout=15.0)
+        train_thread = self._train_thread
+        if (
+            train_thread is not None
+            and train_thread is not current_thread
+            and train_thread.is_alive()
+        ):
+            train_thread.join(timeout=5.0)
         gc.unfreeze()
         with self._staging_lock:
             for uid in list(self._staged_episodes):
                 self._cleanup_staged_unlocked(uid)
+        algo_to_close: LiveDiffusionAlgorithm | None = None
+        should_save = False
         with self._lock:
-            if self._stopped_once:
-                return
+            if self.algo is not None:
+                algo_to_close = self.algo
+                self.algo = None
+                should_save = (not self._stopped_once) and (not self.config.frozen)
             self._stopped_once = True
-        if self.algo is not None:
-            if not self.config.frozen:
-                self.save()
-            self.algo.close()
+        if algo_to_close is not None:
+            if should_save:
+                algo_to_close.save_checkpoint(self.run_dir)
+            algo_to_close.close()
 
     def _handle_client(self, sock: socket.socket) -> None:
         conn: socket.socket = sock
@@ -629,7 +708,13 @@ class LiveLearnerServer:
         try:
             conn.settimeout(self.config.hello_timeout_s)
             if self._ssl_context is not None:
-                conn = self._ssl_context.wrap_socket(conn, server_side=True)
+                wrapped = self._ssl_context.wrap_socket(conn, server_side=True)
+                with self._clients_lock:
+                    self._client_socks.discard(conn)
+                    conn = wrapped
+                    if self._stop.is_set():
+                        return
+                    self._client_socks.add(conn)
             header, _ = recv_frame(
                 conn,
                 max_header_bytes=MAX_HELLO_HEADER_BYTES,
@@ -643,7 +728,7 @@ class LiveLearnerServer:
                     return
             try:
                 send_frame(conn, self._hello(header))
-            except ValueError as exc:
+            except (FileNotFoundError, ValueError) as exc:
                 send_frame(conn, {"error": str(exc)})
                 return
             conn.settimeout(
@@ -703,6 +788,10 @@ class LiveLearnerServer:
                     for uid, staged in list(conn_staged.items()):
                         self._cleanup_staged_unlocked(uid, expected=staged)
                     conn_staged.clear()
+            with self._clients_lock:
+                self._client_socks.discard(sock)
+                self._client_socks.discard(conn)
+                self._client_threads.discard(threading.current_thread())
             try:
                 conn.close()
             except OSError:
@@ -752,7 +841,30 @@ class LiveLearnerServer:
                     except OSError:
                         pass
                     continue
-                threading.Thread(target=self._handle_client, args=(sock,), daemon=True).start()
+                client_thread = threading.Thread(
+                    target=self._handle_client, args=(sock,), daemon=True
+                )
+                with self._clients_lock:
+                    if self._stop.is_set():
+                        try:
+                            sock.close()
+                        except OSError:
+                            pass
+                        self._client_semaphore.release()
+                        break
+                    self._client_socks.add(sock)
+                    self._client_threads.add(client_thread)
+                    try:
+                        client_thread.start()
+                    except RuntimeError:
+                        self._client_socks.discard(sock)
+                        self._client_threads.discard(client_thread)
+                        try:
+                            sock.close()
+                        except OSError:
+                            pass
+                        self._client_semaphore.release()
+                        raise
         except KeyboardInterrupt:
             logger.info("live learner interrupted; saving checkpoint")
         finally:

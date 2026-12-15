@@ -287,7 +287,7 @@ def _dispatch_key(
     low = key.lower()
     if low in ("q", "\x03", "\x1b"):
         return False
-    if low in ("\r", "\n"):
+    if low in ("\r", "\n", "\t"):
         return True
     phase = st["phase"]
     if low == "2":
@@ -472,6 +472,19 @@ def _draw_buttons(
     return hitboxes
 
 
+def _toggle_gui_setup_step(
+    actor: LiveImitationControlSpec, step: int, st: LiveImitationStatus
+) -> int:
+    """Toggle GUI between Setup (1) and Teach (2); entering Setup is only allowed in READY."""
+    if step == 1:
+        if st["floating"]:
+            actor.set_float_preview(False)
+        return 2
+    if st["phase"] == "READY":
+        return 1
+    return step
+
+
 def _run_gui_control(
     actor: LiveImitationControlSpec, pedal_key: str, pedal_char: str, *, force_setup: bool = False
 ) -> None:
@@ -636,14 +649,17 @@ def _run_gui_control(
                 continue
 
             low = ch.lower()
-            if action == "q" or low in ("q", "\x03", "\x1b"):
+            if action == "q" or low in ("q", "\x03"):
                 break
             try:
                 last_err = ""
-                if action == "tab" or ch == "\t":
-                    if step == 1 and st["floating"]:
-                        actor.set_float_preview(False)
-                    step = 2 if step == 1 else 1
+                if low == "\x1b":
+                    if step == 1:
+                        step = _toggle_gui_setup_step(actor, step, st)
+                        continue
+                    break
+                if action == "tab" or (ch == "\t" and pedal_char != "\t"):
+                    step = _toggle_gui_setup_step(actor, step, st)
                     continue
 
                 if step == 1:

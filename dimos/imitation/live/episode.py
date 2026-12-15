@@ -141,14 +141,35 @@ def load_episode(path: Path) -> dict[str, Any]:
     return ep
 
 
+def _complete_run_ends(
+    segment_end: NDArray[np.int64], complete: NDArray[np.bool_]
+) -> NDArray[np.int64]:
+    """Compute exclusive end index stopping at both segment boundaries and incomplete rows."""
+    count = len(complete)
+    eff_end = np.empty(count, dtype=np.int64)
+    next_end = count
+    for idx in range(count - 1, -1, -1):
+        if not bool(complete[idx]):
+            eff_end[idx] = idx
+            next_end = idx
+        else:
+            next_end = min(int(segment_end[idx]), next_end)
+            eff_end[idx] = next_end
+    return eff_end
+
+
 def action_windows(
     ep: dict[str, Any], starts: NDArray[np.int64], horizon: int
 ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
-    """Build ``(len(starts), horizon, D)`` action chunks that never cross segment boundaries."""
-    end = ep["segment_end"]
+    """Build ``(len(starts), horizon, D)`` action chunks that never cross segment or gap boundaries."""
+    end = _complete_run_ends(
+        np.asarray(ep["segment_end"], dtype=np.int64),
+        np.asarray(ep["complete"], dtype=bool),
+    )
     offsets = np.arange(horizon, dtype=np.int64)[None, :]
-    idx = np.minimum(starts[:, None] + offsets, end[starts, None] - 1)
-    valid = (starts[:, None] + offsets < end[starts, None]) & ep["complete"][idx]
+    clamp_hi = np.maximum(starts[:, None], end[starts, None] - 1)
+    idx = np.minimum(starts[:, None] + offsets, clamp_hi)
+    valid = starts[:, None] + offsets < end[starts, None]
     return np.asarray(ep["action"][idx], dtype=np.float32), valid.astype(np.float32)
 
 

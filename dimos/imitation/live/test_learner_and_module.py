@@ -16,15 +16,18 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 
 import numpy as np
+from pydantic import ValidationError
 import pytest
 from typer.testing import CliRunner
 
@@ -35,12 +38,16 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionResult,
     TrajectoryExecutionStatus,
 )
-from dimos.imitation.live.blueprints import live_imitation_a1z, live_imitation_piper
-from dimos.imitation.live.cli import _dispatch_key
+from dimos.imitation.live.blueprints import (
+    _piper_actor_and_cameras,
+    live_imitation_a1z,
+    live_imitation_piper,
+)
+from dimos.imitation.live.cli import _dispatch_key, _toggle_gui_setup_step
 from dimos.imitation.live.episode import load_episode
 from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer, train_offline
 import dimos.imitation.live.module as live_module
-from dimos.imitation.live.module import LiveImitationModule
+from dimos.imitation.live.module import LiveImitationConfig, LiveImitationModule
 import dimos.imitation.live.wire as live_wire
 from dimos.imitation.live.wire import recv_frame, send_frame
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -1131,3 +1138,391 @@ def test_save_task_config_rejects_unconfigured_or_outside_paths(tmp_path: Path) 
         assert saved_explicit == configured_path.resolve()
     finally:
         configured.stop()
+
+
+def test_learner_stop_closes_active_clients_and_joins_threads(tmp_path: Path) -> None:
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "stop_clients_run",
+            host="127.0.0.1",
+            port=0,
+            token="stop-tok",
+            client_idle_timeout_s=60.0,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    client_sock: socket.socket | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        client_sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+        send_frame(
+            client_sock,
+            {
+                "op": "hello",
+                "token": "stop-tok",
+                "rate": 20.0,
+                "chunk": 5,
+                "execute": 4,
+                "prefetch": 1,
+                "dim": 2,
+                "image_shape": [32, 32, 3],
+                "bounds": [[-1.0, 1.0], [-1.0, 1.0]],
+                "step": [0.1, 0.1],
+                "accel_limits": [100.0, 100.0],
+                "cameras": ["external"],
+                "joint_names": ["arm/joint1", "arm/joint2"],
+            },
+        )
+        reply, _ = recv_frame(client_sock)
+        assert "error" not in reply
+
+        with server._clients_lock:
+            tracked_threads = list(server._client_threads)
+            tracked_socks = list(server._client_socks)
+        assert len(tracked_threads) == 1
+        assert len(tracked_socks) == 1
+        assert tracked_threads[0].is_alive()
+
+        server.stop()
+        srv_thread.join(timeout=5.0)
+        assert not srv_thread.is_alive()
+
+        # Active client socket is closed and no _handle_client threads remain alive.
+        assert not tracked_threads[0].is_alive()
+        with server._clients_lock:
+            assert len(server._client_threads) == 0
+            assert len(server._client_socks) == 0
+        leaked_threads = [
+            thread
+            for thread in threading.enumerate()
+            if thread.is_alive() and "_handle_client" in thread.name
+        ]
+        assert leaked_threads == []
+
+        client_sock.settimeout(1.0)
+        try:
+            trailing_bytes = client_sock.recv(16)
+            assert trailing_bytes == b""
+        except OSError:
+            pass
+    finally:
+        if client_sock is not None:
+            client_sock.close()
+        server.stop()
+        if srv_thread is not None and srv_thread.is_alive():
+            srv_thread.join(timeout=5.0)
+
+
+def test_learner_frozen_requires_checkpoint(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="frozen mode requires"):
+        LiveLearnerServer(
+            LearnerConfig(
+                run_dir=tmp_path / "frozen_no_ckpt",
+                host="127.0.0.1",
+                port=0,
+                frozen=True,
+                device="cpu",
+                precision="fp32",
+            )
+        )
+
+    with pytest.raises(FileNotFoundError, match="frozen mode requires"):
+        LiveLearnerServer(
+            LearnerConfig(
+                run_dir=tmp_path / "frozen_missing_init",
+                host="127.0.0.1",
+                port=0,
+                frozen=True,
+                init_checkpoint=tmp_path / "does_not_exist.pt",
+                device="cpu",
+                precision="fp32",
+            )
+        )
+
+
+def test_clamp_qpos_preserves_gripper_endpoints_and_margins_arm_joints(tmp_path: Path) -> None:
+    actor = LiveImitationModule(
+        joint_names=["arm/joint1", "arm/gripper"],
+        cameras=["external"],
+        bounds=[[-2.0, 2.0], [0.0, 0.07]],
+        task_config_path=str(tmp_path / "clamp_task.json"),
+    )
+    try:
+        clamped_low = actor._clamp_qpos([-2.0, 0.0])
+        assert clamped_low[0] == pytest.approx(-1.94, abs=1e-9)
+        assert clamped_low[1] == pytest.approx(0.0, abs=1e-9)
+
+        clamped_high = actor._clamp_qpos([2.0, 0.07])
+        assert clamped_high[0] == pytest.approx(1.94, abs=1e-9)
+        assert clamped_high[1] == pytest.approx(0.07, abs=1e-9)
+
+        clamped_beyond = actor._clamp_qpos([-3.0, -0.02])
+        assert clamped_beyond[0] == pytest.approx(-1.94, abs=1e-9)
+        assert clamped_beyond[1] == pytest.approx(0.0, abs=1e-9)
+
+        clamped_above = actor._clamp_qpos([3.0, 0.09])
+        assert clamped_above[0] == pytest.approx(1.94, abs=1e-9)
+        assert clamped_above[1] == pytest.approx(0.07, abs=1e-9)
+    finally:
+        actor.stop()
+
+
+def test_live_imitation_config_rejects_invalid_chunk_execute_prefetch() -> None:
+    with pytest.raises(ValidationError, match="prefetch"):
+        LiveImitationConfig(joint_names=["j1"], chunk=5, execute=5, prefetch=5)
+
+    with pytest.raises(ValidationError, match="execute"):
+        LiveImitationConfig(joint_names=["j1"], chunk=5, execute=6, prefetch=1)
+
+
+def test_load_task_config_skips_reset_pose_on_joint_names_mismatch(tmp_path: Path) -> None:
+    mismatch_path = tmp_path / "mismatch_task.json"
+    mismatch_path.write_text(
+        json.dumps(
+            {
+                "joint_names": ["other/joint1", "other/joint2"],
+                "reset_pose": [0.4, -0.3],
+            }
+        ),
+        encoding="utf-8",
+    )
+    actor_mismatch = LiveImitationModule(
+        joint_names=["arm/joint1", "arm/joint2"],
+        cameras=["external"],
+        task_config_path=str(mismatch_path),
+    )
+    try:
+        assert actor_mismatch._reset_pose is None
+        assert actor_mismatch.get_status()["has_reset_pose"] is False
+    finally:
+        actor_mismatch.stop()
+
+    matching_path = tmp_path / "matching_task.json"
+    matching_path.write_text(
+        json.dumps(
+            {
+                "joint_names": ["arm/joint1", "arm/joint2"],
+                "reset_pose": [0.4, -0.3],
+            }
+        ),
+        encoding="utf-8",
+    )
+    actor_match = LiveImitationModule(
+        joint_names=["arm/joint1", "arm/joint2"],
+        cameras=["external"],
+        task_config_path=str(matching_path),
+    )
+    try:
+        assert actor_match._reset_pose is not None
+        assert np.allclose(actor_match._reset_pose, np.array([0.4, -0.3], dtype=np.float32))
+        assert actor_match.get_status()["has_reset_pose"] is True
+    finally:
+        actor_match.stop()
+
+
+def test_stale_observation_in_policy_cancels_and_clears_inflight(tmp_path: Path) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    actor = LiveImitationModule(
+        joint_names=joint_names,
+        cameras=["external"],
+        bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+        max_step=[0.2, 0.2],
+        accel_limits=[300.0, 300.0],
+        rate=20.0,
+        chunk=5,
+        execute=4,
+        prefetch=1,
+        image_size=32,
+        task_config_path=str(tmp_path / "stale_task.json"),
+    )
+    try:
+        fake_control = _FakeControl()
+        actor._control = fake_control
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        actor._phase = "POLICY"
+        actor._committed.append(np.array([0.05, 0.0], dtype=np.float32))
+        pending_future: Future[tuple[np.ndarray, dict[str, object]]] = Future()
+        actor._inflight = pending_future
+
+        # Expire joint observations so _snapshot() returns None.
+        with actor._obs_lock:
+            actor._joint_ts = time.monotonic() - (actor.config.max_observation_age_s + 5.0)
+        cancelled_before = fake_control.cancelled
+
+        actor._tick()
+
+        assert fake_control.cancelled == cancelled_before + 1
+        assert len(actor._committed) == 0
+        assert actor._inflight is None
+        assert pending_future.cancelled() is True
+        assert actor._phase == "PRIMING"
+    finally:
+        actor.stop()
+
+
+def test_rejected_trajectory_aborts_replay_and_falls_back_in_policy(tmp_path: Path) -> None:
+    class _RejectControl(_FakeControl):
+        def execute_trajectory(self, trajectory: JointTrajectory) -> TrajectoryExecutionResult:
+            self.trajectories.append(trajectory)
+            return TrajectoryExecutionResult(
+                status=TrajectoryExecutionStatus.ESTOPPED, message="coordinator e-stop"
+            )
+
+    joint_names = ["arm/joint1", "arm/joint2"]
+    actor = LiveImitationModule(
+        joint_names=joint_names,
+        cameras=["external"],
+        bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+        max_step=[0.2, 0.2],
+        accel_limits=[300.0, 300.0],
+        rate=20.0,
+        chunk=5,
+        execute=4,
+        prefetch=1,
+        image_size=32,
+        task_config_path=str(tmp_path / "reject_task.json"),
+    )
+    try:
+        reject_control = _RejectControl()
+        actor._control = reject_control
+        actor._last_demo_actions = [
+            np.array([0.05, 0.0], dtype=np.float32),
+            np.array([0.10, 0.0], dtype=np.float32),
+        ]
+        actor._last_demo_number = 0
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+
+        replay_status = actor.replay_last()
+        assert replay_status["phase"] == "REPLAY"
+        assert actor._replay_idx == 0
+
+        cancelled_before = reject_control.cancelled
+        actor._tick()
+
+        assert actor._replay_idx == 0
+        assert actor._episode is None
+        assert actor._replay_of == -1
+        assert actor._phase == "READY"
+        assert reject_control.cancelled == cancelled_before + 1
+        assert "rejected" in actor.get_status()["message"].lower()
+
+        # In POLICY, a rejected trajectory falls back cleanly to HUMAN without popping or recording.
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        actor._phase = "POLICY"
+        actor._committed.append(np.array([0.05, 0.0], dtype=np.float32))
+        assert actor._episode is not None
+        rows_before = len(actor._episode.rows)
+
+        actor._tick()
+
+        assert actor._phase == "HUMAN"
+        assert len(actor._committed) == 0
+        assert len(actor._episode.rows) == rows_before
+        assert actor._episode.pending is None
+        actor.mark_failure()
+    finally:
+        actor.stop()
+
+
+def test_tab_ignored_during_active_episode(tmp_path: Path) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    actor = LiveImitationModule(
+        joint_names=joint_names,
+        cameras=["external"],
+        task_config_path=str(tmp_path / "tab_task.json"),
+    )
+    try:
+        actor._control = _FakeControl()
+        fake_float = _FakeFloat()
+        actor._gravity_float = fake_float
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+
+        ready_status = actor.get_status()
+        assert ready_status["phase"] == "READY"
+        assert _toggle_gui_setup_step(actor, 2, ready_status) == 1
+        assert _toggle_gui_setup_step(actor, 1, ready_status) == 2
+
+        actor.start_episode("human")
+        active_status = actor.get_status()
+        assert active_status["phase"] == "HUMAN"
+
+        # Tab is ignored by both _dispatch_key and _toggle_gui_setup_step during active episodes.
+        assert _dispatch_key(actor, "\t", "1", active_status) is True
+        assert actor.get_status()["phase"] == "HUMAN"
+        assert _toggle_gui_setup_step(actor, 2, active_status) == 2
+        actor.mark_failure()
+    finally:
+        actor.stop()
+
+
+def test_sim_piper_blueprint_remaps_external_image_and_lazy_imports() -> None:
+    sim_bp = _piper_actor_and_cameras(simulated=True)
+    solid_sim = sim_bp.solidify()
+    assert solid_sim.remapping_map[("LiveImitation", "external_image")] == "color_image"
+
+    repo_root = Path(__file__).resolve().parents[3]
+    env = {**os.environ, "PYTHONPATH": str(repo_root)}
+    probe_generic = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "from dimos.imitation.live.blueprints import build_live_imitation_blueprint; "
+                "assert build_live_imitation_blueprint is not None; "
+                "bad = [name for name in sys.modules "
+                "if name.startswith(('dimos.robot.manipulators.a1z', 'dimos.robot.manipulators.piper'))]; "
+                "assert not bad, f'eagerly imported: {bad}'"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert probe_generic.returncode == 0, probe_generic.stderr
+
+    probe_piper = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "from dimos.imitation.live.blueprints import live_imitation_piper; "
+                "assert live_imitation_piper is not None; "
+                "bad = [name for name in sys.modules if name.startswith('dimos.robot.manipulators.a1z')]; "
+                "assert not bad, f'piper imported a1z: {bad}'"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert probe_piper.returncode == 0, probe_piper.stderr
+
+    probe_a1z = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "from dimos.imitation.live.blueprints import live_imitation_a1z; "
+                "assert live_imitation_a1z is not None; "
+                "bad = [name for name in sys.modules if name.startswith('dimos.robot.manipulators.piper')]; "
+                "assert not bad, f'a1z imported piper: {bad}'"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert probe_a1z.returncode == 0, probe_a1z.stderr
