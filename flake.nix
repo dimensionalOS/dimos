@@ -337,7 +337,7 @@
           { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.libidn2 pkgs.libusb1 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64; }
           # the x86_64 wheel ships an optional TBB threading layer
           { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
-          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.systemdLibs pkgs.libusb1 pkgs.libidn2 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "nvidia-cufile-cu12" ];    vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           # its MPI, PMIx, UCX and libfabric plugins are optional (multi-node) and loaded on demand
           { vals.forPython=[ "nvidia-nvshmem-cu12" ];   vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux;
