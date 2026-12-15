@@ -680,7 +680,12 @@ def test_a_fragment_starts_its_discovery_only_once_the_other_host_is_wired() -> 
         _run_boards("run-wired", "host-b", ("host-a",)) as host_b,
     ):
         assert host_a is not None and host_b is not None
-        joiner = threading.Thread(target=lambda: (host_a.join(), wired.append("host-a passed")))
+
+        def join_host_a() -> None:
+            host_a.join()
+            wired.append("host-a passed")
+
+        joiner = threading.Thread(target=join_host_a, daemon=True)
         joiner.start()
         wired.append("host-b wired")
         host_b.join()
@@ -693,8 +698,13 @@ def test_a_stream_list_fetch_ends_when_its_board_leaves_the_run() -> None:
     board = ZenohRPC()
     board.start()
     # The fake board's module takes the question and never answers it.
+
+    def never_answer() -> None:
+        asked.set()
+        release.wait()
+
     board.serve_rpc(
-        lambda: (asked.set(), release.wait()),
+        never_answer,
         run_module_rpc_name("run-leave", "host-b", "silent") + "/get_stream_descriptors",
     )
     client = RPCClient(
@@ -708,12 +718,13 @@ def test_a_stream_list_fetch_ends_when_its_board_leaves_the_run() -> None:
     with _run_boards("run-leave", "host-a", ("host-b",)) as host_a:
         assert host_a is not None
         host_b = RunBoards("run-leave", "host-b", ("host-a",))
-        joiner = threading.Thread(target=host_b.join)
+        joiner = threading.Thread(target=host_b.join, daemon=True)
         joiner.start()
         host_a.join()
         joiner.join()
         fetch = threading.Thread(
-            target=lambda: found.append(_streams_until_gone(host_a, client, "host-b"))
+            target=lambda: found.append(_streams_until_gone(host_a, client, "host-b")),
+            daemon=True,
         )
         fetch.start()
         asked.wait()
@@ -723,3 +734,28 @@ def test_a_stream_list_fetch_ends_when_its_board_leaves_the_run() -> None:
     client.stop_rpc_client()
     board.stop()
     assert found == [[]]
+
+
+def test_the_run_coordinator_is_served_only_once_every_other_board_is_ready() -> None:
+    order: list[str] = []
+    served = threading.Event()
+    with (
+        _run_boards("run-ready", "host-a", ("host-b",)) as host_a,
+        _run_boards("run-ready", "host-b", ("host-a",)) as host_b,
+    ):
+        assert host_a is not None and host_b is not None
+        joiner = threading.Thread(target=host_a.join, daemon=True)
+        joiner.start()
+        host_b.join()
+        joiner.join()
+        host_a.mark_ready()
+
+        def serve() -> None:
+            order.append("served")
+            served.set()
+
+        host_a.when_all_ready(serve)
+        order.append("host-b ready")
+        host_b.mark_ready()
+        served.wait()
+    assert order == ["host-b ready", "served"]
