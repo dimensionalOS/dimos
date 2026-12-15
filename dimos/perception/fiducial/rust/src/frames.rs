@@ -14,9 +14,9 @@
 
 //! Grayscale frames from raw `Image`s and from H.264 or H.265 `CompressedVideo`.
 
-use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
-use crate::lcm_msgs::sensor_msgs::Image;
-use crate::lcm_msgs::std_msgs::Time;
+use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
+use dimos_module::lcm_msgs::sensor_msgs::Image;
+use dimos_module::lcm_msgs::std_msgs::Time;
 use ffmpeg_next::codec::{self, Id};
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{decoder, frame, Packet};
@@ -227,7 +227,7 @@ impl Default for VideoDecoder {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::lcm_msgs::builtin_interfaces::Time as VideoTime;
+    use dimos_module::lcm_msgs::builtin_interfaces::Time as VideoTime;
     use ffmpeg_next::{encoder, Dictionary, Rational};
 
     /// A capture second of today's size, where an f64 of seconds no longer holds the nanoseconds.
