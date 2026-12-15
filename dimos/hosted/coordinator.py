@@ -82,19 +82,21 @@ class HostedModuleCoordinator(ModuleCoordinator):
             self._before_first_discovery()
             self._before_first_discovery = None
         if self.remote_modules and not self._remote_streams:
-            remote = safe_thread_map(self._remote_modules, _remote_stream_descriptors)
-            self._remote_streams = [descriptor for found in remote for descriptor in found]
+            # Their Hosts are wired by now, so each list waits on its reply alone.
+            remote = safe_thread_map(
+                self._remote_modules,
+                lambda module: module.get_stream_descriptors.call_with_timeout(
+                    threading.TIMEOUT_MAX
+                ),
+            )
+            self._remote_streams = [
+                descriptor._replace(module=module.instance_name)
+                for module, found in zip(self._remote_modules, remote, strict=True)
+                for descriptor in found
+            ]
         local = list(self._deployed_modules.values())
         modules = [*local, *self._remote_modules]
         for hook in ("on_system_modules", "on_system_modules_ready"):
             for module in local:
                 if hook in getattr(module, "rpcs", ()):
                     getattr(module, hook)(modules)
-
-
-def _remote_stream_descriptors(module: RPCClient) -> list[StreamDescriptor]:
-    """A module's streams on another Host; its Host is wired, so this waits on the reply alone."""
-    return [
-        descriptor._replace(module=module.instance_name)
-        for descriptor in module.get_stream_descriptors.call_with_timeout(threading.TIMEOUT_MAX)
-    ]
