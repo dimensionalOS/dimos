@@ -25,20 +25,20 @@ Modes (exactly one):
                  while the push daemon drains. cachix-action reports push
                  failures without failing the build, so CI must run this
                  before trusting a build enough to save the publish marker.
-  --lint         Build every flake's `checks.<system>.lint` instead of the
-                 module packages. For a rust crate that is the same crate graph
+  --lint         Build `lint.<crate>` for every crate of the rust workspace and
+                 every flake's `checks.<system>.lint`, instead of the module
+                 packages. For a rust crate that is the same crate graph
                  compiled with clippy-driver, so the dependency derivations are
                  the ones the package build already published and only
                  first-party crates are compiled; the attribute is named for
                  what it does, not for the tool, so a C++ flake can offer one
-                 too. Flakes declaring no such check skip.
-  --test         Build every flake's `checks.<system>.tests`: the same crate
-                 graph with the test targets compiled and run inside the
-                 derivation. Flakes declaring no such check skip. Both check
-                 modes discover flakes with `git ls-files`, not module classes,
-                 so the shared crates under native/rust are covered too, and a
-                 flake that does not build on this system simply declares no
-                 check for it.
+                 too.
+  --test         Build `tests.<crate>` and every flake's `checks.<system>.tests`:
+                 the same crate graph with the test targets compiled and run
+                 inside the derivation. Both check modes ask the workspace for
+                 its crates and `git ls-files` for the flakes, not the module
+                 classes, so the shared crates under native/rust are covered
+                 too, and what does not build on this system is not listed.
   --record-links Print `result-symlink store-path` per built module. The
                  publish job stores this in the marker cache entry so consumers
                  can materialise binaries without evaluating anything.
@@ -49,18 +49,20 @@ Modes (exactly one):
                  and skips building at test time.
 
 Why git object hashes are sound gate keys: a nix sandbox only sees store paths,
-and every native module is a self-contained flake built with
-`nix build path:.#<package>` from its own directory. The only content it can
-reach is that directory, plus remote inputs pinned to a rev + narHash in its own
-flake.lock — which is itself inside the hashed directory, so pinned inputs are
-deliberately not traversed. `git rev-parse HEAD:<dir>` hashes exactly the tracked
-content + modes of that directory, so `result` symlinks, `target/` and other
+and every native module is a crate of the cargo workspace, built with
+`nix build -f <native/rust> <crate>` from its own directory. The only content
+that build can reach is the root manifest and its lock, native/rust (the nix
+file and the flake.lock whose rev + narHash pin every remote input, so pinned
+inputs are deliberately not traversed), the crate folders, and whatever a nix
+file there names by relative path. `git rev-parse HEAD:<path>` hashes exactly the
+tracked content + modes of a path, so `result` symlinks, `target/` and other
 untracked junk can never perturb the key, which is what broke the old hashFiles()
-marker (#2733). `_collect_input_paths` enforces the "reaches nothing outside
-itself" invariant rather than assuming it. Hashes come from HEAD: uncommitted
-edits are invisible until committed. Bump MARKER_SALT to invalidate every
-published marker when build semantics change outside the hashed inputs (e.g.
-docker/ros/install-nix.sh).
+marker (#2733). `workspace_inputs` follows the relative paths rather than
+assuming there are none. One key covers every module: nix content-hashes each
+crate, so a change to one rebuilds that one and substitutes the rest. Hashes
+come from HEAD: uncommitted edits are invisible until committed. Bump
+MARKER_SALT to invalidate every published marker when build semantics change
+outside the hashed inputs (e.g. docker/ros/install-nix.sh).
 """
 
 import argparse
@@ -79,9 +81,11 @@ import time
 import urllib.error
 import urllib.request
 
-MARKER_SALT = 1
+MARKER_SALT = 2
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# The directory of the nix file that builds every crate of the cargo workspace.
+WORKSPACE = "native/rust"
 
 
 @lru_cache(maxsize=1)
@@ -143,6 +147,7 @@ class DiscoveredModule:
     source: str  # repo-relative path of the defining .py file
     build_command: str
     build_dir: str  # repo-relative source directory
+    crate: str  # the workspace crate the build command names
     # The config's `alternate_builds`: builds a validator swaps in at runtime, published alongside the default.
     alternate_builds: tuple[str, ...] = ()
 
@@ -186,8 +191,28 @@ def is_nix_build(command: str | None) -> bool:
     return "nix" in tokens and tokens[tokens.index("nix") + 1 :][:1] == ["build"]
 
 
-def _alternate_builds(classdef: ast.ClassDef, source: str) -> tuple[str, ...]:
-    """The class's `alternate_builds` ClassVar: builds chosen at runtime (a Jetson's `path:.#l4t-r36`) that CI still publishes."""
+def workspace_target(command: str, build_dir: str, where: str) -> str:
+    """The attribute of the workspace's nix file a `nix build -L -f <native/rust> <attribute>` names."""
+    tokens = command.split()
+    arguments = tokens[tokens.index("build") + 1 :]
+    file = arguments[arguments.index("-f") + 1] if "-f" in arguments[:-1] else None
+    attributes = [token for token in arguments if not token.startswith("-") and token != file]
+    if (
+        file is None
+        or "--impure" in tokens
+        or len(attributes) != 1
+        or os.path.normpath(REPO_ROOT / build_dir / file) != str(REPO_ROOT / WORKSPACE)
+    ):
+        relative = os.path.relpath(WORKSPACE, build_dir)
+        raise SystemExit(
+            f"{where}: {command!r} is not a build of the rust workspace; from {build_dir}"
+            f" that is `nix build -L -f {relative} <crate>`"
+        )
+    return attributes[0]
+
+
+def _alternate_builds(classdef: ast.ClassDef, source: str, build_command: str) -> tuple[str, ...]:
+    """The class's `alternate_builds` ClassVar: variants chosen at runtime (a Jetson's `<crate>.l4t-r36`) that CI still publishes."""
     for stmt in classdef.body:
         if not (
             isinstance(stmt, ast.AnnAssign)
@@ -200,14 +225,13 @@ def _alternate_builds(classdef: ast.ClassDef, source: str) -> tuple[str, ...]:
             and all(
                 isinstance(item, ast.Constant)
                 and isinstance(item.value, str)
-                and is_nix_build(item.value)
-                and item.value.split()[-1].startswith("path:.#")
+                and item.value.startswith(build_command + ".")
                 for item in stmt.value.elts
             )
         ):
             raise SystemExit(
                 f"{source}:{stmt.lineno}: {classdef.name}.alternate_builds must be a tuple of"
-                " `nix build … path:.#<package>` string literals"
+                f" `{build_command}.<variant>` string literals"
             )
         return tuple(item.value for item in stmt.value.elts)
     return ()
@@ -249,36 +273,11 @@ def discover() -> tuple[DiscoveredModule, ...]:
                         source=source,
                         build_command=build_command,
                         build_dir=PurePosixPath(build_rel).as_posix(),
-                        alternate_builds=_alternate_builds(node, source),
+                        crate=workspace_target(build_command, build_rel, f"{source}: {node.name}"),
+                        alternate_builds=_alternate_builds(node, source, build_command),
                     )
                 )
     return tuple(sorted(found))
-
-
-def _flake_ref_of(module: DiscoveredModule) -> str:
-    """The flake ref a module's `nix build` operates on."""
-    tokens = module.build_command.split()
-    if "--impure" in tokens:
-        raise SystemExit(
-            f"{module.source}: {module.qualname} builds --impure; its inputs can't be hashed"
-        )
-    if "build" not in tokens:
-        raise SystemExit(
-            f"{module.source}: expected a `nix build` command, got {module.build_command!r}"
-        )
-    for token in tokens[tokens.index("build") + 1 :]:
-        if not token.startswith("-"):
-            return token
-    return "."
-
-
-def _is_local_flake(module: DiscoveredModule) -> bool:
-    ref = _flake_ref_of(module)
-    if ref.startswith("github:"):
-        return False  # pinned remote flake; the ref string itself is the whole repo-side input
-    if ref == "." or ref.startswith((".#", "./", "path:")):
-        return True
-    raise SystemExit(f"{module.source}: unrecognised flake ref {ref!r} in {module.build_command!r}")
 
 
 def _strip_nix_comments(text: str) -> str:
@@ -329,7 +328,7 @@ def _strip_nix_comments(text: str) -> str:
     return "".join(out)
 
 
-# Every way a flake can reference repo content outside its own directory:
+# Every way a nix file can reference repo content outside its own directory:
 # a bare relative path literal (`../../common`, `${../../../native/cpp}`,
 # `./livox-sdk2-darwin.patch`), a `path:…` input URL, or a `git+file:…` input
 # URL. The scheme decides the handling; the lookbehind keeps the token from
@@ -351,20 +350,24 @@ def _resolve_ref(flake: Path, token: str) -> str:
     return PurePosixPath(rel).as_posix()
 
 
-# Ways a flake can reach repo (or unpinned remote) content with no relative
+# Ways a nix file can reach repo (or unpinned remote) content with no relative
 # path token for _FLAKE_REF to see: interpolating or dereferencing `self` (for
 # a git-tree flake that is the whole repo), and builtins fetchers. No textual
-# scan can map these to input trees, so they are refused outright.
+# scan can map these to input trees, so they are refused outright. The one
+# fetcher allowed is the workspace file's, on a node flake.lock pins.
 _UNANALYZABLE_REFS = (
     ("${self} interpolation", re.compile(r"\$\{\s*self\s*\}")),
     ("self.outPath", re.compile(r"(?<![\w.])self\s*\.\s*outPath\b")),
     ("path arithmetic on self", re.compile(r"(?<![\w.])self\s*\+")),
-    ("a builtins fetcher", re.compile(r"(?<![\w.])builtins\s*\.\s*fetch\w+")),
+    (
+        "a builtins fetcher",
+        re.compile(r"(?<![\w.])builtins\s*\.\s*fetch\w+\b(?!\s+node\.locked\b)"),
+    ),
 )
 
 
-def _flake_refs(flake: Path) -> tuple[set[str], set[str]]:
-    """One flake's (literal paths, `path:` input dirs), repo-relative."""
+def _nix_refs(flake: Path) -> tuple[set[str], set[str]]:
+    """One nix file's (literal paths, `path:` input dirs), repo-relative."""
     text = _strip_nix_comments(flake.read_text())
     for what, pattern in _UNANALYZABLE_REFS:
         if pattern.search(text):
@@ -372,10 +375,10 @@ def _flake_refs(flake: Path) -> tuple[set[str], set[str]]:
                 f"{os.path.relpath(flake, REPO_ROOT)}: {what} reaches content the inputs hash"
                 " cannot follow; use a relative path literal or a locked flake input instead"
             )
-    # `pkgs.lib.fileset.toSource { root = <dir>; fileset = <members>; }` anchors
+    # `fileset.toSource { root = <dir>; fileset = <members>; }` anchors
     # the enumerated members at `root`; the copied content is the members, not
     # `root` itself (typically the repo root). Skip hashing the root itself.
-    uses_fileset = "fileset.toSource" in text
+    uses_fileset = "fileset" in text
     literals: set[str] = set()
     path_inputs: set[str] = set()
     for match in _FLAKE_REF.finditer(text):
@@ -398,25 +401,37 @@ def _flake_refs(flake: Path) -> tuple[set[str], set[str]]:
     return literals, path_inputs
 
 
-def _collect_input_paths(module: DiscoveredModule) -> set[str]:
-    """Repo paths whose content can reach this module's derivation."""
-    paths = {module.build_dir}
-    if not _is_local_flake(module):
-        return paths
-    root = REPO_ROOT / module.build_dir / "flake.nix"
-    if not root.is_file():
-        raise SystemExit(
-            f"{module.source}: {module.qualname} builds a local flake but {root} is missing"
-        )
-    literals, path_inputs = _flake_refs(root)
-    for rel in literals | path_inputs:
-        if rel != module.build_dir and not rel.startswith(module.build_dir + "/"):
-            raise SystemExit(
-                f"{module.build_dir}/flake.nix: {rel!r} is outside the module directory."
-                " A module may only reach its own directory and its pinned remote"
-                " inputs; copy what it needs in, or take it as a flake input."
-            )
-    return paths
+def _tracked(*patterns: str) -> list[str]:
+    return subprocess.run(
+        ["git", "ls-files", "--", *patterns],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+
+
+def crate_dirs() -> list[str]:
+    """Every tracked directory holding a crate, repo-relative, sorted."""
+    return sorted(
+        str(PurePosixPath(path).parent) for path in _tracked("*Cargo.toml") if "/" in path
+    )
+
+
+def workspace_inputs() -> set[str]:
+    """Repo paths whose content can reach a workspace crate's derivation."""
+    paths = {"Cargo.toml", "Cargo.lock", "crate-hashes.json", WORKSPACE, *crate_dirs()}
+    scanned: set[str] = set()
+    while True:
+        pending = sorted(set(_tracked(*(f"{path}/*.nix" for path in paths))) - scanned)
+        if not pending:
+            return paths
+        for nix_file in pending:
+            scanned.add(nix_file)
+            if PurePosixPath(nix_file).name == "flake.nix":
+                continue  # flake.lock pins what it names, and the lock is hashed
+            literals, path_inputs = _nix_refs(REPO_ROOT / nix_file)
+            paths |= literals | path_inputs
 
 
 def _git_object_hash(rel: str) -> str:
@@ -437,9 +452,7 @@ def _git_object_hash(rel: str) -> str:
 
 def build_manifest(modules: tuple[DiscoveredModule, ...]) -> str:
     """Deterministic text whose sha256 keys the Cachix publish marker."""
-    paths: set[str] = set()
-    for module in modules:
-        paths |= _collect_input_paths(module)
+    paths = workspace_inputs()
     # Drop paths nested under another (e.g. a patch file inside its build dir).
     # "." (repo root) sorts first and subsumes everything.
     top: list[str] = []
@@ -488,8 +501,7 @@ def _result_links(modules: tuple[DiscoveredModule, ...]) -> list[tuple[str, str]
     for module in modules:
         links = sorted((REPO_ROOT / module.build_dir).glob("result*"))
         if not links:
-            systems = _declared_systems(module)
-            if systems is not None and current_system() not in systems:
+            if module.crate not in workspace_crates():
                 continue
             raise SystemExit(f"{module.build_dir}: no result symlink — run the build first")
         for link in links:
@@ -542,54 +554,34 @@ def verify_published(modules: tuple[DiscoveredModule, ...]) -> None:
         raise SystemExit(f"paths never appeared in the {cache} Cachix cache:\n{listing}")
 
 
-def _declared_systems(module: DiscoveredModule) -> frozenset[str] | None:
-    """The systems a module's flake declares packages for, or None if it cannot say.
+@lru_cache(maxsize=1)
+def workspace_crates() -> frozenset[str]:
+    """The crates the workspace's nix file builds on this system.
 
     A module may legitimately not exist on this machine -- realsense links
-    librealsense, which nixpkgs will not evaluate off Linux, so its flake lists only
-    the Linux systems. Asking the flake is narrower than catching the build error:
-    a package missing from a system the flake *does* declare is a typo, and must
-    still fail loudly.
+    librealsense, which nixpkgs will not evaluate off Linux, so its crate.nix lists
+    only the Linux systems. Asking is narrower than catching the build error: a
+    crate missing from a system it *does* declare is a typo, and must still fail loudly.
     """
-    ref = _flake_ref_of(module).split("#", 1)[0] or "."
-    proc = subprocess.run(
-        ["nix", "eval", "--json", f"{ref}#packages", "--apply", "builtins.attrNames"],
-        cwd=str(REPO_ROOT / module.build_dir),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        return None
-    try:
-        return frozenset(json.loads(proc.stdout))
-    except json.JSONDecodeError:
-        return None
-
-
-def _packages_for_this_system(module: DiscoveredModule) -> frozenset[str]:
-    apply = f'packages: builtins.attrNames (packages."{current_system()}" or {{}})'
-    proc = _run(
-        ["nix", "eval", "--json", "path:.#packages", "--apply", apply], REPO_ROOT / module.build_dir
-    )
+    proc = _run(["nix", "eval", "--json", "-f", WORKSPACE, "lint", "--apply", "builtins.attrNames"])
     return frozenset(json.loads(proc.stdout))
 
 
-def flake_dirs() -> list[str]:
-    """Every tracked directory holding a `flake.nix`, repo-relative, sorted.
+def _has_variant(crate: str, variant: str) -> bool:
+    apply = f'package: package ? "{variant}"'
+    proc = _run(["nix", "eval", "--json", "-f", WORKSPACE, crate, "--apply", apply])
+    return bool(json.loads(proc.stdout))
 
-    Checks are discovered from the flakes themselves rather than from the module
-    classes: the shared crates under `native/rust` are no module and would
-    otherwise go unlinted and untested.
+
+def flake_dirs() -> list[str]:
+    """Every tracked directory whose `flake.nix` offers checks, repo-relative, sorted.
+
+    Not the workspace's: that flake only holds the pins, and its crates are checked by name.
     """
-    tracked = subprocess.run(
-        ["git", "ls-files", "*flake.nix"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
-    return sorted(str(PurePosixPath(path).parent) for path in tracked if "/" in path)
+    directories = {
+        str(PurePosixPath(path).parent) for path in _tracked("*flake.nix") if "/" in path
+    }
+    return sorted(directories - {WORKSPACE})
 
 
 def _checks_of(build_dir: str) -> frozenset[str] | None:
@@ -603,6 +595,14 @@ def _checks_of(build_dir: str) -> frozenset[str] | None:
         ).stdout
     )
     return None if names is None else frozenset(names)
+
+
+def check_crate(crate: str, check: str) -> tuple[str, bool, str]:
+    """Build one workspace crate's `<check>.<crate>`."""
+    attr = f"{check}.{crate}"
+    _log(f"START: {check} {crate}: {attr}")
+    _run(["nix", "build", "-L", "-f", WORKSPACE, attr, "--no-link"])
+    return crate, False, f"DONE:  {check} {crate}"
 
 
 def check_one(build_dir: str, check: str) -> tuple[str, bool, str]:
@@ -625,26 +625,23 @@ def build_one(module: DiscoveredModule, dry_run: bool) -> tuple[str, bool, str]:
     name = module.qualname.rsplit(".", 1)[-1]
     command = module.build_command + (" --dry-run" if dry_run else "")
     build_dir = REPO_ROOT / module.build_dir
-    systems = _declared_systems(module)
-    if systems is not None and current_system() not in systems:
-        return name, False, f"SKIP:  {name} declares no packages for {current_system()}"
+    if module.crate not in workspace_crates():
+        return name, False, f"SKIP:  {name} does not build on {current_system()}"
     _log(f"START: {name} in {build_dir}: {command}")
     proc = _run(command, build_dir)
     body = proc.stdout + proc.stderr
-    if module.alternate_builds:
-        packages = _packages_for_this_system(module)
-        for alternate in module.alternate_builds:
-            package = alternate.split("#", 1)[1]
-            if package not in packages:
-                body += f"\nSKIP:  {alternate} (no {package} package on {current_system()})"
-                continue
-            # Its own out-link, so `result` stays the default build and result-* is recorded and verified too.
-            alternate_command = f"{alternate} --out-link result-{package}" + (
-                " --dry-run" if dry_run else ""
-            )
-            _log(f"START: {name} in {build_dir}: {alternate_command}")
-            proc = _run(alternate_command, build_dir)
-            body += "\n" + proc.stdout + proc.stderr
+    for alternate in module.alternate_builds:
+        variant = alternate[len(module.build_command) + 1 :]
+        if not _has_variant(module.crate, variant):
+            body += f"\nSKIP:  {alternate} (no {variant} variant on {current_system()})"
+            continue
+        # Its own out-link, so `result` stays the default build and result-* is recorded and verified too.
+        alternate_command = f"{alternate} --out-link result-{variant}" + (
+            " --dry-run" if dry_run else ""
+        )
+        _log(f"START: {name} in {build_dir}: {alternate_command}")
+        proc = _run(alternate_command, build_dir)
+        body += "\n" + proc.stdout + proc.stderr
     # A dry run lists the derivations it would realise; saying nothing means every
     # output already substitutes, so a real run would push nothing new.
     return name, dry_run and "will be built" in body, f"DONE:  {name}\n{body}".rstrip()
@@ -666,12 +663,12 @@ def main() -> None:
     mode.add_argument(
         "--lint",
         action="store_true",
-        help="build every flake's checks.<system>.lint instead of the module packages",
+        help="lint every workspace crate and flake instead of building the module packages",
     )
     mode.add_argument(
         "--test",
         action="store_true",
-        help="build every flake's checks.<system>.tests, which compiles and runs its tests",
+        help="compile and run the tests of every workspace crate and flake",
     )
     mode.add_argument(
         "--record-links",
@@ -709,12 +706,17 @@ def main() -> None:
     pending: list[str] = []
     workers = int(os.environ.get("BUILD_WORKERS") or os.cpu_count() or 2)
     check = "lint" if args.lint else "tests" if args.test else None
-    targets: list[str] = flake_dirs() if check else [m.qualname for m in modules]
+    crates = sorted(workspace_crates()) if check else []
+    targets: list[str] = crates + flake_dirs() if check else [m.qualname for m in modules]
     verb = check.capitalize() if check else "Checking" if args.dry_run else "Building"
     _log(f"{verb}: {len(targets)} target(s) with up to {workers} workers")
     with ProcessPoolExecutor(max_workers=workers) as executor:
         futures = (
-            {executor.submit(check_one, build_dir, check): build_dir for build_dir in targets}
+            {executor.submit(check_crate, crate, check): crate for crate in crates}
+            | {
+                executor.submit(check_one, build_dir, check): build_dir
+                for build_dir in flake_dirs()
+            }
             if check
             else {
                 executor.submit(build_one, module, args.dry_run): module.qualname

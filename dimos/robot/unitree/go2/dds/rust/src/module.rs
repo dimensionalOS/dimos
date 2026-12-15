@@ -253,6 +253,18 @@ fn avoid_enable(on: bool) -> String {
     format!("{{\"enable\":{}}}", on as i64)
 }
 
+/// A worker thread whose panic takes the process down, so the supervisor sees it.
+fn spawn_worker(name: &str, body: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).is_err() {
+                std::process::abort();
+            }
+        })
+        .expect("spawn a worker thread")
+}
+
 /// The `command` vocabulary: `<verb>` or `<verb> <arg>`, case-insensitive.
 pub fn parse_verb(verb: &str) -> Option<Vec<Cmd>> {
     let v = verb.trim().to_ascii_lowercase();
@@ -402,7 +414,7 @@ impl Go2Dds {
             stop: self.stop.clone(),
             handle: handle.clone(),
         };
-        self.threads.push(std::thread::spawn(move || dds.run(rx)));
+        self.threads.push(spawn_worker("dds", move || dds.run(rx)));
         let statics = StaticLoop {
             config: self.config.clone(),
             camera_info: self.camera_info.clone(),
@@ -410,7 +422,8 @@ impl Go2Dds {
             stop: self.stop.clone(),
             handle: handle.clone(),
         };
-        self.threads.push(std::thread::spawn(move || statics.run()));
+        self.threads
+            .push(spawn_worker("statics", move || statics.run()));
         if self.config.video_on && self.config.video_encoding == "h264" {
             let video = VideoLoop {
                 group: self
@@ -423,7 +436,8 @@ impl Go2Dds {
                 stop: self.stop.clone(),
                 handle,
             };
-            self.threads.push(std::thread::spawn(move || video.run()));
+            self.threads
+                .push(spawn_worker("video", move || video.run()));
         }
     }
 
