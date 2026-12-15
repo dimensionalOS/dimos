@@ -53,8 +53,8 @@ from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, transport_topic
 from dimos.msgs.std_msgs.String import String
+from dimos.packages.m20.blueprints.m20 import m20
 from dimos.protocol.pubsub.impl.zenohpubsub import Zenoh
-from dimos.robot.deeprobotics.m20.blueprints.m20 import m20
 from dimos.robot.manipulators.openarm.blueprints.mini_teleop import (
     teleop_openarm_mini_follower,
     teleop_openarm_mini_joycon_leader,
