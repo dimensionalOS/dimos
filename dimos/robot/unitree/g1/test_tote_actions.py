@@ -23,6 +23,7 @@ from scipy.spatial.transform import Rotation
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory, GlobalReference
+from dimos.manipulation.grasping.rim import RimApproach
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.kitchen_workspace import SAGE, SAND, Measurement, Station, TaskFrame
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
@@ -30,7 +31,7 @@ from dimos.robot.unitree.g1.test_tin_actions import QUAT, tin_sample
 from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
 from dimos.robot.unitree.g1.tote_actions import ToteActions
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
-from dimos.robot.unitree.g1.tote_program import ToteProgram
+from dimos.robot.unitree.g1.tote_program import ToteProgram, pickup_stages
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import (
@@ -1482,3 +1483,26 @@ def test_reach_rechecks_the_measured_feet(shortfall: float, step_again: bool) ->
     )
     assert update and program.phase == "reach"
     assert (update.walk is steps) == step_again
+
+
+def test_high_support_reach_keeps_the_same_physical_grasp() -> None:
+    candidate = ToteActions().candidate.for_table()
+    initial = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0.0, 0.0, 0.0], (6, 1)))
+    approach = RimApproach(0.0, False, 0.2)
+    for height, expected in ((0.71, 0.0), (0.90, 0.168)):
+        load = KeypointPoses(np.array([[0.0, 0.0, height]]), np.array([[1.0, 0.0, 0.0, 0.0]]))
+        original = pickup_stages(candidate, initial, load, approach=approach)
+        changed = pickup_stages(
+            candidate.model_copy(update={"reach_pitch_rad_per_m": 1.0}),
+            initial,
+            load,
+            approach=approach,
+        )
+        for a, b in zip(original, changed, strict=True):
+            np.testing.assert_array_equal(a.target.positions, b.target.positions)
+            np.testing.assert_array_equal(a.target.orientations[:2], b.target.orientations[:2])
+            qa = Rotation.from_quat(a.target.orientations[2], scalar_first=True)
+            qb = Rotation.from_quat(b.target.orientations[2], scalar_first=True)
+            assert (qa.inv() * qb).magnitude() == pytest.approx(
+                expected if a.name != "raise" else 0.0
+            )

@@ -129,6 +129,9 @@ class ToteCandidate(BaseModel):
     pickup_steps: PickupSteps | None = None
     torso_shift: Vector = (-0.16, 0, 0)
     torso_pitch: FiniteFloat = Field(default=0, ge=-0.2, le=0.4)
+    # Extra pitch per metre of rise that cannot be supplied by standing taller.
+    # Zero retains the original reference trajectory.
+    reach_pitch_rad_per_m: FiniteFloat = Field(default=0, ge=0, le=1.5)
     lift_shift: Vector = (0.03, 0, 0.12)
     object_pitch_lift: FiniteFloat = Field(default=0, ge=0, le=45)
     lift_pivot_height: FiniteFloat = Field(default=0.1, ge=0.05, le=0.2)
@@ -358,12 +361,15 @@ def pickup_stages(
             # Leave clearance for the G1 hip at the physical lip.
             reach = candidate.pickup_steps.reach_at(approach.depth)
         desired = origin + edge.apply([reach, 0, 0.09])
+        pitch = candidate.torso_pitch
         if approach:
+            excess = max(0.0, float(desired[2]) - 0.822)
             desired[2] = min(desired[2], 0.822)
+            pitch = min(0.4, pitch + candidate.reach_pitch_rad_per_m * excess)
         advanced += desired - advanced[2]
-        torso_orientation = (
-            edge * Rotation.from_euler("ZY", [np.pi, candidate.torso_pitch])
-        ).as_quat(scalar_first=True)
+        torso_orientation = (edge * Rotation.from_euler("ZY", [np.pi, pitch])).as_quat(
+            scalar_first=True
+        )
     if approach:
         # Bring the raised grippers forward on the way in, with room for
         # the tracker to settle before the descent onto the two rims.
