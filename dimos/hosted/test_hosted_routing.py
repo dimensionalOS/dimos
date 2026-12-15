@@ -35,6 +35,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
@@ -315,15 +316,22 @@ def test_a_split_run_lists_every_hosts_modules_to_its_modules_and_outside_client
     app = (
         autoconnect(
             Adder.blueprint().hosted(host="edge"),
-            AdderCaller.blueprint().hosted(host="base"),
+            AdderCaller.blueprint(default_rpc_timeout=threading.TIMEOUT_MAX).hosted(host="base"),
         )
         .solidify()
         .global_config(n_workers=1)
     )
+    # Every wait below ends on a reply, never on the clock.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
 
     descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
-        app, root, run_id="discovery-1", local_host_id="base-id", descriptors=descriptors
+        app,
+        root,
+        run_id="discovery-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
     ):
         # on_system_modules ran during the start the deploy waited for, once Adder's Host had wired its stream.
         caller = RPCClient(
