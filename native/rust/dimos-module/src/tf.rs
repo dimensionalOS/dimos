@@ -55,6 +55,9 @@ pub(crate) struct TfDecl {
     pub(crate) dropped_edges: Vec<(String, String)>,
     /// The module opted out: its tf publishes any edge and looks up any frame.
     pub(crate) skip_tf_checks: bool,
+    /// Its lookups may name any frame (ones its messages carry); publishes stay checked.
+    #[serde(default)]
+    pub(crate) lookup_any_frame: bool,
 }
 
 /// Python's `TfModule`: its launch's `tf` section declares the module's frames and edges; list it as `#[module(traits(dimos_module::tf::TF_MODULE))]`.
@@ -107,12 +110,12 @@ impl std::ops::Index<&str> for Frames {
     }
 }
 
-/// What a checked tf handle refuses: any edge outside `edges`, any lookup outside `frames`; it leaves out `dropped`.
+/// What a checked tf handle refuses: any edge outside `edges`, any lookup outside `frames` (None: any frame); it leaves out `dropped`.
 #[derive(Debug)]
 struct Checks {
     edges: HashSet<(String, String)>,
     dropped: HashSet<(String, String)>,
-    frames: HashSet<String>,
+    frames: Option<HashSet<String>>,
 }
 
 impl Checks {
@@ -121,7 +124,7 @@ impl Checks {
             Arc::new(Self {
                 edges: decl.edges.iter().cloned().collect(),
                 dropped: decl.dropped_edges.iter().cloned().collect(),
-                frames: decl.frames.values().cloned().collect(),
+                frames: (!decl.lookup_any_frame).then(|| decl.frames.values().cloned().collect()),
             })
         })
     }
@@ -482,10 +485,10 @@ impl Tf {
     /// ```
     pub fn lookup<'a>(&'a self, parent: &'a str, child: &'a str) -> Lookup<'a> {
         // A checked tf or hardware module panics on a frame it did not declare, as Python's TF raises.
-        if let Some(checks) = &self.checks {
+        if let Some(frames) = self.checks.as_ref().and_then(|c| c.frames.as_ref()) {
             for frame in [parent, child] {
                 assert!(
-                    checks.frames.contains(frame),
+                    frames.contains(frame),
                     "looks up undeclared tf frame {frame:?}; add it to tf_frames_local or tf_frames_global"
                 );
             }
@@ -1509,6 +1512,13 @@ mod tests {
     }
 
     fn checked_tf(skip_tf_checks: bool) -> (Tf, mpsc::Receiver<Vec<u8>>) {
+        checked_tf_with(skip_tf_checks, false)
+    }
+
+    fn checked_tf_with(
+        skip_tf_checks: bool,
+        lookup_any_frame: bool,
+    ) -> (Tf, mpsc::Receiver<Vec<u8>>) {
         let decl = TfDecl {
             frames: [("world", "world"), ("body", "go2/base_link")]
                 .into_iter()
@@ -1517,6 +1527,7 @@ mod tests {
             edges: vec![("world".to_string(), "go2/base_link".to_string())],
             dropped_edges: vec![("go2/base_link".to_string(), "go2/wheel".to_string())],
             skip_tf_checks,
+            lookup_any_frame,
         };
         let (tx, rx) = mpsc::channel(8);
         let (tf, _route) =
@@ -1561,6 +1572,14 @@ mod tests {
     fn a_checked_tf_refuses_a_lookup_of_an_undeclared_frame() {
         let (tf, _rx) = checked_tf(false);
         tf.get_latest("map", "go2/base_link");
+    }
+
+    #[tokio::test]
+    async fn lookup_any_frame_looks_up_anything_but_still_refuses_an_undeclared_edge() {
+        let (tf, _rx) = checked_tf_with(false, true);
+        assert!(tf.get_latest("map", "go2/lidar").is_none());
+        let stray = Transform::new("map", "go2/lidar", 1.0, Isometry3::identity());
+        assert!(tf.publish(&[stray]).await.is_err());
     }
 
     #[tokio::test]

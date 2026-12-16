@@ -586,6 +586,7 @@ def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> 
         "frames": {"world": "world", "body": "go2/base_link"},
         "edges": [["world", "go2/base_link"]],
         "skip_tf_checks": False,
+        "lookup_any_frame": False,
     }
     # The Rust config struct never sees them.
     assert launch["config"] == {"some_param": 1.5}

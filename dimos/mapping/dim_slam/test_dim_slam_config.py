@@ -121,3 +121,19 @@ def test_publish_pacing_is_one_of_frame_or_period() -> None:
     assert DimSlamConfig(publish_freq_sec=0.02).to_config_dict()["publish_freq_sec"] == 0.02
     with pytest.raises(ValidationError, match="not both"):
         DimSlamConfig(publish_with="rear_lidar", publish_freq_sec=0.02)
+
+
+def test_its_tf_edge_is_odom_frame_id_to_output_frame_id_as_given() -> None:
+    config = DimSlamConfig(odom_frame_id="main/map", output_frame_id="main/M20")
+    assert config.tf_frames_global == {"odom": "main/map", "body": "main/M20"}
+    assert config.tf_frames_local == {}
+    assert config.tf_edges == [("odom", "body")]
+
+
+def test_publish_tf_off_declares_no_edge() -> None:
+    assert DimSlamConfig(publish_tf=False).tf_edges == []
+
+
+def test_its_tf_edges_cannot_be_set_apart_from_its_frame_ids() -> None:
+    with pytest.raises(ValidationError, match="set those instead"):
+        DimSlamConfig(tf_edges=[("body", "odom")])

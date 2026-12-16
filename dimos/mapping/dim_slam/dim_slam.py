@@ -53,7 +53,8 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.native_module import NativeModule, NativeModuleConfig
-from dimos.core.stream import IO, In, Out
+from dimos.core.stream import In, Out
+from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport_factory import zenoh_prefix
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -61,7 +62,6 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.nvidia_env import driver_env, sdk_variant
 
@@ -244,7 +244,7 @@ class BodyMaskConfig(_Strict):
     keep_s: float = Field(default=3.0, gt=0)
 
 
-class DimSlamConfig(NativeModuleConfig):
+class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
     source_dir: str | None = "dimos/mapping/dim_slam/rust"
     executable: str = "result/bin/dim_slam"
     # A literal so bin/native-modules can read it: CI builds `default`, which needs
@@ -282,6 +282,8 @@ class DimSlamConfig(NativeModuleConfig):
     output_frame_id: str = "base_link"
     # publish odom_frame_id -> output_frame_id on tf; off when something else owns that transform
     publish_tf: bool = True
+    # sensors are placed by the frames their messages name (and a found camera rig's), so any frame is looked up
+    tf_lookup_any_frame: bool = True
     # publish every Nth pose the filter makes (it makes one per lidar scan, IMU sample or measurement)
     publish_every: int = Field(default=1, ge=1)
     # publish the estimate at the stamp of each input message with this frame_id; "" picks the frame with the most of the last recent_window messages
@@ -337,6 +339,29 @@ class DimSlamConfig(NativeModuleConfig):
                     )
                 )
         return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _tf_from_frame_ids(cls, data: Any) -> Any:
+        """Its tf roles and edge come from odom_frame_id, output_frame_id and publish_tf, frame ids as given (never namespaced)."""
+        if not isinstance(data, dict):
+            return data
+
+        def field(name: str) -> Any:
+            return data.get(name, cls.model_fields[name].default)
+
+        derived = {
+            "tf_frames_local": {},
+            "tf_frames_global": {"odom": field("odom_frame_id"), "body": field("output_frame_id")},
+            "tf_edges": [("odom", "body")] if field("publish_tf") else [],
+        }
+        for name, value in derived.items():
+            given = data.get(name)
+            if given is not None and _as_tuples(given) != _as_tuples(value):
+                raise ValueError(
+                    f"DimSlam's {name} comes from odom_frame_id, output_frame_id and publish_tf; set those instead"
+                )
+        return {**data, **derived}
 
     @model_validator(mode="after")
     def _multisensor_lists_its_rig(self) -> DimSlamConfig:
@@ -429,6 +454,12 @@ class DimSlamConfig(NativeModuleConfig):
             self.build_command = f"{default}.{sdk_variant()}"
 
 
+def _as_tuples(value: Any) -> Any:
+    """A tf section compared as given or after a round trip (edges as lists)."""
+    return [tuple(edge) for edge in value] if isinstance(value, list) else value
+
+
+@native_tf_module
 class DimSlam(NativeModule):
     """Odometry from lidars, IMUs, cameras and odometry sources; see the module docstring for wiring and config."""
 
@@ -454,7 +485,6 @@ class DimSlam(NativeModule):
     depth_cloud: Out[PointCloud2]
     # with deskew.enabled: one cloud per input scan, stamped at its end
     deskewed_cloud: Out[PointCloud2]
-    tf: IO[TFMessage]
 
     @rpc
     def start(self) -> None:

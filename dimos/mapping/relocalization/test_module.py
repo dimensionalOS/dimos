@@ -23,12 +23,13 @@ from scipy.spatial.transform import Rotation
 from dimos.core.stream import In
 from dimos.mapping.relocalization import module as relocalization
 from dimos.mapping.relocalization.cloud_relocalizer import MID360, CloudRelocalizer
-from dimos.mapping.relocalization.module import PremapModule
+from dimos.mapping.relocalization.module import Config, PremapModule
 from dimos.mapping.relocalization.utils import LiveMap
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 
 
@@ -804,3 +805,26 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
         m._on_scan(_scan_from("front"))
         m._keep_scans()
     assert len(changes) == 3
+
+
+def test_split_declares_world_to_map_and_world_to_premap() -> None:
+    config = Config(world_frame="world", map_frame="premap")
+    assert config.tf_frames_global == {"world": "world", "map": "map", "premap": "premap"}
+    assert config.tf_edges == [("world", "map"), ("world", "premap")]
+    assert not config.skip_tf_checks
+
+
+def test_a_premap_in_map_declares_world_to_map_only() -> None:
+    assert Config(world_frame="odom").tf_edges == [("world", "premap")]
+    assert Config(world_frame="odom").tf_frames_global["premap"] == "map"
+
+
+def test_a_premap_frame_read_from_its_file_skips_tf_checks() -> None:
+    assert Config(map_file="office").skip_tf_checks
+    assert not Config(map_file="office", map_frame="premap").skip_tf_checks
+
+
+def test_a_fix_outside_its_declared_edges_is_refused(module) -> None:
+    m = module(world_frame="world", map_frame="premap")
+    with pytest.raises(ValueError, match="publishes undeclared tf edge"):
+        m.tf.publish(TFMessage(Transform(frame_id="world", child_frame_id="elsewhere", ts=1.0)))

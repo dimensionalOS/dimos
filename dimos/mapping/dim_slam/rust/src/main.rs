@@ -250,7 +250,7 @@ fn quantile_ms(values: &mut [f64], q: f64) -> f64 {
 }
 
 #[derive(Module)]
-#[module(setup = init, teardown = report)]
+#[module(setup = init, teardown = report, traits(dimos_module::tf::TF_MODULE))]
 struct DimSlam {
     #[input(decode = CameraInfo::decode)]
     camera_info: Input<CameraInfo>,
@@ -281,6 +281,7 @@ struct DimSlam {
     depth_cloud: Output<PointCloud2>,
     #[output(encode = PointCloud2::encode)]
     deskewed_cloud: Output<PointCloud2>,
+    /// Publishes only odom_frame_id -> output_frame_id, the edge the Python side declares.
     #[tf]
     tf: Tf,
     #[config]

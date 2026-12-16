@@ -31,13 +31,13 @@ from typing import Any, Literal, cast
 import uuid
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 import reactivex as rx
 from reactivex import Observable, Subject, operators as ops
 
 from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import IO, In, Out
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.mapping.relocalization.cloud_relocalizer import (
     MID360,
     CloudRelocalizer,
@@ -86,7 +86,7 @@ def _scan_stamp(scan: PointCloud2) -> float | None:
     return scan.ts
 
 
-class Config(ModuleConfig):
+class Config(TfModuleConfig):
     # Premap `.db`/`.mcap` recording; None never fixes
     map_file: str | None = None
     # Cloud to load, overriding the recording's own `map/<name>/cloud`
@@ -128,9 +128,45 @@ class Config(ModuleConfig):
     match_interval_s: float = 1.0
     # relocalize_once off: time constant (s) for easing refinements into the fix, 0 applies them at once
     fix_smoothing_s: float = 2.0
+    # scans, live clouds and named locations are placed by the frames they name, so any frame is looked up
+    tf_lookup_any_frame: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _tf_from_frames(cls, data: Any) -> Any:
+        """Its tf roles and edges come from world_frame and map_frame, frame ids as given (never namespaced)."""
+        if not isinstance(data, dict):
+            return data
+
+        def field(name: str) -> Any:
+            return data.get(name, cls.model_fields[name].default)
+
+        world, premap = field("world_frame"), field("map_frame") or DEFAULT_MAP_FRAME
+        # split (odometry in map, apart from world and the premap): world -> map and world -> premap
+        split = DEFAULT_MAP_FRAME not in (world, premap)
+        derived: dict[str, Any] = {
+            "tf_frames_local": {},
+            "tf_frames_global": {"world": world, "map": DEFAULT_MAP_FRAME, "premap": premap},
+            "tf_edges": [("world", "map"), ("world", "premap")] if split else [("world", "premap")],
+        }
+        for name, value in derived.items():
+            given = data.get(name)
+            if given is not None and _as_tuples(given) != _as_tuples(value):
+                raise ValueError(
+                    f"PremapModule's {name} comes from world_frame and map_frame; set those instead"
+                )
+        # no map_frame: the premap's frame is read from map_file at start, so no edge can be declared for it
+        if data.get("map_file") and not data.get("map_frame") and "skip_tf_checks" not in data:
+            derived["skip_tf_checks"] = True
+        return {**data, **derived}
 
 
-class PremapModule(Module):
+def _as_tuples(value: Any) -> Any:
+    """A tf section compared as given or after a round trip (edges as lists)."""
+    return [tuple(edge) for edge in value] if isinstance(value, list) else value
+
+
+class PremapModule(TfModule):
     """Loads the premap, keeps its named locations, and places it in the live world frame.
 
     With ``relocalize_once`` off and ``live_cloud="local_map"`` it matches its own map of
@@ -143,7 +179,6 @@ class PremapModule(Module):
     """
 
     config: Config
-    tf: IO[TFMessage]
     loaded_map: Out[PointCloud2]
     # Every match attempt's fitness (0-1, the share of live points the premap explains), accepted or not
     relocalization_strength: Out[Float32]
