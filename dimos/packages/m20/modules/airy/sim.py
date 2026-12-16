@@ -18,7 +18,7 @@ from typing import ClassVar
 from pydantic import Field
 
 from dimos.packages.m20.modules.airy.frames import AIRY_FRAMES, AIRY_USD_PATH
-from dimos.packages.sim2.modules.livox.module import LivoxSim, LivoxSimConfig
+from dimos.packages.sim2.modules.livox.module import CastsNothing, LivoxSim, LivoxSimConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.sensors.airy.lidar import sim_airy
 from dimos.simulation.sensors.airy.pattern import POINT_RATE
@@ -31,12 +31,11 @@ class M20AirySimConfig(LivoxSimConfig):
     tf_frames_local: dict[str, str] = Field(default_factory=lambda: dict(AIRY_FRAMES))
     point_rate: ClassVar[float] = POINT_RATE
 
-    def sim_lidar(self) -> SimLidar:
-        return sim_airy(None, self.seed)  # type: ignore[arg-type]
+    # The real Airy stamps its IMU in its lidar's frame.
+    imu_link: str | None = None
 
-    def imu_role(self) -> str:
-        # The real Airy stamps its IMU in its lidar's frame.
-        return self.usd.root_link
+    def sim_lidar(self) -> SimLidar:
+        return sim_airy(CastsNothing(), self.seed)
 
 
 class M20AirySim(LivoxSim):

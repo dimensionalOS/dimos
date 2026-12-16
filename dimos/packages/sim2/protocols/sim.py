@@ -794,6 +794,16 @@ class SimSensor(SimHardware):
             )
         return False
 
+    def wait_for_world(self) -> bool:
+        """Until the world's first frame arrives (it sends one only once built, so its rpcs then answer at once) or this sensor stops; whether the world came."""
+        arrived, stopped = Event(), Event()
+        self.register_disposable(Disposable(stopped.set))
+        self.register_disposable(Disposable(arrived.set))
+        unsubscribe = self.world_observations.subscribe(lambda _frame: arrived.set())
+        arrived.wait()
+        unsubscribe()
+        return not stopped.is_set()
+
     def mirror_world(self) -> WorldMirror:
         world = WorldMirror()
         world.subscribe(self.world_observations, self.world.snapshot)

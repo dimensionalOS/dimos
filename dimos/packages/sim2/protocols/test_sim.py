@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -228,3 +229,47 @@ def test_a_snapshot_of_a_jointed_robot_crosses_to_a_native_rpc_as_plain_cbor() -
     # The args a native rpc receives: (args, kwargs), as a stub forwards them.
     sent = cbor2.loads(encode(((writer.snapshot(), "dog", [0.0] * 7, "dog/imu"), {})))
     assert python_only_tags(sent) == []
+
+
+class _LateWorld:
+    """A sensor's world_observations whose world sends its first frame only once the test builds it."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.listeners: list[Any] = []
+        self.listened = threading.Event()
+
+    def subscribe(self, listener: Any) -> Any:
+        self.listeners.append(listener)
+        self.listened.set()
+        return lambda: self.listeners.remove(listener)
+
+    def built(self) -> None:
+        for listener in list(self.listeners):
+            listener(WorldObservations())
+
+
+@pytest.mark.parametrize("stopped_first", [False, True])
+def test_a_sensor_waits_for_the_world_s_first_frame_or_its_own_stop(stopped_first: bool) -> None:
+    import threading
+
+    from reactivex.disposable import CompositeDisposable
+
+    from dimos.packages.sim2.protocols.sim import SimSensor
+
+    world, disposables = _LateWorld(), CompositeDisposable()
+    sensor = SimpleNamespace(world_observations=world, register_disposable=disposables.add)
+    came: list[bool] = []
+    waiting = threading.Thread(target=lambda: came.append(SimSensor.wait_for_world(sensor)))
+    waiting.start()
+    # The world is still being built: nothing has come, and nothing is asked of it.
+    world.listened.wait()
+    assert came == []
+    if stopped_first:
+        disposables.dispose()
+    else:
+        world.built()
+    waiting.join()
+    assert came == [not stopped_first]
+    assert world.listeners == []

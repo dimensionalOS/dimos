@@ -29,7 +29,7 @@ use sim2_world::WorldMirror;
 use tokio::runtime::Handle;
 
 use crate::clock::{OnTime, Ticks};
-use crate::math::scipy_matrix;
+use crate::math::{scipy_matrix, Vec3};
 use crate::messages;
 use crate::scene::RayWorld;
 use crate::shaped::{world_shapes, Started};
@@ -89,7 +89,9 @@ impl PatternConfig {
             } => {
                 if m_idx.len() != folded.len()
                     || q_idx.len() != folded.len()
-                    || folded.iter().any(|term| term.len() != channels * 3)
+                    || folded
+                        .iter()
+                        .any(|term| term.len() != channels * Vec3::default().len())
                     || m_idx.iter().any(|&m| m > order_fast)
                     || q_idx.iter().any(|&q| q > 2 * order_slow)
                 {

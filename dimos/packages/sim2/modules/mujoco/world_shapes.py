@@ -76,31 +76,29 @@ def _arrays(model: mujoco.MjModel) -> dict[str, NDArray[np.generic]]:
     }
 
 
-def _names(model: mujoco.MjModel, kind: mujoco.mjtObj, count: int) -> list[str]:
-    return [mujoco.mj_id2name(model, kind, index) or "" for index in range(count)]
-
-
 def write_world_shapes(model: mujoco.MjModel, path: Path) -> None:
     """Write ``model``'s shapes to ``path`` so a reader sees all of it or none."""
-    arrays = _arrays(model)
-    header: dict[str, object] = {
-        "names": {
-            "body": _names(model, mujoco.mjtObj.mjOBJ_BODY, model.nbody),
-            "joint": _names(model, mujoco.mjtObj.mjOBJ_JOINT, model.njnt),
-            "site": _names(model, mujoco.mjtObj.mjOBJ_SITE, model.nsite),
-        },
-        "arrays": {},
+    named = {
+        "body": (mujoco.mjtObj.mjOBJ_BODY, model.nbody),
+        "joint": (mujoco.mjtObj.mjOBJ_JOINT, model.njnt),
+        "site": (mujoco.mjtObj.mjOBJ_SITE, model.nsite),
     }
+    names = {
+        kind: [mujoco.mj_id2name(model, obj, index) or "" for index in range(count)]
+        for kind, (obj, count) in named.items()
+    }
+    layout: dict[str, dict[str, object]] = {}
     offset, blobs = 0, []
-    for name, array in arrays.items():
+    for name, array in _arrays(model).items():
         contiguous = np.ascontiguousarray(array)
-        header["arrays"][name] = {  # type: ignore[index]
+        layout[name] = {
             "dtype": _DTYPES[contiguous.dtype],
             "shape": list(contiguous.shape),
             "offset": offset,
         }
         blobs.append(contiguous.tobytes())
         offset += contiguous.nbytes
+    header = {"names": names, "arrays": layout}
     encoded = json.dumps(header).encode()
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(

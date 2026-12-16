@@ -47,7 +47,9 @@ def world_model(
         return _build(scene, simulated, fuse_static), None
     slot, key = keyed
     path = CACHE / f"{slot}-{key}.mjb"
-    shapes = path.with_suffix(".shapes")
+    # Keyed by its writer too, so changing the file's layout rewrites it without compiling the world again.
+    writer = hashlib.sha256(Path(shapes_source.__file__).read_bytes()).hexdigest()[:8]
+    shapes = CACHE / f"{slot}-{key}-{writer}.shapes"
     if path.exists():
         model = mujoco.MjModel.from_binary_path(str(path))
     else:
@@ -110,7 +112,7 @@ def _cache_key(
     for part in (mujoco.__version__, repr(robots), repr(fuse_static)):
         digest.update(part.encode())
     # The code that turns a layer into the model, so changing it rebuilds.
-    for source in (world_source.__file__, names_source.__file__, shapes_source.__file__, __file__):
+    for source in (world_source.__file__, names_source.__file__, __file__):
         digest.update(Path(source).read_bytes())
     scanned = _scene_files(scene)
     if scanned is None:

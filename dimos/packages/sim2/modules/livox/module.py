@@ -18,6 +18,8 @@ from pathlib import Path
 from threading import Thread
 from typing import Any, ClassVar
 
+import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.core.core import rpc
@@ -56,15 +58,18 @@ class LivoxSimConfig(NativeModuleConfig, SimSensorConfig):
     # False: no returns off the robot it rides, as a SLAM module's body mask leaves its clouds.
     sees_own_robot: bool = True
     seed: int = 0
+    # The link of its USD (under its root link) its IMU samples are in; None: in the lidar's own frame, as an Airy stamps them.
+    imu_link: str | None = "imu_link"
     # Points a second, and the lidar the pattern and returns are read from: the Mid-360's, which a lidar like it swaps.
     point_rate: ClassVar[float] = POINT_RATE
 
     def sim_lidar(self) -> SimLidar:
         """The Python lidar whose pattern, returns, first point and lens the native one fires; it casts nothing."""
-        return sim_mid360(None, self.seed)  # type: ignore[arg-type]
+        return sim_mid360(CastsNothing(), self.seed)
 
     def imu_role(self) -> str:
-        return f"{self.usd.root_link}/imu_link"
+        root = self.usd.root_link
+        return root if self.imu_link is None else f"{root}/{self.imu_link}"
 
     def to_config_dict(self) -> dict[str, Any]:
         """The native lidar's config: the rates and tolerances, and the lidar's pattern tables and return model as the Python lidar holds them."""
@@ -99,6 +104,15 @@ class LivoxSimConfig(NativeModuleConfig, SimSensorConfig):
             "first_point": lidar._k,
             "lens_height": lidar.lens_height,
         }
+
+
+class CastsNothing:
+    """The raycaster of a Python lidar only read for its tables: the native one casts."""
+
+    def cast(
+        self, origin: NDArray[np.float64], directions: NDArray[np.float64], max_range: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        raise RuntimeError("a native lidar's Python lidar casts nothing")
 
 
 def _pattern(pattern: object) -> dict[str, Any]:
@@ -158,6 +172,8 @@ class LivoxSim(NativeModule, SimSensor, perception.Lidar, perception.IMU):
 
     def _join_world(self) -> None:
         """Hand the process what it cannot ask the world itself: everything said before it listened, and which body its IMU rides."""
+        if not self.wait_for_world():
+            return
         try:
             snapshot = self.world.snapshot()
             entity, on_body = self.world.frame_on_body(self.imu_frame_id)

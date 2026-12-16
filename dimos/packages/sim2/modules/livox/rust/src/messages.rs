@@ -41,11 +41,13 @@ pub fn cloud(frame_id: &str, seconds: f64, points: &[[f32; 3]], extra_u32: &[&st
         datatype: datatype as u8,
         count: 1,
     };
+    // Every field is 4 bytes: float32 x, y, z and intensity, then the u32 extras.
+    const FIELD: usize = size_of::<f32>();
     let base = ["x", "y", "z", "intensity"];
     let mut fields: Vec<PointField> = base
         .iter()
         .enumerate()
-        .map(|(i, name)| field(name, 4 * i, PointField::FLOAT32 as i32))
+        .map(|(i, name)| field(name, FIELD * i, PointField::FLOAT32 as i32))
         .collect();
     // An empty cloud carries only the base fields, as Python's does.
     if !points.is_empty() {
@@ -53,17 +55,17 @@ pub fn cloud(frame_id: &str, seconds: f64, points: &[[f32; 3]], extra_u32: &[&st
             extra_u32
                 .iter()
                 .enumerate()
-                .map(|(i, name)| field(name, 4 * (base.len() + i), PointField::UINT32 as i32)),
+                .map(|(i, name)| field(name, FIELD * (base.len() + i), PointField::UINT32 as i32)),
         );
     }
-    let step = 4 * fields.len();
+    let step = FIELD * fields.len();
     let mut data = Vec::with_capacity(step * points.len());
     for point in points {
         for x in point {
             data.extend_from_slice(&x.to_le_bytes());
         }
         // Zero intensity, then zero for each extra field (a cast lands all at once).
-        data.resize(data.len() + step - 12, 0);
+        data.resize(data.len() + step - size_of::<[f32; 3]>(), 0);
     }
     let width = points.len() as i32;
     PointCloud2 {

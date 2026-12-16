@@ -15,7 +15,7 @@
 
 """A simulated IMU with no world of its own: a native twin (rust/, sim2_imu) mirrors the body it rides from the world's frames and reads it at its rate."""
 
-from threading import Event, Thread
+from threading import Thread
 from typing import Any
 
 from pydantic import model_validator
@@ -71,10 +71,8 @@ class SimImu(NativeModule, SimSensor):
 
     def _ride_the_world(self) -> None:
         """Once the world sends a frame (it is built), tell the process the body it rides and what the world said before it listened."""
-        built = Event()
-        unsubscribe = self.world_observations.subscribe(lambda _: built.set())
-        built.wait()
-        unsubscribe()
+        if not self.wait_for_world():
+            return
         try:
             entity, frame_on_body = self.world.frame_on_body(self.frame_id)
             self.ride(self.world.snapshot(), entity, frame_on_body, self.frame_id)

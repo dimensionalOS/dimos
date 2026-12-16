@@ -28,7 +28,13 @@ from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rp
 from dimos.core.stream import Out
 from dimos.mapping.voxels.keys import KEY_OFFSET, pack_indices, unpack_keys
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.packages.sim2.protocols.sim import ODOM_FRAME, PATH, ROBOT, SimSensor, SimSensorConfig
+from dimos.packages.sim2.protocols.sim import (
+    ODOM_FRAME,
+    PATH,
+    ROBOT,
+    SimSensor,
+    SimSensorConfig,
+)
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.sensors.lidar import Raycaster
 from dimos.utils.logging_config import setup_logger
@@ -142,6 +148,8 @@ class SimL1(NativeModule, SimSensor):
 
     def _join_world(self) -> None:
         """Hand the process what the world said before it listened, and its rider's odometry frame and where it starts."""
+        if not self.wait_for_world():
+            return
         try:
             snapshot = self.world.snapshot()
             odom = rider_odometry(self.world.get_world_usd(), snapshot, self.frame_id)
