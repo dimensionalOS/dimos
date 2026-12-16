@@ -108,11 +108,19 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
 
         listening = make_transport(f"/{namespace}/hardware_file_response", File)
         listening.start()
-        unsubscribe = listening.subscribe(
-            lambda reply: fetched.append(reply.uri) if reply.data else None
-        )
+        heard_both = threading.Event()
+
+        def hear(reply: File) -> None:
+            if reply.data:
+                fetched.append(reply.uri)
+            if len(fetched) >= 2:
+                heard_both.set()
+
+        unsubscribe = listening.subscribe(hear)
         try:
             assert fetch_hardware_files(namespace, cache) == usd
+            # This listener is its own subscriber, so the fetch can finish before its copy of the last reply arrives.
+            heard_both.wait()
         finally:
             unsubscribe()
             listening.stop()
