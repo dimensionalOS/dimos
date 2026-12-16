@@ -122,8 +122,8 @@ where
     Fut: Future<Output = ()>,
 {
     let mut ticks = interval(Duration::from_secs_f64(1.0 / rate_hz));
-    // A late tick skips what it missed, and none comes within a period of it, as ticks() does.
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // A late tick skips what it missed and the next keeps the schedule, so readings stay at the rate.
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut late = false;
     loop {
         ticks.tick().await;
