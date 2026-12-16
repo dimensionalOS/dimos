@@ -40,8 +40,23 @@ dimos --replay run unitree-go2
 
     On the first run, roughly **75 MB** of recorded session data is downloaded before anything appears, so the Rerun window may stay black for a minute or two. That is normal. If it stays black well beyond the download, check the terminal output for errors.
 
+Replay runs the navigation stack on a fixed recording. To send commands that move a virtual robot, try [MuJoCo](#simulation-mujoco). To send natural-language instructions, try the [LLM agent](#llm-agent) in simulation.
 
-Congratulations, you have a full dimOS navigation stack running on recorded data. Everything below is optional and independent, so pick whichever branch matches your goal.
+## Read replay data from Python
+
+Leave the replay running. Open a second terminal in the same directory and activate the same Python environment. Save this as `read_replay.py` and run `python read_replay.py`.
+
+```python skip
+from dimos import Dimos
+
+app = Dimos.connect()
+try:
+    print(app.peek_stream("color_image", timeout=5.0))
+finally:
+    app.stop()
+```
+
+This prints information about one recorded camera frame. Change `color_image` to `odom` and run it again to print a pose from the odometry stream. If you see `None`, no frame or pose arrived within five seconds. Try again while the recording is playing. Press Ctrl+C in the replay terminal when you're done. See the [Python API](/docs/usage/python-api.md#peeking-streams) for more ways to inspect streams.
 
 ## Next steps
 
@@ -100,7 +115,7 @@ Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`.
 
 ### Cockpit in the browser
 
-Add `--local-relay` to see the camera and the map in your browser and drive the robot with the keyboard. It needs the `web` extra:
+Add `--local-relay` to view the replay in your browser. This needs the `web` extra.
 
 ```bash
 uv pip install 'dimos[base,unitree,web]'
