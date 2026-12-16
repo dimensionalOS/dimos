@@ -34,7 +34,6 @@ from dimos.navigation.local_planner.profile import (
     ceilings_to_clearance,
     decode_ceilings,
 )
-from dimos.navigation.spec import NO_HEADING
 
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype
@@ -51,15 +50,14 @@ def _yaws(msg: Path) -> list[float]:
     """Each pose's heading. A pose with no heading takes the heading before it, 0 at the start."""
     yaws, yaw = [], 0.0
     for p in msg.poses:
-        q = p.orientation
-        if (q.x, q.y, q.z, q.w) != NO_HEADING:
+        if not p.orientation.is_zero():
             yaw = p.yaw
         yaws.append(yaw)
     return yaws
 
 
 def _body_centre(pose: PoseStamped, yaw: float, center_off: float) -> tuple[float, float]:
-    """The body centre for a pose point, offset along its heading."""
+    """The body center for a pose point, offset along its heading."""
     return (
         pose.position.x + center_off * np.cos(yaw),
         pose.position.y + center_off * np.sin(yaw),

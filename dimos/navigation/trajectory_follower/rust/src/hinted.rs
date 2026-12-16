@@ -45,7 +45,7 @@ pub fn walk_command(want: f64, gain: f64, slip: f64, ramp: f64) -> f64 {
 /// How far ahead in heading the body is led through a turn in place, in `fan_yaw_done`s.
 const TURN_LEAD: f64 = 2.0;
 
-/// How far off a turn's spot the body may stand and still turn, in tracking precisions.
+/// The least `turn_reach`, in tracking precisions.
 const TURN_SPOT: f64 = 1.0;
 
 /// How far off a turn's spot the body turns: within tracking precision, or as close as the gait can
