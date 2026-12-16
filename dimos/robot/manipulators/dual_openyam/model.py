@@ -14,7 +14,9 @@
 
 """Dual OpenYAM models: the calibrated workcell for planning and control, and the MuJoCo rig."""
 
+import json
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.damiao.robot import MujocoScene
@@ -29,19 +31,36 @@ DUAL_OPENYAM_PACKAGE_PATHS: dict[str, Path] = {
 DUAL_OPENYAM_FINGER_JOINTS = tuple(
     f"{side}_finger_{jaw}_joint" for side in ("left", "right") for jaw in ("left", "right")
 )
-# Joint 3 uses the rig's calibrated zero, built into the workcell model. Fingers stay
-# at zero, closed: the jaws are driven as one opening per gripper.
-DUAL_OPENYAM_MODEL = RobotModel.from_file(
-    DUAL_OPENYAM_MODEL_PATH, package_paths=DUAL_OPENYAM_PACKAGE_PATHS
-).with_fixed_joints(*DUAL_OPENYAM_FINGER_JOINTS)
-DUAL_OPENYAM_SOURCE_PATH = DUAL_OPENYAM_PACKAGE / "SOURCE.md"
-DUAL_OPENYAM_ABC_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "ABC_LICENSE"
-DUAL_OPENYAM_I2RT_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "I2RT_YAM_LICENSE"
-
 # The rig's touch calibration: arm base poses, table height, overhead camera, tool frames.
 DUAL_OPENYAM_CALIBRATION_PATH = (
     Path(__file__).parent / "calibration" / "dual_openyam_calibration_2026-10-15.json"
 )
+
+
+def _workcell_urdf_with_measured_bases() -> str:
+    arms = json.loads(DUAL_OPENYAM_CALIBRATION_PATH.read_text())["arms"]
+    tree = ET.parse(DUAL_OPENYAM_MODEL_PATH)
+    for joint in tree.getroot().iter("joint"):
+        name = joint.attrib["name"]
+        if name in ("left_arm_fixed_joint", "right_arm_fixed_joint"):
+            origin = joint.find("origin")
+            assert origin is not None
+            x, y, z = arms[name.removesuffix("_arm_fixed_joint")]["base_in_rig"]["xyz_m"]
+            origin.set("xyz", f"{x} {y} {z}")
+    return ET.tostring(tree.getroot(), encoding="unicode")
+
+
+# Joint 3 uses the rig's calibrated zero, built into the workcell model; the arm bases sit
+# where the calibration measured them, not where the packaged URDF put them. Fingers stay
+# at zero, closed: the jaws are driven as one opening per gripper.
+DUAL_OPENYAM_MODEL = RobotModel.from_urdf_string(
+    _workcell_urdf_with_measured_bases(),
+    asset_dir=DUAL_OPENYAM_PACKAGE,
+    package_paths=DUAL_OPENYAM_PACKAGE_PATHS,
+).with_fixed_joints(*DUAL_OPENYAM_FINGER_JOINTS)
+DUAL_OPENYAM_SOURCE_PATH = DUAL_OPENYAM_PACKAGE / "SOURCE.md"
+DUAL_OPENYAM_ABC_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "ABC_LICENSE"
+DUAL_OPENYAM_I2RT_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "I2RT_YAM_LICENSE"
 
 _SIM_ASSETS = Path(__file__).resolve().parent / "assets"
 # The rig for ``--simulation mujoco``: both arms where the calibration puts them,

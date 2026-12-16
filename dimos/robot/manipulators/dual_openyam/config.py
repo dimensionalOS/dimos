@@ -49,7 +49,7 @@ from dimos.robot.manipulators.openyam.config import (
 DUAL_OPENYAM_SIDES = ("left", "right")
 # Where the gravity model puts each arm base, m along y. Only the bases' tilt changes the
 # gravity torques, so this does not follow the calibrated spacing.
-_ARM_MOUNT_Y = {"left": 0.31, "right": -0.31}
+_ARM_MOUNT_Y = {"left": 0.315, "right": -0.315}
 DUAL_OPENYAM_HOME_PER_ARM = list(OPENYAM_HOME_JOINTS)
 DUAL_OPENYAM_HOME_JOINTS = [*DUAL_OPENYAM_HOME_PER_ARM, *DUAL_OPENYAM_HOME_PER_ARM]
 DUAL_OPENYAM_KP = list(OPENYAM_KP)
