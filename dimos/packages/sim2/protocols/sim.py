@@ -26,6 +26,7 @@ from typing import Any, Protocol, TypeVar, cast
 import cbor2
 import numpy as np
 from numpy.typing import NDArray
+from reactivex.disposable import Disposable
 
 from dimos.core.coordination.blueprints import (
     Blueprint,
@@ -778,6 +779,8 @@ class SimSensor(SimHardware):
     def mirror_world(self) -> WorldMirror:
         world = WorldMirror()
         world.subscribe(self.world_observations, self.world.snapshot)
+        # Stopping releases a wait for a world that never sent a frame.
+        self.register_disposable(Disposable(world.built.set))
         return world
 
     def world_layer(self, world: WorldMirror) -> Path:
@@ -785,4 +788,6 @@ class SimSensor(SimHardware):
         from dimos.packages.sim2.protocols.scene import layer_file
 
         world.built.wait()
+        if not world.frame:
+            raise RuntimeError(f"{self.frame_id} stopped before the world sent a frame")
         return layer_file(self.world.get_world_usd(), "world")

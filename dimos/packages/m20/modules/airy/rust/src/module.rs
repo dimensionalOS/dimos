@@ -264,9 +264,11 @@ impl Airy {
         self.threads.push(std::thread::spawn(move || {
             let stats = sensor.stats_handle();
             for framed in sensor.scans().iter() {
-                if let Some(wake) = &wake_watchdog {
-                    // full means a wake is already pending
-                    let _ = wake.try_send(());
+                // full means a wake is already pending; disconnected means the watchdog stopped
+                if let Some(Err(std::sync::mpsc::TrySendError::Disconnected(()))) =
+                    wake_watchdog.as_ref().map(|wake| wake.try_send(()))
+                {
+                    tracing::debug!("the airy watchdog has stopped");
                 }
                 let msg = cloud_message(&lidar_frame, &framed.scan);
                 if let Err(error) = handle.block_on(lidar.publish(&msg)) {
