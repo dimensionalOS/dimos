@@ -488,7 +488,7 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
 
     monkeypatch.setattr(mirror, "ticks", ticks)
     sensor._world = mirror
-    sensor.world_layer = lambda: layer_file(world_usd, "toy-world")
+    sensor.world_layer = lambda _world: layer_file(world_usd, "toy-world")
     return mirror
 
 

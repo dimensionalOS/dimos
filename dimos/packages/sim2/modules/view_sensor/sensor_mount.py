@@ -13,8 +13,8 @@
 # limitations under the License.
 
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, replace
+from typing import Any, Literal
 
 import mujoco
 import numpy as np
@@ -30,6 +30,14 @@ class SensorMount:
     name: str
     # A camera's vertical field of view, degrees; a lidar or imu has none.
     fovy: float | None = None
+
+
+def at_frame_prim(sensor: SensorMount, stage: Any) -> SensorMount:
+    """``sensor`` placed at the prim its tf frame names in ``stage``: MuJoCo names a frame by its prim path, which a frame named on tf by a role need not share a leaf with."""
+    from dimos.utils.usd_utils.frames import world_frame_prims
+
+    prim = world_frame_prims(stage).get(sensor.frame_id)
+    return sensor if prim is None else replace(sensor, frame_id=prim)
 
 
 def mount_sensor(spec: mujoco.MjSpec, sensor: SensorMount) -> None:
