@@ -25,7 +25,6 @@ import json
 import math
 from pathlib import Path
 import subprocess
-import time
 from typing import Any
 
 import numpy as np
@@ -36,6 +35,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.clock import SensorClock
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.physics.dimsim.scene import PURPOSES, is_guide, stage_bodies
 from dimos.sim2.projection import ACQUIRED, LAYOUT, property_row
@@ -62,6 +62,7 @@ class DimSimBackend:
     """Select planar robots by their USD mount namespaces. Other rigid objects are props."""
 
     def __init__(self, robots: tuple[str, ...] = ()) -> None:
+        self.sensor_clock = SensorClock.start()
         self._robots = robots
         self._devices: dict[str, SimulatedRobot] = {}
         self._layout: CborObservation | None = None
@@ -246,7 +247,7 @@ class DimSimBackend:
     def read_cbor_observations(self) -> list[CborObservation]:
         if self._layout is None:
             return []
-        return [self._layout, property_row("world", ACQUIRED, time.time_ns())]
+        return [self._layout, property_row("world", ACQUIRED, self.sensor_clock.now_ns())]
 
     def hold(self, joint_ids: tuple[str, ...]) -> None:
         self._drive(dict.fromkeys(joint_ids, 0.0))

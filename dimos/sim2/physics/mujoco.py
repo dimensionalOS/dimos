@@ -34,6 +34,7 @@ from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.clock import SensorClock
 from dimos.sim2.description import scene_revision
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import compile_scene
@@ -69,6 +70,7 @@ class MujocoBackend:
         *,
         object_contact_rates: Mapping[str, float] | None = None,
     ) -> None:
+        self.sensor_clock = SensorClock.start()
         self._devices: list[SimulatedRobot] = []
         self._object_rates: Mapping[str, float] = {}
         self._offline = scene is not None
@@ -333,13 +335,14 @@ class MujocoBackend:
         )
 
     def read_cbor_observations(self) -> list[CborObservation]:
-        # Wall stamps label sensor acquisition. Scheduling and expiry always use
-        # the simulation clock, which cannot jump after OS clock corrections.
-        stamp = (
-            time.time_ns()
-            if self.wall_origin_ns is None
-            else self.wall_origin_ns + round(self.data.time * 1e9)
-        )
+        # The stepped evaluator controls its own date. Live device stamps
+        # advance with host elapsed time, independently of calendar changes.
+        if self.wall_origin_ns is not None:
+            stamp = self.wall_origin_ns + round(self.data.time * 1e9)
+        elif self._offline:
+            stamp = time.time_ns()
+        else:
+            stamp = self.sensor_clock.now_ns()
         return self._mounts.observations(self.data, stamp)
 
     def frame(self) -> WorldState:

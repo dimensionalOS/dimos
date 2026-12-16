@@ -21,7 +21,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import math
 from pathlib import Path
-import time
 from typing import Any, Protocol, TypeVar, cast
 
 from dimos.core.coordination.blueprints import (
@@ -36,6 +35,7 @@ from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig,
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.clock import SensorClock, SimulationConfigSpec
 from dimos.sim2.projection import DeviceState
 from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.logging_config import setup_logger
@@ -83,7 +83,7 @@ class HardwareSpec(Spec, Protocol):
     def attached_to(self) -> str | None: ...
 
 
-class SimulatedWorldSpec(Spec, Protocol):
+class SimulatedWorldSpec(SimulationConfigSpec, Protocol):
     """What a simulated sensor or robot asks the world for: the one composed USD everything is in."""
 
     def get_world_usd(self) -> str: ...
@@ -105,6 +105,16 @@ def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
     """The running modules (as ``on_system_modules`` hands them over) that answer every rpc of ``spec``."""
     rpcs = set(get_protocol_method_signatures(spec))
     return [module for module in modules if rpcs <= set(module.rpcs)]
+
+
+def simulation_sensor_clock(modules: Iterable[Any]) -> SensorClock | None:
+    """Get timing only for a mixed real/simulation consumer. Never read world state."""
+    sources = meeting(SimulationConfigSpec, modules)
+    if not sources:
+        return None
+    if len(sources) != 1:
+        raise ValueError("Sensor capture time requires one simulation clock")
+    return SensorClock.from_world(sources[0])
 
 
 BlueprintT = TypeVar("BlueprintT", bound=BlueprintProtocol)
@@ -137,12 +147,12 @@ def _stream_names(blueprint: Blueprint | MetaBlueprint | ChoiceAtom) -> set[str]
 
 
 class SimSensorConfig(HardwareModuleConfig):
-    # Seconds a reading's stamp (the world time it read) may be off wall time and still go out; None is one sample period.
+    # Seconds a reading's stamp (the world time it read) may be off acquisition time and still go out; None is one sample period.
     stamp_tolerance: float | None = None
 
 
 class SimSensor(HardwareModule):
-    """Stamps each reading with the world time it read, which is wall time when the world keeps up; a reading too far off it is not sent."""
+    """Publish only readings within tolerance on the shared sensor clock."""
 
     world: SimulatedWorldSpec
     observations: In[WorldState]
@@ -151,6 +161,12 @@ class SimSensor(HardwareModule):
         super().__init__(**kwargs)
         # The streams whose last reading was too far off wall time, warned about once until one is not.
         self._late: set[str] = set()
+        self._sensor_clock = SensorClock.start()
+
+    @rpc
+    def build(self) -> None:
+        super().build()
+        self._sensor_clock = SensorClock.from_world(self.world)
 
     @classmethod
     def attach(cls, mount: Mount, **kwargs: Any) -> Blueprint:
@@ -175,15 +191,15 @@ class SimSensor(HardwareModule):
             self.tf.publish(TFMessage(*transforms))
 
     def on_time(self, stream: str, stamp: float, period: float, tolerance: float | None) -> bool:
-        """Whether a ``stream`` reading stamped ``stamp`` is within ``tolerance`` (None: ``period``) of wall time: one that is not, the real sensor would have missed."""
-        off = time.time() - stamp
+        """Whether a ``stream`` reading stamped ``stamp`` is within ``tolerance`` (None: ``period``) of the current sensor clock."""
+        off = self._sensor_clock.now() - stamp
         if abs(off) <= (period if tolerance is None else tolerance):
             self._late.discard(stream)
             return True
         if stream not in self._late:
             self._late.add(stream)
             logger.warning(
-                f"{self.frame_id} {stream}: the world is {off:.3f} s off wall time, so its readings are dropped until it is back"
+                f"{self.frame_id} {stream}: the world is {off:.3f} s off the sensor clock, so its readings are dropped until it is back"
             )
         return False
 

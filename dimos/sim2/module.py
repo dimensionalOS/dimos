@@ -34,6 +34,7 @@ from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
+from dimos.sim2.clock import SensorClock
 from dimos.sim2.description import SceneConfig, compose_scene, scene_revision
 from dimos.sim2.devices import SimulatedRobotSpec, meeting
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
@@ -75,6 +76,11 @@ class SimModule(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._backend = self.config.backend()
+        self._sensor_clock = (
+            self._backend.sensor_clock
+            if isinstance(self._backend, MountedBackend)
+            else SensorClock.start()
+        )
         self._composed = threading.Event()
         self._threads: list[threading.Thread] = []
         self._clock_id = uuid.uuid4().hex
@@ -109,10 +115,11 @@ class SimModule(Module):
 
     @rpc
     def simulation_config(self) -> dict[str, Any]:
-        """Read this run's identity and gravity; available before physics starts."""
+        """Read clock metadata and gravity before physics starts."""
         return {
             "sim_clock_id": self._clock_id,
             "sim_gravity_world": self.config.gravity_world,
+            "sensor_clock_offset_ns": self._sensor_clock.offset_ns,
         }
 
     @rpc

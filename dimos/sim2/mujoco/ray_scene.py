@@ -205,6 +205,11 @@ def _scene(vertices: NDArray[np.float64], faces: NDArray[np.int64]) -> Any:
     scene.add_triangles(
         o3d.core.Tensor(vertices.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32))
     )
+    # Open3D only builds the Embree acceleration structure on the first
+    # query. Pay that cost when opening the sensor, including for bodies
+    # outside the initial field of view. A hand entering a scan can otherwise
+    # cost half a scan period. This ray never reaches the sensor or its RNG.
+    scene.cast_rays(o3d.core.Tensor([[0, 0, 0, 1, 0, 0]], dtype=o3d.core.Dtype.Float32))
     return scene
 
 

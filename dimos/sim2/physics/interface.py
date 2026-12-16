@@ -29,6 +29,7 @@ from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.clock import SensorClock
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.state import Rows, validate_state
 
@@ -64,6 +65,8 @@ class PhysicsBackend(Protocol):
 @runtime_checkable
 class MountedBackend(Protocol):
     """Backends with mounted, independently controlled articulated bodies."""
+
+    sensor_clock: SensorClock
 
     def configure_mounts(
         self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]

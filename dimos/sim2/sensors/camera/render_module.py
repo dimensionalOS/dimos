@@ -28,6 +28,8 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.clock import SensorClock
+from dimos.sim2.devices import simulation_sensor_clock
 from dimos.sim2.projection import wall_stamp
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
@@ -47,6 +49,7 @@ class CameraRenderModule(_PoseSensorModule):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self._sensor_clock: SensorClock | None = None
         self._stats["stale_images"] = 0
         self._cameras: dict[str, CameraConfig] = {}
         self._sampling: dict[str, Acquisition] = {}
@@ -106,6 +109,7 @@ class CameraRenderModule(_PoseSensorModule):
                 if transport is not None:
                     self.register_disposable(Disposable(transport.stop))
 
+        self._sensor_clock = simulation_sensor_clock(modules)
         super().on_system_modules(modules)
 
     def open_sensor(self, scene: UsdModel) -> None:
@@ -123,7 +127,7 @@ class CameraRenderModule(_PoseSensorModule):
         """Check both sides of GPU work. Pipeline startup can consume a whole period."""
         if acquired is None:
             return names
-        age = abs(time.time() - acquired)
+        age = abs((self._sensor_clock.now() if self._sensor_clock else time.time()) - acquired)
         fresh: list[str] = []
         for name in names:
             camera = self._cameras[name]

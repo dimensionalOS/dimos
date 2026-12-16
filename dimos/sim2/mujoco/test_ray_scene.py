@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Any
+
 import mujoco
 import numpy as np
+from numpy.typing import NDArray
 import pytest
 
 from dimos.sim2.mujoco.ray_scene import RayScene
@@ -21,7 +24,13 @@ from dimos.sim2.mujoco.ray_scene import RayScene
 _TETRA = "0 0 0  0.4 0 0  0 0.4 0  0 0 0.4"
 
 
-def _mujoco_cast(model, data, origin, directions, excluded=-1):
+def _mujoco_cast(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    origin: NDArray[np.float64],
+    directions: NDArray[np.float64],
+    excluded: int = -1,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     n = len(directions)
     dist, geom, normals = np.full(n, -1.0), np.full(n, -1, dtype=np.int32), np.zeros(3 * n)
     mujoco.mj_multiRay(
@@ -31,7 +40,7 @@ def _mujoco_cast(model, data, origin, directions, excluded=-1):
     return dist, normals.reshape(n, 3)
 
 
-def test_the_cast_hits_what_mujoco_hits_as_bodies_move_in_a_crowd():
+def test_the_cast_hits_what_mujoco_hits_as_bodies_move_in_a_crowd() -> None:
     crowd = "".join(
         f'<geom type="box" size="0.05 0.05 0.05" pos="{x:.3f} {y:.3f} {z:.3f}"/>'
         for x, y, z in np.random.default_rng(3).uniform([-8, -8, 0], [8, 8, 3], (4000, 3))
@@ -71,3 +80,33 @@ def test_the_cast_hits_what_mujoco_hits_as_bodies_move_in_a_crowd():
     assert np.count_nonzero(~agree) <= len(directions) // 1000
     both = agree & (ours > 0)
     assert np.sum(our_normals[both] * their_normals[both], axis=1) == pytest.approx(1.0, abs=1e-4)
+
+
+def test_first_view_of_a_moving_body_does_not_build_a_scene_in_the_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Check cold builds at the query boundary without timing a CI worker."""
+    o3d = pytest.importorskip("open3d")
+    native_cast = o3d.t.geometry.RaycastingScene.cast_rays
+    queried: set[int] = set()
+
+    def track(scene: Any, rays: Any) -> Any:
+        queried.add(id(scene))
+        return native_cast(scene, rays)
+
+    monkeypatch.setattr(o3d.t.geometry.RaycastingScene, "cast_rays", track)
+    model = mujoco.MjModel.from_xml_string("""
+        <mujoco><worldbody>
+            <geom type="box" pos="3 0 0" size=".25 .25 .25"/>
+            <body pos="1 2 0"><freejoint/><geom type="box" size=".25 .25 .25"/></body>
+        </worldbody></mujoco>""")
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    scene = RayScene(model, data, (0,))
+    opened = queried.copy()
+    origin, ray = np.zeros(3), np.array([[1.0, 0.0, 0.0]])
+    assert scene.cast(origin, ray, 10.0)[0][0] == pytest.approx(2.75)
+    data.qpos[1] = 0.0
+    mujoco.mj_kinematics(model, data)
+    assert scene.cast(origin, ray, 10.0)[0][0] == pytest.approx(0.75)
+    assert queried == opened

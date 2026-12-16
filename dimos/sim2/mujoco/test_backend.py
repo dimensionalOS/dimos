@@ -38,7 +38,8 @@ from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import module as sim_protocol
-from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
+from dimos.sim2.clock import SensorClock
+from dimos.sim2.contacts import CONTACT_STATE, ContactForce, ContactSnapshot
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot, sim
 from dimos.sim2.module import SimModule
@@ -266,7 +267,12 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
     compiling, compiled = threading.Event(), threading.Event()
 
     class _StillCompiling(MujocoBackend):
-        def load(self, scene, dt_ns, gravity_world=(0.0, 0.0, -9.81)):
+        def load(
+            self,
+            scene: UsdModel,
+            dt_ns: int,
+            gravity_world: tuple[float, float, float] = (0.0, 0.0, -9.81),
+        ) -> None:
             compiling.set()
             assert compiled.wait(timeout=10)
             super().load(scene, dt_ns, gravity_world)
@@ -298,7 +304,9 @@ def _pose(world: DeviceState, path: str) -> NDArray[np.float64]:
     return pose
 
 
-def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_model):
+def test_held_free_base_needs_an_accepted_action_before_stepping(
+    world: UsdModel, robot_model: UsdModel
+) -> None:
     module = SimModule(backend=MujocoBackend, scene=world)
     backend = module._backend
     assert isinstance(backend, MujocoBackend)
@@ -337,9 +345,43 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         module.stop()
 
 
+@pytest.mark.parametrize("adjustment_ns", [83_232_045, -256_000_000])
+def test_live_world_preserves_sensor_intervals_during_calendar_correction(
+    world: UsdModel, robot_model: UsdModel, mocker: Any, adjustment_ns: int
+) -> None:
+    # The host clock stepped forward 83 ms during a 2 ms acquisition.
+    source = mocker.patch("dimos.sim2.clock.time")
+    source.time_ns.return_value = 10_000_000_000
+    source.monotonic_ns.return_value = 4_000_000_000
+    module = SimModule(backend=MujocoBackend, scene=world)
+    try:
+        backend = module._backend
+        assert isinstance(backend, MujocoBackend)
+        backend.configure_mounts([SimulatedRobot("dog", robot_model)], {})
+        module._scene = world
+        module._load()
+        reader = DeviceState()
+        reader.apply(module._inspect())
+        first = reader.ts
+        source.time_ns.return_value += adjustment_ns + module.config.dt_ns
+        source.monotonic_ns.return_value += module.config.dt_ns
+        module._step()
+        packet = module._inspect()
+        reader.apply(packet)
+        # Another worker joining after the correction gets the original clock.
+        other = SensorClock.from_world(module)
+        assert reader.ts == first + module.config.dt_ns == other.now_ns()
+        assert packet.header.time_ns == module.config.dt_ns
+        source.monotonic_ns.return_value += 95_000_000
+        reader.apply(packet)
+        assert other.now_ns() - reader.ts == 95_000_000
+    finally:
+        module.stop()
+
+
 def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
-    world, robot_model, mocker
-):
+    world: UsdModel, robot_model: UsdModel, mocker: Any
+) -> None:
     with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
         clock = mocker.patch("dimos.sim2.physics.mujoco.time.time_ns", return_value=10_000_000_000)
         reader = DeviceState()
@@ -438,7 +480,9 @@ def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel
     assert published.joints("dog")[1][0, 0] == pytest.approx(0.5, abs=0.02)
 
 
-def test_contact_sampling_preserves_trajectory_and_measures_current_capture(world, robot_model):
+def test_contact_sampling_preserves_trajectory_and_measures_current_capture(
+    world: UsdModel, robot_model: UsdModel
+) -> None:
     with (
         contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as baseline,
         contextlib.closing(
@@ -448,7 +492,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
         baseline.wall_origin_ns = observed.wall_origin_ns = 1_000_000_000
         mirror = DeviceState()
         stamps = set()
-        contact_samples = []
+        contact_samples: list[ContactForce] = []
         for _ in range(500):
             # Exercise the actual mj_step -> frame order, without advance()'s
             # extra forward pass hiding changes to the integration state.
@@ -461,7 +505,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             np.testing.assert_array_equal(
                 observed.data.qacc_warmstart, baseline.data.qacc_warmstart
             )
-            sample = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
+            sample = ContactSnapshot.model_validate(_seen(mirror, "dog").cbor[CONTACT_STATE])
             if sample.ts in stamps:
                 continue
             stamps.add(sample.ts)
@@ -479,7 +523,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
         observed.data.qpos[2] += 10
         observed.advance(10)
         mirror.apply(observed.frame())
-        airborne = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
+        airborne = ContactSnapshot.model_validate(_seen(mirror, "dog").cbor[CONTACT_STATE])
         assert airborne.contacts == ()
         assert airborne.ts > sample.ts
 
