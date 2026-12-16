@@ -11,11 +11,11 @@
       },
       "locked": {
         "dir": "native/cpp",
-        "lastModified": 1797448134,
-        "narHash": "sha256-O5iK5L4adjBx86Lbh4ZPK6+XGbhJsJGjTbFDSlNOxsQ=",
+        "lastModified": 1797448892,
+        "narHash": "sha256-ZVRIYr+Ijlg1e75Ng6sHGrf6NxmkegEtEA9bn2gf8aI=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "bdbb49c3f49089f46d527ab9f717ede5ecd7ec70",
+        "rev": "3fc534104edfebee52caa2be89a257c1a3671835",
         "type": "github"
       },
       "original": {
