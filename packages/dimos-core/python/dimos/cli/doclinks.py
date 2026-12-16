@@ -568,6 +568,9 @@ Examples:
   # Recursive directory
   doclinks docs/
 
+  # Every folder of pages
+  doclinks docs/ packages/*/docs
+
   # GitHub links
   doclinks --root . --link-mode github \\
     --github-url https://github.com/org/repo docs/
@@ -708,8 +711,6 @@ def main() -> None:
             )
             sys.exit(1)
 
-        watch_paths = args.paths if args.paths else [str(root / "docs")]
-
         class MarkdownHandler(FileSystemEventHandler):
             def on_modified(self, event: Any) -> None:
                 if not event.is_directory and event.src_path.endswith(".md"):
@@ -722,7 +723,7 @@ def main() -> None:
         observer = Observer()
         handler = MarkdownHandler()
 
-        for watch_path in watch_paths:
+        for watch_path in args.paths:
             p = Path(watch_path)
             if p.is_file():
                 p = p.parent
