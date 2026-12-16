@@ -32,6 +32,7 @@ pytestmark = pytest.mark.self_hosted
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.packages.sim2.environments.logistics.module import LOGISTICS
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
+from dimos.packages.sim2.modules.mujoco.module import MujocoSimConfig
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.scene import scene_usd
 from dimos.packages.sim2.protocols.sim import JointCommand, SimulatedRobot, compose_usds
@@ -41,6 +42,12 @@ from dimos.robot.unitree.go2.webrtc_sim import SERVOS, Go2WebRtcSim, Go2WebRtcSi
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
+
+# The module's defaults, as a backend is built with them.
+PACING = {
+    name: MujocoSimConfig.model_fields[name].default
+    for name in ("speed", "max_burst_seconds", "resend_tolerance")
+}
 
 _SPOT = "logistics/spawns/go2"
 
@@ -56,7 +63,7 @@ def _world() -> MujocoBackend:
     served = usd_under_namespace(named, _SPOT)
     scene = resolve_usd_assets(scene_usd(LOGISTICS).usd, str(LOGISTICS.parent))
     world = compose_usds([(scene, None), (served, _SPOT)])
-    return MujocoBackend(world, [SimulatedRobot(_SPOT, go2, free=False)])
+    return MujocoBackend(world, [SimulatedRobot(_SPOT, go2, free=False)], **PACING)
 
 
 def _drive(backend: MujocoBackend, velocity: tuple[float, ...], seconds: float) -> Iterator[None]:

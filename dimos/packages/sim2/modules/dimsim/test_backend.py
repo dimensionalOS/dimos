@@ -25,7 +25,7 @@ pytest.importorskip("pxr")
 
 from dimos.packages.sim2.environments.dimsim_room.module import ROOM
 from dimos.packages.sim2.modules.dimsim.backend import WORLD_DIR, DimSimBackend
-from dimos.packages.sim2.modules.dimsim.module import DimSimSim
+from dimos.packages.sim2.modules.dimsim.module import DimSimSim, DimSimSimConfig
 from dimos.packages.sim2.protocols.scene import scene_usd
 from dimos.packages.sim2.protocols.sim import (
     ODOM_FRAME,
@@ -40,6 +40,8 @@ from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 TIMESTEP = 0.02
+# The module's defaults, as a backend is built with them.
+PACING = {name: DimSimSimConfig.model_fields[name].default for name in ("speed", "max_burst_steps")}
 # The room's spawn point the bot mounts on, and so the bot's namespace and robot id.
 BOT = "dimsim_room/spawns/go2"
 SERVOS = ("x", "y", "yaw")
@@ -93,7 +95,7 @@ def _world() -> tuple[UsdModel, SimulatedRobot]:
 def backend() -> Iterator[_Stepped]:
     _needs_dimsim()
     world, robot = _world()
-    engine = DimSimBackend(world, [robot], timestep=TIMESTEP)
+    engine = DimSimBackend(world, [robot], timestep=TIMESTEP, **PACING)
     yield _Stepped(engine)
     engine.close()
 
@@ -193,4 +195,4 @@ def test_a_robot_without_planar_servos_is_refused_and_a_stop_before_it_is_built_
     room = resolve_usd_assets(scene_usd(ROOM).usd, str(ROOM.parent))
     composed = compose_usds([(room, None), (usd_under_namespace(toy.usd, BOT), BOT)])
     with pytest.raises(ValueError, match="three servos"):
-        DimSimBackend(composed, [SimulatedRobot(BOT, toy)], timestep=TIMESTEP)
+        DimSimBackend(composed, [SimulatedRobot(BOT, toy)], timestep=TIMESTEP, **PACING)

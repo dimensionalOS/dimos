@@ -65,7 +65,11 @@ from dimos.utils.usd_utils.layers import usd_under_namespace
 SCENE = Path(__file__).parents[1] / "view_sensor" / "assets" / "scene.usda"
 # The toy's base sits here in its own USD, so a spot for it is offset by this much.
 TOY_BASE = (9.0, 9.0, 9.0)
-RESEND_TOLERANCE = MujocoSimConfig.model_fields["resend_tolerance"].default
+# The module's defaults, as a backend is built with them.
+PACING = {
+    name: MujocoSimConfig.model_fields[name].default
+    for name in ("speed", "max_burst_seconds", "resend_tolerance")
+}
 
 
 def _spot(x: float, y: float, z: float) -> tuple[float, float, float]:
@@ -146,12 +150,8 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
     mount = 2.0
     composed = _composed(_scene(dog=(0.0, 0.0, mount)), {"dog": robot_model})
     with pytest.raises(ValueError, match="duplicate simulated robot ids"):
-        MujocoBackend(
-            composed, [SimulatedRobot("dog", robot_model)] * 2, resend_tolerance=RESEND_TOLERANCE
-        )
-    backend = MujocoBackend(
-        composed, [SimulatedRobot("dog", robot_model)], resend_tolerance=RESEND_TOLERANCE
-    )
+        MujocoBackend(composed, [SimulatedRobot("dog", robot_model)] * 2, **PACING)
+    backend = MujocoBackend(composed, [SimulatedRobot("dog", robot_model)], **PACING)
     assert backend.usd == composed.usd
     # Its mount is a plain prim, so its base is the body the world frees, where the mount puts it.
     base = backend.model.body("dog/base")
@@ -296,7 +296,7 @@ def test_a_held_robot_stands_still_on_a_running_clock_until_commanded_then_moves
     backend = MujocoBackend(
         world,
         [SimulatedRobot("dog", robot_model, held_until_commanded=True)],
-        resend_tolerance=RESEND_TOLERANCE,
+        **PACING,
     )
     published = _Collect()
 
@@ -335,7 +335,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     backend = MujocoBackend(
         world,
         [SimulatedRobot("dog", robot_model, odom_frame="world")],
-        resend_tolerance=RESEND_TOLERANCE,
+        **PACING,
     )
     seen = _Collect()
     seen.offer(backend.frame())
@@ -403,9 +403,7 @@ def _with_a_driven_neck(usd: str, kp: float, kd: float, target: float) -> str:
 def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel) -> None:
     driven = UsdModel.from_layer(_with_a_driven_neck(robot_model.usd, 0.01, 0.001, 0.2))
     composed = _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": driven})
-    backend = MujocoBackend(
-        composed, [SimulatedRobot("dog", driven)], resend_tolerance=RESEND_TOLERANCE
-    )
+    backend = MujocoBackend(composed, [SimulatedRobot("dog", driven)], **PACING)
     assert backend.data.qpos[backend.model.joint("dog/neck").qposadr[0]] == pytest.approx(0.2)
     published = _Collect()
 

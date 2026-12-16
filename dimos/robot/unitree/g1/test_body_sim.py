@@ -32,6 +32,7 @@ from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
+from dimos.packages.sim2.modules.mujoco.module import MujocoSimConfig
 from dimos.packages.sim2.modules.odom_tf.module import OdomTf
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.sim import (
@@ -46,7 +47,21 @@ from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.utils.usd_utils.frames import applies_api
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
-SCENE = Path(__file__).parents[3] / "sim2" / "mujoco" / "assets" / "scene.usda"
+# The module's defaults, as a backend is built with them.
+PACING = {
+    name: MujocoSimConfig.model_fields[name].default
+    for name in ("speed", "max_burst_seconds", "resend_tolerance")
+}
+
+SCENE = (
+    Path(__file__).parents[3]
+    / "packages"
+    / "sim2"
+    / "modules"
+    / "view_sensor"
+    / "assets"
+    / "scene.usda"
+)
 MOUNT = "scene/g1"
 MOUNT_XYZ = (1.0, -2.0, 0.5)
 MOUNT_YAW = 0.7
@@ -118,7 +133,7 @@ def test_its_mount_holds_its_odom_and_the_odom_tf_its_body_with_the_pelvis_above
         1,
     )
     world = compose_usds([(scene, None), (fetched_usd(_providing_hardware_files(g1)), MOUNT)])
-    backend = MujocoBackend(world, [g1.simulated_robot()])
+    backend = MujocoBackend(world, [g1.simulated_robot()], **PACING)
     g1._world.apply(backend.frame())
     base = g1._world.entity(g1.namespace)
     assert base is not None and base.pose is not None and base.velocity is not None

@@ -81,8 +81,8 @@ class DimSimBackend:
         simulated: Iterable[SimulatedRobot] = (),
         *,
         timestep: float,
-        speed: float = 1.0,
-        max_burst_steps: int = 5,
+        speed: float,
+        max_burst_steps: int,
     ) -> None:
         from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 

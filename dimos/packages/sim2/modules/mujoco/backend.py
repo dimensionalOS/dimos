@@ -57,9 +57,9 @@ class MujocoBackend:
         self,
         usd: "UsdModel",
         simulated: Iterable[SimulatedRobot] = (),
-        speed: float = 1.0,
-        max_burst_seconds: float = 0.01,
         *,
+        speed: float,
+        max_burst_seconds: float,
         resend_tolerance: float,
     ) -> None:
         simulated = list(simulated)

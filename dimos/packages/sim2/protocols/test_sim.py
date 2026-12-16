@@ -159,7 +159,8 @@ def test_ticks_wait_for_the_first_frame_and_frames_are_stamped_in_wall_time() ->
 
     async def first_tick() -> float:
         ticking = asyncio.ensure_future(anext(aiter(mirror.ticks(1 / PERIOD))))
-        await asyncio.sleep(2 * PERIOD)
+        for _ in range(10):
+            await asyncio.sleep(0)
         assert not ticking.done(), "it ticked before the world had a frame"
         mirror.apply(writer.end_frame(0.0))
         return await ticking

@@ -30,6 +30,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.packages.sim2.environments.logistics.module import LOGISTICS
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
+from dimos.packages.sim2.modules.mujoco.module import MujocoSimConfig
 from dimos.packages.sim2.protocols.scene import scene_usd
 from dimos.packages.sim2.protocols.sim import compose_usds, read_actions
 from dimos.robot.unitree.go2.body_sim import GO2_BODY, GO2_JOINT_NAMES, Go2BodySim
@@ -37,6 +38,12 @@ from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import applies_api
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+# The module's defaults, as a backend is built with them.
+PACING = {
+    name: MujocoSimConfig.model_fields[name].default
+    for name in ("speed", "max_burst_seconds", "resend_tolerance")
+}
 
 _SPOT = "logistics/spawns/go2"
 
@@ -53,7 +60,7 @@ def _world(go2: Go2BodySim) -> MujocoBackend:
     served = usd_under_namespace(resolve_usd_assets(usd.usd, str(usd.asset_root)), _SPOT)
     room = resolve_usd_assets(scene_usd(LOGISTICS).usd, str(LOGISTICS.parent))
     world = compose_usds([(room, None), (served, _SPOT)])
-    return MujocoBackend(world, [go2.simulated_robot()])
+    return MujocoBackend(world, [go2.simulated_robot()], **PACING)
 
 
 def _step(backend: MujocoBackend, go2: Go2BodySim, seconds: float) -> None:

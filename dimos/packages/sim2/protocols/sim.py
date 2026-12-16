@@ -342,6 +342,7 @@ async def _sleep_until(due: float) -> None:
     """Until wall time ``due``, in short sleeps (macOS lets a background process's sleep overrun by several times its length), yielding to the loop at least once so a loop that is behind never starves the loop's other tasks."""
     await asyncio.sleep(0)
     while (remaining := due - time.time()) > 0:
+        # An eighth of what is left, so an overrun still ends near due; at least 0.5 ms (an eighth alone never arrives) and at most 0.5 s (a wall clock set back still wakes it soon).
         await asyncio.sleep(min(max(remaining / 8, 0.0005), 0.5))
 
 
@@ -350,11 +351,7 @@ async def wall_ticks(rate_hz: float) -> AsyncIterator[float]:
     period = 1.0 / rate_hz
     due = time.time()
     while True:
-        # Yielding at least once, so a step that is behind never starves the module's input handlers.
-        await asyncio.sleep(0)
-        # In short sleeps: macOS lets a background process's sleep overrun by several times its length.
-        while (remaining := due - time.time()) > 0:
-            await asyncio.sleep(min(max(remaining / 8, 0.0005), 0.5))
+        await _sleep_until(due)
         ticked = time.time()
         yield ticked
         due += period

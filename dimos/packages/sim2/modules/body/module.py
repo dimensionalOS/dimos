@@ -18,6 +18,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
 from functools import cached_property
+import time
 from typing import Any, ClassVar, cast
 
 import numpy as np
@@ -119,6 +120,7 @@ class SimBody(SimHardware):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._world = WorldMirror()
+        self._pose_due = 0.0
         self._gains = self._joint_gains()
         self._mount_inverse: NDArray[np.float64] | None = None
 
@@ -223,11 +225,9 @@ class SimBody(SimHardware):
             else await asyncio.to_thread(lambda: self._imu_in_body)
         )
         # Read on every frame of the world as it comes, so no timer (which macOS lets a background process oversleep) makes a reading late.
-        self._world.on_frame(lambda _: self._publish_reading(imu_in_body))
+        self._world.on_frame(lambda _: self._on_frame(imu_in_body))
         self._world.subscribe(self.world_observations, self.world.snapshot)
-        posing = asyncio.create_task(self._pose())
         yield
-        posing.cancel()
 
     async def handle_position_command(self, command: JointState) -> None:
         # Until the world shows this robot, it has no joints to command.
@@ -300,8 +300,12 @@ class SimBody(SimHardware):
             )
         )
 
-    async def _pose(self) -> None:
-        async for _ in self._world.ticks(self.config.tf_rate_hz):
+    def _on_frame(self, imu_in_body: NDArray[np.float64] | None) -> None:
+        self._publish_reading(imu_in_body)
+        # Its pose goes out at tf_rate_hz of wall time, on the first frame due.
+        now = time.time()
+        if now >= self._pose_due:
+            self._pose_due = max(self._pose_due + 1.0 / self.config.tf_rate_hz, now)
             self._publish_pose()
 
     def _publish_pose(self) -> None:
