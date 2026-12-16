@@ -586,11 +586,18 @@ class M20ControllerApi(CompositeResource):
 
     @rpc
     def status(self) -> dict[str, Any]:
-        """controller_report (state, fault, gait, runner, heights) plus dock_state and the batteries; {} fields before the first."""
+        """controller_report (state, fault, gait, runner, heights) plus dock_state, the batteries and the headlights as last set."""
         with self._state_lock:
             out = dict(self._status)
             out["dock"] = dict(self._dock_state)
             out["batteries"] = {k: dict(v) for k, v in self._battery.items()}
+            lights = self._lights
+        # basic_server's Led report: the fill lights as last sent on (back | front << 16), None before any
+        out["lights"] = (
+            None
+            if lights is None
+            else {"front": bool(lights.data >> 16), "back": bool(lights.data & 0xFFFF)}
+        )
         return out
 
     def _can_sequence(self, what: str) -> bool:

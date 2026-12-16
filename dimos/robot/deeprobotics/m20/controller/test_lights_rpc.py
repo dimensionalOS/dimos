@@ -50,8 +50,10 @@ class FakeController(M20ControllerApi, Module):
 def test_set_lights_packs_back_low_front_high_and_waits_for_the_controller() -> None:
     with FakeController(lights_timeout_s=0) as fake:
         fake.start()
+        assert fake.status()["lights"] is None
         assert fake.set_lights(True, False)
         assert fake.set_lights(False, True)
+        assert fake.status()["lights"] == {"front": False, "back": True}
         fake.reports = False
         assert not fake.set_lights(False, True), "an earlier echo of the same value doesn't count"
         assert fake.sent == [
