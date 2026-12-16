@@ -288,6 +288,29 @@ async def _ran_for(backend: MujocoBackend, published: _Collect, seconds: float) 
         await asyncio.sleep(backend.timestep)
 
 
+def test_a_stalled_loop_is_caught_up_not_dropped(
+    world: UsdModel, robot_model: UsdModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A loop held up for a few steps (an oversleep on a busy machine) costs no sim time; only a stall past the burst is dropped."""
+    from dimos.packages.sim2.modules.mujoco import backend as backend_module
+
+    backend = MujocoBackend(world, [SimulatedRobot("dog", robot_model)], **PACING)
+    wall = [100.0]
+    monkeypatch.setattr(backend_module.time, "monotonic", lambda: wall[0])
+    backend.step()
+    started = backend.data.time
+    # macOS oversleeps a 2.5 ms sleep by this much on a busy machine.
+    stall = 0.05
+    wall[0] += stall
+    backend.step()
+    assert backend.data.time - started == pytest.approx(stall, abs=backend.model.opt.timestep)
+    wall[0] += 10 * PACING["max_burst_seconds"]
+    backend.step()
+    assert backend.data.time - started == pytest.approx(
+        stall + PACING["max_burst_seconds"], abs=backend.model.opt.timestep
+    )
+
+
 def test_a_held_robot_stands_still_on_a_running_clock_until_commanded_then_moves(
     world: UsdModel, robot_model: UsdModel
 ) -> None:

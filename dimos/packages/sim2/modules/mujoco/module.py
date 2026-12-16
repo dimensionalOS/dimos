@@ -33,8 +33,8 @@ logger = setup_logger()
 
 class MujocoSimConfig(ModuleConfig):
     speed: float = 1.0
-    # Most sim time one step() catches up on; past it the world runs slower than real time instead of spiralling.
-    max_burst_seconds: float = 0.01
+    # Most sim time one step() catches up on; past it the world runs slower than real time instead of spiralling. A step costs a few percent of the sim time it covers, so this spans a stalled loop (an oversleep, a busy machine) rather than dropping it.
+    max_burst_seconds: float = 0.1
     # Least change in a body's or joint's state that is sent again, so a body resting on contacts isn't resent every step.
     resend_tolerance: float = 1e-6
 
