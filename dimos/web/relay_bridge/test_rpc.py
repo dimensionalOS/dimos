@@ -25,6 +25,7 @@ import pytest
 from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.protocol.rpc.rpc_utils import RemoteError
 from dimos.protocol.rpc.spec import WEB_CALL, Args, RPCClient, WebRpcCall
+from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge import rpc, rpc_codec
 from dimos.web.relay_bridge.protocol import (
     LIFECYCLE_METHODS,
@@ -146,6 +147,13 @@ async def answer(answers: asyncio.Queue[Answer]) -> Answer:
     return await asyncio.wait_for(answers.get(), 5.0)
 
 
+async def until(condition: Callable[[], bool]) -> None:
+    """Wait for something the executor thread does."""
+    async with timeout(5.0):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
 async def refusal(answers: asyncio.Queue[Answer]) -> tuple[str, str]:
     meta, payload = await answer(answers)
     assert payload == b""
@@ -160,8 +168,8 @@ async def test_a_declared_method_is_called_and_answered_once(bus: FakeRpc) -> No
     assert rpc_codec.loads(payload) == 6.0
     assert bus.calls == ["runs/1/modules/Arm/move"]
     # The answer came before the call returned its cancel function: it is dropped.
-    await asyncio.sleep(0.05)
-    assert (bus.cancelled, answers.qsize()) == (1, 0)
+    await until(lambda: bus.cancelled == 1)
+    assert answers.qsize() == 0
 
 
 async def test_the_robot_refuses_what_it_did_not_declare(bus: FakeRpc) -> None:
@@ -285,11 +293,15 @@ async def test_a_native_process_that_went_away_leaves_the_outcome_unknown(bus: F
 async def test_no_answer_in_time_is_unknown_and_final(
     bus: FakeRpc, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rpc, "RPC_TIMEOUT_S", 0.05)
     calls = handler(bus, allow_all=True)
     answers = ask(calls, "Arm.blob")
+    await until(lambda: len(bus.held) == 1)
+    # Only now does the time run out, however long the call took to get here.
+    loop = asyncio.get_running_loop()
+    now = loop.time
+    monkeypatch.setattr(loop, "time", lambda: now() + rpc.RPC_TIMEOUT_S)
     assert await refusal(answers) == ("unknown", "timeout")
-    assert bus.cancelled == 1
+    await until(lambda: bus.cancelled == 1)
     # The module answers after all: the page already has its one answer.
     bus.held[0](b"late")
     await asyncio.sleep(0.05)
@@ -329,8 +341,7 @@ async def test_a_busy_bridge_and_a_repeated_id_are_refused(
         "duplicate_request",
     )
     assert await refusal(ask(calls, "Arm.blob", call_id="7/c-3")) == ("rejected", "busy")
-    while len(bus.held) < 2:
-        await asyncio.sleep(0.01)
+    await until(lambda: len(bus.held) == 2)
     for held in bus.held:
         held(b"ok")
     for answers in (first, second):
@@ -366,10 +377,8 @@ async def test_a_frame_without_an_id_is_dropped_and_close_ends_the_rest(bus: Fak
     calls = handler(bus, allow_all=True)
     assert ask(calls, "Arm.move", call_id="").qsize() == 0
     answers = ask(calls, "Arm.blob")
-    while not bus.held:
-        await asyncio.sleep(0.01)
-    await asyncio.sleep(0.05)  # the cancel function reached the loop
+    await until(lambda: len(bus.held) == 1)
     calls.close()
     bus.held[0](b"late")
-    await asyncio.sleep(0.05)
-    assert (answers.qsize(), bus.cancelled) == (0, 1)
+    await until(lambda: bus.cancelled == 1)
+    assert answers.qsize() == 0
