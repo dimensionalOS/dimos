@@ -112,6 +112,11 @@ class build_py(_build_py):
     def run(self):
         super().run()
         if not getattr(self, "editable_mode", False):
+            # The gateway reads its API version from Desktop's app manifest.
+            # A wheel has no repository root. Ship the same file next to the reader.
+            gateway = Path(self.build_lib) / "experimental" / "gateway"
+            self.mkpath(str(gateway))
+            self.copy_file(str(Path(__file__).parent / "dimos.yaml"), str(gateway / "dimos.yaml"))
             self._copy_relay_dist()
 
     def _copy_relay_dist(self):

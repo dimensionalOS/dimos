@@ -26,7 +26,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.utils.deno import ensure_deno
-from experimental.gateway import launches
+from experimental.gateway import catalog, launches, msgs
 from experimental.gateway.routes import catalog as catalog_routes
 from experimental.gateway.state import State
 
@@ -72,7 +72,7 @@ def test_a_blueprints_and_its_modules_source(
     assert client.get("/catalog/modules/x.Mapper/source?blueprint=demo").status_code == 200
     assert client.get("/catalog/modules/other/source?blueprint=demo").status_code == 404
     listed = [{"name": "the-mapper", "class": "x.Mapper"}]
-    monkeypatch.setattr(catalog_routes.catalog, "modules", lambda cache, notes=None: listed)
+    monkeypatch.setattr(catalog, "modules", lambda cache, notes=None: listed)
     assert client.get("/catalog/modules/the-mapper/source?blueprint=demo").status_code == 200
     assert client.get("/catalog/blueprints/nope/source").status_code == 404
     picked = client.get("/catalog/blueprints/demo?fields=modules.name").json()
@@ -129,6 +129,18 @@ def test_login_page_calls_only_gateway_routes(client: TestClient) -> None:
         ("delete", "/cloud/login"),
     } <= calls
     assert [call for call in calls if call[0] not in paths.get(call[1], {})] == []
+
+
+def test_decoder_cache_key_tracks_external_sdk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decoder = tmp_path / "lcm.ts"
+    decoder.write_bytes(msgs.sdk_decoder().read_bytes())
+    original = msgs.sources_hash()
+    monkeypatch.setattr(msgs, "sdk_decoder", lambda: decoder)
+    assert msgs.sources_hash() == original
+    decoder.write_text("// replaced decoder")
+    assert msgs.sources_hash() != original
 
 
 def test_msgs_js_is_cached_and_decodes_what_python_encodes(

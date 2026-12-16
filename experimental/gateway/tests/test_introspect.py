@@ -14,6 +14,7 @@
 
 import asyncio
 import base64
+from dataclasses import dataclass
 from io import StringIO
 import json
 from pathlib import Path
@@ -293,6 +294,26 @@ class NeedsArgs(Module):
     @classmethod
     def blueprint(cls, **kwargs):  # type: ignore[no-untyped-def, override]
         return super().blueprint(**{"must": kwargs["must"]})
+
+
+def test_nested_sensor_range_does_not_break_the_blueprint_response() -> None:
+    @dataclass
+    class Camera:
+        max_depth_m: float = float("inf")
+        min_depth_m: float = 0.0
+        default: float = float("-inf")
+
+    schema = introspect.field_schema(list[Camera])
+    assert schema is not None
+    json.dumps(schema, allow_nan=False)
+    depth = schema["$defs"]["Camera"]["properties"]
+    assert depth["max_depth_m"]["type"] == "number"
+    assert "default" not in depth["max_depth_m"]
+    assert depth["min_depth_m"]["default"] == 0.0
+    assert "default" not in depth["default"]
+    assert Camera().max_depth_m == float("inf")
+    assert not introspect.json_safe(float, float("inf"))
+    json.dumps(introspect.jsonable(float("inf")), allow_nan=False)
 
 
 def test_config_fields_are_read_without_launches_and_its_newer_dimos_imports(

@@ -199,7 +199,7 @@ def jsonable(value: Any) -> Any:
         return re.sub(r" at 0x[0-9a-fA-F]+", "", str(unencodable))
 
     try:
-        return json.loads(json.dumps(value, default=text))
+        return json.loads(json.dumps(value, default=text, allow_nan=False))
     except (TypeError, ValueError):
         return text(repr(value))
 
@@ -418,6 +418,19 @@ def choices(kind: Any) -> list[Any] | None:
 def field_schema(kind: Any) -> dict[str, Any] | None:
     from pydantic import BaseModel, TypeAdapter
     from pydantic.errors import PydanticUserError
+    from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
+    from pydantic_core import core_schema
+
+    class CatalogSchema(GenerateJsonSchema):
+        def default_schema(self, schema: core_schema.WithDefaultSchema) -> JsonSchemaValue:
+            # Infinity is a valid unbounded camera range but invalid in an HTTP
+            # response. Drop the annotation only, preserving the field and type.
+            result = super().default_schema(schema)
+            try:
+                json.dumps(result.get("default"), allow_nan=False)
+            except ValueError:
+                del result["default"]
+            return result
 
     def has_model(annotation: Any) -> bool:
         if isinstance(annotation, type) and issubclass(annotation, BaseModel):
@@ -427,7 +440,9 @@ def field_schema(kind: Any) -> dict[str, Any] | None:
     if has_model(kind):
         return None
     try:
-        return TypeAdapter(kind).json_schema()
+        schema = TypeAdapter(kind).json_schema(schema_generator=CatalogSchema)
+        json.dumps(schema, allow_nan=False)
+        return schema
     except (PydanticUserError, TypeError, ValueError):
         return None
 
@@ -437,7 +452,7 @@ def json_safe(kind: Any, value: Any) -> bool:
     from pydantic.errors import PydanticUserError
 
     try:
-        json.dumps(TypeAdapter(kind).dump_python(value, mode="json"))
+        json.dumps(TypeAdapter(kind).dump_python(value, mode="json"), allow_nan=False)
         return True
     except (PydanticUserError, TypeError, ValueError):
         return False

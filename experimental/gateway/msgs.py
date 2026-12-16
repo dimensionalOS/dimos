@@ -224,7 +224,10 @@ def bundle_js(ts_text: str) -> str:
 
 def sources_hash() -> str:
     digest = hashlib.sha256()
-    sources = [Path(__file__), RUNTIME_FILE, sdk_decoder(), DIMOS_DIR / "web" / "lcm_codec.py"]
+    # The SDK may be selected outside this checkout, or found via the real
+    # path of a symlinked virtualenv. Hash it under a stable logical name.
+    digest.update(b"\0sdk/src/decoders/lcm.ts\0" + sdk_decoder().read_bytes())
+    sources = [Path(__file__), RUNTIME_FILE, DIMOS_DIR / "web" / "lcm_codec.py"]
     messages = sorted((DIMOS_DIR / "msgs").rglob("*.py"))  # includes the generated msgs/raw
     for path in sources + messages:
         digest.update(f"\0{path.relative_to(DIMOS_DIR.parent)}\0".encode() + path.read_bytes())

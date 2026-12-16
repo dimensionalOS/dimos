@@ -27,7 +27,10 @@ import yaml
 if TYPE_CHECKING:
     from experimental.gateway.state import State
 
-DIMOS_YAML = Path(__file__).resolve().parents[2] / "dimos.yaml"
+# Only the wheel has a package-local copy. Source and editable builds use the
+# checked-in manifest, including during schema generation.
+_PACKAGED = Path(__file__).resolve().with_name("dimos.yaml")
+DIMOS_YAML = _PACKAGED if _PACKAGED.is_file() else _PACKAGED.parents[2] / "dimos.yaml"
 # provides' operations and its components sit at these indents; what's generated is rewritten whole each time
 INDENT = {"operation": 6, "responses": 8, "components": 2}
 OPERATION = re.compile(rf"^ {{{INDENT['operation']}}}(get|post|put|patch|delete):\s*$")
@@ -97,6 +100,8 @@ def main(argv: list[str]) -> int:
     new = generated(text, openapi())
     if "--check" in argv:
         return int(new != text)
+    if DIMOS_YAML == _PACKAGED:
+        raise SystemExit("Regenerate dimos.yaml from the source checkout")
     DIMOS_YAML.write_text(new)
     return 0
 

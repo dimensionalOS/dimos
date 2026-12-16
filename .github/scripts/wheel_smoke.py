@@ -25,11 +25,14 @@ import json
 from pathlib import Path
 import urllib.request
 
+import yaml
+
 from dimos.navigation.go2.replanning_a_star.min_cost_astar_ext import (
     min_cost_astar_cpp,  # noqa: F401
 )
 from dimos.web.relay_bridge import locate
 from dimos.web.relay_bridge.relay_process import RelayProcess
+from experimental.gateway.provides import DIMOS_YAML
 
 REQUIRED = (
     "deno.json",
@@ -46,6 +49,11 @@ RELAY_READY_TIMEOUT_S = 120.0
 
 
 def main() -> None:
+    # The full gateway imports the optional web extra. The manifest reader
+    # must work with just the dependencies used for the wheel smoke test.
+    manifest = yaml.safe_load(DIMOS_YAML.read_text())
+    if DIMOS_YAML.parent.name != "gateway" or not manifest["provides"]["info"]["version"]:
+        raise SystemExit("The installed DimOS gateway needs its packaged dimos.yaml")
     dist = Path(locate.__file__).resolve().parent / "_relay_dist"
     for rel in REQUIRED:
         if not (dist / rel).is_file():
