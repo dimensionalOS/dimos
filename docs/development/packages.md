@@ -77,6 +77,10 @@ packages/dimos-<name>/
 path. An older package keeps the root it has today, such as `dimos/robot/unitree/` for
 `dimos-unitree`. Its role folders go below that root.
 
+`docs/` holds the pages about the package. The docs site lays it over the root `docs/`, so
+a page is on the site at its path below this folder. See
+[Writing Docs](/docs/development/writing_docs.md).
+
 ## Role folders
 
 New code goes below a folder named after what it defines (rule 13). The
