@@ -295,10 +295,12 @@ Without `UV_PROJECT_ENVIRONMENT` the sync removes every other package from your 
   the whole workspace.
 - The job has the dataset download limit of the `tests` job. A test that needs a large
   dataset fails in both.
-- The root tree `dimos/` is on disk, but not installed, so a test cannot import it. A
-  subprocess that a test starts in the repository root with `python -c` or `python -m` can,
-  because Python puts the current folder on its path. A test can also read a file of
-  another package by its path. The job sees neither while the root tree exists.
+- The job deletes the root tree `dimos/` from its checkout before the tests. With the tree
+  on disk, as after the commands above, a test still cannot import it, because it is not
+  installed. But a subprocess that a test starts in the repository root with `python -c` or
+  `python -m` can, because Python puts the current folder on its path. A test can also read
+  a file of another package by its path. To find those, run the commands in a spare clone
+  and delete `dimos/` there.
 
 ## Tests
 
