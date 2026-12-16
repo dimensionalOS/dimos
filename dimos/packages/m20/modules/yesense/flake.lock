@@ -1,0 +1,202 @@
+{
+  "nodes": {
+    "dimos-sim2-imu": {
+      "inputs": {
+        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor",
+        "lib": [
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../../../sim2/modules/imu",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../../sim2/modules/imu",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "dimos-sim2-messages": {
+      "inputs": {
+        "lib": [
+          "dimos-sim2-imu",
+          "dimos-sim2-view-sensor",
+          "dimos-sim2-protocols",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../messages",
+        "type": "path"
+      },
+      "original": {
+        "path": "../messages",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2-imu",
+        "dimos-sim2-view-sensor",
+        "dimos-sim2-protocols"
+      ]
+    },
+    "dimos-sim2-protocols": {
+      "inputs": {
+        "dimos-sim2-messages": "dimos-sim2-messages",
+        "lib": [
+          "dimos-sim2-imu",
+          "dimos-sim2-view-sensor",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2-imu",
+        "dimos-sim2-view-sensor"
+      ]
+    },
+    "dimos-sim2-view-sensor": {
+      "inputs": {
+        "dimos-sim2-protocols": "dimos-sim2-protocols",
+        "lib": [
+          "dimos-sim2-imu",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../view_sensor",
+        "type": "path"
+      },
+      "original": {
+        "path": "../view_sensor",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2-imu"
+      ]
+    },
+    "flake-utils": {
+      "inputs": {
+        "systems": "systems"
+      },
+      "locked": {
+        "lastModified": 1731533236,
+        "narHash": "sha256-l0KFg5HjrsfsO/JpG+r7fRrqm12kzFHyUHqHCVpMMbI=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
+    "lcm": {
+      "inputs": {
+        "flake-utils": "flake-utils",
+        "nixpkgs": [
+          "lib",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1785413335,
+        "narHash": "sha256-a06uhl+Io0gc84MePznhDXb9ZYaaRVjErgCAjJx7kqY=",
+        "owner": "dimensionalOS",
+        "repo": "lcm",
+        "rev": "553171ca967d7c4e6c60a68235161d5be137d269",
+        "type": "github"
+      },
+      "original": {
+        "owner": "dimensionalOS",
+        "repo": "lcm",
+        "type": "github"
+      }
+    },
+    "lib": {
+      "inputs": {
+        "lcm": "lcm",
+        "nixpkgs": "nixpkgs",
+        "pyproject-nix": "pyproject-nix"
+      },
+      "locked": {
+        "path": "../../../nix",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../../nix",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1765186076,
+        "narHash": "sha256-hM20uyap1a0M9d344I692r+ik4gTMyj60cQWO+hAYP8=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "addf7cf5f383a3101ecfba091b98d0a1263dc9b8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "addf7cf5f383a3101ecfba091b98d0a1263dc9b8",
+        "type": "github"
+      }
+    },
+    "pyproject-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "lib",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1793820880,
+        "narHash": "sha256-NUMabnvaL/0Ah9WM9pBMXEp+dQjMSYjezZ/fNjXouLQ=",
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "rev": "d43f0e74444c1f266c640fc49ce6ce6fb69d33c3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "dimos-sim2-imu": "dimos-sim2-imu",
+        "lib": "lib"
+      }
+    },
+    "systems": {
+      "locked": {
+        "lastModified": 1681028828,
+        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
+        "owner": "nix-systems",
+        "repo": "default",
+        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-systems",
+        "repo": "default",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
