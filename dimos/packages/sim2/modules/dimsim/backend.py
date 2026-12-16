@@ -87,7 +87,6 @@ class DimSimBackend:
         from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
         self._pxr = pxr = load_pxr()
-        self.usd = usd.usd
         self._timestep = timestep
         self._speed = speed
         self._max_burst_steps = max_burst_steps
@@ -149,7 +148,7 @@ class DimSimBackend:
         with self._frame_lock:
             return self.world.snapshot()
 
-    def step(self) -> tuple[float, WorldObservations]:
+    def step(self) -> WorldObservations:
         """Catch the world up to real time (times ``speed``), at most ``max_burst_steps`` at once."""
         self._apply_pending()
         steps = int(
@@ -161,7 +160,7 @@ class DimSimBackend:
             # A world that fell behind stamps its frames on wall time again.
             self.world.rebase(self._time + steps * self._timestep)
         if steps < 1:
-            return self._time, self.frame()
+            return self.frame()
         return self._advance(steps)
 
     def restart_clock(self) -> None:
@@ -169,7 +168,8 @@ class DimSimBackend:
         self._started = time.monotonic() - self._time / self._speed
         self.world.rebase(self._time)
 
-    def advance(self, steps: int = 1) -> tuple[float, WorldObservations]:
+    def advance(self, steps: int = 1) -> WorldObservations:
+        """``steps`` steps now, whatever the wall clock says: how a test steps the world exactly."""
         self._apply_pending()
         return self._advance(steps)
 
@@ -190,9 +190,9 @@ class DimSimBackend:
     def __del__(self) -> None:
         self.close()
 
-    def _advance(self, steps: int) -> tuple[float, WorldObservations]:
+    def _advance(self, steps: int) -> WorldObservations:
         self._publish(self._call({"op": "step", "steps": steps}))
-        return self._time, self.frame()
+        return self.frame()
 
     def _call(self, request: dict[str, Any]) -> dict[str, Any]:
         assert self._world.stdin is not None and self._world.stdout is not None

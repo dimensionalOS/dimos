@@ -147,7 +147,11 @@ def test_a_livox_cloud_cast_slower_than_its_stamp_tolerance_is_dropped_and_warne
     monkeypatch.setattr(sim_protocol.logger, "warning", warned.append)
     world_clock = _World()
     # Wall time is the world's own time, which a cast takes a second of.
-    monkeypatch.setattr(sim_protocol, "time", SimpleNamespace(time=lambda: world_clock.time))
+    monkeypatch.setattr(
+        sim_protocol,
+        "time",
+        SimpleNamespace(time=lambda: world_clock.time, monotonic=lambda: world_clock.time),
+    )
     try:
         run = _run(livox, "_scan", "lidar", monkeypatch, world=world_clock)
     finally:

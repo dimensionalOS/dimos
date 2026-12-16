@@ -34,9 +34,14 @@ from dimos.robot.assets.model import UsdModel
 from dimos.spec import perception
 
 
-def _camera_usd(mass_kg: float, size_m: tuple[float, float, float]) -> UsdModel:
-    """Its body (x forward) with its mass and a box its size, the optical frame on it (z forward, x right, y down) as a plain prim, and a USD camera looking down its +x."""
+def _camera_usd(
+    mass_kg: float, size_m: tuple[float, float, float], fovy: float, aspect: float
+) -> UsdModel:
+    """Its body (x forward) with its mass and a box its size, the optical frame on it (z forward, x right, y down) as a plain prim, and a USD camera looking down its +x with its field of view."""
     depth, width, height = size_m
+    # Only the lens's ratios to its aperture matter; 24 mm tall is a 35 mm film frame's.
+    vertical_aperture = 24.0
+    focal_length = vertical_aperture / 2 / math.tan(math.radians(fovy) / 2)
     return UsdModel.from_layer(f"""#usda 1.0
 (defaultPrim = "sim_camera")
 def Xform "sim_camera" {{
@@ -53,9 +58,9 @@ def Xform "sim_camera" {{
             quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
             uniform token[] xformOpOrder = ["xformOp:orient"]
             def Camera "optics" {{
-                float focalLength = 20.784609
-                float horizontalAperture = 32
-                float verticalAperture = 24
+                float focalLength = {focal_length}
+                float horizontalAperture = {vertical_aperture * aspect}
+                float verticalAperture = {vertical_aperture}
                 float3 xformOp:rotateXYZ = (180, 0, 0)
                 uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
             }}
@@ -70,7 +75,7 @@ class SimCameraConfig(SimSensorConfig):
     mass_kg: float = 0.072
     size_m: tuple[float, float, float] = (0.025, 0.09, 0.025)
 
-    # Its USD (the inherited, required usd field) is built from its mass and size unless given; its images are drawn from fovy, width and height, never from its lens.
+    # Its USD (the inherited, required usd field) is built from its mass, size, fovy and shape unless given; its images are drawn from fovy, width and height, never from its lens.
     @model_validator(mode="before")
     @classmethod
     def _camera_body(cls, data: Any) -> Any:
@@ -78,7 +83,11 @@ class SimCameraConfig(SimSensorConfig):
             fields = cls.model_fields
             mass = data.get("mass_kg", fields["mass_kg"].default)
             size = data.get("size_m", fields["size_m"].default)
-            data = {**data, "usd": _camera_usd(mass, tuple(size))}
+            fovy = data.get("fovy", fields["fovy"].default)
+            aspect = data.get("width", fields["width"].default) / data.get(
+                "height", fields["height"].default
+            )
+            data = {**data, "usd": _camera_usd(mass, tuple(size), fovy, aspect)}
         return data
 
     # Its optical frame, which its images and camera_info are in.

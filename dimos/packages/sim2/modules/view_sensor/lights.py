@@ -28,8 +28,10 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-def apply_lights(spec: mujoco.MjSpec, scene: Path, quality: RenderQuality = RenderQuality()) -> int:
-    """Light `spec` with the lights its stage authors; the number of MuJoCo lights added."""
+def apply_lights(
+    spec: mujoco.MjSpec, scene: Path, quality: RenderQuality = RenderQuality()
+) -> None:
+    """Light `spec` with the lights its stage authors."""
     from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
@@ -37,7 +39,7 @@ def apply_lights(spec: mujoco.MjSpec, scene: Path, quality: RenderQuality = Rend
 
     stage = pxr.Usd.Stage.Open(str(scene))
     if stage is None:
-        return 0
+        return
     lights = [
         prim
         for prim in stage.Traverse()
@@ -45,7 +47,7 @@ def apply_lights(spec: mujoco.MjSpec, scene: Path, quality: RenderQuality = Rend
         and pxr.UsdGeom.Imageable(prim).ComputeVisibility() != pxr.UsdGeom.Tokens.invisible
     ]
     if not lights:
-        return 0
+        return
     meters = pxr.UsdGeom.GetStageMetersPerUnit(stage)
     bounds = (
         pxr.UsdGeom.BBoxCache(pxr.Usd.TimeCode.Default(), [pxr.UsdGeom.Tokens.default_])
@@ -112,7 +114,6 @@ def apply_lights(spec: mujoco.MjSpec, scene: Path, quality: RenderQuality = Rend
     if added:
         # Blender has no headlight, so a stage that brings its own lights turns MuJoCo's off.
         spec.visual.headlight.active = 0
-    return added
 
 
 def dome_sky(scene: Path) -> NDArray[np.float32] | None:

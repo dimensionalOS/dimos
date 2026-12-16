@@ -192,14 +192,12 @@ class Entity:
     # Linear then angular, world axes, at the body's origin; acceleration without gravity.
     velocity: NDArray[np.float64] | None = None
     acceleration: NDArray[np.float64] | None = None
-    # The ts of pose, nanoseconds.
-    ts: int = 0
     # A joint's position, velocity, effort.
     joint: NDArray[np.float64] | None = None
 
-    def _move(self, state: Sequence[Sequence[float]], ts: int) -> None:
+    def _move(self, state: Sequence[Sequence[float]]) -> None:
         pose, velocity, acceleration = (np.array(part, dtype=np.float64) for part in state)
-        self.pose, self.velocity, self.acceleration, self.ts = pose, velocity, acceleration, ts
+        self.pose, self.velocity, self.acceleration = pose, velocity, acceleration
 
 
 class WorldMirror:
@@ -210,7 +208,6 @@ class WorldMirror:
         self.ts = 0
         self.entities: dict[int, Entity] = {}
         self.ids: dict[str, int] = {}
-        self.received: list[tuple[int, str, Any]] = []
         self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
         self._listeners: list[Callable[[WorldMirror], None]] = []
         self._snapshot: Callable[[], dict[str, Any]] | None = None
@@ -227,17 +224,17 @@ class WorldMirror:
         if self._snapshot is None or (self.entities and mentioned <= self.entities.keys()):
             return
         snapshot = self._snapshot()
-        self._load(snapshot["entities"], snapshot["ts"])
+        self._load(snapshot["entities"])
         if snapshot["frame"] > self.frame:
             self.frame, self.ts, self.time = snapshot["frame"], snapshot["ts"], snapshot["ts"] / 1e9
 
-    def _load(self, entities: dict[int, dict[str, Any]], ts: int) -> None:
+    def _load(self, entities: dict[int, dict[str, Any]]) -> None:
         for entity_id, state in entities.items():
             entity = self.entities.setdefault(entity_id, Entity(state[PATH]))
             self.ids[state[PATH]] = entity_id
             entity.cbor.update({k: v for k, v in state.items() if k not in (_BODY, _JOINT)})
             if _BODY in state:
-                entity._move(state[_BODY], ts)
+                entity._move(state[_BODY])
             if _JOINT in state:
                 entity.joint = np.array(state[_JOINT])
 
@@ -248,7 +245,7 @@ class WorldMirror:
         with self.lock:
             if self.frame or not snapshot["frame"]:
                 return
-            self._load(snapshot["entities"], snapshot["ts"])
+            self._load(snapshot["entities"])
             self.frame, self.ts, self.time = snapshot["frame"], snapshot["ts"], snapshot["ts"] / 1e9
             waiters, self._waiters = self._waiters, []
         for loop, future in waiters:
@@ -266,9 +263,6 @@ class WorldMirror:
                 self._apply_frame(message)
             elif self.frame == before:
                 return
-            else:
-                # Caught up to a snapshot, which says what is, not what this frame changed.
-                self.received = []
             waiters, self._waiters = self._waiters, []
         for loop, future in waiters:
             loop.call_soon_threadsafe(_resolve, future)
@@ -276,7 +270,6 @@ class WorldMirror:
             listener(self)
 
     def _apply_frame(self, message: WorldObservations) -> None:
-        self.received = []
         for item in message.cbor_key_values:
             value = cbor2.loads(bytes(item.value))
             if item.key == PATH:
@@ -285,11 +278,10 @@ class WorldMirror:
             entity = self.entities.get(item.entity_id)
             if entity is not None:
                 entity.cbor[item.key] = value
-            self.received.append((item.entity_id, item.key, value))
         for item in message.body_states:
             entity = self.entities.get(item.entity_id)
             if entity is not None:
-                entity._move((item.pose, item.velocity, item.acceleration), message.ts)
+                entity._move((item.pose, item.velocity, item.acceleration))
         for item in message.joint_states:
             entity = self.entities.get(item.entity_id)
             if entity is not None:
@@ -329,33 +321,32 @@ class WorldMirror:
         """Wall times ``rate_hz`` apart, from its first frame of the world on."""
         period = 1.0 / rate_hz
         await self.ready()
-        due = time.time()
+        due = time.monotonic()
         while True:
             await _sleep_until(due)
-            ticked = time.time()
-            yield ticked
+            ticked = time.monotonic()
+            yield time.time()
             # A tick that came late (busy, or a sleep that overran) skips what it missed, and none comes within a period of it.
-            due = max(due + period, ticked + period, time.time())
+            due = max(due + period, ticked + period, time.monotonic())
 
 
 async def _sleep_until(due: float) -> None:
-    """Until wall time ``due``, in short sleeps (macOS lets a background process's sleep overrun by several times its length), yielding to the loop at least once so a loop that is behind never starves the loop's other tasks."""
+    """Until monotonic time ``due``, in short sleeps (macOS lets a background process's sleep overrun by several times its length), yielding to the loop at least once so a loop that is behind never starves the loop's other tasks."""
     await asyncio.sleep(0)
-    while (remaining := due - time.time()) > 0:
-        # An eighth of what is left, so an overrun still ends near due; at least 0.5 ms (an eighth alone never arrives) and at most 0.5 s (a wall clock set back still wakes it soon).
-        await asyncio.sleep(min(max(remaining / 8, 0.0005), 0.5))
+    while (remaining := due - time.monotonic()) > 0:
+        # An eighth of what is left, so an overrun still ends near due; at least 0.5 ms, since an eighth alone never arrives.
+        await asyncio.sleep(max(remaining / 8, 0.0005))
 
 
 async def wall_ticks(rate_hz: float) -> AsyncIterator[float]:
     """Wall times ``rate_hz`` apart, each on its due time; one more than a period late skips what it missed."""
     period = 1.0 / rate_hz
-    due = time.time()
+    due = time.monotonic()
     while True:
         await _sleep_until(due)
-        ticked = time.time()
-        yield ticked
+        yield time.time()
         due += period
-        late = time.time() - due
+        late = time.monotonic() - due
         if late >= 0:
             # On to the next tick of its schedule, skipping the ones it missed.
             due += math.ceil(late / period) * period

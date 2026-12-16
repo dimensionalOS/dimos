@@ -282,7 +282,6 @@ def write_choice_notes() -> list[str]:
     from dimos.robot.all_blueprints import all_blueprints
     from dimos.robot.get_all_blueprints import get_by_name
     from experimental.gateway import annotations as annotation_file
-    from experimental.gateway.introspect import unregistered_external_names
 
     entries = {
         name: blueprint
@@ -290,7 +289,7 @@ def write_choice_notes() -> list[str]:
         for name, blueprint in robot["blueprints"].items()
     }
     notes, missing = {}, []
-    for name in sorted([*all_blueprints, *unregistered_external_names()]):
+    for name in sorted(all_blueprints):
         try:
             tree = describe(name, get_by_name(name))
         except ImportError:

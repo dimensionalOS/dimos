@@ -46,7 +46,6 @@ logger = setup_logger()
 _SINGLE_DOF = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
 
 
-# Where to write the world before it is stepped, when set (off by default: a dump of a scene is 150 MB).
 def _xyzw(wxyz: np.ndarray) -> list[float]:
     w, x, y, z = wxyz
     return [float(x), float(y), float(z), float(w)]
@@ -66,7 +65,6 @@ class MujocoBackend:
         self._speed = speed
         self._max_burst_seconds = max_burst_seconds
         self._resend_tolerance = resend_tolerance
-        self.usd = usd.usd
         # MuJoCo ignores UsdPhysics drives, so a robot authored with them is respelled as mjc servos.
         self._scene_layer = usd_layer(usd, transform=usd_with_mjc_servos)
         self._robots = {robot.robot_id: robot for robot in simulated}
@@ -83,7 +81,8 @@ class MujocoBackend:
         self._sent_joints: dict[str, np.ndarray] = {}
         self._refusals: list[tuple[str, str]] = []
         self._servo_lookup: dict[tuple[str, tuple[str, ...]], tuple[np.ndarray, np.ndarray]] = {}
-        self._started = time.monotonic()
+        # Set on the first step, which rebases.
+        self._started: float
         self._rebase = True
         self._reset()
 
@@ -92,13 +91,9 @@ class MujocoBackend:
         """Wall seconds between steps at this speed."""
         return float(self.model.opt.timestep) / self._speed
 
-    def step(
-        self, actions: Sequence[Action] = (), hold: bool = False
-    ) -> tuple[float, WorldObservations]:
+    def step(self, hold: bool = False) -> WorldObservations:
         """Catch the world up to real time; held, only its clock runs and nothing in it moves."""
         model, data = self.model, self.data
-        if actions:
-            self.apply(actions)
         self._apply_pending()
         # A world that waited or dropped time to catch up stamps its frames on wall time again.
         rebased = self._rebase
@@ -120,7 +115,7 @@ class MujocoBackend:
                 mujoco.mj_step(model, data)
         if rebased:
             self.world.rebase(float(data.time))
-        return float(data.time), self.frame()
+        return self.frame()
 
     def apply(self, actions: Sequence[Action]) -> None:
         with self._lock:

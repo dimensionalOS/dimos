@@ -86,7 +86,8 @@ def composed() -> Path:
 def _view(
     composed: Path, kind: Literal["camera", "lidar", "imu"] = "lidar", frame: str = "dog/lidar"
 ) -> WorldView:
-    return open_view(composed, ["dog"], SensorMount(kind, frame, frame))
+    fovy = 60.0 if kind == "camera" else None
+    return open_view(composed, ["dog"], SensorMount(kind, frame, frame, fovy))
 
 
 class _World:
@@ -212,7 +213,8 @@ def test_only_a_camera_view_loads_the_textures_and_a_lidar_still_sees_the_textur
     scene = tmp_path / "textured.xml"
     scene.write_text(_TEXTURED)
     lidar = cast("MujocoView", open_view(scene, mount=SensorMount("lidar", "world", "lidar")))
-    camera = cast("MujocoView", open_view(scene, mount=SensorMount("camera", "world", "eye")))
+    eye = SensorMount("camera", "world", "eye", fovy=60.0)
+    camera = cast("MujocoView", open_view(scene, mount=eye))
     distance, _ = lidar.raycaster((0,)).cast(np.zeros(3), np.array([[1.0, 0.0, 0.0]]), 10.0)
     assert lidar.model.tex_data.size < camera.model.tex_data.size
     assert distance[0] == pytest.approx(2.0)

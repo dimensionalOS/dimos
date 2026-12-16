@@ -1,6 +1,6 @@
 package world_msgs;
 
-// Set one key of an entity's CBOR data; what it does is the sim's (a kinematic base's "base_velocity").
+// Set one key of an entity's CBOR data, which the world then reports in its frames.
 struct CborKeyValueCommand {
     // 0 is the world.
     int64_t entity_id;

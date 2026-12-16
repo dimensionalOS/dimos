@@ -41,13 +41,18 @@ def Xform "sim_l1" {
     def Xform "l1_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
 }
 """)
+    # Seconds between voxel maps sent; another firmware's rate would change it.
     period: float = 0.13
+    # The L1 datasheet's point rate and range; a different lidar would change them.
     points_per_second: float = 21_600.0
     max_range: float = 30.0
+    # The map's voxel size and half width (cells each side of the robot), and the band of heights it keeps, relative to the robot; a consumer wanting a finer or larger map would change them.
     cell: float = 0.05
     half_width_cells: int = 64
     z_range: tuple[float, float] = (-0.6, 1.3)
+    # The MuJoCo geom groups its rays hit: 0 (the default) and 3 (collision shapes, by MuJoCo's convention).
     geom_groups: tuple[int, ...] = (0, 3)
+    # Seeds the random ray directions, so a run can be repeated.
     seed: int = 0
 
 

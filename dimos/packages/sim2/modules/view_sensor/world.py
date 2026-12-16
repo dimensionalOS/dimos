@@ -64,19 +64,14 @@ def _sliding_friction(layer: Path) -> dict[str, float]:
     return {path: materials[material] for path, material in bound.items() if material in materials}
 
 
-def _apply_sliding_friction(spec: mujoco.MjSpec, layer: Path) -> int:
+def _apply_sliding_friction(spec: mujoco.MjSpec, layer: Path) -> None:
     """Give every geom the friction its layer declares. A geom MuJoCo named by prim path."""
     friction = _sliding_friction(layer)
-    if not friction:
-        return 0
-    applied = 0
     for geom in spec.geoms:
         wanted = friction.get(geom.name)
         if wanted is None or wanted == geom.friction[0]:
             continue
         geom.friction = (wanted, geom.friction[1], geom.friction[2])
-        applied += 1
-    return applied
 
 
 def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:

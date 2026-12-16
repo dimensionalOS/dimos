@@ -68,8 +68,8 @@ def stage_tone_map(scene: Path) -> str | None:
     return curve
 
 
-def linear_textures(spec: mujoco.MjSpec, scene: Path) -> int:
-    """Have MuJoCo decode each texture by the color space its UsdUVTexture declares; the number changed."""
+def linear_textures(spec: mujoco.MjSpec, scene: Path) -> None:
+    """Have MuJoCo decode each texture by the color space its UsdUVTexture declares."""
     from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
@@ -82,7 +82,6 @@ def linear_textures(spec: mujoco.MjSpec, scene: Path) -> int:
         if asset is not None and asset.resolvedPath:
             space = prim.GetAttribute("inputs:sourceColorSpace").Get()
             declared[str(Path(asset.resolvedPath).resolve())] = str(space or "auto")
-    changed = 0
     for texture in spec.textures:
         space = declared.get(str(Path(texture.file).resolve())) if texture.file else None
         if space is None:
@@ -93,8 +92,6 @@ def linear_textures(spec: mujoco.MjSpec, scene: Path) -> int:
             if space == "raw"
             else mujoco.mjtColorSpace.mjCOLORSPACE_SRGB
         )
-        changed += 1
-    return changed
 
 
 def light_headroom(model: mujoco.MjModel) -> float:

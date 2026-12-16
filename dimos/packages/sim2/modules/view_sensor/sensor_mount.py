@@ -31,7 +31,8 @@ class SensorMount:
     kind: Literal["camera", "lidar", "imu"]
     frame_id: str
     name: str
-    fovy: float = 60.0
+    # A camera's vertical field of view, degrees; a lidar or imu has none.
+    fovy: float | None = None
 
 
 def mount_sensor(spec: mujoco.MjSpec, sensor: SensorMount) -> None:
@@ -59,6 +60,8 @@ def mount_sensor(spec: mujoco.MjSpec, sensor: SensorMount) -> None:
             )
     name = sensor.name
     if sensor.kind == "camera":
+        if sensor.fovy is None:
+            raise ValueError(f"camera {name!r} has no fovy")
         optical = Rotation.from_quat(quat, scalar_first=True) * Rotation.from_euler("x", np.pi)
         body.add_camera(
             name=name, fovy=sensor.fovy, pos=pos, quat=optical.as_quat(scalar_first=True)

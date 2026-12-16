@@ -17,7 +17,6 @@ from collections.abc import Callable, Coroutine
 import json
 from typing import Any
 
-from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.raw.std_msgs.UInt8MultiArray import UInt8MultiArray
@@ -82,11 +81,6 @@ class M20CtrlMcuSim(Module):
 
     async def handle_lidar_command(self, message: String) -> None:
         self._reply("lidar_command", message.data)
-
-    @rpc
-    def power_state(self) -> dict[str, int]:
-        """Each held switch or level as last set."""
-        return dict(self._state)
 
 
 def _held_handler(name: str) -> Callable[[M20CtrlMcuSim, Int32], Coroutine[Any, Any, None]]:

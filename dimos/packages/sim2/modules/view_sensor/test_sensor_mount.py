@@ -53,7 +53,7 @@ def test_sensors_mount_on_the_frames_the_world_has_and_nowhere_else() -> None:
     )
     spec = compile_world(usd_layer(world), [SimulatedRobot("dog", robot)])
     mount_sensor(spec, SensorMount("camera", "dog/head", "dog/eye", fovy=42.0))
-    mount_sensor(spec, SensorMount("camera", "overhead", "world/overhead"))
+    mount_sensor(spec, SensorMount("camera", "overhead", "world/overhead", fovy=60.0))
     mount_sensor(spec, SensorMount("imu", "dog/base", "dog/imu"))
     with pytest.raises(ValueError, match="no site or body 'nowhere'"):
         mount_sensor(spec, SensorMount("imu", "nowhere", "nowhere"))

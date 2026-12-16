@@ -149,26 +149,26 @@ def _shape(
 ) -> dict[str, Any] | None:
     sx, sy, sz = scale
     if prim.IsA(pxr.UsdGeom.Cube):
-        half = float(pxr.UsdGeom.Cube(prim).GetSizeAttr().Get() or 2.0) / 2
+        half = float(pxr.UsdGeom.Cube(prim).GetSizeAttr().Get()) / 2
         return {"type": "box", "size": [half * sx, half * sy, half * sz]}
     if prim.IsA(pxr.UsdGeom.Sphere):
-        radius = float(pxr.UsdGeom.Sphere(prim).GetRadiusAttr().Get() or 1.0)
+        radius = float(pxr.UsdGeom.Sphere(prim).GetRadiusAttr().Get())
         return {"type": "sphere", "size": [radius * max(scale)]}
     for schema, kind in ((pxr.UsdGeom.Capsule, "capsule"), (pxr.UsdGeom.Cylinder, "cylinder")):
         if not prim.IsA(schema):
             continue
         shaped = schema(prim)
-        if str(shaped.GetAxisAttr().Get() or "Z") != "Z":
+        if str(shaped.GetAxisAttr().Get()) != "Z":
             return None
-        radius = float(shaped.GetRadiusAttr().Get() or 1.0) * max(sx, sy)
-        half = float(shaped.GetHeightAttr().Get() or 1.0) / 2 * sz
+        radius = float(shaped.GetRadiusAttr().Get()) * max(sx, sy)
+        half = float(shaped.GetHeightAttr().Get()) / 2 * sz
         return {"type": kind, "size": [radius, half]}
     if prim.IsA(pxr.UsdGeom.Plane):
         plane = pxr.UsdGeom.Plane(prim)
-        if str(plane.GetAxisAttr().Get() or "Z") != "Z":
+        if str(plane.GetAxisAttr().Get()) != "Z":
             return None
-        width = float(plane.GetWidthAttr().Get() or 0.0) / 2 * sx
-        length = float(plane.GetLengthAttr().Get() or 0.0) / 2 * sy
+        width = float(plane.GetWidthAttr().Get()) / 2 * sx
+        length = float(plane.GetLengthAttr().Get()) / 2 * sy
         return {"type": "plane", "size": [width, length, 0.0]}
     if prim.IsA(pxr.UsdGeom.Mesh):
         mesh = _trimesh(pxr, prim, scale)

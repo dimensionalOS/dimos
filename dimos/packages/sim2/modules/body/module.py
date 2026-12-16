@@ -63,12 +63,8 @@ def imu_reading(
     velocity: NDArray[np.float64],
     acceleration: NDArray[np.float64],
     imu_in_body: NDArray[np.float64],
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    """The gyro, accelerometer (specific force) and x, y, z, w orientation of an IMU fixed at ``imu_in_body`` (a 4x4) on a body.
-
-    ``pose`` is the body's x, y, z, qx, qy, qz, qw; ``velocity`` and ``acceleration`` are linear then
-    angular, world axes, at the body's origin, without gravity: a BodyState as world_observations carries it.
-    """
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """The gyro and accelerometer of an IMU at ``imu_in_body`` (4x4) on a body, from its BodyState (pose xyz+xyzw; velocity, acceleration linear then angular, world axes, no gravity)."""
     world_from_body = Rotation.from_quat(pose[3:7]).as_matrix()
     world_from_imu = world_from_body @ imu_in_body[:3, :3]
     angular_velocity, linear_acceleration = velocity[3:], acceleration[:3]
@@ -81,7 +77,7 @@ def imu_reading(
     )
     gyro = world_from_imu.T @ angular_velocity
     accelerometer = world_from_imu.T @ (at_imu - _GRAVITY)
-    return gyro, accelerometer, Rotation.from_matrix(world_from_imu).as_quat()
+    return gyro, accelerometer
 
 
 class SimBodyConfig(HardwareModuleConfig):
@@ -286,7 +282,7 @@ class SimBody(SimHardware):
         pose, velocity, acceleration = state
         if pose is None or velocity is None or acceleration is None:
             return
-        gyro, accelerometer, _ = imu_reading(pose, velocity, acceleration, imu_in_body)
+        gyro, accelerometer = imu_reading(pose, velocity, acceleration, imu_in_body)
         # A site is no tf frame, so its reading is turned into its body's axes, the frame it is published in.
         body_from_imu = imu_in_body[:3, :3]
         x, y, z, w = pose[3:7]

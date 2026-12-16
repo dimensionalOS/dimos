@@ -15,8 +15,8 @@
 from collections.abc import Iterator
 import math
 from pathlib import Path
+import re
 import shutil
-from typing import Any
 
 import numpy as np
 import pytest
@@ -39,7 +39,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
-TIMESTEP = 0.02
+TIMESTEP = DimSimSimConfig.model_fields["timestep"].default
 # The module's defaults, as a backend is built with them.
 PACING = {name: DimSimSimConfig.model_fields[name].default for name in ("speed", "max_burst_steps")}
 # The room's spawn point the bot mounts on, and so the bot's namespace and robot id.
@@ -58,7 +58,6 @@ def _needs_dimsim() -> None:
 class _Stepped:
     def __init__(self, backend: DimSimBackend) -> None:
         self.backend, self.world = backend, WorldMirror()
-        self.received: list[Any] = []
         self.step(0)
 
     def drive(self, vx: float, vy: float, wz: float) -> None:
@@ -67,9 +66,8 @@ class _Stepped:
         )
 
     def step(self, steps: int = 1) -> WorldMirror:
-        _at, frame = self.backend.advance(steps) if steps else (0.0, self.backend.frame())
+        frame = self.backend.advance(steps) if steps else self.backend.frame()
         self.world.apply(frame)
-        self.received += self.world.received
         return self.world
 
     def pose(self, name: str) -> list[float]:
@@ -114,7 +112,7 @@ def test_the_world_holds_the_robot_on_its_mount_and_refuses_what_its_servos_cann
     backend.backend.apply([JointCommand(BOT, ("neck",), velocity=(1.0,))])
     backend.backend.apply([JointCommand(BOT, ("x",), position=(1.0,), kp=(10.0,))])
     backend.step()
-    assert sum(key == REFUSED for _, key, _ in backend.received) >= 1
+    assert any(REFUSED in entity.cbor for entity in backend.world.entities.values())
 
 
 def test_driven_forward_it_pushes_the_crate_which_comes_to_rest_once_it_stops(
@@ -174,8 +172,10 @@ def test_a_wall_stops_it(backend: _Stepped) -> None:
     """Driven at the room's north wall, whose face is 3 m off, it stops against the wall instead of passing through."""
     backend.drive(0.0, 1.0, 0.0)
     backend.step(250)
-    # The wall's face, less the box's half width and the character controller's offset.
-    assert backend.servos()["y"][0] == pytest.approx(3.0 - 0.2 - 0.05, abs=0.06)
+    # The wall's face, less the box's half width and the character controller's offset, as DimSim sets it.
+    character = (WORLD_DIR / "bridge" / "character.ts").read_text()
+    offset = float(re.search(r"CONTROLLER_OFFSET = ([\d.]+)", character)[1])  # type: ignore[index]
+    assert backend.servos()["y"][0] == pytest.approx(3.0 - 0.2 - offset, abs=0.06)
 
 
 def test_a_robot_without_planar_servos_is_refused_and_a_stop_before_it_is_built_ends_the_wait() -> (

@@ -2,7 +2,7 @@
 name = "dimos-m20-controller"
 version = "0.1.0"
 edition = "2021"
-description = "The M20 controller: the dimos module that owns the motor bus (joint state, batteries, charge enable) with the rl_deploy-replacement walking policy built in (state machine, ONNX runners), plus its MuJoCo backend and the dry-run shadow"
+description = "The M20 controller: the dimos module that owns the motor bus (joint state, batteries, charge enable) with the rl_deploy-replacement walking policy built in (state machine, ONNX runners), plus the dry-run shadow"
 license = "Apache-2.0"
 
 [lib]
@@ -21,7 +21,7 @@ name = "m20_dock_detector_module"
 path = "src/bin/m20_dock_detector_module.rs"
 required-features = ["module"]
 
-# the controller from the command line (MuJoCo sim, scripted commands)
+# the controller from the command line (scripted commands)
 [[bin]]
 name = "m20_controller"
 path = "src/bin/m20_controller.rs"

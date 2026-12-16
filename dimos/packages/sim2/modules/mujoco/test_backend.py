@@ -152,7 +152,6 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
     with pytest.raises(ValueError, match="duplicate simulated robot ids"):
         MujocoBackend(composed, [SimulatedRobot("dog", robot_model)] * 2, **PACING)
     backend = MujocoBackend(composed, [SimulatedRobot("dog", robot_model)], **PACING)
-    assert backend.usd == composed.usd
     # Its mount is a plain prim, so its base is the body the world frees, where the mount puts it.
     base = backend.model.body("dog/base")
     assert int(backend.model.body_rootid[base.id]) == base.id
@@ -204,7 +203,7 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
             "scene/dog/toy/Geometry/base/head",
         } <= frames
         mirror = WorldMirror()
-        mirror._load(sim_module.snapshot()["entities"], 0)
+        mirror._load(sim_module.snapshot()["entities"])
         # A robot's id is its namespace, the tf frame of the mount it sits on (its name).
         assert mirror.entity("dog") is not None
     finally:

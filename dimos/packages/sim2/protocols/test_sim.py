@@ -130,7 +130,9 @@ def test_a_sensor_always_behind_its_rate_still_lets_the_loop_s_other_tasks_run(
     def late() -> float:
         return float(next(reads))
 
-    monkeypatch.setattr(sim_protocol, "time", SimpleNamespace(time=late, time_ns=time.time_ns))
+    monkeypatch.setattr(
+        sim_protocol, "time", SimpleNamespace(time=late, monotonic=late, time_ns=time.time_ns)
+    )
 
     async def behind() -> int:
         handled = 0

@@ -78,7 +78,7 @@ class MujocoSim(SimWorld):
             if held and (not self._held or self._all_commanded.is_set()):
                 held = False
                 logger.info("sim2: every robot is being driven; starting the world")
-            _when, frame = backend.step(hold=held)
+            frame = backend.step(hold=held)
             publisher.offer(frame)
             await asyncio.sleep(backend.timestep)
 

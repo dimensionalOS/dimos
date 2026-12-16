@@ -64,7 +64,7 @@ class DimSimSim(SimWorld):
         await asyncio.to_thread(self.world_observations.publish, self._first_frame)
         backend.restart_clock()
         while True:
-            _when, frame = await asyncio.to_thread(backend.step)
+            frame = await asyncio.to_thread(backend.step)
             await asyncio.to_thread(self.world_observations.publish, frame)
             await asyncio.sleep(backend.timestep)
 

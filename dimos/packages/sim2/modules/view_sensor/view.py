@@ -409,13 +409,10 @@ class MujocoView:
                 data.qvel[dof + 3 : dof + 6] = rotation.reshape(3, 3).T @ velocity[3:]
 
 
-def _textured_materials_win(spec: mujoco.MjSpec) -> int:
-    """MuJoCo lets the displayColor rgba its USD reader sets tint a textured material, as a USD renderer does not; the number changed."""
+def _textured_materials_win(spec: mujoco.MjSpec) -> None:
+    """MuJoCo lets the displayColor rgba its USD reader sets tint a textured material, as a USD renderer does not."""
     textured = {m.name for m in spec.materials if any(m.textures)}
     unset = spec.default.geom.rgba
-    changed = 0
     for geom in spec.geoms:
         if geom.material in textured and not np.array_equal(geom.rgba, unset):
             geom.rgba = unset
-            changed += 1
-    return changed

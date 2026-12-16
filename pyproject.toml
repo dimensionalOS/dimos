@@ -358,7 +358,6 @@ sim = [
     "mujoco-usd>=4.0.0; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
     # sim2 worlds are composed as USD.
     "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
-    "mjcf-to-urdf>=0.1.1",
     "pygame-ce>=2.5.5",
 ]
 
@@ -497,7 +496,6 @@ tests = [
     "mujoco>=3.3.4",
     "mujoco>=4.0.0; python_version >= '3.11'",
     "mujoco-usd>=4.0.0; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
-    "mjcf-to-urdf>=0.1.1",
     "pygame-ce>=2.5.5",
     "python-can>=4",
     "unitree-webrtc-connect>=2.1.2",
@@ -581,7 +579,7 @@ required-version = ">=0.9.25"
 cache-keys = [{ file = "pyproject.toml" }, { file = "setup.py" }, { file = "dimos/messages/**/*.lcm" }, { file = "dimos/messages/generate_python.py" }]
 default-groups = ["tests"]
 exclude-newer = "7 days"
-exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
+exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, unitree-sdk2py-dimos = false }
 constraint-dependencies = [
     # mujoco-usd pins usd-core 25.11 where it installs; Python 3.14 has no 25.11 wheel, so it needs the release that has one.
     "usd-core>=26.5; python_version >= '3.14'",

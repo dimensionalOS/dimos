@@ -93,6 +93,8 @@ class _Clock:
     def time(self) -> float:
         return self.now
 
+    monotonic = time
+
     async def sleep(self, seconds: float) -> None:
         self.now += seconds
         await asyncio.sleep(0)
