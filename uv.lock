@@ -3029,6 +3029,22 @@ project-deps = [
     { name = "transformers", extra = ["torch"] },
     { name = "xacro" },
 ]
+test-tools = [
+    { name = "coverage" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "pytest-env" },
+    { name = "pytest-error-for-skips" },
+    { name = "pytest-mock" },
+    { name = "pytest-rerunfailures" },
+    { name = "pytest-timeout" },
+    { name = "pytest-xdist" },
+    { name = "python-dotenv" },
+    { name = "requests-mock" },
+    { name = "tqdm" },
+    { name = "traitlets" },
+]
 tests = [
     { name = "build" },
     { name = "can-motor-control" },
@@ -3065,6 +3081,7 @@ tests = [
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
     { name = "python-can" },
+    { name = "python-dotenv" },
     { name = "python-lsp-ruff" },
     { name = "python-lsp-server", extra = ["all"] },
     { name = "requests-mock" },
@@ -3126,6 +3143,7 @@ tests-self-hosted = [
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
     { name = "python-can" },
+    { name = "python-dotenv" },
     { name = "python-lsp-ruff" },
     { name = "python-lsp-server", extra = ["all"] },
     { name = "requests-mock" },
@@ -3375,6 +3393,22 @@ project-deps = [
     { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
     { name = "xacro" },
 ]
+test-tools = [
+    { name = "coverage", specifier = ">=7.0" },
+    { name = "pytest", specifier = "==8.3.5" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
+    { name = "pytest-cov", specifier = ">=5.0" },
+    { name = "pytest-env", specifier = "==1.1.5" },
+    { name = "pytest-error-for-skips", specifier = ">=2.0.2" },
+    { name = "pytest-mock", specifier = "==3.15.0" },
+    { name = "pytest-rerunfailures", specifier = ">=15.0" },
+    { name = "pytest-timeout", specifier = "==2.4.0" },
+    { name = "pytest-xdist", specifier = ">=3.5.0" },
+    { name = "python-dotenv" },
+    { name = "requests-mock", specifier = "==1.12.1" },
+    { name = "tqdm", specifier = ">=4.67" },
+    { name = "traitlets", specifier = ">=5.14" },
+]
 tests = [
     { name = "build", specifier = ">=1.2.2" },
     { name = "can-motor-control", specifier = "==0.0.12" },
@@ -3412,6 +3446,7 @@ tests = [
     { name = "pytest-timeout", specifier = "==2.4.0" },
     { name = "pytest-xdist", specifier = ">=3.5.0" },
     { name = "python-can", specifier = ">=4" },
+    { name = "python-dotenv" },
     { name = "python-lsp-ruff", specifier = "==2.3.0" },
     { name = "python-lsp-server", extras = ["all"], specifier = "==1.14.0" },
     { name = "requests-mock", specifier = "==1.12.1" },
@@ -3475,6 +3510,7 @@ tests-self-hosted = [
     { name = "pytest-timeout", specifier = "==2.4.0" },
     { name = "pytest-xdist", specifier = ">=3.5.0" },
     { name = "python-can", specifier = ">=4" },
+    { name = "python-dotenv" },
     { name = "python-lsp-ruff", specifier = "==2.3.0" },
     { name = "python-lsp-server", extras = ["all"], specifier = "==1.14.0" },
     { name = "requests-mock", specifier = "==1.12.1" },
@@ -3578,6 +3614,12 @@ xacro = [
     { name = "xacro" },
 ]
 
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-core", extra = ["usd", "webrtc", "xacro"] },
+    { name = "huggingface-hub" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'webrtc'", specifier = ">=3.9.0" },
@@ -3625,6 +3667,12 @@ requires-dist = [
     { name = "xacro", marker = "extra == 'xacro'" },
 ]
 provides-extras = ["dds", "webrtc", "xacro", "usd"]
+
+[package.metadata.requires-dev]
+tests = [
+    { name = "dimos-core", extras = ["webrtc", "usd", "xacro"], editable = "packages/dimos-core/python" },
+    { name = "huggingface-hub" },
+]
 
 [[package]]
 name = "dimos-viewer"
