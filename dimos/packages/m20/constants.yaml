@@ -36,7 +36,7 @@ imu_mount_rpy_deg: [90.0, 0.0, 0.0]
 # the M20 Yesense's output frame length (yesense_node's data_proc length)
 yesense_frame_bytes: 0x31
 
-# NOS cores for DimSLAM: two of its isolated A76s (4-7); the Host and everything else stay on 0-3 (install_dimos_host.sh).
+# NOS cores for DimSLAM: two of its isolated A76s (4-7); the Host and everything else stay on 0-3.
 nos_slam_cpus: [4, 5]
 # NOS's last big core: the Airy drivers (the vendor's isolcpus keeps everything else off it); the router takes core 6
 nos_lidar_cpus: [7]

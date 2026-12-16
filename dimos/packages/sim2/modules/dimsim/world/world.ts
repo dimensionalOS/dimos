@@ -15,14 +15,13 @@
 
 import RAPIER from "@dimforge/rapier3d-compat"
 
-import {
-    AUTOSTEP_MIN_WIDTH,
-    CONTROLLER_OFFSET,
-    DEFAULT_GRAVITY as GRAVITY,
-    DEFAULT_GROUND_SNAP as GROUND_SNAP,
-    DEFAULT_MAX_SLOPE_DEG as MAX_SLOPE_DEG,
-    DEFAULT_MAX_STEP_HEIGHT as MAX_STEP_HEIGHT,
-} from "../bridge/character.ts"
+// DimSim's agent character controller settings (misc/DimSim/cli/bridge/physics.ts), so a dimsim robot moves as it does there.
+const CONTROLLER_OFFSET = 0.05
+const GRAVITY = -9.81
+const MAX_STEP_HEIGHT = 0.25
+const AUTOSTEP_MIN_WIDTH = 0.15
+const GROUND_SNAP = 0.5
+const MAX_SLOPE_DEG = 45
 
 type V3 = [number, number, number]
 type Q = [number, number, number, number]

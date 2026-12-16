@@ -1,0 +1,16 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:@dimforge/rapier3d-compat@0.14": "0.14.0"
+  },
+  "npm": {
+    "@dimforge/rapier3d-compat@0.14.0": {
+      "integrity": "sha512-/uHrUzS+CRQ+NQrrJCEDUkhwHlNsAAexbNXgbN9sHY+GwR+SFFAFrxRr8Llf5/AJZzqiLANdQIfJ63Cw4gJVqw=="
+    }
+  },
+  "workspace": {
+    "dependencies": [
+      "npm:@dimforge/rapier3d-compat@0.14"
+    ]
+  }
+}

@@ -16,18 +16,11 @@ import { geometry_msgs, std_msgs } from "@dimos/msgs";
 
 import type { ZenohBus } from "./zenoh_bus.ts";
 import { CH_CMD_VEL, CH_ODOM } from "../../src/channels.ts";
-import {
-  AUTOSTEP_MIN_WIDTH,
-  CONTROLLER_OFFSET,
-  DEFAULT_GRAVITY,
-  DEFAULT_GROUND_SNAP,
-  DEFAULT_MAX_SLOPE_DEG,
-  DEFAULT_MAX_STEP_HEIGHT,
-} from "./character.ts";
 
 // -- Agent dimensions (must match AiAvatar.js / engine.js) --------------------
 const DEFAULT_AGENT_RADIUS = 0.12;
 const DEFAULT_AGENT_HALF_HEIGHT = 0.25;
+const CONTROLLER_OFFSET = 0.05;
 
 // -- Physics constants --------------------------------------------------------
 const PHYSICS_HZ = 50;
@@ -37,6 +30,7 @@ const PHYSICS_DT = 1.0 / PHYSICS_HZ;
 // elapsed time so speed stays correct, but cap it so one late tick can't jump
 // the robot far through geometry.
 const MAX_STEP_DT = 0.1;
+const DEFAULT_GRAVITY_Y = -9.81;
 const DEFAULT_SPEED_SCALE = 3.0; // Multiplier for cmd_vel (linear + angular)
 const DEFAULT_TURN_SCALE = 3.0;
 const DEFAULT_MAX_ALTITUDE = 50;
@@ -199,14 +193,14 @@ export class ServerPhysics {
     this.motionModel = resolveMotionModel(embodiment);
     this.speedScale = embodiment?.maxSpeed ?? DEFAULT_SPEED_SCALE;
     this.turnScale = embodiment?.turnRate ?? DEFAULT_TURN_SCALE;
-    this.gravity = embodiment?.gravity ?? DEFAULT_GRAVITY;
+    this.gravity = embodiment?.gravity ?? DEFAULT_GRAVITY_Y;
     this.maxAltitude = embodiment?.maxAltitude ?? DEFAULT_MAX_ALTITUDE;
     this.agentRadius = embodiment?.radius ?? DEFAULT_AGENT_RADIUS;
     this.agentHalfHeight = embodiment?.halfHeight ?? DEFAULT_AGENT_HALF_HEIGHT;
     this.friction = embodiment?.friction ?? 0.8;
-    this.maxStepHeight = embodiment?.maxStepHeight ?? DEFAULT_MAX_STEP_HEIGHT;
-    this.groundSnapDist = embodiment?.groundSnapDist ?? DEFAULT_GROUND_SNAP;
-    this.maxSlopeAngle = embodiment?.maxSlopeAngle ?? DEFAULT_MAX_SLOPE_DEG;
+    this.maxStepHeight = embodiment?.maxStepHeight ?? 0.25;
+    this.groundSnapDist = embodiment?.groundSnapDist ?? 0.5;
+    this.maxSlopeAngle = embodiment?.maxSlopeAngle ?? 45;
     this.wheelBase = embodiment?.wheelBase ?? DEFAULT_WHEEL_BASE;
     this.maxSteerAngle = embodiment?.maxSteerAngle ?? DEFAULT_MAX_STEER;
 
@@ -261,7 +255,7 @@ export class ServerPhysics {
 
     // Character controller
     this.controller = this.world.createCharacterController(CONTROLLER_OFFSET);
-    this.controller.enableAutostep(this.maxStepHeight, AUTOSTEP_MIN_WIDTH, true);
+    this.controller.enableAutostep(this.maxStepHeight, 0.15, true);
     this.controller.enableSnapToGround(this.groundSnapDist);
     this.controller.setSlideEnabled(true);
     this.controller.setMaxSlopeClimbAngle((this.maxSlopeAngle * Math.PI) / 180);

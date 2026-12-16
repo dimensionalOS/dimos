@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The DimSim backend's engine: DimSim's Rapier world (misc/DimSim/cli/sim2/world.ts), run by Deno and stepped over stdin."""
+"""The DimSim backend's engine: DimSim's Rapier world (world/world.ts beside this file), run by Deno and stepped over stdin."""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
 from dimos.packages.sim2.modules.dimsim.scene import PURPOSES, is_guide, stage_bodies
 from dimos.packages.sim2.protocols.names import resolve
@@ -46,18 +45,9 @@ from dimos.utils.deno import ensure_deno
 if TYPE_CHECKING:
     from dimos.robot.assets.model import UsdModel
 
-# The Deno world dimsim steps; it ships with the repo (misc/DimSim/cli), not with the dimos package.
-WORLD_DIR = DIMOS_PROJECT_ROOT / "misc" / "DimSim" / "cli"
+# The Deno world dimsim steps, shipped with this package.
+WORLD_DIR = Path(__file__).parent / "world"
 STILL = (0.0,) * 6
-
-
-def world_dir() -> Path:
-    if (WORLD_DIR / "sim2" / "world.ts").is_file():
-        return WORLD_DIR
-    raise FileNotFoundError(
-        f"the dimsim world is not at {WORLD_DIR}: it ships with a dimos checkout (misc/DimSim/cli), "
-        f"not with the dimos package, so run dimsim from a checkout"
-    )
 
 
 @dataclass(frozen=True)
@@ -109,7 +99,6 @@ class DimSimBackend:
         self._sent: dict[str, NDArray[np.float64]] = {}
         self._sent_joints: dict[str, NDArray[np.float64]] = {}
         self._refusals: list[tuple[str, str]] = []
-        world = world_dir()
         self._world = subprocess.Popen(
             [
                 ensure_deno(),
@@ -118,8 +107,8 @@ class DimSimBackend:
                 "--allow-read",
                 "--allow-env",
                 "--config",
-                str(world / "deno.json"),
-                str(world / "sim2" / "world.ts"),
+                str(WORLD_DIR / "deno.json"),
+                str(WORLD_DIR / "world.ts"),
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

@@ -51,8 +51,6 @@ BOT_USD = Path(__file__).parent / "assets" / "planar_bot.usda"
 def _needs_dimsim() -> None:
     if shutil.which("deno") is None:
         pytest.skip("the dimsim world runs on Deno, which is not installed")
-    if not (WORLD_DIR / "sim2" / "world.ts").is_file():
-        pytest.skip("the dimsim world ships with a dimos checkout, not the package")
 
 
 class _Stepped:
@@ -173,7 +171,7 @@ def test_a_wall_stops_it(backend: _Stepped) -> None:
     backend.drive(0.0, 1.0, 0.0)
     backend.step(250)
     # The wall's face, less the box's half width and the character controller's offset, as DimSim sets it.
-    character = (WORLD_DIR / "bridge" / "character.ts").read_text()
+    character = (WORLD_DIR / "world.ts").read_text()
     offset = float(re.search(r"CONTROLLER_OFFSET = ([\d.]+)", character)[1])  # type: ignore[index]
     assert backend.servos()["y"][0] == pytest.approx(3.0 - 0.2 - offset, abs=0.06)
 

@@ -19,7 +19,7 @@ where = ["../../../../.."]
 include = ["dimos.packages.sim2.modules.dimsim*"]
 
 [tool.setuptools.package-data]
-"dimos.packages.sim2.modules.dimsim" = ["assets/*.usda"]
+"dimos.packages.sim2.modules.dimsim" = ["assets/*.usda", "world/*.ts", "world/deno.json", "world/deno.lock"]
 
 [project.entry-points."dimos.blueprints"]
 dim-sim-sim = "dimos.packages.sim2.modules.dimsim.module:DimSimSim"

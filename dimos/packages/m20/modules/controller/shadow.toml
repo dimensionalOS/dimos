@@ -38,7 +38,7 @@ tap_idle_timeout_ms = 200
 journal_history_lines = 5000
 rl_log_history_lines = 20000
 
-# the guard (deploy/shadow/guard.sh) stops the shadow when rl_deploy's "send Data update timeout" count rises faster
+# the guard stops the shadow when rl_deploy's "send Data update timeout" count rises faster
 # than guard_factor x its background (counted over guard_baseline_s before the guard starts, or after a restart's
 # settle), never below guard_per_hour, + guard_slack; a restart's first guard_settle_s are not counted. Measured
 # 2026-11-20: 8-11 per 10 min before 18:53, then 6-30 per minute after that restart with no shadow running
