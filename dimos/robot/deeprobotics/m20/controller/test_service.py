@@ -36,7 +36,6 @@ from dimos.robot.deeprobotics.m20.controller.module import (
     M20ControllerConfig,
 )
 from dimos.robot.deeprobotics.m20.controller.service import (
-    IMU_PORTS,
     M20_IMU,
     SERVICE_PREFIX,
     M20ControllerClient,
@@ -161,9 +160,9 @@ def fake_service(monkeypatch: pytest.MonkeyPatch, cleanup: ExitStack) -> _FakeSe
 
 def _run_transports(cleanup: ExitStack) -> dict[str, ZenohTransport[Any]]:
     """One run's topics for the client's ports (a run's domain, its own keys)."""
-    inputs, outputs = ports()
+    inputs, outputs = ports(M20ControllerClient)
     run = f"test/m20_run_{uuid.uuid4().hex}/"
-    transports = {
+    transports: dict[str, ZenohTransport[Any]] = {
         name: ZenohTransport(run + name, message_type)
         for name, message_type in {**inputs, **outputs}.items()
     }
@@ -231,19 +230,13 @@ def test_a_run_stopping_leaves_the_controller_holding_and_the_next_run_reconnect
     commands.wait_for(lambda twist: twist.linear.x == 0.3, since=sent)
 
 
-def test_the_imu_service_feeds_the_controller_and_a_run_never_does(
-    fake_service: _FakeService, cleanup: ExitStack
-) -> None:
-    """The controller's imu / imu_rpy keys are the m20-imu service's outputs: a client bridges no run IMU onto them."""
+def test_the_imu_service_feeds_the_controller_and_a_run_never_does() -> None:
+    """The controller's imu / imu_rpy keys are the m20-imu service's outputs; the client has no IMU input to bridge."""
     imu_inputs, imu_outputs = ports(YesenseImu)
-    blob = json.loads(launch_line(M20_IMU, YesenseImu))
-    assert blob["topics"]["imu"] == json.loads(launch_line(M20ControllerConfig()))["topics"]["imu"]
-    assert {"imu", "imu_rpy"} <= imu_outputs.keys() and not imu_inputs
-    run = _run_transports(cleanup)
-    _start_client(run, cleanup)
-    for port in IMU_PORTS:
-        run[port].start()
-        # the stubs type matching_status as a bool; it is a MatchingStatus
-        probe: Any = run[port].zenoh.session.declare_publisher(run[port].channel)
-        cleanup.callback(probe.undeclare)
-        assert not probe.matching_status.matching
+    imu_topics = json.loads(launch_line(M20_IMU, YesenseImu))["topics"]
+    controller_topics = json.loads(launch_line(M20ControllerConfig()))["topics"]
+    assert not imu_inputs
+    for port in ("imu", "imu_rpy"):
+        assert port in imu_outputs
+        assert imu_topics[port] == controller_topics[port]
+    assert not {"imu", "imu_rpy"} & ports(M20ControllerClient)[0].keys()

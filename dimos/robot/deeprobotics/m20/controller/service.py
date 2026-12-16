@@ -50,11 +50,9 @@ logger = setup_logger()
 SERVICE_PREFIX = "dimos/m20_controller/"
 # ports the Python side serves itself (the nav goal cancel)
 PYTHON_PORTS = frozenset({"goal"})
-# the controller's inputs the m20-imu service publishes on the services' keys itself (a run never feeds them)
-IMU_PORTS = frozenset({"imu", "imu_rpy"})
 
 
-def ports(module: type[NativeModule] = M20Controller) -> tuple[dict[str, type], dict[str, type]]:
+def ports(module: type[Module] = M20Controller) -> tuple[dict[str, type], dict[str, type]]:
     """A service's inputs and outputs: name -> message type."""
     inputs: dict[str, type] = {}
     outputs: dict[str, type] = {}
@@ -129,7 +127,8 @@ class M20ControllerClient(M20ControllerApi, Module):
         }
         super().start()
         # the run's inputs go to the service, the service's outputs come into the run
-        for name in inputs.keys() - IMU_PORTS:
+        # the controller's inputs the client lacks (imu, imu_rpy) come from the m20-imu service, never a run
+        for name in inputs.keys() & ports(M20ControllerClient)[0].keys():
             self._bridge(self._run_transport(name), self._service[name])
         for name in outputs:
             self._bridge(self._service[name], self._run_transport(name))
