@@ -556,8 +556,8 @@ install_system_deps() {
             if [[ $(id -u) != 0 ]]; then privilege=(sudo); fi
             for pkg in $UBUNTU_PACKAGES; do
                 # one status line per installed architecture (multiarch), and Ubuntu 24.04 renamed some to <name>t64
-                # (dpkg-query fails for the name that doesn't exist; pipefail is on, so don't let that decide)
-                if ! { dpkg-query -W -f='${Status}\n' "$pkg" "${pkg}t64" 2>/dev/null || true; } | grep -qx "install ok installed"; then
+                # (dpkg-query fails for the name that doesn't exist, so only its output decides)
+                if ! grep -qx "install ok installed" < <(dpkg-query -W -f='${Status}\n' "$pkg" "${pkg}t64" 2>/dev/null); then
                     needed+=("$pkg")
                 fi
             done
@@ -998,7 +998,7 @@ print_quickstart() {
     if [[ "$USE_NIX" == "1" ]]; then
         printf "  %s⚠%s open a %snew terminal%s first, then run 'nix develop' before working with DimOS\n" "$YELLOW" "$RESET" "$BOLD" "$RESET"
         printf "  %s⚠%s or run: %sexec bash -l%s  to reload this shell\n\n" "$YELLOW" "$RESET" "$CYAN" "$RESET"
-        if ! nix config show experimental-features 2>/dev/null | grep -q flakes; then
+        if ! grep -q flakes < <(nix config show experimental-features 2>/dev/null); then
             printf "  %s⚠%s flakes are off in your Nix: add 'experimental-features = nix-command flakes' to ~/.config/nix/nix.conf before running 'nix develop'\n\n" "$YELLOW" "$RESET"
         fi
     fi
