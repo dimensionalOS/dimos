@@ -179,8 +179,6 @@ def m20_relocalization(
                     "fitness_threshold": 0.65,
                     "min_frames": scan_window,
                     "max_frames": scan_window,
-                    # one core, as all cores starved GOS's planners
-                    "threads": 1,
                 }
             ),
         ).remappings(remappings)
@@ -439,8 +437,12 @@ _m20_rust = autoconnect(
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
     m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME),
-    # ... and relocalized on the latest 7 of them, at most once a second
-    m20_relocalization(lidar="deskewed_cloud", scan_window=7),
+    # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
+    m20_relocalization(
+        lidar="deskewed_cloud",
+        attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
+        attempt_every_sweeps=10,
+    ),
     _patrol(M20Controller),
 ).global_config(
     n_workers=5,
