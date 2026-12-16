@@ -66,11 +66,10 @@ def _time_constraint(period: float, cpu_share: float) -> str:
     timebase = _Timebase()
     system.mach_timebase_info(ctypes.byref(timebase))
 
-    def ticks(seconds: float) -> int:
-        return int(seconds * 1e9 * timebase.denom / timebase.numer)
-
+    # Mach absolute time counts ticks of numer/denom nanoseconds.
+    period_ticks = int(period * 1e9 * timebase.denom / timebase.numer)
     # Preemptible: past its computation in a period the kernel only drops it back to normal priority.
-    policy = _TimeConstraint(ticks(period), ticks(period * cpu_share), ticks(period), 1)
+    policy = _TimeConstraint(period_ticks, int(period_ticks * cpu_share), period_ticks, 1)
     system.mach_thread_self.restype = ctypes.c_uint32
     result = system.thread_policy_set(
         system.mach_thread_self(),
