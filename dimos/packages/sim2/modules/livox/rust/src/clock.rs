@@ -24,11 +24,10 @@ pub fn wall_now() -> f64 {
         .as_secs_f64()
 }
 
-/// Ticks `period` apart, the first at once; one that came late (busy, or a sleep that overran) skips what it missed, and none comes within a period of it.
+/// Ticks `period` apart on their schedule, the first at once (sim.py's wall_ticks); one more than a period late skips the ticks it missed, so the rate holds whatever a sleep overran.
 pub struct Ticks {
     period: Duration,
     due: Instant,
-    ticked: Option<Instant>,
 }
 
 /// The shortest sleep: an eighth of a short wait alone would never arrive.
@@ -39,17 +38,11 @@ impl Ticks {
         Ticks {
             period: Duration::from_secs_f64(1.0 / rate_hz),
             due: Instant::now(),
-            ticked: None,
         }
     }
 
     /// Block until the next tick.
     pub fn wait(&mut self) {
-        if let Some(ticked) = self.ticked {
-            self.due = (self.due + self.period)
-                .max(ticked + self.period)
-                .max(Instant::now());
-        }
         // Short sleeps, an eighth of what is left: macOS lets a background process's sleep overrun by several times its length.
         while let Some(remaining) = self.due.checked_duration_since(Instant::now()) {
             if remaining.is_zero() {
@@ -57,7 +50,11 @@ impl Ticks {
             }
             std::thread::sleep((remaining / 8).max(SHORTEST_SLEEP));
         }
-        self.ticked = Some(Instant::now());
+        self.due += self.period;
+        if let Some(late) = Instant::now().checked_duration_since(self.due) {
+            // On to the next tick of its schedule, skipping the ones it missed.
+            self.due += self.period * late.as_nanos().div_ceil(self.period.as_nanos()) as u32;
+        }
     }
 }
 
