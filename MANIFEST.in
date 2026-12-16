@@ -60,5 +60,8 @@ prune .pytest_cache
 prune .ruff_cache
 prune .vscode
 
+include docs/usage/real2sim.md docs/usage/real2sim_boxes.md
+recursive-include examples/real2sim *.md *.py *.usda *.sh
+
 global-exclude test_*.py
 global-exclude conftest.py

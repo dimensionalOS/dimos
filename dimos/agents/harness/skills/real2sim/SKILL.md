@@ -1,44 +1,116 @@
 ---
 name: real2sim
-description: Reconstruct an editable Sim2 workspace from phone video or review an existing USD. Use for calibrated RGB and depth comparison, correcting object placement, material and light fitting, or physical validation.
+description: Build or review editable, physical USD scenes from a phone video and metric LiDAR. Use for calibrated survey, explicit object modelling, Sim2 image comparison, lighting, contact checks and portable scene delivery.
 ---
 
-Work locally in a fresh directory. Use the same `dimos real2sim` commands as an operator. No robot connection is needed. Use Python 3.12 with the real2sim extra. Keep captures and generated assets private. The checkout guide is `docs/usage/real2sim.md`.
+# Reconstruct a workspace
 
-First identify the intended interaction. For a transfer, name what must move, what supports it, which surfaces touch and what needs to remain open. Record uncertainties. A review of an existing USD with a capture and metric camera file can start directly at camera comparison. Preserve the baseline.
+Deliver one editable USDZ with a text entry layer and local assets. Keep the
+capture, authoring code and evidence beside it. Treat an agent or engineer as
+the author. DimOS owns the measurements and independent simulator checks.
 
-## Recorded LiDAR
+Work locally in a new directory with Python 3.12 and `dimos[real2sim]`.
+Use `dimos real2sim COMMAND --help` for flags. No robot, deployment, model
+server or training loop is involved. If a compatible USD already exists,
+skip straight to its review. Keep private recordings and their derivatives local.
 
-For a closed MID-360 and Point-LIO recording, start with `dimos real2sim inspect-walk memory.db`. Use `--odometry-stream lio_sensor_odometry` when the blueprint records sensor odometry under that name. Keep body odometry separate. Check the reported channel names, frame IDs, overlap, gaps and map lag. Inspect camera coverage separately before using recorded images. A successful inspection alone says nothing about the alignment with the phone or the accuracy of the map.
+## Establish the coordinate frame
 
-## Metric authoring without a transfer task
+1. Ask what must move, what touches and what needs to stay open if the task
+   leaves that unclear. Record assumptions and uncertainties as you go.
+2. Keep a different pass or contiguous video interval for later checking.
+   Write inclusive decoded frame indices, for example `[[2200, 2449]]`, in
+   `reserved.json`. Pick these before extraction. A fixed-lens video with
+   parallax works best. For a closed DimOS recording, start with
+   `dimos real2sim inspect-walk walk.mcap`. Establish the map frame or the
+   actual scan-to-odometry transform and time convention.
+3. Run `dimos real2sim prepare walk.mp4 lidar.npy survey --exclude reserved.json`.
+   The default preserves the upright resolution. Supply `--calibration rig.json`
+   for known camera intrinsics, a sensor rig, anchors or static correspondences.
+   Get the schema with `Calibration.model_json_schema()` from
+   `dimos.perception.survey.prepare`. Points are XYZ in a metre-scale Z-up
+   frame. Coordinates in fit images use half-integer pixel centres.
+4. Read `survey/survey.json` for missing frames, alignment alternatives and
+   track distances. Run `dimos real2sim inspect survey evidence`. Look through
+   the original fit views with the return overlay. Inspect widely separated
+   structures, orientation, occlusion and competing yaw solutions. A close
+   nearest surface by itself does not establish alignment.
+5. Where automatic alignment is ambiguous, mark at least three non-collinear
+   static ties. Give each its LiDAR coordinate and pixel position in at least
+   three fit images. Reserve different features in `check`. Reuse
+   `survey/capture` as the first argument of `prepare` with the revised
+   calibration and a fresh destination. If camera registration is incomplete
+   use `recover`. Re-register the video for a changed lens.
+6. Measure independent tags with `dimos real2sim markers survey/capture
+   survey/photos.json tags.json --family DICT_4X4_50 --id 4 --id 9`, substituting
+   actual IDs and family. Retain every side and rejected observation. A length
+   used to set scale cannot check that scale.
 
-The installed recipe is also available with `dimos real2sim guide`. Work in a fresh directory. Recover the cameras with `dimos real2sim register walk.mp4 capture --hz 3 --revisits 6`. To keep evaluation private the curator can pass `--exclude intervals.json` containing inclusive zero-based frame number pairs before any fit. Use the resulting fit-only directory. A short arc may need a higher sampling rate.
+## Write the model
 
-If an entire section failed to register but `cameras.json` and `features.db` exist, try `dimos real2sim recover capture retry`. It reuses descriptors to search for new matches across visits. Keep both camera solutions. Check coverage, RMS error and the unused length before accepting the retry. Recalibrate against the selected folder and rebind all dependent comparisons.
+Use ordinary Python and OpenUSD or compatible authored assets. Keep the
+scene program with its inputs. `dimos real2sim measure survey/points.npy
+faces --low X Y Z --high X Y Z --normal 0 0 1` ranks parallel surfaces.
+`plane`, `footprint` and `arc` measure a selected patch, plan outline and
+round profile. Apply them to meaningful selections. Inspect silhouettes in
+several views. Infer hidden structure explicitly and mark it as inferred.
 
-For horizontal printed tags run `dimos real2sim calibrate capture anchors.json photos.json`. Example `{"family":"DICT_APRILTAG_36h11","reference":1,"width_m":0.1,"verify":2,"verify_width_m":0.1,"others":[3,4]}`. Measure the black border. IDs differ. Require at least three registered observations per tag. In `frame.markers` the four `corners_m` per ID are ordered top-left, top-right, bottom-right, bottom-left in the printed code orientation. Average the corners for position. The reference centre is the origin, X follows its top edge and Y points up the print. Fit the floor separately when a tag is on a raised support. Check all sides and the independent `check_error_m` before using this result.
+Give every movable object its own named transform, rigid body and complete
+mass/inertia frame. Give permanent fixtures, visible shapes and physical
+contacts appropriate independent detail. Model openings, side walls,
+supports, handles, feet and usable clearances. Use guide-purpose contact
+shapes and verify their import. Supply a default prim, metres, Z up and
+a `DimosSpawnAPI` mount with a guide volume for a Sim2 launch. Avoid a
+room-sized photographic backdrop, a fused scan surface or a solid box
+across a real opening. Write a new revision for each significant edit.
 
-Write ordinary editable metre-scale Z-up USDA, or place measured assets in a supplied template. Preserve each object's prim path, visual geometry and independent collision shapes. Never fit a single hull across a cavity. To test passage run `dimos real2sim probe scene.usda path.json trial.json`. Example `{"subject":"/world/item","support":"/world/bin","waypoints":[[0,0,0.3],[0,0,0.08]]}`. Waypoints are absolute positions of the moving body origin in metres. The last point releases it just above its support. Exit 1 means a failed or uncertain test. Inspect the specific collider pair and the landing. Correct the cause in the scene, preserve the original result and retest to a new file without changing the grade. Static photos cannot establish mass.
+## Diagnose and repair
 
-## Recover the cameras and scale
+```sh
+dimos real2sim compare survey/capture survey/photos.json scene.usda pass01 \
+  --lidar survey/points.npy --supports supports.json
+dimos real2sim inspect survey shapes --scene scene.usda
+dimos real2sim probe scene.usda passage.json probe01.json
+```
 
-1. Run `dimos real2sim draft VIDEO CAPTURE`. Inspect clip.json, cameras.json, draft.json and the overlays. Check registration, missing views, floor, supports and occlusions. Coordinates are relative. Reserve check_images. They participated in camera recovery.
-2. Copy suggestions.json to an edits file. Inspect the original fit images at capture resolution. Correct mismatches and delete occluded observations. For a missed top mark four corners counterclockwise from local (−x,−y), e.g. desk_0 through desk_3. Give each at least three registered filenames and raw [x,y] marks with lateral parallax. Run `dimos real2sim refine CAPTURE EDITS ITERATION`. Inspect fit.json, rejected tracks and overlays. If scale is unavailable deliver a relative draft.
-3. For metric export create CAPTURE/review.json. Include accepted training observations, an independently known segment in references and another measurement in checks. Each has start, end, length_m and source. Do not infer scale from an object name. Freeze the fit before marking visible corners on reserved images in image_checks, keyed by frame then label. Every task corner needs a check. Retire a check used to revise a candidate.
-4. Bind the task in a separate plan using RoomPlan.model_json_schema() in dimos.perception.survey.room. Use distinct entity IDs for the item, source and destination. Supply four corner labels, optional patch, support and sourced or explicitly assumed mass. Record obstacles, route, envelope, uncertainty and omissions. Run `dimos real2sim export CAPTURE PLAN OUTPUT`. Review report.json, room.json and paired views. The export currently builds solid proxies. For an open tote author a base and separate walls under a movable root. Bind its visual geometry and collision shapes to the same body. Preserve individual contents as separate bodies. Retain the editable source.
+- In `supports.json` map each task prim to its support prim. Read
+  `pass01/scores.json`. Inspect both `objects` and `unexplained`. The latter
+  finds missing surfaces, including objects with no authored prim. Use
+  `proposals` for complementary views. Click the full-size image for the
+  imported owner. Review signed depth, edges and collision outlines together.
+  A multi-position scan can project through gaps. If using `--visibility`,
+  report both raw and filtered counts. Empty rays are unknown.
+- Repair the frame before the object, the silhouette and contacts before
+  appearance. Use `fit-pose` for tracked object landmarks on a fixed support,
+  or `fit_on_support` from `dimos.perception.survey.alignment` for measured
+  surfaces. Save the candidate separately. Recheck all affected views.
+- Fit actual materials to the geometry. `bake` projects fit pixels onto a
+  measured surface and records coverage. Inspect observed masks. Tile clean
+  samples at their measured repeat size. Never bake movable items into
+  supports. Use `relight` to fit grouped light powers, then inspect the raw
+  full-resolution render, shadows and newly exposed surfaces.
+- `probe` sweeps the named free body and checks support after release.
+  Test a known failure as well as a success. Keep contacts, uncertainty,
+  mass assumptions and the measured result separate. Never trade a failed
+  physical check for a better image score.
 
-## Compare a candidate with the capture
+## Freeze and deliver
 
-Use the exported room.json or a reviewed PhotoSet as CALIBRATION. Check camera axes, metres and the fit/check split first. Never choose geometry or light values from the check split.
+```sh
+dimos real2sim pack scene.usda room.usdz
+dimos real2sim probe room.usdz passage.json release.json
+dimos real2sim check-views walk.mp4 survey reserved
+dimos real2sim compare reserved/capture reserved/photos.json room.usdz review \
+  --check --lidar survey/points.npy --supports supports.json
+```
 
-- Run `dimos real2sim compare CAPTURE CALIBRATION USD RUN --stereo` for a phone walkthrough. With registered sensor or predicted depth use `--depth-set REFERENCES` instead. For RGB alone omit both. Read scores.json and open index.html or the per-frame PNGs. Start with review_order and region.xywh, then look for the same object from a different angle. Select a tolerance in metres appropriate to the task. Record paired coverage and reference provenance. A missing return says nothing about clearance. Stereo shares pose errors with the photographs.
-- Check silhouettes, depth edges and support first. Orange is simulated geometry in front of the reference. Violet is behind and yellow indicates missing simulated returns. Opposing signs near an edge suggest displacement. A mismatch in width across views suggests a shape or calibration problem. Verify with original images before editing. A single high RGB error can be caused by glare or a moving person.
-- To correct rigid placement on a horizontal support, use PosePlan.model_json_schema() from dimos.simulation.scenes.pose_fit. Copy the input revision and calibration hash from scores.json. For three or more non-collinear local landmarks mark each in at least two original fit images. Overlay PNGs are rectified and use different pixels. Run `dimos real2sim fit-pose CAPTURE CALIBRATION USD PLAN SIBLING.usda`. Inspect the .pose.json residuals, support and other objects. The command adjusts XY and yaw only. Moving a shelf will not move independent bodies resting on it. Keep the prior scene if a change fails review.
-- When the edges agree, inspect illumination and surface colors. Use `bake` for rectified swatches and bind accepted textures to UVs. Use `relight` for grouped light powers. Both require the optional appearance helpers described in the guide. Compare rerenders on the same fit views. Reuse an existing references.json with `--depth-set` for consistent rays. Do not improve the score by masking disagreement or hiding an opening.
+Use `pack --physics measured.usda` to compose an optional stronger USD layer.
+Check the returned effective properties. Keep every missed reserved view
+in the result. Inspect the exported package after moving it, including
+normal Sim2 camera output, contact and reset. Link each finding to the same
+`scene_revision`. Report what is measured, inferred, failed or unknown.
+If you edit after inspecting reserved data, obtain a fresh independent check.
 
-## Validate and hand off
-
-Run `dimos real2sim verify OUTPUT REVISION` for the exported proxy. Its checks and map cover only that revision. For custom USD verify the composed geometry, spawn, collisions, settling, support, openings and object motion in Sim2. Recheck affected contacts and routes after each geometry change. After selection use `compare ... --check` once for independent review. An image score cannot validate mass, friction or policy transfer.
-
-Return paths to editable assets, scores, evidence, scene revision, remaining assumptions and failed cases. Use load_room for the exported scene or reviewed_usd for a separately reviewed asset. Only the exact validated asset and task scope are qualified. No deployment follows from reconstruction.
+See `docs/usage/real2sim.md` and the separate `examples/real2sim` workbench
+recipe for the file formats, controlled failure and executable blueprint.
+The older `draft`, `refine`, `export` and `verify` commands target a box proxy.

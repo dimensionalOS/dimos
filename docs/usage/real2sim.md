@@ -1,378 +1,387 @@
-# Reconstruct a workspace from a phone walkthrough
+# Real2Sim from video and LiDAR
 
-Use this offline prototype to recover visible rectangular surfaces, inspect
-the fit and prepare a Sim2 scene for a transfer between two fixed worktops.
-An engineer and the DimOS agent use the same local files and commands.
-A captured robot walk, depth sensor, hosted model and network service are
-unnecessary. Keep the original media and generated files outside Git.
+**The portable result is one USDZ.** The first entry, `scene.usda`, contains
+ordinary editable OpenUSD. The remaining entries are relative assets such as
+textures. A simulation consumer can load the package directly. The author
+keeps the original inputs, decisions, layered sources, and reports separately.
 
-## Start with a tagged recording or an existing USD
+| Who | Responsibility | Result |
+| --- | --- | --- |
+| Survey tools | Recover video poses and align them to range measurements | Fixed cameras and XYZ in a common metric frame |
+| Engineer or coding agent | Decide which objects exist, how they work and which measurements to trust | An explicit USD program and its authored layers |
+| Sim2 tools | Import, render, measure contacts, diagnose disagreements and package the candidate | A revision with evidence for each claim |
+| Consumer | Use a selected revision in an ordinary simulation | A scene without a reconstruction dependency |
 
-Install the `real2sim` extra on Python 3.12. The `sim` extra alone is
-sufficient to load the prepared scene. `dimos real2sim guide` reads the
-same packaged instructions used by the agent. These are batch operations.
-They run without starting a robot, an MCP server or an inference service.
+A recording does not determine object identity, hidden anatomy, true mass
+or friction. The author makes those decisions. DimOS exposes the same
+operations to Python, the CLI and an agent. The system can also inspect
+an externally authored stage. It never needs a robot connection.
 
-Reserve evaluation intervals before extracting frames. For example, put
-`[[21,36],[200,215]]` in `blocked.json` to exclude those inclusive,
-zero-based ranges. Keep the original video and grading data separate
-from the author's working directory. Use one horizontal marker to set the
-scale and a second one as a check. Specify widths in metres across the
-outer black square. In `anchors.json` write e.g.
+## Install
+
+Use Python 3.12 with the checked-out revision. The author extra adds
+PyAV and CPU PyCOLMAP to the normal `sim` installation. No AHa checkout,
+GPU inference, model weights, token or cloud service is required.
+
+```sh
+uv sync --locked --extra real2sim --python 3.12
+source .venv/bin/activate
+dimos real2sim guide
+dimos real2sim --help
+```
+
+The guide is the same `SKILL.md` loaded by the DimOS agent harness.
+Use an installed build of this revision when working outside the checkout.
+The consumer needs `dimos[sim]` from a revision with USDZ support.
+The native MuJoCo USD importer has wheels on macOS ARM64 and Linux x86-64.
+A working graphics context is required for camera rendering. An ARM Linux
+host with only `usd-core` cannot substitute for the native physics importer.
+
+See [the worked example](../../examples/real2sim/README.md) for a complete
+build, a negative control, an independent reader and a camera blueprint.
+The older [box proxy](real2sim_boxes.md) commands remain available.
+
+## Capture and register
+
+Use a fixed lens and walk lateral arcs with overlapping texture at more
+than one elevation. Record centimetre-scale details close up, including
+the underside, interior, mating faces and label. Keep the scene static
+between the video and the LiDAR walk, or identify moved parts separately.
+A shared clock between visits is unnecessary. Raw scans require a timed
+trajectory for their own visit.
+
+Before selecting fit frames, put inclusive decoded frame ranges in
+`reserved.json`, for example `[[181,252],[630,710]]`. Hold back novel
+angles. Preserve the source and keep derivatives local.
+
+```sh
+dimos real2sim prepare walk.mp4 lidar.npy survey --exclude reserved.json
+dimos real2sim inspect survey inspection
+```
+
+`prepare` accepts a video or an already registered capture directory.
+It selects the sharpest frame in each time interval and uses a shared
+SIMPLE_RADIAL lens, sequential SIFT matches and sparse bundle adjustment.
+The default `--hz 3` controls time sampling. The default `--max-size 0`
+keeps the original upright resolution. `--revisits 6` adds appearance-based
+matches outside the sequential neighbourhood.
+
+| File | Meaning |
+| --- | --- |
+| `survey/capture/` | Original frame indices, images, timestamps, COLMAP features and sparse map. Reused captures stay in their original folder. |
+| `survey/points.npy` | The metric XYZ samples used for measurement. No surface has been reconstructed here. |
+| `survey/photos.json` | A `PhotoSet` with one fixed optical camera per registered fit image. |
+| `survey/survey.json` | Input hashes, registration coverage, sensor frames, alignment candidates, residuals and hashes of the frozen fit basis. |
+| `inspection/index.html` | Local point viewer with camera overlays, height cut and measurement. Pick two returns to obtain crop coordinates. |
+
+The shape of `lidar.npy` is N×3 in metres, Z up. PLY and PCD point clouds
+use the same contract. An existing closed DimOS SQLite or MCAP dataset
+can supply the last registered map, or raw scans with odometry and a rig.
+Only read trusted recordings. For a raw walk first check channel names,
+timestamps, frames, overlap and pose gaps.
+
+```sh
+dimos real2sim inspect-walk walk.mcap --odometry-stream lio_sensor_odometry
+dimos real2sim prepare walk.mp4 walk.mcap survey --calibration rig.json
+```
+
+An example `rig.json` for a sensor with the same origin and axes as its
+odometry child follows. Supply the actual transform for the recording.
+The quaternion is XYZW. The translation and rotation map sensor coordinates
+into the pose child. The clock offset is added to each point timestamp.
+An absolute return timestamp takes precedence over a nanosecond offset,
+then the scan timestamp. The report counts samples outside the trajectory.
+Position uses linear interpolation and rotations use spherical interpolation.
 
 ```json
-{"family":"DICT_APRILTAG_36h11","reference":1,"width_m":0.1,"verify":2,"verify_width_m":0.1}
+{
+  "rig": {
+    "scans": "lidar",
+    "poses": "lio_sensor_odometry",
+    "translation_m": [0, 0, 0],
+    "rotation_xyzw": [0, 0, 0, 1],
+    "clock_offset_s": 0.0
+  }
+}
+```
+
+For an already registered map select `{"map_stream":"map"}` in place of
+`rig`. Never apply the trajectory twice. The agent can inspect the complete
+input schema with `Calibration.model_json_schema()` from
+`dimos.perception.survey.prepare`.
+
+### Alignment and calibration
+
+Without supplied ties, registration proposes a similarity transform from
+sparse visual tracks, selected stereo pairs and common horizontal surfaces.
+It considers several orientations, scores surrounding surfaces and refines
+point-to-plane distances. Compare the alternatives, the coverage at each
+end of the room and the reprojected scan in the inspector. An identical
+pair of desks can leave a half-turn ambiguous. A low nearest-surface
+residual alone cannot certify the orientation.
+
+There are three independent ways to constrain a result.
+
+- **Known lens.** Optional `intrinsics` uses the existing DimOS
+  `CameraIntrinsics` fields at the extracted upright resolution.
+  `width`, `height`, `fx`, `fy`, `cx`, `cy` use OpenCV pixel centres.
+  SIMPLE_RADIAL accepts equal focal lengths and a first radial coefficient
+  `distortion: [k1, 0, 0, 0, 0]`. Use a rectified video and its matching
+  calibration for other lenses. Supplied optics are fixed throughout
+  pose estimation and bundle adjustment.
+- **Static ties.** Set `fit` to a map of three or more non-collinear
+  named features. Each feature has `lidar_m` and `pixels` keyed by three
+  or more original fit filenames. Give other features in `check` to
+  measure residuals independently. The top left pixel centre is
+  `[0.5, 0.5]` in these original, distorted images.
+- **Known marker.** An optional `anchors` object supplies `family`,
+  `reference`, `width_m`, `verify` and `verify_width_m` for two horizontal
+  printed markers. Only the reference sets scale. Adding a surveyed
+  `lidar_from_tag` rigid pose maps its centre and axes into the scan.
+  Tag X follows the printed top edge to the right, Y points toward the
+  top of the code and Z out of the paper. Do not mix a surveyed pose
+  with fit ties.
+
+When LiDAR supplies the scale, measure the tags afterwards. This command
+takes no width prior. It saves the four lengths and corners per marker,
+original detections, rejected views and residuals. Use the actual family
+and IDs. A width measures the outer square of the code, excluding margin.
+
+```sh
+dimos real2sim markers survey/capture survey/photos.json tags.json \
+  --family DICT_4X4_50 --id 4 --id 9
+```
+
+To revise the alignment, reuse `survey/capture` as the first positional
+argument to `prepare` with the new calibration and a new destination.
+A different lens requires the original video. For an incomplete camera
+solution use `dimos real2sim recover survey/capture retry`, then prepare
+from `retry`. Pass `--capture retry` to `inspect` and `check-views`.
+Track every unregistered image.
+
+## Model explicitly
+
+Use measurement operations on selected sets of points. Change the
+illustrative bounds to the region visible in the inspector.
+
+```sh
+dimos real2sim measure survey/points.npy faces \
+  --low -0.7 -0.5 0.6 --high 0.7 0.5 0.8 --normal 0 0 1 --resolution-m 0.002
+```
+
+`faces` separates parallel layers, `plane` fits an orthogonal plane,
+`footprint` estimates a horizontal plan rectangle, and `arc` fits the
+circle seen in a band of returns. A visible patch can establish a surface
+without establishing thickness. Keep alternatives for occluded geometry.
+
+Author a standard OpenUSD scene in metres with Z up and a default prim.
+Break it into stable, named parts. For an open tray the base, walls,
+lips and grips share one free body. Each item in the tray is another
+free body. Give every body the intended mass, centre of mass, principal
+axes and inertia, with provenance for assumptions. Use separate contact
+and visual geometry. A rigid contact can be guide-purpose so it does not
+appear in the Sim2 camera. Inspect both representations in the imported
+model. Include a `DimosSpawnAPI` transform with a guide volume for each
+mount used by the blueprint.
+
+A texture belongs to the actual modelled surface. In particular, keep
+wood continuous under movable items. Never use a wall-sized view of a
+room to stand in for its contents. No TSDF, reconstructed surface mesh
+or splat field is produced from the range samples. Authored meshes such
+as turned profiles remain ordinary editable assets.
+
+### Compare and repair
+
+```sh
+dimos real2sim inspect survey geometry --scene candidate.usda
+dimos real2sim compare survey/capture survey/photos.json candidate.usda pass01 \
+  --lidar survey/points.npy --supports supports.json --tolerance-m 0.02
+```
+
+The support file maps prim paths to the intended supporting prim, for
+example `{"/world/Bottle":"/world/Bench/top"}`. A null value makes no
+support claim. `geometry/index.html` shows the compiled contact outlines
+over the returns and calibrated photos. Its sample limit affects the
+display only. The overlay includes hidden outlines. Read `unshown` in
+`index.json` for unsupported shapes.
+
+Review `pass01/index.html` locally. The source and Sim2 image are aligned
+at the original raster, with the photo rectified once. The raw RGB score
+uses valid source pixels, including missing rendered surfaces. Select a
+named item, try its complementary camera angles and click the image for
+the imported owner. Review both queues in `scores.json`.
+
+- `objects` reports support gaps, penetrations, visible area, colour
+  residuals, rendered edge distance to photographic edges and depth on
+  shared rays. Distance to the nearest photo edge is a diagnostic. An
+  independent silhouette annotation is stronger evidence.
+- `unexplained` groups spatially consistent range discrepancies across
+  views. A missing object has no rendered pixels to select. Investigate
+  these clusters separately. They can also indicate bad registration.
+- Cyan outlines show Sim2 boundaries. Orange is too near, violet too far,
+  yellow a return with no matching render. All signed depths are rendered
+  minus measured optical Z. Use a discrepancy tolerance justified by the
+  measurement uncertainty.
+- `--visibility 5 0.02` masks samples more than 20 mm behind a closer
+  return in a five-pixel neighbourhood. This example helps with combined
+  scans through sparse foregrounds but also removes real edges. Compare
+  `raw_projection` to `depth`, including counts. Empty rays stay unknown.
+  `--depth-set` reads measured registered depth, and `--stereo` uses an
+  estimate from the fit frames. Choose one depth source.
+
+Repair a shared camera error first. For a tracked rigid item on a known
+support, `fit-pose` solves XY and yaw using original pixels and a
+`PosePlan` in `dimos.simulation.scenes.pose_fit`. For 3D surfaces,
+`fit_on_support` in `dimos.perception.survey.alignment` solves the same
+degrees of freedom by robust ICP. Both leave support height fixed.
+Keep the candidate separate and repeat the contact checks.
+
+### Fit surface appearance
+
+Define metric rectangles on modelled surfaces. The origin is top left,
+`right` and `down` span the patch, and `down × right` faces the observer.
+Use a named object of `Swatch` definitions for `swatches.json`.
+
+```json
+{
+  "ash": {
+    "images": ["frame_00000000.jpg", "frame_00000008.jpg"],
+    "origin": [0.30, 0.365, 0.764],
+    "right": [0.33, 0, 0],
+    "down": [0, -0.52, 0],
+    "width": 400,
+    "tolerance_m": 0.0013,
+    "margin_m": 0.006,
+    "min_coverage": 0.25,
+    "remove_shading": true,
+    "tile": true
+  }
+}
 ```
 
 ```sh
-dimos real2sim register walk.mp4 fit --hz 3 --exclude blocked.json --revisits 6
-dimos real2sim calibrate fit anchors.json photos.json
+dimos real2sim bake survey/capture survey/photos.json candidate.usda swatches.json materials
 ```
 
-The corresponding Python operations are
+Bake from fit views only. Project through the recovered cameras and
+test visibility against simulated optical depth. Inspect each observed
+mask. Missing occluders can leak into an image. With `tile` enabled, a
+fully observed rectangle is made periodic. Bind it at the `repeat_size_m`
+reported in `materials.json`. A unique sign can instead use `tile: false`.
+Its unobserved holes are interpolated and remain marked in the mask.
+The author chooses UVs and binds the PNGs to the corresponding prims.
 
-```python
-from pathlib import Path
-from dimos.perception.survey.calibration import Anchors, calibrate
-from dimos.perception.survey.video import extract_views, reconstruct
+Group lights by physical source. In `lights.json` use a list `images`
+and a map `groups` from group names to disjoint lists of light prim paths.
+For example, a window consists of several emitters. `relight` renders a
+fixed contribution and one basis per group, fits their powers jointly,
+then measures the result in the actual camera. The unmodified baseline
+competes with all refinements. Read `selected.lights.json` for rank,
+trials, exposures and raw errors. Set `UsdLux.ShadowAPI` explicitly
+on lights that cast shadows. Write a sibling layer to retain the assets.
 
-folder = Path("python-fit")
-extract_views(Path("walk.mp4"), folder, exclude=((21, 36), (200, 215)))
-solution = reconstruct(folder, revisits=6)
-anchors = Anchors.model_validate_json(Path("anchors.json").read_bytes())
-photos = calibrate(folder, anchors)
-assert photos.frame is not None
-print(len(solution.views), solution.rms_point_error_px, photos.frame.check_error_m)
-Path("python-photos.json").write_text(photos.model_dump_json(indent=2))
+```sh
+dimos real2sim relight survey/capture survey/photos.json textured.usda lights.json selected.usda
 ```
 
-Review every side and rejected detection in `frame.markers`. The origin
-is the reference centre. X points right along the top of the printed
-code, Y toward the top and Z out of the paper. Estimate the floor and
-transform the scene and all optical frames together. Every registered
-frame in this calibration is for fitting. Do not report those images as
-unseen evidence.
+### Verify behaviour and ship one file
 
-For incomplete registration run `dimos real2sim recover fit retry`. This
-copies the feature database and matches across disconnected parts of the
-walk. Calibrate the new directory to a new output file. Compare coverage,
-parallax and individual marker residuals. Even a low overall RMS can hide
-a poor solution at one desk. A new camera solution invalidates calibration.
-
-Create or edit ordinary Z-up, metre-scale USD. Keep a single dynamic root
-for each movable item. Give a container separate floor and wall colliders.
-Test a candidate independent of its author. Put e.g. the following in
-`path.json`, using your own scene's paths and world coordinates.
+State a concrete interaction. A passage file describes the free body's
+origin in metres, with its initial orientation. A test sweep holds the
+other bodies still and then releases them under gravity at the last point.
 
 ```json
 {"subject":"/world/item","support":"/world/bin/base","waypoints":[[0,0,0.3],[0,0,0.08]]}
 ```
 
-`dimos real2sim probe scene.usda path.json trial.json` calls
-`dimos.simulation.scenes.passage.probe_file`. The positions describe the
-body origin, holding the initial orientation. The probe checks sampled
-clearance against imported collision geometry and releases from the last
-position. Inspect the nearest pair, support contacts, motion and status.
-A blocked or inconclusive result exits nonzero. Keep the failure, fix the
-scene, and run the same path again. A successful passage is specific to
-the path, sampling distance, uncertainty budget and assumed physics.
-It does not establish graspability, real mass or a feasible robot trajectory.
-
-For a reproducible synthetic walkthrough, call
-`dimos.perception.survey.demo_tagged.fixture(Path("inputs"), Path("truth.json"), seed=42)`.
-Keep the seed and truth outside the author's environment. Only expose
-`inputs` and your task. Additional markers 3, 4 and 5 provide the support
-and rim observations. Compare the final imported body poses and dimensions
-against truth separately. For unmarked rooms use the review process below.
-
-## Recover and refine the draft
-
-Use the locked environment on Python 3.12. Choose fresh paths for each
-attempt so failed fits and previous results stay inspectable.
-
 ```sh
-uv sync --locked --extra real2sim --python 3.12
-source .venv/bin/activate
-dimos real2sim draft walk.mov capture
-dimos real2sim refine capture capture/suggestions.json iteration-1
+dimos real2sim probe selected.usda passage.json trial.json
+dimos real2sim pack selected.usda room.usdz > delivery.json
+dimos real2sim probe room.usdz passage.json release.json
+dimos real2sim check-views walk.mp4 survey reserved
+dimos real2sim compare reserved/capture reserved/photos.json room.usdz review \
+  --check --lidar survey/points.npy --supports supports.json
 ```
 
-Record a static walkthrough with lateral motion and overlapping views.
-The camera solver assumes a single lens and one radial distortion model.
-Inspect registration, floor coverage and lens changes. Weak texture,
-rolling shutter, zoom, moving people, a pan or steps between floors can
-invalidate the fit. Do not rely on floor height until the floor patch has
-been identified in the images.
+`probe` returns the first blocking pair or the measured support contacts.
+Failed and unknown outcomes exit nonzero. Record sampling step, clearance
+and uncertainty. A passing result says nothing about a particular grasp,
+robot motion or real-world stability. Test at least one planted failure.
 
-* `clip.json` contains the video digest and original presentation times.
-  `cameras.json` indexes the connected sparse model. The solver requires
-  at least eight selected frames, six registered views, 75% registration,
-  100 points and RMS reprojection error at most two pixels.
-* `initial.json` records planar patches detected from multi-view tracks.
-  `draft.json` corrects horizontal edge orientation and extent using
-  repeated RGB transitions. The level frame has an estimated ground plane,
-  X approximately camera-right and Z up. Its units are arbitrary.
-  An upright wall or cabinet face is a vertical candidate.
-* Compare `overlays/` with the extracted images. The yellow and cyan
-  wireframes show horizontal and vertical patches, including hidden edges.
-  The low and high extents only describe observed evidence. Occlusion can
-  merge two objects or split one. Check what the task actually touches.
-* Edit a copy of `suggestions.json`. Each label maps an image filename to
-  [x,y] in the extracted image, with the first pixel centre at [0.5,0.5].
-  A top has four counterclockwise labels starting at its local (−X,−Y)
-  corner, such as `bench_0` through `bench_3`. Require three or more
-  nondegenerate views of each corner, spanning at least eight degrees.
-  Remove mismatches and add missed tops. Keep check images separate.
-* Repeat `refine` to a new directory. Inspect `fit.json` for rejected tracks,
-  maximum pixel errors before and after the joint rectangular fit, and the
-  updated geometry. Inspect the new overlays. An optimizer can trade a worse
-  maximum error for better overall agreement. Keep that distinction visible.
-  Shape and identity decisions still require review by an agent or engineer.
+`pack` flattens layers and references, localizes the assets, compiles the
+result, and writes a USDZ with an ASCII first entry. Use `--physics
+measured.usda` to overlay a stronger layer before packing. Author measured
+mass and inertia on the rigid prim and bind a physics material with
+`physics:dynamicFriction` to contacts. Inspect `mass_kg` and
+`sliding_friction` in the receipt. This is a path for identified physical
+properties. Identification itself requires additional observations.
+Keep original source layers when composition history matters. Extract the
+archive together to edit the flattened scene, then repackage it.
 
-The three reserved frames participate in camera recovery. Their independent
-corner annotations are excluded from edge fitting and refinement. These
-are checks of geometry conditional on that camera solution. Correlated
-camera errors require a different measurement. Once used for tuning, a
-check becomes development evidence. Use fresh evidence for acceptance.
+`check-views` localizes the excluded frames by matching them to frozen
+fit descriptors and triangulated points. It does not update the fit.
+Report successful and requested counts from `reserved/registration.json`.
+Unregistered check views stay unresolved. Review the exported file from
+a clean location, including reset, movement and the exposed surfaces.
+A revision binds the flattened layer and its asset bytes. Do not equate
+it with the hash of the zip or of a source layer.
 
-## Bind a measured workspace
+## Python and Sim2
 
-Without a known distance keep the relative draft. Never invent a physical
-length from the apparent size of a familiar object. Fill out the accepted
-training observations in `capture/review.json` using the existing
-[landmark format](/dimos/perception/survey/VIDEO.md). Add the following.
-
-1. Supply a measured distance in `references` and a separate withheld
-   distance in `checks`. Each record contains `start`, `end`, `length_m`
-   and `source`. Use different endpoint pairs.
-2. Mark visible corners on the unannotated reserved photographs. In
-   `image_checks`, map each frame name to a dictionary of labels and
-   [x,y] clicks. Cover every task corner at least once. Never copy a
-   projection into the checks.
-3. Create a separate `plan.json`. Use SHA-256 of the exact draft and review
-   files. This example illustrates the field names. Replace the illustrative
-   dimensions, route, evidence and assumptions with the actual review.
-
-```json
-{
-  "draft_sha256": "<digest of capture/draft.json>",
-  "review_sha256": "<digest of capture/review.json>",
-  "roles": {
-    "source": "bench", "source_name": "Packing bench",
-    "destination": "dispatch", "item": "parcel", "item_name": "Parcel"
-  },
-  "entities": {
-    "bench": {"patch": "patch_04", "corners": ["bench_0","bench_1","bench_2","bench_3"]},
-    "dispatch": {"corners": ["desk_0","desk_1","desk_2","desk_3"]},
-    "parcel": {"support": "bench", "mass_kg": 0.6,
-               "corners": ["parcel_0","parcel_1","parcel_2","parcel_3"]},
-    "back": {"patch": "patch_01", "wall_thickness_m": 0.08}
-  },
-  "approach_xy_m": [[-1.2,-0.33],[1.1,-0.33]],
-  "envelope_m": [0.4,0.46,1.35],
-  "uncertainty_m": 0.012,
-  "assumptions": "Reviewed strip with solid plinths. Assumed mass, thickness and default friction.",
-  "omissions": ["Occluded surfaces and space beyond the visible floor."]
-}
-```
-
-Include relevant fixed obstacles. Walls use centred thickness. Horizontal
-tops become solid boxes extending down to their support. Review full swept
-width, carried load, turn and height. The approach starts at the first
-waypoint with a floor-level spawn frame. The clearance check uses a
-circumscribed cylinder along the entire polyline and reserves twice the
-declared boundary uncertainty. The destination check assumes a centred
-landing at unchanged yaw. This model cannot establish legroom under a
-table, clearance inside a tote rim, deformability, grip, mass or friction.
-
-```sh
-dimos real2sim export capture plan.json world
-dimos real2sim verify world "$REVISION"
-```
-
-Keep the revision printed by export with the trial inputs. `room.json`
-contains the fit, uncertainties, provenance and corner residuals. The
-paired JPEGs compare a reserved image overlay with a ray cast through the
-recovered lens into Sim2's compiled geometry. Black indicates a missed ray.
-The right-hand image uses diagnostic colours. `report.json` binds the USD,
-measurement and map by digest. Inspect support, obstacle and approach
-margins and the simulated motion after one second of gravity. The five
-landing probes place the item 10 mm above the centre and four shifted
-positions. These test support and collider stability only.
-
-## Use the frozen scene
+The CLI calls normal Python functions. No service is involved.
 
 ```python
 from pathlib import Path
-from dimos.simulation.scenes.surveyed_room import SurveyedRoom, load_room
+from dimos.perception.survey.prepare import prepare
+from dimos.simulation.scenes.package import pack_scene
+from dimos.simulation.scenes.photometry import compare_photos
+from dimos.simulation.scenes.passage import probe_file
 
-config = load_room(Path("world"), revision)
-scene = SurveyedRoom.blueprint(usd=config.usd)
-mount = SurveyedRoom.mounts.main
+survey = Path("python-survey")
+photos = prepare(Path("walk.mp4"), Path("lidar.npy"), survey)
+# The author supplies the USD and a task-specific passage here.
+usd = Path("python-room.usdz")
+delivery = pack_scene(Path("selected.usda"), usd)
+scores = compare_photos(survey / "capture", survey / "photos.json",
+                        usd, Path("python-review"), lidar=survey / "points.npy")
+result = probe_file(usd, Path("passage.json"), Path("python-probe.json"))
+assert delivery["scene_revision"] == scores["scene_revision"] == result.scene_revision
 ```
 
-Compose the ordinary simulated hardware on that mount. Its full model
-must fit the guide volume. `occupancy.lcm` is a DimOS `OccupancyGrid`
-in the scene's world frame. Static obstacles are occupied, the reviewed
-approach strip is free and the remaining space is unknown. Moving parcels
-are excluded from the static map. A G1 Point-LIO premap and an observation
-provider are separate inputs to [workspace execution](/docs/usage/g1-workspace.md).
-Keep initial poses and evaluator-only data out of the action provider.
-Freeze the scene before comparing programs. An edited scene needs a new
-review and revision.
+The simulation-only consumer can use the scene in an ordinary blueprint.
+`SurveyedRoom` expects a mount at `/world/spawn`. Choose a `SimScene`
+subclass with matching mounts for another stage.
 
-## Reproduce an unmarked fixture
+```python
+from pathlib import Path
+from dimos.sim2.scene import scene_usd, skeleton_scene
+from dimos.simulation.scenes.surveyed_room import SurveyedRoom
 
-Use an empty output root. Run the same commands with `b`, `c` and `d` for other
-layouts. The generator alone owns the true camera poses and object sizes.
-The annotation step supplies scale, a check length, assumed physics and
-withheld visible corner pixels. All fitted corner tracks come from RGB.
-
-```sh
-root=$(mktemp -d)
-site=a
-python -m dimos.perception.survey.demo_walkthrough "$root" render --layout "$site"
-p="$root/$site"
-dimos real2sim draft "$p/walk.mp4" "$p/survey" --hz 4
-dimos real2sim refine "$p/survey" "$p/survey/suggestions.json" "$p/refined"
-python -m dimos.perception.survey.demo_walkthrough "$root" annotate --layout "$site"
-dimos real2sim export "$p/survey" "$p/plan.json" "$p/world"
+scene = scene_usd(Path("room.usdz").resolve())
+room = SurveyedRoom.blueprint(usd=skeleton_scene(scene))
 ```
 
-These deliberately textured scenes have a single upright camera, a ground
-plane, a wall, two rectangular plinths and a box. The fixture binds the
-highest top to its nearest support. Real site identities require review.
-A failed attempt can be diagnosed from the retained tracks and the
-development overlays. Preserve its result when testing a correction.
-
-## Check an assembled G1 in simulation
-
-Install the additional G1 dependencies in the locked environment. Pass the
-revision printed by export. Only the simulator parts of the G1 blueprint
-are instantiated. This check needs the standard local G1 assets.
-
-```sh
-uv sync --locked --extra scene-video --extra g1-holosoma --python 3.12
-dimos real2sim verify world "$REVISION" --g1
-```
-
-The check compares the simulated pelvis with the reviewed start and the
-bounds of every attached geometry with the declared volume. The reported
-bounds are relative to the spawn floor frame. A body can fit while its
-hands extend beyond the volume. Revisit the approach if clearance fails.
-A static fit leaves balance, reach, controller behavior, grasp, camera
-delivery and localization untested.
-
-## Fixture evidence
-
-On macOS with Python 3.12 the four walkthroughs yielded these maximum
-errors. Length uses the independent segment. Corners compare projected
-geometry with separate pixel labels. Size compares each of the nine box
-dimensions with the generator after export.
-
-| Layout | Registered frames | Length | Corner | Size |
-| --- | ---: | ---: | ---: | ---: |
-| A | 26/26 | 1.884 mm | 1.311 px | 2.50 mm |
-| B | 26/26 | 0.660 mm | 1.467 px | 5.40 mm |
-| C | 22/22 | 2.469 mm | 1.429 px | 3.18 mm |
-| D | 26/26 | 2.386 mm | 1.370 px | 3.07 mm |
-
-A–C informed development. An earlier A fit missed a corner by 6.7 px.
-C initially missed the parcel. D cleared the image and measurement checks
-on its first attempt. The original 0.46 m wide volume failed the G1 test.
-Expanding it left only 9.8 mm of floor margin in A against a required
-24 mm. Moving the fixture route 0.13 m farther inside the observed floor
-allowed the new 0.8 × 0.8 × 1.52 m volume. Each change required a new
-revision. No image, camera or box fit changed for this step. These results
-apply to the synthetic fixtures only.
-
-## Compare a scene to the phone and fit its appearance
-
-Keep the original photos, camera solution, metric frame, split and checks
-fixed across revisions. Preserve the earlier geometry report even when a
-subsequent appearance fit improves RGB. A photometric score cannot establish
-distance, support, mass or friction. This workflow uses the native Sim2
-RGB-D renderer. Its simulated depth tests model visibility only. A monocular
-phone supplies no independent depth measurement here.
-
-In the activated authoring environment above, install the pinned AHA-3D
-helpers for `bake` and `relight`. The simulation and `compare` do not
-import AHA-3D. No video or model needs to leave the machine.
-
-```sh
-uv pip install --no-deps -r dimos/perception/survey/requirements-appearance.txt
-dimos real2sim compare capture world/room.json world/scene.usda baseline
-dimos real2sim bake capture world/room.json world/scene.usda swatches.json materials
-```
-
-The exported `room.json` supplies the metric transform and reserved images.
-For a separately reviewed reconstruction, supply a `PhotoSet` JSON instead.
-It contains the SHA-256 of `clip.json` as `clip_sha256`, a `views` map from
-exact frame name to metric `CameraView`, and non-overlapping `fit` and
-`check` image lists. Each view specifies `center` in metres,
-`camera_from_world` as a 3×3 rotation, `intrinsics` as [f, cx, cy, k],
-`width` and `height`. All views use one lens. The optical axes are right,
-down, forward. Checks share the reconstruction and may be correlated.
-
-Define a rectangle per observed material in `swatches.json`. Replace the
-examples with measured surfaces and actual fit images. The origin is the
-top left. Right and down span the patch in metres. The visible normal is
-down cross right. Set the depth tolerance from the uncertainty of the fit.
-
-```json
-{"oak":{"images":["frame_00000008.jpg"],"origin":[-0.4,0.2,0.74],"right":[0.8,0,0],"down":[0,-0.4,0],"width":768,"tolerance_m":0.008,"min_coverage":0.95,"tile":true}}
-```
-
-Inspect the observed masks before using filled pixels. AHA-3D erodes
-boundaries, removes low-frequency shading when requested, fills gaps and
-optionally creates a repeatable tile. An occluder absent from the model can
-still leak into a texture. Check the coverage and physical repeat size in
-`materials.json`. The bake produces PNGs. An author must bind them to UV
-meshes in the editable USD and place each movable visual under its rigid
-body. Keep the collision shapes independent. Inspect both at a second pose.
-Preserve the source file and write the new layer as `world/textured.usda`.
-
-For `lights.json`, select at least two fit views and disjoint groups of
-static direct lights in the layer. The native camera supports more light
-types than the classic MuJoCo viewer. Compare images through the target
-camera. AHA-3D estimates light weights from rendered probes. DimOS re-renders
-the candidates and keeps the lowest measured fit error including the baseline.
-
-```json
-{"images":["frame_00000008.jpg","frame_00000016.jpg"],"groups":{"east":["/world/illumination/window"]},"probe_stops":1.0,"max_change_stops":2.0}
-```
-
-```sh
-dimos real2sim relight capture world/room.json world/textured.usda lights.json world/selected.usda
-dimos real2sim compare capture world/room.json world/selected.usda review --check
-```
-
-Use a new sibling layer so relative asset paths stay valid. Inspect
-`selected.lights.json` for the trials and `review/scores.json` for the
-reserved views. Each output preserves RGB, the rectified photo, absolute
-error and optical depth. RGB error includes missing geometry inside the
-valid lens mask. Never select a candidate by reusing the reserved score.
-
-For a Sim2 blueprint, pass the recorded `scene_revision` to
+For an explicitly selected revision, use
 `dimos.simulation.scenes.surveyed_room.reviewed_usd(path, revision)`.
-It checks the layer and referenced assets before constructing Sim2 mesh
-sidecars. Bind that model to `SurveyedRoom.blueprint(usd=model)`. This
-validates asset identity only. Use `load_room` for the metric export.
-Rebuild and qualify the navigation map, swept clearances, contacts and
-task whenever geometry changes. An appearance-only edit also needs
-camera and perception checks before using the revision for evaluation.
+The [workbench launcher](../../examples/real2sim/preview.py) shows camera
+attachment and the usual `SimModule`, `CameraRenderModule` and
+`ModuleCoordinator` path. Maps, tasks and robot control remain separate
+consumers of the selected scene.
 
-## Inspect a closed LiDAR survey
+## Design references
 
-Run this locally on the database containing the raw LiDAR and IMU streams.
+[AHa-3D](https://arxiv.org/html/2612.15487v1#S4) and its
+[released pipeline](https://github.com/KevinXu02/aha-3d/blob/624319a2f43230bc6b29e98d96fbea7a751d8af8/docs/PIPELINE.md)
+motivate explicit authoring, complementary views, missing-region and
+object queues, signed depth, constrained pose fitting and lighting probes.
+Here sparse COLMAP tracks, stereo and measured LiDAR provide evidence.
+OpenUSD is the authoring target and Sim2 supplies the comparison cameras.
+This implementation does not require the upstream Blender agent, Pi3X
+or semantic segmentation models.
 
-```bash
-dimos real2sim inspect-walk memory.db --odometry-stream lio_sensor_odometry
-```
-
-The command calls `dimos.perception.survey.capture.inspect_walk`. The default pose
-channel is `odometry`. A blueprint may remap the sensor output while recording
-pelvis odometry on `odom`. Select the sensor stream explicitly and pass
-`--prefix` for a shared namespace. The JSON report identifies the selected
-channels, their frames, gaps, overlap and last map. Check camera timestamps
-and calibration separately before fusing depth or projecting color.
+[Real2Worlds2Real](https://arxiv.org/html/2611.31098v2#S3.SS2) and its
+[authoring harness](https://github.com/real2worlds2real/real2worlds2real/tree/789c25a7978f16bcf15826f52f3e142a93f0dabb/real2sim)
+motivate code as the editable source, separable objects and site geometry,
+and testing the imported interaction independently of an image score.
+These tools implement that subset. They do not reproduce the papers'
+benchmarks or infer dynamics from video alone.
