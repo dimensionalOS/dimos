@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A Python native module's process side (like the Rust SDK); python 3.9 with only zenoh, cbor2 and dimos's import-free zenoh_wire."""
+"""A Python native module's process side (like the Rust SDK); python 3.9 with only zenoh, cbor2 and dimos files that import nothing else."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from typing import Any, TypeVar
 import cbor2
 import zenoh
 
+from dimos.protocol.encode.cbor_tags import TAG_TUPLE
 from dimos.protocol.service.zenoh_wire import make_zenoh_config
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -129,7 +130,6 @@ class NativeProcess:
             for name, address in addresses.items()
         ]
         self._error_encoding = section["start"]["error_encoding"]
-        self._tuple_tag: int = section["tuple_tag"]
         register = section["register"]
         registration = {"kind": register["kind"], "name": register["name"], "rpcs": served}
         publish_once_heard(self.session, register["channel"], cbor2.dumps(registration))
@@ -195,7 +195,7 @@ class NativeProcess:
     def _untag(self, *args: Any) -> Any:
         # cbor2 5 calls tag_hook(decoder, tag), cbor2 6 calls tag_hook(tag, immutable).
         tag = next(a for a in args if isinstance(a, cbor2.CBORTag))
-        if tag.tag == self._tuple_tag:
+        if tag.tag == TAG_TUPLE:
             return tuple(tag.value)
         raise TypeError(f"argument holds a python-only type (CBOR tag {tag.tag})")
 

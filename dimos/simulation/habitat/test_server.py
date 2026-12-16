@@ -21,6 +21,7 @@ messages and import fine here, so the wire format is testable without habitat in
 import ast
 from pathlib import Path
 import sys
+import threading
 
 import numpy as np
 
@@ -322,6 +323,8 @@ def test_the_server_registers_and_serves_its_own_start_and_stop(tmp_path, monkey
         extra_args=[str(marker)],
         extra_env={"PYTHONPATH": str(DIMOS_PROJECT_ROOT)},
         instance_name="habitat",
+        # No limit on stop: a slow machine must not turn the stop hook into a SIGTERM.
+        shutdown_timeout=threading.TIMEOUT_MAX,
     )
     try:
         module.build()

@@ -64,7 +64,6 @@ from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, session_config
 from dimos.native_python.process import NativeProcess, rpc_names
-from dimos.protocol.encode.cbor import TAG_TUPLE
 from dimos.protocol.service.lcmservice import LCMConfig, default_lcm_url
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
@@ -371,14 +370,9 @@ class NativeModule(Module):
         return sorted(name for name, fn in cls.rpcs.items() if fn in _native_rpc_stubs)
 
     @property
-    def _serves_rpcs(self) -> bool:
-        """Whether the process serves rpcs, its start and stop among them: every process on the launch line does."""
-        return self._sends_the_launch_line
-
-    @property
     def rpcs_served_by_process(self) -> frozenset[str]:
         """The rpcs the process serves at this module's address, so Python must not."""
-        lifecycle = ["start", "stop"] if self._serves_rpcs else []
+        lifecycle = ["start", "stop"] if self._sends_the_launch_line else []
         return frozenset([*self.native_rpc_names(), *lifecycle])
 
     @rpc
@@ -390,7 +384,7 @@ class NativeModule(Module):
             )
         super().build()
         self._prepare_native(force=True)
-        if self._serves_rpcs:
+        if self._sends_the_launch_line:
             self._launch_serving_process()
 
     def _prepare_native(self, *, force: bool = False) -> None:
@@ -493,11 +487,9 @@ class NativeModule(Module):
             return {"name": name, **self.rpc.call_address(name)}
 
         section: dict[str, Any] = {"calls": {m: address(m) for m in self.native_rpc_names()}}
-        if self._serves_rpcs:
+        if self._sends_the_launch_line:
             section["start"] = address("start")
             section["stop"] = address("stop")
-            # How dimos tags a tuple in a call's arguments, for a process that can't import dimos.
-            section["tuple_tag"] = TAG_TUPLE
             section["register"] = {
                 "channel": self._register_channel,
                 "kind": MODULE_REGISTRATION_KIND,
@@ -508,7 +500,7 @@ class NativeModule(Module):
     @rpc
     def start(self) -> None:
         # Served only when the process serves no rpcs; otherwise the process answers start.
-        if self._serves_rpcs:
+        if self._sends_the_launch_line:
             self._launch_serving_process()
             timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
             self.rpc.call_sync(f"{self._rpc_address}/start", ((), {}), rpc_timeout=timeout)
