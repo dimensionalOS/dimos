@@ -1,0 +1,15 @@
+[package]
+name = "dimos-sim2-world"
+version = "0.1.0"
+edition = "2021"
+description = "The sim2 world for a native twin: its world_msgs, a mirror of its WorldObservations, and how a frame fixed on a body moves"
+license = "Apache-2.0"
+
+[lib]
+name = "sim2_world"
+path = "src/lib.rs"
+
+[dependencies]
+ciborium = "0.2"
+dimos-module = { workspace = true }
+tracing = { workspace = true }

@@ -1495,6 +1495,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-sim2-world"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "dimos-module",
+ "tracing",
+]
+
+[[package]]
 name = "dimos-trajectory-follower"
 version = "0.1.0"
 dependencies = [
