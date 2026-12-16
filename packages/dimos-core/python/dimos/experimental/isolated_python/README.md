@@ -80,6 +80,10 @@ The child installs dimOS from that clone with `--with-editable`. A clone is neve
 updated, so a clone of `main` may differ from the host. The checkout must contain
 the declared project. Restart running modules after editing sources.
 
+The child installs the root project, with every package. A contract that sets
+`dimos_project_dir` installs one project of the checkout instead. The example sets
+`packages/dimos-core/python`, so its child holds only `dimos-core`.
+
 An installed host without git, or without access to GitHub, cannot clone. The
 build then fails with an error that says the repository is needed.
 
