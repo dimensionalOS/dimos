@@ -8,8 +8,9 @@ Use the locked environment on Python 3.12. Choose fresh paths for each
 attempt so failed fits and previous results stay inspectable.
 
 ```sh
-uv sync --locked --extra real2sim --python 3.12
+uv sync --locked --extra real2sim --no-default-groups --python 3.12
 source .venv/bin/activate
+uv pip check
 dimos real2sim draft walk.mov capture
 dimos real2sim refine capture capture/suggestions.json iteration-1
 ```

@@ -24,11 +24,16 @@ PyAV and CPU PyCOLMAP to the normal `sim` installation. No AHa checkout,
 GPU inference, model weights, token or cloud service is required.
 
 ```sh
-uv sync --locked --extra real2sim --python 3.12
+uv sync --locked --extra real2sim --no-default-groups --python 3.12
 source .venv/bin/activate
+uv pip check
 dimos real2sim guide
 dimos real2sim --help
 ```
+
+Use a fresh checkout for this author install. The default development group
+pulls in the repository’s wider robot test dependencies. This command installs
+only the runtime and author dependencies from the lock.
 
 The guide is the same `SKILL.md` loaded by the DimOS agent harness.
 Use an installed build of this revision when working outside the checkout.
