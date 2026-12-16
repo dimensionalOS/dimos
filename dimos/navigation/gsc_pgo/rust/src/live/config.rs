@@ -131,6 +131,8 @@ config! {
     world_position_yaw_min_spread_over_noise: f64,
     kd_tree_leaf_points: usize,
     fit_structure_diagnostics: bool,
+    fit_structure_correlogram_sample: usize,
+    fit_structure_ladder_steps: usize,
     // loop_closure_event only once a keyframe moved past this (m, default 4 cm = the ray tracer's reform min_shift_m) or turn (rad)
     event_min_shift_m: f64,
     event_min_turn_rad: f64,

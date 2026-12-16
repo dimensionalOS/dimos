@@ -22,9 +22,6 @@ use crate::mat3::{self, Mat3, Vec3};
 use crate::solve::{motion_variances, Edge, Solution};
 use crate::store::{Appended, Closures, KeyFrames};
 
-/// Floor on the place radius so the place grid's cell size stays positive.
-const LEAST_PLACE_RADIUS_M: f64 = 1e-3;
-
 /// A rigid pose (rotation, translation).
 pub type Pose = (Mat3, Vec3);
 
@@ -562,10 +559,7 @@ impl GscPgo {
     }
     /// Place keyframe `k` (see the module) from the adopted graph.
     fn decide(&mut self, k: usize) {
-        let radius = self
-            .config
-            .graph_simplify_place_radius_m
-            .max(LEAST_PLACE_RADIUS_M);
+        let radius = self.config.graph_simplify_place_radius_m;
         let pass_gap = self.config.graph_simplify_pass_gap_keyframes;
         let localized_within = self.config.graph_simplify_localized_keyframes;
         let here = self.key_poses.global(k);

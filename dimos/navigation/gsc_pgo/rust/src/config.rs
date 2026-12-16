@@ -364,6 +364,10 @@ pub struct Config {
     pub solve_log_path: String,
     /// Record each closure fit's structure (occupied cells, residual correlogram) in the diagnostics; costs time, for studying point-error correlation.
     pub fit_structure_diagnostics: bool,
+    /// Inliers a fit-structure correlogram samples (evenly; all pairs among them): more is steadier but costs pairs squared.
+    pub fit_structure_correlogram_sample: usize,
+    /// Correlation lengths a fit structure measures: the inlier cell times 2^0 .. 2^(steps-1).
+    pub fit_structure_ladder_steps: usize,
     /// A loop_closure_event goes out once a keyframe moved past this (m) or `event_min_turn_rad`; 4 cm = the ray tracer's reform min_shift_m.
     pub event_min_shift_m: f64,
     pub event_min_turn_rad: f64,
@@ -384,6 +388,12 @@ impl Config {
             return Err(format!(
                 "closure_yank_gate_width must be > 0 (got {})",
                 self.closure_yank_gate_width
+            ));
+        }
+        if !(self.graph_simplify_place_radius_m > 0.0) {
+            return Err(format!(
+                "graph_simplify_place_radius_m must be > 0 (got {})",
+                self.graph_simplify_place_radius_m
             ));
         }
         if self.closure_likelihood_width_samples == 0 {
@@ -516,6 +526,10 @@ impl Config {
             ("kd_tree_leaf_points", self.kd_tree_leaf_points),
             ("fast_match_workers", self.fast_match_workers),
             ("sc_buffer_size", self.sc_buffer_size),
+            (
+                "fit_structure_ladder_steps",
+                self.fit_structure_ladder_steps,
+            ),
             ("verification_workers", self.verification_workers),
             ("verification_buffer_slots", self.verification_buffer_slots),
             (
@@ -635,6 +649,8 @@ impl Default for Config {
             kd_tree_leaf_points: 16,
             solve_log_path: String::new(),
             fit_structure_diagnostics: false,
+            fit_structure_correlogram_sample: 512,
+            fit_structure_ladder_steps: 5,
             event_min_shift_m: 0.04,
             event_min_turn_rad: 0.004,
         }

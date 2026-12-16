@@ -37,6 +37,12 @@ from scipy.spatial.transform import Rotation as R, Slerp
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
+from dimos.navigation.gsc_pgo.benchmark.constants import (
+    CLOSURE_OFF_M,
+    GT_SPAN_SLACK_S,
+    MIN_LIVE_KEYFRAMES,
+    VISIT_GAP_S,
+)
 
 # a.kf: ts, raw xyz + xyzw, corrected xyz + xyzw per keyframe
 KEYFRAME = np.dtype([("ts", "<f8"), ("raw", "<f8", 7), ("corrected", "<f8", 7)])
@@ -51,14 +57,6 @@ CLOSURE_RECORD = np.dtype(
         ("dq", "<f4", 4),
     ]
 )
-# live error needs this many GT keyframes before a fit means anything
-MIN_LIVE_KEYFRAMES = 20
-# keyframes this far outside GT's time span get no GT
-GT_SPAN_SLACK_S = 1.0
-# a committed closure whose measured distance is this far from GT's counts as off (an estimate, not truth)
-CLOSURE_OFF_M = 10.0
-# tag sightings this far apart start a new visit
-VISIT_GAP_S = 20.0
 
 
 def read_states(path: Path) -> list[tuple[float, np.ndarray]]:

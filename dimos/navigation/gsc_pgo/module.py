@@ -229,6 +229,10 @@ class PGOConfig(NativeModuleConfig):
     kd_tree_leaf_points: int = 16
     # record each closure fit's structure (occupied cells, residual correlogram) in the diagnostics; costs time, for studying point-error correlation
     fit_structure_diagnostics: bool = False
+    # inliers a fit-structure correlogram samples (all pairs among them): more is steadier but costs pairs squared
+    fit_structure_correlogram_sample: int = 512
+    # correlation lengths a fit structure measures (the inlier cell times 1, 2, 4, ...): more reaches longer correlations
+    fit_structure_ladder_steps: int = 5
     # closure ICP iteration cap, a compute budget per fit
     closure_icp_max_iterations: int = 50
 

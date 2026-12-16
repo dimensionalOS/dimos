@@ -109,6 +109,8 @@ impl GscPgo {
                     &target_cloud,
                     &tree,
                     &params,
+                    search.config.fit_structure_correlogram_sample,
+                    search.config.fit_structure_ladder_steps,
                 )
             })
             .flatten();

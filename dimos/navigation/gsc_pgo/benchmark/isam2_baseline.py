@@ -23,7 +23,7 @@ Cauchy by default: its pull fades on a closure far off the map; Huber's stays co
 drag the map (huge_l1: Huber 107 m final median, Cauchy 12 m). Width: chi-square(6) at the GNC inlier probability.
 gtsam 4.2: the 4.3.0 wheel's Cholesky throws IndeterminateLinearSystem on a plain odometry chain of these keyframes.
 
-    uv run --no-project --python 3.11 --with gtsam==4.2 --with "numpy<2" --with scipy \
+    PYTHONPATH=$PWD uv run --no-project --python 3.11 --with gtsam==4.2 --with "numpy<2" --with scipy \
         python dimos/navigation/gsc_pgo/benchmark/isam2_baseline.py <gsc run dir> <out run dir> [--kernel huber]
 """
 
@@ -39,6 +39,8 @@ import gtsam  # type: ignore[import-not-found,import-untyped]
 import numpy as np
 from scipy.spatial.transform import Rotation
 from scipy.stats import chi2
+
+from dimos.navigation.gsc_pgo.benchmark.constants import ANCHOR_SIGMA, MIN_VARIANCE
 
 KEYFRAME = np.dtype([("ts", "<f8"), ("raw", "<f8", 7), ("corrected", "<f8", 7)])
 CLOSURE_RECORD = np.dtype(
@@ -66,10 +68,6 @@ EDGE = np.dtype(
 COMMITTED, REJECTED, APPLIED = 2, 5, 6
 # a pose's degrees of freedom (rotation, translation): the size of every factor's covariance
 POSE_DOF = 6
-# the first keyframe's prior: pins the map's origin to the odometry's
-ANCHOR_SIGMA = 1e-6
-# an odometry step's variance floor: keeps a standing-still step's covariance invertible
-MIN_VARIANCE = 1e-12
 
 
 def to_gtsam_frame(cov: np.ndarray, rotation: np.ndarray) -> np.ndarray:

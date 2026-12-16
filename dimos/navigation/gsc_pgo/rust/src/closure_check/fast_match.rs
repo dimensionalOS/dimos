@@ -155,6 +155,8 @@ impl ClosureSearch {
                 target_cloud,
                 target_tree,
                 &params,
+                self.config.fit_structure_correlogram_sample,
+                self.config.fit_structure_ladder_steps,
             ) {
                 self.fit_structures
                     .lock()

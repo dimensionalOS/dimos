@@ -343,6 +343,8 @@ impl ClosureSearch {
                     target_points,
                     &place.stack.index,
                     params,
+                    self.config.fit_structure_correlogram_sample,
+                    self.config.fit_structure_ladder_steps,
                 ) {
                     self.fit_structures
                         .lock()

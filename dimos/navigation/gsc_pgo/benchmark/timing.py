@@ -36,7 +36,7 @@ from typing import Any
 import numpy as np
 from scipy.stats import mannwhitneyu, norm
 
-FALSE_FLAG_RATE = 0.05
+from dimos.navigation.gsc_pgo.benchmark.constants import FALSE_FLAG_RATE
 
 
 def jobs(run_dir: Path) -> dict[str, list[tuple[float, dict[str, float]]]]:
