@@ -526,6 +526,57 @@ def test_tasks_drive_connection_joints_and_see_their_sensors(rig: Callable[..., 
     assert task.last_state.joints.get_position("mock/joint2") == 0.0
 
 
+def test_feedback_clock_advances_on_matched_complete_readings_only() -> None:
+    c = TiltingRobots(connections=[FakeArmConfig()], feedback_clock="mock", feedback_decimation=2)
+    r = Rig(c)
+    task = SendsPositions({"mock/joint1": 0.5})
+
+    def joints(stamp: float) -> None:
+        r.report(
+            "mock_joint_state",
+            JointState(
+                ts=stamp, name=MOCK_JOINTS, position=AT_REST, velocity=AT_REST, effort=AT_REST
+            ),
+        )
+
+    def imu(stamp: float, w: float = 1.0) -> None:
+        r.report("mock_imu", Imu(ts=stamp, orientation=Quaternion(0.0, 0.0, 0.0, w)))
+
+    try:
+        c.add_task(task)
+        joints(1.0)
+        imu(1.0)
+        joints(1.0)
+        imu(1.0)
+        joints(2.0)  # IMU for frame 2 is missing.
+        imu(3.0)
+        assert c.get_tick_count() == 0
+        joints(3.0)
+        assert c.get_tick_count() == 1
+        assert task.last_state is not None
+        assert task.last_state.joints.source_timestamps == {"mock": 3.0}
+        assert task.last_state.sensors.source_timestamps == {"mock/imu": 3.0}
+        assert r.positions_sent() == [[0.5, *AT_REST[1:]]]
+
+        joints(4.0)
+        imu(4.0)
+        imu(5.0, float("nan"))  # Rejected readings cannot reuse an old sensor value.
+        joints(5.0)
+        assert c.get_tick_count() == 1
+        joints(6.0)
+        imu(6.0)
+        assert c.get_tick_count() == 2
+        assert task.last_state.joints.source_timestamps == {"mock": 6.0}
+        assert task.last_state.sensors.source_timestamps == {"mock/imu": 6.0}
+    finally:
+        c.stop()
+    imu(7.0)
+    joints(7.0)
+    imu(8.0)
+    joints(8.0)
+    assert len(r.positions_sent()) == 2
+
+
 def test_commanded_positions_are_published_for_recording(rig: Callable[..., Rig]) -> None:
     r = rig()
     recorded: list[tuple[str, Any]] = []

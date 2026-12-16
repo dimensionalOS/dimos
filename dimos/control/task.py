@@ -91,6 +91,7 @@ class JointStateSnapshot:
         joint_velocities: Joint name -> velocity (rad/s)
         joint_efforts: Joint name -> effort (Nm)
         timestamp: Unix timestamp when state was read
+        source_timestamps: Stamp of the latest joint message per source, in its native clock.
         joint_command_interfaces: Declared interfaces, available even when feedback is stale.
     """
 
@@ -99,6 +100,8 @@ class JointStateSnapshot:
     joint_efforts: dict[JointName, float] = field(default_factory=dict)
     timestamp: float = 0.0
     joint_command_interfaces: dict[JointName, frozenset[Interface]] = field(default_factory=dict)
+
+    source_timestamps: dict[str, float] = field(default_factory=dict)
 
     def get_position(self, joint_name: JointName) -> float | None:
         """Get position for a specific joint."""
@@ -125,6 +128,8 @@ class SensorStateSnapshot:
     """
 
     readings: dict[str, dict[str, float]] = field(default_factory=dict)
+    # Timestamp on the message providing each sensor reading, keyed like readings.
+    source_timestamps: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass

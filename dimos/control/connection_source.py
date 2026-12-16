@@ -44,7 +44,7 @@ from dimos.control.contract.convert import (
 from dimos.control.contract.keys import SEPARATOR, Interface, Key
 from dimos.control.contract.limits import PD_INTERFACES, Limits, limits as limits_of
 from dimos.control.contract.validate import Rejected, validate_command
-from dimos.control.task import ControlMode, JointStateSnapshot, MotorCommand
+from dimos.control.task import ControlMode, JointStateSnapshot, MotorCommand, SensorStateSnapshot
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
@@ -248,6 +248,7 @@ class ConnectionSource:
         self._received_at = 0.0
         # When the last reading arrived, by time.monotonic().
         self._port_receipts: dict[str, float] = {}
+        self._source_timestamps: dict[str, float] = {}
         # Readings came back after stopping for longer than the timeout, or
         # after drop_holds. The tick loop drops the holds when it sees this.
         self._resumed = False
@@ -309,8 +310,8 @@ class ConnectionSource:
         """How old the newest reading may be, in seconds, before the robot is no longer commanded."""
         return self._timeout
 
-    def on_message(self, port: str, msg: Any) -> None:
-        """Take one reading message from the robot's ``port``, e.g. "joint_state".
+    def on_message(self, port: str, msg: Any) -> bool:
+        """Return whether the connection accepted a reading on this port.
 
         Every message counts: a connection module may send several per tick,
         e.g. one for joints that report effort and one for a gripper that
@@ -328,10 +329,10 @@ class ConnectionSource:
             if now - self._last_warned >= 1.0:
                 self._last_warned = now
                 logger.warning(f"Dropped a {port} message for {self._robot!r}: {error}")
-            return
+            return False
         mine = {key: value for key, value in values.items() if key in self._port_keys[port]}
         if not mine:
-            return
+            return False
         now = time.monotonic()
         with self._lock:
             latest, reported = self._latest, self._reported
@@ -342,6 +343,7 @@ class ConnectionSource:
                 # reading, and take the holds again from it.
                 latest, reported = {}, frozenset()
                 self._port_receipts.clear()
+                self._source_timestamps.clear()
                 self._resumed = True
                 self._restart = False
             # Replaced whole, so the tick loop never sees half of one update.
@@ -353,7 +355,9 @@ class ConnectionSource:
                 self._heard.add(port)
             self._latest, self._reported = latest, reported
             self._port_receipts[port] = now
+            self._source_timestamps[port] = msg.ts
             self._received_at = time.time()
+        return True
 
     def drop_holds(self) -> None:
         """Send nothing until the robot reports again, then hold each joint
@@ -396,10 +400,14 @@ class ConnectionSource:
         A joint that does not report something is left out of that lookup,
         rather than given a zero that looks like a real reading.
         """
-        latest = self._latest
+        with self._lock:
+            latest = self._latest
+            stamp = self._source_timestamps.get(JOINT_STATE)
+            received = self._received_at
         snapshot = JointStateSnapshot(
-            timestamp=self._received_at,
+            timestamp=received,
             joint_command_interfaces=self.joint_command_interfaces,
+            source_timestamps={self._robot: stamp} if stamp is not None else {},
         )
         for joint in self._joints:
             for interface, into in (
@@ -414,12 +422,20 @@ class ConnectionSource:
 
     def read_sensors(self) -> dict[str, dict[str, float]]:
         """Each sensor's latest readings, e.g. ``{"g1/imu": {"qw": 1.0, ...}}``."""
-        latest = self._latest
+        return self.read_sensor_snapshot().readings
+
+    def read_sensor_snapshot(self) -> SensorStateSnapshot:
+        """Read sensor values and their source stamps from the same update."""
+        with self._lock:
+            latest = self._latest
+            stamp = self._source_timestamps.get(IMU)
         readings: dict[str, dict[str, float]] = {}
         for each in self._sensors:
             if each.key in latest:
                 readings.setdefault(each.sensor, {})[each.reading] = latest[each.key]
-        return readings
+        return SensorStateSnapshot(
+            readings, {name: stamp for name in readings} if stamp is not None else {}
+        )
 
     def _motor_values(
         self, winners: Mapping[str, tuple[float | MotorCommand, ControlMode]]

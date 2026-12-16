@@ -154,8 +154,8 @@ class TickLoop:
         """Whether the tick loop is currently running."""
         return not self._stop_event.is_set()
 
-    def start(self) -> None:
-        """Start the tick loop in a daemon thread."""
+    def start(self, *, externally_clocked: bool = False) -> None:
+        """Start the timer, or let the connection call step on complete frames."""
         if not self._stop_event.is_set():
             logger.warning("TickLoop already running")
             return
@@ -163,6 +163,9 @@ class TickLoop:
         self._stop_event.clear()
         self._last_tick_time = time.perf_counter()
         self._tick_count = 0
+
+        if externally_clocked:
+            return
 
         self._tick_thread = threading.Thread(
             target=self._loop,
@@ -185,10 +188,7 @@ class TickLoop:
         next_tick_time = time.perf_counter_ns()
 
         while not self._stop_event.is_set():
-            try:
-                self._tick()
-            except Exception as e:
-                logger.error(f"TickLoop tick error: {e}")
+            self.step()
 
             # We simply increment the time from the last loop so we correct for long
             # sleeps (e.g. Mac OS typically oversleeps upto 25%).
@@ -199,6 +199,15 @@ class TickLoop:
             else:
                 # Over a full period behind, reset the timer.
                 next_tick_time = time.perf_counter_ns()
+
+    def step(self) -> None:
+        """Run one control cycle on the caller's thread."""
+        if self._stop_event.is_set():
+            return
+        try:
+            self._tick()
+        except Exception as e:
+            logger.error(f"TickLoop tick error: {e}")
 
     def _tick(self) -> None:
         """Single tick: read → compute → arbitrate → route → write."""
@@ -268,16 +277,19 @@ class TickLoop:
                 snapshot.joint_positions.update(joints.joint_positions)
                 snapshot.joint_velocities.update(joints.joint_velocities)
                 snapshot.joint_efforts.update(joints.joint_efforts)
+                snapshot.source_timestamps.update(joints.source_timestamps)
                 snapshot.joint_command_interfaces.update(joints.joint_command_interfaces)
         return snapshot
 
     def _read_all_sensors(self) -> SensorStateSnapshot:
         """Collect the latest sensor readings from every connection."""
-        readings: dict[str, dict[str, float]] = {}
+        snapshot = SensorStateSnapshot()
         with self._hardware_lock:
             for source in self._connections.values():
-                readings.update(source.read_sensors())
-        return SensorStateSnapshot(readings=readings)
+                sensors = source.read_sensor_snapshot()
+                snapshot.readings.update(sensors.readings)
+                snapshot.source_timestamps.update(sensors.source_timestamps)
+        return snapshot
 
     def _compute_all_tasks(
         self, state: CoordinatorState

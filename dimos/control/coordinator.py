@@ -89,6 +89,10 @@ class ControlCoordinatorConfig(ModuleConfig):
     """Configuration for the ControlCoordinator."""
 
     tick_rate: float = 100.0
+    # Opt in only for a device whose reading ports form one timestamped frame.
+    # All other connections continue to send independent partial updates.
+    feedback_clock: str | None = None
+    feedback_decimation: int = 1
     publish_joint_state: bool = True
     joint_state_frame_id: str = "coordinator"
     publish_frame_poses: bool = False
@@ -207,6 +211,11 @@ class ControlCoordinator(Module):
 
         # Tick loop (created on start)
         self._tick_loop: TickLoop | None = None
+        self._frame_lock = threading.Lock()
+        self._frame: dict[str, Any] = {}
+        self._last_frame_ts = float("-inf")
+        self._frame_count = 0
+        self._clock_ports: set[str] = set()
 
         # Subscription handles for card-routed streams, keyed by stream name
         self._stream_unsubs: dict[str, Callable[[], None]] = {}
@@ -296,12 +305,53 @@ class ControlCoordinator(Module):
                 f"zero-stiffness joints belong to no robot driven here: {sorted(unknown)}"
             )
 
+        clock = self.config.feedback_clock
+        if clock is not None and (
+            clock not in self._connections or self.config.feedback_decimation < 1
+        ):
+            raise ValueError("A feedback clock needs a declared connection and positive decimation")
+        self._frame.clear()
+        self._last_frame_ts = float("-inf")
+        self._frame_count = 0
+        self._clock_ports.clear()
         for robot, source in self._connections.items():
             for kind in source.reading_ports:
-                handler = functools.partial(source.on_message, kind)
-                port = self.inputs[f"{robot}_{kind}"]
-                self.register_disposable(Disposable(port.subscribe(handler)))
+                name = f"{robot}_{kind}"
+                handler: Callable[[Any], bool | None]
+                if robot == clock:
+                    self._clock_ports.add(name)
+                    handler = functools.partial(self._on_frame, source, kind)
+                else:
+                    handler = functools.partial(source.on_message, kind)
+                self.register_disposable(Disposable(self.inputs[name].subscribe(handler)))
         logger.info(f"Driving robots through connection modules: {robots}")
+
+    def _on_frame(self, source: ConnectionSource, kind: str, message: Any) -> None:
+        """Join the clock device's ports by capture time before advancing the policy.
+
+        Keep at most one message per port. This lock serializes the two receiver
+        threads through publication, without taking the hardware or estop lock.
+        """
+        with self._frame_lock:
+            if message.ts <= self._last_frame_ts:
+                return
+            self._frame[kind] = message
+            ports = source.reading_ports
+            if len(self._frame) != len(ports) or any(
+                part.ts != message.ts for part in self._frame.values()
+            ):
+                return
+            self._last_frame_ts = message.ts
+            if not all(source.on_message(port, self._frame[port]) for port in ports):
+                return
+            for port in ports:
+                self._dispatch(f"{source.robot}_{port}", self._frame[port])
+            self._frame_count += 1
+            if (
+                self._tick_loop is not None
+                and self._frame_count % self.config.feedback_decimation == 0
+            ):
+                self._tick_loop.step()
 
     def _publish_command(self, robot: str, values: dict[str, float]) -> None:
         """Send one robot its command for this tick. Called by the tick loop,
@@ -498,7 +548,9 @@ class ControlCoordinator(Module):
             if not (self._tick_loop and self._tick_loop.is_running):
                 return
             with self._task_lock:
-                active = {stream for stream, entries in self._routes.items() if entries}
+                active = {
+                    stream for stream, entries in self._routes.items() if entries
+                } - self._clock_ports
 
             for stream in active - self._stream_unsubs.keys():
                 try:
@@ -814,7 +866,7 @@ class ControlCoordinator(Module):
             connections=self._connections,
             connection_command_callback=self._publish_command,
         )
-        self._tick_loop.start()
+        self._tick_loop.start(externally_clocked=self.config.feedback_clock is not None)
 
         # Subscribe only streams that registered tasks' cards consume.
         self._sync_stream_subscriptions()

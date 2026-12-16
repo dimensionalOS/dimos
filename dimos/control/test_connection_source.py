@@ -32,6 +32,7 @@ from dimos.control.task import ControlMode, MotorCommand
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.assets.model import JointDescription, RobotModel
 from dimos.utils.testing.waiting import wait_until
 
@@ -61,7 +62,7 @@ ARM_MODEL = model_of((J1, -1.0, 1.0), (J2, -1.0, 1.0), ("other/joint1", -1.0, 1.
 GRIPPER_MODEL = model_of((J1, -1.0, 1.0), (GRIPPER, 0.0, 0.1))
 
 
-def test_explicit_mounted_imu_frame_is_required_without_changing_logical_source():
+def test_explicit_mounted_imu_frame_is_required_without_changing_logical_source() -> None:
     declaration = ConnectionConfig(
         source="arm",
         model=ARM_MODEL,
@@ -179,6 +180,22 @@ def test_joints_and_sensors_come_from_readings() -> None:
     assert list(sensors) == ["arm/imu"]
     assert sensors["arm/imu"]["qw"] == 1.0
     assert len(sensors["arm/imu"]) == 10
+
+
+def test_source_stamps_stay_with_the_values_read_for_a_tick() -> None:
+    source = arm(readings=("joint_state", "imu"))
+    msg = reading(0.3, -0.2)
+    msg.ts = 100.0
+    source.on_message("joint_state", msg)
+    source.on_message("imu", Imu(ts=100.005, frame_id="imu"))
+    joints, sensors = source.read_joints(), source.read_sensor_snapshot()
+    source.on_message("imu", Imu(ts=100.015, frame_id="imu"))
+    msg.ts = 100.02
+    source.on_message("joint_state", msg)
+    assert joints.source_timestamps == {"arm": 100.0}
+    assert sensors.source_timestamps == {"arm/imu": 100.005}
+    assert source.read_joints().source_timestamps == {"arm": 100.02}
+    assert source.read_sensor_snapshot().source_timestamps == {"arm/imu": 100.015}
 
 
 def test_every_joint_state_message_counts() -> None:
@@ -492,7 +509,7 @@ def test_joint_feedback_recovery_reanchors_holds_with_a_live_imu(
     assert source.command({})[f"{J1}/position"] == 0.8
 
 
-def test_motor_commands_keep_positions_and_gains_atomic():
+def test_motor_commands_keep_positions_and_gains_atomic() -> None:
     declaration = ConnectionConfig(
         source="arm", model=ARM_MODEL, joint_commands={J1: PD_INTERFACES, J2: PD_INTERFACES}
     )
@@ -517,7 +534,7 @@ def test_motor_commands_keep_positions_and_gains_atomic():
         source.command_messages(values, 7.0)
 
 
-def test_command_limit_introspection_matches_motor_encoder_before_feedback():
+def test_command_limit_introspection_matches_motor_encoder_before_feedback() -> None:
     declaration = ConnectionConfig(
         source="arm", model=ARM_MODEL, joint_commands={J1: PD_INTERFACES, J2: PD_INTERFACES}
     )
@@ -537,7 +554,7 @@ def test_command_limit_introspection_matches_motor_encoder_before_feedback():
         arm().command_limit(J1, Interface.EFFORT)
 
 
-def test_winning_motor_targets_stay_together_from_arbitration_through_encoding():
+def test_winning_motor_targets_stay_together_from_arbitration_through_encoding() -> None:
     config = ConnectionConfig(
         source="arm", model=ARM_MODEL, joint_commands={J1: PD_INTERFACES, J2: PD_INTERFACES}
     )
@@ -546,11 +563,13 @@ def test_winning_motor_targets_stay_together_from_arbitration_through_encoding()
     first = MotorCommand(position=0.25, velocity=0.1, effort=0.2, stiffness=20, damping=2)
     second = MotorCommand(stiffness=10, damping=1)
 
-    def send(a, b):
+    def send(a: MotorCommand, b: MotorCommand) -> MotorCommandArray:
         values = source.command(
             {J2: (b, ControlMode.MOTOR_COMMAND), J1: (a, ControlMode.MOTOR_COMMAND)}
         )
-        return source.command_messages(values, 1.0)[0].message
+        message = source.command_messages(values, 1.0)[0].message
+        assert isinstance(message, MotorCommandArray)
+        return message
 
     msg = send(first, second)
     assert (msg.q, msg.dq, msg.tau) == ([0.25, 0.2], [0.1, 0], [0.2, 0])
