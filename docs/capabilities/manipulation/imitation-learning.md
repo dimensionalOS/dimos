@@ -23,7 +23,7 @@ train from saved data.
 
 [Recordings and profiles](/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md) describes
 recording directories, feature declarations, action semantics, alignment, and
-LeRobot export keys. The [CLI reference](/docs/usage/cli.md#dimos-imitation)
+LeRobot export keys. The [CLI reference](/packages/dimos-core/docs/usage/cli.md#dimos-imitation)
 lists the operator and offline commands.
 
 ## Supported scope

@@ -60,7 +60,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
       <a href="docs/capabilities/agents/index.md"><img src="assets/readme/agentic_control.gif" alt="Agents" width="100%"></a>
     </td>
     <td align="center" width="50%">
-      <a href="docs/capabilities/memory/index.md"><img src="assets/readme/spatial_memory.gif" alt="Spatial Memory" width="100%"></a>
+      <a href="packages/dimos-core/docs/capabilities/memory/index.md"><img src="assets/readme/spatial_memory.gif" alt="Spatial Memory" width="100%"></a>
     </td>
   </tr>
   <tr>
@@ -69,7 +69,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
       <a href="https://x.com/stash_pomichter/status/2015912688854200322">Watch video</a>
     </td>
     <td align="center" width="50%">
-      <h3><a href="docs/capabilities/memory/index.md">Spatial Memory</a></h3>
+      <h3><a href="packages/dimos-core/docs/capabilities/memory/index.md">Spatial Memory</a></h3>
       <a href="https://x.com/stash_pomichter/status/1980741077205414328">Watch video</a>
     </td>
   </tr>
@@ -218,11 +218,11 @@ dimos run unitree-go2
 | `dimos run keyboard-teleop-xarm7` | Keyboard teleop with mock xArm7 (requires `dimos[manipulation]` extra) |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agentic with local LLM (requires [Ollama](https://ollama.com) + `ollama serve`) |
 
-To search recorded frames by text and see where the camera was, follow the [Go2 recording search example](docs/capabilities/memory/index.md).
+To search recorded frames by text and see where the camera was, follow the [Go2 recording search example](packages/dimos-core/docs/capabilities/memory/index.md).
 
 Drone replay needs the `drone` extra even without hardware. If it is missing, run `uv pip install 'dimos[drone]'` in your active environment.
 
-> Full blueprint docs: [docs/usage/blueprints.md](docs/usage/blueprints.md)
+> Full blueprint docs: [Blueprints](packages/dimos-core/docs/usage/blueprints.md)
 
 # Agent CLI and MCP
 
@@ -238,7 +238,7 @@ dimos mcp call move_to --arg x=0.5 --arg relative=true  # Call a skill directly
 dimos stop                                # Shut down
 ```
 
-> Full CLI reference: [docs/usage/cli.md](docs/usage/cli.md)
+> Full CLI reference: [CLI Reference](packages/dimos-core/docs/usage/cli.md)
 >
 > Connect a coding agent (Claude Code, Codex, Cursor, …): [dimos/agents/mcp/README.md](dimos/agents/mcp/README.md)
 
@@ -356,12 +356,12 @@ For a camera example with a local model, see [Visual questions on a Unitree Go2]
 
 ## Library API
 
-- [Modules](docs/usage/modules.md)
-- [LCM](docs/usage/lcm.md)
-- [Blueprints](docs/usage/blueprints.md)
-- [Transports](docs/usage/transports/index.md) — Zenoh, LCM, DDS, ROS 2
-- [Data Streams](docs/usage/data_streams/index.md)
-- [Configuration](docs/usage/configuration.md)
+- [Modules](packages/dimos-core/docs/usage/modules.md)
+- [LCM](packages/dimos-core/docs/usage/lcm.md)
+- [Blueprints](packages/dimos-core/docs/usage/blueprints.md)
+- [Transports](packages/dimos-core/docs/usage/transports/index.md) — Zenoh, LCM, DDS, ROS 2
+- [Data Streams](packages/dimos-core/docs/usage/data_streams/index.md)
+- [Configuration](packages/dimos-core/docs/usage/configuration.md)
 - [Visualization](docs/usage/visualization.md)
 - [Web](docs/web/index.md): cockpit, web SDK, relay
 

@@ -23,7 +23,7 @@ dimos host doctor                                                        # check
 ```
 
 `connect` names any one Host already set up; Hosts tell each other about the rest. Then on your
-machine, [write a distributed blueprint](/docs/usage/distributed/blueprints.md) and run it:
+machine, [write a distributed blueprint](/packages/dimos-core/docs/usage/distributed/blueprints.md) and run it:
 
 ```sh skip
 dimos host ls                  # the Hosts this one can see
@@ -31,7 +31,7 @@ dimos run go2-nav-hosted       # Ctrl-C stops every fragment
 ```
 
 Linking, autodiscovery and gossip are in [How Hosts find each other](#how-hosts-find-each-other);
-commands and settings in [`dimos host`](/docs/usage/distributed/cli.md).
+commands and settings in [`dimos host`](/packages/dimos-core/docs/usage/distributed/cli.md).
 
 # Detailed intro
 

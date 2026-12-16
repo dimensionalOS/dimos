@@ -51,11 +51,11 @@ before startup. In a hosted run it runs once, on the machine that launched the
 run.
 
 The engine automatically prepares `dimos-transport-recorder` through the shared
-[native source workflow](/docs/usage/native_modules.md#native-sources-in-pip-installations).
+[native source workflow](/packages/dimos-core/docs/usage/native_modules.md#native-sources-in-pip-installations).
 This works from pip installations and editable checkouts. A cache miss builds
 from source, in the checkout or in the clone that an installed dimOS makes.
 With `DIMOS_NATIVE_DIR` set, the engine runs the
-[prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
+[prebuilt recorder](/packages/dimos-core/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
 After preparation, startup waits until the recorder says it is subscribed, which
 is once its zenoh session links. A preparation, configuration, or subscription failure stops startup. If it exits
@@ -175,7 +175,7 @@ For a view-only export that does not publish to the bus, use `dimos mem rerun` w
 the recording path and `--no-gui` instead.
 
 **Replay republishes recorded streams, including commands.** Use an offline computer
-with no robot attached or other stacks running. Choose an unused [Zenoh domain](/docs/usage/transports/index.md)
+with no robot attached or other stacks running. Choose an unused [Zenoh domain](/packages/dimos-core/docs/usage/transports/index.md)
 and replace the example run ID below with yours.
 
 ```bash

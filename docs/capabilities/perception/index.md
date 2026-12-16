@@ -26,4 +26,4 @@ dimos mcp call recall -a text="mug"
 
 This stack is experimental and may change without compatibility guarantees.
 
-The arm's address is configured per hardware id, here `arm`; see [Hardware configuration](/docs/usage/configuration.md#hardware-configuration).
+The arm's address is configured per hardware id, here `arm`; see [Hardware configuration](/packages/dimos-core/docs/usage/configuration.md#hardware-configuration).

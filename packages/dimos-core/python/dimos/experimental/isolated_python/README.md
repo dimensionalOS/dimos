@@ -75,7 +75,7 @@ The runtime project and child dimOS come from `get_project_root()`. Development
 uses the current checkout, including local edits. An installed host clones the
 repository on first use. A release clones its own tag. A version without a tag
 shares one clone of `main`
-([native sources](/docs/usage/native_modules.md#native-sources-in-pip-installations)).
+([native sources](/packages/dimos-core/docs/usage/native_modules.md#native-sources-in-pip-installations)).
 The child installs dimOS from that clone with `--with-editable`. A clone is never
 updated, so a clone of `main` may differ from the host. The checkout must contain
 the declared project. Restart running modules after editing sources.

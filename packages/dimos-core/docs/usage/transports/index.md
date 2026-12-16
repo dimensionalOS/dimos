@@ -92,7 +92,7 @@ bridge subscribes only to its own domain by default and drops the domain from en
 
 **Two ways to override for one run or for your shell:**
 
-1. **CLI:** `dimos --transport=zenoh ...` or `dimos --transport=lcm ...` (see [CLI](/docs/usage/cli.md) for precedence with `.env` and blueprints).
+1. **CLI:** `dimos --transport=zenoh ...` or `dimos --transport=lcm ...` (see [CLI](/packages/dimos-core/docs/usage/cli.md) for precedence with `.env` and blueprints).
 2. **Environment:** `DIMOS_TRANSPORT=zenoh` or `DIMOS_TRANSPORT=lcm`.
 
 
@@ -169,7 +169,7 @@ We’ll go through these layers top-down.
 
 ## Using transports with blueprints
 
-See [Blueprints](/docs/usage/blueprints.md) for the blueprint API.
+See [Blueprints](/packages/dimos-core/docs/usage/blueprints.md) for the blueprint API.
 
 Zenoh is the default and does not require ROS 2. To publish selected streams to ROS 2, use
 `.transports()` on the blueprint. For example, the
@@ -269,7 +269,7 @@ Received: (480, 640, 3)
 12:36:08.394 [inf][ation/worker_manager_python.py] All workers shut down
 ```
 
-See [Modules](/docs/usage/modules.md) for more on module architecture.
+See [Modules](/packages/dimos-core/docs/usage/modules.md) for more on module architecture.
 
 ## Inspecting traffic (CLI)
 
@@ -310,7 +310,7 @@ Encoding is an implementation detail, but we encourage using LCM-compatible mess
 
 ### Encoding helpers
 
-Many of our message types provide `lcm_encode` / `lcm_decode` for compact, language-agnostic binary encoding (often faster than pickle). For details, see [LCM](/docs/usage/lcm.md).
+Many of our message types provide `lcm_encode` / `lcm_decode` for compact, language-agnostic binary encoding (often faster than pickle). For details, see [LCM](/packages/dimos-core/docs/usage/lcm.md).
 
 ## PubSub transports
 
@@ -348,7 +348,7 @@ print(inspect.getsource(PubSub.subscribe))
         ...
 ```
 
-Topic/message types are flexible: bytes, JSON, or our ROS-compatible [LCM](/docs/usage/lcm.md) types. We also have CBOR-encoded transports for Python values without an LCM form.
+Topic/message types are flexible: bytes, JSON, or our ROS-compatible [LCM](/packages/dimos-core/docs/usage/lcm.md) types. We also have CBOR-encoded transports for Python values without an LCM form.
 
 ### LCM (UDP multicast)
 
@@ -460,7 +460,7 @@ Transports often need to serialize messages before sending and deserialize after
 | `LCMEncoderMixin`    | LCM binary      | Cross-language (C/C++/Python/Go/…) |
 | `JpegEncoderMixin`   | JPEG compressed | Image data, reduces bandwidth      |
 
-`LCMEncoderMixin` is especially useful: you can use LCM message definitions with *any* transport (not just UDP multicast). See [LCM](/docs/usage/lcm.md) for details.
+`LCMEncoderMixin` is especially useful: you can use LCM message definitions with *any* transport (not just UDP multicast). See [LCM](/packages/dimos-core/docs/usage/lcm.md) for details.
 
 ### Creating a custom mixin
 

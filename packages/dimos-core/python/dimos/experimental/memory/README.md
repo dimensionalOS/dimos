@@ -28,7 +28,7 @@ through Nix.
 
 `dimos --record mcap` runs a different program, `dimos-transport-recorder`,
 built the same way from `dimos/experimental/memory/transport_recorder`. See
-[Recording](/docs/usage/recording.md). Python remains the default recorder, and
+[Recording](/packages/dimos-core/docs/usage/recording.md). Python remains the default recorder, and
 Rust is selected only with `--record mcap`.
 
 ## SQLite

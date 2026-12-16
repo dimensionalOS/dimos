@@ -56,11 +56,11 @@ finally:
     app.stop()
 ```
 
-This prints information about one recorded camera frame. Change `color_image` to `odom` and run it again to print a pose from the odometry stream. If you see `None`, no frame or pose arrived within five seconds. Try again while the recording is playing. Press Ctrl+C in the replay terminal when you're done. See the [Python API](/docs/usage/python-api.md#peeking-streams) for more ways to inspect streams.
+This prints information about one recorded camera frame. Change `color_image` to `odom` and run it again to print a pose from the odometry stream. If you see `None`, no frame or pose arrived within five seconds. Try again while the recording is playing. Press Ctrl+C in the replay terminal when you're done. See the [Python API](/packages/dimos-core/docs/usage/python-api.md#peeking-streams) for more ways to inspect streams.
 
 ## Next steps
 
-[Search a Go2 recording by text](/docs/capabilities/memory/index.md) in Python and plot where the camera was for each match.
+[Search a Go2 recording by text](/packages/dimos-core/docs/capabilities/memory/index.md) in Python and plot where the camera was for each match.
 
 ### Simulation (MuJoCo)
 
@@ -113,7 +113,7 @@ dimos mcp call move_to --arg x=0.5 --arg relative=true
 
 To connect a coding agent such as Claude Code, Codex, or Cursor to those skills, see the [MCP server README](/dimos/agents/mcp/README.md).
 
-Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`. The full command reference is in the [CLI guide](/docs/usage/cli.md).
+Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`. The full command reference is in the [CLI guide](/packages/dimos-core/docs/usage/cli.md).
 
 ### Cockpit in the browser
 
@@ -140,7 +140,7 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/docs/web/index.md) 
 | `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 (needs the `manipulation` extra) |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agent using a local LLM (needs Ollama running via `ollama serve`) |
 
-To learn how blueprints are composed, or to write your own, see the [blueprints guide](/docs/usage/blueprints.md).
+To learn how blueprints are composed, or to write your own, see the [blueprints guide](/packages/dimos-core/docs/usage/blueprints.md).
 
 ## What next?
 
@@ -154,7 +154,7 @@ To learn how blueprints are composed, or to write your own, see the [blueprints 
 
     Hardware support and bring-up guides for the Go2 quadruped and G1 humanoid.
 
--   [**Core concepts**](/docs/usage/index.md)
+-   [**Core concepts**](/packages/dimos-core/docs/usage/index.md)
 
     Modules, streams, and blueprints, the building blocks behind every workflow.
 

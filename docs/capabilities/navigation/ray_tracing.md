@@ -16,8 +16,8 @@ dimos run mid360-pointlio-ray-trace --help
 
 The [driver](/dimos/hardware/sensors/lidar/livox/module.py), [Point-LIO](/dimos/hardware/sensors/lidar/pointlio/module.py) and mapper are native modules.
 
-- **dimOS 0.0.16.post1** ignores `DIMOS_NATIVE_DIR`. When installed from a wheel, dimOS [clones its source](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/dimos/utils/data.py#L85-L140) on first use if needed. It uses Nix to [build missing executables](/docs/usage/native_modules.md#auto-building).
-- **On `main`**, if your installation includes all three [prebuilt binaries](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation), set `DIMOS_NATIVE_DIR` to the directory containing the three module folders. Otherwise leave it unset and use Nix to build from source.
+- **dimOS 0.0.16.post1** ignores `DIMOS_NATIVE_DIR`. When installed from a wheel, dimOS [clones its source](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/dimos/utils/data.py#L85-L140) on first use if needed. It uses Nix to [build missing executables](/packages/dimos-core/docs/usage/native_modules.md#auto-building).
+- **On `main`**, if your installation includes all three [prebuilt binaries](/packages/dimos-core/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation), set `DIMOS_NATIVE_DIR` to the directory containing the three module folders. Otherwise leave it unset and use Nix to build from source.
 
 Use a Mid-360 capture with both LiDAR and IMU packets. For a sample, see the [`get_data`](/docs/development/large_file_management.md) call for `mid360_shake_stairs.pcap` in the driver test for [main](/dimos/hardware/sensors/lidar/livox/test_e2e.py) or [0.0.16.post1](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/dimos/hardware/sensors/lidar/livox/test_e2e.py).
 

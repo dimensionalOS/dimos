@@ -1,6 +1,6 @@
 # 8. Navigation, mapping and localization
 
-Most checks run in MuJoCo or on replay data from LFS. Checks with a Livox Mid-360 need the lidar on the LAN. Native modules build with nix on first use, and the Cachix cache in [native modules](../../docs/usage/native_modules.md) makes that fast. See the [navigation docs](../../docs/capabilities/navigation/index.md).
+Most checks run in MuJoCo or on replay data from LFS. Checks with a Livox Mid-360 need the lidar on the LAN. Native modules build with nix on first use, and the Cachix cache in [native modules](../../packages/dimos-core/docs/usage/native_modules.md) makes that fast. See the [navigation docs](../../docs/capabilities/navigation/index.md).
 
 ## 8.1 Go2 3D navigation in MuJoCo
 
