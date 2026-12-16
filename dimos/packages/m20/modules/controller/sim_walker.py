@@ -29,7 +29,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.packages.m20.modules.controller.sim_body import M20BodySimConfig
-from dimos.packages.m20.utils.constants import CMD_VEL_TIMEOUT_S
+from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.policy import LEG_JOINTS, M20Policy
 from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, m20_usd
 from dimos.packages.sim2.protocols.sim import wall_ticks
@@ -51,7 +51,7 @@ class M20WalkerConfig(ModuleConfig):
     # The policy was trained stepping at 50 Hz.
     rate_hz: float = 50.0
     # Seconds a cmd_vel is followed for, as on the real M20.
-    cmd_vel_timeout: float = CMD_VEL_TIMEOUT_S
+    cmd_vel_timeout: float = constants.cmd_vel_timeout_s
     # Its body's joints, in the policy's order.
     joint_names: tuple[str, ...] = M20BodySimConfig.model_fields["joint_names"].default
     # The prim its IMU readings come from, turned into its root link's axes for the policy.

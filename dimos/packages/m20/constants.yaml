@@ -1,4 +1,4 @@
-# Documented and provisional geometry values for the Lynx M20 (read by utils/constants.py).
+# Documented and provisional geometry values for the Lynx M20 (read into one object by utils/constants.py).
 
 # Documented body dimensions in the vendor hardware guide.
 body_length_m: 0.82

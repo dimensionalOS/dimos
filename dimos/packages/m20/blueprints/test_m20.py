@@ -64,7 +64,7 @@ from dimos.packages.m20.modules.rockchip_h264.module import (
 from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
 from dimos.packages.m20.modules.yesense.module import M20YesenseImu, M20YesenseImuConfig
 from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
-from dimos.packages.m20.utils.constants import MAP_FRAME, NOS_SLAM_CPUS
+from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.usd import (
     M20_MOUNTS,
     airy_frame,
@@ -141,7 +141,7 @@ def test_dimslam_runs_on_nos_reads_the_raw_sweeps_and_the_map_reads_its_deskewed
     assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "premapmodule"}
     assert _topic(blueprint, "dimslam", "odometry") == "slam_odom"
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
-    assert atoms["dimslam"].kwargs["cpus"] == list(NOS_SLAM_CPUS)
+    assert atoms["dimslam"].kwargs["cpus"] == constants.nos_slam_cpus
 
 
 def test_exactly_two_airys_each_on_its_mount() -> None:
@@ -276,15 +276,15 @@ def test_navigation_and_relocalization_match_m20() -> None:
 def test_the_real_ray_tracer_matches_scans_against_the_map_frame_only() -> None:
     """The sim publishes just world -> base_link, so only the real robot (SLAM's map frame) pins the frame."""
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
-    assert atoms["raytracingvoxelmap"].kwargs["odom_frame"] == MAP_FRAME
+    assert atoms["raytracingvoxelmap"].kwargs["odom_frame"] == constants.map_frame
     sim = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
     assert sim["raytracingvoxelmap"].kwargs["odom_frame"] == ""
 
 
 def test_dimslam_runs_on_nos_a76_cores() -> None:
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
-    assert atoms["dimslam"].kwargs["cpus"] == list(NOS_SLAM_CPUS)
-    assert all(4 <= cpu <= 7 for cpu in NOS_SLAM_CPUS)
+    assert atoms["dimslam"].kwargs["cpus"] == constants.nos_slam_cpus
+    assert all(4 <= cpu <= 7 for cpu in constants.nos_slam_cpus)
 
 
 def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_it() -> None:

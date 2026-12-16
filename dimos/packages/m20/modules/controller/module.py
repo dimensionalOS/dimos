@@ -66,7 +66,7 @@ from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.std_msgs.UInt32 import UInt32
 from dimos.navigation.spec import cancel_goal
-from dimos.packages.m20.utils.constants import WORLD_FRAME
+from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.usd import M20_MOUNTS, m20_usd
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
@@ -596,7 +596,7 @@ class M20ControllerApi(CompositeResource):
                 self._last_goal_cancel = now
         if cancel:
             logger.warning("M20 dropped velocity while docking or on the dock, cancelling the goal")
-            self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
+            self.goal.publish(cancel_goal(frame_id=constants.world_frame))
 
     def _dock_refusal(self) -> str | None:
         status = self._charger()
@@ -626,7 +626,7 @@ class M20ControllerApi(CompositeResource):
         with self._state_lock:
             self._charge_job = "dock"
             self._dock_entered = False
-        self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
+        self.goal.publish(cancel_goal(frame_id=constants.world_frame))
         try:
             failure, resume = self._watch_dock()
         finally:
