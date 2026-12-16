@@ -53,6 +53,7 @@ def _build(root: Path) -> None:
                 "custom_dir": str(Path(__file__).with_name("overrides").resolve()),
                 "features": ["content.action.edit"],
             },
+            plugins=["awesome-nav"],
             hooks=[str(hook)],
         )
     )
@@ -76,6 +77,7 @@ class TestPackageDocs(unittest.TestCase):
             _write(package / "usage" / "moved.md", "[Stayed](/docs/usage/stayed.md)")
             _write(package / "usage" / "image.svg", "<svg/>")
             _write(package / "usage" / "run.db")
+            _write(package / "usage" / ".nav.yml", "title: Handbook\n")
             # Excluded from the site in both folders, so the two do not collide.
             _write(root / "docs" / "usage" / ".DS_Store")
             _write(package / "usage" / ".DS_Store")
@@ -92,6 +94,7 @@ class TestPackageDocs(unittest.TestCase):
             self.assertTrue((site / "usage" / "moved.md").is_file())
             self.assertTrue((site / "usage" / "image.svg").is_file())
             self.assertFalse((site / "usage" / "run.db").exists())
+            self.assertIn("Handbook", stayed.read_text())
 
     def test_same_site_path_in_two_folders_fails(self) -> None:
         with TemporaryDirectory() as folder:
@@ -101,4 +104,17 @@ class TestPackageDocs(unittest.TestCase):
             _write(root / "packages" / "dimos-example" / "docs" / "usage" / "page.md", "Two.")
             with self.assertLogs("mkdocs", "ERROR") as logs, self.assertRaises(Abort):
                 _build(root)
-            self.assertIn("usage/page/index.html is built from both", logs.output[0])
+            self.assertIn("usage/page/index.html has two sources", logs.output[0])
+
+    def test_two_navigation_files_for_one_folder_fail(self) -> None:
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            package = root / "packages" / "dimos-example" / "docs"
+            _write(root / "README.md", "Home page.")
+            _write(root / "docs" / "usage" / "stayed.md", "One.")
+            _write(root / "docs" / "usage" / ".nav.yml", "nav:\n  - stayed.md\n")
+            _write(package / "usage" / "moved.md", "Two.")
+            _write(package / "usage" / ".nav.yml", "nav:\n  - stayed.md\n  - moved.md\n")
+            with self.assertLogs("mkdocs", "ERROR") as logs, self.assertRaises(Abort):
+                _build(root)
+            self.assertIn("usage/.nav.yml has two sources", logs.output[0])

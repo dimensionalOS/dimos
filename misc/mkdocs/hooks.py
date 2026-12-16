@@ -240,6 +240,8 @@ def on_files(files, config):
 
     # A file of a package is on the site at its path below the package's docs/ folder.
     taken = {file.dest_uri: file for file in files}
+    nav = config.plugins.get("awesome-nav")
+    nav_file = nav.config.filename if nav else None
     for folder in _package_docs():
         for source in sorted(folder.rglob("*")):
             if not source.is_file():
@@ -251,12 +253,13 @@ def on_files(files, config):
             set_exclusions([file], config)
             other = taken.setdefault(file.dest_uri, file)
             if other is not file:
-                # Such as a .DS_Store in both folders. Neither is on the site.
-                if file.inclusion.is_excluded():
+                # Such as a .DS_Store in both folders. Neither is on the site. A navigation
+                # file is not on it either, but awesome-nav would read only one of the two.
+                if file.inclusion.is_excluded() and source.name != nav_file:
                     continue
                 raise PluginError(
-                    f"{file.dest_uri} is built from both {other.abs_src_path or other.src_uri}"
-                    f" and {source}. Rename one of them."
+                    f"{file.dest_uri} has two sources: {other.abs_src_path or other.src_uri}"
+                    f" and {source}. Rename or remove one of them."
                 )
             # mkdocs appends this to edit_uri, which ends in docs/.
             file.edit_uri = f"../{source.relative_to(REPO_ROOT).as_posix()}"
