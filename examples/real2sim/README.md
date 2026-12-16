@@ -126,6 +126,29 @@ simulate different visibility along the new coordinate trajectory. Compare
 `run-2/survey/points.npy` against `other/inputs/lidar.npy` after the run to
 measure deskew error separately from scene reconstruction.
 
+### Reuse a registered video
+
+To adjust calibration or replace the range source without solving the
+cameras a second time, prepare the survey in the run directory and pass
+the original capture to the remaining steps. Use the same fit split for
+every version. The paths in this example start at the kit or checkout root.
+
+```sh
+EX=examples/real2sim
+dimos real2sim register inputs/walk.mp4 cameras --hz 4 --max-size 0 \
+    --exclude inputs/reserved.json
+dimos real2sim prepare cameras inputs/lidar.npy revised/survey
+sh "$EX/reconstruct.sh" inputs revised --capture cameras
+```
+
+For the moving recording above, use `--calibration sweeps/rig.json`
+during registration to fix the lens, then supply `sweeps/walk.db` and the
+same calibration to `prepare`. You can also use `dimos real2sim ties` to
+mark fit and check features and pass that calibration to `prepare`. When
+scoring, use `--capture cameras` on `evaluate.py` so it verifies the hashes
+of the original registration. The packaging and scoring steps keep the
+measured dimensions and the reference answers separate.
+
 ### Score the result after authoring
 
 Run this on the complete directory created by the script. `checked.json`

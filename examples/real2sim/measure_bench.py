@@ -55,12 +55,11 @@ def capped_item(points: Points, side: Arc, table_z: float) -> dict[str, Any]:
     return dict(**side.model_dump(), height=lid.center_m[2] - table_z, cap=lid.model_dump())
 
 
-def labels(survey: Path, tags: Path) -> list[dict[str, Any]]:
+def labels(survey: Path, tags: Path, capture: Path) -> list[dict[str, Any]]:
     # Read the print family and nominal widths. Both are independent checks
     # on the video-to-scan fit here. Do not rescale the survey to a marker.
     anchors = Anchors.model_validate(json.loads(tags.read_bytes())["anchors"])
     poses = PhotoSet.model_validate_json((survey / "photos.json").read_bytes())
-    capture = survey / "capture"
     labels = []
     observed = measure_markers(capture, poses, anchors.family, (anchors.reference, anchors.verify))
     for key, marker in observed.items():
@@ -83,7 +82,7 @@ def labels(survey: Path, tags: Path) -> list[dict[str, Any]]:
     return labels
 
 
-def measure(survey: Path, tags: Path) -> dict[str, Any]:
+def measure(survey: Path, tags: Path, *, capture: Path | None = None) -> dict[str, Any]:
     points = np.load(survey / "points.npy", allow_pickle=False)
     room = crop(points, (-2.5, -1.7, -0.1), (2.5, 1.3, 3))
     floor = fit_plane(room[np.abs(room[:, 2]) < 0.003])
@@ -145,7 +144,7 @@ def measure(survey: Path, tags: Path) -> dict[str, Any]:
         ),
         bottle=capped_item(above, bottle, height),
         spool=capped_item(above, spool, height),
-        labels=labels(survey, tags),
+        labels=labels(survey, tags, capture or survey / "capture"),
         sign=dict(
             front=offsets(face, 1, 1)[0],
             low=np.percentile(face, 0.05, axis=0).tolist(),
@@ -164,8 +163,9 @@ def main() -> None:
     parser.add_argument("survey", type=Path)
     parser.add_argument("tags", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--capture", type=Path, help="Reuse an existing registered capture.")
     args = parser.parse_args()
-    data = measure(args.survey, args.tags)
+    data = measure(args.survey, args.tags, capture=args.capture)
     args.output.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
 
 

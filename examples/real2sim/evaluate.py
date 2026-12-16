@@ -146,7 +146,8 @@ def contacts(proof: Report) -> Report:
     )
 
 
-def evaluate(run: Path, truth: Path, replay: Path) -> Report:
+def evaluate(run: Path, truth: Path, replay: Path, *, capture: Path | None = None) -> Report:
+    basis = capture or run / "survey/capture"
     files = ("fit", "before", "review")
     scores = {name: read(run / name / "scores.json") for name in files}
     candidate = run / "workbench.usdz"
@@ -198,7 +199,7 @@ def evaluate(run: Path, truth: Path, replay: Path) -> Report:
             and set(photos["fit"]) == set(scores["fit"]["views"])
             and set(photos["check"]) == set(scores["review"]["views"])
             and all(
-                digest(run / "survey/capture" / name) == required
+                digest(basis / name) == required
                 for name, required in survey["basis_sha256"].items()
             )
         ),
@@ -245,8 +246,9 @@ if __name__ == "__main__":
     parser.add_argument("truth", type=Path)
     parser.add_argument("exercise", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--capture", type=Path, help="Check the original registered capture.")
     args = parser.parse_args()
-    report = evaluate(args.run, args.truth, args.exercise)
+    report = evaluate(args.run, args.truth, args.exercise, capture=args.capture)
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(json.dumps(report["checks"], indent=2))
     if not all(report["checks"].values()):
