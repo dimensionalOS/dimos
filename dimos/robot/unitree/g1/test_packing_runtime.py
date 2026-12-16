@@ -1,0 +1,491 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Exercise the same G1 control graph and observation contract used by Desktop."""
+
+from collections import deque
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from threading import RLock
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from dimos.control.holosoma.root_pose import ImuHistory
+from dimos.core.coordination.blueprints import ChoiceResolutionError
+from dimos.core.transport import ZenohTransport, pZenohTransport
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.unitree.g1 import packing_coordinator as runtime
+from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
+from dimos.robot.unitree.g1.manipulation import ProgramExecution
+from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram
+from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.packing_coordinator import (
+    G1PackingCoordinator,
+    _capture_time,
+    _view_phase,
+)
+from dimos.robot.unitree.g1.packing_sensors import (
+    G1PackingSensors,
+    PackingView,
+    _imu,
+    _joints,
+    _register_worktops,
+)
+from dimos.robot.unitree.g1.test_packing import (
+    LOAD,
+    POLICY,
+    RECOVER,
+    SITE,
+    motor,
+    observed,
+    standing,
+    worktops,
+)
+from dimos.sim2 import clock as sim_time
+from dimos.sim2.clock import SensorClock
+from dimos.sim2.description import scene_revision
+from dimos.sim2.scene import scene_usd
+from dimos.simulation.scenes.surveyed_room import SurveyedRoomConfig
+
+CHOICES = {"backend": "mujoco", "scene": "packing", "policy": "holosoma_global_mocap"}
+CONTROL = "main/ControlCoordinator"
+SENSORS = "main/g1packingsensors"
+
+
+@pytest.mark.parametrize("recording", ["off", "on"])
+def test_surveyed_packing_uses_measured_inputs_and_one_policy_owner(recording: str) -> None:
+    bp = unitree_g1_sonic_wbc.solidify(choices={**CHOICES, "recording": recording})
+    atoms = {atom.name: atom for atom in bp.blueprints}
+    remap = bp.remapping_map
+    assert atoms[CONTROL].module is G1PackingCoordinator
+    assert atoms[SENSORS].module is G1PackingSensors
+    assert "main/contextualskills" in atoms
+    assert "main/humanoidwebxrteleopmodule" in atoms
+    assert "main/workspacelocalizer" not in atoms
+    assert "main/pointlio" not in atoms
+    (task,) = atoms[CONTROL].kwargs["tasks"]
+    assert task.type == "g1_holosoma"
+    assert task.params["simulation"] and task.params["variant"] == "global_mocap"
+    assert not task.params["learned_reference"] and not task.params["interactive_kitchen"]
+    assert task.params["root_source"] == task.params["root_frame"] == "workspace"
+    assert task.params["root_alignment_source"] == "survey" and task.params["propagate_survey_imu"]
+    assert atoms[CONTROL].kwargs["tick_rate"] == 50
+    assert atoms["main/lidar/livoxsim"].kwargs["rate_hz"] == 25
+    assert remap["main/g1dex1bodysim", "odom"] == "main/comparison_odom"
+    assert remap.get((SENSORS, "odom"), "odom") == remap[CONTROL, "g1_odom"] == "odom"
+    for port in ("joint_state", "imu"):
+        assert remap[SENSORS, port] == remap[CONTROL, "g1_" + port] == f"main/{port}"
+    for port in ("packing_view", "packing_capture"):
+        assert remap[SENSORS, port] == remap[CONTROL, port] == f"main/{port}"
+    for side in ("left", "right"):
+        wrist = f"main/{side}_hand/dex1sim"
+        assert remap[CONTROL, f"{side}_motor_state"] == remap[wrist, "motor_state"]
+        assert remap[CONTROL, f"{side}_dex1_position_command"] == remap[wrist, "position_command"]
+    head = "main/camera/simcameramodule"
+    assert atoms[head].kwargs["sensor"].depth
+    assert len(atoms["main/camerarendermodule"].kwargs["cameras"]) == 3
+    for port in ("color_image", "depth_image", "camera_info"):
+        assert remap.get((SENSORS, port), port) == remap.get((head, port), port) == port
+    assert ("main/g1sonicrecorder" in atoms) == (recording == "on")
+    if recording == "on":
+        assert remap["main/g1sonicrecorder", "workspace_depth"] == "depth_image"
+
+
+def test_recording_buffers_commands_only_on_the_recorder() -> None:
+    bp = unitree_g1_sonic_wbc.solidify(choices={**CHOICES, "recording": "on"})
+    recorder = next(a for a in bp.blueprints if a.name == "main/g1sonicrecorder")
+    ports = ["motor_command", "policy_command_record"]
+    assert recorder.kwargs["inline_streams"] == ports
+    transports = {name: tr for (name, _), tr in bp.transport_map.items()}
+    for port in ports:
+        channel = bp.remapping_map[recorder.name, port]
+        assert isinstance(channel, str) and channel == f"main/recording/{port}"
+        subscriber = transports[channel]
+        active = transports[f"main/{port}"]
+        assert isinstance(subscriber, (ZenohTransport, pZenohTransport))
+        assert isinstance(active, (ZenohTransport, pZenohTransport))
+        assert active.cbor_encode()["queue_capacity"] == 1
+        assert subscriber.cbor_encode() == {**active.cbor_encode(), "queue_capacity": 16}
+    assert bp.remapping_map[CONTROL, "g1_motor_command"] == "main/motor_command"
+    assert bp.remapping_map["main/g1dex1bodysim", "motor_command"] == "main/motor_command"
+
+
+@pytest.mark.parametrize(
+    ("backend", "policy"),
+    [
+        ("mujoco", "sonic"),
+        ("mujoco", "humanoid_gpt"),
+        ("mujoco", "holosoma_local"),
+        ("mujoco", "holosoma_global_mocap"),
+        ("mujoco", "holosoma_global_superodom"),
+        ("real", "sonic"),
+        ("real", "humanoid_gpt"),
+        ("real", "holosoma_global_mocap"),
+    ],
+)
+def test_normal_g1_recording_preserves_control_channels(backend: str, policy: str) -> None:
+    bp = unitree_g1_sonic_wbc.solidify(
+        choices={"backend": backend, "policy": policy, "recording": "on"}
+    )
+    recorder = next(a for a in bp.blueprints if a.name.endswith("g1sonicrecorder"))
+    assert not recorder.kwargs["inline_streams"]
+    transports = {name: tr for (name, _), tr in bp.transport_map.items()}
+    for port in ("motor_command", "policy_command_record"):
+        channel = bp.remapping_map.get((recorder.name, port), port)
+        assert isinstance(channel, str)
+        assert channel in {port, f"main/{port}"}
+        subscriber = transports[channel]
+        assert isinstance(subscriber, (ZenohTransport, pZenohTransport))
+        assert subscriber.cbor_encode()["topic"] == f"dimos/g1/{port}"
+        assert subscriber.cbor_encode()["queue_capacity"] == 1
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"backend": "real"}, {"policy": "sonic"}, {"localization": "truth"}, {"locomotion": "sonic"}],
+)
+def test_no_hardware_or_substitute_policy_for_frozen_episode(changes: dict[str, str]) -> None:
+    with pytest.raises(ChoiceResolutionError):
+        unitree_g1_sonic_wbc.solidify(choices={**CHOICES, **changes})
+
+
+@pytest.fixture
+def coordinator(tmp_path: Path) -> Iterator[G1PackingCoordinator]:
+    selected = tmp_path / "candidate.zip"
+    selected.write_bytes(b"another program")
+    site = tmp_path / "site.json"
+    site.write_text(SITE.model_dump_json())
+    bp = unitree_g1_sonic_wbc.solidify(choices=CHOICES)
+    atom = next(atom for atom in bp.blueprints if atom.name == CONTROL)
+    instance = G1PackingCoordinator(
+        **atom.kwargs, site_file=site, packing_bundle=selected, packing_sha256="b" * 64
+    )
+    try:
+        yield instance
+    finally:
+        instance.stop()
+
+
+def test_checks_selection_before_task_creation(coordinator: G1PackingCoordinator) -> None:
+    (cfg,) = coordinator.config.tasks
+    with pytest.raises(ValueError, match="archive differs"):
+        coordinator._create_task_from_config(cfg)
+    for change in (
+        {"simulation": False},
+        {"model_directory": "elsewhere"},
+        {"propagate_survey_imu": False},
+    ):
+        with pytest.raises(ValueError, match="simulated GlobalMocap"):
+            coordinator._create_task_from_config(replace(cfg, params={**cfg.params, **change}))
+    assert not coordinator.packing_status()["program_bound"]
+
+
+def test_home_requires_live_owner_and_estop_always_wins(
+    coordinator: G1PackingCoordinator,
+) -> None:
+    assert coordinator.get_arm_home_status() == {"state": "idle"}
+    assert coordinator.home_arms()["state"] == "blocked"
+    policy = Mock()
+    coordinator._policy = policy
+    assert coordinator.home_arms()["state"] == "blocked"
+    coordinator._whole_body_task = policy
+    coordinator._tasks_estopped = True
+    assert coordinator.home_arms()["state"] == "blocked"
+    policy.home_arms.assert_not_called()
+    coordinator._tasks_estopped = False
+    moving = {"id": "expected", "state": "moving", "phase": "withdraw"}
+    policy.home_arms.return_value = moving
+    policy.arm_home_status.return_value = moving
+    assert coordinator.home_arms() == moving
+    assert coordinator.get_arm_home_status() == moving
+    policy.home_arms.assert_called_once_with()
+    coordinator.cancel_arm_home("expected")
+    policy.cancel_arm_home.assert_called_once_with("expected")
+    policy.home_arms.side_effect = ValueError("Check both hands")
+    assert coordinator.home_arms() == {"state": "blocked", "reason": "Check both hands"}
+    coordinator._policy = None
+    coordinator._whole_body_task = None
+
+
+def test_recompute_clock_offset_without_erasing_real_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = SimpleNamespace(perf_counter=lambda: 100.0, time=lambda: 1000.0)
+    monkeypatch.setattr(runtime, "time", clock)
+    assert _capture_time(999.99) == pytest.approx(99.99)
+    clock.time = lambda: 1000.003
+    assert _capture_time(1000.002) == pytest.approx(99.999)
+    assert _capture_time(999.9) < 99.92
+    with pytest.raises(ValueError, match="future"):
+        _capture_time(1000.005)
+
+
+@pytest.mark.parametrize("correction", [0.083232045, -0.256])
+def test_clock_correction_keeps_gyro_samples_and_gripper_ages_aligned(
+    correction: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elapsed = 0.0
+    wall = 1000.0
+    source = SimpleNamespace(
+        time_ns=lambda: round(wall * 1e9),
+        monotonic_ns=lambda: round((100 + elapsed) * 1e9),
+        perf_counter=lambda: 100 + elapsed,
+        time=lambda: wall,
+    )
+    monkeypatch.setattr(sim_time, "time", source)
+    monkeypatch.setattr(runtime, "time", source)
+    sensor = SensorClock.start()
+    start = sensor.now()
+    history = ImuHistory()
+    for tick in range(21):
+        elapsed = tick * 0.002
+        wall = 1000 + elapsed + (correction if tick >= 10 else 0)
+        history.add(Imu(ts=sensor.now(), angular_velocity=Vector3(0, 0, 1)))
+    assert history.rotation(start, sensor.now()).magnitude() == pytest.approx(0.040)
+    assert _capture_time(start, sensor) == pytest.approx(100.0)
+    # A genuine stall still creates a gap and ages prior observations.
+    elapsed += 0.083
+    history.add(Imu(ts=sensor.now(), angular_velocity=Vector3(0, 0, 1)))
+    with pytest.raises(ValueError, match="gyro capture gap"):
+        history.rotation(start, sensor.now())
+    assert source.perf_counter() - _capture_time(start, sensor) == pytest.approx(0.123)
+
+
+def test_interpolate_at_scan_time_and_reject_discontinuous_encoders() -> None:
+    first = JointState(ts=10, frame_id="body", name=["a", "b"], position=[1.0, 2.0])
+    last = JointState(ts=10.01, frame_id="body", name=["a", "b"], position=[1.5, 3.0])
+    records = deque([first, last])
+    assert _joints(records, 10) is first
+    assert _joints(records, 10.005).position == pytest.approx([1.25, 2.5])
+    with pytest.raises(ValueError, match="Missing"):
+        _joints(records, 10.03)
+    last.name = ["b", "a"]
+    with pytest.raises(ValueError, match="order"):
+        _joints(records, 10.005)
+    last.ts = 10.04
+    with pytest.raises(ValueError, match="Discontinuous"):
+        _joints(records, 10.005)
+    frames = deque(
+        Imu(
+            ts=10 + i * 0.01,
+            frame_id="body",
+            orientation=Quaternion(Rotation.from_euler("z", i * 0.8).as_quat()),
+            angular_velocity=Vector3(0, 0, i),
+        )
+        for i in [0, 1]
+    )
+    imu = _imu(frames, 10.005)
+    assert tuple(imu.angular_velocity) == pytest.approx([0, 0, 0.5])
+    np.testing.assert_allclose(
+        tuple(imu.orientation), Rotation.from_euler("z", 0.4).as_quat(), atol=1e-8
+    )
+
+
+def test_walking_during_initial_raise_allows_a_new_load_after_fresh_measurements() -> None:
+    inputs = PackingFeedback(SITE)
+    actions = PackingActions(POLICY, "1" * 64, inputs)
+    for t in (10, 10.12):
+        inputs.count(t, observed(t))
+    prior = actions.context(10.13, None, standing())
+    program = actions.prepare(LOAD, 10.13, standing())
+    actions.execution = ProgramExecution(program, "workspace", 10.13, actions.digest)
+    assert actions.execution.advance(10.14, standing()) is not None
+    assert program.phase == "raise"
+    actions.execution.cancel("Operator selected walk", 10.15)
+    assert _view_phase(actions) == "start"
+    inputs.hands(10.16, motor(10.16, "left", 2.6, 0), motor(10.16, "right", 2.6, 0))
+    menu = actions.context(10.17, None, standing())
+    with pytest.raises(ValueError, match="recent"):
+        menu.resolve(LOAD, menu.revision)
+    for t in (10.18, 10.30):
+        inputs.count(t, observed(t))
+    inputs.hands(10.30, motor(10.30, "left", 2.6, -0.31), motor(10.30, "right", 2.6, 0))
+    with pytest.raises(ValueError, match="under load"):
+        actions.prepare(LOAD, 10.31, standing())
+    inputs.hands(10.32, motor(10.32, "left", 2.6, 0), motor(10.32, "right", 2.6, 0))
+    menu = actions.context(10.33, None, standing())
+    assert menu.current and menu.current.state == "cancelled" and menu.state == "ready"
+    with pytest.raises(ValueError, match="expired"):
+        menu.resolve(LOAD, prior.revision)
+    menu.resolve(LOAD, menu.revision)
+    assert actions.prepare(LOAD, 10.33, standing()) is not program
+
+
+def test_cancelled_pickup_requests_new_views_only_after_withdrawal() -> None:
+    feedback = PackingFeedback(SITE)
+    actions = PackingActions(POLICY, "1" * 64, feedback)
+    for t in (10, 10.12):
+        feedback.count(t, observed(t))
+    program = actions.prepare(LOAD, 10.13, standing())
+    assert isinstance(program, PackingProgram)
+    actions.execution = ProgramExecution(program, "workspace", 10.13, actions.digest)
+    assert actions.execution.advance(10.14, standing()) is not None
+    actions.execution.cancel("Operator stopped motion", 10.15)
+    assert _view_phase(actions) is None
+    feedback.hands(10.2, motor(10.2, "left", 5.4, 0), motor(10.2, "right", 5.4, 0))
+    recovery = actions.prepare(RECOVER, 10.21, standing())
+    run = ProgramExecution(recovery, "workspace", 10.21, actions.digest)
+    actions.execution = run
+    assert run.advance(10.22, standing()) is None
+    assert _view_phase(actions) is None
+    feedback.hands(10.23, motor(10.23, "left", 5.4, 0), motor(10.23, "right", 5.4, 0))
+    assert run.advance(10.24, standing()) is None
+    feedback.hands(10.27, motor(10.27, "left", 5.4, 0), motor(10.27, "right", 5.4, 0))
+    assert run.advance(10.28, standing()) is not None
+    assert recovery.phase == "return"
+    assert _view_phase(actions) is None
+    for i in range(1, 171):
+        t = 10.28 + i * 0.02
+        feedback.hands(t, motor(t, "left", 5.4, 0), motor(t, "right", 5.4, 0))
+        assert run.advance(t, standing()) is None
+    assert _view_phase(actions) == "start"
+    run.cancel("Operator stopped motion", 13.70)
+    assert _view_phase(actions) is None
+
+
+def test_camera_requests_follow_program_and_stop_with_episode() -> None:
+    feedback = PackingFeedback(SITE)
+    actions = PackingActions(POLICY, "1" * 64, feedback)
+    assert _view_phase(actions) == "start"
+    for ts in (10.0, 10.12):
+        feedback.count(ts, observed(ts))
+    program = actions.prepare(LOAD, 10.13, standing())
+    assert isinstance(program, PackingProgram)
+    run = ProgramExecution(program, "workspace", 10.13, actions.digest)
+    actions.execution = run
+    assert _view_phase(actions) is None
+    program.index = next(i for i, s in enumerate(program.stages) if s.name == "retract")
+    program.reference_end = 11.0
+    program._previous_time = 10.2
+    assert _view_phase(actions) is None
+    program._previous_time = 10.8
+    assert _view_phase(actions) == "retract"
+    run.state = "completed"
+    assert _view_phase(actions) is None
+    program.verified = True
+    assert _view_phase(actions) == "retract"
+    run.state = "cancelled"
+    assert _view_phase(actions) is None
+
+
+@pytest.mark.asyncio
+async def test_stale_motors_or_views_from_another_station_cannot_authorize_motion(
+    coordinator: G1PackingCoordinator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = SimpleNamespace(perf_counter=lambda: 100.0, time=lambda: 1000.0)
+    monkeypatch.setattr(runtime, "time", clock)
+    policy = Mock()
+    policy.lock = RLock()
+    coordinator._policy = policy
+    await coordinator.handle_left_motor_state(motor(999.99, "left", 2.5, -0.23))
+    await coordinator.handle_right_motor_state(motor(999.98, "right", 2.4, -0.12))
+    assert coordinator.packing_status()["paired_shafts"] == 0
+    await coordinator.handle_right_motor_state(motor(999.992, "right", 1.3, -0.12))
+    assert coordinator.packing_status()["paired_shafts"] == 1
+    assert coordinator._feedback.held(100.0, bottle=True)
+    with pytest.raises(ValueError, match="expired"):
+        coordinator._feedback.held(100.072, bottle=True)
+    await coordinator.handle_packing_view(PackingView(SITE, observed(999.8)))
+    other = SITE.model_copy(update={"scene_sha256": "e" * 64})
+    await coordinator.handle_packing_view(PackingView(other, observed(999.95)))
+    assert coordinator.packing_status()["views"] == 1
+    with pytest.raises(ValueError, match="recent"):
+        coordinator._feedback.stock(100, "ready")
+    await coordinator.handle_packing_view(PackingView(SITE, observed(999.95)))
+    assert coordinator.packing_status()["views"] == 2
+    coordinator._feedback.stock(100, "ready")
+
+
+def test_file_launch_checks_the_scene_and_preserves_a_direct_usd(tmp_path: Path) -> None:
+    pytest.importorskip("pxr")
+    path = tmp_path / "survey.usda"
+    path.write_text("""#usda 1.0
+(
+    defaultPrim = "world"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+def Xform "world" {
+    def Xform "spawn" (prepend apiSchemas = ["DimosSpawnAPI"]) {
+        def Cube "volume" {
+            uniform token purpose = "guide"
+            double size = 1
+        }
+    }
+}
+""")
+    usd = scene_usd(path)
+    revision = scene_revision(usd.with_hashes())
+    # The scene is also a normal Python module. Direct model selection must still work.
+    assert SurveyedRoomConfig.model_validate({"usd": usd}).usd.usd == usd.usd
+    with pytest.raises(ValueError, match="both"):
+        SurveyedRoomConfig.model_validate({"scene_file": path})
+    selection = {"scene_file": str(path), "scene_sha256": revision}
+    assert SurveyedRoomConfig.model_validate(selection).scene_file == path
+    path.write_text(path.read_text().replace("size = 1", "size = 2"))
+    with pytest.raises(ValueError, match="reviewed USD"):
+        SurveyedRoomConfig.model_validate(selection)
+
+
+def test_refuse_a_different_survey_before_localization(tmp_path: Path) -> None:
+    source = tmp_path / "site.json"
+    source.write_text(SITE.model_dump_json())
+    cloud = tmp_path / "points.npy"
+    np.save(cloud, np.zeros((8, 3)))
+    with pytest.raises(ValueError, match="Point map differs"):
+        G1PackingSensors(site_file=source, survey_file=cloud, optical_frame="camera")
+
+
+def test_interrupted_registration_requires_two_complete_new_windows() -> None:
+    feedback = PackingFeedback(SITE, register_heights=True)
+    prior = worktops(0.762, 0.775)
+    stamp = 1.0
+    for _ in range(19):
+        feedback = _register_worktops(feedback, stamp - 0.04, stamp, prior)
+        stamp += 0.04
+    assert feedback.survey and len(feedback.survey.windows) == 1
+    with pytest.raises(ValueError, match="Repeated"):
+        _register_worktops(feedback, stamp, stamp, prior)
+    original = feedback
+    stamp += 0.07
+    updated = worktops(0.758, 0.780)
+    feedback = _register_worktops(feedback, stamp - 0.11, stamp, updated)
+    assert feedback is not original
+    assert feedback.survey and not feedback.survey.windows
+    for i in range(1, 23):
+        feedback = _register_worktops(feedback, stamp + 0.04 * (i - 1), stamp + 0.04 * i, updated)
+    assert feedback.survey and feedback.survey.pending
+    feedback = _register_worktops(feedback, stamp + 0.88, stamp + 0.92, updated)
+    assert feedback.site.source.height == pytest.approx(0.758)
+    assert feedback.site.destination.height == pytest.approx(0.780)
+    assert _register_worktops(feedback, stamp + 0.92, stamp + 1.03, prior) is feedback
+
+
+def test_registration_does_not_retry_rejected_geometry() -> None:
+    feedback = PackingFeedback(SITE, register_heights=True)
+    missing = np.array([[0.0, 0.0, 0.0]])
+    for i in range(12):
+        feedback = _register_worktops(feedback, 1 + i * 0.04, 1 + (i + 1) * 0.04, missing)
+    assert feedback.survey and feedback.survey.failure
+    fresh = worktops(0.762, 0.775)
+    assert _register_worktops(feedback, 1.48, 1.59, fresh) is feedback
+    with pytest.raises(ValueError, match="Too little registered"):
+        feedback.stock(2.0, "ready")

@@ -22,9 +22,11 @@ import pytest
 
 from dimos.agents.skills.contextual import ContextualSkills
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.sonic.planner_module import SonicPlanner
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import config_defaults
 from dimos.core.tf_module import TfModule
+from dimos.core.transport import ZenohTransport, pZenohTransport
 from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
@@ -63,7 +65,10 @@ def test_operator_grippers_reach_one_command_owner(policy: str, coordinated: boo
         a.module for a in blueprint.blueprints if a.module in (WorkspaceLocalizer, SimCameraModule)
     ]
     assert set(measured) == ({WorkspaceLocalizer, SimCameraModule} if contextual else set())
-    assert len(blueprint.blueprints) == 16 + len(contextual) + len(measured)
+    planners = [a for a in blueprint.blueprints if a.module is SonicPlanner]
+    assert len(planners) == int(policy == "holosoma_local")
+    assert all(a.kwargs["cpu_simulation"] for a in planners)
+    assert len(blueprint.blueprints) == 16 + len(contextual) + len(measured) + len(planners)
     remap = blueprint.remapping_map
     recorder = next(
         atom for atom in blueprint.blueprints if atom.module.__name__ == "G1SonicRecorder"
@@ -385,21 +390,68 @@ def test_premap_root_has_no_path_from_simulated_pose_or_overhead_camera() -> Non
 
 @pytest.mark.parametrize("stage", ["operator", "shadow"])
 def test_onboard_holosoma_uses_one_real_sensor_path(stage: str) -> None:
-    choices = {"backend": "real", "policy": "holosoma_global_mocap", "commissioning": stage}
-    if stage == "shadow":
-        choices["localization"] = "pointlio"
+    choices = {"backend": "real", "policy": "holosoma_global_superodom", "commissioning": stage}
     bp = unitree_g1_sonic_wbc.solidify(choices=choices)
     atoms = {a.name.lower(): a for a in bp.active_blueprints}
     assert "workspacelocalizer" not in atoms and "overhead/realsensecamera" not in atoms
     assert {"g1body", "mid360", "pointlio", "g1lio", "raytracingvoxelmap"} <= atoms.keys()
     assert atoms["g1body"].kwargs["feedback_rate_hz"] == 100.0
+    control = atoms["controlcoordinator"].kwargs
+    assert atoms["sonicplanner"].module.dedicated_worker
+    assert not atoms["sonicplanner"].kwargs["cpu_simulation"]
+    assert atoms["controlcoordinator"].module.dedicated_worker
+    assert "locomotion_planner" in {r.name for r in atoms["controlcoordinator"].module_refs}
+    assert control["feedback_clock"] == ("g1" if stage == "operator" else None)
+    if stage == "operator":
+        assert control["tick_rate"] * control["feedback_decimation"] == 100.0
     assert atoms["mid360"].kwargs["frequency"] == atoms["pointlio"].kwargs["scan_rate"]
-    assert not atoms["g1body"].kwargs["release_sport_mode"]
+    assert atoms["g1body"].kwargs["release_sport_mode"] is (stage == "operator")
+    hands = [a for a in atoms.values() if a.module is Dex1]
+    assert len(hands) == 2
+    assert all(a.kwargs["feedback_only"] is (stage == "shadow") for a in hands)
     assert atoms["g1body"].kwargs["commissioning"] == stage
     params = atoms["controlcoordinator"].kwargs["tasks"][0].params
     assert params["learned_reference"] and params["backend"] == "tensorrt"
     assert params["root_alignment_source"] == "odometry"
     assert params["root_frame"] == atoms["g1lio"].kwargs["odometry_frame"]
+    assert params["root_timeout"] == 0.5
+    assert params["variant"] == "global_superodom"
     assert params["auto_dry_run"] and not params["auto_arm"]
     assert bp.remapping_map["g1lio", "pelvis_odometry"] == "odom"
     assert bp.remapping_map["g1lio", "lidar_odometry"] == bp.remapping_map["pointlio", "odometry"]
+
+
+def test_operator_recorder_and_control_have_independent_queues_on_the_same_wires() -> None:
+    bp = unitree_g1_sonic_wbc.solidify(
+        choices={
+            "backend": "real",
+            "policy": "holosoma_global_superodom",
+            "commissioning": "operator",
+            "recording": "on",
+        }
+    )
+    recorder = next(a for a in bp.active_blueprints if a.module is G1SonicRecorder)
+    assert recorder.kwargs["record_motor_writes"]
+    streams = {"motor_command", "policy_command_record", "joint_state", "imu"}
+    assert set(recorder.kwargs["inline_streams"]) == streams | {"motor_write", "odom", "cmd_vel"}
+    ports = {
+        name: tr.cbor_encode()
+        for (name, _), tr in bp.transport_map.items()
+        if isinstance(tr, (ZenohTransport, pZenohTransport))
+    }
+    for name in streams:
+        key = name if name == "policy_command_record" else f"g1_{name}"
+        control_port = bp.remapping_map.get(("ControlCoordinator", key), key)
+        recorder_port = bp.remapping_map.get((recorder.name, name), name)
+        assert isinstance(control_port, str) and isinstance(recorder_port, str)
+        live = ports[control_port]
+        stored = ports[recorder_port]
+        assert live["topic"] == stored["topic"]
+        assert live["queue_capacity"] == 1
+        assert stored["queue_capacity"] == 16
+    for command, wire in (("g1_odom", "odom"), ("twist_command", "cmd_vel")):
+        assert bp.remapping_map["ControlCoordinator", command] == wire
+        assert bp.remapping_map[recorder.name, wire] == f"recording/{wire}"
+        assert ports[f"recording/{wire}"]["topic"] == f"dimos/{wire}"
+        assert ports[f"recording/{wire}"]["queue_capacity"] == 16
+    assert ports["motor_write"]["topic"] == "dimos/g1/motor_write"

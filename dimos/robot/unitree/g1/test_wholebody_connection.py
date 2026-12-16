@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import hashlib
 import sys
 import threading
 import time
@@ -565,7 +566,7 @@ def test_rejected_dds_frame_is_never_retried_as_a_position_target(
         connection.write(_command())
 
 
-@pytest.mark.parametrize("stage", ["shadow", "supported_stand"])
+@pytest.mark.parametrize("stage", ["shadow", "supported_stand", "operator"])
 @pytest.mark.parametrize(
     ("value", "problem"),
     [
@@ -580,13 +581,14 @@ def test_rejected_dds_frame_is_never_retried_as_a_position_target(
 )
 def test_commissioning_rejects_bad_lowstate_without_refreshing_feedback(
     connection: G1WholeBodyConnection,
-    stage: Literal["shadow", "supported_stand"],
+    stage: Literal["shadow", "supported_stand", "operator"],
     value: str,
     problem: str,
 ) -> None:
     connection.config.commissioning = stage
     connection._crc = SimpleNamespace(Crc=lambda state: 42)
     connection._mode_machine = 5
+    connection._mode_machine_verified = True
     connection._last_feedback_tick = 77
     sample = SimpleNamespace(
         crc=77 if value == "checksum" else 42,
@@ -640,9 +642,8 @@ def test_first_stand_target_must_be_the_supported_posture(
     assert not publisher.frames
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("delta", [-0.01, 0, 0.07, float("nan")])
-async def test_stand_grant_cannot_be_consumed_by_a_queued_packet(
+def test_stand_grant_cannot_be_consumed_by_a_queued_packet(
     connection: G1WholeBodyConnection, motion_switcher: Mock, mocker: MockerFixture, delta: float
 ) -> None:
     publisher = _wire(connection, 3.0)
@@ -652,7 +653,7 @@ async def test_stand_grant_cannot_be_consumed_by_a_queued_packet(
     now = mocker.patch("time.time", return_value=20.0)
     connection.prepare_supported_stand()
     now.return_value += 0.02
-    await connection.handle_motor_command(
+    connection._on_motor_command(
         MotorCommandArray(q=[0.1] * 29, kp=[30] * 29, kd=[2] * 29, timestamp=20 + delta)
     )
     assert "stale" in (connection._fault_reason or "")
@@ -660,8 +661,7 @@ async def test_stand_grant_cannot_be_consumed_by_a_queued_packet(
     assert not publisher.frames
 
 
-@pytest.mark.asyncio
-async def test_shadow_receipt_detects_original_gap_without_feeding_deadman(
+def test_shadow_receipt_detects_original_gap_without_feeding_deadman(
     connection: G1WholeBodyConnection, mocker: MockerFixture
 ) -> None:
     connection.config.commissioning = "shadow"
@@ -673,7 +673,7 @@ async def test_shadow_receipt_detects_original_gap_without_feeding_deadman(
     for gap in [0.0, 0.020, 0.10281]:
         now.return_value += gap
         clock.return_value += gap
-        await connection.handle_motor_preview(
+        connection._on_motor_preview(
             MotorCommandArray(
                 q=[0.1] * 29, kp=[30] * 29, kd=[2] * 29, timestamp=clock.return_value - 0.002
             )
@@ -689,23 +689,18 @@ async def test_shadow_receipt_detects_original_gap_without_feeding_deadman(
     assert connection._targets is None and connection._publisher is None
 
 
-@pytest.mark.asyncio
-async def test_inflight_dds_write_does_not_delay_operator_target(
+def test_inflight_dds_write_does_not_delay_operator_target(
     connection: G1WholeBodyConnection,
-    motion_switcher: Mock,
     mocker: MockerFixture,
 ) -> None:
     """A second fresh target can be admitted while DDS still has the first."""
     connection.config.commissioning = "operator"
-    connection.config.release_sport_mode = False
     connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     publisher = _wire(connection, 3)
     connection._connected = True
     connection._mode_machine_verified = True
     connection._command_thread = threading.Thread()
-    motion_switcher.CheckMode.return_value = (0, {"name": ""})
     wall = mocker.patch("time.time", return_value=20.0)
-    connection.prepare_supported_stand()
     entered, release = threading.Event(), threading.Event()
     write = publisher.Write
 
@@ -718,22 +713,94 @@ async def test_inflight_dds_write_does_not_delay_operator_target(
     mocker.patch.object(publisher, "Write", side_effect=delayed)
 
     def target(q: float) -> MotorCommandArray:
-        return MotorCommandArray(q=[q] * 29, kp=[30] * 29, kd=[2] * 29, timestamp=wall.return_value)
+        return MotorCommandArray(
+            q=[q, *([0.1] * 28)], kp=[30] * 29, kd=[2] * 29, timestamp=wall.return_value
+        )
 
     wall.return_value += 0.02
-    await connection.handle_motor_command(target(0.1))
+    connection._on_motor_command(target(0.1))
     assert not publisher.frames
     writer = threading.Thread(target=connection._publish_latest_command, args=(time.monotonic(),))
     writer.start()
     try:
         assert entered.wait(1)
         wall.return_value += 0.02
-        await connection.handle_motor_command(target(0.101))
-        assert connection._targets == (0.101,) * 29 and writer.is_alive()
+        next_target = target(0.6)
+        # A wall-clock step affects delivery telemetry, not the monotonic watchdog.
+        wall.return_value += 0.05
+        connection._on_motor_command(next_target)
+        assert connection._targets == tuple(next_target.q) and writer.is_alive()
     finally:
         release.set()
         writer.join(1)
         connection._command_thread = None
     connection._publish_latest_command(time.monotonic())
-    assert [f[0][0] for f in publisher.frames] == [0.1, 0.101]
+    assert [f[0][0] for f in publisher.frames] == [0.1, 0.6]
     assert not connection._fault_reason
+
+
+def test_operator_transport_has_no_async_hop_and_records_first_dds_write(
+    connection: G1WholeBodyConnection, mocker: MockerFixture
+) -> None:
+    connection.config.commissioning = "operator"
+    connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    publisher = _wire(connection, 0)
+    mocker.patch.object(connection, "connect")
+    commands = LocalTransport()
+    connection.set_transport("motor_command", commands)
+    connection.start()
+    # Park event-loop callbacks, as when the body is posing the USD.
+    deferred = mocker.patch.object(connection, "_on_loop")
+    record = mocker.patch.object(connection.motor_write, "publish")
+    crc = mocker.spy(connection._crc, "Crc")
+    connection._command_thread = threading.Thread()
+    wall = mocker.patch("time.time", return_value=100.002)
+    connection._state_received_at = time.monotonic()
+    try:
+        cmd = MotorCommandArray(q=[0.1] * 29, kp=[30] * 29, kd=[2] * 29, timestamp=100.0)
+        commands.publish(cmd)
+        assert connection._targets == tuple(cmd.q) and not publisher.frames
+        wall.return_value = 100.004
+        connection._publish_latest_command(time.monotonic())
+        report = deferred.call_args.args[0]
+        for _ in range(4):
+            connection._publish_latest_command(time.monotonic())
+        assert len(publisher.frames) == 5 and crc.call_count == 1
+        assert not record.called
+        # Change only stiffness while the previous timing report is queued.
+        commands.publish(
+            MotorCommandArray(q=[0.1] * 29, kp=[33] * 29, kd=[2] * 29, timestamp=100.004)
+        )
+        connection._publish_latest_command(time.monotonic())
+        assert publisher.frames[-1][0][2] == 33 and crc.call_count == 2
+        report()
+        event = record.call_args.args[0]
+        assert event.ts == 100 and event.received_ts == 100.002
+        assert event.write_start_ts == event.write_end_ts == 100.004
+        assert event.command_sha256 == hashlib.sha256(cmd.lcm_encode()).hexdigest()
+        status = connection.command_stream_status()
+        assert status["pd_commands_written"] == 2
+        assert status["max_command_to_dds_ms"] == pytest.approx(4)
+        # Cached packets still expire on the original watchdog.
+        connection._publish_latest_command(connection._command_received_at + 1.0)
+        assert all(f[0] == POS_STOP and f[2] == 0.0 for f in publisher.frames[-1])
+        assert connection._fault_reason == "motor command timeout"
+    finally:
+        connection._command_thread = None
+
+
+def test_packet_reencoded_during_ramp_and_when_firmware_mode_changes(
+    connection: G1WholeBodyConnection, mocker: MockerFixture
+) -> None:
+    publisher = _wire(connection, 0.02)
+    crc = mocker.spy(connection._crc, "Crc")
+    connection.write(_command())
+    start = connection._command_received_at
+    for dt in (0.01, 0.021, 0.03):
+        connection._publish_latest_command(start + dt)
+    assert [frame[0][2] for frame in publisher.frames] == pytest.approx([0, 20, 40, 40])
+    assert crc.call_count == 3
+    connection._verify_mode_machine_once(SimpleNamespace(mode_machine=7))
+    connection._publish_latest_command(start + 0.04)
+    assert connection._low_cmd is not None and connection._low_cmd.mode_machine == 7
+    assert crc.call_count == 4

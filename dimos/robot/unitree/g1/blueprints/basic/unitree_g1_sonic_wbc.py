@@ -14,7 +14,9 @@
 
 """G1 whole-body policies with hardware or sim2, WebXR and recording.
 
-Select policy=sonic (default) or policy=humanoid_gpt in this same composition.
+The same composition supports SONIC (default), Humanoid-GPT and Holosoma.
+Use holosoma_global_superodom with onboard lidar and holosoma_global_mocap
+with a surveyed camera. Both hardware trackers default to shadow.
 
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco --choice scene=kitchen_living
@@ -39,10 +41,11 @@ from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.humanoid_gpt.constants import TRACK_KD, TRACK_KP
 from dimos.control.policy_record import PolicyCommandRecord
+from dimos.control.sonic.planner_module import SonicPlanner
 from dimos.control.sonic.sonic_pipeline import SONIC_KD, SONIC_KP
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
-from dimos.core.stream import In
+from dimos.core.stream import In, Transport
 from dimos.core.transport import ZenohTransport, pZenohTransport
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
@@ -78,9 +81,14 @@ from dimos.robot.unitree.g1.commissioning import CommissioningMode
 from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
-from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
+    G1MotorWrite,
+    G1WholeBodyConnectionConfig,
+)
 from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.onboard_workspace import OnboardWorkspace
+from dimos.robot.unitree.g1.packing_coordinator import G1PackingCoordinator
+from dimos.robot.unitree.g1.packing_sensors import G1PackingSensors, PackingView
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
@@ -106,6 +114,7 @@ from dimos.simulation.scenes.kitchen_living.optics import (
 from dimos.simulation.scenes.kitchen_living.room import KitchenLiving
 from dimos.simulation.scenes.kitchen_living.table import REHEARSAL
 from dimos.simulation.scenes.office_555.room import Office555
+from dimos.simulation.scenes.surveyed_room import SurveyedRoom
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
@@ -113,6 +122,7 @@ from dimos.utils.generic import high_rate_worker_gc
 
 
 class G1SonicRecorderConfig(RecorderConfig):
+    record_motor_writes: bool = False
     record_kitchen_actions: bool = False
     record_workspace: bool = False
     # Lossless workspace depth is for short calibration or failure replays.
@@ -153,6 +163,7 @@ class G1SonicRecorder(Recorder):
     position_command: In[JointState]
     motor_command: In[MotorCommandArray]
     policy_command_record: In[PolicyCommandRecord]
+    motor_write: In[G1MotorWrite]
     support_state: In[G1SupportState]
     left_cartesian_command: In[PoseStamped]
     right_cartesian_command: In[PoseStamped]
@@ -178,6 +189,8 @@ class G1SonicRecorder(Recorder):
 
     def _data_ports(self) -> dict[str, In[Any]]:
         ports = super()._data_ports()
+        if not self.config.record_motor_writes:
+            ports.pop("motor_write", None)
         if not self.config.record_lidar_inputs:
             ports.pop("lidar", None)
             ports.pop("lidar_imu", None)
@@ -213,6 +226,21 @@ def _latest(topic: str, message_type: type) -> ZenohTransport[Any]:
     )
 
 
+def _command_transports(prefix: str, capacity: int) -> dict[tuple[str, type], Transport[Any]]:
+    # Same wire keys for control and recording. Only their subscriber queues differ.
+    return {
+        (f"{prefix}motor_command", MotorCommandArray): ZenohTransport(
+            "dimos/g1/motor_command",
+            MotorCommandArray,
+            queue_capacity=capacity,
+            qos=QOS_LATEST_WINS,
+        ),
+        (f"{prefix}policy_command_record", PolicyCommandRecord): pZenohTransport(
+            "dimos/g1/policy_command_record", queue_capacity=capacity, qos=QOS_LATEST_WINS
+        ),
+    }
+
+
 def _usb_wrist_cameras() -> MetaBlueprint:
     """Standard camera modules for the G1's two USB wrist cameras.
 
@@ -245,7 +273,7 @@ def _usb_wrist_cameras() -> MetaBlueprint:
     )
 
 
-Localization = Literal["truth", "pointlio", "workspace", "premap"]
+Localization = Literal["truth", "pointlio", "workspace", "premap", "packing"]
 
 
 def _mapping(mounted: str, scene_frame: str, onboard: bool) -> MetaBlueprint:
@@ -387,10 +415,13 @@ def _robot(
     switching: bool = False,
     commissioning: CommissioningMode | None = None,
 ) -> MetaBlueprint:
-    if bool(commissioning) != (not simulation and policy == "holosoma_global_mocap"):
-        raise ValueError("Measured GlobalMocap hardware requires explicit commissioning")
+    if bool(commissioning) != (not simulation and policy.startswith("holosoma_global_")):
+        raise ValueError("Global tracker hardware requires explicit commissioning")
     if switching and (not simulation or policy != "sonic"):
         raise ValueError("Only stationary SONIC to HGPT simulation switching is qualified")
+    packing = scene is SurveyedRoom
+    if packing and (not simulation or policy != "holosoma_global_mocap" or switching):
+        raise ValueError("Packing requires GlobalMocap in a simulated surveyed room")
     body = G1Dex1BodySim if simulation else G1Body
     hand = Dex1Sim if simulation else Dex1
     spawn = scene.mounts.main if simulation else None
@@ -400,7 +431,13 @@ def _robot(
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
     kitchen_actions = simulation and scene is KitchenLiving and policy == "holosoma_global_mocap"
-    coordinator = G1Dex1MotorCoordinator if holosoma else G1MotorCoordinator
+    coordinator = (
+        G1PackingCoordinator
+        if packing
+        else G1Dex1MotorCoordinator
+        if holosoma
+        else G1MotorCoordinator
+    )
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     hands = []
@@ -413,7 +450,7 @@ def _robot(
                     side=side,
                     source=f"{side}_dex1",
                     attached_to=mount.name,
-                    feedback_only=commissioning is not None,
+                    feedback_only=commissioning in ("shadow", "supported_stand"),
                 ).remappings(
                     [
                         (
@@ -449,12 +486,13 @@ def _robot(
             )
 
     def sensors(source: Localization) -> MetaBlueprint:
+        rgbd = source in ("premap", "packing")
         return (
             autoconnect(
                 CameraRenderModule.blueprint(
                     renderer=MujocoRenderer,
                     cameras=(
-                        "camera/simcameramodule" if source == "premap" else "camera/simcamera",
+                        "camera/simcameramodule" if rgbd else "camera/simcamera",
                         "left_wrist_camera/simcamera",
                         "right_wrist_camera/simcamera",
                     )
@@ -462,13 +500,12 @@ def _robot(
                 ),
                 on_mount(
                     _head_rgbd(body.mounts.camera.name)
-                    if source == "premap"
+                    if rgbd
                     else SimCamera.blueprint(
                         attached_to=body.mounts.camera.name, shared_renderer=True
                     ),
                     body.mounts.camera,
-                    shared={"color_image", "camera_info"}
-                    | ({"depth_image"} if source == "premap" else set()),
+                    shared={"color_image", "camera_info"} | ({"depth_image"} if rgbd else set()),
                 ),
                 *(
                     on_mount(
@@ -504,12 +541,18 @@ def _robot(
             )
         )
 
+    onboard_drive = commissioning == "operator"
+
     def recording(source: Localization) -> MetaBlueprint:
-        workspace = source in ("workspace", "premap")
+        workspace = source in ("workspace", "premap", "packing")
         # In onboard mode the primary RGB and intrinsics are already recorded.
         # Save head depth on the same optional metric depth stream as the rig.
         remaps = [(G1SonicRecorder, "lidar_imu", "lidar/imu")]
-        if source == "premap":
+        inline = ["motor_command", "policy_command_record"] if packing or onboard_drive else []
+        if onboard_drive:
+            inline.extend(("odom", "cmd_vel"))
+        remaps.extend((G1SonicRecorder, port, f"recording/{port}") for port in inline)
+        if source in ("premap", "packing"):
             remaps.append((G1SonicRecorder, "workspace_depth", "depth_image"))
         return autoconnect(
             EpisodeMonitorModule.blueprint(
@@ -521,7 +564,10 @@ def _robot(
             ),
             G1SonicRecorder.blueprint(
                 record_tf=True,
-                record_kitchen_actions=kitchen_actions,
+                inline_streams=inline
+                + (["motor_write", "joint_state", "imu"] if onboard_drive else []),
+                record_motor_writes=onboard_drive,
+                record_kitchen_actions=kitchen_actions or packing,
                 record_workspace=workspace,
                 stream_remapping={"object_contacts": "simulator_object_contacts"},
                 poseless_streams=[
@@ -547,6 +593,7 @@ def _robot(
                     "position_command",
                     "motor_command",
                     "policy_command_record",
+                    "motor_write",
                     "support_state",
                     "left_cartesian_command",
                     "right_cartesian_command",
@@ -578,20 +625,37 @@ def _robot(
         # Only the standalone simulation comparison takes a truth pose.
         estimated_root = source == "pointlio" and simulation
         local_lio = source == "pointlio" and not simulation
+        learned = holosoma and (
+            local_lio or (simulation and (policy == "holosoma_local" or learned_global))
+        )
         alignment = {
             "pointlio": "odometry" if local_lio else "simulator_truth_once",
             "premap": "premap",
             "workspace": "survey",
+            "packing": "survey",
             "truth": "simulator_truth",
         }
-        root_frames = {"premap": "map", "workspace": survey_frame}
+        root_frames = {"premap": "map", "workspace": survey_frame, "packing": "workspace"}
         if local_lio:
             root_frames[source] = "odom"
+            # Match Holosoma-Global TrackerTaskConfig.root_state_max_age_s.
+            root_timeout = 0.5
+        else:
+            root_timeout = 0.075 if commissioning else 0.15
         return autoconnect(
-            *([ContextualSkills.blueprint()] if kitchen_actions and not estimated_root else []),
+            *(
+                [ContextualSkills.blueprint()]
+                if packing or (kitchen_actions and not estimated_root)
+                else []
+            ),
+            *([SonicPlanner.blueprint(cpu_simulation=simulation)] if learned else []),
             coordinator.blueprint(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
+                # Point-LIO and attitude history consume 100 Hz. Step the
+                # 50 Hz policy on every second complete DDS sample.
+                feedback_clock="g1" if onboard_drive else None,
+                feedback_decimation=2 if onboard_drive else 1,
                 reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
                 standby_tasks=[
                     TaskConfig(
@@ -626,17 +690,17 @@ def _robot(
                             "variant": policy.removeprefix("holosoma_"),
                             "backend": "tensorrt" if local_lio else "cpu",
                             "commissioning": commissioning,
-                            "root_timeout": 0.075 if commissioning and not local_lio else 0.15,
-                            "learned_reference": local_lio
-                            or (simulation and (policy == "holosoma_local" or learned_global)),
+                            "root_timeout": root_timeout,
+                            "learned_reference": learned,
                             "auto_arm": simulation,
                             "auto_dry_run": not simulation,
                             "default_ramp_seconds": 0.0 if simulation else 3.0,
                             "root_source": "pointlio"
                             if source in ("pointlio", "premap")
                             else "workspace"
-                            if source == "workspace"
+                            if source in ("workspace", "packing")
                             else "simulator_truth",
+                            **({"propagate_survey_imu": True} if packing else {}),
                             "root_alignment_source": alignment[source],
                             "root_frame": root_frames.get(source, f"{mounted}/{G1_ODOM_FRAME}"),
                             "pelvis_frame": imu_frame,
@@ -688,12 +752,12 @@ def _robot(
         source: Localization = "truth",
     ) -> MetaBlueprint:
         # Select a reference generator without changing the tracker, actuator
-        # owner or input wiring. Estimated-root control is a separate qualification.
+        # owner or input wiring.
         estimated_root = source == "pointlio"
         onboard = source == "premap"
-        workspace = source in ("premap", "workspace")
+        workspace = source in ("premap", "workspace", "packing")
         controller = control(source=source)
-        if simulation and policy.startswith("holosoma_global_") and not estimated_root:
+        if simulation and policy.startswith("holosoma_global_") and not packing:
             controller = autoconnect(
                 ChoiceAtom(
                     name="locomotion",
@@ -730,7 +794,7 @@ def _robot(
                     # (2 samples/control tick, 4/scan). Survey capture needs the
                     # full 2 ms grid. Both retain the 500 Hz DDS command pump.
                     "feedback_rate_hz": 500.0 if commissioning and not estimated_root else 100.0,
-                    "release_sport_mode": commissioning is None,
+                    "release_sport_mode": commissioning in (None, "operator"),
                     "commissioning": commissioning,
                 }
                 if not simulation
@@ -740,11 +804,13 @@ def _robot(
         odometry = []
         if workspace:
             if simulation:
-                # Only the independent recorder may consume simulator odometry.
+                # Reserve the comparison stream for observation and recording.
                 body_module = body_module.remappings([(body, "odom", "comparison_odom")])
             odometry.append(
                 OdomTf.blueprint(
-                    tf_frames_global={"odom": "map" if onboard else survey_frame},
+                    tf_frames_global={
+                        "odom": "workspace" if packing else "map" if onboard else survey_frame
+                    },
                     tf_frames_local={"body": "base_link"},
                 )
             )
@@ -776,8 +842,12 @@ def _robot(
         ).remappings(
             [
                 (coordinator, "g1_motor_command", "motor_command"),
-                (coordinator, "g1_joint_state", "joint_state"),
-                (coordinator, "g1_imu", "imu"),
+                (
+                    coordinator,
+                    "g1_joint_state",
+                    "control/joint_state" if onboard_drive else "joint_state",
+                ),
+                (coordinator, "g1_imu", "control/imu" if onboard_drive else "imu"),
                 (coordinator, "g1_support_state", "support_state"),
                 (coordinator, "twist_command", "cmd_vel"),
                 (HumanoidWebXRTeleopModule, "tele_cmd_vel", "cmd_vel"),
@@ -789,7 +859,7 @@ def _robot(
             assert spawn is not None
             robot = autoconnect(
                 scene.blueprint(
-                    object_pose_rate_hz=25 if kitchen_actions and not workspace else 0,
+                    object_pose_rate_hz=25 if packing or (kitchen_actions and not workspace) else 0,
                     **(
                         {
                             "main_spawn": "tote_approach",
@@ -797,7 +867,7 @@ def _robot(
                             "retain_room": onboard,
                             "load_markers": () if onboard else "kit",
                         }
-                        if workspace
+                        if workspace and not packing
                         else {}
                     ),
                 ),
@@ -807,7 +877,11 @@ def _robot(
                     backend=MujocoBackend,
                     object_contact_rates={"t*": 50.0} if kitchen_actions and not workspace else {},
                 ),
-                _mapping(spawn.name, spawn.frame.partition("/")[0], onboard),
+                *(
+                    []
+                    if packing
+                    else [_mapping(spawn.name, spawn.frame.partition("/")[0], onboard)]
+                ),
                 *([_station_camera()] if source == "workspace" else []),
                 on_mount(
                     robot,
@@ -815,7 +889,7 @@ def _robot(
                     shared={
                         "odom",
                         "color_image",
-                        *({"depth_image"} if onboard else set()),
+                        *({"depth_image"} if onboard or packing else set()),
                         "camera_info",
                         "lidar",
                         "cmd_vel",
@@ -823,9 +897,8 @@ def _robot(
                     },
                 ),
             )
-        # The estimated-root task integrates gyro samples between fixes.
-        # Keep a bounded burst (32 ms at 500 Hz) on the same IMU topic.
-        # The gyro still rejects any capture gap over 20 ms.
+        # Keep bracketing samples for estimated roots and for recording.
+        # Onboard control reads the latest fused attitude on its own subscription.
         imu = ZenohTransport[Imu](
             "dimos/g1/imu",
             Imu,
@@ -834,14 +907,20 @@ def _robot(
         )
         return robot.transports({(f"{prefix}imu", Imu): imu})
 
-    if simulation:
+    def lidar(rate_hz: float) -> Blueprint:
+        return on_mount(
+            LivoxSim.blueprint(attached_to=body.mounts.lidar.name, rate_hz=rate_hz),
+            body.mounts.lidar,
+            shared={"lidar"},
+        )
 
-        def lidar(rate_hz: float) -> Blueprint:
-            return on_mount(
-                LivoxSim.blueprint(attached_to=body.mounts.lidar.name, rate_hz=rate_hz),
-                body.mounts.lidar,
-                shared={"lidar"},
-            )
+    if packing:
+        robot = with_control(
+            lidar(25),
+            G1PackingSensors.blueprint(optical_frame=f"{mounted}/camera/camera_optical"),
+            source="packing",
+        )
+    elif simulation:
 
         def localization(*, premap: bool = False) -> MetaBlueprint:
             return autoconnect(
@@ -917,8 +996,8 @@ def _robot(
                 choices=sources,
             )
         )
-    elif commissioning:
-        workspace_robot = with_control(
+    elif commissioning and policy == "holosoma_global_mocap":
+        robot = with_control(
             _workspace_camera(),
             WorkspaceLocalizer.blueprint(
                 simulation=False,
@@ -927,8 +1006,9 @@ def _robot(
             ),
             source="workspace",
         )
+    elif commissioning:
         scan_hz = 25
-        onboard_robot = with_control(
+        robot = with_control(
             mid360_for_pointlio(
                 frame_id="lio_imu",
                 host_ip=G1.lidar_host_ip,
@@ -955,19 +1035,6 @@ def _robot(
             ),
             source="pointlio",
         )
-        robot = (
-            onboard_robot
-            if commissioning == "operator"
-            else workspace_robot
-            if commissioning == "supported_stand"
-            else autoconnect(
-                ChoiceAtom(
-                    name="localization",
-                    default="workspace",
-                    choices={"workspace": workspace_robot, "pointlio": onboard_robot},
-                )
-            )
-        )
     else:
         robot = with_control()
     return robot.transports(
@@ -978,16 +1045,39 @@ def _robot(
             (f"{prefix}motor_preview", MotorCommandArray): _latest(
                 "g1/motor_preview", MotorCommandArray
             ),
-            (f"{prefix}motor_command", MotorCommandArray): _latest(
-                "g1/motor_command", MotorCommandArray
+            **_command_transports(prefix, 1),
+            # Absorb short recording stalls without ever queuing stale drives for the body.
+            **(_command_transports(f"{prefix}recording/", 16) if packing or onboard_drive else {}),
+            # Use the same feedback wire keys. Control wants the latest LowState,
+            # while G1Lio needs the bounding encoder pair and recording needs bursts.
+            **(
+                {
+                    ("control/joint_state", JointState): _latest("g1/joints", JointState),
+                    ("control/imu", Imu): _latest("g1/imu", Imu),
+                    ("recording/odom", Odometry): ZenohTransport(
+                        "dimos/odom", Odometry, queue_capacity=16
+                    ),
+                    ("recording/cmd_vel", Twist): ZenohTransport(
+                        "dimos/cmd_vel", Twist, queue_capacity=16, qos=QOS_LATEST_WINS
+                    ),
+                    ("motor_write", G1MotorWrite): pZenohTransport(
+                        "dimos/g1/motor_write", queue_capacity=16, qos=QOS_LATEST_WINS
+                    ),
+                }
+                if onboard_drive
+                else {}
             ),
             (f"{prefix}joint_state", JointState): ZenohTransport(
                 "dimos/g1/joints",
                 JointState,
-                queue_capacity=16 if commissioning else 1,
+                queue_capacity=16 if commissioning or packing else 1,
                 qos=QOS_LATEST_WINS,
             ),
             (f"{prefix}comparison_odom", Odometry): _latest("g1/comparison_odom", Odometry),
+            (f"{prefix}packing_capture", String): _latest("g1/packing_capture", String),
+            (f"{prefix}packing_view", PackingView): pZenohTransport(
+                ZenohTopic("dimos/g1/packing_view", queue_capacity=1, qos=QOS_LATEST_WINS)
+            ),
             (f"{prefix}workspace_estimate", WorkspaceEstimate): pZenohTransport(
                 ZenohTopic("dimos/g1/workspace_estimate", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),
@@ -1001,9 +1091,6 @@ def _robot(
             ),
             (f"{prefix}support_state", G1SupportState): pZenohTransport(
                 ZenohTopic("dimos/g1/support", queue_capacity=1, qos=QOS_LATEST_WINS)
-            ),
-            (f"{prefix}policy_command_record", PolicyCommandRecord): pZenohTransport(
-                ZenohTopic("dimos/g1/policy_command_record", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),
             (f"{prefix}body_tracking", BodyTrackingSnapshot): pZenohTransport(
                 ZenohTopic("dimos/g1/body_tracking", queue_capacity=1, qos=QOS_LATEST_WINS)
@@ -1021,7 +1108,32 @@ def _require_zenoh() -> str | None:
     )
 
 
+def _hardware_tracker(policy: str) -> MetaBlueprint:
+    active: CommissioningMode = (
+        "operator" if policy == "holosoma_global_superodom" else "supported_stand"
+    )
+    return autoconnect(
+        ChoiceAtom(
+            name="commissioning",
+            default="shadow",
+            choices={
+                "shadow": _robot(simulation=False, policy=policy, commissioning="shadow"),
+                active: _robot(simulation=False, policy=policy, commissioning=active),
+            },
+        )
+    )
+
+
 def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBlueprint:
+    if scene is SurveyedRoom:
+        policy = "holosoma_global_mocap"
+        return autoconnect(
+            ChoiceAtom(
+                name="policy",
+                default=policy,
+                choices={policy: _robot(simulation=simulation, policy=policy, scene=scene)},
+            )
+        )
     return autoconnect(
         ChoiceAtom(
             name="policy",
@@ -1039,24 +1151,8 @@ def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBluep
                     )
                 )
                 if simulation and policy == "sonic"
-                else autoconnect(
-                    ChoiceAtom(
-                        name="commissioning",
-                        default="shadow",
-                        choices={
-                            "shadow": _robot(
-                                simulation=False, policy=policy, commissioning="shadow"
-                            ),
-                            "operator": _robot(
-                                simulation=False, policy=policy, commissioning="operator"
-                            ),
-                            "supported_stand": _robot(
-                                simulation=False, policy=policy, commissioning="supported_stand"
-                            ),
-                        },
-                    )
-                )
-                if not simulation and policy == "holosoma_global_mocap"
+                else _hardware_tracker(policy)
+                if not simulation and policy.startswith("holosoma_global_")
                 else _robot(simulation=simulation, policy=policy, scene=scene)
                 for policy in (
                     (
@@ -1067,7 +1163,12 @@ def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBluep
                         "holosoma_global_superodom",
                     )
                     if simulation
-                    else ("sonic", "humanoid_gpt", "holosoma_global_mocap")
+                    else (
+                        "sonic",
+                        "humanoid_gpt",
+                        "holosoma_global_mocap",
+                        "holosoma_global_superodom",
+                    )
                 )
             },
             default="sonic",
@@ -1089,6 +1190,7 @@ unitree_g1_sonic_wbc = (
                             for name, scene in (
                                 ("office_555", Office555),
                                 ("kitchen_living", KitchenLiving),
+                                ("packing", SurveyedRoom),
                             )
                         },
                         default="office_555",
