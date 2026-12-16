@@ -12,24 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The RealSense D435i + Mid-360 rig: static mount frames, recorder, record blueprints.
+"""The RealSense D435i + Mid-360 rig: static mount frames and record blueprints.
 
 A single physical sensor assembly described in one place: the mount geometry published
-onto tf (:class:`Mid360RealsenseStaticTf`), the memory recorder
-(:class:`Mid360RealsenseRecorder`), and the record blueprints that wire them to the
+onto tf (:class:`Mid360RealsenseStaticTf`) and the record blueprints that wire it to the
 live sensors.
 
-Point-LIO odom+lidar and the RealSense color/depth/pointcloud streams are recorded into
-a memory db, with the rig's mount frames published continuously onto tf. Two variants:
-``mid360_realsense_record`` (db only) and ``mid360_realsense_record_with_pcap`` (also
-captures a raw .pcap of the Mid-360 UDP stream).
+Point-LIO odom+lidar and the RealSense color/depth/pointcloud streams are published for
+``--record`` to capture, with the rig's mount frames published continuously onto tf. Two
+variants: ``mid360_realsense_record`` (db only) and ``mid360_realsense_record_with_pcap``
+(also captures a raw .pcap of the Mid-360 UDP stream).
 
 The lidar IP is the driver's config, set in the blueprint or from the environment
 as ``MID360__LIDAR_IP``. Point-LIO reads the driver's cloud and IMU streams::
 
     export MID360__LIDAR_IP=192.168.1.155
-    dimos run mid360-realsense-record            # db only
-    dimos run mid360-realsense-record-with-pcap  # db + raw pcap
+    dimos run mid360-realsense-record --record sqlite            # db only
+    dimos run mid360-realsense-record-with-pcap --record sqlite  # db + raw pcap
 
 Frame sources
 -------------
@@ -47,16 +46,11 @@ from __future__ import annotations
 import math
 
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.core.stream import In
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
-from dimos.hardware.sensors.lidar.pointlio.recorder import PointlioRecorder
 from dimos.hardware.sensors.lidar.virtual_mid360.recorder import Mid360PcapRecorder
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.msgs.sensor_msgs.Image import Image
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.tf.static_tf_publisher import (
     FrameSpec,
     StaticTfPublisher,
@@ -96,23 +90,6 @@ class Mid360RealsenseStaticTf(StaticTfPublisher):
         return frames_to_edge_transforms(FRAMES)
 
 
-class Mid360RealsenseRecorder(PointlioRecorder):
-    """Records Point-LIO odom+lidar plus the RealSense streams into a memory db.
-
-    Trajectory is baked into ``pointlio_lidar`` via the inherited ``@pose_setter_for``.
-    The raw Livox stream is NOT recorded here — enable the pcap recorder in the record
-    blueprint to capture it. Companion streams are recorded as-is and anchored via the
-    static mount frames published on tf.
-    """
-
-    # pointlio_odometry / pointlio_lidar are inherited from PointlioRecorder.
-    color_image: In[Image]
-    realsense_depth_image: In[Image]
-    realsense_pointcloud: In[PointCloud2]
-    realsense_camera_info: In[CameraInfo]
-    realsense_depth_camera_info: In[CameraInfo]
-
-
 mid360_realsense_record = autoconnect(
     RealSenseCamera.blueprint().remappings(
         [
@@ -129,7 +106,6 @@ mid360_realsense_record = autoconnect(
             (PointLio, "odometry", "pointlio_odometry"),
         ]
     ),
-    Mid360RealsenseRecorder.blueprint(),
     # Continuously republishes the rig's mount frames onto tf (no latched static tf).
     Mid360RealsenseStaticTf.blueprint(),
 ).global_config(n_workers=8)

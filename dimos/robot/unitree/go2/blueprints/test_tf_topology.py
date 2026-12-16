@@ -17,7 +17,7 @@
 tf gives each frame one parent. Two publishers writing the same child frame make
 the buffer a graph instead, and a lookup then resolves by hop count rather than by
 which source is authoritative, so the wrong odometry can win silently. Each
-blueprint keeps the invariant a different way: the Mid-360 recorder turns GO2Connection's tf off
+blueprint keeps the invariant a different way: the Mid-360 record blueprint turns GO2Connection's tf off
 so the static mount tree owns base_link, and the static tree is rooted at
 mid360_link so it never writes the frame PointLio owns.
 """

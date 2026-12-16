@@ -27,11 +27,12 @@ Usage:
     # to the db automatically. View it with:
     rerun "${DB%.db}.rrd"
 
-One coordinator runs three autoconnected modules: the ``Mid360`` driver replays
-the pcap through its own decode path, ``PointLio`` consumes the driver's cloud
-and IMU streams, and a ``PointlioRecorder`` appends Point-LIO's odometry/lidar into
-the db. This script just wires them and stops once the pcap has drained. Replay runs at capture speed (Point-LIO is not
-deterministic), so runs differ.
+One coordinator runs two autoconnected modules: the ``Mid360`` driver replays
+the pcap through its own decode path and ``PointLio`` consumes the driver's cloud
+and IMU streams. The ``--record`` transport recorder writes Point-LIO's odometry,
+lidar and tf into the db, replacing those streams and keeping the rest. This
+script just wires them and stops once the pcap has drained. Replay runs at
+capture speed (Point-LIO is not deterministic), so runs differ.
 """
 
 from __future__ import annotations
@@ -48,7 +49,10 @@ from typing import TYPE_CHECKING, Any
 from dimos.utils.data import generated_sibling, get_data, is_reference, writable_data_path
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dimos.core.coordination.blueprints import MetaBlueprint
+    from dimos.core.stream import Transport
 
 # Poll the db on this cadence while the replay drains the pcap.
 _POLL_SEC = 1.0
@@ -60,13 +64,14 @@ _STAGNANT_SEC = 5.0
 _STARTUP_TIMEOUT_SEC = 60.0
 # Max |Δts| to match a lidar frame to an odometry pose when aggregating the .rrd.
 _POSE_MATCH_TOL = 0.1
-# db stream/table names (= the recorder's In-port names).
+# db stream/table names (= Point-LIO's remapped output streams).
 _ODOM_STREAM = "pointlio_odometry"
 _LIDAR_STREAM = "pointlio_lidar"
+_RECORDED_STREAMS = (_ODOM_STREAM, _LIDAR_STREAM, "tf")
 # Extra seconds past the pcap's own duration before auto-stopping, when no
 # explicit --max-sensor-sec is given.
 _DRAIN_MARGIN_SEC = 4.0
-# The recorder subscribes about a second after the driver starts streaming.
+# The recorder subscribes once the coordinator is built, before the driver streams.
 _REPLAY_DELAY_SEC = 4.0
 
 # Per-field PointLioConfig tuning, exposed as --flags. Each entry is
@@ -303,39 +308,58 @@ def _write_rrd(db_path: Path, odom_stream: str, lidar_stream: str, voxel: float)
         store.stop()
 
 
-def _build_blueprint(
-    args: argparse.Namespace, db_path: Path, overrides: dict[str, Any]
-) -> MetaBlueprint:
-    """autoconnect(Mid360 pcap replay + PointLio + PointlioRecorder).
-
-    The driver's raw cloud is renamed to ``lidar_raw`` so Point-LIO's ``lidar``
-    output stays the only cloud the recorder sees.
-    """
+def _build_blueprint(args: argparse.Namespace, overrides: dict[str, Any]) -> MetaBlueprint:
+    """autoconnect(Mid360 pcap replay + PointLio), Point-LIO's outputs named for the db."""
     # Imported here so --help stays fast and free of the module stack.
     from dimos.core.coordination.blueprints import autoconnect
     from dimos.hardware.sensors.lidar.pointlio.module import PointLio
     from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
-    from dimos.hardware.sensors.lidar.pointlio.recorder import PointlioRecorder
 
     pointlio_kwargs: dict[str, Any] = dict(odom_freq=args.odom_freq)
     pointlio_kwargs.update(overrides)
 
-    return (
-        autoconnect(
-            mid360_for_pointlio(
-                pcap=str(args.pcap_path), replay_rate=args.rate, replay_delay=_REPLAY_DELAY_SEC
-            ),
-            PointLio.blueprint(**pointlio_kwargs),
-            PointlioRecorder.blueprint(db_path=str(db_path)),
-        )
-        .remappings(
+    return autoconnect(
+        mid360_for_pointlio(
+            pcap=str(args.pcap_path), replay_rate=args.rate, replay_delay=_REPLAY_DELAY_SEC
+        ),
+        PointLio.blueprint(**pointlio_kwargs).remappings(
             [
-                (PointlioRecorder, _ODOM_STREAM, "odometry"),
-                (PointlioRecorder, _LIDAR_STREAM, "lidar"),
+                (PointLio, "odometry", _ODOM_STREAM),
+                (PointLio, "lidar", _LIDAR_STREAM),
             ]
-        )
-        .global_config(n_workers=4, robot_model="mid360_pointlio_pcap_to_db")
-    )
+        ),
+    ).global_config(n_workers=4, robot_model="mid360_pointlio_pcap_to_db")
+
+
+def _record(
+    args: argparse.Namespace, db_path: Path, overrides: dict[str, Any], max_sensor_sec: float
+) -> bool:
+    """Replay the pcap through Point-LIO, recording its streams into *db_path* until drained."""
+    from dimos.core.coordination.module_coordinator import ModuleCoordinator
+    from dimos.memory.store.sqlite import SqliteStore
+    from dimos.memory.tap import TransportRecorder
+
+    with SqliteStore(path=str(db_path)) as store:
+        for name in set(_RECORDED_STREAMS).intersection(store.list_streams()):
+            store.delete_stream(name)
+        recorder = TransportRecorder(store, ",".join(_RECORDED_STREAMS))
+        unsubscribes: list[Callable[[], None]] = []
+
+        def tap(name: str, payload_type: type, transport: Transport[Any]) -> None:
+            if (unsubscribe := recorder.tap(name, payload_type, transport)) is not None:
+                unsubscribes.append(unsubscribe)
+
+        coord = None
+        try:
+            coord = ModuleCoordinator.build(_build_blueprint(args, overrides))
+            with coord.observe_transports(tap):
+                return _poll_until_drained(db_path, _ODOM_STREAM, _LIDAR_STREAM, max_sensor_sec)
+        finally:
+            for unsubscribe in unsubscribes:
+                unsubscribe()
+            recorder.close()
+            if coord is not None:
+                coord.stop()
 
 
 def _poll_until_drained(
@@ -424,8 +448,6 @@ def _resolve_db_path(args: argparse.Namespace, pcap_path: Path) -> Path:
 
 
 def _run(args: argparse.Namespace) -> int:
-    from dimos.core.coordination.module_coordinator import ModuleCoordinator
-
     pcap_path = Path(args.pcap).expanduser()
     if not pcap_path.exists():
         try:
@@ -458,13 +480,7 @@ def _run(args: argparse.Namespace) -> int:
         flush=True,
     )
 
-    coord = None
-    try:
-        coord = ModuleCoordinator.build(_build_blueprint(args, db_path, overrides))
-        drained = _poll_until_drained(db_path, _ODOM_STREAM, _LIDAR_STREAM, max_sensor_sec)
-    finally:
-        if coord is not None:
-            coord.stop()
+    drained = _record(args, db_path, overrides, max_sensor_sec)
 
     o_cnt, o_min, o_max = _odom_stats(db_path, _ODOM_STREAM)
     if o_cnt == 0 or not drained:
