@@ -30,8 +30,8 @@ from dimos.utils.usd_utils.pxr import load_pxr
 def pack_scene(usd: Path, output: Path, *, physics: Path | None = None) -> dict[str, Any]:
     """Compose an optional, stronger USD layer with measured properties and test the result.
 
-    The USDZ opens directly in OpenUSD. Extract it for Sim2's text-layer loader.
-    The root layer is always scene.usda and every referenced file is local.
+    The USDZ opens directly in OpenUSD and Sim2. The root layer is
+    scene.usda and every referenced file is local.
     """
     if output.suffix != ".usdz" or output.exists():
         raise ValueError("Choose a new .usdz destination")

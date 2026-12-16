@@ -22,6 +22,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 from typing import Any
+from zipfile import ZipFile
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -311,11 +312,39 @@ if importlib.util.find_spec("pxr") is not None:
 # The scene a simulated world is built on: the one unmounted HardwareModule, a USD whose spawn points are its mounts.
 
 
+def _package_layer(path: Path) -> Path:
+    """Give native readers real paths for a USDZ with a text root and relative assets.
+
+    Key the existing Sim2 layer cache by the whole package so replacing a
+    texture without renaming the archive also changes its materialization.
+    """
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+        folder = (_CACHE / "usdz" / digest.hexdigest()).resolve()
+        with ZipFile(source) as package:
+            entry, *assets = package.infolist()
+            if not entry.filename.endswith(".usda"):
+                raise ValueError("Sim2 expects an ASCII .usda root layer first in a USDZ")
+            for member in [*assets, entry]:
+                if member.is_dir():
+                    continue
+                target = (folder / member.filename).resolve()
+                if not target.is_relative_to(folder):
+                    raise ValueError(f"Asset outside the USDZ: {member.filename}")
+                if not target.is_file():
+                    _write_whole(target, package.read(member))
+    return folder / entry.filename
+
+
 def scene_usd(path: Path) -> UsdModel:
-    """A scene file as a scene's USD, its Git LFS files fetched; each spawn point is a tf frame."""
+    """Open a text scene or a USDZ with a text entry layer. Spawn points are tf frames."""
     from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 
     pull_lfs_files([path])
+    if path.suffix.lower() == ".usdz":
+        path = _package_layer(path)
     text = path.read_text()
     pull_usd_assets([text], root=path.parent)
     return UsdModel.from_layer(text, path)

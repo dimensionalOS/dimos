@@ -78,7 +78,14 @@ def Xform "world"
         assert package.namelist() == ["scene.usda", "world/sample/ink.png"]
         assert str(tmp_path).encode() not in package.read("scene.usda")
         package.extractall(tmp_path / "consumer")
+    packaged = scene_usd(target)
+    assert scene_revision(packaged.with_hashes()) == report["scene_revision"]
     unpacked = scene_usd(tmp_path / "consumer/scene.usda")
     assert scene_revision(unpacked.with_hashes()) == report["scene_revision"]
     (tmp_path / "consumer/world/sample/ink.png").write_bytes(b"changed")
     assert scene_revision(unpacked.with_hashes()) != report["scene_revision"]
+    target.unlink()
+    replacement = pack_scene(tmp_path / "consumer/scene.usda", target)
+    assert replacement["scene_revision"] != report["scene_revision"]
+    assert scene_revision(scene_usd(target).with_hashes()) == replacement["scene_revision"]
+    assert scene_revision(packaged.with_hashes()) == report["scene_revision"]
