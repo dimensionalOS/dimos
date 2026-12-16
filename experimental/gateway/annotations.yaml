@@ -597,7 +597,7 @@ robots:
             label: Premap (.db/.mcap)
             placeholder: /var/opt/robot/data/recordings/controller/controller_1794171225.mcap
             docs: The saved map the robot relocalizes in and whose named locations the patrol visits.
-          choices: &choices_M20Mode_M20Orchestrator_sim
+          choices: &choices_M20Mode_M20Orchestrator_sim_M20Slam
             M20Mode:
               label: Robot
               description: The real M20, or the simulated one (no robot needed).
@@ -614,6 +614,12 @@ robots:
               label: sim
               options:
                 mujoco: {label: mujoco}
+            M20Slam:
+              label: SLAM
+              description: What tracks where the simulated M20 is - dimSLAM on the simulated lidars as on the robot, or SimSlam (the simulator's true pose) to save compute.
+              options:
+                dimslam: {label: dimSLAM}
+                simslam: {label: SimSlam}
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.

@@ -1,8 +1,4 @@
-# A dimos package's flake outputs, on every system:
-#   legacyPackages.<system>.dimos.modules.<entry point>   a [project.entry-points."dimos.blueprints"] name of its pyproject.toml:
-#                                                          a rust native module's crate (its binaries), else the package's python distribution
-#   legacyPackages.<system>.dimos.messages.<message>      one .lcm message: the .lcm, and its python and C++ from the dimensionalOS lcm-gen
-#   legacyPackages.<system>.dimos.python                  the python distribution, with its dependencies (packages.<system>.default too)
+# A package's flake outputs per system: legacyPackages.dimos.modules.<entry point> (its rust crate's binaries, else its python distribution), .messages.<message> (the .lcm with its python and C++), .python and packages.default (the python distribution).
 { nixpkgs, pyproject-nix, lcm }:
 {
   # the package's folder (./.) and where it sits under dimos/packages
@@ -39,8 +35,7 @@ let
       pkgs = nixpkgs.legacyPackages.${system};
       raw = file: pkgs.fetchurl { url = "https://raw.githubusercontent.com/dimensionalOS/dimos/${pin.commit}/${file}"; hash = pin.files.${file}; };
 
-      # Rust: native/rust/default.nix (crate2nix, its flake.lock pins, each crate.nix) over the whole workspace at the pinned commit,
-      # with this package's crates from its own folder; every package resolves the same workspace, so they share every dependency's build.
+      # Rust: native/rust/default.nix over the whole workspace at the pinned commit with this package's crates from its own folder, so every package shares each dependency's build.
       members = (builtins.fromTOML (builtins.readFile (raw "Cargo.toml"))).workspace.members;
       checkout = pkgs.fetchgit {
         url = "https://github.com/dimensionalOS/dimos.git";
@@ -91,8 +86,7 @@ let
           nativeBuildInputs = lib.optional pkgs.stdenv.isLinux pkgs.autoPatchelfHook;
           buildInputs = lib.optional pkgs.stdenv.isLinux pkgs.stdenv.cc.cc.lib;
         };
-      # nixpkgs' python packages, but: dimos-* from the sibling flakes, MuJoCo 4 from uv.lock's wheels (nixpkgs' is 3.4, broken on darwin),
-      # and dimos itself left out: it comes from the environment the package is installed into
+      # nixpkgs' python packages, but dimos-* from the sibling flakes, MuJoCo 4 from uv.lock's wheels (nixpkgs' 3.4 is broken on darwin), and dimos left to the environment it is installed into.
       available = python.pkgs
         // lib.listToAttrs (map (flake: let p = flake.legacyPackages.${system}.dimos.python; in lib.nameValuePair p.pname p) siblings)
         // lib.genAttrs [ "mujoco" "mujoco-core" "mujoco-studio" "mujoco-studio-wasm" "mujoco-usd" "newton-usd-schemas" ] fromLock

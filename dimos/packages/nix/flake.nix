@@ -3,7 +3,7 @@
 
   inputs = {
     # the nixpkgs native/rust/flake.lock pins, so python and the rust tools are the ones the workspace builds with
-    nixpkgs.url = "github:NixOS/nixpkgs/addf7cf5f383a3101ecfba091b98d0a1263dc9b8";
+    nixpkgs.url = "github:NixOS/nixpkgs/b1b875982b17dabde9b4a37f3e229e74913e6db3";
     pyproject-nix.url = "github:pyproject-nix/pyproject.nix";
     pyproject-nix.inputs.nixpkgs.follows = "nixpkgs";
     # lcm-gen for the messages

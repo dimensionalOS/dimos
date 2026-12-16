@@ -324,26 +324,6 @@ def _airy(
     )
 
 
-def _airys(**both: Any) -> MetaBlueprint:
-    """Both Airys at their mounts, `both` settings to each."""
-    return autoconnect(
-        _airy(
-            M20_MOUNTS.front_lidar,
-            constants.front_lidar_group,
-            constants.front_lidar_ip,
-            constants.front_lidar_ports,
-            **both,
-        ),
-        _airy(
-            M20_MOUNTS.rear_lidar,
-            constants.rear_lidar_group,
-            constants.rear_lidar_ip,
-            constants.rear_lidar_ports,
-            **both,
-        ),
-    )
-
-
 # the Airys' sweeps' frames, which dimSLAM, the dock detector, relocalization and the ctrlmcu tell them apart by
 _LIDAR_FRAMES = {
     side: airy_frame(getattr(M20_MOUNTS, f"{side}_lidar")) for side in ("front", "rear")
@@ -351,8 +331,7 @@ _LIDAR_FRAMES = {
 
 
 _m20_real = autoconnect(
-    # the motor bus, batteries and walking policy on AOS; gains reach the motors only once an operator allows them
-    # its USD is the M20, the mounts every device below sits on, its links on tf at each joint state
+    # the motor bus, batteries and walking policy on AOS (gains reach the motors only once an operator allows them); its USD's mounts hold every device below
     M20Controller.blueprint(
         # its messages in its USD's body link, as dimSLAM's estimate and the nav stack name the body
         header_frame_id=M20_BODY,
@@ -369,11 +348,33 @@ _m20_real = autoconnect(
         frame_id=M20_BODY,
     ).hosted(tags=NOS),
     # both Airys' raw sweeps on NOS (its own lidar NIC takes their multicast)
-    _airys(
-        # the vendor NOS driver's 0.2 m minimum: what reflective_column_node and charge_manager's obstacle check see
-        min_distance=0.2,
-        # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
-        fused_multiply_add=True,
+    autoconnect(
+        *(
+            _airy(
+                mount,
+                group,
+                ip,
+                ports,
+                # the vendor NOS driver's 0.2 m minimum: what reflective_column_node and charge_manager's obstacle check see
+                min_distance=0.2,
+                # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
+                fused_multiply_add=True,
+            )
+            for mount, group, ip, ports in (
+                (
+                    M20_MOUNTS.front_lidar,
+                    constants.front_lidar_group,
+                    constants.front_lidar_ip,
+                    constants.front_lidar_ports,
+                ),
+                (
+                    M20_MOUNTS.rear_lidar,
+                    constants.rear_lidar_group,
+                    constants.rear_lidar_ip,
+                    constants.rear_lidar_ports,
+                ),
+            )
+        )
     ).hosted(tags=NOS),
     # the Yesense body IMU on AOS's 16550 UART, on the controller's imu mount
     _mounted(

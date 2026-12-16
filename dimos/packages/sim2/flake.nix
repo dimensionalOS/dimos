@@ -50,8 +50,6 @@
     src = ./.;
     path = "sim2";
     siblings = [ dimos-sim2-messages dimos-sim2-protocols dimos-sim2-view-sensor dimos-sim2-mujoco dimos-sim2-dimsim dimos-sim2-body dimos-sim2-camera dimos-sim2-imu dimos-sim2-livox dimos-sim2-l1 dimos-sim2-sim-slam dimos-sim2-logistics dimos-sim2-office-555 dimos-sim2-dimsim-room ];
-    # being deleted, and has no flake
-    skip = [ "dimos-sim2-odom-tf" ];
     children = [ dimos-sim2-dimsim-room dimos-sim2-logistics dimos-sim2-office-555 dimos-sim2-messages dimos-sim2-body dimos-sim2-camera dimos-sim2-dimsim dimos-sim2-imu dimos-sim2-l1 dimos-sim2-livox dimos-sim2-mujoco dimos-sim2-sim-slam dimos-sim2-view-sensor dimos-sim2-protocols ];
   };
 }
