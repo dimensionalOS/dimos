@@ -69,7 +69,6 @@ class MujocoBackend:
         *,
         object_contact_rates: Mapping[str, float] | None = None,
     ) -> None:
-        self._mounted: Mounts | None = None
         self._devices: list[SimulatedRobot] = []
         self._object_rates: Mapping[str, float] = {}
         self._offline = scene is not None
@@ -119,11 +118,14 @@ class MujocoBackend:
             for i in range(self.model.njnt)
             if self.model.jnt_type[i] != mujoco.mjtJoint.mjJNT_FREE
         )
+        # Even a scene with just a camera mirrors object poses and acquisition time.
+        # Keep the choice of drive implementation independent of that observation.
+        self._native_drives = mounted
+        self._mounts = Mounts(
+            self.model, self._devices, self._object_rates, self.joint_ids, self.body_ids
+        )
         if mounted:
-            self._mounted = Mounts(
-                self.model, self._devices, self._object_rates, self.joint_ids, self.body_ids
-            )
-            self._initial = self._mounted.initial
+            self._initial = self._mounts.initial
         else:
             self._initial = {n: values[2] for n, values in usd_drives(scene.usd, root).items()}
         # An actuator name need not match its driven joint (in particular, mounted grippers).
@@ -172,7 +174,7 @@ class MujocoBackend:
             if command.interface_name not in interfaces or command.interface_name in rows:
                 raise ValueError("unknown or duplicate motor interface")
             rows[command.interface_name] = dict(zip(names, command.values, strict=True))
-        if self._mounted is not None:
+        if self._native_drives:
             if "kp" not in rows and "kd" not in rows:
                 self._apply_native(rows)
                 return
@@ -195,7 +197,7 @@ class MujocoBackend:
             if name not in self._drives:
                 raise ValueError(f"not a driven joint: {name}")
             if (
-                self._mounted is not None
+                self._native_drives
                 and self.model.actuator_biastype[self._drives[name]] != mujoco.mjtBias.mjBIAS_AFFINE
             ):
                 raise ValueError(f"{name} has no position servo")
@@ -221,14 +223,14 @@ class MujocoBackend:
         self.model.actuator_gainprm[ids] = 0
         # USD-native servos may constrain *position* controls. Keep the
         # corresponding gain so ctrlrange remains a position limit.
-        gain = np.where(kp > 0, kp, 1.0) if self._mounted is not None else np.ones_like(kp)
+        gain = np.where(kp > 0, kp, 1.0) if self._native_drives else np.ones_like(kp)
         self.model.actuator_gainprm[ids, 0] = gain
         self.model.actuator_biasprm[ids] = 0
         self.model.actuator_biasprm[ids, 1] = -kp
         self.model.actuator_biasprm[ids, 2] = -kd
         self.data.ctrl[ids] = (kp * position + kd * velocity + feedforward) / gain
-        if self._mounted is not None:
-            self._mounted.commanded(names)
+        if self._native_drives:
+            self._mounts.commanded(names)
 
     def _apply_native(self, rows: dict[str, dict[str, float]]) -> None:
         """A direct device command uses the interface of the authored actuator."""
@@ -253,8 +255,7 @@ class MujocoBackend:
             self.model.actuator_gainprm[aid] = self._gain[aid]
             self.model.actuator_biasprm[aid] = self._bias[aid]
             self.data.ctrl[aid] = value
-        assert self._mounted is not None
-        self._mounted.commanded(names)
+        self._mounts.commanded(names)
 
     def _native_kind(self, aid: int) -> str:
         if self.model.actuator_biastype[aid] == mujoco.mjtBias.mjBIAS_NONE:
@@ -275,7 +276,7 @@ class MujocoBackend:
         mujoco.mj_forward(self.model, self.data)
 
     def step(self) -> None:
-        if self._mounted is not None and self._mounted.held:
+        if self._mounts.held:
             # Policy-driven free bases need fresh initial IMU + encoders before the first write.
             self.data.time += self.timestep
             return
@@ -315,6 +316,8 @@ class MujocoBackend:
                 raise ValueError("only scalar joint coordinates are supported")
             ids = np.asarray([self.model.joint(n).id for n in joint_ids], dtype=int)
             self._q, self._v = self.model.jnt_qposadr[ids], self.model.jnt_dofadr[ids]
+            if joint_ids != self.joint_ids or self._selection is not None:
+                self._mounts.select_joints(joint_ids)
             self._selection = joint_ids
         q, v = self._q, self._v
         count = len(joint_ids)
@@ -330,8 +333,6 @@ class MujocoBackend:
         )
 
     def read_cbor_observations(self) -> list[CborObservation]:
-        if self._mounted is None:
-            return []
         # Wall stamps label sensor acquisition. Scheduling and expiry always use
         # the simulation clock, which cannot jump after OS clock corrections.
         stamp = (
@@ -339,7 +340,7 @@ class MujocoBackend:
             if self.wall_origin_ns is None
             else self.wall_origin_ns + round(self.data.time * 1e9)
         )
-        return self._mounted.observations(self.data, stamp)
+        return self._mounts.observations(self.data, stamp)
 
     def frame(self) -> WorldState:
         """Capture a complete acquisition for a stepped evaluation."""
@@ -389,8 +390,7 @@ class MujocoBackend:
     def reset(self) -> None:
         mujoco.mj_resetData(self.model, self.data)
         self._last_frame = None
-        if self._mounted is not None:
-            self._mounted.reset()
+        self._mounts.reset()
         for name, position in self._initial.items():
             self.data.qpos[self.model.joint(name).qposadr[0]] = position
         mujoco.mj_forward(self.model, self.data)

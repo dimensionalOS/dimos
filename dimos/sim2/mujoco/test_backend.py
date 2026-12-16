@@ -33,6 +33,7 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -42,6 +43,7 @@ from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot, sim
 from dimos.sim2.module import SimModule
 from dimos.sim2.mujoco.world import compile_world
+from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
@@ -210,6 +212,26 @@ class _Dog(HardwareModule):
     @rpc
     def simulated_robot(self) -> SimulatedRobot:
         return SimulatedRobot(self.namespace, self.config.usd)
+
+
+def test_camera_only_scene_mirrors_objects_without_contact_subscriptions() -> None:
+    with contextlib.closing(MujocoBackend()) as plant:
+        plant.load(_scene(), 2_000_000)
+        plant.wall_origin_ns = 1_000_000_000
+        plant.step()
+        sample = capture(
+            plant, SampleHeader(clock_id="test", source_id="sim", time_ns=2_000_000), "room"
+        )
+        mirror = DeviceState()
+        mirror.apply(sample)
+        assert mirror.ts == 1_002_000_000
+        crate = mirror.entity("crate")
+        assert crate is not None and crate.pose is not None
+        (body_id,) = plant.root_ids
+        np.testing.assert_array_equal(
+            crate.pose[:3], plant.data.xpos[plant.body_ids.index(body_id) + 1]
+        )
+        assert CONTACT_STATE not in crate.cbor
 
 
 def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:

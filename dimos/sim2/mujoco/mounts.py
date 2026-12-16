@@ -54,19 +54,11 @@ class Mounts:
         self._contacts: dict[str, CborObservation] = {}
         self._joint_owners: dict[str, str] = {}
         self.held: set[str] = set()
-        layout = []
-        for name, body in self._roots.items():
-            robot = self._robots.get(name)
-            indices, _ = self._joints_of(name, body)
-            joints = [joint_ids.index(model.joint(j).name) for j in indices]
-            layout.append(
-                [name, body - 1, joints, robot is not None, robot.odom_frame if robot else None]
-            )
+        self.select_joints(joint_ids)
         for joint in joint_ids:
             owners = [robot for robot in self._robots if joint.startswith(robot + "/")]
             if owners:
                 self._joint_owners[joint] = max(owners, key=len)
-        self.layout = property_row("world", LAYOUT, layout)
         self.initial = {}
         for robot in simulated:
             for joint, (_, _, target) in usd_drives(
@@ -120,6 +112,20 @@ class Mounts:
         )
 
         self.reset()
+
+    def select_joints(self, joint_ids: tuple[str, ...]) -> None:
+        """Index the joints present in the published sample, in its actual order."""
+        columns = {name: index for index, name in enumerate(joint_ids)}
+        layout = []
+        for name, body in self._roots.items():
+            robot = self._robots.get(name)
+            indices, _ = self._joints_of(name, body)
+            names = (self.model.joint(j).name for j in indices)
+            joints = [columns[j] for j in names if j in columns]
+            layout.append(
+                [name, body - 1, joints, robot is not None, robot.odom_frame if robot else None]
+            )
+        self.layout = property_row("world", LAYOUT, layout)
 
     def reset(self) -> None:
         self.held = {
