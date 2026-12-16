@@ -39,7 +39,7 @@ SUITE: Suite = [
         inputs=TASK,
         environment=MujocoEnvironment(
             blueprint=["xarm-sim-policy"],
-            scene=LfsPath("xarm7/scene.xml"),
+            scene=LfsPath("a0b71cd27fee10127f52010b54628c55/xarm7/scene.xml"),
             tracked_bodies=("orange_cylinder",),
         ),
         grade=lifted("orange_cylinder", by_m=0.05),
