@@ -25,6 +25,8 @@ The camera is 640x480. For a checkpoint trained at another size, e.g. 848x480, a
 ``REALSENSECAMERA__WIDTH=848`` and ``--set image_width=848``.
 """
 
+from dimos.evals.contract import ActionSpace, EnvironmentContract, Requirements
+from dimos.evals.embodiments import XARM7
 from dimos.evals.environments.hardware import HardwareEnvironment
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.scorers import human, lifted
@@ -32,6 +34,7 @@ from dimos.evals.types import EvalCase, Suite
 from dimos.utils.data import LfsPath
 
 TASK = "pick up the orange cylinder"
+ACCEPTS = (ActionSpace.JOINT_POSITION,)
 
 SUITE: Suite = [
     EvalCase(
@@ -41,6 +44,12 @@ SUITE: Suite = [
             blueprint=["xarm-sim-policy"],
             scene=LfsPath("xarm7/scene.xml"),
             tracked_bodies=("orange_cylinder",),
+            contract=EnvironmentContract(
+                embodiment=XARM7,
+                provides=XARM7.channels(),
+                accepts=ACCEPTS,
+                requires=Requirements(simulator="mujoco"),
+            ),
         ),
         grade=lifted("orange_cylinder", by_m=0.05),
         timeout_s=120.0,
@@ -54,6 +63,9 @@ SUITE: Suite = [
             task=TASK,
             stop_rpc="LeRobotPolicyModule.stop_rollout",
             settle_on_joints=True,
+            contract=EnvironmentContract(
+                embodiment=XARM7, provides=XARM7.channels(), accepts=ACCEPTS
+            ),
         ),
         grade=human(TASK),
         timeout_s=180.0,

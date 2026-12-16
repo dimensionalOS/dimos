@@ -36,6 +36,7 @@ from typing import Any
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.constants import DENIED
+from dimos.evals.contract import Host, check, unmet
 from dimos.evals.types import (
     EvalCase,
     EvalResult,
@@ -61,24 +62,27 @@ class RunSummary:
     mean_score: float
     pass_rate: float
     errors: int
+    skipped: int
     duration_s: float
     cost_usd: float | None
 
 
 def summarize(results: Sequence[EvalResult]) -> RunSummary:
-    """Score the cases that ran. ``n`` and ``errors`` still count the whole suite.
+    """Score the cases that ran. ``n``, ``errors`` and ``skipped`` still count the whole suite.
 
     Preflight and other ``error`` rows are infrastructure, not a model judgment, so
-    they stay out of ``mean_score`` / ``pass_rate``. A run of only errors scores 0.
+    they stay out of ``mean_score`` / ``pass_rate``, as do cases this machine cannot run.
+    A run of only errors scores 0.
     """
     n = len(results)
-    judged = [r for r in results if not r.error]
+    judged = [r for r in results if not r.error and not r.skipped]
     k = len(judged)
     return RunSummary(
         n=n,
         mean_score=sum(r.score for r in judged) / k if k else 0.0,
         pass_rate=sum(r.passed for r in judged) / k if k else 0.0,
-        errors=n - k,
+        errors=sum(bool(r.error) for r in results),
+        skipped=sum(bool(r.skipped) for r in results),
         duration_s=sum(r.duration_s for r in results),
         cost_usd=total_cost(r.cost_usd for r in results),
     )
@@ -125,9 +129,14 @@ class EvalRunner(Configurable):
 
         results: dict[str, EvalResult] = {}
         runnable: list[EvalCase] = []
+        host = Host.probe()
         for case in selected:
-            error = self._preflight(case, agent)
-            if error:
+            missing = unmet(case.environment.contract().requires, host)
+            error = "" if missing else self._preflight(case, agent)
+            if missing:
+                logger.warning("case skipped", case=case.id, missing=missing)
+                results[case.id] = EvalResult(case_id=case.id, skipped="; ".join(missing))
+            elif error:
                 results[case.id] = EvalResult(case_id=case.id, error=error)
             else:
                 runnable.append(case)
@@ -150,6 +159,14 @@ class EvalRunner(Configurable):
     def _preflight(self, case: EvalCase, agent: EvalSubject) -> str:
         """Both sides checked before anything starts: the failure text, or ``""``."""
         try:
+            needed = agent.contract()
+            if needed is not None:
+                check(
+                    case.environment.contract(),
+                    needed,
+                    environment_name=case.id,
+                    subject_name=type(agent).__name__,
+                )
             case.environment.preflight(agent)
             agent.preflight(case.environment)
         except Exception as e:

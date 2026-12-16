@@ -31,6 +31,8 @@ from pydantic import Field
 
 from dimos.core.coordination.blueprints import config_key
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
+from dimos.evals.contract import INSTRUCTION, JOINT_STATE, ActionSpace, Channel, SubjectContract
+from dimos.evals.embodiments import WRIST_CAMERA
 from dimos.evals.environments.live import LiveEnvironment
 from dimos.evals.types import (
     AgentInfo,
@@ -42,9 +44,12 @@ from dimos.evals.types import (
 )
 from dimos.imitation.policy.lerobot.module import (
     LeRobotPolicyModule,
+    LeRobotPolicyModuleConfig,
     RolloutControlSpec,
     RolloutStatus,
 )
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -83,6 +88,21 @@ class PolicySubjectConfig(SubjectConfig):
 
 class PolicySubject(EvalSubject):
     config: PolicySubjectConfig
+
+    def contract(self) -> SubjectContract:
+        module = LeRobotPolicyModuleConfig.model_fields
+        height = self.config.image_height or module["image_height"].default
+        width = self.config.image_width or module["image_width"].default
+        return SubjectContract(
+            consumes=(
+                Channel(name=INSTRUCTION, msg_type=str),
+                Channel(
+                    name=JOINT_STATE, msg_type=JointState, shape=(len(self.config.joint_names),)
+                ),
+                Channel(name=WRIST_CAMERA, msg_type=Image, shape=(height, width)),
+            ),
+            emits=ActionSpace.JOINT_POSITION,
+        )
 
     def preflight(self, environment: Environment) -> None:
         if not isinstance(environment, LiveEnvironment) or not environment.has_robot:

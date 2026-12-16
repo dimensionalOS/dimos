@@ -556,6 +556,44 @@ ROBOT_IP=192.168.123.161 dimos evals run dimos.evals.suites.hardware_go2 --agent
 XARMCONNECTION__IP=192.168.1.185 dimos evals run dimos.evals.suites.hardware_xarm7 --agent dimos.evals.agents.pi
 ```
 
+## Contracts
+
+A case's environment declares what it provides and accepts, and a subject may declare what it
+needs. The runner compares the two in preflight, before anything launches, and reports every
+mismatch:
+
+```
+ERROR dimsim_apartment_refrigerator_location preflight: PolicySubject cannot run on dimsim_apartment_refrigerator_location:
+  - needs joint_state (JointState), environment does not provide it
+  - needs camera/wrist (Image), environment does not provide it
+  - emits joint_position, environment accepts text, tool_calls
+```
+
+An environment that declares nothing takes an instruction and returns an answer or tool calls.
+A robot environment for a policy passes `contract=`:
+
+```python
+from dimos.evals.contract import ActionSpace, EnvironmentContract, Requirements
+from dimos.evals.embodiments import XARM7
+
+MujocoEnvironment(
+    blueprint=["xarm-sim-policy"],
+    contract=EnvironmentContract(
+        embodiment=XARM7,
+        provides=XARM7.channels(),
+        accepts=(ActionSpace.JOINT_POSITION,),
+        requires=Requirements(simulator="mujoco"),
+    ),
+)
+```
+
+`requires` is what the machine must have: a simulator, an RTX GPU, GPU memory. A case this
+machine cannot run is reported as `SKIP` with the reason. It is not an error and does not
+change the exit code.
+
+A subject declares itself by overriding `EvalSubject.contract()`. Subjects that return `None`
+(the agent harnesses) are not checked.
+
 ## Running
 
 - **CLI**: `dimos evals run <dotted.suite> --agent <agent-module> [--set model=gpt-4o] [--tags nav] [--limit 5]`.

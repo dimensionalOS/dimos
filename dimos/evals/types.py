@@ -187,6 +187,7 @@ class EvalResult:
     passed: bool = False
     duration_s: float = 0.0
     error: str = ""
+    skipped: str = ""  # what this machine lacks to run the case; not an error
     final_answer: str = ""
     steps: int = 0  # every step, the instruction included
     model_turns: int = 0

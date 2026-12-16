@@ -163,13 +163,17 @@ def run(
     )
 
     for r in results:
-        status = "ERROR" if r.error else ("PASS" if r.passed else "fail")
-        detail = r.error or (f"score={r.score:.2f} steps={r.steps} answer={r.final_answer[:60]!r}")
+        status = "SKIP" if r.skipped else "ERROR" if r.error else "PASS" if r.passed else "fail"
+        detail = (
+            r.skipped
+            or r.error
+            or (f"score={r.score:.2f} steps={r.steps} answer={r.final_answer[:60]!r}")
+        )
         typer.echo(f"{status:5} {r.case_id:30} {detail} ({r.duration_s:.1f}s)")
     s = summarize(results)
     typer.echo(
         f"\n{s.n} cases | mean {s.mean_score:.2f} | pass {s.pass_rate:.0%} "
-        f"| errors {s.errors} | {s.duration_s:.0f}s | {runner.run_dir}"
+        f"| errors {s.errors} | skipped {s.skipped} | {s.duration_s:.0f}s | {runner.run_dir}"
     )
     if s.errors or not s.n:
         raise typer.Exit(1)

@@ -29,6 +29,7 @@ from dimos.agents.llm_trace import latest_pair, write_normalized
 from dimos.evals.agents.base import EvalSubject, ModelSubjectConfig
 from dimos.evals.agents.lib.langchain_to_atif import append_ai_message_to_atif
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
+from dimos.evals.contract import TEXT_SUBJECT, SubjectContract
 from dimos.evals.types import RunningEnvironment, Trajectory
 
 Blocks = list[str | dict[str, Any]]
@@ -51,6 +52,9 @@ class SingleCallAgent(EvalSubject):
     def validate_tools(self) -> None:
         if self.config.allowed_tools:
             raise ValueError(f"{type(self).__name__} has no tools")
+
+    def contract(self) -> SubjectContract:
+        return TEXT_SUBJECT
 
     @abstractmethod
     def _observation_blocks(self, env: RunningEnvironment) -> Blocks:

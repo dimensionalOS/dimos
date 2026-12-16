@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any
 
+from dimos.evals.contract import TEXT_ENVIRONMENT, EnvironmentContract
 from dimos.protocol.service.spec import BaseConfig, Configurable
 
 if TYPE_CHECKING:
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
 class EnvironmentConfig(BaseConfig):
     agent_artifacts: tuple[str, ...] = ()
     """Names of the artifacts the agent is given. The grader gets all of them."""
+    contract: EnvironmentContract | None = None
+    """What this case provides and accepts. None is an instruction in, an answer or tool calls out."""
 
 
 class Environment(Configurable, ABC):
@@ -56,6 +59,10 @@ class Environment(Configurable, ABC):
     def raw_guide(self) -> str | None:
         """ROBOT.md template describing the raw topics, when provides_raw_robot."""
         return None
+
+    def contract(self) -> EnvironmentContract:
+        """What this environment provides, accepts and requires."""
+        return self.config.contract or TEXT_ENVIRONMENT
 
     def preflight(self, agent: EvalSubject) -> None:
         """Check compatibility before any environment starts."""
