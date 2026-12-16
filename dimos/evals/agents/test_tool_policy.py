@@ -68,7 +68,6 @@ def test_allowed_tools_execute_and_excluded_tools_do_not(
     assert result.final_metrics.total_cost_usd is not None
 
 
-@pytest.mark.parametrize("harness", ["pi"], indirect=True)
 @pytest.mark.parametrize("provider", ["openai"], indirect=True)
 def test_missing_ripgrep_reports_an_offline_error(
     harness: NativeHarness,
@@ -98,7 +97,6 @@ def test_missing_ripgrep_reports_an_offline_error(
     )
 
 
-@pytest.mark.parametrize("harness", ["pi"], indirect=True)
 @pytest.mark.parametrize("provider", ["google"], indirect=True)
 def test_gemini_runs_with_its_output_cap(
     harness: NativeHarness, provider: ScriptedProvider
@@ -188,7 +186,6 @@ def test_excluded_keyword_in_workspace_path_is_not_a_hit(
     assert result.extra.blocked_calls == 0
 
 
-@pytest.mark.parametrize("harness", ["pi"], indirect=True)
 @pytest.mark.parametrize("provider", ["openai"], indirect=True)
 def test_no_dimos_strips_dimos_from_the_environment(
     harness: NativeHarness,

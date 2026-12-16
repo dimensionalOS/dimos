@@ -47,7 +47,7 @@ const CloudJson = Compile(
 
 const CloudShape = Compile(Type.Object({ points: Type.Array(Type.Unknown()) }));
 
-/** Throws with the first problem when the JSON is not a valid cloud. Moved from the old dimcode points.ts. */
+/** Throws with the first problem when the JSON is not a valid cloud. */
 export function parseCloud(json: unknown): Cloud {
   if (!CloudJson.Check(json)) throw new Error(`not a point cloud: ${firstProblem(CloudJson, json)}`);
   const { points, colors = null, frame = null, timestamp = null, selectedIndices = null } = json;

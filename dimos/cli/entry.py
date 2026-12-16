@@ -31,7 +31,6 @@ def main() -> None:
 
 
 def dimcode() -> None:
-    """Run the on-robot agent: ``dimcode ARGS`` is ``dimos agent ARGS``."""
     sys.argv = ["dimos", "agent", *sys.argv[1:]]
     main()
 

@@ -87,8 +87,7 @@ def _unserved_port() -> int:
 
 class DimcodeAdapterConfig(PiAdapterConfig):
     cli: str = "dimos"
-    """The `dimos` executable whose `dimos agent run` answers each case. `dimcode` is the same
-    command, but an older npm CLI of that name may come first on PATH."""
+    """The `dimos` executable whose `dimos agent run` answers each case."""
     profile: str | None = None
     """Select a saved profile by its directory name under ``CONFIG_DIR/agent/profiles/``.
 

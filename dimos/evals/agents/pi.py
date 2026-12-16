@@ -394,7 +394,6 @@ class PiAdapter(EvalSubject):
             else None
         )
         with tempfile.TemporaryDirectory(prefix="run-", dir=parent) as runtime:
-            self._runtime_dir = Path(runtime)
             process_env = self._build_process_env(paths)
             process_env["XDG_RUNTIME_DIR"] = runtime
             with (

@@ -26,8 +26,7 @@ function parseJson(bytes: Buffer): unknown {
 }
 
 /**
- * Reads a regular file of at most `maxBytes`, hashes the bytes, and throws when an expected hash differs. Moved from
- * the old dimcode's artifacts.ts.
+ * Reads a regular file of at most `maxBytes`, hashes the bytes, and throws when an expected hash differs.
  */
 export async function readSource(path: string, maxBytes: number, expected: Sha256 | null): Promise<SourceFile> {
   const info = await stat(path);

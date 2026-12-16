@@ -6,7 +6,7 @@ import { accent, muted } from "#dimos/agents/frontends/tui/style.ts";
 import { clean } from "#dimos/agents/shared/view-models/text.ts";
 import { readVerified } from "#dimos/agents/shared/render/files.ts";
 
-/** A loader, a progress bar and the latest finished frame while `/inspect` renders a clip. Moved from the old dimcode render-progress.ts. */
+/** A loader, a progress bar and the latest finished frame while `/inspect` renders a clip. */
 export class ProgressPanel implements Component {
   private readonly tui: TUI;
   private readonly loader: Loader;
