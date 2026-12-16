@@ -5,13 +5,9 @@
 }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: #fff;
-    color: #333;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    font-family: "Switzer", "Inter", -apple-system, "Segoe UI", Roboto, sans-serif;
+    background-color: #F2F1EE;
+    color: #1A1A1A;
     height: 100vh;
     overflow: hidden;
 }
@@ -26,66 +22,69 @@ body {
     flex-direction: column;
     align-items: center;
     justify-content: center;
+    padding: 0 16px;
+    text-align: center;
     z-index: 100;
 }
 
 h1 {
     font-size: 42px;
     font-weight: 600;
-    margin-bottom: 40px;
-    color: #28283b;
+    letter-spacing: -0.01em;
+    margin-bottom: 12px;
 }
 
 #status {
-    font-size: 28px;
-    font-weight: 500;
-    color: #0077b6;
-    padding: 16px 32px;
-    background-color: #fff;
-    border: 2px solid #0077b6;
-    border-radius: 12px;
-    margin-bottom: 24px;
-    min-width: 300px;
-    text-align: center;
+    font-size: 21px;
+    color: #5E5E5E;
+    margin-bottom: 40px;
 }
 
 button {
-    padding: 20px 48px;
-    font-size: 24px;
+    min-width: 240px;
+    padding: 18px 40px;
+    font-family: inherit;
+    font-size: 21px;
     font-weight: 600;
-    color: white;
-    background-color: #0077b6;
-    border: none;
-    border-radius: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #FFFFFF;
+    background-color: #1B3AFF;
+    border: 2px solid #1B3AFF;
+    border-radius: 0;
     cursor: pointer;
-    transition: background-color 0.2s;
 }
 
 button:hover {
-    background-color: #005f8a;
+    background-color: #1424B1;
+    border-color: #1424B1;
+}
+
+button:focus-visible {
+    outline: 3px solid #1B3AFF;
+    outline-offset: 3px;
 }
 
 button:disabled {
-    background-color: #adb5bd;
+    color: #5E5E5E;
+    background-color: #D6D6D6;
+    border-color: #D6D6D6;
     cursor: not-allowed;
 }
 
 button.disconnect {
-    background-color: #6c757d;
-    margin-top: 16px;
+    color: #1A1A1A;
+    background-color: transparent;
+    border-color: #1A1A1A;
 }
 
 button.disconnect:hover {
-    background-color: #545b62;
+    color: #FFFFFF;
+    background-color: #1A1A1A;
 }
 
 #canvas {
     display: none;
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
 }
 
 .hidden {
