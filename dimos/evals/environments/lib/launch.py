@@ -31,7 +31,7 @@ def attached_mcp_url() -> str:
 
 
 def launched_run(
-    process: subprocess.Popen[bytes], deadline: float, last_output: Callable[[], str] = str
+    process: subprocess.Popen[bytes], deadline: float, output: Callable[[], str] = str
 ) -> RunEntry:
     """The run entry a launched ``dimos run`` registered for itself.
 
@@ -43,7 +43,7 @@ def launched_run(
         if entry is not None:
             return entry
         if process.poll() is not None:
-            reason = last_output()
+            reason = output()
             raise RuntimeError(
                 f"dimos exited with code {process.returncode} before registering its run"
                 + (f":\n{reason}" if reason else "")

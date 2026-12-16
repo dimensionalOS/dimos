@@ -22,7 +22,7 @@ import pytest
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.run_registry import RunEntry
-from dimos.e2e_tests.dimos_cli_call import DimosCliCall
+from dimos.e2e_tests.dimos_cli_call import MAX_REPORTED_LINES, DimosCliCall
 from dimos.evals.environments.lib.launch import launched_mcp_url, launched_run, wait_connectable
 
 
@@ -153,20 +153,25 @@ def _failed_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, printed: str
         assert call.process is not None
         call.process.wait(timeout=10)
         with pytest.raises(RuntimeError) as raised:
-            launched_run(call.process, time.monotonic() + 5, call.last_output)
+            launched_run(call.process, time.monotonic() + 5, call.output)
     finally:
         call.stop()
+        assert call.output_path is not None and call.output_path.exists()  # kept: it failed
+        call.output_path.unlink()
     return str(raised.value)
 
 
 @pytest.mark.parametrize(("printed", "reason"), LAUNCH_FAILURES.values(), ids=LAUNCH_FAILURES)
-def test_a_launch_that_exits_early_reports_the_reason(
+def test_a_launch_that_exits_early_reports_everything_it_printed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, printed: str, reason: str
 ) -> None:
     error = _failed_launch(tmp_path, monkeypatch, printed)
 
-    assert error.startswith("dimos exited with code 1 before registering its run:\n")
-    assert reason in error.splitlines()
+    head, *reported, log = error.splitlines()
+    assert head == "dimos exited with code 1 before registering its run:"
+    assert reported == printed.splitlines()
+    assert reason in reported
+    assert log.startswith("full output: ")
 
 
 def test_a_launch_that_prints_nothing_reports_only_the_exit_code(
@@ -177,11 +182,39 @@ def test_a_launch_that_prints_nothing_reports_only_the_exit_code(
     )
 
 
-def test_only_the_last_ten_lines_are_reported(
+def test_a_reason_far_from_the_end_is_still_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    printed = "\n".join(f"line {number}" for number in range(30))
+    printed = "\n".join(["Error: the reason", *(f"shutdown line {n}" for n in range(150))])
 
-    error = _failed_launch(tmp_path, monkeypatch, printed)
+    assert "Error: the reason" in _failed_launch(tmp_path, monkeypatch, printed).splitlines()
 
-    assert error.splitlines()[1:] == [f"line {number}" for number in range(20, 30)]
+
+def test_a_very_long_log_is_cut_and_says_where_the_rest_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    printed = "\n".join(f"line {number}" for number in range(MAX_REPORTED_LINES + 30))
+
+    _, cut, *reported, log = _failed_launch(tmp_path, monkeypatch, printed).splitlines()
+
+    assert cut == "... 30 earlier lines are in the log ..."
+    assert reported == [f"line {number}" for number in range(30, MAX_REPORTED_LINES + 30)]
+    assert log.startswith("full output: ")
+
+
+def test_the_log_of_a_launch_we_stopped_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = tmp_path / "dimos"
+    fake.write_text("#!/bin/sh\necho up\nexec sleep 30\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    call = DimosCliCall()
+    call.keep_output = True
+    call.demo_args = ["run", "anything"]
+    call.start()
+    log = call.output_path
+    assert log is not None
+    call.stop()
+
+    assert not log.exists()

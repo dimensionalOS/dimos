@@ -178,7 +178,7 @@ class LiveEnvironment(Environment):
             proc.start()
             assert proc.process is not None
             pid = proc.process.pid
-            entry = launched_run(proc.process, deadline, proc.last_output)
+            entry = launched_run(proc.process, deadline, proc.output)
             if MCP_SERVER in (*self.config.blueprint, *modules) and entry.mcp_url is None:
                 raise RuntimeError(f"dimos run {entry.run_id} has no McpServer in its blueprint")
             mcp_url = entry.mcp_url or ""

@@ -12,15 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections import deque
 import os
+from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from typing import IO
 
 import requests
+
+MAX_REPORTED_LINES = 200
 
 
 def wait_for_http(call: "DimosCliCall", url: str, timeout_s: float) -> None:
@@ -47,12 +51,12 @@ class DimosCliCall:
     dimsim_port: int | None = None
     # None: no --simulation flag (e.g. replay runs via --robot-ip fake).
     simulator: str | None = "mujoco"
-    # Keep the last lines dimos prints, still echoed, so a failed launch can say why.
+    # Keep everything dimos prints in a log file, still echoed, so a failed launch can say why.
     keep_output: bool = False
 
     def __init__(self) -> None:
         self.process = None
-        self._output: deque[bytes] = deque(maxlen=50)
+        self.output_path: Path | None = None
         self._echo: threading.Thread | None = None
         # Root-level CLI flags (before the subcommand), e.g. ["--robot-ip", "fake"].
         self.global_args: list[str] = []
@@ -91,26 +95,41 @@ class DimosCliCall:
             stderr=subprocess.STDOUT if self.keep_output else None,
         )
         if self.keep_output:
-            self._echo = threading.Thread(target=self._echo_output, daemon=True)
+            handle, name = tempfile.mkstemp(prefix="dimos-launch-", suffix=".log")
+            os.close(handle)
+            self.output_path = Path(name)
+            assert self.process.stdout is not None
+            # The pipe and path are passed in: stop() clears self.process while this runs.
+            self._echo = threading.Thread(
+                target=self._echo_output, args=(self.process.stdout, self.output_path), daemon=True
+            )
             self._echo.start()
 
-    def _echo_output(self) -> None:
-        assert self.process is not None and self.process.stdout is not None
-        for line in self.process.stdout:
-            sys.stderr.buffer.write(line)
-            sys.stderr.buffer.flush()
-            self._output.append(line)
+    @staticmethod
+    def _echo_output(pipe: IO[bytes], path: Path) -> None:
+        with path.open("wb") as log:
+            for line in pipe:
+                sys.stderr.buffer.write(line)
+                sys.stderr.buffer.flush()
+                log.write(line)
+                log.flush()
 
-    def last_output(self) -> str:
-        """The last lines dimos printed, once it has exited: why a launch failed.
+    def output(self) -> str:
+        """Everything dimos printed, once it has exited, and where the log is kept.
 
-        Several lines, because the reason is not always the last one: an unknown
-        blueprint ends with a list of suggestions.
+        Nothing is picked out of it: which line holds the reason differs by failure.
+        A log over ``MAX_REPORTED_LINES`` is cut to its end here; the file has all of it.
         """
         if self._echo is not None:
             self._echo.join(timeout=2.0)
-        lines = [line.decode(errors="replace").rstrip() for line in self._output]
-        return "\n".join([line for line in lines if line.strip()][-10:])
+        if self.output_path is None or not self.output_path.is_file():
+            return ""
+        lines = self.output_path.read_text(errors="replace").splitlines()
+        if not any(line.strip() for line in lines):
+            return ""
+        cut = len(lines) - MAX_REPORTED_LINES
+        shown = [f"... {cut} earlier lines are in the log ...", *lines[cut:]] if cut > 0 else lines
+        return "\n".join([*shown, f"full output: {self.output_path}"])
 
     def stop(self) -> None:
         # Detach before signalling so stop() is idempotent: once the first
@@ -166,3 +185,6 @@ class DimosCliCall:
                 self._echo.join(timeout=2.0)
                 assert process.stdout is not None
                 process.stdout.close()
+                # Keep the log of a launch that failed by itself; drop it for one we stopped.
+                if self.output_path is not None and (process.returncode or 0) <= 0:
+                    self.output_path.unlink(missing_ok=True)
