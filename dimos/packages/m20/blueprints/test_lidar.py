@@ -33,8 +33,6 @@ from dimos.packages.m20.modules.rockchip_h264.frames import CAMERAS_FRAMES, CAME
 from dimos.packages.m20.utils.usd import (
     M20_BODY,
     M20_MOUNTS,
-    airy_frame,
-    airy_pose,
     m20_usd,
     mount_pose,
 )
@@ -110,8 +108,8 @@ def test_the_lidars_send_raw_full_sweeps_on_their_mounts() -> None:
         assert wire["enable_imu"] is True
         # each on base_link where its mount of m20.usda puts it
         assert wire["mount_parent_frame_id"] == "base_link"
-        assert (tuple(wire["mount_xyz"]), tuple(wire["mount_rpy"])) == airy_pose(mount)
-        assert np.allclose(_matrix(airy_pose(mount)[1]), _in_base(mount.frame)[:3, :3], atol=1e-6)
+        assert np.allclose(wire["mount_xyz"], _in_base(mount.frame)[:3, 3], atol=1e-6)
+        assert np.allclose(_matrix(wire["mount_rpy"]), _in_base(mount.frame)[:3, :3], atol=1e-6)
 
 
 def test_frames_are_the_airy_twins_under_its_mount() -> None:
@@ -119,7 +117,6 @@ def test_frames_are_the_airy_twins_under_its_mount() -> None:
         wire = _wire(name)
         # the IMU samples are rotated into the lidar's axes, so they share its frame
         assert wire["frame_id"] == wire["imu_frame_id"] == f"{mount.name}/lidar_link"
-        assert wire["frame_id"] == airy_frame(mount)
 
 
 def _matrix(rpy: tuple[float, float, float]) -> np.ndarray:

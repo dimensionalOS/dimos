@@ -19,13 +19,16 @@ navigation and relocalization m20 ran on the vendor's sensors), and sim (the sam
 import math
 import typing
 
+import numpy as np
 import pytest
 
 # The M20 blueprint reads its mounts' frames from its USD.
 pytest.importorskip("pxr")
 
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
+from dimos.core.domain_id import default_domain_id
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.hardware_module import hardware_frame_ids
@@ -68,9 +71,6 @@ from dimos.packages.m20.utils.constants import MAP_FRAME, NOS_SLAM_CPUS
 from dimos.packages.m20.utils.usd import (
     M20_MOUNTS,
     airy_frame,
-    camera_pose,
-    imu_frame,
-    imu_position,
 )
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
 from dimos.spec.utils import Spec
@@ -300,9 +300,7 @@ def test_the_cameras_get_the_m20s_devices_mount_and_focal_length() -> None:
     (atom,) = (a for a in _solid().active_blueprints if a.name == "cameras/rockchiph264cameras")
     config = RockchipH264CamerasConfig(**{**atom.kwargs, "instance_name": atom.name})
     assert (config.front_device, config.rear_device) == ("/dev/video0", "/dev/video2")
-    # each camera where the camera pair's USD puts it on its mount
-    assert (config.front_camera_xyz, config.front_camera_yaw_rad) == camera_pose("front")
-    assert (config.rear_camera_xyz, config.rear_camera_yaw_rad) == camera_pose("rear")
+    # each camera where the vendor puts it on the body
     assert config.front_camera_xyz == (0.37646, 0.0, 0.03738)
     assert config.rear_camera_xyz == (-0.37646, 0.0, 0.03738)
     assert math.isclose(config.rear_camera_yaw_rad, math.pi)
@@ -324,8 +322,7 @@ def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
     assert config.device == "/dev/ttyS9"
     # on base_link where m20.usda's imu mount puts it, in the frame its twin on that mount has
     assert (config.frame_id, config.parent_frame_id) == ("imu/imu_link", "base_link")
-    assert config.frame_id == imu_frame()
-    assert config.imu_xyz == imu_position()
+    assert np.allclose(config.imu_xyz, (0.0632, -0.0268, -0.0435))
     assert config.mount_rpy_rad == (math.pi / 2, 0.0, 0.0)
     # yesense_node's read: one 49-byte frame per 'Y' 'S' sync through syscall 0x1cb, not 256-byte chunks
     assert (config.read_syscall, config.frame_sync_bytes) == (0x1CB, 0x31)
@@ -480,3 +477,11 @@ def test_each_twin_stamps_the_frames_its_real_driver_does() -> None:
         "cameras/front_camera_optical",
         "cameras/rear_camera_optical",
     )
+
+
+@pytest.mark.self_hosted  # validating the sim config fetches the Office 555 scene (1.1 MB)
+def test_m20_simulation_uses_the_checkout_domain_and_allows_override() -> None:
+    parser = BlueprintConfigParser(m20.solidify(choices={"M20Mode": "sim"}))
+    assert parser.parse(environ={}).global_config["domain_id"] == default_domain_id()
+    override = parser.parse(["--domain-id", "m20-cell"], environ={})
+    assert override.global_config["domain_id"] == "m20-cell"
