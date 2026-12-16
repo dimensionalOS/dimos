@@ -1,17 +1,4 @@
-/**
- * DimSim's Rapier physics as a sim2 backend: one world, stepped only when asked.
- *
- * Reads one JSON request per line on stdin and writes one JSON reply per line on stdout:
- *   {op:"init", timestep, bodies:[scene_data.v1 body], robots:[{id, pos, yaw, halfExtents, center, mass, planar}]}
- *   {op:"velocity", entity, linear:[x,y,z], angular:[x,y,z]}   (a robot's, in world axes, held)
- *   {op:"step", steps}  -> {time, entities:{name:{pos, quat, velocity, acceleration, yaw?}}}  (only the awake and
- *   those that fell asleep since the last reply: Rapier's sleeping bodies have not moved; init's reply has every one)
- * A velocity or acceleration is linear then angular, world axes, at the body's origin; an acceleration is
- * the change in velocity over the last timestep, so it leaves gravity out. A robot's yaw is the turn it has
- * made, never wrapped, so its yaw servo reads as the turns add up.
- * Z is up. A robot is a kinematic box moved by DimSim's character controller, so it slides along
- * static geometry and pushes dynamic bodies; everything else is ordinary Rapier rigid bodies.
- */
+// DimSim's Rapier physics as a sim2 backend, stepped only when asked: one JSON request per stdin line, one reply per stdout line (see backend.py).
 
 import RAPIER from "@dimforge/rapier3d-compat"
 
