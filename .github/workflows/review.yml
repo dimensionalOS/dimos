@@ -14,8 +14,7 @@ permissions:
 
 jobs:
   gpu:
-    # main's copy, whatever a PR changes here: the gpu-ci runner group admits
-    # only dimensionalOS/dimos/.github/workflows/_review-template.yml at
-    # refs/heads/main. This file runs from the PR's merge ref, so a local
-    # call would run the PR's copy, which the runner group refuses.
+    # main's copy of the template, not the PR's: this file runs from the PR's
+    # merge ref, and the gpu-ci runner group admits only
+    # dimensionalOS/dimos/.github/workflows/_review-template.yml@refs/heads/main.
     uses: dimensionalOS/dimos/.github/workflows/_review-template.yml@main
