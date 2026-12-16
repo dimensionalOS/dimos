@@ -345,7 +345,6 @@ impl Airy {
     }
 }
 
-/// A config the module cannot run with: logged, and the process exits non-zero as the module host does for its own errors.
 /// The frame id of `role`, which the Python module always declares; exits if it did not.
 fn frame(frames: &Frames, role: &str) -> String {
     frames
@@ -354,6 +353,7 @@ fn frame(frames: &Frames, role: &str) -> String {
         .to_string()
 }
 
+/// A config the module cannot run with: logged, and the process exits non-zero as the module host does for its own errors.
 fn fatal(message: &str) -> ! {
     tracing::error!("{message}");
     std::process::exit(1)
