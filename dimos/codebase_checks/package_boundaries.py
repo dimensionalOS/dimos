@@ -68,11 +68,11 @@ def crossings(files: list[tuple[Path, Path]], package: str | None = None) -> set
             if isinstance(node, ast.ImportFrom):
                 base = resolve_from(module, path.name == "__init__.py", node.level, node.module)
                 targets = [
-                    f"{base}.{a.name}" if f"{base}.{a.name}" in modules else base
-                    for a in node.names
+                    f"{base}.{alias.name}" if f"{base}.{alias.name}" in modules else base
+                    for alias in node.names
                 ]
             else:
-                targets = [a.name for a in node.names]
+                targets = [alias.name for alias in node.names]
             for target in targets:
                 dest = owner(target)
                 if dest and dest not in allowed[source]:
