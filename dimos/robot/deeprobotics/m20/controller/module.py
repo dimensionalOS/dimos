@@ -285,6 +285,8 @@ class M20ControllerApi(CompositeResource):
     hardware_file_request: In[String]
     # a viewer's (UrdfManager's protocol): "*.usd" gets hardware.usda, a file it references that file, on file_info
     render_file_request: In[String]
+    # a client joining (a new run) asks for dock_state and body_height, which are sent only on change
+    state_request: In[String]
     joint_state: Out[JointState]
     joint_command: Out[JointState]
     battery: Out[BatteryState]

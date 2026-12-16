@@ -34,6 +34,7 @@ from dimos.core.transport import ZenohTransport
 from dimos.core.transport_factory import session_config
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.std_msgs.String import String
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.controller.module import (
     M20Controller,
@@ -83,17 +84,16 @@ def launch_line(config: NativeModuleConfig, module: type[NativeModule] = M20Cont
     return json.dumps(blob)
 
 
-def imu_config() -> YesenseImuConfig:
-    """The Yesense body IMU on AOS's 16550 UART, at its mount on the M20."""
-    return YesenseImuConfig(
-        device="/dev/ttyS9",
-        read_syscall=constants.YESENSE_READ_SYSCALL,
-        # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
-        frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
-        frame_id=constants.IMU_FRAME,
-        imu_xyz=constants.IMU_XYZ_M,
-        mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
-    )
+# the Yesense body IMU on AOS's 16550 UART, at its mount on the M20
+M20_IMU = YesenseImuConfig(
+    device="/dev/ttyS9",
+    read_syscall=constants.YESENSE_READ_SYSCALL,
+    # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
+    frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
+    frame_id=constants.IMU_FRAME,
+    imu_xyz=constants.IMU_XYZ_M,
+    mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
+)
 
 
 class M20ControllerClientConfig(ModuleConfig):
@@ -133,6 +133,8 @@ class M20ControllerClient(M20ControllerApi, Module):
             self._bridge(self._run_transport(name), self._service[name])
         for name in outputs:
             self._bridge(self._service[name], self._run_transport(name))
+        # the service's on-change outputs as they stand now, for this run that joined after they were sent
+        self._send("state_request", String(""))
 
     @rpc
     def stop(self) -> None:
@@ -220,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     global_config.update(zenoh_mode="client", zenoh_connect=args.zenoh_connect, zenoh_domain="")
     service: tuple[NativeModuleConfig, type[NativeModule]] = (
-        (imu_config(), YesenseImu) if args.imu else (launch_config(argv), M20Controller)
+        (M20_IMU, YesenseImu) if args.imu else (launch_config(argv), M20Controller)
     )
     config, module = service
     if args.build:

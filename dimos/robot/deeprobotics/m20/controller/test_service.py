@@ -37,9 +37,9 @@ from dimos.robot.deeprobotics.m20.controller.module import (
 )
 from dimos.robot.deeprobotics.m20.controller.service import (
     IMU_PORTS,
+    M20_IMU,
     SERVICE_PREFIX,
     M20ControllerClient,
-    imu_config,
     launch_line,
     ports,
 )
@@ -211,9 +211,11 @@ def test_a_run_stopping_leaves_the_controller_holding_and_the_next_run_reconnect
     for port in ("motion_cmd", "gait_cmd", "usage_mode", "dock_cmd"):
         assert fake_service.inbox[port].messages == []
 
-    # run 2: a new client on new run topics, on the same service, which is still charging
+    # run 2: a new client on new run topics, on the same service, which is still charging; it asks for the on-change outputs
+    asked = fake_service.inbox["state_request"].mark()
     run2 = _run_transports(cleanup)
     _start_client(run2, cleanup)
+    fake_service.inbox["state_request"].wait_for(lambda request: True, since=asked)
     joint_state2 = _inbox(run2["joint_state"], cleanup)
     report2 = _inbox(run2["controller_report"], cleanup)
     fake_service.publish(
@@ -234,7 +236,7 @@ def test_the_imu_service_feeds_the_controller_and_a_run_never_does(
 ) -> None:
     """The controller's imu / imu_rpy keys are the m20-imu service's outputs: a client bridges no run IMU onto them."""
     imu_inputs, imu_outputs = ports(YesenseImu)
-    blob = json.loads(launch_line(imu_config(), YesenseImu))
+    blob = json.loads(launch_line(M20_IMU, YesenseImu))
     assert blob["topics"]["imu"] == json.loads(launch_line(M20ControllerConfig()))["topics"]["imu"]
     assert {"imu", "imu_rpy"} <= imu_outputs.keys() and not imu_inputs
     run = _run_transports(cleanup)

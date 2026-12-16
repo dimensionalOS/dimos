@@ -138,6 +138,9 @@ pub struct M20Controller {
     /// a viewer's: `*.usd` gets hardware.usda, a file it references that file, on file_info (UrdfManager's protocol)
     #[input(decode = std_msgs::String::decode, handler = on_render_file_request)]
     render_file_request: Input<std_msgs::String>,
+    /// a client joining (a new run): dock_state and body_height, sent only on change, again
+    #[input(decode = std_msgs::String::decode, handler = on_state_request)]
+    state_request: Input<std_msgs::String>,
 
     #[output(encode = JointState::encode)]
     joint_state: Output<JointState>,
@@ -155,10 +158,10 @@ pub struct M20Controller {
     /// policy: the state machine's state, and its fault if any.
     #[output(encode = std_msgs::String::encode)]
     controller_state: Output<std_msgs::String>,
-    /// policy: the docking sequence's status (JSON: phase, active, result, error, charging, packs, fine_point), on change and once a second
+    /// policy: the docking sequence's status (JSON: phase, active, result, error, charging, packs, fine_point)
     #[output(encode = std_msgs::String::encode)]
     dock_state: Output<std_msgs::String>,
-    /// policy: base_link's height above the wheels' contact (m, from the joints), for the dock's obstacle check; on change and once a second
+    /// policy: base_link's height above the wheels' contact (m, from the joints), for the dock's obstacle check
     #[output(encode = Float32::encode)]
     body_height: Output<Float32>,
     /// policy: crate::status::ControllerStatus as JSON, on every change and once a second
@@ -188,6 +191,11 @@ pub struct M20Controller {
 
     shared: Arc<Shared>,
     thread: Option<std::thread::JoinHandle<()>>,
+    // the on-change outputs' latest values, re-sent on state_request
+    on_change: Option<(
+        watch::Sender<Option<std_msgs::String>>,
+        watch::Sender<Option<Float32>>,
+    )>,
 }
 
 /// Between the module's handlers and the 1 kHz loop.
@@ -434,6 +442,7 @@ impl M20Controller {
         forward(dock_status_rx, self.dock_state.clone(), "dock_state");
         let (body_height, body_height_rx) = watch::channel(None::<Float32>);
         forward(body_height_rx, self.body_height.clone(), "body_height");
+        self.on_change = Some((dock_status.clone(), body_height.clone()));
         let (full_status, full_status_rx) = watch::channel(None::<std_msgs::String>);
         forward(
             full_status_rx,
@@ -638,6 +647,14 @@ impl M20Controller {
                 error = format!("{error:#}"),
                 "bad charge_manager.toml from the dock detector module"
             ),
+        }
+    }
+
+    async fn on_state_request(&mut self, _msg: std_msgs::String) {
+        if let Some((dock_status, body_height)) = &self.on_change {
+            // send_modify marks each changed, so its forwarding task publishes the value it holds
+            dock_status.send_modify(|_| {});
+            body_height.send_modify(|_| {});
         }
     }
 
@@ -864,8 +881,6 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     // docking's latest status, for the controller status (written and read on this thread)
     let dock_latest = Arc::new(Mutex::new(None::<crate::dock::docking::Status>));
     let dock_seen = dock_latest.clone();
-    // dock_status is sent on change; this copy re-sends it with the report, for a client that joins later
-    let dock_status_again = dock_status.clone();
     let mut status_log = crate::status::StatusLog::new(config.status_log_height_step_m);
     let docking_commands = DockingCommands::new(
         crate::commands::NavBridge::new(
@@ -1124,11 +1139,6 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             if logged || tick.stats.ticks % status_every == 0 {
                 let data = serde_json::to_string(&full).unwrap_or_default();
                 full_status.send_replace(Some(std_msgs::String { data }));
-            }
-            if tick.stats.ticks % status_every == 0 {
-                // the outputs sent only on change, again with the report: a run that starts later hears them too
-                dock_status_again.send_modify(|_| {});
-                body_height.send_modify(|_| {});
             }
             let c = tick.controller;
             let now = Status {

@@ -49,8 +49,8 @@ from dimos.robot.deeprobotics.m20.blueprints.m20 import (
 from dimos.robot.deeprobotics.m20.constants import MAP_FRAME, NOS_SLAM_CPUS
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller
 from dimos.robot.deeprobotics.m20.controller.service import (
+    M20_IMU,
     M20ControllerClient,
-    imu_config,
     launch_config,
 )
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
@@ -311,7 +311,7 @@ def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:
 
 
 def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
-    config = imu_config()
+    config = M20_IMU
     assert (config.device, config.frame_id, config.imu_xyz) == (
         "/dev/ttyS9",
         "imu_link",
