@@ -53,7 +53,8 @@ current checkout.
     or installed.
 
 The [layout check](/dimos/codebase_checks/test_package_layout.py) enforces rules 11 and 12
-for everything below `packages/`. Nothing enforces rule 13 yet.
+for everything below `packages/`. The [role folder check](#role-folders) enforces rule 13
+for every file that is added.
 
 ## A package folder
 
@@ -75,6 +76,43 @@ packages/dimos-<name>/
 `python/` cannot hold the role folders directly. The two levels `dimos/<name>/` are the import
 path. An older package keeps the root it has today, such as `dimos/robot/unitree/` for
 `dimos-unitree`. Its role folders go below that root.
+
+## Role folders
+
+New code goes below a folder named after what it defines (rule 13). The
+[role folder check](/dimos/codebase_checks/test_role_folders.py) fails a file that defines
+one of these anywhere else.
+
+| What a file defines | Folder | What counts |
+|---|---|---|
+| A module | `modules/` | a `Module` subclass, as the generator of [the registry](#the-registry) finds it |
+| A blueprint | `blueprints/` | a blueprint at module level, as the generator finds it |
+| A Spec protocol | `protocols/` | a class with `Spec` among its bases |
+| A CLI command | `subcommands/` | the file is the command, see [CLI commands](#cli-commands) |
+
+The folder can be anywhere on the path of the file. A package uses the folders directly
+below its own folder, such as `dimos/mapping/modules/`. A package with parts of its own may
+keep them per part, as the arms do with `dimos/robot/manipulators/xarm/blueprints/`.
+
+- Helpers, algorithms and types have no role folder. They sit wherever the package wants.
+- A test sits next to the code it tests. The check does not read test files.
+- The check skips what the generator skips, such as test helpers and the framework classes
+  below `dimos/core/`.
+- `msgs/` holds generated classes, so the check has nothing to read there.
+
+Files that are older than the rule stay where they are. The
+[list of exceptions](/dimos/codebase_checks/role_folders_exceptions.txt) names each one by
+its path as imported, such as `dimos/mapping/costmapper.py`. The list is exact both ways,
+so it only shrinks:
+
+- A file that breaks the rule and is not on the list fails. Move what it defines into the
+  role folder. Do not add a line.
+- A line whose file no longer breaks the rule fails. Remove the line when the file moves
+  into its role folder, is deleted or loses its last module.
+- A renamed file fails until its line has the new name.
+
+Moving an existing file into its role folder changes its import path. Nothing requires
+that move.
 
 ## The packages
 
