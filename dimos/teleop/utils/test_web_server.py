@@ -15,6 +15,7 @@
 import socket
 from types import SimpleNamespace
 
+from fastapi.testclient import TestClient
 import pytest
 
 from dimos.teleop.utils.web_server import TeleopWebServer
@@ -56,3 +57,19 @@ def test_browser_urls_respect_bind_address_and_include_page(host, expected, mock
     assert server.get_urls("/teleop", ssl=True) == [
         f"https://{address}:9443/teleop" for address in expected
     ]
+
+
+def test_server_has_no_api_docs_and_no_cross_origin_access():
+    server = TeleopWebServer(port=9443)
+
+    @server.app.get("/teleop/config")
+    async def config() -> dict[str, str]:
+        return {}
+
+    with TestClient(server.app) as client:
+        assert client.get("/docs").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+        response = client.get("/teleop/config", headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 200
+    assert "access-control-allow-origin" not in response.headers
