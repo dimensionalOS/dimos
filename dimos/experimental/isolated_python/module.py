@@ -58,6 +58,8 @@ def isolated_python_environment(project: Path) -> dict[str, str]:
     env.pop("VIRTUAL_ENV", None)
     env.pop("UV_PYTHON", None)
     env.pop("UV_PROJECT_ENVIRONMENT", None)
+    # A host that turned syncing off (CI does) would leave the project's packages uninstalled.
+    env.pop("UV_NO_SYNC", None)
     project_key = sha256(str(project).encode()).hexdigest()[:16]
     env["UV_PROJECT_ENVIRONMENT"] = str(CACHE_DIR / "isolated-python" / project_key / ".venv")
     return env
