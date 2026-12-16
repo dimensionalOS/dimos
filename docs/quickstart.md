@@ -47,12 +47,16 @@ Congratulations, you have a full dimOS navigation stack running on recorded data
 
 ### Simulation (MuJoCo)
 
-The installer's default extras include `sim`. To run a physics simulation, pass `--simulation`:
+The installer's default extras include `sim`. To try the Go2 in MuJoCo:
 
 ```bash
-dimos --simulation run unitree-go2    # quadruped
-dimos --simulation run unitree-g1     # humanoid
+dimos --simulation run unitree-go2
 ```
+
+For the G1, run `dimos list` in the active environment to choose the simulation blueprint:
+
+- If `unitree-g1-sim` is listed (as in dimOS 0.0.16.post1), use `dimos --simulation run unitree-g1-sim`. That release's `unitree-g1` does not support simulation.
+- On `main`, the separate `-sim` blueprint is gone. Use `dimos --simulation run unitree-g1` to select MuJoCo.
 
 !!! note
 
@@ -112,7 +116,7 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/docs/web/index.md) 
 | `dimos --replay run unitree-go2` | Quadruped navigation replay with SLAM, costmap, and A-star planning |
 | `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2-memory` | Quadruped spatial memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped LLM agent plus MCP server in simulation (needs `OPENAI_API_KEY`) |
-| `dimos --simulation run unitree-g1` | Humanoid in MuJoCo simulation |
+| `dimos --simulation run unitree-g1` | G1 on `main`. See [Simulation](#simulation-mujoco) for the release command. |
 | `dimos --replay run drone-basic` | Drone video and telemetry replay |
 | `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed |
 | `dimos run demo-camera` | Webcam demo, no robot needed |

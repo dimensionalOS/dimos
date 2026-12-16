@@ -169,30 +169,14 @@ We’ll go through these layers top-down.
 
 See [Blueprints](/docs/usage/blueprints.md) for the blueprint API.
 
-From [`unitree/go2/blueprints/smart/unitree_go2.py`](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py).
+Zenoh is the default and does not require ROS 2. To publish selected streams to ROS 2, use
+`.transports()` on the blueprint. For example, the
+[`unitree-go2-ros` blueprint](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_ros.py)
+uses `ROSTransport` for `lidar`, `global_map`, `odom` and `color_image` so you can view
+those topics in RViz2. Other streams keep their existing transports.
 
-Example: rebind a few streams from the default backend to `ROSTransport` (defined at [`transport.py`](/dimos/core/transport.py#L207)) so you can visualize in **rviz2**.
-
-```python skip
-nav = autoconnect(
-    unitree_go2_basic,
-    PGOVoxelMapper.blueprint(emit_every=5),
-    CostMapper.blueprint(),
-    ReplanningAStarPlanner.blueprint(),
-    WavefrontFrontierExplorer.blueprint(),
-    PatrollingModule.blueprint(),
-    MovementManager.blueprint(),
-).global_config(n_workers=10, robot_model="unitree_go2")
-
-ros = nav.transports(
-    {
-        ("lidar", PointCloud2): ROSTransport("lidar", PointCloud2),
-        ("global_map", PointCloud2): ROSTransport("global_map", PointCloud2),
-        ("odom", PoseStamped): ROSTransport("odom", PoseStamped),
-        ("color_image", Image): ROSTransport("color_image", Image),
-    }
-)
-```
+Use a local ROS 2 installation with `rclpy` built for the
+[same Python version as dimOS](/docs/requirements.md#hardware).
 
 ## Using transports with modules
 
