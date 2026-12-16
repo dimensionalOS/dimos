@@ -48,15 +48,29 @@ def measurements(plant: MujocoBackend) -> dict[str, Any]:
     top = "/world/Bench/top"
     height = data.geom(top).xpos[2] + model.geom(top).size[2]
     floor = "/world/Room/ground"
+    tray = model.geom(root + "base_contact")
+    rim = root + "lip_contact_plus"
+    cap = "/world/Bottle/upper"
+    spool = "/world/Spool/contact"
     return {
         "floor": float(data.geom(floor).xpos[2] + model.geom(floor).size[2]),
         "bench_height": float(height),
+        "bench_size": (model.geom(top).size * 2).tolist(),
+        "tray_size": [
+            float(tray.size[0] * 2),
+            float(tray.size[1] * 2),
+            float(data.geom(rim).xpos[2] + model.geom(rim).size[2] - height),
+        ],
+        "base_thickness": float(tray.size[2] * 2),
         "opening": [opening("end", 0), opening("long", 1)],
         "bin_center": base.xpos[:2].tolist(),
         "yaw": float(np.arctan2(orientation[1, 0], orientation[0, 0])),
         "flask": data.geom("/world/Bottle/lower").xpos[:2].tolist(),
         "diameter": float(2 * model.geom("/world/Bottle/lower").size[0]),
-        "puck": data.geom("/world/Spool/contact").xpos[:2].tolist(),
+        "flask_height": float(data.geom(cap).xpos[2] + model.geom(cap).size[1] - height),
+        "puck": data.geom(spool).xpos[:2].tolist(),
+        "puck_diameter": float(2 * model.geom(spool).size[0]),
+        "puck_height": float(2 * model.geom(spool).size[1]),
     }
 
 

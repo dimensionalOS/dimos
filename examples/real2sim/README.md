@@ -51,6 +51,9 @@ free bodies and stops its own workers. It has no hardware transport.
    equivalent of choosing regions in the survey viewer. They presume
    an axis-aligned bench and three separated objects, with the tray widest
    and the bottle taller than the spool. Their positions come from the scan.
+   For both round objects the pictures show flat central caps. Fit a plane
+   inside half of each measured radius. A high count of returns at one
+   height may correspond to the vertical side of a cylinder.
 3. `author.py` and `parts.py` author ordinary OpenUSD. They express object
    identities, openings, colliders, support relationships, texture
    regions, styles and light groups. Look there for assumptions about
@@ -139,7 +142,41 @@ geometry, tray yaw, hidden collision, insertion, a changed physics layer,
 five repeated loaded releases and replay on the copied file. The 10 mm
 and 3° targets belong to this experiment. It also recomputes 8-bit RGB
 errors from the comparison images and reports depth with both denominators.
-Visual judgment and agent independence need separate evidence.
+The geometry checks cover the table dimensions and height, tray footprint,
+opening, height and floor thickness, both round objects' positions, diameters
+and heights, plus the floor. A shortened bottle can still land in the tray.
+Score the imported dimensions and the visible surfaces independently.
+
+### Check the visible surfaces independently
+
+For this generated capture, a second evaluator can access the original
+Blender geometry **after** the submission. From the directory containing
+`run/`, use the same generator seed as above (unset for the first layout).
+The first script regenerates the source scene with no rendering, checks its
+pose key and casts one ray per rectified pixel. The second compares that
+answer key with the delivered scene's actual Sim2 depth and shape IDs.
+
+```sh
+EX="$PWD/examples/real2sim"
+RUN="$PWD/run"
+KEY="$PWD/synthetic/reference/truth.json"
+mkdir visibility
+(
+  cd visibility
+  python "$EX/reference/patterns.py"
+  "${BLENDER:-blender}" --background --factory-startup --python-exit-code 1 \
+    --python "$EX/reference/raycast.py" -- "$KEY" "$RUN/reserved/photos.json" rays
+)
+python "$EX/visible.py" "$RUN" visibility/rays visible.json
+```
+
+Set `LAYOUT_SEED` on the Blender invocation for a seeded layout.
+The original render camera and geometry supply visibility. Only the pixel
+rectification uses the recovered lens. Report intersection over union,
+symmetric boundary distance and optical depth per object and full view.
+This independent score is available for synthetic evaluation. For a real
+site use independently labelled visible outlines and measured depth where
+available. Visual judgment and agent independence need separate evidence.
 
 ### Open the scene without DimOS
 

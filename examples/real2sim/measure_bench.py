@@ -30,6 +30,7 @@ from numpy.typing import NDArray
 
 from dimos.perception.survey.calibration import Anchors, PhotoSet, measure_markers
 from dimos.perception.survey.measure import (
+    Arc,
     clusters,
     crop,
     fit_arc,
@@ -44,6 +45,14 @@ Points = NDArray[np.float32]
 def offsets(points: Points, axis: int, count: int, resolution: float = 0.002) -> list[float]:
     faces = parallel_faces(points, tuple(np.eye(3)[axis]), resolution_m=resolution)
     return sorted(f.center_m[axis] for f in faces[:count])
+
+
+def capped_item(points: Points, side: Arc, table_z: float) -> dict[str, Any]:
+    # The photos show a flat central disk on each cap. Select its interior
+    # by the measured axis. The side can be denser than the top at any height.
+    radial = np.linalg.norm(points[:, :2] - side.center_xy_m, axis=1)
+    lid = fit_plane(points[radial < side.radius_m / 2])
+    return dict(**side.model_dump(), height=lid.center_m[2] - table_z, cap=lid.model_dump())
 
 
 def labels(survey: Path, tags: Path) -> list[dict[str, Any]]:
@@ -111,9 +120,6 @@ def measure(survey: Path, tags: Path) -> dict[str, Any]:
     rim = tray[tray[:, 2] > height + 0.105]
     bottle = fit_arc(flask[(flask[:, 2] > height + 0.03) & (flask[:, 2] < height + 0.18)])
     spool = fit_arc(puck[puck[:, 2] < height + 0.034])
-    # The uppermost returns here include both horizontal lids.
-    tall = offsets(flask, 2, 1)[0] - height
-    short = float(np.percentile(puck[:, 2], 99)) - height
     face = crop(points, (-1.4, 0.91, 0.55), (0.21, 1.17, 2))
     strips = crop(points, (0.21, 0.91, 0.28), (1.4, 1.18, 2.3))
     front_trim = offsets(strips, 1, 1)[0]
@@ -137,8 +143,8 @@ def measure(survey: Path, tags: Path) -> dict[str, Any]:
             base_observation=base_plane.model_dump(),
             height=max(offsets(rim, 2, 2)) - height,
         ),
-        bottle=dict(**bottle.model_dump(), height=tall),
-        spool=dict(**spool.model_dump(), height=short),
+        bottle=capped_item(above, bottle, height),
+        spool=capped_item(above, spool, height),
         labels=labels(survey, tags),
         sign=dict(
             front=offsets(face, 1, 1)[0],

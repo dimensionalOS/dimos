@@ -314,11 +314,17 @@ for i, t in enumerate(np.r_[np.linspace(-1, 1, 18), np.linspace(0.94, -0.94, 12)
         dict(
             poses=poses,
             bench_height=h,
+            bench_size=[1.31, 0.828, 0.042],
+            tray_size=[W, D, H],
+            base_thickness=T,
             opening=[W - 2 * T, D - 2 * T],
             bin_center=[tx, ty],
             yaw=rot,
             flask=[bx, by],
             diameter=0.11,
+            flask_height=0.275,
+            puck_diameter=0.1,
+            puck_height=0.054,
             puck=[cx, cy],
         )
     )

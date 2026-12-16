@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Independent measurements for the two synthetic handoff examples.
+"""Independent measurements for the synthetic workbench examples.
 
 Run with a completed reconstruction directory, the corresponding Blender
 answer key, exercise.py output measured on a separate copy of the USDZ,
@@ -202,7 +202,8 @@ def evaluate(run: Path, truth: Path, replay: Path) -> Report:
                 for name, required in survey["basis_sha256"].items()
             )
         ),
-        "dimensions_10_mm": max(measurements.values()) <= 10,
+        "dimensions_10_mm": set(reference) - {"poses", "yaw"} == set(measurements) - {"floor"}
+        and max(measurements.values()) <= 10,
         "tray_yaw_3_deg": yaw_error_deg <= 3,
         "hidden_lid_detected": negative["status"] == "failed"
         and "/world/Tray/false_lid" in negative["pair"],
