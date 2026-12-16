@@ -258,8 +258,7 @@ def test_navigation_and_relocalization_match_m20() -> None:
     shared = {atom.name for atom in m20_nav_stack().solidify().active_blueprints} | {
         atom.name for atom in m20_relocalization().active_blueprints
     }
-    # only the per-sweep pacing of two lidars differs (checked in its own test), the real robot matches scans
-    # against the map frame alone (checked in the test below), and its body is its USD's body link
+    # allowed to differ, each checked elsewhere: two lidars' sweep pacing, map-frame-only matching, the USD's body link
     thinning = {
         "emit_every",
         "attempt_after_frames",

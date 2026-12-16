@@ -57,7 +57,6 @@ pub struct Config {
     difop_port: u16,
     imu_port: u16,
     enable_imu: bool,
-    imu_in_lidar_frame: bool,
     #[validate(range(min = 0.0))]
     min_distance: f32,
     #[validate(range(min = 0.0))]
@@ -146,7 +145,8 @@ impl Config {
             },
             scan_queue: self.scan_queue,
             imu_queue: self.imu_queue,
-            imu_in_lidar_frame: self.imu_in_lidar_frame,
+            // its USD stamps the samples with the lidar's frame (imu_link is lidar_link), so they go in its axes
+            imu_in_lidar_frame: true,
             recv_buffer_bytes: self.recv_buffer_bytes.0,
         })
     }
@@ -229,8 +229,8 @@ impl Module for Airy {
 impl Airy {
     async fn start(&mut self) {
         pin_to(&self.config.cpus);
-        let lidar_frame = self.frames["lidar_link"].to_string();
-        let imu_frame = self.frames["imu_link"].to_string();
+        let lidar_frame = frame(&self.frames, "lidar_link");
+        let imu_frame = frame(&self.frames, "imu_link");
         let sensor_config = self
             .config
             .sensor_config(&lidar_frame)
@@ -312,11 +312,11 @@ impl Airy {
         });
         let (tx, rx) = std::sync::mpsc::channel();
         self.watchdog_stop = Some(tx);
-        let lidar_frame = &self.frames["lidar_link"];
+        let lidar_frame = frame(&self.frames, "lidar_link");
         let label = format!("{lidar_frame} {lidar_ip}");
         let power_cycle = Box::new(PublishPowerCycle {
             output: self.lidar_command.clone(),
-            frame_id: lidar_frame.to_string(),
+            frame_id: lidar_frame,
             handle: Handle::current(),
         });
         self.threads.push(std::thread::spawn(move || {
@@ -346,6 +346,14 @@ impl Airy {
 }
 
 /// A config the module cannot run with: logged, and the process exits non-zero as the module host does for its own errors.
+/// The frame id of `role`, which the Python module always declares; exits if it did not.
+fn frame(frames: &Frames, role: &str) -> String {
+    frames
+        .get(role)
+        .unwrap_or_else(|| fatal(&format!("no tf role {role:?}")))
+        .to_string()
+}
+
 fn fatal(message: &str) -> ! {
     tracing::error!("{message}");
     std::process::exit(1)
@@ -566,7 +574,7 @@ mod tests {
     fn config_needs_every_key() {
         let json = serde_json::json!({
             "group": "224.10.10.201", "host_ip": null, "lidar_ip": null, "msop_port": 6691, "difop_port": 7781,
-            "imu_port": 6681, "enable_imu": true, "imu_in_lidar_frame": true, "min_distance": 0.2, "max_distance": 60.0,
+            "imu_port": 6681, "enable_imu": true, "min_distance": 0.2, "max_distance": 60.0,
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "no_scan_reboot_s": 10.0, "no_scan_checks": 20, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3,

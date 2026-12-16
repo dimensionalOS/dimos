@@ -213,7 +213,7 @@ impl RockchipH264Cameras {
         let front = Arc::new(Camera {
             name: "front_camera".into(),
             device: config.front_device.clone(),
-            frame_id: self.frames["front_camera_optical"].to_string(),
+            frame_id: frame(&self.frames, "front_camera_optical"),
             video: self.front_camera.clone(),
             info: self.front_camera_info.clone(),
             size: Mutex::new(None),
@@ -221,7 +221,7 @@ impl RockchipH264Cameras {
         let rear = Arc::new(Camera {
             name: "rear_camera".into(),
             device: config.rear_device.clone(),
-            frame_id: self.frames["rear_camera_optical"].to_string(),
+            frame_id: frame(&self.frames, "rear_camera_optical"),
             video: self.rear_camera.clone(),
             info: self.rear_camera_info.clone(),
             size: Mutex::new(None),
@@ -233,6 +233,15 @@ impl RockchipH264Cameras {
         tokio::spawn(relay(rear.clone(), encode.clone(), retry, stall, stats));
         tokio::spawn(publish_metadata(config, [front, rear]));
     }
+}
+
+/// The frame id of `role`, which the Python module always declares; exits if it did not.
+fn frame(frames: &Frames, role: &str) -> String {
+    let Some(id) = frames.get(role) else {
+        tracing::error!("no tf role {role:?}");
+        std::process::exit(1)
+    };
+    id.to_string()
 }
 
 fn encoder_is_rust(config: &Config) -> bool {

@@ -142,7 +142,7 @@ impl Watchdog {
             } else {
                 (self.policy.power_cycle_backoff_s, self.attempts - reboots)
             };
-            let wait = base * f64::from(1u32 << (nth - 1).min(16));
+            let wait = base * f64::from(1u32.checked_shl(nth - 1).unwrap_or(u32::MAX));
             due = due.max(t + secs(wait));
         }
         if now < due || self.gave_up {

@@ -52,7 +52,7 @@ class M20AiryConfig(NativeModuleConfig, HardwareModuleConfig):
     build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-m20-airy"
     stdin_config: bool = True
     usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(AIRY_USD_PATH))
-    # The frames its sweeps and imu samples are stamped with, by role, as its sim twin names them; imu_in_lidar_frame puts the samples in the lidar's.
+    # The frames its sweeps and imu samples are stamped with, by role, as its sim twin names them; the IMU samples come in the lidar's axes and frame.
     tf_frames_local: dict[str, str] = Field(
         default_factory=lambda: {**AIRY_FRAMES, "imu_link": AIRY_FRAMES["lidar_link"]}
     )
@@ -67,8 +67,6 @@ class M20AiryConfig(NativeModuleConfig, HardwareModuleConfig):
     difop_port: int = 7788
     imu_port: int = 6688
     enable_imu: bool = True
-    # Rotates IMU samples into the lidar's axes, which its USD's imu_link is.
-    imu_in_lidar_frame: bool = True
     # Seconds reboot() waits on the lidar's web server; raise it on a slow link.
     reboot_request_timeout_s: float = Field(default=3.0, gt=0)
     # Range filter in metres; both 0 keeps the Airy's own 0.1..60 m.

@@ -75,9 +75,18 @@ impl YesenseImu {
         let output = self.imu.clone();
         let rpy = self.imu_rpy.clone();
         let handle = Handle::current();
-        let frame_id = self.frames["imu_link"].to_string();
+        let frame_id = frame(&self.frames, "imu_link");
         std::thread::spawn(move || read_forever(config, frame_id, output, rpy, handle));
     }
+}
+
+/// The frame id of `role`, which the Python module always declares; exits if it did not.
+fn frame(frames: &Frames, role: &str) -> String {
+    let Some(id) = frames.get(role) else {
+        tracing::error!("no tf role {role:?}");
+        std::process::exit(1)
+    };
+    id.to_string()
 }
 
 fn wall_s(time: SystemTime) -> f64 {
