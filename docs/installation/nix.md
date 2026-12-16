@@ -11,7 +11,7 @@ source .venv/bin/activate
 
 The installer offers to install Nix if needed and enables flakes for a new installation. It also works with an existing Nix installation that has flakes disabled, but running `nix develop` yourself afterwards needs `nix-command` and `flakes` enabled. Choose library mode to install the published package instead; the installer downloads the flake files into that project and writes a `.python-version` file that selects the shell's Python.
 
-Nix is an option for Arch Linux and other distributions whose package managers the installer does not handle. This path is not covered by installation CI. Native Arch dependency installation through pacman is not implemented.
+Nix is an option for Arch Linux and other distributions whose package managers the installer does not handle. The Nix CI workflow runs this installer on Linux x86_64, Linux arm64 and macOS. Native Arch dependency installation through pacman is not implemented.
 
 On Ubuntu, prefer the [system-package path](/docs/installation/ubuntu.md), which is tested in CI. Nix libraries can conflict with PyPI wheels on Ubuntu 22.04.
 
