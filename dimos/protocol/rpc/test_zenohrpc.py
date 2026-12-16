@@ -18,8 +18,11 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
 import threading
+import time
+from typing import Any
 
 import pytest
+import zenoh
 
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
@@ -118,6 +121,62 @@ def test_domains_isolate_sync_and_nowait_rpcs(session_pool: ZenohSessionPool) ->
         beta_cli.call_nowait("Worker/notify", ([], {}))
         assert beta_nowait.wait(timeout=2.0)
         assert not alpha_nowait.is_set()
+
+
+@pytest.fixture
+def endpoints(session_pool: ZenohSessionPool) -> Iterator[tuple[ZenohRPC, ZenohRPC]]:
+    server = ZenohRPC(session_pool=session_pool, domain="retry")
+    client = ZenohRPC(session_pool=session_pool, domain="retry")
+    server.start()
+    client.start()
+    try:
+        yield server, client
+    finally:
+        client.stop()
+        server.stop()
+
+
+def test_a_call_whose_reply_is_lost_runs_once(
+    endpoints: tuple[ZenohRPC, ZenohRPC], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, client = endpoints
+    runs: list[float] = []
+
+    def run_without_reply(f: Any, name: str, query: zenoh.Query) -> None:
+        f()
+        query.drop()
+
+    monkeypatch.setattr(server, "_execute_rpc", run_without_reply)
+    server.serve_rpc(lambda: runs.append(0.1), "Arm/move_linear")
+
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="reply was lost"):
+        client.call_sync("Arm/move_linear", ([], {}), rpc_timeout=5.0)
+
+    assert time.monotonic() - started < 2.0
+    time.sleep(0.3)
+    assert runs == [0.1]
+
+
+def test_a_call_waits_for_a_server_that_starts_later(
+    endpoints: tuple[ZenohRPC, ZenohRPC],
+) -> None:
+    server, client = endpoints
+    runs: list[int] = []
+
+    def ping() -> str:
+        runs.append(1)
+        return "pong"
+
+    starter = threading.Timer(0.5, server.serve_rpc, (ping, "Arm/ping"))
+    starter.start()
+    try:
+        result, _ = client.call_sync("Arm/ping", ([], {}), rpc_timeout=5.0)
+    finally:
+        starter.join()
+
+    assert result == "pong"
+    assert runs == [1]
 
 
 def test_domain_is_snapshotted_at_construction(tmp_path: Path) -> None:
