@@ -14,8 +14,11 @@
 
 """Dual OpenYAM models: the calibrated workcell for planning and control, and the MuJoCo rig."""
 
+import hashlib
 import json
+import os
 from pathlib import Path
+import tempfile
 import xml.etree.ElementTree as ET
 
 from dimos.robot.assets.model import RobotModel
@@ -37,7 +40,7 @@ DUAL_OPENYAM_CALIBRATION_PATH = (
 )
 
 
-def _workcell_urdf_with_measured_bases() -> str:
+def _workcell_urdf_with_measured_bases() -> Path:
     arms = json.loads(DUAL_OPENYAM_CALIBRATION_PATH.read_text())["arms"]
     tree = ET.parse(DUAL_OPENYAM_MODEL_PATH)
     for joint in tree.getroot().iter("joint"):
@@ -47,16 +50,22 @@ def _workcell_urdf_with_measured_bases() -> str:
             assert origin is not None
             x, y, z = arms[name.removesuffix("_arm_fixed_joint")]["base_in_rig"]["xyz_m"]
             origin.set("xyz", f"{x} {y} {z}")
-    return ET.tostring(tree.getroot(), encoding="unicode")
+    xml = ET.tostring(tree.getroot(), encoding="unicode")
+    digest = hashlib.sha256(xml.encode()).hexdigest()[:16]
+    path = Path(tempfile.gettempdir()) / "dimos" / "dual_openyam" / digest / "dual_openyam.urdf"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(f".{os.getpid()}.tmp")
+        partial.write_text(xml)
+        partial.replace(path)
+    return path
 
 
 # Joint 3 uses the rig's calibrated zero, built into the workcell model; the arm bases sit
 # where the calibration measured them, not where the packaged URDF put them. Fingers stay
 # at zero, closed: the jaws are driven as one opening per gripper.
-DUAL_OPENYAM_MODEL = RobotModel.from_urdf_string(
-    _workcell_urdf_with_measured_bases(),
-    asset_dir=DUAL_OPENYAM_PACKAGE,
-    package_paths=DUAL_OPENYAM_PACKAGE_PATHS,
+DUAL_OPENYAM_MODEL = RobotModel.from_file(
+    _workcell_urdf_with_measured_bases(), package_paths=DUAL_OPENYAM_PACKAGE_PATHS
 ).with_fixed_joints(*DUAL_OPENYAM_FINGER_JOINTS)
 DUAL_OPENYAM_SOURCE_PATH = DUAL_OPENYAM_PACKAGE / "SOURCE.md"
 DUAL_OPENYAM_ABC_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "ABC_LICENSE"
