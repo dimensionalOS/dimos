@@ -16,6 +16,7 @@
 """``m20`` builds without hardware in each mode: real (no vendor bridge, the drivers placed on AOS and NOS, and the
 navigation and relocalization m20 ran on the vendor's sensors), and sim (the same navigation on the sim twins)."""
 
+from collections.abc import Iterable
 import math
 import threading
 from types import SimpleNamespace
@@ -34,6 +35,7 @@ from dimos.core.coordination.module_coordinator import stream_name_types, verify
 from dimos.core.domain_id import default_domain_id
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
+from dimos.core.tf_module import TfModule
 from dimos.hardware.hardware_module import HardwareModule, Mount
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
@@ -71,8 +73,8 @@ from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.usd import (
     M20_BODY,
     M20_MOUNTS,
-    M20_TOP,
     airy_frame,
+    m20_usd,
 )
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
 from dimos.spec.utils import Spec
@@ -365,6 +367,8 @@ def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
 
 
 _SIM = m20.solidify(choices={"M20Mode": "sim"})
+# The M20 USD's top prim: a container, kept off tf.
+_TOP = m20_usd().top_frame
 _REAL = m20.solidify(choices={"M20Mode": "real"})
 
 
@@ -465,10 +469,12 @@ def test_the_sims_dimslam_is_the_robots_with_its_frames_under_the_spawn_point() 
         k: v for k, v in real.items() if k not in apart
     }
     assert slam.kwargs["cpus"] == [] and not slam.kwargs["body_mask"].enabled
+    # each estimates its controller's body link: the real one's M20/base_link, the twin's base_link under the spawn point
     assert (slam.kwargs["odom_frame_id"], slam.kwargs["output_frame_id"]) == (
         f"{spawn}/{real['odom_frame_id']}",
-        f"{spawn}/{real['output_frame_id']}",
+        f"{spawn}/base_link",
     )
+    assert real["output_frame_id"] == M20_BODY
     for kind in ("lidars", "imus"):
         assert [c.model_copy(update={"frame_id": f"{spawn}/{c.frame_id}"}) for c in real[kind]] == (
             slam.kwargs[kind]
@@ -487,27 +493,86 @@ def test_the_sims_dimslam_is_the_robots_with_its_frames_under_the_spawn_point() 
     assert _SIM.remapping_map[(slam.name, "odometry")] == "slam_odom"
 
 
-@pytest.mark.parametrize("slam", ["dimslam", "simslam"])
-def test_the_sims_tf_hangs_the_body_from_the_mount_through_one_slam_estimate(slam: str) -> None:
-    """The mount holds map, the SLAM estimates map -> its frame, and the controller's twin carries it down to base_link: each frame has one parent."""
-    blueprint = m20.solidify(choices={"M20Mode": "sim", "M20Slam": slam})
-    spawn = _SPAWN.name
-    (body,) = (a for a in blueprint.active_blueprints if a.module is M20ControllerSim)
-    edges = set(M20ControllerSim.edge_ids_of(body))
+def _sim_tf(slam: str) -> dict[tuple[str, str], str]:
+    """Each tf edge the sim with ``slam`` declares, and the module that publishes it."""
+    return _tf(m20.solidify(choices={"M20Mode": "sim", "M20Slam": slam}))
+
+
+def _tf(blueprint: Blueprint) -> dict[tuple[str, str], str]:
+    """Each tf edge ``blueprint`` declares, and the module that publishes it."""
+    edges: dict[tuple[str, str], str] = {}
     for atom in blueprint.active_blueprints:
-        if atom.module is DimSlam:
-            edges.add((atom.kwargs["odom_frame_id"], atom.kwargs["output_frame_id"]))
-        elif atom.module is SimSlam:
-            edges.add((f"{spawn}/map", f"{spawn}/base_link"))
-    top, base = f"{spawn}/{M20_TOP}", f"{spawn}/base_link"
-    chain = [(spawn, f"{spawn}/map")] + (
-        [(f"{spawn}/map", top), (top, base)] if slam == "dimslam" else [(f"{spawn}/map", base)]
-    )
-    assert set(chain) <= edges
-    for child in {child for _, child in edges}:
-        assert len([parent for parent, c in edges if c == child]) == 1, child
-    # the controller's twin publishes no estimate of its own: a SLAM module holds it
-    assert (f"{spawn}/map", base) not in M20ControllerSim.edge_ids_of(body)
+        if issubclass(atom.module, HardwareModule):
+            declared = atom.module.edge_ids_of(atom)
+        elif issubclass(atom.module, TfModule):
+            # validated, so frames a config derives from its other fields (DimSlam's, SimSlam's) are there
+            config = typing.get_type_hints(atom.module)["config"].model_validate(atom.kwargs)
+            namespace = atom.name.rpartition("/")[0]
+            frames = {
+                **config.tf_frames_global,
+                **{
+                    r: f"{namespace}/{f}" if namespace else f
+                    for r, f in config.tf_frames_local.items()
+                },
+            }
+            declared = {(frames[parent], frames[child]) for parent, child in config.tf_edges}
+        else:
+            continue
+        for edge in declared:
+            assert edge not in edges, f"{edge} has two publishers"
+            edges[edge] = atom.module.__name__
+    return edges
+
+
+def _one_path_between_any_two(edges: Iterable[tuple[str, str]]) -> None:
+    """The undirected tf graph has no cycle: one path between any two frames it connects."""
+    group: dict[str, str] = {}
+
+    def root(frame: str) -> str:
+        while group.setdefault(frame, frame) != frame:
+            frame = group[frame]
+        return frame
+
+    for parent, child in edges:
+        a, b = root(parent), root(child)
+        assert a != b, f"{parent} -> {child} closes a cycle"
+        group[a] = b
+
+
+def test_simslam_changes_no_tf_dimslam_declares() -> None:
+    """SimSlam stands in for dimSLAM: the same edges, map -> base_link published by it instead."""
+    dimslam, simslam = _sim_tf("dimslam"), _sim_tf("simslam")
+    assert dimslam.keys() == simslam.keys()
+    spawn = _SPAWN.name
+    slam_edge = (f"{spawn}/map", f"{spawn}/base_link")
+    assert (dimslam[slam_edge], simslam[slam_edge]) == ("DimSlam", "SimSlam")
+    assert {e: m for e, m in dimslam.items() if e != slam_edge} == {
+        e: m for e, m in simslam.items() if e != slam_edge
+    }
+    # the mount holds map, the SLAM estimates map -> base_link, the controller's twin's tree starts there: one path between any two frames
+    assert (spawn, f"{spawn}/map") in dimslam
+    assert not any(f"{spawn}/{_TOP}" in edge for edge in dimslam), "the USD's top prim is on tf"
+    _one_path_between_any_two(dimslam)
+
+
+def test_the_real_tree_hangs_the_body_link_from_dimslams_map() -> None:
+    edges = set(_tf(_REAL))
+    assert (constants.map_frame, M20_BODY) in edges
+    assert not any(_TOP in edge for edge in edges), "the USD's top prim is on tf"
+    _one_path_between_any_two(edges)
+
+
+def test_simslam_gives_dimslams_outputs_on_the_same_topics() -> None:
+    def outputs(slam: str, module: type[ModuleBase]) -> set[tuple[str, str, type]]:
+        blueprint = m20.solidify(choices={"M20Mode": "sim", "M20Slam": slam})
+        (atom,) = (a for a in blueprint.active_blueprints if a.module is module)
+        return {
+            (s.name, str(blueprint.remapping_map.get((atom.name, s.name), s.name)), s.type)
+            for s in atom.streams
+            if s.direction == "out"
+        }
+
+    assert outputs("simslam", SimSlam) == outputs("dimslam", DimSlam)
 
 
 class _StandingWorld:
@@ -524,7 +589,7 @@ class _StandingWorld:
         return SimpleNamespace(pose=np.array([2.0, 0.0, 0.4, 0.0, 0.0, s, s]), velocity=np.zeros(6))
 
 
-@pytest.mark.parametrize("slam_frame", [None, M20_TOP, M20_BODY])
+@pytest.mark.parametrize("slam_frame", [None, _TOP, M20_BODY])
 def test_the_body_twin_puts_odom_on_tf_only_with_no_slam_module(
     slam_frame: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -550,7 +615,7 @@ def test_the_body_twin_puts_odom_on_tf_only_with_no_slam_module(
         else:
             assert placed == []
         static = {(t.frame_id, t.child_frame_id) for t in body.static_transforms()}
-        assert (("main/M20", "main/base_link") in static) == (slam_frame == M20_TOP)
+        assert (("main/M20", "main/base_link") in static) == (slam_frame == _TOP)
     finally:
         body.stop()
 

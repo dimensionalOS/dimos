@@ -28,8 +28,6 @@ from dimos.utils.usd_utils.frames import usd_frame_pose
 M20_USD_PATH = Path(__file__).parents[1] / "assets" / "m20.usda"
 # Its root link; named here so building a blueprint needs no USD read.
 M20_BODY = "M20/base_link"
-# Its top frame, which the body link hangs under.
-M20_TOP = M20_BODY.partition("/")[0]
 # Where its two Airys (placed and turned as the vendor URDF and driver config put them), its two cameras (at the Deep Robotics docs' centers, x the way each looks) and its Yesense IMU (x forward) sit, as prims of its USD.
 M20_MOUNTS = Mounts(
     f"{M20_BODY}/front_lidar",

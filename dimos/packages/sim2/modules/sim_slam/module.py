@@ -13,6 +13,8 @@
 # limitations under the License.
 """SLAM for a simulated robot: its true pose from the world, on tf and as odometry where a real SLAM module puts them, and its lidar clouds passed on as deskewed (a cast cloud has no motion skew)."""
 
+from pydantic import model_validator
+
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -21,23 +23,35 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 
 class SimSlamConfig(TfModuleConfig):
-    """Its frames must name the roles map (its body's odometry frame) and body (its root link)."""
+    """DimSlam's frame settings, its tf derived from them as DimSlam's is: odom_frame_id -> output_frame_id (never namespaced) unless publish_tf is off."""
 
-    tf_frames_local: dict[str, str] = {"map": "map", "body": "base_link"}
-    tf_edges: list[tuple[str, str]] = [("map", "body")]
+    odom_frame_id: str = "odom"
+    # The body the true odometry on odom places.
+    output_frame_id: str = "base_link"
+    publish_tf: bool = True
+
+    @model_validator(mode="after")
+    def _tf_from_frame_ids(self) -> "SimSlamConfig":
+        self.tf_frames_local = {}
+        self.tf_frames_global = {"odom": self.odom_frame_id, "body": self.output_frame_id}
+        self.tf_edges = [("odom", "body")] if self.publish_tf else []
+        return self
 
 
 class SimSlam(TfModule):
-    """Stands in for a SLAM module (dimSLAM's outputs) on a simulated body: map -> body on tf and odometry from its true odom, each lidar cloud on deskewed_cloud."""
+    """DimSlam's outputs from a simulated body's true odom passed straight through (no estimate): odometry and odom -> output frame on tf, each lidar cloud on deskewed_cloud (a cast cloud has no motion skew)."""
 
     config: SimSlamConfig
     odom: In[Odometry]
     lidar: In[PointCloud2]
     odometry: Out[Odometry]
+    # DimSlam's camera depth cloud, which a camera-less SLAM never publishes
+    depth_cloud: Out[PointCloud2]
     deskewed_cloud: Out[PointCloud2]
 
     async def handle_odom(self, odom: Odometry) -> None:
-        self.tfbuffer.publish(Transform.from_pose(self.frame.body, odom.to_pose_stamped()))
+        if self.config.publish_tf:
+            self.tfbuffer.publish(Transform.from_pose(self.frame.body, odom.to_pose_stamped()))
         self.odometry.publish(odom)
 
     async def handle_lidar(self, cloud: PointCloud2) -> None:
