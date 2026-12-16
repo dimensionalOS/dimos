@@ -3,7 +3,7 @@ import type { Level } from "#dimos/agents/shared/view-models/levels.ts";
 import { clean } from "#dimos/agents/shared/view-models/text.ts";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
-/** Moved as is from dimcode terminal-style.ts. */
+/** Moved as is from the old dimcode terminal-style.ts. */
 export function accent(text: string): string {
   return `\x1b[38;2;106;229;207m${text}\x1b[39m`;
 }

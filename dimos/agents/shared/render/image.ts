@@ -4,7 +4,7 @@ import { modelImage } from "#dimos/agents/shared/render/lib/model-image.ts";
 
 /**
  * PNG, JPEG, SVG and the other formats sharp reads. The model gets the file itself when it can take it; the terminal
- * gets a PNG fitted into 1600x1200 on #101b21 (dimcode render.ts renderFiles).
+ * gets a PNG fitted into 1600x1200 on #101b21 (the old dimcode's render.ts renderFiles).
  */
 export const imageRenderer: Renderer<"image"> = {
   noun: "image",

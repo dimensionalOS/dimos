@@ -2,7 +2,7 @@
 
 `dimos/agents/` holds two things. The Python agent tooling that dimOS blueprints use: the `@skill` decorator,
 `SkillResult`, the capability registry, `McpServer` and `Agent`, the skill containers in `skills/`, and
-`HarnessRuntime` in `harness/runtime/`. And the on-robot agent, written in TypeScript and run as `dimos agent`: a
+`HarnessRuntime` in `harness/runtime/`. And the on-robot agent, written in TypeScript and run as `dimcode`: a
 gateway process that hosts every conversation, a terminal that attaches to it, and the harness that runs the model with
 its tools. This guide is about the TypeScript agent and names the Python parts at the end.
 [The on-robot agent](/docs/usage/agent.md) says how to run it.
@@ -14,7 +14,7 @@ restarts. dimOS is the robot's own process, started with `dimos run`. The gatewa
 serves `HarnessRuntime`, a dimOS module that holds the Python half of the agent.
 
 ```text
-dimos agent (Python)  execs  node dist/cli.js
+dimcode (Python)  execs  node dist/cli.js
                                   |
       terminal (frontends/tui)    |    CLI commands (cli/commands)
                    \______ sdk __/
@@ -94,7 +94,7 @@ Each component has one entry file, and each may import only the components above
 | [harness/](/docs/usage/agent/harness.md)                       | The agent: tools, inputs, context, events, jobs, the link to dimOS.   | [main.ts](/dimos/agents/harness/main.ts)           | protocol, render                                |
 | [gateway/](/docs/usage/agent/gateway.md)                       | Hosts the harness and serves it to clients.                           | [main.ts](/dimos/agents/gateway/main.ts)           | harness, protocol, `shared/socket.ts`           |
 | [frontends/tui/](/docs/development/agent/tui.md)           | The terminal.                                                         | [main.ts](/dimos/agents/frontends/tui/main.ts)     | sdk, protocol, view-models, render              |
-| [cli/](/docs/usage/agent/cli.md)                               | The `dimos agent` commands and the gateway process.                   | [main.ts](/dimos/agents/cli/main.ts)               | gateway config and main, sdk, frontends, shared |
+| [cli/](/docs/usage/agent/cli.md)                               | The `dimcode` commands and the gateway process.                       | [main.ts](/dimos/agents/cli/main.ts)               | gateway config and main, sdk, frontends, shared |
 | test/                                               | The runner, the boundary test and the shared helpers.                 | [run.mjs](/dimos/agents/test/run.mjs)              |                                                 |
 
 Three rules shape the table. The protocol depends on nothing, so a browser and the gateway can share it. The harness
@@ -129,7 +129,7 @@ npm run check         # typecheck, test, build
 npm run format        # prettier at 120 columns
 ```
 
-CI runs install, typecheck, test and build. `dimos agent`, implemented in
+CI runs install, typecheck, test and build. `dimcode`, implemented in
 [dimos/cli/commands/agent.py](/dimos/cli/commands/agent.py), checks the Node version, runs `npm ci` and `npm run build` when
 their inputs changed (see [the CLI guide](/docs/usage/agent/cli.md)), then replaces itself with `node dist/cli.js`. It passes
 `DIMOS_ROOT`, `DIMOS_PYTHON`, `DIMOS_CLI`, `DIMOS_MCP_URL`, `DIMOS_RUNS_DIR` and `DIMOS_STATE_DIR`, which tell the

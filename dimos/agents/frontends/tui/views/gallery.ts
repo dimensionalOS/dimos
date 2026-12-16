@@ -34,7 +34,7 @@ function panelFor(view: RenderedView, changed: () => void): ViewPanel<RenderedVi
 
 /**
  * One rendering under a card or an event line: an overview mosaic of up to six views, a panel per view chosen by
- * click or `/panel N`, and the listed paths. Moved from dimcode tool-images.ts.
+ * click or `/panel N`, and the listed paths. Moved from the old dimcode tool-images.ts.
  */
 export class Gallery implements Component {
   readonly details: RenderDetails;

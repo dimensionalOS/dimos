@@ -93,7 +93,7 @@ function failureOf(error: unknown): Failure {
 
 /** Read one JSON request from stdin and write the agent gateway's reply to stdout. */
 export const runSdk: Command = async ({ args: [operation, id], paths }) => {
-  if (operation === undefined) throw new Error("Usage: dimos agent sdk OPERATION [CONVERSATION_ID]");
+  if (operation === undefined) throw new Error("Usage: dimcode sdk OPERATION [CONVERSATION_ID]");
   try {
     if (!(await reachable(paths.socket, 1000))) {
       write({ status: 503, error: "DimOS Agent is offline" });

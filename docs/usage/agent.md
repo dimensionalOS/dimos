@@ -1,6 +1,6 @@
-# The on-robot agent
+# dimcode, the on-robot agent
 
-`dimos agent` runs Dimensional's on-robot agent. It discovers the modules, streams and RPCs of the running dimOS system, reads sensors, writes Python against the dimOS API, and deploys agent modules that keep working after its turn ends. Events from those modules and from cron jobs wake it.
+dimcode is Dimensional's on-robot agent. It discovers the modules, streams and RPCs of the running dimOS system, reads sensors, writes Python against the dimOS API, and deploys agent modules that keep working after its turn ends. Events from those modules and from cron jobs wake it.
 
 The agent has two parts. The gateway is one Node process that hosts every conversation and keeps running when no terminal is attached and when dimOS restarts. HarnessRuntime is a dimOS module that the gateway loads into each running system and reaches through McpServer.
 
@@ -12,13 +12,15 @@ The [agent development guide](/docs/development/agent/index.md) covers the archi
 
 You need a dimOS checkout with its `.venv`, which `bash scripts/install.sh --mode dev --project-dir .` creates, and Node.js 24 or 26 first on `PATH`. The agent runs from the checkout. A dimOS installed from a wheel does not include it.
 
+`dimcode` and `dimos agent` are the same command. Global dimOS flags go before `agent`, as in `dimos --domain-id ID agent`. An older, separate CLI was also called `dimcode`. If `which dimcode` does not print this checkout's `.venv/bin/dimcode`, activate the `.venv` or remove the old one.
+
 1. Build the agent:
 
    ```sh skip
-   dimos agent version
+   dimcode version
    ```
 
-   Every `dimos agent` command except `gateway`, `stop` and `status` first runs `npm ci` and `npm run build` in `dimos/agents` when their inputs changed, so after a pull the next command rebuilds. The first install needs network access and uses the npm installed with your Node. While a gateway runs this checkout's build, a dependency change stops with instructions instead of installing. Build once before `dimos agent service install`, because the service's `gateway` never builds.
+   Every `dimcode` command except `gateway`, `stop` and `status` first runs `npm ci` and `npm run build` in `dimos/agents` when their inputs changed, so after a pull the next command rebuilds. The first install needs network access and uses the npm installed with your Node. While a gateway runs this checkout's build, a dependency change stops with instructions instead of installing. Build once before `dimcode service install`, because the service's `gateway` never builds.
 
 2. Start a dimOS system. Any blueprint works. The loader adds HarnessRuntime, McpServer, and RelayBridgeModule when missing. It reuses an existing relay bridge and leaves configuration resolution to that bridge. An automatically loaded bridge uses JPEG previews and does not open a browser. No separate Zenoh bridge setup is needed.
 
@@ -28,27 +30,26 @@ You need a dimOS checkout with its `.venv`, which `bash scripts/install.sh --mod
    dimos --replay run unitree-go2 --daemon
    ```
 
-
-3. Open a terminal on a new conversation. `dimos agent` starts the gateway first if none runs:
+3. Open a terminal on a new conversation. `dimcode` starts the gateway first if none runs:
 
    ```sh skip
-   dimos agent
+   dimcode
    ```
 
 4. Type `/login` and choose a model provider. The gateway saves the credential in `~/.config/dimos/agent/auth.json`.
 
-The gateway does not read the checkout's `.env`, so a provider key there does not reach it. To give the gateway an API key, enter it through `/login`. If `~/.dimcode` exists, the first gateway start copies its `auth.json` and settings once and leaves the originals in place.
+The gateway does not read the checkout's `.env`, so a provider key there does not reach it. To give the gateway an API key, enter it through `/login`. If the older CLI left a `~/.dimcode`, the first gateway start copies its `auth.json` and settings once and leaves the originals in place.
 
 ## Attach to a conversation
 
 Every conversation accepts input at any time, whether or not a terminal is attached. To pick one up again, list them and attach by number:
 
 ```sh skip
-dimos agent conversations
-dimos agent --conversation 3
+dimcode conversations
+dimcode --conversation 3
 ```
 
-`--view` with `--conversation ID` attaches read-only, so you can watch a conversation that another terminal owns. `--cwd DIR` starts a new conversation whose files and commands live in `DIR` instead of the checkout. To ask one question without a terminal, run `dimos agent run "which cameras are running?"`, which prints the answer.
+`--view` with `--conversation ID` attaches read-only, so you can watch a conversation that another terminal owns. `--cwd DIR` starts a new conversation whose files and commands live in `DIR` instead of the checkout. To ask one question without a terminal, run `dimcode run "which cameras are running?"`, which prints the answer.
 
 In the terminal, `/help` lists the commands, such as `/model` to change the conversation's model and `/logout` to remove a credential, and the keys below.
 
@@ -59,7 +60,7 @@ Profiles contain six fields: name, description, role, blueprints, available skil
 Startup opens a conversation directly. New conversations use the saved default, or **General agent** when no default is set. To select a saved profile for one new conversation, use its name:
 
 ```sh skip
-dimos agent --profile "Piper snack sorter"
+dimcode --profile "Piper snack sorter"
 ```
 
 Create that profile first in the menu, or ask the agent to save your setup as a profile. Both create a skill under `~/.config/dimos/agent/profiles/`. The preview shows the path. Saving and editing the file directly both update the catalog. The form shows all six fields, with a multiline role editor. Choose blueprints and skills from searchable checklists. A skill can be available on demand or always loaded.
@@ -115,7 +116,7 @@ The terminal opens its own Web SDK session using `inventory.environment.relay`. 
 
 Read module diagnostics with `dimos log`. dimOS writes rotating run logs, normally in `~/.local/state/dimos/logs/<run-id>/main.jsonl`. In agent modules, use `setup_logger()` from `dimos.utils.logging_config` for diagnostics and `notify()` for meaningful alerts that need the conversation to act. Callback exceptions include the module and stream in the run log. Module notices arrive live over MCP. Inputs already admitted through InputGate use the normal persistent conversation queue.
 
-Image previews use the terminal's available graphics or text mode over SSH. To force text previews, run `PI_IMAGE_PROTOCOL=none dimos agent`. Add `NO_COLOR=1` for ASCII previews.
+Image previews use the terminal's available graphics or text mode over SSH. To force text previews, run `PI_IMAGE_PROTOCOL=none dimcode`. Add `NO_COLOR=1` for ASCII previews.
 
 Ctrl+O opens the conversation switcher. Every conversation is listed with its state, what it is running, its unread notices and who is attached; a fork is indented under its source. Typing filters the list. Enter attaches and takes the input, Tab attaches read-only, Ctrl+N starts a new conversation, Esc closes.
 
@@ -162,10 +163,10 @@ The gateway watches both skill directories. When you add, remove, or rename a sk
 On a robot, run the gateway as the systemd user service `dimos-agent.service`, so it starts without a terminal and restarts when it fails:
 
 ```sh skip
-dimos agent service install
+dimcode service install
 ```
 
-`install` writes `~/.config/systemd/user/dimos-agent.service`, stops a gateway that `dimos agent` started, and enables and starts the service. The unit runs `dimos agent gateway` from this checkout's `.venv`, with the checkout as its working directory. It keeps the `PATH` of the shell that ran `install`, so the service finds the same Node. It also keeps that shell's `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` when they are set, so the service and your terminals use the same directories.
+`install` writes `~/.config/systemd/user/dimos-agent.service`, stops a gateway that `dimcode` started, and enables and starts the service. The unit runs `dimos agent gateway` from this checkout's `.venv`, with the checkout as its working directory. It keeps the `PATH` of the shell that ran `install`, so the service finds the same Node. It also keeps that shell's `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` when they are set, so the service and your terminals use the same directories.
 
 systemd runs a user service only while you are logged in, unless lingering is on for your user. `install` prints a note when lingering is off. To start the gateway at boot, turn lingering on:
 
@@ -173,7 +174,7 @@ systemd runs a user service only while you are logged in, unless lingering is on
 loginctl enable-linger "$USER"
 ```
 
-`dimos agent service status` shows whether the unit file matches what `install` would write now and prints `systemctl --user status`. After you move the checkout or change Node, run `install` again. After a rebuild, run `systemctl --user restart dimos-agent.service`. `dimos agent stop` stops the gateway cleanly, and systemd does not restart a gateway that stopped cleanly. `dimos agent service uninstall` stops and disables the service and removes the unit. All three commands take `--no-systemctl`, which touches only the unit file.
+`dimcode service status` shows whether the unit file matches what `install` would write now and prints `systemctl --user status`. After you move the checkout or change Node, run `install` again. After a rebuild, run `systemctl --user restart dimos-agent.service`. `dimcode stop` stops the gateway cleanly, and systemd does not restart a gateway that stopped cleanly. `dimcode service uninstall` stops and disables the service and removes the unit. All three commands take `--no-systemctl`, which touches only the unit file.
 
 ## What the agent can do on the machine
 
@@ -183,21 +184,21 @@ loginctl enable-linger "$USER"
 
 | Command | What it does |
 |---|---|
-| `dimos agent [--profile NAME \| --conversation ID] [--view] [--cwd DIR]` | Opens a terminal. Without `--conversation`, it starts a new conversation using the selected or default profile. It starts the gateway if none runs. |
-| `dimos agent run [--profile NAME \| --conversation ID] [--cwd DIR] [--json] PROMPT` | Sends `PROMPT` to a new conversation, or to conversation `ID`, and prints the answer. With `--json`, it prints the new transcript items and then the outcome as JSON lines. |
-| `dimos agent conversations` | Lists the conversations, newest first. |
-| `dimos agent gateway` | Runs the gateway in the foreground. The service runs this command. |
-| `dimos agent status` | Shows whether the gateway runs. A socket file that nothing answers is reported as stale. |
-| `dimos agent stop` | Stops the gateway. |
-| `dimos agent version` | Prints the agent's version and build. |
-| `dimos agent load` | Load missing HarnessRuntime, McpServer, and RelayBridgeModule instances; reuse an existing relay bridge |
-| `dimos agent service install\|status\|uninstall` | Manages `dimos-agent.service`. |
+| `dimcode [--profile NAME \| --conversation ID] [--view] [--cwd DIR]` | Opens a terminal. Without `--conversation`, it starts a new conversation using the selected or default profile. It starts the gateway if none runs. |
+| `dimcode run [--profile NAME \| --conversation ID] [--cwd DIR] [--json] PROMPT` | Sends `PROMPT` to a new conversation, or to conversation `ID`, and prints the answer. With `--json`, it prints the new transcript items and then the outcome as JSON lines. |
+| `dimcode conversations` | Lists the conversations, newest first. |
+| `dimcode gateway` | Runs the gateway in the foreground. The service runs this command. |
+| `dimcode status` | Shows whether the gateway runs. A socket file that nothing answers is reported as stale. |
+| `dimcode stop` | Stops the gateway. |
+| `dimcode version` | Prints the agent's version and build. |
+| `dimcode load` | Load missing HarnessRuntime, McpServer, and RelayBridgeModule instances; reuse an existing relay bridge |
+| `dimcode service install\|status\|uninstall` | Manages `dimos-agent.service`. |
 
 Every command except `load` and `service` runs `node dimos/agents/dist/cli.js` with the same arguments. Before it starts Node, `dimos` checks the Node version and the build. It sets `DIMOS_ROOT`, `DIMOS_PYTHON`, `DIMOS_CLI`, `DIMOS_MCP_URL` and `DIMOS_RUNS_DIR` to tell the gateway where dimOS is.
 
-`DIMOS_MCP_URL` gives the gateway its initial server address. `McpServer` uses `listen_host` and port 9990 by default. If that port is busy, the server records its assigned port in the run registry. The gateway uses the address returned by `dimos agent load` after each restart. Setting only `MCPSERVER__HOST` still allows the port to change. Set `MCPSERVER__PORT` in the environment or `.env` to require a specific port. See [Configuration](/docs/usage/configuration.md).
+`DIMOS_MCP_URL` gives the gateway its initial server address. `McpServer` uses `listen_host` and port 9990 by default. If that port is busy, the server records its assigned port in the run registry. The gateway uses the address returned by `dimcode load` after each restart. Setting only `MCPSERVER__HOST` still allows the port to change. Set `MCPSERVER__PORT` in the environment or `.env` to require a specific port. See [Configuration](/docs/usage/configuration.md).
 
-A running gateway keeps the build it started with. After a rebuild, `dimos agent`, `run` and `conversations` refuse a gateway of the old build, and `status` reports it. Restart the gateway with `dimos agent stop`, or with `systemctl --user restart dimos-agent.service` when it runs as the service.
+A running gateway keeps the build it started with. After a rebuild, `dimcode`, `run` and `conversations` refuse a gateway of the old build, and `status` reports it. Restart the gateway with `dimcode stop`, or with `systemctl --user restart dimos-agent.service` when it runs as the service.
 
 ## Where the agent keeps its state
 
@@ -207,7 +208,7 @@ A running gateway keeps the build it started with. After a rebuild, `dimos agent
 | `~/.config/dimos/agent/models.json` | you | Optional provider overrides in pi's `models.json` format, such as a base URL |
 | `~/.local/share/dimos/agent/skills/` | you | Your own skills, one `NAME/SKILL.md` each. The agent lists them after the bundled ones in `dimos/agents/harness/skills/`. |
 | `~/.config/dimos/agent/profiles/` | you | Custom profile skill directories, including their Python modules |
-| `~/.config/systemd/user/dimos-agent.service` | `dimos agent service install` | The service unit |
+| `~/.config/systemd/user/dimos-agent.service` | `dimcode service install` | The service unit |
 | `~/.local/state/dimos/agent/agent.sqlite` | gateway | Conversations, entries, tasks, submissions and documents, including jobs and the event and trajectory positions |
 | `~/.local/state/dimos/agent/tool-results/` | gateway | Full text of cut tool results and inputs |
 | `~/.local/state/dimos/agent/gateway.log` | gateway | The gateway's log |

@@ -148,7 +148,7 @@ Two facts a change here depends on:
 
 - Adding a method or a state member keeps a contract's `version`. Removing, renaming or retyping a member bumps it. The
   gateway serves one version, so a client built on another fails to hold the object with `contract_mismatch`, which the
-  SDK reports as the refusal `other_build`. `LifecycleContract` stays at version 1, so `dimos agent status` and `stop`
+  SDK reports as the refusal `other_build`. `LifecycleContract` stays at version 1, so `dimcode status` and `stop`
   work against any build.
 - A new action is complete when its entry is in a group, its executor is in the served object's `Handlers`, its rule has
   a test in [actions/catalog.test.ts](/dimos/agents/shared/protocol/actions/catalog.test.ts), and any new `Refusal` variant has its sentence in

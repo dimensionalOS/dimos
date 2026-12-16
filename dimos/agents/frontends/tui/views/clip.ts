@@ -13,7 +13,7 @@ function frameDelays(times: readonly number[]): number[] {
   return times.map((time, index) => Math.max(10, Math.round(((times[index + 1] ?? time + 0.1) - time) * 1000)));
 }
 
-/** Loops a clip's cached frame PNGs at source timing; never plays the GIF. Moved from dimcode playback.ts. */
+/** Loops a clip's cached frame PNGs at source timing; never plays the GIF. Moved from the old dimcode playback.ts. */
 export class ClipPanel implements ViewPanel<"clip"> {
   readonly view: ClipView;
   private readonly changed: () => void;

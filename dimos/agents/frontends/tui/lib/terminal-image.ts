@@ -104,7 +104,7 @@ export function needsImageSlices(env: NodeJS.ProcessEnv = process.env): boolean 
 
 /**
  * pi-tui's Image, sliced into one image per cell row on Warp with kitty graphics: Warp ignores source-rectangle
- * cropping, and whole-row images let a scroll view clip rows instead of squeezing the picture. Moved from dimcode
+ * cropping, and whole-row images let a scroll view clip rows instead of squeezing the picture. Moved from the old dimcode
  * terminal-image.ts.
  */
 export class TerminalImage implements Component {

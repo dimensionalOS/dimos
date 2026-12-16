@@ -21,7 +21,7 @@ export type AgentPaths = {
   readonly renderCacheDir: string;
   /** `$XDG_RUNTIME_DIR/dimos-agent.sock`, or `stateDir/dimos-agent.sock` without XDG_RUNTIME_DIR. */
   readonly socket: string;
-  /** `~/.dimcode/` (or `$DIMCODE_HOME`), read once by the migration. */
+  /** The old dimcode's `~/.dimcode/` (or `$DIMCODE_HOME`), read once by the migration. */
   readonly legacyDir: string;
 };
 

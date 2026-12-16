@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`dimos agent` commands: the on-robot agent."""
+"""dimcode, the on-robot agent. `dimcode` and `dimos agent` are the same command."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ agent_app.add_typer(service_app, name="service")
 
 @agent_app.callback()
 def agent_main(ctx: typer.Context) -> None:
-    """The on-robot agent.
+    """dimcode, the on-robot agent. `dimcode` and `dimos agent` are the same command.
 
     With no command, opens a terminal on a new conversation, starting the gateway if needed.
 
@@ -128,7 +128,7 @@ NO_SYSTEMCTL = typer.Option(
 
 @service_app.command("install")
 def service_install(no_systemctl: bool = NO_SYSTEMCTL) -> None:
-    """Write the unit, stop a gateway that `dimos agent` started, and enable the service now."""
+    """Write the unit, stop a gateway that `dimcode` started, and enable the service now."""
     unit = _unit_path()
     if no_systemctl:
         _write_unit(unit)
@@ -137,7 +137,7 @@ def service_install(no_systemctl: bool = NO_SYSTEMCTL) -> None:
     _write_unit(unit)
     _systemctl("daemon-reload")
     if subprocess.run(stop, env=_node_environment(resolve_mcp=False)).returncode != 0:
-        _fail("`dimos agent stop` failed, so the service could not take over the gateway's socket.")
+        _fail("`dimcode stop` failed, so the service could not take over the gateway's socket.")
     _systemctl("enable", "--now", SERVICE)
     if not _lingers():
         user = getpass.getuser()
@@ -156,7 +156,7 @@ def service_status(no_systemctl: bool = NO_SYSTEMCTL) -> None:
     if unit.read_text() == _unit_text():
         typer.echo(f"{unit} is current.")
     else:
-        typer.echo(f"{unit} differs from this checkout's unit. Run `dimos agent service install`.")
+        typer.echo(f"{unit} differs from this checkout's unit. Run `dimcode service install`.")
     if no_systemctl:
         return
     if not _lingers():
@@ -201,16 +201,16 @@ def _node_argv(args: list[str]) -> list[str]:
     """
     package = DIMOS_PROJECT_ROOT / "dimos" / "agents"
     if not (package / "package.json").exists():
-        _fail(f"dimos agent runs from a DimOS source checkout, and {package} has no package.json.")
+        _fail(f"dimcode runs from a DimOS source checkout, and {package} has no package.json.")
     node = shutil.which("node")
     if node is None:
-        _fail("dimos agent needs Node.js 24 or 26 on PATH, and there is no `node` on PATH.")
+        _fail("dimcode needs Node.js 24 or 26 on PATH, and there is no `node` on PATH.")
     version = subprocess.run(
         [node, "--version"], capture_output=True, text=True, check=True
     ).stdout.strip()
     if version.lstrip("v").split(".")[0] not in ("24", "26"):
         _fail(
-            f"dimos agent needs Node.js 24 or 26, and {node} is {version}. Put Node 24 or 26 first on PATH."
+            f"dimcode needs Node.js 24 or 26, and {node} is {version}. Put Node 24 or 26 first on PATH."
         )
     cli = package / "dist" / "cli.js"
     if not args or args[0] not in ("gateway", "stop", "status"):
@@ -219,7 +219,7 @@ def _node_argv(args: list[str]) -> list[str]:
         if args[0] == "gateway":
             _wait_for_build(package)
         if not cli.exists() or not (package / "node_modules").is_dir():
-            _fail("The agent is not built. Run: dimos agent version")
+            _fail("The agent is not built. Run: dimcode version")
     return [node, str(cli), *args]
 
 
@@ -235,7 +235,7 @@ def _build(package: Path, node: str) -> None:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                typer.echo("Waiting for another `dimos agent` to finish building.", err=True)
+                typer.echo("Waiting for another `dimcode` to finish building.", err=True)
                 fcntl.flock(lock, fcntl.LOCK_EX)
             environment = _node_environment(resolve_mcp=False)
             if not _installed(package):
@@ -330,8 +330,8 @@ def _refuse_while_serving(package: Path, node: str, environment: dict[str, str])
             reason = "A gateway may be running this checkout's agent"
     _fail(
         f"{reason}, and installing would replace the packages it loads. Stop it with "
-        "`dimos agent stop`, then run `dimos agent version`. As the service: systemctl --user stop "
-        f"{SERVICE} && dimos agent version && systemctl --user start {SERVICE}"
+        "`dimcode stop`, then run `dimcode version`. As the service: systemctl --user stop "
+        f"{SERVICE} && dimcode version && systemctl --user start {SERVICE}"
     )
 
 
@@ -340,7 +340,7 @@ def _npm(node: str, args: list[str], package: Path, environment: dict[str, str])
     the command prints."""
     npm = shutil.which("npm", path=str(Path(node).parent))
     if npm is None:
-        _fail(f"dimos agent builds itself with the npm installed with {node}, and there is none.")
+        _fail(f"dimcode builds itself with the npm installed with {node}, and there is none.")
     command = f"npm {' '.join(args)}"
     typer.echo(f"Running `{command}` in {package}", err=True)
     if subprocess.run([npm, *args], cwd=package, env=environment, stdout=sys.stderr).returncode:

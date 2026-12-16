@@ -39,7 +39,7 @@ const FrameIndexShape = Compile(
   }),
 );
 
-/** Throws with the first problem when the JSON is not a valid frame index. Moved from dimcode clips.ts without `frameIndex`, which only `dimcode_render` used. */
+/** Throws with the first problem when the JSON is not a valid frame index. Moved from the old dimcode clips.ts without `frameIndex`, which only `dimcode_render` used. */
 function parseFrameIndex(json: unknown): FrameIndex {
   if (!FrameIndexJson.Check(json)) throw new Error(`not a frame index: ${firstProblem(FrameIndexJson, json)}`);
   const frames = json.frames.map(({ path, timestamp, sha256 = null }) => ({ path, timestamp, sha256 }));

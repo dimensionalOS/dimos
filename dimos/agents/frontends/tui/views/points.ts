@@ -26,7 +26,7 @@ const BRAILLE_BITS = [
 
 /**
  * A cloud that rotates with the arrow keys and `r`, zooms 0.25-4 with `+`/`-`, `g` graphics or Braille, `d` details,
- * `0` reset. Reads the source cloud and repaints with shared/render/points.ts. Moved from dimcode spatial.ts.
+ * `0` reset. Reads the source cloud and repaints with shared/render/points.ts. Moved from the old dimcode spatial.ts.
  */
 export class SpatialPanel implements ViewPanel<"points"> {
   readonly view: PointsView;
