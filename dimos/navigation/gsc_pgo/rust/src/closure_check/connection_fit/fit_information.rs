@@ -124,15 +124,13 @@ pub struct FitStructure {
     pub residual_variance: f64,
 }
 
-/// Inliers the correlogram subsamples (evenly by index; all pairs among them).
-const CORRELOGRAM_SAMPLE: usize = 512;
-
-/// `FitStructure` of the placed `moved` points against `target`; None without inliers.
+/// `FitStructure` of the placed `moved` points against `target`, its correlogram over `correlogram_sample` inliers; None without inliers.
 pub(crate) fn fit_structure(
     moved: &[[f32; 3]],
     target: &[[f32; 3]],
     tree: &impl NearestIndex,
     params: &IcpParams,
+    correlogram_sample: usize,
 ) -> Option<FitStructure> {
     let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len())
         .map(|_| std::sync::OnceLock::new())
@@ -175,7 +173,7 @@ pub(crate) fn fit_structure(
     }
     let mean_square = points.iter().map(|(_, r)| r * r).sum::<f64>() / points.len() as f64;
     out.residual_variance = mean_square;
-    let stride = (points.len() / CORRELOGRAM_SAMPLE).max(1);
+    let stride = (points.len() / correlogram_sample).max(1);
     let sample: Vec<&([f64; 3], f64)> = points.iter().step_by(stride).collect();
     let mut sums = [0.0; FIT_STRUCTURE_LADDER];
     for a in 0..sample.len() {

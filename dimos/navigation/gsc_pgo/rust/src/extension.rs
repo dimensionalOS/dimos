@@ -343,6 +343,7 @@ impl ClosureSearch {
                     target_points,
                     &place.stack.index,
                     params,
+                    self.config.fit_structure_correlogram_sample,
                 ) {
                     self.fit_structures
                         .lock()

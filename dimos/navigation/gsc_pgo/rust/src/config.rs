@@ -371,6 +371,8 @@ pub struct Config {
     pub solve_log_path: String,
     /// Record each closure fit's structure (occupied cells, residual correlogram) in the diagnostics; costs time, for studying point-error correlation.
     pub fit_structure_diagnostics: bool,
+    /// Inliers the diagnostics' residual correlogram subsamples (evenly by index; all pairs among them, so compute grows with its square).
+    pub fit_structure_correlogram_sample: usize,
     /// A loop_closure_event goes out once a keyframe moved past this (m) or `event_min_turn_rad`; 4 cm = the ray tracer's reform min_shift_m.
     pub event_min_shift_m: f64,
     pub event_min_turn_rad: f64,
@@ -507,6 +509,10 @@ impl Config {
                 self.odometry_error_estimate_trace_probes,
             ),
             ("kd_tree_leaf_points", self.kd_tree_leaf_points),
+            (
+                "fit_structure_correlogram_sample",
+                self.fit_structure_correlogram_sample,
+            ),
             ("fast_match_workers", self.fast_match_workers),
             ("sc_buffer_size", self.sc_buffer_size),
             ("verification_workers", self.verification_workers),
@@ -625,6 +631,7 @@ impl Default for Config {
             kd_tree_leaf_points: 16,
             solve_log_path: String::new(),
             fit_structure_diagnostics: false,
+            fit_structure_correlogram_sample: 512,
             event_min_shift_m: 0.04,
             event_min_turn_rad: 0.004,
         }
