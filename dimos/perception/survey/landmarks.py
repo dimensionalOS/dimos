@@ -216,7 +216,7 @@ def _normalize(views: list[CameraView], samples: Point) -> Point:
     return np.asarray(normal, dtype=np.float64)
 
 
-def _fit(solution: Reconstruction, pixels: dict[str, Pixel]) -> _Fit:
+def _fit(solution: Reconstruction, pixels: dict[str, Pixel], *, limit_px: float = 4) -> _Fit:
     if len(pixels) < 2:
         raise ValueError("Locate the feature in two distinct views first")
     if missing := pixels.keys() - solution.views.keys():
@@ -246,7 +246,7 @@ def _fit(solution: Reconstruction, pixels: dict[str, Pixel]) -> _Fit:
         raise ValueError("Unable to fit the selected bearings")
     residuals = np.linalg.norm(estimate.fun.reshape(-1, 2), axis=1)
     idx = int(np.argmax(residuals))
-    if residuals[idx] > 4:
+    if residuals[idx] > limit_px:
         raise ValueError(
             f"Recheck {list(pixels)[idx]} ({residuals[idx]:.1f} px reprojection error)"
         )

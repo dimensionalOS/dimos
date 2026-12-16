@@ -65,3 +65,28 @@ def test_capture_timing_and_frames(tmp_path: Path, bad: str) -> None:
         assert report.map_extent_m == (1, 2, 3)
         with pytest.raises(ValueError, match="gap"):
             inspect_walk(path, max_gap_s=0.09)
+
+
+def test_remapped_lio_sensor_stream_is_distinct_from_body_odometry(tmp_path: Path) -> None:
+    path = tmp_path / "walk.db"
+    points = np.array([[0, 0, 0], [1, 2, 3]], dtype=np.float32)
+    with SqliteStore(path=path) as store:
+        for i in range(3):
+            t = 100.0 + i / 10
+            for name, frame in (("lidar_raw", "lio_imu"), ("global_map", "odom")):
+                cloud = PointCloud2.from_numpy(points, frame_id=frame, timestamp=t)
+                store.stream(name, PointCloud2).append(cloud, ts=t)
+            store.stream("imu_raw", Imu).append(Imu(ts=t), ts=t)
+            for name, frame, dx in (
+                ("lio_sensor_odometry", "lio_imu", 0.2),
+                ("odom", "base_link", 0.1),
+            ):
+                pose = Pose(position=Vector3(i * dx, 0.0, 0.0))
+                msg = Odometry(ts=t, frame_id="odom", child_frame_id=frame, pose=pose)
+                store.stream(name, Odometry).append(msg, ts=t)
+
+    report = inspect_walk(path, odometry_stream="lio_sensor_odometry")
+    assert report.horizontal_span_m == pytest.approx(0.4)
+    assert report.streams["odometry"].source == "lio_sensor_odometry"
+    assert report.streams["odometry"].count == 3
+    assert report.map_end_lag_s == 0

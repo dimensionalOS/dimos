@@ -2956,6 +2956,18 @@ planning = [
     { name = "xarm-python-sdk" },
     { name = "yourdfpy" },
 ]
+real2sim = [
+    { name = "av" },
+    { name = "mjcf-to-urdf" },
+    { name = "mujoco", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "mujoco", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
+    { name = "pycolmap" },
+    { name = "pygame-ce" },
+    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+]
 scene = [
     { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
@@ -3335,6 +3347,7 @@ requires-dist = [
     { name = "dimos", extras = ["control"], marker = "extra == 'planning'" },
     { name = "dimos", extras = ["holosoma", "unitree", "unitree-dds", "cpu", "sim"], marker = "extra == 'g1-holosoma'" },
     { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
+    { name = "dimos", extras = ["scene-video", "sim"], marker = "extra == 'real2sim'" },
     { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
     { name = "dimos-viewer", marker = "extra == 'visualization'", specifier = "==0.32.0a3" },
     { name = "drake", marker = "python_full_version >= '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = ">=1.47.0" },
@@ -3469,7 +3482,7 @@ requires-dist = [
     { name = "yourdfpy", marker = "(platform_machine != 'aarch64' and extra == 'visualization') or (sys_platform != 'linux' and extra == 'visualization')", specifier = ">=0.0.60" },
     { name = "yourdfpy", marker = "extra == 'planning'", specifier = ">=0.0.60" },
 ]
-provides-extras = ["misc", "spot", "visualization", "learning", "agents", "web", "perception", "yolo", "unitree", "unitree-dds", "control", "holosoma", "g1-holosoma", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "drone", "oak", "dds", "webrtc", "base", "apriltag", "scene-video", "scene", "all"]
+provides-extras = ["misc", "spot", "visualization", "learning", "agents", "web", "perception", "yolo", "unitree", "unitree-dds", "control", "holosoma", "g1-holosoma", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "drone", "oak", "dds", "webrtc", "base", "apriltag", "scene-video", "real2sim", "scene", "all"]
 
 [package.metadata.requires-dev]
 autofix = [{ name = "ruff", specifier = "==0.14.3" }]

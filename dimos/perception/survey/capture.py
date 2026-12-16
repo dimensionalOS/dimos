@@ -31,6 +31,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 class Coverage(BaseModel):
     model_config = ConfigDict(frozen=True, allow_inf_nan=False)
+    source: str
     frame: str
     count: int
     first_s: float
@@ -52,10 +53,15 @@ class WalkReport(BaseModel):
 
 
 def inspect_walk(
-    recording: Path, *, prefix: str = "", max_gap_s: float | None = None
+    recording: Path,
+    *,
+    prefix: str = "",
+    odometry_stream: str = "odometry",
+    max_gap_s: float | None = None,
 ) -> WalkReport:
     """Read original sensor stamps one frame at a time. Keep only the last map.
 
+    Set odometry_stream to the recorded sensor pose channel under prefix.
     The optional maximum gap bounds each live sensor stream, not the decimated
     global map. The caller chooses tolerances for their recording profile.
     """
@@ -74,9 +80,10 @@ def inspect_walk(
             ("odometry", Odometry),
             ("global_map", PointCloud2),
         ):
-            key = find_stream(names, f"{prefix}/{role}" if prefix else role)
+            channel = odometry_stream if role == "odometry" else role
+            key = find_stream(names, f"{prefix}/{channel}" if prefix else channel)
             if key is None:
-                raise ValueError(f"Missing {role}, recorded streams are {names}")
+                raise ValueError(f"Missing {channel}, recorded streams are {names}")
             frame = None
             first = last = gap = 0.0
             count = 0
@@ -123,6 +130,7 @@ def inspect_walk(
             if role != "global_map" and max_gap_s is not None and gap > max_gap_s:
                 raise ValueError(f"{role} gap {gap:.4f} s exceeds {max_gap_s} s")
             streams[role] = Coverage(
+                source=key,
                 frame=frame,
                 count=count,
                 first_s=first,
@@ -155,12 +163,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording", type=Path)
     parser.add_argument("--prefix", default="")
+    parser.add_argument("--odometry-stream", default="odometry")
     parser.add_argument("--max-gap-s", type=float)
     args = parser.parse_args()
     print(
-        inspect_walk(args.recording, prefix=args.prefix, max_gap_s=args.max_gap_s).model_dump_json(
-            indent=2
-        )
+        inspect_walk(
+            args.recording,
+            prefix=args.prefix,
+            odometry_stream=args.odometry_stream,
+            max_gap_s=args.max_gap_s,
+        ).model_dump_json(indent=2)
     )
 
 

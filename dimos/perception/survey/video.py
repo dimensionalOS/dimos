@@ -21,9 +21,12 @@ does not assign metres, fabricate depth or install anything on the robot.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import closing
 import hashlib
 import importlib
 from pathlib import Path
+import shutil
+import sqlite3
 from typing import TYPE_CHECKING, Literal
 
 import av
@@ -88,10 +91,19 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def extract_views(video: Path, folder: Path, *, hz: float = 3.0, max_size: int = 1600) -> Clip:
+def extract_views(
+    video: Path,
+    folder: Path,
+    *,
+    hz: float = 3.0,
+    max_size: int = 1600,
+    exclude: tuple[tuple[int, int], ...] = (),
+) -> Clip:
     """Keep the sharpest image per time interval with its original presentation time."""
     if not 0 < hz <= 12 or not 320 <= max_size <= 4096:
         raise ValueError("Check extraction rate and maximum image dimension")
+    if any(start < 0 or end < start for start, end in exclude):
+        raise ValueError("Expected inclusive nonnegative frame intervals")
     images = folder / "images"
     images.mkdir(parents=True, exist_ok=False)
     selected: list[VideoFrame] = []
@@ -110,6 +122,8 @@ def extract_views(video: Path, folder: Path, *, hz: float = 3.0, max_size: int =
             last = float(frame.time)
             if first is None:
                 first = last
+            if any(start <= index <= end for start, end in exclude):
+                continue
             slot = int((last - first) * hz)
             if slot != bucket:
                 if best is not None:
@@ -162,7 +176,33 @@ def extract_views(video: Path, folder: Path, *, hz: float = 3.0, max_size: int =
     return clip
 
 
-def reconstruct(folder: Path, *, threads: int = 4) -> Reconstruction:
+def revisit_pairs(folder: Path, names: list[str], count: int) -> list[tuple[str, str]]:
+    """Propose nonlocal matches by spatial brightness and color. COLMAP verifies each pair."""
+    if count <= 0 or len(names) <= 12:
+        return []
+    descriptors = []
+    for name in names:
+        image = cv2.imread(str(folder / "images" / name), cv2.IMREAD_REDUCED_COLOR_8)
+        if image is None:
+            raise ValueError(f"Cannot read {name}")
+        grid = cv2.resize(image, (16, 10), interpolation=cv2.INTER_AREA).astype(float)
+        descriptors.append(((grid - grid.mean()) / max(grid.std(), 1.0)).ravel())
+    matrix = np.stack(descriptors)
+    pairs = set()
+    for i, desc in enumerate(matrix):
+        costs = np.linalg.norm(matrix - desc, axis=1)
+        used = [i]
+        for j in np.argsort(costs):
+            if abs(i - j) <= 10 or any(abs(u - j) < 3 for u in used):
+                continue
+            pairs.add((names[min(i, j)], names[max(i, j)]))
+            used.append(int(j))
+            if len(used) > count:
+                break
+    return sorted(pairs)
+
+
+def reconstruct(folder: Path, *, threads: int = 4, revisits: int = 0) -> Reconstruction:
     """Register a connected set of full-resolution views. Keep failed attempts on disk."""
     clip = Clip.model_validate_json((folder / "clip.json").read_bytes())
     images = folder / "images"
@@ -200,8 +240,90 @@ def reconstruct(folder: Path, *, threads: int = 4) -> Reconstruction:
         ),
         device=pc.Device.cpu,
     )
+    pairs = revisit_pairs(folder, names, revisits)
+    if pairs:
+        path = folder / "revisits.txt"
+        path.write_text("".join(f"{a} {b}\n" for a, b in pairs))
+        pc.match_image_pairs(
+            database,
+            matching_options=pc.FeatureMatchingOptions(num_threads=threads, guided_matching=True),
+            pairing_options=pc.ImportedPairingOptions(match_list_path=path),
+            device=pc.Device.cpu,
+        )
+    return _solve(folder, clip, threads, False)
+
+
+def recover(
+    capture: Path, output: Path, *, threads: int = 4, window: int = 86, stride: int = 5
+) -> Reconstruction:
+    """Retry a disconnected capture on a new database. Reuse descriptors, never the grade.
+
+    Match frames outside the largest component to nearby registered views and
+    a strided sample of distant candidates. Keep the original metric checks.
+    """
+    if not 1 <= threads <= 32 or window < 1 or stride < 1:
+        raise ValueError("Choose 1 to 32 threads and positive search window and stride")
+    clip = Clip.model_validate_json((capture / "clip.json").read_bytes())
+    original = Reconstruction.model_validate_json((capture / "cameras.json").read_bytes())
+    names = [frame.image for frame in clip.frames]
+    if (
+        original.clip_sha256 != sha256(capture / "clip.json")
+        or original.video_sha256 != clip.sha256
+    ):
+        raise ValueError("Camera solution belongs to a different selection of frames")
+    if any(sha256(capture / "images" / frame.image) != frame.sha256 for frame in clip.frames):
+        raise ValueError("Selected image bytes have changed since extraction")
+    if not (capture / "features.db").is_file():
+        raise ValueError("Need the original feature database. Run register again in a new folder")
+    known = set(original.views)
+    if not known or not known.issubset(names) or len(known) == len(names):
+        raise ValueError("Expected a partially registered set of images")
+    output.mkdir()
+    images = output / "images"
+    images.mkdir()
+    for name in names:
+        shutil.copyfile(capture / "images" / name, images / name)
+    shutil.copyfile(capture / "clip.json", output / "clip.json")
+    database = output / "features.db"
+    with (
+        closing(
+            sqlite3.connect((capture / "features.db").resolve().as_uri() + "?mode=ro", uri=True)
+        ) as source,
+        closing(sqlite3.connect(database)) as dest,
+    ):
+        source.backup(dest)
+    path = output / "bridges.txt"
+    with path.open("x") as stream:
+        for i, first in enumerate(names):
+            for j in range(i):
+                second = names[j]
+                if (first in known) != (second in known) and (
+                    i - j <= window or j % stride == 1 % stride
+                ):
+                    stream.write(f"{first} {second}\n")
+    pc = importlib.import_module("pycolmap")
+    pc.match_image_pairs(
+        database,
+        matching_options=pc.FeatureMatchingOptions(num_threads=threads, guided_matching=True),
+        pairing_options=pc.ImportedPairingOptions(match_list_path=path, block_size=300),
+        device=pc.Device.cpu,
+    )
+    (output / "sparse").mkdir()
+    return _solve(output, clip, threads, True)
+
+
+def _solve(folder: Path, clip: Clip, threads: int, retry: bool) -> Reconstruction:
+    pc = importlib.import_module("pycolmap")
+    database, images, sparse = folder / "features.db", folder / "images", folder / "sparse"
     options = pc.IncrementalPipelineOptions(num_threads=threads, random_seed=42, min_model_size=6)
     options.mapper.init_min_tri_angle = 10
+    if retry:
+        options.min_num_matches = 11
+        options.mapper.init_min_tri_angle = 9
+        options.mapper.abs_pose_min_num_inliers = 14
+        options.mapper.abs_pose_min_inlier_ratio = 0.12
+        options.mapper.max_reg_trials = 8
+        options.mapper.filter_min_tri_angle = 0.85
     models = pc.incremental_mapping(database, images, sparse, options=options)
     if not models:
         raise ValueError("No connected views. Record a lateral arc with textured features in view")
@@ -230,7 +352,7 @@ def reconstruct(folder: Path, *, threads: int = 4) -> Reconstruction:
         clip_sha256=sha256(folder / "clip.json"),
         colmap=pc.__version__,
         model_id=key,
-        total_views=len(names),
+        total_views=len(clip.frames),
         views=registered,
         points=scene.num_points3D(),
         rms_point_error_px=float(

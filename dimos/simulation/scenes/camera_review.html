@@ -1,0 +1,38 @@
+<!doctype html><meta charset=utf-8><title>DimOS · Camera review</title>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101719;color:#eef6f5;font:15px/1.5 system-ui}
+main{max-width:1550px;margin:auto;padding:2vw}h1{font-size:23px;margin:0}p{color:#b1c6c6;margin:8px 0}
+nav,header{display:flex;align-items:center;gap:6px;overflow:auto;padding:7px 0}
+button,a{font:inherit;background:#203135;color:#e3efed;cursor:pointer;padding:7px 12px;border:0;border-radius:6px;text-decoration:none;white-space:nowrap}
+b{color:#89e5cf}button[aria-pressed=true]{background:#69d8c4;color:#101719}button[aria-pressed=true] b{color:#101719}
+figure{position:relative;margin:10px 0;background:black}img{width:100%;display:block}
+#layer,#tile{position:absolute;top:0;left:0;pointer-events:none}#tile{border:2px dashed white;box-shadow:0 0 0 1px black}
+input{width:100%;accent-color:#69d8c4}small{color:#a7bbbb}header{flex-wrap:wrap}
+</style><main><h1>DimOS / Camera review · SPLIT views</h1>
+<p>Frames ranked by local RGB error. Each number is the full-frame mean error out of 255.</p>
+<nav>BUTTONS</nav>
+<header><button data-mode="overlay">Geometry</button><button data-mode="sim">Simulation</button>
+<button data-mode="error">RGB error</button><button data-mode="photo">Photo</button>
+<label><input type=checkbox id=highlight style="width:auto">Show worst region</label><a id=original target=_blank>Full size ↗</a></header>
+<figure><img id=base alt="Rectified photograph"><img id=layer alt="Comparison"><div id=tile></div></figure>
+<input type=range id=slider min=0 max=100 value=100 aria-label="Comparison wipe">
+<small>Drag to reveal the photograph. Cyan traces simulated depth edges. Orange is too near, violet too far and yellow a missing simulated return. Untinted pixels may have no reference.</small>
+<p id=detail></p><p>DEPTHINFO</p></main>
+<script>
+const rows=DATA, el=id=>document.getElementById(id);
+let name=ORDER,mode='overlay';
+function show(){
+ const row=rows[name],region=row.region,stats=row.depth;
+ el('base').src=name+'.photo.png';
+ el('original').href=el('layer').src=name+'.'+mode+'.png';
+ el('layer').style.clipPath='inset(0 '+(100-el('slider').value)+'% 0 0)';
+ const tile=el('tile');tile.hidden=!el('highlight').checked||!region;
+ if (region){const [x,y,w,h]=region.xywh;const [iw,ih]=row.size_wh;
+ Object.assign(tile.style,{left:100*x/iw+'%',top:100*y/ih+'%',width:100*w/iw+'%',height:100*h/ih+'%'})}
+ el('detail').textContent=name+' · RGB error '+row.rgb_mae.toFixed(2)+(region?' · worst region '+region.rgb_mae.toFixed(2):'')+
+ (stats?' · valid pairs '+(100*row.paired_fraction).toFixed(1)+'% · median signed Δ '+(1000*stats.median_signed_m).toFixed(1)+' mm · p95 absolute Δ '+(1000*stats.p95_absolute_m).toFixed(1)+' mm':' · '+(row.depth_status||'No reference depth'));
+ document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.name===name||b.dataset.mode===mode)));
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{name=b.dataset.name||name;mode=b.dataset.mode||mode;show()});
+el('slider').oninput=el('highlight').onchange=show;show()</script>

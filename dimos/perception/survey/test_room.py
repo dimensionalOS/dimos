@@ -46,7 +46,7 @@ def plan(tmp_path: Path) -> RoomPlan:
             height=480,
         )
         image = tmp_path / "images" / name
-        assert cv2.imwrite(str(image), np.full((480, 640, 3), 177, np.uint8))
+        assert cv2.imwrite(str(image), np.full((480, 640, 3), 177 + i, np.uint8))
         frames.append(
             VideoFrame(
                 image=name, sha256=sha256(image), frame_index=i, timestamp_s=i / 4, sharpness=0
@@ -174,6 +174,43 @@ def test_refuse_missing_or_reused_check_corners(tmp_path: Path, plan: RoomPlan) 
             plan.model_copy(update={"review_sha256": sha256(path)}),
             tmp_path / "incomplete",
         )
+
+
+@pytest.mark.self_hosted
+def test_compare_exported_room_uses_reserved_photos(tmp_path: Path, plan: RoomPlan) -> None:
+    pytest.importorskip("mujoco._usd")
+    pytest.importorskip("pxr")
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(plan.model_dump_json())
+    runner = CliRunner()
+    target = tmp_path / "world"
+    exported = runner.invoke(
+        real2sim_app, ["export", str(tmp_path), str(plan_path), str(target)], catch_exceptions=False
+    )
+    assert exported.exit_code == 0, exported.output
+    output = tmp_path / "compared"
+    args = [
+        "compare",
+        str(tmp_path),
+        str(target / "room.json"),
+        str(target / "scene.usda"),
+        str(output),
+        "--check",
+    ]
+    reviewed = runner.invoke(real2sim_app, args, catch_exceptions=False)
+    assert reviewed.exit_code == 0, reviewed.output
+    results = json.loads((output / "scores.json").read_text())
+    assert results["split"] == "check"
+    assert set(results["views"]) == set(
+        Draft.model_validate_json((tmp_path / "draft.json").read_bytes()).check_images
+    )
+    for name in results["views"]:
+        assert (output / f"{name}.sim.png").stat().st_size > 0
+        assert np.load(output / f"{name}.depth.npy").shape == (480, 640)
+    (tmp_path / "cameras.json").write_text((tmp_path / "cameras.json").read_text() + " ")
+    rejected = runner.invoke(real2sim_app, args)
+    assert rejected.exit_code != 0
+    assert "camera revision disagree" in rejected.output
 
 
 def test_export_verify_and_detect_changed_collider(tmp_path: Path, plan: RoomPlan) -> None:

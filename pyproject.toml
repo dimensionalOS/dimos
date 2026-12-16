@@ -49,6 +49,7 @@ exclude = [
     "sim2/physics/dimsim/*.ts",
     "sim2/physics/dimsim/deno.lock",
     "agents/harness/skills/*/SKILL.md",
+    "perception/survey/requirements-appearance.txt",
     "**/*.html",
     "**/*.css",
     "**/*.js",
@@ -440,6 +441,9 @@ apriltag = [
 
 # Offline preparation only. Neither simulation nor live perception imports COLMAP.
 scene-video = ["av==16.1.0", "pycolmap==4.2.1"]
+
+# Camera recovery and local Sim2 inspection. External learned models stay separate.
+real2sim = ["dimos[scene-video,sim]"]
 
 # USD support for loading robot and scene assets.
 scene = [

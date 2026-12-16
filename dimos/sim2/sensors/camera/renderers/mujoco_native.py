@@ -96,7 +96,7 @@ class _NativeMujocoRenderer:
         if not all(camera.frame_id for camera in cameras):
             raise ValueError("cameras require distinct, nonempty frame IDs")
         spec = build_scene(scene, kinematic=True)
-        _load_lights(spec, scene)
+        exposures = _load_lights(spec, scene)
         if not spec.lights:
             # A scene that authors no light is lit by the camera's own headlight
             # alone. MuJoCo's default leaves such a view too dark to work in.
@@ -118,6 +118,11 @@ class _NativeMujocoRenderer:
         self.geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
         self.geometry.select_surfaces()
         normalize_legacy_lights(self.geometry.model)
+        # Native rendering otherwise folds exposure into normalized RGB, cancelling
+        # any common change in stops. Apply it to Filament's light power instead.
+        for light_name, stops in exposures.items():
+            model = self.geometry.model
+            model.light_intensity[model.light(light_name).id] = 80000.0 * 2.0**stops
         # A mounted camera can expose its optical frame below its rigid housing.
         # The authored offset is a site, never another dynamics coordinate.
         self._sites = {}
@@ -272,7 +277,7 @@ class _NativeMujocoRenderer:
         self._cameras.clear()
 
 
-def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
+def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> dict[str, float]:
     """Import USD lighting omitted by MuJoCo 4.0's USD decoder.
 
     This adapter uses the classic renderer's RGB light strengths; it is not a
@@ -286,6 +291,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
     names = {path.lstrip("/"): frame for frame, path in world_frame_prims(stage).items()}
+    exposures: dict[str, float] = {}
     transforms = UsdGeom.XformCache()
     for prim in stage.Traverse():
         if not prim.HasAPI(UsdLux.LightAPI):
@@ -312,7 +318,8 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
         color = np.asarray(light.GetColorAttr().Get(), dtype=float)
         if light.GetEnableColorTemperatureAttr().Get():
             color *= UsdLux.BlackbodyTemperatureAsRgb(light.GetColorTemperatureAttr().Get())
-        strength = float(light.GetIntensityAttr().Get()) * 2 ** float(light.GetExposureAttr().Get())
+        strength = float(light.GetIntensityAttr().Get())
+        stops = float(light.GetExposureAttr().Get())
         if dome:
             # Approximate the environment by its authored diffuse ambient light.
             spec.worldbody.add_light(
@@ -321,10 +328,12 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
                 dir=(0.0, 0.0, -1.0),
                 diffuse=np.zeros(3),
                 specular=np.zeros(3),
-                ambient=color * strength * float(light.GetDiffuseAttr().Get()),
+                ambient=color * strength * 2**stops * float(light.GetDiffuseAttr().Get()),
                 castshadow=False,
             )
             continue
+        if stops:
+            exposures[str(prim.GetPath())] = stops
         directional = prim.IsA(UsdLux.DistantLight)
         shaping = UsdLux.ShapingAPI(prim)
         cone = shaping.GetShapingConeAngleAttr().Get() if shaping else None
@@ -361,6 +370,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
             attenuation=(1, 0, 1) if not directional else (1, 0, 0),
             castshadow=bool(casts_shadow),
         )
+    return exposures
 
 
 def _serve(connection_fd: int, pixels_fd: int) -> None:
