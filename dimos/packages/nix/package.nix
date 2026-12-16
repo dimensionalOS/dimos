@@ -1,0 +1,146 @@
+# A dimos package's flake outputs, on every system:
+#   legacyPackages.<system>.dimos.modules.<entry point>   a [project.entry-points."dimos.blueprints"] name of its pyproject.toml:
+#                                                          a rust native module's crate (its binaries), else the package's python distribution
+#   legacyPackages.<system>.dimos.messages.<message>      one .lcm message: the .lcm, and its python and C++ from the dimensionalOS lcm-gen
+#   legacyPackages.<system>.dimos.python                  the python distribution, with its dependencies (packages.<system>.default too)
+{ nixpkgs, pyproject-nix, lcm }:
+{
+  # the package's folder (./.) and where it sits under dimos/packages
+  src
+, path
+  # its rust crates' folders, under src
+, rust ? [ ]
+  # the package flakes its dimos-* python dependencies come from, and the dependencies left out
+, siblings ? [ ]
+, skip ? [ ]
+  # its folders of .lcm messages, under src
+, messages ? [ ]
+  # the package flakes in its subfolders, whose outputs are its outputs too
+, children ? [ ]
+}:
+let
+  inherit (nixpkgs) lib;
+  pin = import ./workspace.nix;
+  systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];
+  pyproject = builtins.fromTOML (builtins.readFile (src + "/pyproject.toml"));
+  entryPoints = pyproject.project.entry-points."dimos.blueprints" or { };
+  manifests = map (crate: builtins.fromTOML (builtins.readFile (src + "/${crate}/Cargo.toml"))) rust;
+  # the python class a native module wraps -> the crate whose binary it runs
+  native = lib.listToAttrs (lib.concatMap
+    (manifest: lib.mapAttrsToList (_: module: lib.nameValuePair module.python manifest.package.name) (manifest.package.metadata.dimos.module or { }))
+    manifests);
+  lcmFiles = lib.concatMap
+    (dir: map (file: { package = baseNameOf dir; name = lib.removeSuffix ".lcm" file; file = src + "/${dir}/${file}"; })
+      (lib.filter (lib.hasSuffix ".lcm") (builtins.attrNames (builtins.readDir (src + "/${dir}")))))
+    messages;
+
+  outputsFor = system:
+    let
+      pkgs = nixpkgs.legacyPackages.${system};
+      raw = file: pkgs.fetchurl { url = "https://raw.githubusercontent.com/dimensionalOS/dimos/${pin.commit}/${file}"; hash = pin.files.${file}; };
+
+      # Rust: native/rust/default.nix (crate2nix, its flake.lock pins, each crate.nix) over the whole workspace at the pinned commit,
+      # with this package's crates from its own folder; every package resolves the same workspace, so they share every dependency's build.
+      members = (builtins.fromTOML (builtins.readFile (raw "Cargo.toml"))).workspace.members;
+      checkout = pkgs.fetchgit {
+        url = "https://github.com/dimensionalOS/dimos.git";
+        rev = pin.commit;
+        hash = pin.members;
+        sparseCheckout = members ++ [ "native/rust" "dimos/messages" ];
+      };
+      workspace = pkgs.runCommand "dimos-rust-workspace" { } (''
+        cp -r ${checkout} $out && chmod -R u+w $out
+        ${lib.concatMapStrings (file: "cp ${raw file} $out/${file}\n") [ "Cargo.toml" "Cargo.lock" "crate-hashes.json" ]}
+      '' + lib.concatMapStrings (crate: ''
+        rm -rf $out/dimos/packages/${path}/${crate} && cp -r ${src + "/${crate}"} $out/dimos/packages/${path}/${crate}
+      '') rust);
+      crates = import (workspace + "/native/rust/default.nix") { inherit system; };
+      # a crate's crate.nix `systems`, read without building anything
+      builtHere = crate: builtins.elem system ((lib.optionalAttrs (builtins.pathExists (src + "/${crate}/crate.nix"))
+        (import (src + "/${crate}/crate.nix") { inherit pkgs lib system; inputs = { }; source = _: { }; })).systems or [ system ]);
+      ownCrates = lib.listToAttrs (lib.concatLists (lib.zipListsWith
+        (crate: manifest: lib.optional (builtHere crate) (lib.nameValuePair manifest.package.name crates.${manifest.package.name}))
+        rust manifests));
+
+      # Python: setuptools from the package's pyproject.toml, dependencies by pyproject-nix's reading of it.
+      python = pkgs.python313;
+      environ = pyproject-nix.lib.pep508.mkEnviron python;
+      uvLock = builtins.fromTOML (builtins.readFile (raw "uv.lock"));
+      platform = {
+        aarch64-darwin = "macosx_[0-9_]+_(arm64|universal2)";
+        x86_64-darwin = "macosx_[0-9_]+_(x86_64|universal2)";
+        aarch64-linux = "manylinux[0-9_]*_aarch64.*";
+        x86_64-linux = "manylinux[0-9_]*_x86_64.*";
+      }.${system};
+      tag = "cp${lib.replaceStrings [ "." ] [ "" ] python.pythonVersion}";
+      fits = wheel: builtins.match ".*-(${tag}-(${tag}|none|abi3)|py3-none)-(any|${platform})\\.whl" (baseNameOf wheel.url) != null;
+      # uv.lock's newest wheel for this system
+      fromLock = name:
+        let
+          entry = lib.last (lib.sort (a: b: lib.versionOlder a.version b.version)
+            (lib.filter (package: package.name == name && lib.any fits (package.wheels or [ ])) uvLock.package));
+          wheel = lib.findFirst fits null entry.wheels;
+        in
+        python.pkgs.buildPythonPackage {
+          pname = name;
+          inherit (entry) version;
+          format = "wheel";
+          src = pkgs.fetchurl { inherit (wheel) url; sha256 = lib.removePrefix "sha256:" wheel.hash; };
+          dependencies = map (dep: available.${dep.name})
+            (lib.filter (dep: !(dep ? marker) || pyproject-nix.lib.pep508.evalMarkers environ (pyproject-nix.lib.pep508.parseMarkers dep.marker)) (entry.dependencies or [ ]));
+          nativeBuildInputs = lib.optional pkgs.stdenv.isLinux pkgs.autoPatchelfHook;
+          buildInputs = lib.optional pkgs.stdenv.isLinux pkgs.stdenv.cc.cc.lib;
+        };
+      # nixpkgs' python packages, but: dimos-* from the sibling flakes, MuJoCo 4 from uv.lock's wheels (nixpkgs' is 3.4, broken on darwin),
+      # and dimos itself left out: it comes from the environment the package is installed into
+      available = python.pkgs
+        // lib.listToAttrs (map (flake: let p = flake.legacyPackages.${system}.dimos.python; in lib.nameValuePair p.pname p) siblings)
+        // lib.genAttrs [ "mujoco" "mujoco-core" "mujoco-studio" "mujoco-studio-wasm" "mujoco-usd" "newton-usd-schemas" ] fromLock
+        // { usd-core = python.pkgs.openusd; }
+        // lib.genAttrs ([ "dimos" ] ++ skip) (_: null);
+
+      lcmgen = lcm.packages.${system}.lcmgen;
+      generate = out: files: "lcm-gen --python --ppath ${out} ${lib.concatStringsSep " " files}";
+      # the package as it sits in the repository, since its pyproject.toml finds its code from the repository root
+      tree = pkgs.runCommand "${pyproject.project.name}-tree" { nativeBuildInputs = [ lcmgen ]; } (''
+        mkdir -p $out/dimos/packages/${path}
+        cp -r ${builtins.path { path = src; name = "${pyproject.project.name}-source"; }}/. $out/dimos/packages/${path}/
+        chmod -R u+w $out
+      '' + lib.optionalString (messages != [ ]) ''
+        cd $out/dimos/packages/${path}
+        ${generate "." (map (message: "${message.package}/${message.name}.lcm") lcmFiles)}
+        # lcm-gen wrote the python setup.py generates with the repository's generator
+        echo 'from setuptools import setup; setup()' > setup.py
+      '');
+      project = pyproject-nix.lib.project.loadPyproject { projectRoot = src; };
+      attrs = project.renderers.buildPythonPackage { inherit python; pythonPackages = available; };
+      distribution = python.pkgs.buildPythonPackage (attrs // {
+        src = tree;
+        postUnpack = "sourceRoot=$sourceRoot/dimos/packages/${path}";
+        dependencies = lib.filter (dep: dep != null) attrs.dependencies;
+        # dimos is required at a version no nix package has (see `available`)
+        dontCheckRuntimeDeps = true;
+      });
+
+      message = m: pkgs.runCommand "${m.package}-${m.name}" { nativeBuildInputs = [ lcmgen ]; } ''
+        mkdir -p $out/lcm/${m.package} && cp ${m.file} $out/lcm/${m.package}/${m.name}.lcm
+        ${generate "$out/python" [ "$out/lcm/${m.package}/${m.name}.lcm" ]} --cpp --cpp-hpath $out/cpp
+      '';
+      childOutputs = map (flake: flake.legacyPackages.${system}.dimos) children;
+    in
+    {
+      dimos = {
+        python = distribution;
+        modules = lib.foldl' (all: child: all // child.modules) { } childOutputs
+          // lib.mapAttrs (_: target: if native ? ${target} then ownCrates.${native.${target}} else distribution)
+          (lib.filterAttrs (_: target: !(native ? ${target}) || ownCrates ? ${native.${target}}) entryPoints);
+        messages = lib.foldl' (all: child: all // child.messages) { } childOutputs
+          // lib.listToAttrs (map (m: lib.nameValuePair m.name (message m)) lcmFiles);
+      };
+    };
+  perSystem = lib.genAttrs systems outputsFor;
+in
+{
+  legacyPackages = perSystem;
+  packages = lib.mapAttrs (_: outputs: { default = outputs.dimos.python; }) perSystem;
+}
