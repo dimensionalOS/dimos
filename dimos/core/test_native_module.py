@@ -51,6 +51,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
+from dimos.protocol.encode.cbor import TAG_TUPLE
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
@@ -458,6 +459,7 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
         "start": address("gain/start"),
         "stop": address("gain/stop"),
         "register": {"channel": None, "kind": "module", "name": "gain"},
+        "tuple_tag": TAG_TUPLE,
     }
 
 

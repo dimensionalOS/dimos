@@ -64,6 +64,7 @@ from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, session_config
 from dimos.native_python.process import NativeProcess, rpc_names
+from dimos.protocol.encode.cbor import TAG_TUPLE
 from dimos.protocol.service.lcmservice import LCMConfig, default_lcm_url
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
@@ -490,6 +491,8 @@ class NativeModule(Module):
         if self._sends_the_launch_line:
             section["start"] = address("start")
             section["stop"] = address("stop")
+            # How dimos tags a tuple in a call's arguments, for a process that can't import dimos.
+            section["tuple_tag"] = TAG_TUPLE
             section["register"] = {
                 "channel": self._register_channel,
                 "kind": MODULE_REGISTRATION_KIND,
