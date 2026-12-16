@@ -89,6 +89,15 @@ usd = [
     "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 
+# What only core's tests need. The test tools of every package are the root group `test-tools`.
+[dependency-groups]
+tests = [
+    # The backends with wheels on every platform.
+    "dimos-core[webrtc,usd,xacro]==0.1.0",
+    # utils/data.py imports it for an hf:// model. Core does not require it.
+    "huggingface-hub",
+]
+
 [project.scripts]
 dimos = "dimos.cli.entry:main"
 lcmspy = "dimos.cli.spy.run_spy:lcm_main"
@@ -150,7 +159,6 @@ DEP001 = [
     "pytest_mock",
     "requests_mock",
     "traitlets",
-    "huggingface_hub",
     "mujoco",
     "pinocchio",
     "pydrake",
@@ -170,13 +178,16 @@ DEP003 = [
     "pytest_mock",
     "requests_mock",
     "traitlets",
-    "huggingface_hub",
     "mujoco",
     "pinocchio",
     "pydrake",
     "rerun",
     "torch",
     "watchdog",
+]
+# Optional too, and declared for the tests alone, in the `tests` group.
+DEP004 = [
+    "huggingface_hub",
 ]
 
 [tool.deptry.package_module_name_map]

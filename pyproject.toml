@@ -429,10 +429,10 @@ project-deps = [
     "can-motor-control==0.0.12",
 ]
 
-tests = [
-    "dimos-cdrgen==0.1.0",
-    "build>=1.2.2",
-    # Test runner
+# What the tests of every package run with: pytest, its plug-ins and what the root
+# conftest.py imports. The job that tests one package alone installs only this group next to
+# the package (docs/development/packages.md).
+test-tools = [
     "pytest==8.3.5",
     "pytest-asyncio==1.4.0",
     "pytest-mock==3.15.0",
@@ -444,10 +444,17 @@ tests = [
     "pytest-rerunfailures>=15.0",
     "coverage>=7.0",
     "requests-mock==1.12.1",
-    "click>=8.3",  # click.testing in cli tests
-    "pexpect>=4.9; sys_platform != 'win32'",
+    "python-dotenv",  # conftest.py
     "tqdm>=4.67",  # conftest.py
     "traitlets>=5.14",  # IPython config in rpc/sdk tests
+]
+
+tests = [
+    {include-group = "test-tools"},
+    "dimos-cdrgen==0.1.0",
+    "build>=1.2.2",
+    "click>=8.3",  # click.testing in cli tests
+    "pexpect>=4.9; sys_platform != 'win32'",
 
     # Misc dev tools
     "pre_commit==4.2.0",
