@@ -44,7 +44,9 @@ CASE_ID = "xarm_policy_pick_cylinder"
 
 
 @pytest.fixture
-def untrained_checkpoint(tmp_path: Path) -> Path:
+def untrained_checkpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # The e2e job turns syncing off for the root project; the LeRobot project must still install.
+    monkeypatch.setenv("UV_NO_SYNC", "0")
     checkpoint = tmp_path / "checkpoint"
     subprocess.run(
         isolated_python_run_command(

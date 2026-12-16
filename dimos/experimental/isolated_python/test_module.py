@@ -154,14 +154,12 @@ def test_runtime_environment_uses_project_specific_cache(project, tmp_path, monk
     monkeypatch.setenv("VIRTUAL_ENV", "/parent/.venv")
     monkeypatch.setenv("UV_PYTHON", "3.10")
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/parent/.venv")
-    monkeypatch.setenv("UV_NO_SYNC", "1")
     monkeypatch.setattr("dimos.experimental.isolated_python.module.CACHE_DIR", tmp_path / "cache")
     module = Contract(extra_env={"EXAMPLE_SETTING": "configured"})
     try:
         env = module._runtime_env()
         assert "VIRTUAL_ENV" not in env
         assert "UV_PYTHON" not in env
-        assert "UV_NO_SYNC" not in env
         assert Path(env["UV_PROJECT_ENVIRONMENT"]).is_relative_to(tmp_path / "cache")
         assert module._runtime_env()["UV_PROJECT_ENVIRONMENT"] == env["UV_PROJECT_ENVIRONMENT"]
         other = tmp_path / "native/python/other"
