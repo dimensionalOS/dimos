@@ -184,14 +184,19 @@ def srgb_bytes(linear: NDArray[np.float32]) -> NDArray[np.uint8]:
 _AGX = Path(__file__).parent / "assets" / "agx_base_srgb.npz"
 
 
-@functools.cache
-def _agx_base() -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]]:
-    """Blender's "AgX Base sRGB" LUT (57^3, [r, g, b] -> Rec.1886 code value), its Linear Rec.709 -> E-Gamut matrix and lg2 range."""
+def agx_tables() -> Path:
+    """The .npz of Blender's "AgX Base sRGB" LUT (lut: 57^3 [r, g, b] -> Rec.1886 code value at 16 bits), its Linear Rec.709 -> E-Gamut matrix (rec709_to_egamut) and lg2 range (log2_range)."""
     from dimos.utils.usd_utils.lfs import pull_lfs_files
 
     # A clone that skips LFS smudging has the LUT as a pointer.
     pull_lfs_files([_AGX])
-    stored = np.load(_AGX)
+    return _AGX
+
+
+@functools.cache
+def _agx_base() -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]]:
+    """Blender's "AgX Base sRGB" LUT (57^3, [r, g, b] -> Rec.1886 code value), its Linear Rec.709 -> E-Gamut matrix and lg2 range."""
+    stored = np.load(agx_tables())
     return (
         stored["lut"].astype(np.float32) / np.float32(65535),
         stored["rec709_to_egamut"].astype(np.float32),

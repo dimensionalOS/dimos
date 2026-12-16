@@ -12,24 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A simulated camera on any mount: a MuJoCo camera drawn with the stage's tone curve, sending what a real camera sends."""
+"""A simulated camera on any mount: the native sim2_camera (./rust) draws the world's USD from its optical frame and sends what a real camera sends."""
 
-import asyncio
-from collections.abc import Coroutine
 import math
 from typing import Any
 
-import numpy as np
-from numpy.typing import NDArray
 from pydantic import model_validator
 
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
-from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
-from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
-from dimos.packages.sim2.protocols.sim import SimSensorConfig
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.packages.sim2.modules.camera.native import NativeCamera, NativeCameraConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.spec import perception
 
@@ -70,7 +63,8 @@ def Xform "sim_camera" {{
 """)
 
 
-class SimCameraConfig(SimSensorConfig):
+class SimCameraConfig(NativeCameraConfig):
+    executable: str = "result/bin/sim2_camera"
     # Its body's mass and size (x, y, z: depth, width, height), a RealSense D435's; its housing collides, as a real one would.
     mass_kg: float = 0.072
     size_m: tuple[float, float, float] = (0.025, 0.09, 0.025)
@@ -97,13 +91,12 @@ class SimCameraConfig(SimSensorConfig):
     # Its vertical field of view, in degrees.
     fovy: float = 60.0
     rate_hz: float = 10.0
-    # Its frames are drawn on this many views at once (each its own render process on macOS), so one draws while another is tone mapped.
-    views: int = 4
-    # Shadows, multisampling, reflections, sky, textures, tone curve and headlight.
-    render: RenderQuality = RenderQuality()
+
+    def to_config_dict(self) -> dict[str, Any]:
+        return {"camera": self.camera(self.width, self.height, self.fovy, self.rate_hz)}
 
 
-class SimCamera(ViewSensor, perception.Camera):
+class SimCamera(NativeCamera, perception.Camera):
     """A camera on its mount, sending what a real camera module sends: color images and their camera_info, in its optical frame."""
 
     config: SimCameraConfig
@@ -115,11 +108,8 @@ class SimCamera(ViewSensor, perception.Camera):
         """Its optical frame (z forward, x right, y down), which its images and camera_info are in."""
         return self.tf_frames["camera_optical"]
 
-    def loops(self) -> list[Coroutine[Any, Any, None]]:
-        return [self._capture()]
-
     def lens(self) -> CameraInfo:
-        """Its pinhole lens: square pixels, ``fovy`` tall, centred, no distortion."""
+        """Its pinhole lens: square pixels, ``fovy`` tall, centred, no distortion (what the native camera sends)."""
         config = self.config
         focal = config.height / 2 / math.tan(math.radians(config.fovy) / 2)
         cx, cy = config.width / 2, config.height / 2
@@ -133,33 +123,3 @@ class SimCamera(ViewSensor, perception.Camera):
             P=[focal, 0.0, cx, 0.0, 0.0, focal, cy, 0.0, 0.0, 0.0, 1.0, 0.0],
             frame_id=self.optical_frame_id,
         )
-
-    async def _capture(self) -> None:
-        config, optical = self.config, self.optical_frame_id
-        lens = self.lens()
-        # The world it views is composed once the sim runs, which its first frame says.
-        await self._world.ready()
-        mount = SensorMount("camera", optical, optical, config.fovy)
-        view = await asyncio.to_thread(self.open_view, mount, config.render)
-        drawers = [view.twin() for _ in range(config.views)]
-        try:
-            await self.film(
-                drawers,
-                optical,
-                config.width,
-                config.height,
-                config.rate_hz,
-                config.stamp_tolerance,
-                lambda rgb, stamp: self._publish_frame(lens, rgb, stamp),
-            )
-        finally:
-            for drawer in drawers:
-                drawer.close()
-            view.close()
-
-    def _publish_frame(self, lens: CameraInfo, rgb: NDArray[np.uint8], stamp: float) -> None:
-        self.color_image.publish(
-            Image(data=rgb, format=ImageFormat.RGB, frame_id=lens.frame_id, ts=stamp)
-        )
-        self.camera_info.publish(lens.with_ts(stamp))
-        self.publish_moving_tf(stamp)

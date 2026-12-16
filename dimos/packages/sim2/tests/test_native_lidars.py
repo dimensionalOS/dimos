@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The native lidars (sim2_lidar, sim2_l1) run against a real MuJoCo world stepping beside them: the toy dog standing in the test room, the sensor on one of its mounts."""
+"""The native lidars (sim2_lidar, sim2_l1) and cameras (test_native_cameras.py) run against a real MuJoCo world stepping beside them: the toy dog standing in the test room, the sensor on one of its mounts."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -93,6 +93,7 @@ def _run(sensor: Any, world_usd: str, *, off_wall_s: float = 0.0, neck: float = 
     from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
     from dimos.packages.sim2.modules.mujoco.test_backend import PACING
     from dimos.packages.sim2.modules.mujoco.world_shapes import SHAPES
+    from dimos.packages.sim2.protocols.scene import layer_file
     from dimos.packages.sim2.protocols.sim import (
         GRAVITY,
         ODOM_FRAME,
@@ -149,7 +150,9 @@ def _run(sensor: Any, world_usd: str, *, off_wall_s: float = 0.0, neck: float = 
         while not run.frames:
             time.sleep(physics.timestep)
         snapshot = world.snapshot()
-        if "imu" in sensor.outputs:
+        if "camera_info" in sensor.outputs:
+            sensor.load_world(snapshot, str(layer_file(world_usd, "test-world")))
+        elif "imu" in sensor.outputs:
             sensor.load_world(snapshot, *physics.frame_on_body(sensor.imu_frame_id))
         else:
             sensor.load_world(snapshot, *rider_odometry(world_usd, snapshot, sensor.frame_id))

@@ -3,14 +3,14 @@
 
   inputs = {
     lib.url = "path:../../../nix";
-    dimos-sim2-view-sensor.url = "path:../../../sim2/modules/view_sensor";
-    dimos-sim2-view-sensor.inputs.lib.follows = "lib";
+    dimos-sim2-camera.url = "path:../../../sim2/modules/camera";
+    dimos-sim2-camera.inputs.lib.follows = "lib";
   };
 
-  outputs = { lib, dimos-sim2-view-sensor, ... }: lib.lib.package {
+  outputs = { lib, dimos-sim2-camera, ... }: lib.lib.package {
     src = ./.;
     path = "m20/modules/rockchip_h264";
     rust = [ "rust" ];
-    siblings = [ dimos-sim2-view-sensor ];
+    siblings = [ dimos-sim2-camera ];
   };
 }

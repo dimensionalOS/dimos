@@ -10,6 +10,7 @@
   outputs = { lib, dimos-sim2-view-sensor, ... }: lib.lib.package {
     src = ./.;
     path = "sim2/modules/camera";
+    rust = [ "rust" ];
     siblings = [ dimos-sim2-view-sensor ];
   };
 }

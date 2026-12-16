@@ -3626,13 +3626,13 @@ version = "0.0.17"
 source = { editable = "dimos/packages/m20/modules/rockchip_h264" }
 dependencies = [
     { name = "dimos" },
-    { name = "dimos-sim2-view-sensor" },
+    { name = "dimos-sim2-camera" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "dimos", specifier = "==0.0.17" },
-    { name = "dimos-sim2-view-sensor" },
+    { name = "dimos-sim2-camera" },
 ]
 
 [[package]]
