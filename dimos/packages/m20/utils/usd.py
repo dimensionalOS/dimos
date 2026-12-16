@@ -69,9 +69,10 @@ def _mount_matrix(mount: Mount) -> NDArray[np.float64]:
     return np.asarray(np.linalg.inv(base) @ at, dtype=np.float64)
 
 
-def _device_matrix(mount: Mount, usd_path: Path, frame: str) -> NDArray[np.float64]:
-    """Where ``frame`` of the device USD at ``usd_path`` sits in base_link when its top frame is on ``mount``."""
+def _device_matrix(mount: Mount, usd_path: Path, frame: str | None = None) -> NDArray[np.float64]:
+    """Where ``frame`` (default: its root link) of the device USD at ``usd_path`` sits in base_link when its top frame is on ``mount``."""
     usd = UsdModel.from_file(usd_path)
+    frame = frame or usd.root_link
     top, at = (usd_frame_pose(usd.usd, path, usd.asset_root) for path in (usd.top_frame, frame))
     return np.asarray(_mount_matrix(mount) @ np.linalg.inv(top) @ at, dtype=np.float64)
 
@@ -102,13 +103,13 @@ def airy_pose(
     mount: Mount,
 ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
     """Where the frame of the Airy on ``mount`` sits in base_link: x, y, z (m) and roll, pitch, yaw (rad, applied z then y then x)."""
-    return _xyz_rpy(_device_matrix(mount, AIRY_USD_PATH, AIRY_FRAMES["lidar_link"]))
+    return _xyz_rpy(_device_matrix(mount, AIRY_USD_PATH))
 
 
 @cache
 def imu_position() -> tuple[float, float, float]:
     """Where the Yesense's frame sits in base_link (m); its mount holds it unturned."""
-    return _xyz_rpy(_device_matrix(M20_MOUNTS.imu, YESENSE_USD_PATH, YESENSE_FRAMES["imu_link"]))[0]
+    return _xyz_rpy(_device_matrix(M20_MOUNTS.imu, YESENSE_USD_PATH))[0]
 
 
 @cache
@@ -118,8 +119,6 @@ def camera_pose(side: str) -> tuple[tuple[float, float, float], float]:
         M20_MOUNTS.cameras, CAMERAS_USD_PATH, CAMERAS_FRAMES[f"{side}_camera_optical"]
     )
     forward, right = optical[:3, 2], optical[:3, 0]
-    if not (
-        math.isclose(forward[2], 0.0, abs_tol=1e-6) and math.isclose(right[2], 0.0, abs_tol=1e-6)
-    ):
+    if not np.allclose((forward[2], right[2]), 0.0):
         raise ValueError(f"the {side} camera is tilted, but its driver turns it only about z")
     return _xyz_rpy(optical)[0], math.atan2(float(forward[1]), float(forward[0]))
