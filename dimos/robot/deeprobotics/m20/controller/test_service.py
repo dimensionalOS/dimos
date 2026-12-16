@@ -21,6 +21,7 @@ from typing import Any, get_type_hints
 import uuid
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.core.transport import ZenohTransport
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -73,10 +74,15 @@ def _wait_matched(transport: ZenohTransport[Any]) -> None:
     """Block until a subscriber on transport's key is declared, so the next publish is not lost."""
     transport.start()
     matched = threading.Event()
-    probe = transport.zenoh.session.declare_publisher(transport.channel)
-    listener = probe.declare_matching_listener(lambda status: status.matching and matched.set())
-    if probe.matching_status.matching:
-        matched.set()
+    # the stubs type matching_status as a bool; it is a MatchingStatus
+    probe: Any = transport.zenoh.session.declare_publisher(transport.channel)
+
+    def on_status(status: Any) -> None:
+        if status.matching:
+            matched.set()
+
+    listener = probe.declare_matching_listener(on_status)
+    on_status(probe.matching_status)
     matched.wait()
     listener.undeclare()
     probe.undeclare()
@@ -117,7 +123,7 @@ class _FakeService:
 
     def __init__(self) -> None:
         inputs, outputs = ports()
-        self.transports = {
+        self.transports: dict[str, ZenohTransport[Any]] = {
             name: ZenohTransport(service.SERVICE_PREFIX + name, t)
             for name, t in {**inputs, **outputs}.items()
         }
@@ -158,7 +164,7 @@ def _start_client(run: dict[str, ZenohTransport[Any]]) -> M20ControllerClient:
 
 
 def test_a_run_stopping_leaves_the_controller_holding_and_the_next_run_reconnects(
-    fake_service: _FakeService, mocker
+    fake_service: _FakeService, mocker: MockerFixture
 ) -> None:
     joints = JointState(name=["fl_hipx"], position=[0.1])
     walking = Twist(Vector3(0.3, 0.0, 0.0), Vector3(0.0, 0.0, 0.0))
