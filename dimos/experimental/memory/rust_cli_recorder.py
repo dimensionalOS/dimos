@@ -136,7 +136,15 @@ def make_plan(transports: dict[tuple[str, type], Any]) -> RustRecordingPlan:
                 port=port,
                 name=name,
                 payload_type=f"{payload_type.__module__}.{payload_type.__qualname__}",
-                codec="jpeg" if issubclass(payload_type, Image) else "lcm",
+                # The CLI plans codecs before the first frame. Depth is
+                # metric data and shares its message type with color.
+                codec=(
+                    "lz4+lcm"
+                    if issubclass(payload_type, Image) and "depth" in name.lower().split("_")
+                    else "jpeg"
+                    if issubclass(payload_type, Image)
+                    else "lcm"
+                ),
             )
         )
         topics[port] = transport.channel

@@ -22,7 +22,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from reactivex import operators as ops
 from reactivex.disposable import Disposable
 
@@ -220,6 +220,15 @@ class RecorderConfig(MemoryModuleConfig):
     stream_codecs: dict[str, str] = Field(default_factory=dict)
     # Port names that inherently have no pose to anchor (command streams, etc.).
     poseless_streams: list[str] = Field(default_factory=list)
+    # Opt in only for small messages on isolated receivers with bounded buffering.
+    # An inline append can block its subscriber until the store accepts the write.
+    inline_streams: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_inline_streams(self) -> RecorderConfig:
+        if set(self.inline_streams) - set(self.poseless_streams):
+            raise ValueError("Inline recording requires poseless streams")
+        return self
 
 
 PoseSetter = Callable[[Any], "Awaitable[Pose | None]"]
@@ -357,15 +366,12 @@ class Recorder(MemoryModule):
         already in world coords) fall back to ``config.default_frame_id`` —
         so every observation gets a robot-pose anchor when tf is publishing.
 
-        Each port is recorded by an async callback dispatched on the module's
-        event loop via :meth:`process_observable`, which serialises invocations
-        and registers the subscription for cleanup on stop().
+        Default dispatch serialises callbacks on the event loop, keeping
+        the latest pending message. Selected poseless ports append directly
+        on their receiver, so a busy event loop cannot merge command bursts.
         """
 
-        async def on_msg(stamped: tuple[float, Any]) -> None:
-            recv_ts, msg = stamped
-            ts = self._resolve_ts(name, msg)
-            pose = await self._resolve_pose(name, msg, ts)
+        def append(msg: Any, ts: float, recv_ts: float, pose: Pose | None) -> None:
             with self._recording_lock:
                 if self._recording_stopped:
                     return
@@ -377,6 +383,20 @@ class Recorder(MemoryModule):
                         getattr(msg, "ts", None),
                     )
                 stream.append(msg, ts=ts, pose=pose, tags={"reception_ts": recv_ts})
+
+        if name in self.config.inline_streams:
+
+            def on_receive(msg: Any) -> None:
+                recv_ts = time.time()
+                append(msg, self._resolve_ts(name, msg), recv_ts, None)
+
+            self.register_disposable(Disposable(input_topic.subscribe(on_receive)))
+            return
+
+        async def on_msg(stamped: tuple[float, Any]) -> None:
+            recv_ts, msg = stamped
+            ts = self._resolve_ts(name, msg)
+            append(msg, ts, recv_ts, await self._resolve_pose(name, msg, ts))
 
         # Stamp arrival time before the coalescing dispatch queue.
         stamped = input_topic.pure_observable().pipe(ops.map(lambda msg: (time.time(), msg)))
