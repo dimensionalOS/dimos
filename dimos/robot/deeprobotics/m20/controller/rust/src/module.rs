@@ -192,10 +192,13 @@ pub struct M20Controller {
     shared: Arc<Shared>,
     thread: Option<std::thread::JoinHandle<()>>,
     // the on-change outputs' latest values, re-sent on state_request
-    on_change: Option<(
-        watch::Sender<Option<std_msgs::String>>,
-        watch::Sender<Option<Float32>>,
-    )>,
+    on_change: Option<OnChange>,
+}
+
+/// The outputs published only on change, held so a joining client can have them again.
+struct OnChange {
+    dock_status: watch::Sender<Option<std_msgs::String>>,
+    body_height: watch::Sender<Option<Float32>>,
 }
 
 /// Between the module's handlers and the 1 kHz loop.
@@ -442,7 +445,10 @@ impl M20Controller {
         forward(dock_status_rx, self.dock_state.clone(), "dock_state");
         let (body_height, body_height_rx) = watch::channel(None::<Float32>);
         forward(body_height_rx, self.body_height.clone(), "body_height");
-        self.on_change = Some((dock_status.clone(), body_height.clone()));
+        self.on_change = Some(OnChange {
+            dock_status: dock_status.clone(),
+            body_height: body_height.clone(),
+        });
         let (full_status, full_status_rx) = watch::channel(None::<std_msgs::String>);
         forward(
             full_status_rx,
@@ -651,7 +657,11 @@ impl M20Controller {
     }
 
     async fn on_state_request(&mut self, _msg: std_msgs::String) {
-        if let Some((dock_status, body_height)) = &self.on_change {
+        if let Some(OnChange {
+            dock_status,
+            body_height,
+        }) = &self.on_change
+        {
             // send_modify marks each changed, so its forwarding task publishes the value it holds
             dock_status.send_modify(|_| {});
             body_height.send_modify(|_| {});
