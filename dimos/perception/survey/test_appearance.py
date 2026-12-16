@@ -16,7 +16,13 @@
 import numpy as np
 import pytest
 
-from dimos.perception.survey.appearance import Swatch, sample_surface, texture
+from dimos.perception.survey.appearance import (
+    Observation,
+    Swatch,
+    sample_surface,
+    sample_surfaces,
+    texture,
+)
 from dimos.perception.survey.landmarks import CameraView
 
 
@@ -118,3 +124,48 @@ def test_repeated_material_uses_only_observations_and_reports_actual_scale(swatc
     assert tile.shape == (11, 16, 3)
     assert np.all(tile == 87)
     assert mask.shape == visible.shape and np.all(mask[~visible] == 0)
+
+
+def test_shared_views_are_captured_once_and_each_surface_keeps_its_own_image_order(
+    swatch: Swatch,
+) -> None:
+    lens = CameraView(
+        center=(0, 0, 0),
+        camera_from_world=np.eye(3).tolist(),
+        intrinsics=(16, 8, 8, 0),
+        width=16,
+        height=16,
+    )
+    visits: list[str] = []
+
+    def observe(name: str) -> Observation:
+        visits.append(name)
+        return (
+            lens,
+            np.full((16, 16, 3), ord(name), np.uint8),
+            np.ones((16, 16), bool),
+            np.full((16, 16), 1 if name == "b" else 2, np.float32),
+        )
+
+    swatches = {
+        "whole": swatch,
+        "corner": swatch.model_copy(
+            update={
+                "images": ("c", "b", "a"),
+                "right": (1.0, 0.0, 0.0),
+                "down": (0.0, 1.0, 0.0),
+                "width": 8,
+            }
+        ),
+        "overlap": swatch.model_copy(update={"images": ("b", "c")}),
+    }
+
+    patches = dict(sample_surfaces(swatches, observe))
+
+    assert visits == ["a", "b", "c"]
+    assert list(patches) == list(swatches)
+    for k, recipe in swatches.items():
+        for source, (rgb, visible) in zip(recipe.images, patches[k], strict=True):
+            assert rgb.shape == (recipe.width, recipe.width, 3)
+            np.testing.assert_array_equal(rgb, ord(source))
+            np.testing.assert_array_equal(visible, source != "b")

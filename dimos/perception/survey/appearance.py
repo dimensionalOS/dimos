@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import cv2
@@ -26,6 +27,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
 
 from dimos.perception.survey.landmarks import CameraView, Vec3
+
+Sample = tuple[NDArray[np.uint8], NDArray[np.bool_]]
+Observation = tuple[CameraView, NDArray[np.uint8], NDArray[np.bool_], NDArray[np.float32]]
 
 
 class Swatch(BaseModel):
@@ -68,7 +72,7 @@ def sample_surface(
     photo: NDArray[np.uint8],
     valid: NDArray[np.bool_],
     depth: NDArray[np.float32],
-) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
+) -> Sample:
     """Only sample the visible front of the plane. Depth is rendered optical Z in metres."""
     if (
         depth.shape != (view.height, view.width)
@@ -108,6 +112,25 @@ def sample_surface(
         & (np.abs(plane_depth - observed_depth) <= swatch.tolerance_m)
     )
     return np.asarray(pixels, dtype=np.uint8), np.asarray(visible, dtype=bool)
+
+
+def sample_surfaces(
+    swatches: dict[str, Swatch], observe: Callable[[str], Observation]
+) -> Iterator[tuple[str, list[Sample]]]:
+    """Read each calibrated view once. Retain only the crops still needed by another finish."""
+    requests: dict[str, list[str]] = {}
+    for key, swatch in swatches.items():
+        for name in swatch.images:
+            requests.setdefault(name, []).append(key)
+
+    crops: dict[tuple[str, str], Sample] = {}
+    for key, swatch in swatches.items():
+        for name in swatch.images:
+            if name in requests:
+                observation = observe(name)
+                for target in requests.pop(name):
+                    crops[target, name] = sample_surface(swatches[target], *observation)
+        yield key, [crops.pop((key, name)) for name in swatch.images]
 
 
 def linear_rgb(srgb: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -189,7 +212,7 @@ def _periodic(image: NDArray[np.float32]) -> NDArray[np.float32]:
 
 
 def texture(
-    swatch: Swatch, samples: list[tuple[NDArray[np.uint8], NDArray[np.bool_]]]
+    swatch: Swatch, samples: list[Sample]
 ) -> tuple[NDArray[np.uint8], NDArray[np.uint8], dict[str, Any]]:
     """Combine visible observations. Return an independent mask for measured texels."""
     if len(samples) != len(swatch.images):

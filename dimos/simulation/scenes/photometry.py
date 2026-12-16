@@ -34,7 +34,13 @@ from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.perception.survey.appearance import Swatch, linear_rgb, sample_surface, texture
+from dimos.perception.survey.appearance import (
+    Observation,
+    Swatch,
+    linear_rgb,
+    sample_surfaces,
+    texture,
+)
 from dimos.perception.survey.calibration import DepthSet, PhotoSet
 from dimos.perception.survey.depth import compare_depth
 from dimos.perception.survey.landmarks import CameraView
@@ -358,14 +364,15 @@ def bake_surfaces(
     results: dict[str, Any] = {}
     output.mkdir(parents=True, exist_ok=False)
     with photo_camera(scene, photos.views[photos.fit[0]]) as render:
-        for key, swatch in swatches.items():
-            samples = []
-            for name in swatch.images:
-                view = photos.views[name]
-                photo, valid = rectify(_frame_pixels(folder, frames[name], view), view)
-                _, depth = render(view)
-                samples.append(sample_surface(swatch, view, photo, valid, depth))
-            image, mask, results[key] = texture(swatch, samples)
+
+        def observe(name: str) -> Observation:
+            view = photos.views[name]
+            photo, valid = rectify(_frame_pixels(folder, frames[name], view), view)
+            _, depth = render(view)
+            return view, photo, valid, depth
+
+        for key, samples in sample_surfaces(swatches, observe):
+            image, mask, results[key] = texture(swatches[key], samples)
             if not cv2.imwrite(str(output / f"{key}.png"), image[:, :, ::-1]) or not cv2.imwrite(
                 str(output / f"{key}.observed.png"), mask
             ):
