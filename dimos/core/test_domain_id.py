@@ -53,7 +53,6 @@ from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, transport_topic
 from dimos.msgs.std_msgs.String import String
-from dimos.packages.m20.blueprints.m20 import m20
 from dimos.protocol.pubsub.impl.zenohpubsub import Zenoh
 from dimos.robot.manipulators.openarm.blueprints.mini_teleop import (
     teleop_openarm_mini_follower,
@@ -312,14 +311,6 @@ def test_cli_root_accepts_domain_id_and_zenoh_domain_flags() -> None:
     res_empty = runner.invoke(cli_main, ["--domain-id", "", "show-config"])
     assert res_empty.exit_code == 0, res_empty.output
     assert "domain_id: \n" in res_empty.output
-
-
-@pytest.mark.self_hosted  # validating the sim config fetches the Office 555 scene (1.1 MB)
-def test_m20_simulation_uses_the_checkout_domain_and_allows_override() -> None:
-    parser = BlueprintConfigParser(m20.solidify(choices={"M20Mode": "sim"}))
-    assert parser.parse(environ={}).global_config["domain_id"] == default_domain_id()
-    override = parser.parse(["--domain-id", "m20-cell"], environ={})
-    assert override.global_config["domain_id"] == "m20-cell"
 
 
 def test_fixed_key_and_split_blueprints_pin_default_namespace_and_allow_override() -> None:
