@@ -71,6 +71,12 @@ pub struct Encode {
     pub sick_windows: u32,
     /// V4L2 capture buffers (rust encoder)
     pub capture_buffers: u32,
+    /// encoder peak bitrate as a multiple of `bitrate_bps`
+    pub peak_bitrate_ratio: f64,
+    /// seconds of frames in a row failing to transcode before the stream reopens
+    pub failed_frames_s: f64,
+    /// bytes per read of the gstreamer pipeline's output
+    pub read_chunk_bytes: usize,
     pub encoder: Encoder,
     /// Undistort each frame before encoding (rust encoder only): the raw camera at `width` x `height`, and how
     pub deskew: Option<(
@@ -139,7 +145,10 @@ fn pipeline_args(camera: &Camera, encode: &Encode) -> Vec<String> {
         "mpph264enc",
         "rc-mode=cbr",
         &format!("bps={}", encode.bitrate_bps),
-        &format!("bps-max={}", encode.bitrate_bps * 5 / 4),
+        &format!(
+            "bps-max={}",
+            (f64::from(encode.bitrate_bps) * encode.peak_bitrate_ratio).round() as u64
+        ),
         &format!("gop={}", encode.gop),
         "!",
         "h264parse",
@@ -172,9 +181,9 @@ async fn stream(camera: &Camera, encode: &Encode, stall: Duration, stats: Durati
     }
 }
 
-/// Consecutive failed transcodes before the stream is reopened: one bad JPEG is skipped, a second's worth means it is stuck.
+/// Consecutive failed transcodes before the stream is reopened: one bad JPEG is skipped, failed_frames_s of them means it is stuck.
 fn failed_frames_limit(encode: &Encode) -> u32 {
-    encode.fps.max(1)
+    ((f64::from(encode.fps) * encode.failed_frames_s).ceil() as u32).max(1)
 }
 
 async fn stream_rust(
@@ -268,11 +277,12 @@ async fn stream_gstreamer(
     // Separate read task so a slow publish never stops draining the pipe: a full pipe wedges the Rockchip encoder for good (seen: ~5 fps, no keyframes, for hours), a dropped frame costs one GOP.
     let dropped = Arc::new(AtomicU32::new(0));
     let (units, queued) = mpsc::channel::<Vec<u8>>(queued_frames(encode));
+    let read_chunk_bytes = encode.read_chunk_bytes;
     let reader = tokio::spawn({
         let dropped = Arc::clone(&dropped);
         async move {
             let mut splitter = AccessUnits::default();
-            let mut buffer = [0u8; 64 * 1024];
+            let mut buffer = vec![0u8; read_chunk_bytes];
             loop {
                 let read = match tokio::time::timeout(stall, stdout.read(&mut buffer)).await {
                     Err(_) => bail!("no frame for {stall:?}"),
@@ -471,6 +481,9 @@ mod tests {
             sick_fps_fraction: 0.25,
             sick_windows: 2,
             capture_buffers: 4,
+            peak_bitrate_ratio: 1.25,
+            failed_frames_s: 1.0,
+            read_chunk_bytes: 65536,
         }
     }
 

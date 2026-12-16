@@ -133,6 +133,15 @@ pub struct Config {
     /// V4L2 capture buffers (rust encoder).
     #[validate(range(min = 2, max = 32))]
     capture_buffers: i64,
+    /// Encoder peak bitrate as a multiple of bitrate_bps.
+    #[validate(range(min = 1.0, max = 4.0))]
+    peak_bitrate_ratio: f64,
+    /// Seconds of frames in a row failing to transcode before the stream reopens.
+    #[validate(range(exclusive_min = 0.0, max = 60.0))]
+    failed_frames_s: f64,
+    /// Bytes per read of the gstreamer pipeline's output.
+    #[validate(range(min = 4096, max = 16777216))]
+    read_chunk_bytes: i64,
 }
 
 #[derive(Module)]
@@ -202,6 +211,9 @@ impl RockchipH264Cameras {
             sick_fps_fraction: config.sick_fps_fraction,
             sick_windows: config.sick_windows as u32,
             capture_buffers: config.capture_buffers as u32,
+            peak_bitrate_ratio: config.peak_bitrate_ratio,
+            failed_frames_s: config.failed_frames_s,
+            read_chunk_bytes: config.read_chunk_bytes as usize,
             encoder,
             deskew: config.deskew_options().map(|options| {
                 (

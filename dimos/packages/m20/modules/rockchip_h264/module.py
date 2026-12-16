@@ -94,6 +94,12 @@ class M20RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
     sick_windows: int = Field(default=2, ge=1)
     # V4L2 capture buffers (rust encoder): more ride out a late read, each holds a frame of memory.
     capture_buffers: int = Field(default=4, ge=2, le=32)
+    # Encoder peak bitrate as a multiple of bitrate_bps: higher lets busy scenes burst, lower keeps the link steadier.
+    peak_bitrate_ratio: float = Field(default=1.25, ge=1.0, le=4.0)
+    # Seconds of frames in a row failing to transcode before the stream reopens; one bad JPEG is skipped.
+    failed_frames_s: float = Field(default=1.0, gt=0.0, le=60.0)
+    # Bytes per read of the gstreamer pipeline's output; larger means fewer reads per frame.
+    read_chunk_bytes: int = Field(default=65536, ge=4096, le=16777216)
 
     @field_validator("frame_id")
     @classmethod

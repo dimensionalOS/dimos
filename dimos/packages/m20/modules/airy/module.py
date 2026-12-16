@@ -25,8 +25,10 @@ The vendor driver can keep running: the sockets share the ports and multicast de
 from __future__ import annotations
 
 import ipaddress
+import socket
 from typing import TYPE_CHECKING, Any
 
+import psutil
 from pydantic import Field, field_validator
 import requests
 
@@ -40,7 +42,6 @@ from dimos.msgs.std_msgs.String import String
 from dimos.packages.m20.modules.airy.frames import AIRY_FRAMES, AIRY_USD_PATH
 from dimos.robot.assets.model import UsdModel
 from dimos.spec import perception
-from dimos.utils.generic import get_local_ips
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -154,16 +155,19 @@ def soft_reset(lidar_ip: str, timeout_s: float | None) -> None:
 
 
 def resolve_host_ip(lidar_ip: str, configured: str | None, *, label: str) -> str:
-    """``configured`` when it is a local address, else the local NIC on the lidar's /24; RuntimeError when there is none.
-
-    No bind test: the Airy's sockets share their ports with the vendor driver.
-    """
-    local_ips = [ip for ip, _iface in get_local_ips()]
+    """``configured`` if local, else the local address whose netmask holds the lidar (no bind test: the vendor driver shares the ports)."""
+    networks = [
+        ipaddress.IPv4Interface(f"{addr.address}/{addr.netmask}")
+        for addrs in psutil.net_if_addrs().values()
+        for addr in addrs
+        if addr.family == socket.AF_INET and addr.netmask and not addr.address.startswith("127.")
+    ]
+    local_ips = [str(network.ip) for network in networks]
     if configured and configured in local_ips:
         return configured
     try:
-        lidar_net = ipaddress.IPv4Network(f"{lidar_ip}/24", strict=False)
-        on_subnet = [ip for ip in local_ips if ipaddress.IPv4Address(ip) in lidar_net]
+        lidar = ipaddress.IPv4Address(lidar_ip)
+        on_subnet = [str(network.ip) for network in networks if lidar in network.network]
     except ValueError:
         on_subnet = []
     if not on_subnet:
