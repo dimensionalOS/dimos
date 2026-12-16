@@ -84,3 +84,4 @@ def test_a_checkpoint_loads_and_rolls_out_in_mujoco(
     assert statuses[0]["policy_ready"]
     assert max(status["chunks_accepted"] for status in statuses) >= 1
     assert statuses[-1]["active"] is False
+    assert not statuses[-1]["stop_error"]
