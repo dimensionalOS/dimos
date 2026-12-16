@@ -303,8 +303,15 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
         camera = CameraConfig("world/camera", width=201, height=151, fx=150, fy=180, cx=110, cy=65)
         renderer.load(scene, (camera,))
         rgb, depth = renderer.render(sample, ("world/camera",))["world/camera"]
+        ids = renderer.geom_ids(sample, "world/camera")
         valid = depth > 0
         assert valid.sum() > 1000
+        np.testing.assert_array_equal(ids, valid.astype(np.int32))
+        repeated, same_depth = renderer.render(sample, ("world/camera",))["world/camera"]
+        np.testing.assert_array_equal(same_depth, depth)
+        # Filament dithers RGB across frames. A subsequent capture must
+        # contain the shaded red target again, never the packed geometry IDs.
+        np.testing.assert_array_equal(repeated[:, :, 0] > 20, rgb[:, :, 0] > 20)
         # A flat surface has constant Z even away from the principal point;
         # Euclidean ray distance would increase toward its edges.
         np.testing.assert_allclose(depth[valid], distance, atol=2e-4)

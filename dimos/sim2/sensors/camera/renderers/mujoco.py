@@ -145,18 +145,32 @@ class MujocoRenderer:
     def render(
         self, sample: WorldState, camera_ids: tuple[str, ...]
     ) -> dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]]:
-        if len(set(camera_ids)) != len(camera_ids) or not set(camera_ids) <= self._images.keys():
-            raise ValueError("render requests require distinct configured camera IDs")
-        if self._cancelled.is_set() or self._connection is None:
-            raise RuntimeError("Filament renderer is closed")
         if not camera_ids:
             return {}
-        self._connection.send((sample.lcm_encode(), camera_ids))
-        self._receive(5.0)
+        self._request(sample, camera_ids, segmentation=False)
         return {
             name: (self._images[name][0].copy(), self._images[name][1].copy())
             for name in camera_ids
         }
+
+    def geom_ids(self, sample: WorldState, camera_id: str) -> NDArray[np.int32]:
+        """Render one optical ownership pass. Zero is background, otherwise geom index + 1."""
+        if not self._images[camera_id][0].size:
+            raise ValueError("Segmentation requires the RGB target")
+        self._request(sample, (camera_id,), segmentation=True)
+        # Filament encodes the 24-bit index least-significant byte first.
+        red, green, blue = np.moveaxis(self._images[camera_id][0].astype(np.int32), 2, 0)
+        return np.asarray(red | (green << 8) | (blue << 16), dtype=np.int32)
+
+    def _request(
+        self, sample: WorldState, camera_ids: tuple[str, ...], *, segmentation: bool
+    ) -> None:
+        if len(set(camera_ids)) != len(camera_ids) or not set(camera_ids) <= self._images.keys():
+            raise ValueError("render requests require distinct configured camera IDs")
+        if self._cancelled.is_set() or self._connection is None:
+            raise RuntimeError("Filament renderer is closed")
+        self._connection.send((sample.lcm_encode(), camera_ids, segmentation))
+        self._receive(5.0)
 
     @property
     def pid(self) -> int | None:

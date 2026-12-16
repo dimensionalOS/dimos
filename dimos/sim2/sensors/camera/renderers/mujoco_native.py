@@ -96,7 +96,7 @@ class _NativeMujocoRenderer:
         if not all(camera.frame_id for camera in cameras):
             raise ValueError("cameras require distinct, nonempty frame IDs")
         spec = build_scene(scene, kinematic=True)
-        exposures = _load_lights(spec, scene)
+        exposures, self._shadows = _load_lights(spec, scene)
         if not spec.lights:
             # A scene that authors no light is lit by the camera's own headlight
             # alone. MuJoCo's default leaves such a view too dark to work in.
@@ -201,7 +201,7 @@ class _NativeMujocoRenderer:
             raise
 
     def render(
-        self, sample: WorldState, camera_ids: tuple[str, ...]
+        self, sample: WorldState, camera_ids: tuple[str, ...], *, segmentation: bool = False
     ) -> dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]]:
         if len(set(camera_ids)) != len(camera_ids) or not set(camera_ids) <= self._cameras.keys():
             raise ValueError("render requests require distinct configured camera IDs")
@@ -213,6 +213,8 @@ class _NativeMujocoRenderer:
         self._renderables.update(data)
         result = {name: (_NO_COLOR, _NO_DEPTH) for name in camera_ids}
         for kind, atlas in self._atlases.items():
+            if segmentation and kind == "depth":
+                continue
             rects = {
                 name: self._rects[name] for name in camera_ids if getattr(self._cameras[name], kind)
             }
@@ -239,12 +241,16 @@ class _NativeMujocoRenderer:
                 request.viewport.width = w
                 request.viewport.height = h
                 request.camera = calibrated_camera(gl_camera)
-                request.post_processing = kind == "color"
-                request.shadows = request.reflections = request.skybox = request.haze = False
-                request.headlight = kind == "color" and bool(model.vis.headlight.active)
+                shading = kind == "color" and not segmentation
+                request.post_processing = shading
+                request.shadows = shading and self._shadows
+                request.reflections = request.skybox = request.haze = False
+                request.headlight = shading and bool(model.vis.headlight.active)
                 request.headlight_intensity = 40000
                 if kind == "depth":
                     request.draw_mode = mjrf.DrawMode.DRAW_MODE_DEPTH
+                elif segmentation:
+                    request.draw_mode = mjrf.DrawMode.DRAW_MODE_SEGMENTATION_BY_ID
                 views.append(request)
             # The MuJoCo 4.0 OpenGL backend permits one readback per submission.
             # Batch all views of a channel into one atlas; share geometry across both.
@@ -277,7 +283,7 @@ class _NativeMujocoRenderer:
         self._cameras.clear()
 
 
-def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> dict[str, float]:
+def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> tuple[dict[str, float], bool]:
     """Import USD lighting omitted by MuJoCo 4.0's USD decoder.
 
     This adapter uses the classic renderer's RGB light strengths; it is not a
@@ -292,6 +298,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> dict[str, float]:
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
     names = {path.lstrip("/"): frame for frame, path in world_frame_prims(stage).items()}
     exposures: dict[str, float] = {}
+    shadows = False
     transforms = UsdGeom.XformCache()
     for prim in stage.Traverse():
         if not prim.HasAPI(UsdLux.LightAPI):
@@ -352,6 +359,10 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> dict[str, float]:
                 strength *= area * Gf.Cross(x, y).GetLength()
         shadow = UsdLux.ShadowAPI(prim)
         casts_shadow = shadow.GetShadowEnableAttr().Get() if shadow else True
+        # An explicitly enabled ShadowAPI requests the RGB shadow pass. Other
+        # stages retain the existing cost. Individual lights still honor USD.
+        if shadow and casts_shadow and shadow.GetShadowEnableAttr().HasAuthoredValueOpinion():
+            shadows = True
         kind = (
             mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
             if directional
@@ -370,7 +381,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> dict[str, float]:
             attenuation=(1, 0, 1) if not directional else (1, 0, 0),
             castshadow=bool(casts_shadow),
         )
-    return exposures
+    return exposures, shadows
 
 
 def _serve(connection_fd: int, pixels_fd: int) -> None:
@@ -386,11 +397,14 @@ def _serve(connection_fd: int, pixels_fd: int) -> None:
         images = _shared_views(memory, cameras)
         connection.send((True, None))
         while True:
-            encoded, names = connection.recv()
-            result = renderer.render(WorldState.lcm_decode(encoded), names)
+            encoded, names, segmentation = connection.recv()
+            result = renderer.render(
+                WorldState.lcm_decode(encoded), names, segmentation=segmentation
+            )
             for name in names:
                 images[name][0][:] = result[name][0]
-                images[name][1][:] = result[name][1]
+                if not segmentation:
+                    images[name][1][:] = result[name][1]
             connection.send((True, None))
     except EOFError:
         pass
