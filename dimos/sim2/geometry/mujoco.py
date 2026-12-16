@@ -17,6 +17,7 @@
 
 from importlib import import_module
 from pathlib import Path
+from typing import Any
 
 import mujoco
 
@@ -25,6 +26,49 @@ from dimos.sim2.description import materialize_scene
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
+
+USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
+
+
+def _sliding_friction(layer: Path) -> dict[str, float]:
+    """Sliding friction per prim path from each collider's (or its nearest ancestor's) bound physics material, which MuJoCo's USD reader drops."""
+    if layer.suffix.lower() not in USD_SUFFIXES:
+        return {}
+
+    pxr = load_pxr()
+    opened = pxr.Sdf.Layer.FindOrOpen(str(layer))
+    if opened is None:
+        return {}
+    materials: dict[str, float] = {}
+    bound: dict[str, str] = {}
+    stack: list[tuple[Any, str | None]] = [(opened.pseudoRoot, None)]
+    while stack:
+        spec, inherited = stack.pop()
+        attribute = spec.properties.get("physics:dynamicFriction") if spec.properties else None
+        if attribute is not None and attribute.default is not None:
+            materials[str(spec.path)] = float(attribute.default)
+        binding = spec.relationships.get("material:binding:physics") if spec.relationships else None
+        targets = binding.targetPathList.explicitItems if binding is not None else []
+        here = str(targets[0]) if targets else inherited
+        if here is not None:
+            bound[str(spec.path)] = here
+        stack.extend((child, here) for child in spec.nameChildren)
+    return {path: materials[material] for path, material in bound.items() if material in materials}
+
+
+def apply_sliding_friction(spec: mujoco.MjSpec, layer: Path) -> int:
+    """Give every geom the friction its layer declares. A geom MuJoCo named by prim path."""
+    friction = _sliding_friction(layer)
+    if not friction:
+        return 0
+    applied = 0
+    for geom in spec.geoms:
+        wanted = friction.get(geom.name)
+        if wanted is None or wanted == geom.friction[0]:
+            continue
+        geom.friction = (wanted, geom.friction[1], geom.friction[2])
+        applied += 1
+    return applied
 
 
 def build_scene(
@@ -78,6 +122,8 @@ def build_scene(
     spec = mujoco.MjSpec.from_file(str(local.source_path))
     if kinematic:
         add_named_sites(spec, Path(str(local.source_path)))
+    else:
+        apply_sliding_friction(spec, Path(str(local.source_path)))
     _bind_names(spec, local)
     spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world

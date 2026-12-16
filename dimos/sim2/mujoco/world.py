@@ -20,12 +20,10 @@ from typing import Any
 import mujoco
 
 from dimos.sim2.devices import SimulatedRobot, validate
-from dimos.sim2.geometry.mujoco import add_named_sites
+from dimos.sim2.geometry.mujoco import USD_SUFFIXES, add_named_sites, apply_sliding_friction
 from dimos.sim2.mujoco.names import resolved, shorten
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import load_pxr
-
-USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
 
 
 def _register_usd_reader(scene: Path) -> None:
@@ -37,48 +35,6 @@ def _register_usd_reader(scene: Path) -> None:
         raise ImportError(
             f"{scene} is a USD layer and this MuJoCo cannot read one: {error}"
         ) from error
-
-
-def _sliding_friction(layer: Path) -> dict[str, float]:
-    """Sliding friction per prim path from each collider's (or its nearest ancestor's) bound physics material, which MuJoCo's USD reader drops."""
-    if layer.suffix.lower() not in USD_SUFFIXES:
-        return {}
-    from dimos.utils.usd_utils.pxr import load_pxr
-
-    pxr = load_pxr()
-    opened = pxr.Sdf.Layer.FindOrOpen(str(layer))
-    if opened is None:
-        return {}
-    materials: dict[str, float] = {}
-    bound: dict[str, str] = {}
-    stack: list[tuple[Any, str | None]] = [(opened.pseudoRoot, None)]
-    while stack:
-        spec, inherited = stack.pop()
-        attribute = spec.properties.get("physics:dynamicFriction") if spec.properties else None
-        if attribute is not None and attribute.default is not None:
-            materials[str(spec.path)] = float(attribute.default)
-        binding = spec.relationships.get("material:binding:physics") if spec.relationships else None
-        targets = binding.targetPathList.explicitItems if binding is not None else []
-        here = str(targets[0]) if targets else inherited
-        if here is not None:
-            bound[str(spec.path)] = here
-        stack.extend((child, here) for child in spec.nameChildren)
-    return {path: materials[material] for path, material in bound.items() if material in materials}
-
-
-def _apply_sliding_friction(spec: mujoco.MjSpec, layer: Path) -> int:
-    """Give every geom the friction its layer declares. A geom MuJoCo named by prim path."""
-    friction = _sliding_friction(layer)
-    if not friction:
-        return 0
-    applied = 0
-    for geom in spec.geoms:
-        wanted = friction.get(geom.name)
-        if wanted is None or wanted == geom.friction[0]:
-            continue
-        geom.friction = (wanted, geom.friction[1], geom.friction[2])
-        applied += 1
-    return applied
 
 
 def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
@@ -106,7 +62,7 @@ def compile_world(
     owners = [robot.robot_id for robot in robots] if ids is None else list(ids)
 
     world = mujoco.MjSpec.from_file(str(scene))
-    _apply_sliding_friction(world, Path(scene))
+    apply_sliding_friction(world, Path(scene))
     _drop_spawn_volumes(world, Path(scene))
     placements: dict[str, str] = {}
     frames: dict[str, str] = {}
