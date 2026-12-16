@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use crate::protocol::{self, reg, Reply, Version};
 
-/// The SDK's set_servo_angle_j defaults: 20 deg/s, 500 deg/s^2, no move time.
+/// The SDK's set_servo_angle_j defaults (20 deg/s, 500 deg/s^2, no move time): the controller ignores them (the SDK calls them "reserved") but the call carries them.
 const SERVO_SPEED: f64 = 0.349_065_850_398_865_9;
 const SERVO_ACC: f64 = 8.726_646_259_971_648;
 
