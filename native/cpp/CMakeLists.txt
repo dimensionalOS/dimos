@@ -91,6 +91,11 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(LCM REQUIRED IMPORTED_TARGET lcm)
 target_link_libraries(dimos_native INTERFACE PkgConfig::LCM)
 
+option(DIMOS_NATIVE_BUILD_EXAMPLES "Build the example modules the Python end-to-end tests run" OFF)
+if(DIMOS_NATIVE_BUILD_EXAMPLES)
+  add_subdirectory(examples)
+endif()
+
 option(DIMOS_NATIVE_BUILD_TESTS "Build the dimos native SDK tests" OFF)
 if(DIMOS_NATIVE_BUILD_TESTS)
   enable_testing()

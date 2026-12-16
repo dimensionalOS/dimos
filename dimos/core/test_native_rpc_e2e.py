@@ -177,3 +177,60 @@ def test_another_process_calls_the_rust_module(counter: Counter) -> None:
         assert result == 4.0
     finally:
         client.stop()
+
+
+@pytest.fixture(scope="module")
+def cpp_probe_binary() -> Path:
+    if shutil.which("nix") is None:
+        pytest.skip("building the C++ example needs nix")
+    built = subprocess.run(
+        [
+            "nix",
+            "build",
+            f"path:{DIMOS_PROJECT_ROOT / 'native' / 'cpp'}#examples",
+            "--no-link",
+            "--print-out-paths",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return Path(built.stdout.strip()) / "bin" / "lifecycle_probe"
+
+
+class ProbeConfig(NativeModuleConfig):
+    stdin_config: bool = True
+    marker: str
+    # No limits: a slow machine must not fail a run that would pass.
+    default_rpc_timeout: float = threading.TIMEOUT_MAX
+    rpc_timeouts: dict[str, float] = {}
+    shutdown_timeout: float = threading.TIMEOUT_MAX
+
+
+class CppProbe(NativeModule):
+    config: ProbeConfig
+
+
+def test_a_cpp_module_serves_its_start_and_stop(
+    transport: str, cpp_probe_binary: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "marker"
+    module = CppProbe(executable=str(cpp_probe_binary), marker=str(marker), instance_name="probe")
+    try:
+        module.build()
+        assert not marker.exists(), "build launches it, start runs it"
+        module.start()
+    finally:
+        module.stop()
+    # stop answers only after the module tore down.
+    assert marker.read_text() == "handled, stopped"
+
+
+def test_a_cpp_module_stopped_before_start_never_runs(
+    transport: str, cpp_probe_binary: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "marker"
+    module = CppProbe(executable=str(cpp_probe_binary), marker=str(marker), instance_name="probe")
+    module.build()
+    module.stop()
+    assert marker.read_text() == "stopped"

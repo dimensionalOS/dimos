@@ -19,6 +19,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -43,6 +44,8 @@ using HandlerFn = std::function<void(T)>;
 
 constexpr std::size_t INPUT_QUEUE_CAPACITY = 128;
 constexpr std::size_t PUBLISH_QUEUE_CAPACITY = 32;
+// How often a wait re-checks the shutdown flag, which a signal handler sets but cannot notify.
+constexpr auto SHUTDOWN_CHECK_INTERVAL = std::chrono::milliseconds(100);
 
 // Process-wide shutdown flag, set from an async-signal-safe handler. A native
 // module exits when the coordinator sends SIGTERM (or on Ctrl-C).
@@ -368,7 +371,6 @@ protected:
     // Default main body: round-robin drain inputs (fair, one per input per round)
     // until shutdown. With no inputs, just wait for shutdown.
     void default_handle() {
-        constexpr auto POLL_INTERVAL = std::chrono::milliseconds(100);
         while (!shutdown_requested()) {
             // Snapshot before draining so a message that lands mid-round blocks
             // the wait below instead of sleeping until the poll timeout.
@@ -383,9 +385,10 @@ protected:
             }
             if (!progressed) {
                 if (notifier_ != nullptr) {
-                    notifier_->wait_for(seq, POLL_INTERVAL, [this] { return shutdown_requested(); });
+                    notifier_->wait_for(seq, SHUTDOWN_CHECK_INTERVAL,
+                                       [this] { return shutdown_requested(); });
                 } else {
-                    std::this_thread::sleep_for(POLL_INTERVAL);
+                    std::this_thread::sleep_for(SHUTDOWN_CHECK_INTERVAL);
                 }
             }
         }
@@ -394,6 +397,120 @@ protected:
 private:
     const std::vector<InputPort*>* ports_ = nullptr;
     Notifier* notifier_ = nullptr;
+};
+
+// The wrapper's start and stop rpcs and the registration that tells it they are
+// served, as the Rust SDK's run_module_core does. Start runs handle(); stop ends it.
+class Lifecycle {
+public:
+    /// None when the launch line has no start and stop to serve.
+    static std::shared_ptr<Lifecycle> from_launch(const nlohmann::json& launch, Transport& transport,
+                                                  Notifier& notifier) {
+        const auto rpc = launch.find("rpc");
+        if (rpc == launch.end() || !rpc->is_object() || !rpc->contains("start")) {
+            return nullptr;
+        }
+        // Shared with the transport's callbacks, which can outlive run_fallible's own handle.
+        std::shared_ptr<Lifecycle> lifecycle(new Lifecycle(rpc->at("register"), notifier));
+        transport.serve_rpc(rpc->at("start"), [lifecycle](Respond respond) {
+            lifecycle->on_start(std::move(respond));
+        });
+        transport.serve_rpc(rpc->at("stop"), [lifecycle](Respond respond) {
+            lifecycle->on_stop(std::move(respond));
+        });
+        return lifecycle;
+    }
+
+    /// Tell the wrapper the module serves its start and stop, and no other rpcs.
+    void register_with(Transport& transport) {
+        const nlohmann::json registration = {{"kind", register_.at("kind")},
+                                             {"name", register_.at("name")},
+                                             {"rpcs", nlohmann::json::array()}};
+        transport.publish_once_heard(register_.at("channel").get<std::string>(),
+                                     nlohmann::json::to_cbor(registration));
+    }
+
+    /// Wait for the start call and answer it (true), or a stop call or shutdown first (false).
+    bool wait_for_start() {
+        while (true) {
+            const std::uint64_t seq = notifier_.seq();
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (start_.has_value()) {
+                    started_ = true;
+                    answer(*start_);
+                    start_.reset();
+                    return true;
+                }
+                if (stop_.has_value() || shutdown_flag().load(std::memory_order_relaxed)) {
+                    return false;
+                }
+            }
+            notifier_.wait_for(seq, SHUTDOWN_CHECK_INTERVAL,
+                               [] { return shutdown_flag().load(std::memory_order_relaxed); });
+        }
+    }
+
+    /// Answer the stop call, once the module has stopped; a start that came too late goes unanswered.
+    void finish() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_.has_value()) {
+            answer(*stop_);
+            stop_.reset();
+        }
+        start_.reset();
+        // The notifier dies with run_fallible, before the transport's callbacks do.
+        finished_ = true;
+    }
+
+private:
+    Lifecycle(nlohmann::json register_section, Notifier& notifier)
+        : register_(std::move(register_section)), notifier_(notifier) {}
+
+    void on_start(Respond respond) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (started_ || finished_ || start_.has_value()) {
+            // A repeated start is answered and does nothing.
+            answer(respond);
+            return;
+        }
+        start_ = std::move(respond);
+        if (!finished_) {
+            notifier_.notify();
+        }
+    }
+
+    void on_stop(Respond respond) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (finished_) {
+            // Stopped already.
+            answer(respond);
+            return;
+        }
+        stop_ = std::move(respond);
+        // Ends handle(), or the wait for start.
+        shutdown_flag().store(true, std::memory_order_relaxed);
+        notifier_.notify();
+    }
+
+    static void answer(const Respond& respond) {
+        if (!respond) {
+            return;
+        }
+        try {
+            respond();
+        } catch (const std::exception& e) {
+            log::error("failed to answer the wrapper's rpc", {log::Field("error", std::string(e.what()))});
+        }
+    }
+
+    nlohmann::json register_;
+    Notifier& notifier_;
+    std::mutex mutex_;
+    bool started_ = false;
+    bool finished_ = false;
+    std::optional<Respond> start_;
+    std::optional<Respond> stop_;
 };
 
 // The coordinator's stdin line: the topics and config this SDK reads out of it,
@@ -487,12 +604,29 @@ void run_fallible(std::unique_ptr<Transport> transport, StdinConfig parsed) {
 
     install_signal_handlers();
     module.bind_runtime(&builder.input_ports(), &notifier);
+    std::shared_ptr<Lifecycle> lifecycle = Lifecycle::from_launch(parsed.launch, *transport, notifier);
+    // Answers the stop call after teardown, on every exit path.
+    struct Finish {
+        Lifecycle* lifecycle;
+        ~Finish() {
+            if (lifecycle != nullptr) {
+                lifecycle->finish();
+            }
+        }
+    } finish{lifecycle.get()};
 
     // Run teardown on the throw path too, so the module's threads join before it
     // is destroyed. A leftover joinable std::thread would call std::terminate.
     try {
         module.setup();
-        module.handle();
+        if (lifecycle == nullptr) {
+            module.handle();
+        } else {
+            lifecycle->register_with(*transport);
+            if (lifecycle->wait_for_start()) {
+                module.handle();
+            }
+        }
     } catch (...) {
         try {
             module.teardown();
