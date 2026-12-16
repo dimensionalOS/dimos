@@ -127,6 +127,17 @@ def test_uv_lock_enables_frozen_commands(project):
         module.stop()
 
 
+def test_a_contract_names_the_project_its_runtime_installs(project, monkeypatch):
+    monkeypatch.setattr(Contract, "dimos_project_dir", "packages/dimos-core/python")
+    module = Contract()
+    try:
+        installed = str(project.parents[2] / "packages/dimos-core/python")
+        assert module._prepare_command()[3:5] == ["--with-editable", installed]
+        assert module._launch_command(7)[3:5] == ["--with-editable", installed]
+    finally:
+        module.stop()
+
+
 def test_pixi_supplies_uv_when_manifest_exists(project):
     (project / "pixi.toml").touch()
     module = Contract()

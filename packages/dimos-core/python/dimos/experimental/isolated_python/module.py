@@ -38,12 +38,17 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-def isolated_python_run_command(project: Path, *command: str) -> list[str]:
-    """Run a project with dimOS from the shared source checkout."""
+def isolated_python_run_command(
+    project: Path, *command: str, dimos_project: Path | None = None
+) -> list[str]:
+    """Run a project with dimOS from the shared source checkout.
+
+    The child installs `dimos_project`, by default the root of the checkout.
+    """
     args = ["uv", "run"]
     if (project / "uv.lock").is_file():
         args.append("--frozen")
-    args.extend(("--with-editable", str(get_project_root())))
+    args.extend(("--with-editable", str(dimos_project or get_project_root())))
     args.extend(command)
     if (project / "pixi.toml").is_file():
         return ["pixi", "run", "--executable", *args]
@@ -86,11 +91,15 @@ class IsolatedPythonModule(NativeModule):
     repository project selected by :attr:`project_dir`. Contract RPCs are
     forwarded to the concrete runtime subclass. Framework and lifecycle RPCs
     remain on the host facade.
+
+    The runtime installs dimOS from the project of the checkout that
+    :attr:`dimos_project_dir` names. The default is the root, with every package.
     """
 
     config: IsolatedPythonModuleConfig
     implementation: ClassVar[str]
     project_dir: ClassVar[str]
+    dimos_project_dir: ClassVar[str] = ""
 
     _isolated_python_runtime: bool
     _runtime_client: RPCClient | None
@@ -132,15 +141,21 @@ class IsolatedPythonModule(NativeModule):
             )
         return project
 
+    def _run_command(self, *command: str) -> list[str]:
+        return isolated_python_run_command(
+            self.runtime_project,
+            *command,
+            dimos_project=get_project_root() / self.dimos_project_dir,
+        )
+
     def _prepare_command(self) -> list[str]:
         # `uv run` syncs the declared project and builds the cached overlay that
         # holds the shared checkout’s dimOS with its dependencies. Doing it here keeps the
         # first install, which can take minutes, out of the startup timeout.
-        return isolated_python_run_command(self.runtime_project, "python", "-c", "pass")
+        return self._run_command("python", "-c", "pass")
 
     def _launch_command(self, handshake_fd: int) -> list[str]:
-        return isolated_python_run_command(
-            self.runtime_project,
+        return self._run_command(
             "python",
             "-m",
             "dimos.experimental.isolated_python.bootstrap",
