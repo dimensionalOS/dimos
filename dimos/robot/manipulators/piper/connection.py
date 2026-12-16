@@ -104,6 +104,13 @@ _PARK_TIMEOUT_S = 4.0
 _PRE_FLOAT_HOLD_TOL_RAD = 1e-4
 # Maximum distance from measured pose for a post-float target to take over a joint (rad).
 _POST_FLOAT_SYNC_TOL_RAD = 0.06
+# Margin inside URDF limits on float exit, plus gentle inward MOVE_J ease parameters.
+_FLOAT_EXIT_LIMIT_MARGIN_RAD = 0.06
+_FLOAT_EXIT_SPEED_PERCENT = 20
+_FLOAT_EXIT_RATE_RAD_S = 0.5
+_FLOAT_EXIT_STEP_S = 0.03
+_FLOAT_EXIT_TOLERANCE_RAD = 0.02
+_FLOAT_EXIT_SETTLE_TIMEOUT_S = 2.0
 
 
 class PiperError(RuntimeError):
@@ -280,10 +287,10 @@ class PiperConnection(ConnectionModule):
     def set_gravity_float(self, enabled: bool) -> bool:
         """Toggle MIT-mode zero-gravity hand-guiding float (arm ``kp=0`` + gripper free-drive).
 
-        When disabling float mode, the commanded target is updated to the arm's
-        current measured joint angles before ``MOVE_J`` position hold is restored
-        so the arm locks cleanly in place. If the arm is faulted, disabling float
-        clears local float state without sending commands.
+        When disabling float mode, any joint hand-guided past its model limits is
+        eased smoothly back inside limits before ``MOVE_J`` position hold is
+        restored so the arm locks cleanly in place. If the arm is faulted,
+        disabling float clears local float state without sending commands.
         """
         want_float = bool(enabled)
         detected_mit_v3: bool | None = None
@@ -379,8 +386,28 @@ class PiperConnection(ConnectionModule):
                 float(torques[joint_index]),
             )
 
+    def _clamp_model_pos(self, positions: list[float]) -> list[float]:
+        """Clamp joint angles slightly inside the model limits enforced by ControlCoordinator."""
+        clamped = list(positions)
+        for joint_index, joint in enumerate(self._joints):
+            limit = self.limits.get(f"{joint}/{Interface.POSITION}")
+            if limit is None:
+                continue
+            lower = -math.inf if limit.lo is None else float(limit.lo)
+            upper = math.inf if limit.hi is None else float(limit.hi)
+            span = upper - lower
+            # Leave enough margin inside URDF limits so steady-state tracking error
+            # never lets ControlCoordinator see a settled joint past a limit.
+            margin = (
+                min(_FLOAT_EXIT_LIMIT_MARGIN_RAD, 0.025 * max(0.0, span))
+                if math.isfinite(span)
+                else _FLOAT_EXIT_LIMIT_MARGIN_RAD
+            )
+            clamped[joint_index] = min(upper - margin, max(lower + margin, clamped[joint_index]))
+        return clamped
+
     def _exit_gravity_float(self, sdk: Any) -> None:
-        """Restore MOVE_J position hold at the current measured pose."""
+        """Ease any over-limit joint smoothly inside model limits and restore MOVE_J hold."""
         reading_age_s = time.monotonic() - self._measured_at
         if reading_age_s > _READING_MAX_AGE_S:
             self._abort_gravity_float_locked(
@@ -390,9 +417,45 @@ class PiperConnection(ConnectionModule):
             )
             return
         self._gravity_float = False
-        measured = self._read_joints()[1]
-        sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_J, self.config.speed_percent, _MIT_OFF)
-        self._send_joints(measured)
+        start_heard, start_pos = self._read_joints()
+        end_pos = self._clamp_model_pos(start_pos)
+        max_err = max(abs(end - start) for start, end in zip(start_pos, end_pos, strict=True))
+        if max_err > 1e-6:
+            ease_speed = min(self.config.speed_percent, _FLOAT_EXIT_SPEED_PERCENT)
+            sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_J, ease_speed, _MIT_OFF)
+            steps = max(
+                4,
+                math.ceil(max(0.12, max_err / _FLOAT_EXIT_RATE_RAD_S) / _FLOAT_EXIT_STEP_S),
+            )
+            for step_index in range(1, steps + 1):
+                alpha = step_index / steps
+                target = [
+                    start + alpha * (end - start)
+                    for start, end in zip(start_pos, end_pos, strict=True)
+                ]
+                self._send_joints(target)
+                if step_index < steps:
+                    time.sleep(_FLOAT_EXIT_STEP_S)
+
+            def settled() -> bool:
+                positions = self._read_joints()[1]
+                return all(
+                    abs(now - goal) <= _FLOAT_EXIT_TOLERANCE_RAD
+                    for now, goal in zip(positions, end_pos, strict=True)
+                )
+
+            if not _wait_for(settled, _FLOAT_EXIT_SETTLE_TIMEOUT_S):
+                logger.warning(
+                    "PiperConnection: joints did not fully settle inside model limits on float exit"
+                )
+            sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_J, self.config.speed_percent, _MIT_OFF)
+            actual_heard, measured = self._read_joints()
+            if actual_heard != start_heard:
+                self._measured_at = time.monotonic()
+        else:
+            sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_J, self.config.speed_percent, _MIT_OFF)
+            self._send_joints(end_pos)
+            measured = start_pos
         if self._gripper is not None:
             gap_limit = self.limits.get(f"{self._gripper}/{Interface.POSITION}")
             max_gap_m = gap_limit.hi if gap_limit is not None and gap_limit.hi is not None else 0.07
@@ -415,17 +478,40 @@ class PiperConnection(ConnectionModule):
             self._post_float_unsynced.clear()
 
     def _abort_gravity_float_locked(self, sdk: Any, reason: str) -> None:
-        """Exit gravity float safely when joint feedback is stale.
+        """Exit gravity float safely when joint feedback is stale or reading fails.
 
-        Cannot restore ``MOVE_J`` at a stale pose, so drop out of MIT mode via
-        emergency stop (damped brake) and stop streaming torques.
+        Cannot restore ``MOVE_J`` at an unreliable pose, so drop out of MIT mode
+        via emergency stop (damped brake) and stop streaming torques.
         """
         self._gravity_float = False
         self._pre_float_cmd = None
         self._post_float_hold = None
         self._post_float_unsynced.clear()
-        sdk.MotionCtrl_1(_EMERGENCY_STOP, 0, 0)
+        try:
+            sdk.MotionCtrl_1(_EMERGENCY_STOP, 0, 0)
+        except Exception as error:
+            logger.warning(
+                f"PiperConnection: could not send emergency stop while aborting float: {error}"
+            )
         self._report(reason)
+
+    def _step_gravity_float(self, fresh_joints: bool, positions: list[float]) -> None:
+        """Stream one MIT torque update or abort float if joint feedback has gone stale."""
+        with self._hardware_lock, self._float_lock:
+            if not self._gravity_float or self._sdk is None:
+                return
+            if self._fault is not None:
+                self._gravity_float = False
+                return
+            reading_age_s = 0.0 if fresh_joints else time.monotonic() - self._measured_at
+            if reading_age_s > _READING_MAX_AGE_S:
+                self._abort_gravity_float_locked(
+                    self._sdk,
+                    f"gravity float stopped: the joints were last read "
+                    f"{reading_age_s:.2f} s ago (max {_READING_MAX_AGE_S} s)",
+                )
+            else:
+                self._send_mit_float(self._sdk, positions)
 
     @rpc
     def clear_errors(self) -> None:
@@ -552,19 +638,6 @@ class PiperConnection(ConnectionModule):
                 self._sdk.GripperCtrl(
                     round(gripper * _SDK_PER_M), self.config.gripper_effort, _GRIPPER_ON, 0
                 )
-
-    def current_positions(self) -> Values:
-        """Return the latest fresh arm joint positions keyed by ``<joint>/position``."""
-        measured = self._measured
-        if (
-            len(measured) != len(self._joints)
-            or time.monotonic() - self._measured_at > _READING_MAX_AGE_S
-        ):
-            return {}
-        return {
-            f"{joint}/{Interface.POSITION}": position
-            for joint, position in zip(self._joints, measured, strict=True)
-        }
 
     def halt(self) -> None:
         """Stop gravity float immediately if active; otherwise hold the arm's last joint target."""
@@ -759,6 +832,25 @@ class PiperConnection(ConnectionModule):
                     joints_heard = heard
                     self._measured = positions
                     self._measured_at = time.monotonic()
+                if self._gravity_float:
+                    self._step_gravity_float(fresh_joints, positions)
+            except Exception as error:
+                message = f"reading failed: {type(error).__name__}: {error}"
+                if self._gravity_float:
+                    with self._hardware_lock, self._float_lock:
+                        if self._gravity_float and self._sdk is not None:
+                            self._abort_gravity_float_locked(
+                                self._sdk, f"gravity float stopped: {message}"
+                            )
+                        else:
+                            self._gravity_float = False
+                            self._report(message)
+                else:
+                    self._report(message)
+                count += 1
+                continue
+            if fresh_joints:
+                try:
                     speeds, efforts = self._read_motors()
                     self.joint_state.publish(
                         JointState(
@@ -769,24 +861,10 @@ class PiperConnection(ConnectionModule):
                             effort=efforts,
                         )
                     )
-                if self._gravity_float:
-                    with self._hardware_lock, self._float_lock:
-                        if self._gravity_float and self._sdk is not None:
-                            if self._fault is not None:
-                                self._gravity_float = False
-                            else:
-                                reading_age_s = (
-                                    0.0 if fresh_joints else time.monotonic() - self._measured_at
-                                )
-                                if reading_age_s > _READING_MAX_AGE_S:
-                                    self._abort_gravity_float_locked(
-                                        self._sdk,
-                                        f"gravity float stopped: the joints were last read "
-                                        f"{reading_age_s:.2f} s ago (max {_READING_MAX_AGE_S} s)",
-                                    )
-                                else:
-                                    self._send_mit_float(self._sdk, positions)
-                if self._gripper is not None and count % _GRIPPER_READ_EVERY == 0:
+                except Exception as error:
+                    self._report(f"reading failed: {type(error).__name__}: {error}")
+            if self._gripper is not None and count % _GRIPPER_READ_EVERY == 0:
+                try:
                     heard, gap = self._read_gripper()
                     if heard != gripper_heard:
                         gripper_heard = heard
@@ -794,8 +872,8 @@ class PiperConnection(ConnectionModule):
                         self.joint_state.publish(
                             JointState(ts=time.time(), name=[self._gripper], position=[gap])
                         )
-            except Exception as error:
-                self._report(f"reading failed: {type(error).__name__}: {error}")
+                except Exception as error:
+                    self._report(f"reading failed: {type(error).__name__}: {error}")
             count += 1
 
 
