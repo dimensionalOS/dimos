@@ -687,6 +687,24 @@ class TestLinkResolution:
         assert len(changes) == 1
         assert "agents/docs/testdoc.md" in new_content
 
+    def test_follows_a_moved_page_through_a_relative_link_with_a_fragment(self, file_index):
+        """The fragment and the ../ of a relative link should not hide where the page went."""
+        custom_doc_index = {
+            "zz_guide": [
+                Path("packages/dimos-example/docs/usage/deeper/zz_guide.md"),
+                Path("packages/dimos-example/docs/usage/zz_guide.md"),
+            ]
+        }
+        new_content, _changes, errors = self._process(
+            "[Part](../usage/zz_guide.md#part)",
+            file_index,
+            custom_doc_index,
+            doc_path=REPO_ROOT / "docs/development/test.md",
+        )
+
+        assert errors == []
+        assert new_content == "[Part](/packages/dimos-example/docs/usage/zz_guide.md#part)"
+
     def test_skips_url_md_links(self, file_index, doc_index):
         """HTTP(S) .md links should be left untouched."""
         content = "[External](https://example.com/guide.md)"
