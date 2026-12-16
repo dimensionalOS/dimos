@@ -110,8 +110,8 @@ def build_doc_index(root: Path, tracked_files: list[Path] | None = None) -> dict
     """
     Build an index mapping lowercase doc names to .md file paths.
 
-    For docs/usage/modules.md, creates entry:
-    - "modules" -> [Path("docs/usage/modules.md")]
+    For docs/quickstart.md, creates entry:
+    - "quickstart" -> [Path("docs/quickstart.md")]
 
     Also indexes directory index files:
     - "modules" -> [Path("docs/modules/index.md")] (if modules/index.md exists)
@@ -200,16 +200,36 @@ def score_path_similarity(candidate: Path, original_path: str) -> int:
     return score
 
 
+def shared_path_end(candidate: Path, original_path: str) -> int:
+    """Count the path parts that the candidate and the original link share at the end.
+
+    A file that moved with its folders keeps them, such as a page that went from
+    docs/usage/ to packages/<package>/docs/usage/.
+    """
+    count = 0
+    original = Path(original_path)
+    for ours, theirs in zip(reversed(candidate.parts), reversed(original.parts), strict=False):
+        if ours != theirs:
+            break
+        count += 1
+    return count
+
+
 def pick_best_candidate(candidates: list[Path], original_path: str) -> Path | None:
-    """Pick the best candidate by path similarity. Returns None if tied."""
+    """Pick the best candidate by path similarity, then by shared path end. Returns None if tied."""
     if not candidates:
         return None
     if len(candidates) == 1:
         return candidates[0]
-    scored = sorted(candidates, key=lambda c: score_path_similarity(c, original_path), reverse=True)
-    top = score_path_similarity(scored[0], original_path)
-    second = score_path_similarity(scored[1], original_path)
-    if top > second:
+
+    def rank(candidate: Path) -> tuple[int, int]:
+        return (
+            score_path_similarity(candidate, original_path),
+            shared_path_end(candidate, original_path),
+        )
+
+    scored = sorted(candidates, key=rank, reverse=True)
+    if rank(scored[0]) > rank(scored[1]):
         return scored[0]
     return None  # Ambiguous tie
 

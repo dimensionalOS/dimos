@@ -314,7 +314,7 @@ class TestDocLinking:
 
         assert len(errors) == 0
         assert len(changes) == 1
-        assert "[Configuration](/docs/" in new_content
+        assert "[Configuration](/packages/dimos-core/docs/usage/configuration.md)" in new_content
         assert ".md)" in new_content
 
     def test_case_insensitive_lookup(self, file_index, doc_index):
@@ -353,13 +353,13 @@ class TestDocLinking:
             doc_index=doc_index,
         )
 
-        assert "https://github.com/org/repo/blob/main/docs/" in new_content
+        assert "https://github.com/org/repo/blob/main/packages/dimos-core/docs/" in new_content
         assert ".md)" in new_content
 
     def test_doc_link_relative_mode(self, file_index, doc_index):
         """Should generate relative paths for doc links."""
         content = "See [Modules](.md)"
-        doc_path = REPO_ROOT / "docs/usage/test.md"
+        doc_path = REPO_ROOT / "packages/dimos-core/docs/usage/test.md"
 
         new_content, _changes, errors = process_markdown(
             content,
@@ -373,7 +373,7 @@ class TestDocLinking:
         )
 
         assert len(errors) == 0
-        # Should be relative path from docs/usage/ to target doc
+        # Should be relative path from the page's folder to the target doc
         assert "[Modules](modules.md)" in new_content
 
     def test_doc_not_found_error(self, file_index, doc_index):
@@ -563,6 +563,15 @@ class TestPathSimilarity:
         best = pick_best_candidate(candidates, "docs/agents/docs_agent/codeblocks.md")
         assert best == Path("docs/agents/docs/codeblocks.md")
 
+    def test_pick_best_follows_a_page_into_its_package(self):
+        """A page that moved with its folders wins over one of the same name below it."""
+        candidates = [
+            Path("packages/dimos-core/docs/usage/distributed/blueprints.md"),
+            Path("packages/dimos-core/docs/usage/blueprints.md"),
+        ]
+        best = pick_best_candidate(candidates, "docs/usage/blueprints.md")
+        assert best == Path("packages/dimos-core/docs/usage/blueprints.md")
+
     def test_pick_best_tie_returns_none(self):
         """Tied scores should return None."""
         candidates = [
@@ -597,7 +606,7 @@ class TestResolveCandidates:
 class TestLinkResolution:
     def _process(self, content, file_index, doc_index, doc_path=None, link_mode="absolute"):
         if doc_path is None:
-            doc_path = REPO_ROOT / "docs/usage/test.md"
+            doc_path = REPO_ROOT / "packages/dimos-core/docs/usage/test.md"
         return process_markdown(
             content,
             REPO_ROOT,
@@ -611,7 +620,7 @@ class TestLinkResolution:
 
     def test_resolves_relative_md_link(self, file_index, doc_index):
         """Should resolve a valid relative .md link to absolute path."""
-        # docs/usage/configuration.md exists — link from docs/usage/test.md
+        # configuration.md exists next to test.md
         content = "[Configuration](configuration.md)"
         new_content, changes, errors = self._process(content, file_index, doc_index)
 
@@ -620,7 +629,7 @@ class TestLinkResolution:
 
     def test_validates_absolute_md_link(self, file_index, doc_index):
         """Valid absolute .md link should be left unchanged."""
-        content = "[Configuration](/docs/usage/configuration.md)"
+        content = "[Configuration](/packages/dimos-core/docs/usage/configuration.md)"
         new_content, changes, errors = self._process(content, file_index, doc_index)
 
         assert len(errors) == 0
