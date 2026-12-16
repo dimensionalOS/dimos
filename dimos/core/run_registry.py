@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 from dimos.constants import RUN_SHUTDOWN_TIMEOUT, STATE_DIR
 from dimos.core.config_secrets import SECRET_CONFIG_FIELDS, config_field_name, without_secret_values
 from dimos.core.coordination.process_lifecycle import (
-    is_pid_alive as is_pid_alive,
+    is_pid_alive,
     kill_run_processes,
 )
 from dimos.core.domain_id import default_domain_id, resolve_workspace_dir

@@ -877,8 +877,10 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
     engaged = len(modes)
     # The write window follows the last submitted goal: let the last pose be written.
     wait_until(
-        lambda: connection._policy_write_until
-        == connection._selected.issued_at + connection.config.deadman_timeout_s,
+        lambda: (
+            connection._policy_write_until
+            == connection._selected.issued_at + connection.config.deadman_timeout_s
+        ),
         timeout=1,
         interval=0.005,
     )
@@ -984,8 +986,10 @@ def test_release_with_a_still_hand_changes_nothing_for_the_actor(
     engaged = connection._selected
     assert isinstance(engaged, PoseGoal)
     wait_until(
-        lambda: connection._policy_write_until
-        == engaged.issued_at + connection.config.deadman_timeout_s,
+        lambda: (
+            connection._policy_write_until
+            == engaged.issued_at + connection.config.deadman_timeout_s
+        ),
         timeout=1,
         interval=0.005,
     )

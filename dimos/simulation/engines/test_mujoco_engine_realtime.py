@@ -79,7 +79,7 @@ def _run_with_slow_renders(
     """
     clock = _FakeClock()
     monkeypatch.setattr(mujoco_engine, "time", clock)
-    monkeypatch.setattr(engine, "_init_cameras", lambda: {})
+    monkeypatch.setattr(engine, "_init_cameras", dict)
     last = [float("-inf")]
     drawn = renders if renders is not None else []
 
@@ -185,7 +185,7 @@ def test_a_stop_ends_a_catch_up_burst(tmp_path: Path, monkeypatch: pytest.Monkey
     clock = _FakeClock()
     monkeypatch.setattr(mujoco_engine, "time", clock)
     engine = _engine(tmp_path, keep_realtime="on")
-    monkeypatch.setattr(engine, "_init_cameras", lambda: {})
+    monkeypatch.setattr(engine, "_init_cameras", dict)
     stalled: list[bool] = []
 
     def one_long_render(now: float, cam_renderers: dict[str, Any]) -> None:
