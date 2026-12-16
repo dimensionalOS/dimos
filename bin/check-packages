@@ -242,13 +242,15 @@ def check_install(package: str, wheel: Path, constraints: Path, scratch: Path) -
     pip_env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
     # The installed code gets no dimos setting of the caller. It has config and state folders
     # of its own and a bus of its own, as conftest.py gives the tests, so another dimos on the
-    # machine does not disturb it.
+    # machine does not disturb it. The recordings folder is set too, because ~/.dimos/config.yaml
+    # in the caller's HOME can name one.
     bucket = os.getpid() % 5000
     env = {
         "HOME": os.environ["HOME"],
         "PATH": os.environ["PATH"],
         "XDG_CONFIG_HOME": str(scratch / "config"),
         "XDG_STATE_HOME": str(scratch / "state"),
+        "DIMOS_RECORDINGS_DIR": str(scratch / "recordings"),
         "LCM_DEFAULT_URL": f"udpm://239.255.76.67:{7700 + bucket}?ttl=0",
         "ZENOH_SCOUT_ADDR": f"224.0.0.224:{17700 + bucket}",
     }
