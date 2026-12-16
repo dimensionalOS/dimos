@@ -143,8 +143,15 @@ def _level_sets(points: Point, up: Point, tol: float) -> list[tuple[Point, Point
     return groups
 
 
-def _components(xy: Point, radius: float) -> list[NDArray[np.intp]]:
-    """Split disjoint, coplanar worktops. Bound memory on long recordings."""
+def components(xy: Point, radius: float, *, min_points: int = 1) -> list[NDArray[np.intp]]:
+    """Indices of separate footprints in a plane, largest sample count first.
+
+    Connect representative points within a radius, then return the original
+    samples assigned to each island. One site per quarter-radius cell bounds
+    memory when many scans observe the same patch.
+    """
+    if radius <= 0:
+        raise ValueError("A positive grouping radius is required")
     _, idx = np.unique(np.floor(xy / (radius / 4)), axis=0, return_index=True)
     sites = xy[idx]
     pairs = cKDTree(sites).query_pairs(radius, output_type="ndarray")
@@ -152,7 +159,14 @@ def _components(xy: Point, radius: float) -> list[NDArray[np.intp]]:
     _, labels = connected_components(adj, directed=False)
     _, near = cKDTree(sites).query(xy)
     ids = labels[near]
-    return [np.flatnonzero(ids == i) for i in np.flatnonzero(np.bincount(ids) >= 24)]
+    counts = np.bincount(ids)
+    ends = counts.cumsum()
+    ordered = np.argsort(ids, kind="stable")
+    return [
+        ordered[ends[i] - counts[i] : ends[i]]
+        for i in np.argsort(-counts, kind="stable")
+        if counts[i] >= min_points
+    ]
 
 
 def segment(points: Point, views: list[CameraView]) -> tuple[Point, Point, dict[str, Patch]]:
@@ -209,7 +223,7 @@ def segment(points: Point, views: list[CameraView]) -> tuple[Point, Point, dict[
         groups = (
             [np.arange(len(local))]
             if cloud is floor
-            else _components(local @ basis.T, extent * 0.04)
+            else components(local @ basis.T, extent * 0.04, min_points=24)
         )
         for group in groups:
             xyz = local[group]

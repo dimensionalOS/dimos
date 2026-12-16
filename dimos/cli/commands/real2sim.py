@@ -168,14 +168,16 @@ def markers(
 @real2sim_app.command(rich_help_panel="Survey and measurement")
 def measure(
     points: Path,
-    kind: Literal["plane", "footprint", "arc", "faces"],
+    kind: Literal["plane", "footprint", "arc", "faces", "clusters"],
     low: tuple[float, float, float] | None = None,
     high: tuple[float, float, float] | None = None,
     normal: tuple[float, float, float] = (0, 0, 1),
-    resolution_m: float = typer.Option(0.005, help="Distance scale for separating parallel faces."),
-    count: int = typer.Option(8, min=1, help="Number of parallel faces to report."),
+    resolution_m: float = typer.Option(
+        0.005, help="Face resolution or horizontal clustering radius in metres."
+    ),
+    count: int = typer.Option(8, min=1, help="Number of parallel faces or clusters to report."),
 ) -> None:
-    """Fit a plane, footprint, circular arc or parallel faces to a selection in metres."""
+    """Group a selection or fit a plane, footprint, circular arc or parallel faces in metres."""
     with _errors():
         cloud, _ = import_module("dimos.perception.survey.lidar").read_lidar(points)
         geometry = import_module("dimos.perception.survey.measure")
@@ -183,7 +185,14 @@ def measure(
             cloud = geometry.crop(cloud, low, high)
         elif low is not None or high is not None:
             raise ValueError("Select a region with both --low and --high")
-        if kind == "faces":
+        if kind == "clusters":
+            groups = geometry.clusters(cloud, resolution_m)
+            bounds = [
+                dict(samples=len(group), low=group.min(0).tolist(), high=group.max(0).tolist())
+                for group in groups[:count]
+            ]
+            typer.echo(json.dumps(bounds, indent=2))
+        elif kind == "faces":
             faces = geometry.parallel_faces(cloud, normal, resolution_m=resolution_m)
             typer.echo(json.dumps([f.model_dump() for f in faces[:count]], indent=2))
         else:

@@ -145,16 +145,30 @@ panel(
 )
 for i in range(10):
     block("rail", (0.366 + 0.079 * i, 1.157, 1.02), (0.043, 0.053, 2.04), oak, 0.003)
+# A second capture uses a taller station and different loose-object poses.
+# Drawing from a seed lets the evaluator change the layout after authoring.
+layout = os.environ.get("LAYOUT_SEED")
 h = 0.764
+tx, ty, rot = -0.247, 0.026, -0.143
+W, D, H, T = 0.444, 0.321, 0.134, 0.012
+bx, by = 0.200, 0.028
+cx, cy = 0.095, -0.205
+if layout:
+    draw = np.random.default_rng(int(layout)).uniform
+    h = draw(0.795, 0.852)
+    tx, ty, rot = draw(0.167, 0.25), draw(0.018, 0.094), draw(0.19, 0.49)
+    W, D, H, T = draw(0.37, 0.42), draw(0.24, 0.29), draw(0.13, 0.17), draw(0.014, 0.019)
+    bx, by = draw(-0.385, -0.238), draw(-0.042, 0.15)
+    cx, cy = draw(-0.167, -0.074), draw(-0.25, -0.163)
 block("Maple top", (0, 0, h - 0.021), (1.31, 0.828, 0.042), oak, 0.0045)
 panel("Veneer", (0, 0, h + 0.0002), (1.302, 0.820), table)
 for sign in (-1, 1):
     x = 0.57 * sign
     for side in (-1, 1):
         y = 0.331 * side
-        block("Post", (x, y, 0.363), (0.050, 0.050, 0.72), frame, 0.004)
+        block("Post", (x, y, (h - 0.038) / 2), (0.050, 0.050, h - 0.044), frame, 0.004)
     block("Rail", (x, 0, 0.135), (0.044, 0.657, 0.044), frame, 0.003)
-    block("Apron", (0, 0.33 * sign, 0.687), (1.15, 0.04, 0.065), frame, 0.003)
+    block("Apron", (0, 0.33 * sign, h - 0.077), (1.15, 0.04, 0.065), frame, 0.003)
 for label, x in [(4, -0.488), (9, 0.488)]:
     panel(
         f"Ref{label}",
@@ -162,9 +176,6 @@ for label, x in [(4, -0.488), (9, 0.488)]:
         (0.124, 0.124),
         finish("Paper", (0, 0, 0), texture=f"tag{label}.png"),
     )
-# An empty open parts bin, a steel bottle and a separate short cap.
-tx, ty, rot = -0.247, 0.026, -0.143
-W, D, H, T = 0.444, 0.321, 0.134, 0.012
 
 
 def bin_part(
@@ -196,7 +207,6 @@ for s in [-1, 1]:
     bin_part("end", s * W / 2, 0, H - 0.005, 0.024, D - 0.024, 0.01, blue)
     bin_part("handle", s * (W / 2 + 0.014), 0, H - 0.012, 0.019, 0.116, 0.022, brass, 0.004)
 bin_part("badge", 0, -D / 2 - 0.0006, 0.066, 0.084, 0.002, 0.026, bone, 0.0006)
-bx, by = 0.200, 0.028
 for bottom, top, r, mat, bevel in [
     (0, 0.015, 0.054, frame, 0.003),
     (0.014, 0.2, 0.055, red, 0.007),
@@ -214,7 +224,6 @@ for j in range(32):
     cylinder(
         "Knurl", bx + 0.04 * cos(phi), by + 0.04 * sin(phi), h + 0.242, h + 0.266, 0.00085, frame
     )
-cx, cy = 0.095, -0.205
 cylinder("Spool", cx, cy, h, h + 0.047, 0.05, yellow, 0.005)
 cylinder("Seal", cx, cy, h + 0.045, h + 0.05, 0.038, frame, 0.001)
 cylinder("Hub", cx, cy, h + 0.050, h + 0.054, 0.028, brass, 0.001)
@@ -286,6 +295,8 @@ for i, t in enumerate(np.r_[np.linspace(-1, 1, 18), np.linspace(0.94, -0.94, 12)
         eye = (0.89 * t, -1.26 + 0.31 * t * t, 1.515 + 0.17 * cos(3.9 * t))
     else:
         eye = (0.78 * t, -1.15 + 0.23 * t * t, 1.655 + 0.16 * cos(5 * t + 0.4))
+    if layout:
+        eye = (eye[0] + 0.09, eye[1] - 0.09, eye[2] + 0.096)
     camera.location = eye
     camera.rotation_euler = (
         (Vector((0, 0.01, 0.85)) - Vector(eye)).to_track_quat("-Z", "Y").to_euler()
@@ -296,6 +307,8 @@ for i, t in enumerate(np.r_[np.linspace(-1, 1, 18), np.linspace(0.94, -0.94, 12)
         continue
     scene.render.filepath = str(frames / f"{i:02}.png")
     bpy.ops.render.render(write_still=True)
+# Supply optional calibration independently of the object answer key.
+(folder / "marker.json").write_text(json.dumps([-0.488, -0.262, h + 0.0005]))
 (folder / "truth.json").write_text(
     json.dumps(
         dict(

@@ -52,7 +52,8 @@ Use ordinary Python and OpenUSD or compatible authored assets. Keep the
 scene program with its inputs. `dimos real2sim measure survey/points.npy
 faces --low X Y Z --high X Y Z --normal 0 0 1` ranks parallel surfaces.
 `plane`, `footprint` and `arc` measure a selected patch, plan outline and
-round profile. Apply them to meaningful selections. Inspect silhouettes in
+round profile. Use `clusters --resolution-m RADIUS` on a crop above a
+support to separate loose items. Inspect touching shapes and silhouettes in
 several views. Infer hidden structure explicitly and mark it as inferred.
 
 Give every movable object its own named transform, rigid body and complete

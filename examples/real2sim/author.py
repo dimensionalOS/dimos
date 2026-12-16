@@ -379,20 +379,21 @@ def author(data: Data, survey: Path, folder: Path, textures: Path | None, errors
             width=296,
         ),
         "ash": dict(
-            # Clean part of the top, clear of the movable items and tags.
-            origin=(0.30, 0.365, h),
-            right=(0.33, 0, 0),
-            down=(0, -0.52, 0),
+            # Sample across the measured surface, above the row of paper tags.
+            # The imported geometry occludes the loose objects' footprints.
+            origin=(x1 + 0.026, y2 - 0.026, h),
+            right=(x2 - x1 - 0.052, 0, 0),
+            down=(0, -(y2 - y1) * 0.645, 0),
             tile=True,
             margin_m=0.006,
-            width=400,
+            width=1240,
             remove_shading=True,
         ),
         "sign": dict(
             origin=(l + 0.012, sign["front"] - 0.0012, u - 0.012),
             right=(r - l - 0.024, 0, 0),
             down=(0, 0, z - u + 0.024),
-            width=640,
+            width=960,
             remove_shading=False,
         ),
     }

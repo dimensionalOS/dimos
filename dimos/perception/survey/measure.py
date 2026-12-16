@@ -27,7 +27,7 @@ from scipy.signal import find_peaks
 
 from dimos.perception.survey.landmarks import Point, Vec3
 from dimos.perception.survey.lidar import Returns
-from dimos.perception.survey.planes import Patch
+from dimos.perception.survey.planes import Patch, components
 
 
 class Plane(BaseModel):
@@ -56,6 +56,11 @@ class Arc(BaseModel):
 def crop(points: Returns, low: Vec3, high: Vec3) -> Returns:
     """Select metric returns without changing their coordinates or filling empty space."""
     return points[((points >= low) & (points <= high)).all(axis=1)]
+
+
+def clusters(points: Returns, radius_m: float) -> list[Returns]:
+    """Group a selection above a support by XY proximity. Touching objects can merge."""
+    return [points[i] for i in components(points[:, :2].astype(float), radius_m)]
 
 
 def fit_plane(points: Returns | Point) -> Plane:

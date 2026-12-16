@@ -33,7 +33,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.perception.survey.landmarks import CameraView, Point, Vec3
 from dimos.perception.survey.measure import footprint
-from dimos.perception.survey.planes import _components, _planes
+from dimos.perception.survey.planes import _planes, components
 
 
 class Alignment(BaseModel):
@@ -121,7 +121,7 @@ def _levels(points: Point) -> list[Point]:
         if len(patch) < 24:
             continue
         distance, _ = cKDTree(patch[:, :2]).query(patch[:, :2], k=6)
-        groups = _components(patch[:, :2], float(3 * np.median(distance[:, -1])))
+        groups = components(patch[:, :2], float(3 * np.median(distance[:, -1])), min_points=24)
         if groups:
             levels.append(patch[np.concatenate(groups)])
     return levels

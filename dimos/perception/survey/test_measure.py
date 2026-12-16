@@ -15,7 +15,26 @@
 import numpy as np
 import pytest
 
-from dimos.perception.survey.measure import crop, fit_arc, fit_plane, footprint, parallel_faces
+from dimos.perception.survey.measure import (
+    clusters,
+    crop,
+    fit_arc,
+    fit_plane,
+    footprint,
+    parallel_faces,
+)
+
+
+def test_clusters_separate_loose_items_on_the_same_support() -> None:
+    bin_points = np.array([[0, 0, 0.1], [0.01, 0, 0.08], [0, 0, 0.04]], np.float32)
+    cup = np.array([[0, 0.09, 0.1], [0, 0.08, 0.19]], np.float32)
+    cloud = np.vstack((cup, bin_points, [[0.56, 0, 0]])).astype(np.float32)
+    parts = clusters(cloud, 0.022)
+    assert [len(p) for p in parts] == [3, 2, 1]
+    np.testing.assert_array_equal(parts[0], bin_points)
+    np.testing.assert_array_equal(parts[1], cup)
+    assert [len(p) for p in clusters(cloud, 0.13)] == [5, 1]
+    assert clusters(cloud[:0], 0.02) == []
 
 
 def test_crop_recovers_rotated_worktop_and_measured_plane():

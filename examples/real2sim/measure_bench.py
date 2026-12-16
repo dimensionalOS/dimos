@@ -14,8 +14,8 @@
 
 """Author's measurement notebook for the supplied bench. The selections are scene-specific.
 
-The range boxes pick surfaces in the supplied LiDAR frame. The fits, not the box
-limits, determine the dimensions. Nothing in DimOS depends on this layout.
+Select the station and wall in the LiDAR frame. Separate loose objects by
+proximity above the measured support. The fits determine the dimensions.
 """
 
 from __future__ import annotations
@@ -29,7 +29,14 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.perception.survey.calibration import Anchors, PhotoSet, measure_markers
-from dimos.perception.survey.measure import crop, fit_arc, fit_plane, footprint, parallel_faces
+from dimos.perception.survey.measure import (
+    clusters,
+    crop,
+    fit_arc,
+    fit_plane,
+    footprint,
+    parallel_faces,
+)
 
 Points = NDArray[np.float32]
 
@@ -73,13 +80,21 @@ def measure(survey: Path, tags: Path) -> dict[str, Any]:
     floor = fit_plane(room[np.abs(room[:, 2]) < 0.003])
     wall = fit_plane(room[room[:, 1] > 1.185])
     sides = offsets(room, 0, 2)
-    top = crop(points, (-0.72, -0.50, 0.70), (0.72, 0.50, 0.77))
-    bottom, height = offsets(top, 2, 2)
+    station = crop(points, (-0.72, -0.50, 0.60), (0.72, 0.50, 1.30))
+    height = offsets(station, 2, 1)[0]
+    top = station[(station[:, 2] > height - 0.065) & (station[:, 2] < height + 0.004)]
     span = [offsets(top, i, 2) for i in (0, 1)]
+    # The exposed edge band extends to the underside. Isolate it from the apron.
+    edge = top[(top[:, 1] < span[1][0] + 0.01) | (top[:, 1] > span[1][1] - 0.01)]
+    bottom = float(np.percentile(edge[:, 2], 0.5))
     legs = crop(points, (-0.72, -0.5, 0.3), (0.72, 0.50, 0.62))
     legs_x, legs_y = [offsets(legs, i, 4) for i in (0, 1)]
-    tray = crop(points, (-0.54, -0.19, height + 0.02), (0.013, 0.26, 1))
-    body = tray[tray[:, 2] < height + 0.085]
+    # Fit photos show three separated objects. The widest is the open tray.
+    above = station[station[:, 2] > height + 0.005]
+    groups = clusters(above, radius_m=0.025)[:3]
+    tray, *rounds = sorted(groups, key=lambda g: np.ptp(g[:, :2], axis=0).max(), reverse=True)
+    flask, puck = sorted(rounds, key=lambda g: g[:, 2].max(), reverse=True)
+    body = tray[(tray[:, 2] > height + 0.023) & (tray[:, 2] < height + 0.085)]
     patch = footprint(body)
     c, s = np.cos(patch.yaw), np.sin(patch.yaw)
     # Four faces on each axis distinguish outside surfaces from clear opening.
@@ -88,10 +103,10 @@ def measure(survey: Path, tags: Path) -> dict[str, Any]:
     left, il, ir, right = offsets(local, 0, 4)
     front, inner_front, inner_rear, rear = offsets(local, 1, 4)
     x, y = np.array([(left + right) / 2, (front + rear) / 2]) @ [[c, s], [-s, c]]
-    base = crop(points, (-0.37, -0.045, height + 0.006), (-0.12, 0.1, height + 0.02))
+    # Only use points well inside the opening to estimate the base thickness.
+    inside = (tray[:, :2] - [x, y]) @ [[c, -s], [s, c]]
+    base = tray[(np.abs(inside) < np.array([ir - il, inner_rear - inner_front]) * 0.4).all(1)]
     rim = tray[tray[:, 2] > height + 0.105]
-    flask = crop(points, (0.1, -0.09, height + 0.005), (0.31, 0.13, 1.15))
-    puck = crop(points, (0.02, -0.30, height + 0.004), (0.16, -0.14, 1.1))
     bottle = fit_arc(flask[(flask[:, 2] > height + 0.03) & (flask[:, 2] < height + 0.18)])
     spool = fit_arc(puck[puck[:, 2] < height + 0.034])
     # The uppermost returns here include both horizontal lids.

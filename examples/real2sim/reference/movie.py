@@ -48,7 +48,10 @@ focal = 1280 * 29 / 36
     json.dumps(
         dict(
             anchors=anchors,
-            lidar_from_tag=dict(translation_m=[-0.488, -0.262, 0.7645], rotation_xyzw=[0, 0, 0, 1]),
+            lidar_from_tag=dict(
+                translation_m=json.loads((f / "marker.json").read_bytes()),
+                rotation_xyzw=[0, 0, 0, 1],
+            ),
             intrinsics=dict(fx=focal, fy=focal, cx=639.5, cy=399.5, width=1280, height=800),
         )
     )

@@ -85,6 +85,10 @@ dimos real2sim inspect-walk walk.mcap --odometry-stream lio_sensor_odometry
 dimos real2sim prepare walk.mp4 walk.mcap survey --calibration rig.json
 ```
 
+`inspect-walk` inspects the full DimOS recording profile with `lidar_raw`,
+`imu_raw`, odometry and `global_map`. A recording with only raw scans and
+odometry can go directly to `prepare` with its two stream names in the rig.
+
 An example `rig.json` for a sensor with the same origin and axes as its
 odometry child follows. Supply the actual transform for the recording.
 The quaternion is XYZW. The translation and rotation map sensor coordinates
@@ -96,7 +100,7 @@ Position uses linear interpolation and rotations use spherical interpolation.
 ```json
 {
   "rig": {
-    "scans": "lidar",
+    "scans": "lidar_raw",
     "poses": "lio_sensor_odometry",
     "translation_m": [0, 0, 0],
     "rotation_xyzw": [0, 0, 0, 1],
@@ -167,12 +171,21 @@ illustrative bounds to the region visible in the inspector.
 ```sh
 dimos real2sim measure survey/points.npy faces \
   --low -0.7 -0.5 0.6 --high 0.7 0.5 0.8 --normal 0 0 1 --resolution-m 0.002
+dimos real2sim measure survey/points.npy clusters \
+  --low -0.7 -0.5 0.77 --high 0.7 0.5 1.3 --resolution-m 0.025 --count 3
 ```
 
 `faces` separates parallel layers, `plane` fits an orthogonal plane,
 `footprint` estimates a horizontal plan rectangle, and `arc` fits the
 circle seen in a band of returns. A visible patch can establish a surface
 without establishing thickness. Keep alternatives for occluded geometry.
+
+Crop a band above the measured support, then use `clusters` to find
+disconnected groups of returns by horizontal proximity. The radius is
+`--resolution-m`. The CLI reports bounds by sample count. Python
+`dimos.perception.survey.measure.clusters` returns the point sets for
+further fits. Touching or stacked shapes can project into one group.
+Missing returns can split a shape. Inspect the corresponding photos.
 
 Author a standard OpenUSD scene in metres with Z up and a default prim.
 Break it into stable, named parts. For an open tray the base, walls,

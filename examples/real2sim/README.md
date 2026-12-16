@@ -45,10 +45,12 @@ free bodies and stops its own workers. It has no hardware transport.
    evidence. Both printed 100 mm squares are checks. `known.json` illustrates
    an alternative surveyed marker and lens calibration and is unused here.
 2. `measure_bench.py` records **site-specific selections** in metres. It
-   fits planes, parallel faces, footprints, round profiles and marker
+   fits planes, separates loose objects above the support by proximity and
+   measures parallel faces, footprints, round profiles and marker
    positions to produce `dimensions.json`. These selections are the
    equivalent of choosing regions in the survey viewer. They presume
-   an axis-aligned bench and a particular arrangement.
+   an axis-aligned bench and three separated objects, with the tray widest
+   and the bottle taller than the spool. Their positions come from the scan.
 3. `author.py` and `parts.py` author ordinary OpenUSD. They express object
    identities, openings, colliders, support relationships, texture
    regions, styles and light groups. Look there for assumptions about
