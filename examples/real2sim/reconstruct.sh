@@ -1,16 +1,24 @@
 #!/bin/sh
-# Usage: sh reconstruct.sh INPUT_DIR NEW_RUN_DIR
+# Usage: sh reconstruct.sh INPUT_DIR NEW_RUN_DIR [RECORDED_SWEEPS_DIR]
 # Example recipe for the workbench recording only. Run from an installed dimos[real2sim].
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 inputs=$(cd "$1" && pwd)
+if [ "$#" -eq 3 ]; then
+    recording=$(cd "$3" && pwd)
+fi
 mkdir "$2"
 cd "$2"
 
 # No reference dimensions or poses are used in this build. The marker widths
 # are independent observations. This scan already supplies metric scale.
-dimos real2sim prepare "$inputs/walk.mp4" "$inputs/lidar.npy" survey \
-    --hz 4 --exclude "$inputs/reserved.json"
+if [ "$#" -eq 3 ]; then
+    dimos real2sim prepare "$inputs/walk.mp4" "$recording/walk.db" survey \
+        --calibration "$recording/rig.json" --hz 4 --exclude "$inputs/reserved.json"
+else
+    dimos real2sim prepare "$inputs/walk.mp4" "$inputs/lidar.npy" survey \
+        --hz 4 --exclude "$inputs/reserved.json"
+fi
 python "$here/measure_bench.py" survey "$inputs/tags.json" dimensions.json
 
 compare_views() {

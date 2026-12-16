@@ -99,3 +99,26 @@ command reads the answer key **after** packaging. Camera optimization and
 image rendering can vary across runs. Compare metric errors and the
 behaviour of the same packaged bytes. A new reconstruction may have a
 different revision.
+
+### Exercise the raw recording path on a different layout
+
+Repeat the generation commands in a new directory. Add `LAYOUT_SEED=1992225162`
+before `SCAN=1` on the Blender line to change the support height, tray size,
+object positions, tray orientation and camera path. From the parent of the
+new directory (here called `other`), use the same scene program.
+
+```sh
+python examples/real2sim/reference/record_sweeps.py other/inputs sweeps
+sh examples/real2sim/reconstruct.sh other/inputs run-2 sweeps
+python examples/real2sim/exercise.py run-2/workbench.usdz checked-2.json \
+    --truth other/reference/truth.json
+```
+
+This path supplies fixed camera intrinsics and a two-channel DimOS SQLite
+recording. Each return has an offset within the scan. The sensor is offset
+and rotated from the odometry child, with an independent 37 ms clock offset.
+The recording generator re-expresses the original Blender returns in moving
+sensor coordinates. It tests timing, extrinsics and storage. It does not
+simulate different visibility along the new coordinate trajectory. Compare
+`run-2/survey/points.npy` against `other/inputs/lidar.npy` after the run to
+measure deskew error separately from scene reconstruction.
