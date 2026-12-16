@@ -14,8 +14,9 @@ dimos agent load
 dimos mcp call inventory --arg compact=true
 ```
 
-`dimos agent load` starts any missing relay bridge, `HarnessRuntime`, and `McpServer`. Its JSON output lists the
-modules in `loaded` and `already`. Repeating the command preserves running modules.
+`dimos agent load` starts any missing relay bridge, `HarnessRuntime`, and `McpServer`. Its output lists the
+modules in `loaded` and `already` and gives the current server address in `mcp_url`. Repeating the command
+preserves running modules.
 
 ### Start a runtime without robot hardware
 

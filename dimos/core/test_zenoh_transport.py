@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import threading
 from types import SimpleNamespace
 from typing import cast
@@ -46,6 +47,7 @@ from dimos.protocol.pubsub.impl.zenohpubsub import (
     Topic as ZenohTopic,
 )
 from dimos.protocol.service.zenohservice import ZenohSessionPool
+from dimos.utils.testing.domain_process import run_domain_probe
 
 
 class TypedMsg:
@@ -166,10 +168,33 @@ def test_zenoh_untyped_transport_returned_when_zenoh(use_zenoh, blueprint) -> No
     assert isinstance(transport, pZenohTransport)
 
 
-def test_zenoh_topic_uses_dimos_prefix(use_zenoh, blueprint) -> None:
-    transport = _get_transport_for(blueprint, "untyped_data", UntypedMsg)
-    assert isinstance(transport, pZenohTransport)
-    assert "dimos/" in transport.topic
+def _check_zenoh_topics(prefix: str) -> None:
+    blueprint = autoconnect(ProducerModule.blueprint(), ConsumerModule.blueprint()).solidify()
+    stream = _get_transport_for(blueprint, "untyped_data", UntypedMsg)
+    assert isinstance(stream, pZenohTransport)
+    assert stream.topic.startswith(prefix)
+    typed = _coerce_transport_to_backend(LCMTransport("/cmd_vel", Image))
+    assert type(typed) is ZenohTransport
+    assert typed.topic.topic == f"{prefix}cmd_vel"
+    untyped = _coerce_transport_to_backend(pLCMTransport("/human_input"))
+    assert type(untyped) is pZenohTransport
+    assert untyped.topic == f"{prefix}human_input"
+    rescoped = _coerce_transport_to_backend(ZenohTransport("dimos/cmd_vel", Image))
+    assert type(rescoped) is ZenohTransport
+    assert rescoped.topic.topic == f"{prefix}cmd_vel"
+    assert _coerce_transport_to_backend(rescoped) is rescoped
+
+
+@pytest.mark.parametrize(("domain", "prefix"), [("", "dimos/"), ("r1", "dimos-domains/r1/")])
+def test_transport_topics_follow_the_process_domain(
+    tmp_path: Path, domain: str, prefix: str
+) -> None:
+    run_domain_probe(
+        _check_zenoh_topics,
+        prefix,
+        cwd=tmp_path,
+        env={"DIMOS_TRANSPORT": "zenoh", "DIMOS_DOMAIN_ID": domain},
+    )
 
 
 def test_lcm_configurators_run_when_transport_is_lcm(use_lcm, blueprint, lcm_config_mock) -> None:
@@ -239,37 +264,21 @@ def test_pzenoh_transport_roundtrip_preserves_topic_qos() -> None:
     assert t2._zenoh_topic == t._zenoh_topic
 
 
-def test_coerce_lcm_to_zenoh_typed(use_zenoh) -> None:
-    t = _coerce_transport_to_backend(LCMTransport("/cmd_vel", Image))
-    assert type(t) is ZenohTransport
-    assert t.topic.topic == "dimos/cmd_vel"
-
-
-def test_coerce_untyped_lcm_to_zenoh(use_zenoh) -> None:
-    t = _coerce_transport_to_backend(pLCMTransport("/human_input"))
-    assert type(t) is pZenohTransport
-    assert t.topic == "dimos/human_input"
-
-
 def test_coerce_zenoh_to_lcm_typed(use_lcm) -> None:
     t = _coerce_transport_to_backend(ZenohTransport("dimos/cmd_vel", Image))
     assert type(t) is LCMTransport
     assert t.topic.topic == "/cmd_vel"
 
 
-def test_coerce_rescopes_a_plain_zenoh_transport_into_the_run(use_zenoh, mocker) -> None:
-    mocker.patch.object(global_config, "zenoh_domain", "r1")
-    t = _coerce_transport_to_backend(ZenohTransport("dimos/cmd_vel", Image))
-    assert type(t) is ZenohTransport
-    assert t.topic.topic == "dimos-domains/r1/cmd_vel"
-    assert _coerce_transport_to_backend(t) is t
-    jpeg = JpegLcmTransport("/color_image", Image)
-    assert _coerce_transport_to_backend(jpeg) is jpeg
+def _check_custom_key() -> None:
+    custom = ZenohTransport("rt/cmd_vel", Image)
+    assert _coerce_transport_to_backend(custom) is custom
 
 
-def test_without_a_domain_a_custom_zenoh_key_is_left_alone(use_zenoh) -> None:
-    t = ZenohTransport("rt/cmd_vel", Image)
-    assert _coerce_transport_to_backend(t) is t
+def test_without_a_domain_a_custom_zenoh_key_is_left_alone(tmp_path: Path) -> None:
+    run_domain_probe(
+        _check_custom_key, cwd=tmp_path, env={"DIMOS_TRANSPORT": "zenoh", "DIMOS_DOMAIN_ID": ""}
+    )
 
 
 def test_a_zenoh_domain_is_one_key_segment() -> None:

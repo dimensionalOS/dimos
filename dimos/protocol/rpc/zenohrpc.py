@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from itertools import count
 import time
 from typing import TYPE_CHECKING, Any
@@ -22,15 +23,16 @@ from typing import TYPE_CHECKING, Any
 import zenoh
 import zenoh.handlers
 
+from dimos.core.global_config import global_config
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.rpc_utils import deserialize_exception, serialize_exception
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, Args, RPCSpec
 from dimos.protocol.service.call_pool import CallPool
-from dimos.protocol.service.zenohservice import ZenohService
+from dimos.protocol.service.zenohservice import ZenohService, zenoh_key_prefix
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 logger = setup_logger()
 
@@ -50,17 +52,49 @@ class ZenohRPC(RPCSpec, ZenohService):
         self,
         rpc_timeouts: dict[str, float] | None = None,
         default_rpc_timeout: float = DEFAULT_RPC_TIMEOUT,
+        *,
+        domain: str | None = None,
         **kwargs: Any,
     ) -> None:
         if rpc_timeouts is None:
             rpc_timeouts = dict(DEFAULT_RPC_TIMEOUTS)
+        resolved_domain = global_config.domain_id if domain is None else domain
+        key_prefix = f"{zenoh_key_prefix(resolved_domain)}rpc/"
         ZenohService.__init__(self, **kwargs)
+        self._domain = resolved_domain
+        self._key_prefix = key_prefix
         self.rpc_timeouts = dict(rpc_timeouts)
         self.default_rpc_timeout = default_rpc_timeout
         self._call_pool = CallPool(max_workers=50)
         self._queryables: list[zenoh.Queryable[None]] = []
         self._pending: dict[int, Callable[..., Any]] = {}
         self._call_counter = count(1)
+
+    @property
+    def domain(self) -> str:
+        """Zenoh domain scoping this RPC endpoint (empty for the default ``dimos/`` namespace)."""
+        return self._domain
+
+    @property
+    def key_prefix(self) -> str:
+        """Zenoh key prefix for every RPC served or called through this endpoint."""
+        return self._key_prefix
+
+    @contextmanager
+    def in_domain(self, domain: str) -> Iterator[ZenohRPC]:
+        """Use another domain on the same pooled session."""
+        rpc = ZenohRPC(
+            self.rpc_timeouts,
+            self.default_rpc_timeout,
+            domain=domain,
+            session_pool=self._session_pool,
+            **self.config.model_dump(),
+        )
+        rpc.start()
+        try:
+            yield rpc
+        finally:
+            rpc.stop()
 
     def _get_call_thread_pool(self) -> ThreadPoolExecutor:
         return self._call_pool.get()
@@ -148,7 +182,10 @@ class ZenohRPC(RPCSpec, ZenohService):
 
     def call_address(self, name: str) -> dict[str, str]:
         # error_encoding marks a reply as a raised exception, for a process that answers without this class.
-        return {"key": f"dimos/rpc/{name}", "error_encoding": str(EXCEPTION_ENCODING)}
+        return {
+            "key": f"{self._key_prefix}{name.lstrip('/')}",
+            "error_encoding": str(EXCEPTION_ENCODING),
+        }
 
     def serve_rpc(self, f: Callable[..., Any], name: str | None = None):  # type: ignore[no-untyped-def, override]
         rpc_name = name or f.__name__

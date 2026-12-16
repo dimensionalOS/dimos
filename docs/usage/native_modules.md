@@ -72,7 +72,7 @@ mylidar.start()
 2026-02-14T11:22:12.123963Z [info     ] Starting native process   [dimos/core/native_module.py] cmd='./build/my_lidar --pointcloud /lidar#sensor_msgs.PointCloud2 --imu /imu#sensor_msgs.Imu --host_ip 192.168.1.5 --frequency 10.0' cwd=/home/lesh/coding/dimos/docs/usage/build
 ```
 
-LCM topic strings use the format `/<name>#<msg_type>`, matching Python `LCMTransport` subscribers. With the default Zenoh transport, topics use `dimos/<name>/<msg_type>`. The native binary must support the selected transport and publish on the assigned topics.
+LCM topic strings use the format `/<name>#<msg_type>`, matching Python `LCMTransport` subscribers (with `LCM_DEFAULT_URL` scoped to the active domain). With the default Zenoh transport, topics use `dimos-domains/<domain_id>/<name>/<msg_type>` (or `dimos/<name>/<msg_type>` when `DIMOS_DOMAIN_ID=""`). The native binary must support the selected transport and publish on the assigned topics.
 
 When `stop()` is called, the process receives SIGTERM. If it doesn't exit within `shutdown_timeout` seconds (default 2), it gets SIGKILL.
 

@@ -250,7 +250,7 @@ def _python(code: str, state_home: Path, port: int) -> None:
     subprocess.run([sys.executable, "-c", code], check=True, timeout=90, env=_env(state_home, port))
 
 
-def _load(state_home: Path, port: int) -> tuple[dict[str, list[str]], str]:
+def _load(state_home: Path, port: int) -> tuple[dict[str, Any], str]:
     completed = subprocess.run(
         [sys.executable, "-m", "dimos.cli.dimos", "agent", "load"],
         capture_output=True,
@@ -471,7 +471,11 @@ def mcp_url(system: subprocess.Popen[bytes], port: int) -> str:
 @pytest.fixture(scope="module")
 def runtime(mcp_url: str, state_home: Path, port: int) -> Iterator[Client]:
     loaded, stdout = _load(state_home, port)
-    assert loaded == {"loaded": ["RelayBridgeModule", "HarnessRuntime"], "already": ["McpServer"]}
+    assert loaded == {
+        "loaded": ["RelayBridgeModule", "HarnessRuntime"],
+        "already": ["McpServer"],
+        "mcp_url": mcp_url,
+    }
     assert stdout.count("\n") == 1
     client = Client(mcp_url)
     _until(
@@ -492,7 +496,11 @@ def _running(runtime: Client, instance: str) -> list[dict[str, Any]]:
 
 def test_load_again_reports_both_as_already(runtime: Client, state_home: Path, port: int) -> None:
     loaded, _ = _load(state_home, port)
-    assert loaded == {"loaded": [], "already": ["RelayBridgeModule", "HarnessRuntime", "McpServer"]}
+    assert loaded == {
+        "loaded": [],
+        "already": ["RelayBridgeModule", "HarnessRuntime", "McpServer"],
+        "mcp_url": runtime.url,
+    }
 
 
 def test_inventory_follows_a_module_loaded_at_runtime(
@@ -991,7 +999,11 @@ def test_live_notices_resume_across_a_harness_reload(
     )
     assert "inventory" not in {tool["name"] for tool in runtime.rpc("tools/list")["tools"]}
     loaded, _ = _load(state_home, port)
-    assert loaded == {"loaded": ["HarnessRuntime"], "already": ["RelayBridgeModule", "McpServer"]}
+    assert loaded == {
+        "loaded": ["HarnessRuntime"],
+        "already": ["RelayBridgeModule", "McpServer"],
+        "mcp_url": runtime.url,
+    }
     (listed,) = runtime.call("agent_module", op="list")["agent_modules"]
     assert (listed["state"], listed["revision"]) == ("running", 1)
     later = _until(
@@ -1021,6 +1033,7 @@ def test_load_preserves_an_authored_bridge_and_discovers_its_endpoint(mocker):
     assert result.to_json() == {
         "loaded": [],
         "already": ["CustomBridge", "HarnessRuntime", "McpServer"],
+        "mcp_url": "http://localhost:9990/mcp",
     }
     app.run.assert_not_called()
     app.unload.assert_not_called()
