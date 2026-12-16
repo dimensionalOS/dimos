@@ -95,6 +95,28 @@ def test_fusing_folds_only_static_scene_bodies_and_keeps_what_the_world_reports(
     assert reported[0] == reported[1]
 
 
+def test_fusing_keeps_the_hardware_mounted_on_a_robot(toy: UsdModel) -> None:
+    """Two lidars' bodies under a robot (named by prim path, as their names alone would clash) stay, so their frames do: a native sensor finds them in the world's shapes."""
+    from dimos.packages.sim2.protocols.sim import compose_usds
+    from dimos.utils.usd_utils.layers import usd_under_namespace
+
+    mid360 = UsdModel.from_file(
+        Path(world_models.__file__).parents[1] / "livox" / "assets" / "mid360.usda"
+    )
+    mounts = [f"scene/free/toy/Geometry/base/{frame}" for frame in ("head/lidar", "l1_up")]
+    world = compose_usds(
+        [
+            (_scene(free=_spot(0.0, 0.0, 1.0)).usd, None),
+            (usd_under_namespace(toy.usd, "scene/free"), "scene/free"),
+            *[(usd_under_namespace(mid360.usd, mount), mount) for mount in mounts],
+        ]
+    )
+    fused = _backend(world, [SimulatedRobot("free", toy)], fuse=True).model
+    bodies = [fused.body(body).name for body in range(fused.nbody)]
+    for mount in mounts:
+        assert [body for body in bodies if body.endswith(f"{mount}/mid360/lidar_link")], bodies
+
+
 def test_robots_still_land_on_a_fused_shelf_and_the_floor(toy: UsdModel) -> None:
     # The shelf's top is at z 1.02; one robot drops onto it, the other onto the floor.
     world = _composed(
@@ -123,7 +145,8 @@ def test_a_cached_world_is_the_one_built_and_any_changed_layer_byte_rebuilds_it(
     root.write_text(f'#usda 1.0\n(\n    defaultPrim = "scene"\n    subLayers = [@{part}@]\n)\n')
 
     def world() -> mujoco.MjModel:
-        return world_models.world_model(root, [], fuse_static=True, cache=True)
+        model, _shapes = world_models.world_model(root, [], fuse_static=True, cache=True)
+        return model
 
     first = world()
     assert len(built) == 1 and len(list((tmp_path / "cache").glob("*.mjb"))) == 1

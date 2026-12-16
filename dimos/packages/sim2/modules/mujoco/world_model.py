@@ -22,6 +22,8 @@ import tempfile
 import mujoco
 
 from dimos.constants import CACHE_DIR
+from dimos.packages.sim2.modules.mujoco import world_shapes as shapes_source
+from dimos.packages.sim2.modules.mujoco.world_shapes import write_world_shapes
 from dimos.packages.sim2.modules.view_sensor import world as world_source
 from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES, compile_world
 from dimos.packages.sim2.protocols import names as names_source
@@ -36,25 +38,29 @@ CACHE = CACHE_DIR / "sim2-mujoco"
 
 def world_model(
     scene: Path, simulated: Sequence[SimulatedRobot], *, fuse_static: bool, cache: bool
-) -> mujoco.MjModel:
-    """The compiled world, from the cache when nothing it is built from changed, else built and cached in place of the last one of this scene and robots."""
+) -> tuple[mujoco.MjModel, Path | None]:
+    """The compiled world, from the cache when nothing it is built from changed, else built and cached in place of the last one of this scene and robots; with its shapes file (write_world_shapes) beside it, None when it is not cached."""
     if not cache:
-        return _build(scene, simulated, fuse_static)
+        return _build(scene, simulated, fuse_static), None
     keyed = _cache_key(scene, simulated, fuse_static)
     if keyed is None:
-        return _build(scene, simulated, fuse_static)
+        return _build(scene, simulated, fuse_static), None
     slot, key = keyed
     path = CACHE / f"{slot}-{key}.mjb"
+    shapes = path.with_suffix(".shapes")
     if path.exists():
-        return mujoco.MjModel.from_binary_path(str(path))
-    model = _build(scene, simulated, fuse_static)
-    _save(model, path)
+        model = mujoco.MjModel.from_binary_path(str(path))
+    else:
+        model = _build(scene, simulated, fuse_static)
+        _save(model, path)
+        logger.info(f"sim2: cached the compiled world at {path}")
+    if not shapes.exists():
+        write_world_shapes(model, shapes)
     # A world of the same scene and robots built from anything older is never read again.
-    for stale in CACHE.glob(f"{slot}-*.mjb"):
-        if stale != path:
+    for stale in [*CACHE.glob(f"{slot}-*.mjb"), *CACHE.glob(f"{slot}-*.shapes")]:
+        if stale not in (path, shapes):
             stale.unlink(missing_ok=True)
-    logger.info(f"sim2: cached the compiled world at {path}")
-    return model
+    return model, shapes
 
 
 def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) -> mujoco.MjModel:
@@ -65,12 +71,17 @@ def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) 
 
 
 def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> None:
-    """Fuse every jointless body into its parent (MuJoCo's fusestatic), except each robot's bodies and the bodies they hang off, which the world reports by name."""
+    """Fuse every jointless body into its parent (MuJoCo's fusestatic), except each robot's bodies with the hardware mounted under them (whose frames its sensors read) and the bodies they hang off, which the world reports by name."""
     prefixes = tuple(f"{robot_id}/" for robot_id in robot_ids)
     world = spec.worldbody.name
     kept: set[str] = set()
+    carried = {body.name for body in spec.bodies if (body.name or "").startswith(prefixes)}
+    # spec.bodies lists a parent before its children, so one pass carries each robot's whole subtree.
     for body in spec.bodies:
-        if not (body.name or "").startswith(prefixes):
+        if body.name and body.parent is not None and body.parent.name in carried:
+            carried.add(body.name)
+    for body in spec.bodies:
+        if body.name not in carried:
             continue
         while body is not None and body.name != world and body.name not in kept:
             kept.add(body.name)
@@ -99,7 +110,7 @@ def _cache_key(
     for part in (mujoco.__version__, repr(robots), repr(fuse_static)):
         digest.update(part.encode())
     # The code that turns a layer into the model, so changing it rebuilds.
-    for source in (world_source.__file__, names_source.__file__, __file__):
+    for source in (world_source.__file__, names_source.__file__, shapes_source.__file__, __file__):
         digest.update(Path(source).read_bytes())
     scanned = _scene_files(scene)
     if scanned is None:

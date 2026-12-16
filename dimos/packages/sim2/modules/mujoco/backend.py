@@ -14,6 +14,8 @@
 
 
 from collections.abc import Iterable, Sequence
+from pathlib import Path
+import tempfile
 from threading import Lock
 import time
 from typing import TYPE_CHECKING, Any
@@ -23,6 +25,7 @@ import numpy as np
 
 from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
 from dimos.packages.sim2.modules.mujoco.world_model import world_model
+from dimos.packages.sim2.modules.mujoco.world_shapes import SHAPES, write_world_shapes
 from dimos.packages.sim2.protocols.drives import usd_with_mjc_servos
 from dimos.packages.sim2.protocols.names import resolve, resolved, short_names
 from dimos.packages.sim2.protocols.scene import usd_layer
@@ -71,9 +74,12 @@ class MujocoBackend:
         # MuJoCo ignores UsdPhysics drives, so a robot authored with them is respelled as mjc servos.
         self._scene_layer = usd_layer(usd, transform=usd_with_mjc_servos)
         self._robots = {robot.robot_id: robot for robot in simulated}
-        self.model = world_model(
+        self.model, cached_shapes = world_model(
             self._scene_layer, simulated, fuse_static=fuse_static, cache=cache_world
         )
+        # A world not cached writes its shapes for this run alone, removed on close.
+        self._own_shapes = cached_shapes is None
+        self.shapes = cached_shapes or _temporary_shapes(self.model)
         self.data = mujoco.MjData(self.model)
         self._pending: list[Action] = []
         self._lock = Lock()
@@ -166,7 +172,9 @@ class MujocoBackend:
         return link, on_body
 
     def close(self) -> None:
-        """Nothing to release: the world lives in this process."""
+        """The world lives in this process; only a shapes file written for this run alone is removed."""
+        if self._own_shapes:
+            self.shapes.unlink(missing_ok=True)
 
     def restart_clock(self) -> None:
         """Start counting real time from now, so a wait before the first step costs no sim time."""
@@ -357,7 +365,7 @@ class MujocoBackend:
         world.add(
             "world",
             backend="mujoco",
-            **{GRAVITY: self.model.opt.gravity.tolist()},
+            **{SHAPES: str(self.shapes), GRAVITY: self.model.opt.gravity.tolist()},
         )
         for name in self._roots:
             robot = self._robots.get(name)
@@ -399,6 +407,13 @@ def _motion(model: mujoco.MjModel, data: mujoco.MjData, body: int) -> tuple[np.n
         np.concatenate([velocity[3:], velocity[:3]]),
         np.concatenate([acceleration[3:] + model.opt.gravity, acceleration[:3]]),
     )
+
+
+def _temporary_shapes(model: mujoco.MjModel) -> Path:
+    with tempfile.NamedTemporaryFile(prefix="sim2-world-", suffix=".shapes", delete=False) as file:
+        path = Path(file.name)
+    write_world_shapes(model, path)
+    return path
 
 
 def _actuator_kind(model: mujoco.MjModel, actuator: int) -> str:
