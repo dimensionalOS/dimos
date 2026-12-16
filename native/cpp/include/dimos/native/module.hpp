@@ -399,8 +399,7 @@ private:
     Notifier* notifier_ = nullptr;
 };
 
-// The wrapper's start and stop rpcs and the registration that tells it they are
-// served, as the Rust SDK's run_module_core does. Start runs handle(); stop ends it.
+// Serves the wrapper's start and stop and registers them, like the Rust SDK's run_module_core: start runs handle(), stop ends it.
 class Lifecycle {
 public:
     /// None when the launch line has no start and stop to serve.

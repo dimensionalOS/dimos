@@ -1,7 +1,7 @@
 // Copyright 2026 Dimensional Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Records what its wrapper's start and stop made it do, for the Python end-to-end test.
+// What its wrapper's start and stop made it do, for the Python end-to-end test.
 
 #include <fstream>
 #include <string>

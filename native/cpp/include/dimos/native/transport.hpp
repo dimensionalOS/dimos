@@ -51,8 +51,7 @@ public:
         publish(channel, std::move(data));
     }
 
-    /// Serve the rpc at `address`, a launch-line rpc address. The default speaks python's
-    /// pubsub rpc envelope (`PubSubRPCMixin`), like the Rust SDK's `serve_over_pubsub`.
+    /// Serve the launch-line rpc `address` in python's pubsub envelope, like the Rust SDK's `serve_over_pubsub`.
     virtual void serve_rpc(const nlohmann::json& address, RpcHandler on_call) {
         const std::string name = address.at("name").get<std::string>();
         const std::string response = address.at("response").get<std::string>();
