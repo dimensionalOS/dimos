@@ -600,6 +600,10 @@ jobs:
         # `uv sync --package` does not see a group of the root, so they come from the lock.
         run: uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
         shell: bash  # For pipefail
+      - name: Delete the packages that are not installed
+        # The root tree holds every package that has not moved. A test cannot import it, but
+        # a subprocess started in the repository root can, and a test can read its files.
+        run: rm -r dimos
       - name: Run the tests
         # From the repository root, for the root pyproject.toml and conftest.py. --no-sync:
         # a sync would install the whole workspace.
