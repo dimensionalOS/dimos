@@ -13,10 +13,10 @@
 // limitations under the License.
 //! The cameras' static transforms and intrinsics (raw, and deskewed).
 
+use dimos_module::lcm_msgs::sensor_msgs::{CameraInfo, RegionOfInterest};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use dimos_module::Transform;
-use lcm_msgs::sensor_msgs::{CameraInfo, RegionOfInterest};
-use lcm_msgs::std_msgs::{Header, Time};
 use rockchip_h264::deskew::{Intrinsics, Model, Output, Projection};
 
 /// Body (REP-103) from optical axes, x y z w.

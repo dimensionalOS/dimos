@@ -35,8 +35,15 @@ dimos run coordinator-mock          # Single 7-DOF mock arm
 dimos run coordinator-dual-mock     # Dual arms (7+6 DOF)
 dimos run coordinator-xarm7 --xarmconnection.ip 192.168.1.185  # Real arm
 
-# Terminal 2: Control via CLI
-python -m dimos.manipulation.control.coordinator_client
+# Terminal 2: Open an IPython session attached to the coordinator
+dimos shell
+```
+
+In the shell, call the coordinator's RPCs through `app`:
+
+```python
+app.ControlCoordinator.list_joints()
+app.ControlCoordinator.get_joint_positions()
 ```
 
 ## Core Concepts
@@ -380,7 +387,7 @@ reads `/g1/joints`, and the Go2 controller blueprints pin the connection's
 
 The G1 replay script follows the same transport settings as the coordinator.
 Use the same `DIMOS_TRANSPORT` in both processes (default `zenoh`, or `lcm`)
-and, when using a Zenoh domain, the same `ZENOH_DOMAIN`.
+and the same `DIMOS_DOMAIN_ID` (or run both from the same workspace directory).
 
 ### Unitree connection boundary
 

@@ -35,9 +35,9 @@ from dimos.protocol.pubsub.impl.zenohpubsub import (
 )
 from dimos.protocol.rpc.pubsubrpc import LCMRPC
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
-from dimos.protocol.service.lcmservice import LCMConfig
+from dimos.protocol.service.lcmservice import LCMConfig, default_lcm_url
 from dimos.protocol.service.spec import SessionConfig
-from dimos.protocol.service.zenohservice import ZenohConfig
+from dimos.protocol.service.zenohservice import ZenohConfig, zenoh_key_prefix
 
 if TYPE_CHECKING:
     from dimos.core.transport import PubSubTransport
@@ -45,8 +45,8 @@ if TYPE_CHECKING:
 
 
 def zenoh_prefix(g: GlobalConfig = global_config) -> str:
-    """The zenoh key prefix of every stream: ``dimos/``, or ``dimos-domains/<domain>/``."""
-    return f"dimos-domains/{g.zenoh_domain}/" if g.zenoh_domain else "dimos/"
+    """The zenoh key prefix of every stream and RPC: ``dimos/``, or ``dimos-domains/<domain>/``."""
+    return zenoh_key_prefix(g.domain_id)
 
 
 def transport_topic(name: str, g: GlobalConfig = global_config) -> str:
@@ -112,10 +112,11 @@ def make_transport(
             topic, None if untyped else msg_type, qos=qos or default_zenoh_qos(name, msg_type)
         )
         return pZenohTransport(ztopic) if untyped else ZenohTransport(ztopic)
+    lcm_kwargs = {"url": default_lcm_url(g)} if g is not global_config else {}
     if untyped:
-        return pLCMTransport(topic)
+        return pLCMTransport(topic, **lcm_kwargs)
     assert msg_type is not None  # not untyped implies a typed msg_type
-    return LCMTransport(topic, msg_type)
+    return LCMTransport(topic, msg_type, **lcm_kwargs)
 
 
 def _transport_arg_error(argv: list[str], message: str) -> NoReturn:
@@ -166,6 +167,6 @@ def session_config(g: GlobalConfig = global_config) -> SessionConfig:
         case "zenoh":
             return ZenohConfig()
         case "lcm":
-            return LCMConfig()
+            return LCMConfig() if g is global_config else LCMConfig(url=default_lcm_url(g))
         case unknown:
             raise ValueError(f"no session config for transport {unknown!r}")

@@ -113,7 +113,6 @@ modules:
   arm-twist-coordinator: {abilities: [arm-control]}
   basic-path-follower: {abilities: [navigation]}
   camera-mux-module: {abilities: [remote-teleop]}
-  cartesian-motion-controller: {abilities: [arm-control]}
   collection-recorder: {abilities: [data-collection]}
   cost-mapper: {abilities: [costmap]}
   dan-holonomic-tc: {abilities: [navigation]}
@@ -142,7 +141,6 @@ modules:
   hand-teleop-module: {abilities: [vr-teleop]}
   heuristic-grasp-module: {abilities: [grasping]}
   hosted-stats-module: {abilities: [remote-teleop]}
-  joint-trajectory-controller: {abilities: [arm-control]}
   joystick-module: {abilities: [keyboard-teleop]}
   keyboard-teleop: {abilities: [keyboard-teleop]}
   keyboard-teleop-module: {abilities: [keyboard-teleop]}
@@ -827,6 +825,15 @@ robots:
           title: 'xArm7 in simulation (robot only)'
           description: 'A simulated xArm7: control and sensors as plain zenoh topics, for agents without dimOS. Needs MuJoCo.'
           recommended_config: []
+        xarm-sim-policy:
+          title: 'xArm7 in simulation for a trained policy'
+          description: 'A simulated xArm7 with only the joint-trajectory task, for a policy eval. Needs MuJoCo.'
+          recommended_config: []
+        xarm-policy:
+          title: xArm7 for a trained policy
+          description: An xArm7 with a wrist RealSense and only the joint-trajectory task, for a policy eval.
+          recommended_config: [*xarm7_connection_ip]
+          choices: *choices_arm
     piper:
       name: AgileX Piper
       description: AgileX's 6-axis arm, over CAN.
@@ -1137,6 +1144,18 @@ robots:
           description: Move an A-750 arm with this computer's keyboard.
           recommended_config:
           - {module: a750connection, field: device_path, label: Serial port, placeholder: /dev/ttyACM0, required: true}
+    fr5:
+      name: FAIRINO FR5
+      description: FAIRINO's FR5 v6 collaborative arm, over Ethernet.
+      type: arm
+      manufacturer: FAIRINO
+      dirs: [dimos/robot/manipulators/fr5]
+      blueprints:
+        keyboard-teleop-fr5:
+          title: FR5 keyboard driving
+          description: Jog the FAIRINO FR5 and open or close its configured gripper from the keyboard.
+          recommended_config:
+          - {module: fr5connection, field: ip, label: FR5 IP, placeholder: 192.168.58.2, required: false}
     coordinators:
       name: Coordinators and mocks
       description: Arm combinations, mobile bases and mock hardware behind dimos's ControlCoordinator.
@@ -1183,7 +1202,7 @@ robots:
           hidden: false
     sensors:
       name: Sensors
-      description: 'Sensors on their own: Livox Mid-360 lidars, RealSense and other cameras, and the rigs that carry them.'
+      description: 'Sensors on their own: Livox Mid-360 lidars, RealSense, Orbbec, OAK and other cameras, and the rigs that carry them.'
       type: null
       manufacturer: null
       dirs: [dimos/robot/assembly, dimos/hardware/sensors]
@@ -1195,6 +1214,9 @@ robots:
         orbbec-camera-vis:
           title: Orbbec viewer
           description: An Orbbec Gemini's color, depth and RGBD cloud in Rerun.
+        oak-camera-vis:
+          title: OAK viewer
+          description: A Luxonis OAK-D's color, depth and optional RGBD cloud in Rerun (needs the oak extra).
         demo-camera:
           title: Webcam demo
           description: 'This computer''s camera as a dimos stream: the smallest blueprint there is.'
@@ -1232,7 +1254,7 @@ robots:
           recommended_config:
           - {module: recordingplayer, field: dataset, label: Recording, kind: recording, streams: [[pointlio_lidar], [tf]], placeholder: the SF office recording}
           # the map made from the player's default recording, so a launch with nothing filled in relocalizes
-          - {module: premapmodule, field: map_file, label: Saved map, required: true, default: go2_mid360_sf_office_outdoors_2026-05-29}
+          - {module: premapmodule, field: map_file, label: Saved map, required: true, default: 83d7343f2f87bf6a13bc9be10aad4a8a/go2_mid360_sf_office_outdoors_2026-05-29_map.db}
         demo-dim-slam-realsense:
           title: dimSLAM on a RealSense
           description: dimSLAM visual SLAM on a RealSense stereo camera.

@@ -17,10 +17,10 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Vector3};
-use crate::lcm_msgs::nav_msgs::Path;
-use crate::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use crate::lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Vector3};
+use dimos_module::lcm_msgs::nav_msgs::Path;
+use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::{error_throttled, Output};
 
 /// A plan waypoint as the laws and the planner see it: `(x, y, yaw)`.
@@ -30,8 +30,23 @@ pub type State = [f64; 3];
 /// orientation (an all-zero quaternion).
 pub fn heading_of(path: &Path) -> Option<f64> {
     let q = &path.poses.last()?.pose.orientation;
-    let none = q.x == 0.0 && q.y == 0.0 && q.z == 0.0 && q.w == 0.0;
-    (!none).then(|| yaw_of(q))
+    has_heading(q).then(|| yaw_of(q))
+}
+
+fn has_heading(orientation: &Quaternion) -> bool {
+    !(orientation.x == 0.0 && orientation.y == 0.0 && orientation.z == 0.0 && orientation.w == 0.0)
+}
+
+/// Clears the heading of the path's last pose, for a goal that is only a position.
+pub fn drop_end_heading(path: &mut Path) {
+    if let Some(last) = path.poses.last_mut() {
+        last.pose.orientation = Quaternion {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 0.0,
+        };
+    }
 }
 
 /// Yaw of a quaternion, matching `Quaternion.euler[2]` (scipy "xyz" extrinsic, the ROS
@@ -149,16 +164,16 @@ pub fn build_cloud(points: &[[f32; 3]], frame_id: &str, ts: f64) -> PointCloud2 
     }
 }
 
-/// The plan as `(x, y, yaw)` rows: the python `controller.path_xy_yaw`.
+/// The plan as `(x, y, yaw)` rows. A pose with no heading takes the heading before it, 0 at the start.
 pub fn path_states(path: &Path) -> Vec<State> {
+    let mut yaw = 0.0;
     path.poses
         .iter()
         .map(|p| {
-            [
-                p.pose.position.x,
-                p.pose.position.y,
-                yaw_of(&p.pose.orientation),
-            ]
+            if has_heading(&p.pose.orientation) {
+                yaw = yaw_of(&p.pose.orientation);
+            }
+            [p.pose.position.x, p.pose.position.y, yaw]
         })
         .collect()
 }
@@ -172,8 +187,8 @@ pub fn path_stamps(path: &Path) -> Vec<f64> {
 }
 
 /// A body-frame twist, the only shape either module publishes.
-pub fn twist(vx: f64, vy: f64, wz: f64) -> crate::lcm_msgs::geometry_msgs::Twist {
-    crate::lcm_msgs::geometry_msgs::Twist {
+pub fn twist(vx: f64, vy: f64, wz: f64) -> dimos_module::lcm_msgs::geometry_msgs::Twist {
+    dimos_module::lcm_msgs::geometry_msgs::Twist {
         linear: Vector3 {
             x: vx,
             y: vy,
@@ -245,6 +260,16 @@ mod tests {
                 assert!((a[k] - b[k]).abs() < 1e-12);
             }
         }
+    }
+
+    #[test]
+    fn a_path_end_without_a_heading_keeps_the_heading_before_it() {
+        let states = vec![[0.0, 0.0, 0.4], [1.0, 0.0, 0.7]];
+        let mut path = build_path(&states, &[], 5.0, "odom", 0.0);
+        drop_end_heading(&mut path);
+        assert_eq!(heading_of(&path), None);
+        let yaw = path_states(&path)[1][2];
+        assert!((yaw - 0.4).abs() < 1e-12, "yaw={yaw}");
     }
 
     #[test]
