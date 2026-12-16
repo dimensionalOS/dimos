@@ -41,6 +41,6 @@ def renders() -> None:
 
         gl_errors = (*gl_errors, CGLError)
     try:
-        mujoco.Renderer(mujoco.MjModel.from_xml_string("<mujoco/>"), 8, 8).close()
+        mujoco.Renderer(mujoco.MjModel.from_xml_string("<mujoco/>"), 1, 1).close()
     except gl_errors as error:
         pytest.skip(f"no GL backend renders here: {error}")

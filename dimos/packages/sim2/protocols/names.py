@@ -36,7 +36,7 @@ def resolve(names: Iterable[str], wanted: str) -> str:
     if len(tail) == 1:
         return tail[0]
     if not tail:
-        raise KeyError(f"no {wanted!r} among {_sample(available)}")
+        raise KeyError(f"no {wanted!r} among {', '.join(sorted(available))}")
     raise KeyError(f"{wanted!r} is ambiguous: {sorted(tail)}")
 
 
@@ -109,9 +109,3 @@ def _follow(spec: Any, renames: Mapping[str, str]) -> None:
                 referred = getattr(element, field, None)
                 if isinstance(referred, str) and referred in renames:
                     setattr(element, field, renames[referred])
-
-
-def _sample(available: list[str], most: int = 6) -> str:
-    shown = sorted(available)[:most]
-    rest = len(available) - len(shown)
-    return ", ".join(shown) + (f", ... ({rest} more)" if rest > 0 else "")

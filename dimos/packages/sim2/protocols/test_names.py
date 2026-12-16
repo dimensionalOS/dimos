@@ -51,7 +51,7 @@ USD_NAMES = [
         # An ambiguous name or a miss is an error that says what there was, never a guess.
         (["/left/wheel", "/right/wheel"], "wheel", "ambiguous"),
         (["/a/base"], "pelvis", "pelvis"),
-        ([f"/scene/thing_{i}" for i in range(11)], "nothing", r"\.\.\. \(5 more\)"),
+        ([f"/scene/thing_{i}" for i in range(11)], "nothing", r"thing_10, .*thing_9"),
     ],
 )
 def test_a_name_resolves_to_the_one_prim_path_it_refers_to(
