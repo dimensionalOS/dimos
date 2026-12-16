@@ -426,6 +426,8 @@
           export UV_PYTHON_DOWNLOADS=never
           # nix's glibc can't find the system's zoneinfo, so a named TZ would fall back to UTC
           export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
+          # the compiler drops -I/usr/include (pyaudio's sdist adds it), whose glibc headers don't match nix's (Ubuntu 26.04: bits/types/once_flag.h)
+          export NIX_ENFORCE_PURITY=1
         '' + pkgs.lib.optionalString isCheckout ''
           # the editable env imports dimos from this checkout
           export DIMOS_REPO_ROOT="$PROJECT_ROOT"
