@@ -1,2 +1,0 @@
-# Optional offline material and lighting solvers. Install alongside DimOS scene-video and sim.
-aha3d @ git+https://github.com/KevinXu02/aha-3d.git@624319a2f43230bc6b29e98d96fbea7a751d8af8

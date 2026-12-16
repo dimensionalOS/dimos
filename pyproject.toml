@@ -49,7 +49,6 @@ exclude = [
     "sim2/physics/dimsim/*.ts",
     "sim2/physics/dimsim/deno.lock",
     "agents/harness/skills/*/SKILL.md",
-    "perception/survey/requirements-appearance.txt",
     "**/*.html",
     "**/*.css",
     "**/*.js",

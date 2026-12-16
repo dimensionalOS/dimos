@@ -29,7 +29,6 @@ import shutil
 import sqlite3
 from typing import TYPE_CHECKING, Literal
 
-import av
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
@@ -56,10 +55,12 @@ from dimos.perception.survey.tabletop import (
 )
 
 if TYPE_CHECKING:
+    import av
     import cv2
 else:
     import lazy_loader
 
+    av = lazy_loader.load("av")
     cv2 = lazy_loader.load("cv2")
 
 

@@ -55,8 +55,7 @@ def test_front_plane_does_not_take_occluders_or_missing_returns(swatch):
         sample_surface(swatch, lens.model_copy(update={"center": (0, 0, 3)}), photo, mask, depth)
 
 
-def test_upstream_fill_never_counts_as_observed_or_copies_hidden_pixels(swatch):
-    pytest.importorskip("aha3d.appearance.texture_guards")
+def test_fill_never_counts_as_observed_or_copies_hidden_pixels(swatch):
     mask = np.ones((16, 16), bool)
     mask[7, 7] = False
     photo = np.full((16, 16, 3), 42, np.uint8)
@@ -68,3 +67,54 @@ def test_upstream_fill_never_counts_as_observed_or_copies_hidden_pixels(swatch):
     assert 0.8 < report["coverage"] < 1
     with pytest.raises(ValueError, match="Insufficient"):
         texture(swatch, [hidden, hidden])
+
+
+def test_tile_reduces_wrap_seam_and_keeps_evidence(swatch):
+    gradient = np.tile(np.arange(16, dtype=np.uint8)[None, :, None] * 8 + 40, (16, 1, 3))
+    visible = np.ones(gradient.shape[:2], bool)
+    sources = [(gradient, visible)] * 2
+    tile, known, _ = texture(swatch.model_copy(update={"tile": True}), sources)
+    assert np.abs(tile[:, 0].astype(float) - tile[:, -1]).mean() < 10
+    assert np.all(known == 255)
+
+
+def test_oblique_surface_uses_the_rendered_pixel_ray(swatch: Swatch) -> None:
+    lens = CameraView(
+        center=(0, 0, 0),
+        camera_from_world=np.eye(3).tolist(),
+        intrinsics=(30, 32, 32, 0),
+        width=64,
+        height=64,
+    )
+    surface = swatch.model_copy(
+        update={
+            "origin": (-0.7, -0.6, 1.4),
+            "right": (1.4, 0, 0.9),
+            "down": (0, 1.2, 0),
+            "width": 48,
+            "tolerance_m": 0.0005,
+        }
+    )
+    # z = 1.85 + (0.9/1.4) * x in camera coordinates.
+    u = (np.arange(64) + 0.5 - 32) / 30
+    rendered = np.tile(1.85 / (1 - u * 0.9 / 1.4), (64, 1)).astype(np.float32)
+    photo = np.ones((64, 64, 3), np.uint8)
+    mask = np.ones((64, 64), bool)
+    _, visible = sample_surface(surface, lens, photo, mask, rendered)
+    assert visible.all()
+    _, blocked = sample_surface(surface, lens, photo, mask, rendered - 0.03)
+    assert not blocked.any()
+
+
+def test_repeated_material_uses_only_observations_and_reports_actual_scale(swatch: Swatch) -> None:
+    material = swatch.model_copy(update={"tile": True, "min_coverage": 0.4})
+    visible = np.ones((16, 16), bool)
+    visible[:4, :8] = False
+    photo = np.full((16, 16, 3), 87, np.uint8)
+    photo[~visible] = 255
+    tile, mask, report = texture(material, [(photo, visible)] * 2)
+    assert report["observed_crop_xywh"] == (0, 5, 16, 11)
+    assert report["repeat_size_m"] == [2, 11 / 8]
+    assert tile.shape == (11, 16, 3)
+    assert np.all(tile == 87)
+    assert mask.shape == visible.shape and np.all(mask[~visible] == 0)

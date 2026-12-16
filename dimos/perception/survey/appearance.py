@@ -17,7 +17,6 @@
 
 from __future__ import annotations
 
-from importlib import import_module
 from typing import Any
 
 import cv2
@@ -40,6 +39,7 @@ class Swatch(BaseModel):
     width: int = Field(ge=8, le=4096)
     tolerance_m: float = Field(gt=0)
     min_coverage: float = Field(gt=0, le=1)
+    margin_m: float = Field(default=0, ge=0)
     tile: bool = False
     remove_shading: bool = True
 
@@ -90,23 +90,117 @@ def sample_surface(
     visible = cv2.remap(valid.astype(np.uint8), uv[:, :, 0], uv[:, :, 1], cv2.INTER_NEAREST).astype(
         bool
     )
-    visible &= (observed_depth > 0) & (z > 0) & (np.abs(z - observed_depth) <= swatch.tolerance_m)
+    # The depth fetch is at the nearest *pixel centre*. At grazing angles a
+    # subpixel offset can span centimetres along the optical axis. Intersect
+    # that actual ray with the measured plane before testing for occlusion.
+    normal = np.asarray(view.camera_from_world) @ np.cross(swatch.down, swatch.right)
+    rays = (np.rint(uv) - np.array([cx - 0.5, cy - 0.5])) / f
+    denominator = rays @ normal[:2] + normal[2]
+    plane_depth = np.divide(
+        xyz[0, 0] @ normal,
+        denominator,
+        out=np.zeros_like(denominator),
+        where=denominator != 0,
+    )
+    visible &= (
+        (observed_depth > 0)
+        & (z > 0)
+        & (np.abs(plane_depth - observed_depth) <= swatch.tolerance_m)
+    )
     return np.asarray(pixels, dtype=np.uint8), np.asarray(visible, dtype=bool)
+
+
+def linear_rgb(srgb: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Convert display sRGB in [0,1] to linear components before mixing light."""
+    return np.asarray(
+        np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4), dtype=float
+    )
+
+
+def _complete(image: NDArray[np.float32], known: NDArray[np.bool_]) -> NDArray[np.float32]:
+    """Normalized multiscale interpolation of unobserved texels. Never alter a sample."""
+    if known.all():
+        return image
+    weights = cv2.pyrDown(known.astype(np.float32))
+    colors = np.asarray(cv2.pyrDown(image * known[:, :, None]), dtype=np.float32)
+    observed = weights > 0
+    colors[observed] /= weights[observed, None]
+    completed = _complete(np.asarray(colors, dtype=np.float32), observed)
+    result = np.asarray(
+        cv2.pyrUp(completed, dstsize=(image.shape[1], image.shape[0])), dtype=np.float32
+    )
+    result[known] = image[known]
+    return result
+
+
+def _remove_shading(image: NDArray[np.float32], known: NDArray[np.bool_]) -> NDArray[np.float32]:
+    # Estimate the low frequency illumination on a uniform material. Work in
+    # linear light and preserve chromaticity. A label or pattern is not uniform.
+    linear = linear_rgb(image.astype(float))
+    luminance = linear @ np.array([0.2126, 0.7152, 0.0722])
+    width = max(1, min(known.shape) // 6)
+    size = (width, width)
+    weight = cv2.blur(known.astype(float), size)
+    field = cv2.blur(luminance * known, size)
+    level = np.median(field[known] / weight[known])
+    gain = np.divide(level * weight, field, out=np.ones_like(field), where=field > 0)
+    lit = linear * gain[:, :, None]
+    return np.where(lit <= 0.0031308, 12.92 * lit, 1.055 * lit ** (1 / 2.4) - 0.055).astype(
+        np.float32
+    )
+
+
+def _observed_crop(known: NDArray[np.bool_]) -> tuple[int, int, int, int]:
+    """Largest all-observed rectangle, in linear time via a histogram per row."""
+    heights = np.zeros(known.shape[1] + 1, dtype=int)
+    best = (0, 0, 0, 0)
+    for y, row in enumerate(known):
+        heights[:-1] = (heights[:-1] + 1) * row
+        stack: list[tuple[int, int]] = []
+        for x, h in enumerate(heights.tolist()):
+            start = x
+            while stack and stack[-1][1] > h:
+                start, prev = stack.pop()
+                if (x - start) * prev > best[2] * best[3]:
+                    best = start, y + 1 - prev, x - start, prev
+            if h and (not stack or h > stack[-1][1]):
+                stack.append((start, h))
+    return best
+
+
+def _periodic(image: NDArray[np.float32]) -> NDArray[np.float32]:
+    """Remove a smooth boundary mismatch by solving the periodic Poisson equation."""
+    h, w = image.shape[:2]
+    jump = np.zeros_like(image)
+    jump[0] = image[-1] - image[0]
+    jump[-1] = -jump[0]
+    jump[:, 0] += image[:, -1] - image[:, 0]
+    jump[:, -1] += image[:, 0] - image[:, -1]
+    laplacian = (
+        2 * np.cos(2 * np.pi * np.arange(h)[:, None] / h)
+        + 2 * np.cos(2 * np.pi * np.arange(w // 2 + 1) / w)
+        - 4
+    )
+    laplacian[0, 0] = np.inf
+    correction = np.fft.irfft2(
+        np.fft.rfft2(jump, axes=(0, 1)) / laplacian[:, :, None], s=(h, w), axes=(0, 1)
+    )
+    return np.asarray(image - correction, dtype=np.float32)
 
 
 def texture(
     swatch: Swatch, samples: list[tuple[NDArray[np.uint8], NDArray[np.bool_]]]
 ) -> tuple[NDArray[np.uint8], NDArray[np.uint8], dict[str, Any]]:
-    """AHa-3D source guards, low-frequency shading removal and tile completion."""
-    guards = import_module("aha3d.appearance.texture_guards")
-    delight = import_module("aha3d.appearance.delight")
-    tiles = import_module("aha3d.appearance.tile_frame")
+    """Combine visible observations. Return an independent mask for measured texels."""
     if len(samples) != len(swatch.images):
         raise ValueError("Missing source image")
-    masks = np.stack([guards.erode(mask, 3) for _, mask in samples])
-    known = masks.any(axis=0)
+    # A bilinear sample at the occluder boundary may contain both surfaces.
+    radius = 1 + int(np.ceil(swatch.margin_m * swatch.width / np.linalg.norm(swatch.right)))
+    kernel = np.ones((2 * radius + 1, 2 * radius + 1), np.uint8)
+    masks = np.stack([cv2.erode(mask.astype(np.uint8), kernel) for _, mask in samples]).astype(bool)
+    known = np.asarray(masks.any(axis=0), dtype=bool)
     coverage = float(known.mean())
-    if coverage < swatch.min_coverage or known.sum() < 16:
+    if coverage < swatch.min_coverage:
         raise ValueError(f"Insufficient visible surface ({coverage:.1%})")
     colors = np.stack([p for p, _ in samples]).astype(np.float32) / 255
     # Invalid observations have no vote, even when they are the majority.
@@ -119,10 +213,15 @@ def texture(
         "pixels_by_view": dict(zip(swatch.images, masks.sum(axis=(1, 2)).tolist(), strict=True)),
     }
     if swatch.remove_shading:
-        combined, info["delight"] = delight.delight(combined, known, delight.default_radius(known))
-    result = guards.push_pull_fill(combined, known)
+        combined = _remove_shading(combined, known)
     if swatch.tile:
-        result, info["tile"] = tiles.seamless_tile(result)
+        # Never repeat a filled-in or unobserved patch across a surface.
+        x, y, w, h = _observed_crop(known)
+        info["observed_crop_xywh"] = (x, y, w, h)
+        result = _periodic(combined[y : y + h, x : x + w])
+    else:
+        result = _complete(combined, known)
+    info.update(remove_shading=swatch.remove_shading, tile=swatch.tile, margin_m=swatch.margin_m)
     info["repeat_size_m"] = [
         float(np.linalg.norm(swatch.right) * result.shape[1] / known.shape[1]),
         float(np.linalg.norm(swatch.down) * result.shape[0] / known.shape[0]),
