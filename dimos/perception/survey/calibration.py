@@ -186,13 +186,19 @@ def detect_corners(
     folder: Path, model: Reconstruction, anchors: Anchors
 ) -> dict[int, dict[str, tuple[Pixel, ...]]]:
     """Original pixel coordinates, clockwise from the code-oriented top left."""
-    detector = create_aruco_detector(anchors.family)
+    return _detect(
+        folder, model, anchors.family, (anchors.reference, anchors.verify, *anchors.others)
+    )
+
+
+def _detect(
+    folder: Path, model: Reconstruction, family: str, marker_ids: tuple[int, ...]
+) -> dict[int, dict[str, tuple[Pixel, ...]]]:
+    detector = create_aruco_detector(family)
     params = detector.getDetectorParameters()
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
     detector.setDetectorParameters(params)
-    result: dict[int, dict[str, tuple[Pixel, ...]]] = {
-        i: {} for i in (anchors.reference, anchors.verify, *anchors.others)
-    }
+    result: dict[int, dict[str, tuple[Pixel, ...]]] = {i: {} for i in marker_ids}
     for name in sorted(model.views):
         gray = cv2.imread(str(folder / "images" / name), cv2.IMREAD_GRAYSCALE)
         if gray is None:
@@ -217,6 +223,64 @@ def _sides(q: Point) -> Point:
     return np.asarray(np.linalg.norm(q - np.roll(q, -1, axis=0), axis=1), dtype=float)
 
 
+def _corners(
+    model: Reconstruction, tag: int, observed: dict[str, tuple[Pixel, ...]]
+) -> tuple[Point, dict[str, float], float]:
+    observations = observed.copy()
+    if len(observations) < 3:
+        raise ValueError(
+            f"Marker {tag}: need three registered views. Check family, visibility and baseline."
+        )
+    rejects: dict[str, float] = {}
+    # Discard whole detections, never individual corners, with a bounded outlier budget.
+    for _ in range(len(observations) // 3):
+        views = [model.views[k] for k in observations]
+        scores = np.zeros(len(views))
+        for j in range(4):
+            marks = {name: quad[j] for name, quad in observations.items()}
+            xyz = _fit(model, marks, limit_px=float("inf")).position
+            scores = np.maximum(
+                scores, np.linalg.norm(_project(views, xyz) - list(marks.values()), axis=1)
+            )
+        i = int(np.argmax(scores))
+        if scores[i] <= 4 or len(views) <= 3:
+            break
+        name = list(observations)[i]
+        rejects[name] = float(scores[i])
+        del observations[name]
+    corners = [
+        triangulate(model, {name: quad[j] for name, quad in observations.items()}) for j in range(4)
+    ]
+    return (
+        np.stack([c.position for c in corners]),
+        rejects,
+        max(c.max_reprojection_px for c in corners),
+    )
+
+
+def measure_markers(
+    capture: Path, photos: PhotoSet, family: str, marker_ids: tuple[int, ...]
+) -> dict[int, Marker]:
+    """Triangulate the printed outer squares from fit views in an existing metric frame.
+
+    No nominal size is an input. Every side is a measurement in that frame.
+    """
+    photos.frames(capture)
+    model = cameras(capture).model_copy(update={"views": {k: photos.views[k] for k in photos.fit}})
+    found = _detect(capture, model, family, marker_ids)
+    measured = {}
+    for tag, observations in found.items():
+        xyz, rejected, error = _corners(model, tag, observations)
+        measured[tag] = Marker(
+            corners_m=xyz.tolist(),
+            sides_m=_sides(xyz).tolist(),
+            observations=observations,
+            rejected_px=rejected,
+            worst_px=error,
+        )
+    return measured
+
+
 def marker_frame(
     model: Reconstruction,
     camera_sha256: str,
@@ -227,34 +291,7 @@ def marker_frame(
     raw: dict[int, Point] = {}
     errors: dict[int, float] = {}
     for tag in (anchors.reference, anchors.verify, *anchors.others):
-        observations = detections[tag].copy()
-        if len(observations) < 3:
-            raise ValueError(
-                f"Marker {tag}: need three registered views. Check family, visibility and baseline."
-            )
-        rejects[tag] = {}
-        # Discard whole detections, never individual corners, with a bounded outlier budget.
-        for _ in range(len(observations) // 3):
-            views = [model.views[k] for k in observations]
-            scores = np.zeros(len(views))
-            for j in range(4):
-                marks = {name: quad[j] for name, quad in observations.items()}
-                xyz = _fit(model, marks, limit_px=float("inf")).position
-                scores = np.maximum(
-                    scores, np.linalg.norm(_project(views, xyz) - list(marks.values()), axis=1)
-                )
-            i = int(np.argmax(scores))
-            if scores[i] <= 4 or len(views) <= 3:
-                break
-            name = list(observations)[i]
-            rejects[tag][name] = float(scores[i])
-            del observations[name]
-        corners = [
-            triangulate(model, {name: quad[j] for name, quad in observations.items()})
-            for j in range(4)
-        ]
-        errors[tag] = max(c.max_reprojection_px for c in corners)
-        raw[tag] = np.stack([c.position for c in corners])
+        raw[tag], rejects[tag], errors[tag] = _corners(model, tag, detections[tag])
     q = raw[anchors.reference]
     lengths = _sides(q)
     if lengths.min() < 1e-8 or lengths.max() / lengths.min() > 1.1:

@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dimos.manipulation.grasping.tote import TableFixture
 from dimos.perception.fiducial.marker_pose import create_aruco_detector
+from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.survey.landmarks import (
     CameraView,
     MetricLength,
@@ -83,6 +84,21 @@ class Clip(BaseModel):
     requested_hz: float
     excluded: tuple[tuple[int, int], ...] = ()
     timestamp_source: Literal["video_pts"] = "video_pts"
+    intrinsics: CameraIntrinsics | None = None
+
+
+def colmap_lens(
+    camera: CameraIntrinsics, width: int, height: int
+) -> tuple[float, float, float, float]:
+    """Convert OpenCV pixel centres to COLMAP's half-pixel origin, without changing optics."""
+    if (camera.width, camera.height) != (width, height):
+        raise ValueError("Provide intrinsics at the upright extracted resolution")
+    k, *other = camera.distortion
+    if camera.fx != camera.fy or any(other):
+        raise ValueError(
+            "The survey uses SIMPLE_RADIAL. Supply square pixels and k1 only, or a rectified clip."
+        )
+    return camera.fx, camera.cx + 0.5, camera.cy + 0.5, k
 
 
 def sha256(path: Path) -> str:
@@ -101,6 +117,7 @@ def extract_views(
     max_size: int = 1600,
     exclude: tuple[tuple[int, int], ...] = (),
     include: tuple[tuple[int, int], ...] = (),
+    intrinsics: CameraIntrinsics | None = None,
 ) -> Clip:
     """Keep the sharpest image per time interval with its original presentation time."""
     if not 0 < hz <= 12 or (max_size != 0 and not 320 <= max_size <= 4096):
@@ -177,6 +194,7 @@ def extract_views(
         rotation_deg=geometry[2],
         requested_hz=hz,
         excluded=exclude,
+        intrinsics=intrinsics,
     )
     (folder / "clip.json").write_text(clip.model_dump_json(indent=2))
     return clip
@@ -231,12 +249,16 @@ def reconstruct(folder: Path, *, threads: int = 4, revisits: int = 0) -> Reconst
     sparse.mkdir()
     extraction = pc.FeatureExtractionOptions(num_threads=threads)
     extraction.sift.max_num_features = 8192
+    reader = pc.ImageReaderOptions(camera_model="SIMPLE_RADIAL")
+    if clip.intrinsics:
+        params = colmap_lens(clip.intrinsics, clip.width, clip.height)
+        reader.camera_params = ",".join(map(str, params))
     pc.extract_features(
         database,
         images,
         image_names=names,
         camera_mode=pc.CameraMode.SINGLE,
-        reader_options=pc.ImageReaderOptions(camera_model="SIMPLE_RADIAL"),
+        reader_options=reader,
         extraction_options=extraction,
         device=pc.Device.cpu,
     )
@@ -325,6 +347,12 @@ def _solve(folder: Path, clip: Clip, threads: int, retry: bool) -> Reconstructio
     database, images, sparse = folder / "features.db", folder / "images", folder / "sparse"
     options = pc.IncrementalPipelineOptions(num_threads=threads, random_seed=42, min_model_size=6)
     options.mapper.init_min_tri_angle = 10
+    if clip.intrinsics:
+        options.ba_refine_focal_length = False
+        options.ba_refine_principal_point = False
+        options.ba_refine_extra_params = False
+        options.mapper.abs_pose_refine_focal_length = False
+        options.mapper.abs_pose_refine_extra_params = False
     if retry:
         options.min_num_matches = 11
         options.mapper.init_min_tri_angle = 9

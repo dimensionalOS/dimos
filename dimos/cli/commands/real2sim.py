@@ -147,6 +147,25 @@ def inspect_survey(
 
 
 @real2sim_app.command(rich_help_panel="Survey and measurement")
+def markers(
+    capture: Path,
+    calibration: Path,
+    output: Path,
+    family: str = typer.Option(..., help="OpenCV ArUco dictionary, such as DICT_4X4_50."),
+    ids: list[int] = typer.Option(..., "--id", help="Repeat for each printed ID."),
+) -> None:
+    """Measure all four sides of each visible marker using fixed fit cameras and no width prior."""
+    with _errors():
+        solver = import_module("dimos.perception.survey.calibration")
+        photos = solver.PhotoSet.load(capture, calibration)
+        observations = solver.measure_markers(capture, photos, family, tuple(ids))
+        report = {k: v.model_dump() for k, v in observations.items()}
+        with output.open("x") as stream:
+            stream.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        typer.echo(json.dumps({k: m.sides_m for k, m in observations.items()}))
+
+
+@real2sim_app.command(rich_help_panel="Survey and measurement")
 def measure(
     points: Path,
     kind: Literal["plane", "footprint", "arc", "faces"],

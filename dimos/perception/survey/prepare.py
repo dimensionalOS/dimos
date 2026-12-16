@@ -25,13 +25,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.survey.alignment import Alignment, fit_alignment, propose_alignment
 from dimos.perception.survey.calibration import Anchors, MetricFrame, PhotoSet, calibrate
 from dimos.perception.survey.landmarks import Name, Pixel, Reconstruction, Vec3, triangulate
 from dimos.perception.survey.lidar import Rig, read_lidar
 from dimos.perception.survey.planes import cameras, sparse_tracks
 from dimos.perception.survey.stereo import stereo_samples
-from dimos.perception.survey.video import extract_views, reconstruct, sha256
+from dimos.perception.survey.video import Clip, extract_views, reconstruct, sha256
 
 
 class Tie(BaseModel):
@@ -46,6 +47,7 @@ class Calibration(BaseModel):
     """Optional independent evidence. Use fit ties, a surveyed tag pose, or level matching."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+    intrinsics: CameraIntrinsics | None = None
     anchors: Anchors | None = None
     lidar_from_tag: Alignment | None = None
     fit: dict[Name, Tie] = Field(default_factory=dict)
@@ -190,10 +192,15 @@ def prepare(
         if exclude:
             raise ValueError("Exclude intervals before registering the original video")
         capture = video
+        original = Clip.model_validate_json((capture / "clip.json").read_bytes())
+        if plan.intrinsics and plan.intrinsics != original.intrinsics:
+            raise ValueError("Different intrinsics require registering the original video again")
         model = cameras(capture)
     else:
         capture = output / "capture"
-        extract_views(video, capture, hz=hz, max_size=max_size, exclude=exclude)
+        extract_views(
+            video, capture, hz=hz, max_size=max_size, exclude=exclude, intrinsics=plan.intrinsics
+        )
         model = reconstruct(capture, threads=threads, revisits=revisits)
     points, info = read_lidar(lidar, rig=plan.rig, stream=plan.map_stream)
     photos, alignment = _align(capture, model, points, plan)

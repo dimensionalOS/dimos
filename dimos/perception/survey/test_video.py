@@ -21,12 +21,14 @@ import numpy as np
 import pytest
 
 av = pytest.importorskip("av")
+from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.survey.landmarks import MetricLength, Reconstruction, Review, measure
 from dimos.perception.survey.tabletop import RIM, TABLE, fit_table
 from dimos.perception.survey.test_landmarks import cameras, project
 from dimos.perception.survey.video import (
     Clip,
     VideoFrame,
+    colmap_lens,
     extract_views,
     marker_review,
     reconstruct,
@@ -35,6 +37,18 @@ from dimos.perception.survey.video import (
     sha256,
     verify_fixture,
 )
+
+
+def test_fixed_lens_uses_pixel_centres_and_disallows_silent_projection_changes() -> None:
+    lens = CameraIntrinsics(
+        width=800, height=600, fx=640, fy=640, cx=415.5, cy=293.5, distortion=(-0.16, 0, 0, 0, 0)
+    )
+    assert colmap_lens(lens, 800, 600) == (640.0, 416.0, 294.0, -0.16)
+    with pytest.raises(ValueError, match="upright"):
+        colmap_lens(lens, 600, 800)
+    for change in ({"fy": 632}, {"distortion": (0, 0.1, 0, 0, 0)}):
+        with pytest.raises(ValueError, match="SIMPLE_RADIAL"):
+            colmap_lens(lens.model_copy(update=change), 800, 600)
 
 
 def test_keep_best_frames_at_source_times_and_reject_mutated_views(tmp_path: Path) -> None:

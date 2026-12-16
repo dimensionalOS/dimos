@@ -17,12 +17,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
-import open3d as o3d
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial.transform import Rotation, Slerp
 
@@ -31,6 +30,14 @@ from dimos.memory.cli.dataset import open_store
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.perception.survey.landmarks import CameraView, Vec3
+
+if TYPE_CHECKING:
+    import open3d as o3d
+else:
+    import lazy_loader
+
+    o3d = lazy_loader.load("open3d")
+
 
 Returns = NDArray[np.float32]
 
