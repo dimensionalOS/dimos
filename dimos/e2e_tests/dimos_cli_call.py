@@ -102,11 +102,15 @@ class DimosCliCall:
             self._output.append(line)
 
     def last_output(self) -> str:
-        """The last line dimos printed, once it has exited: why a launch failed."""
+        """The last lines dimos printed, once it has exited: why a launch failed.
+
+        Several lines, because the reason is not always the last one: an unknown
+        blueprint ends with a list of suggestions.
+        """
         if self._echo is not None:
             self._echo.join(timeout=2.0)
-        lines = [line.decode(errors="replace").strip() for line in self._output]
-        return next((line for line in reversed(lines) if line), "")
+        lines = [line.decode(errors="replace").rstrip() for line in self._output]
+        return "\n".join([line for line in lines if line.strip()][-10:])
 
     def stop(self) -> None:
         # Detach before signalling so stop() is idempotent: once the first

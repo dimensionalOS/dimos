@@ -103,7 +103,7 @@ def test_wait_connectable_fails_when_dimos_exits_or_the_deadline_passes(mocker) 
         wait_connectable(time.monotonic())
 
 
-def test_a_launch_that_exits_early_reports_what_dimos_last_printed(
+def test_a_launch_that_exits_early_reports_the_last_lines_dimos_printed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = tmp_path / "dimos"
@@ -124,5 +124,5 @@ def test_a_launch_that_exits_early_reports_what_dimos_last_printed(
         call.stop()
 
     assert str(raised.value) == (
-        "dimos exited with code 1 before registering its run: Error: no module met that spec"
+        "dimos exited with code 1 before registering its run:\nstarting\nError: no module met that spec"
     )

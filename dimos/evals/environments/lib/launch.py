@@ -46,7 +46,7 @@ def launched_run(
             reason = last_output()
             raise RuntimeError(
                 f"dimos exited with code {process.returncode} before registering its run"
-                + (f": {reason}" if reason else "")
+                + (f":\n{reason}" if reason else "")
             )
         if time.monotonic() >= deadline:
             raise TimeoutError("dimos did not register its run before the launch deadline")
