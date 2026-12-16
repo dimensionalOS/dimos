@@ -205,7 +205,7 @@ def test_undock_from_the_nochargeplug_error_leaves_the_dock(fake) -> None:
 
 
 def _dock_cmds(fake: FakeController) -> list[str]:
-    return [m.data for p, m in fake.sent if p == "dock_cmd"]
+    return [message.data for port, message in fake.sent if port == "dock_cmd"]
 
 
 @pytest.mark.parametrize("code", [OBSTACLE_TIMEOUT, EXIT_PILE_TIMEOUT])
@@ -239,6 +239,23 @@ def test_a_dock_after_a_controller_fault_runs_once_the_robot_stands(fake) -> Non
     fake.report(CHARGE_ERROR)
     fake.dock()
     assert _dock_cmds(fake) == ["dock", "cancel", "dock"]
+
+
+def test_a_stop_while_the_error_clears_cancels_the_dock(fake) -> None:
+    fake.report(CHARGE_ERROR)
+    stopped: list[bool] = []
+
+    def stop_once(cmd: str) -> list[int]:
+        # the operator stops before the robot reports idle
+        if cmd == "cancel" and not stopped:
+            stopped.append(True)
+            fake.stop_movement()
+        return []
+
+    fake.on_dock_cmd = stop_once
+    with pytest.raises(RuntimeError, match="cancelled before it started"):
+        fake.dock()
+    assert _dock_cmds(fake) == ["cancel", "cancel"]
 
 
 PATROL = Path(__file__).parents[1] / "blueprints" / "m20_patrol.toml"
