@@ -161,6 +161,12 @@ def _align(
     ), report
 
 
+def basis_hashes(capture: Path, model_id: int) -> dict[str, str]:
+    """The feature descriptors and the exact triangulated structure used for new poses."""
+    paths = [capture / "features.db", *sorted((capture / "sparse" / str(model_id)).glob("*.bin"))]
+    return {str(path.relative_to(capture)): sha256(path) for path in paths}
+
+
 def prepare(
     video: Path,
     lidar: Path,
@@ -197,6 +203,7 @@ def prepare(
         "video_sha256": model.video_sha256,
         "lidar_sha256": sha256(lidar),
         "camera_sha256": photos.camera_sha256,
+        "basis_sha256": basis_hashes(capture, model.model_id),
         "calibration": plan.model_dump(),
         "recording": info,
         "alignment": alignment,

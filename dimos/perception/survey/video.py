@@ -80,6 +80,7 @@ class Clip(BaseModel):
     height: int
     rotation_deg: int
     requested_hz: float
+    excluded: tuple[tuple[int, int], ...] = ()
     timestamp_source: Literal["video_pts"] = "video_pts"
 
 
@@ -98,11 +99,12 @@ def extract_views(
     hz: float = 3.0,
     max_size: int = 1600,
     exclude: tuple[tuple[int, int], ...] = (),
+    include: tuple[tuple[int, int], ...] = (),
 ) -> Clip:
     """Keep the sharpest image per time interval with its original presentation time."""
     if not 0 < hz <= 12 or (max_size != 0 and not 320 <= max_size <= 4096):
         raise ValueError("Check extraction rate and maximum image dimension")
-    if any(start < 0 or end < start for start, end in exclude):
+    if any(start < 0 or end < start for start, end in (*exclude, *include)):
         raise ValueError("Expected inclusive nonnegative frame intervals")
     images = folder / "images"
     images.mkdir(parents=True, exist_ok=False)
@@ -123,6 +125,8 @@ def extract_views(
             if first is None:
                 first = last
             if any(start <= index <= end for start, end in exclude):
+                continue
+            if include and not any(start <= index <= end for start, end in include):
                 continue
             slot = int((last - first) * hz)
             if slot != bucket:
@@ -171,23 +175,26 @@ def extract_views(
         height=height,
         rotation_deg=geometry[2],
         requested_hz=hz,
+        excluded=exclude,
     )
     (folder / "clip.json").write_text(clip.model_dump_json(indent=2))
     return clip
+
+
+def thumbnail(path: Path) -> NDArray[np.float64]:
+    """Low-cost proposal for choosing spatially similar frames before SIFT matching."""
+    image = cv2.imread(str(path), cv2.IMREAD_REDUCED_COLOR_8)
+    if image is None:
+        raise ValueError(f"Cannot read {path.name}")
+    grid = cv2.resize(image, (16, 10), interpolation=cv2.INTER_AREA).astype(float)
+    return np.asarray((grid - grid.mean()) / max(grid.std(), 1.0), dtype=float).ravel()
 
 
 def revisit_pairs(folder: Path, names: list[str], count: int) -> list[tuple[str, str]]:
     """Propose nonlocal matches by spatial brightness and color. COLMAP verifies each pair."""
     if count <= 0 or len(names) <= 12:
         return []
-    descriptors = []
-    for name in names:
-        image = cv2.imread(str(folder / "images" / name), cv2.IMREAD_REDUCED_COLOR_8)
-        if image is None:
-            raise ValueError(f"Cannot read {name}")
-        grid = cv2.resize(image, (16, 10), interpolation=cv2.INTER_AREA).astype(float)
-        descriptors.append(((grid - grid.mean()) / max(grid.std(), 1.0)).ravel())
-    matrix = np.stack(descriptors)
+    matrix = np.stack([thumbnail(folder / "images" / name) for name in names])
     pairs = set()
     for i, desc in enumerate(matrix):
         costs = np.linalg.norm(matrix - desc, axis=1)
