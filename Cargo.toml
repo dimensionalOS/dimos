@@ -34,12 +34,17 @@ members = [
     "native/rust/dimos-module-macros",
     "native/rust/dimos-usd",
     "native/rust/usd-body-mask",
+    "packages/xarm/crates/xarm",
+    "packages/xarm/modules/xarm6_driver",
+    "packages/xarm/modules/xarm7_driver",
 ]
 
 # A dependency two or more crates share has its version here.
 [workspace.dependencies]
 dimos-module = { version = "=0.1.0", path = "native/rust/dimos-module" }
 dimos-module-macros = { version = "=0.1.0", path = "native/rust/dimos-module-macros" }
+dimos-hardware-loader = { version = "=0.1.0", path = "native/rust/dimos-hardware-loader" }
+xarm = { version = "=0.1.0", path = "packages/xarm/crates/xarm" }
 ahash = "0.8"
 anyhow = "1"
 libc = "0.2"

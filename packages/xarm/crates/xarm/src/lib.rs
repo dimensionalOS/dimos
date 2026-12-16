@@ -14,13 +14,7 @@
 
 //! UFACTORY's xArm 6 and 7, with the xArm Gripper, as dimos hardware modules: the controller's own TCP protocol ([protocol], [arm]), the thread that drives it ([driver]), and the modules ([module]).
 
-dimos_module::messages!(
-    dir = "../../../../dimos/messages",
-    sensor_msgs::JointState,
-    std_msgs::Bool,
-    std_msgs::Header,
-    std_msgs::Time
-);
+pub use dimos_module::lcm_msgs;
 
 pub mod arm;
 pub mod config;
