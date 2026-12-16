@@ -85,6 +85,7 @@ class WebXRTeleopConfig(ModuleConfig):
     """Configuration for WebXR Teleoperation Module."""
 
     control_loop_hz: float = 50.0
+    server_host: str = "0.0.0.0"
     server_port: int = 8443
     input_timeout_s: float = Field(default=1.0, gt=0)
     body_tracking_mode: BodyTrackingMode = "off"
@@ -393,7 +394,9 @@ class WebXRTeleopModule(Module):
         self._body_report_started_at = None
         self._body_snapshots_since_report = 0
         self._body_tracking_acquired = False
-        self._web_server = TeleopWebServer(host="0.0.0.0", port=self.config.server_port)
+        self._web_server = TeleopWebServer(
+            host=self.config.server_host, port=self.config.server_port
+        )
         self._setup_routes()
         self._start_server()
         self._start_control_loop()

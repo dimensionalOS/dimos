@@ -38,6 +38,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
@@ -387,6 +388,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         if stream in {
             "g1_joint_state",
             "g1_imu",
+            "depth_image",
             "g1_odom",
             "workspace_estimate",
             "object_contacts",
@@ -724,29 +726,13 @@ class G1Dex1MotorCoordinatorConfig(G1WholeBodyCoordinatorConfig):
     tote_action_bundle: Path | None = None
 
 
-class G1Dex1MotorCoordinator(G1MotorCoordinator):
-    """The same coordinator with declared Dex1 connection ports on both wrists."""
+class G1CommissionedMotorCoordinator(G1MotorCoordinator):
+    """Share the measurement-only preview and Unitree ownership check across motor policies."""
 
-    config: G1Dex1MotorCoordinatorConfig
     motor_preview: Out[MotorCommandArray]
     stand_body: StandBodySpec | None = None
-    left_dex1_position_command: Out[JointState]
-    right_dex1_position_command: Out[JointState]
-    left_dex1_joint_state: In[JointState]
-    right_dex1_joint_state: In[JointState]
 
     def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
-        bundle = self.config.tote_action_bundle
-        if bundle is not None:
-            if (
-                len(self.config.tasks) != 1
-                or cfg.type != "g1_holosoma"
-                or not cfg.params.get("interactive_kitchen")
-            ):
-                raise ValueError("A tote action bundle requires one interactive Holosoma task")
-            if "tote_action_bundle" in cfg.params:
-                raise ValueError("Select the tote action bundle in one place")
-            cfg = replace(cfg, params={**cfg.params, "tote_action_bundle": bundle})
         task = super()._create_task_from_config(cfg)
         preview = getattr(task, "preview", None)
         if isinstance(preview, StandPreview):
@@ -796,6 +782,44 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
             finally:
                 preview.verified = False
 
+    def _publish_command(self, robot: str, values: dict[str, float]) -> None:
+        task = self._whole_body_task
+        if robot == "g1" and isinstance(task, DrivePreview) and task.previewing_drive():
+            if not self._estopped:
+                for out in self._connections[robot].command_messages(values, time.time()):
+                    if isinstance(out.message, MotorCommandArray):
+                        self.motor_preview.publish(out.message)
+            return
+        super()._publish_command(robot, values)
+
+
+class G1HikingMotorCoordinator(G1CommissionedMotorCoordinator):
+    depth_image: In[Image]
+
+
+class G1Dex1MotorCoordinator(G1CommissionedMotorCoordinator):
+    """The same coordinator with declared Dex1 connection ports on both wrists."""
+
+    config: G1Dex1MotorCoordinatorConfig
+    left_dex1_position_command: Out[JointState]
+    right_dex1_position_command: Out[JointState]
+    left_dex1_joint_state: In[JointState]
+    right_dex1_joint_state: In[JointState]
+
+    def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
+        bundle = self.config.tote_action_bundle
+        if bundle is not None:
+            if (
+                len(self.config.tasks) != 1
+                or cfg.type != "g1_holosoma"
+                or not cfg.params.get("interactive_kitchen")
+            ):
+                raise ValueError("A tote action bundle requires one interactive Holosoma task")
+            if "tote_action_bundle" in cfg.params:
+                raise ValueError("Select the tote action bundle in one place")
+            cfg = replace(cfg, params={**cfg.params, "tote_action_bundle": bundle})
+        return super()._create_task_from_config(cfg)
+
     def _action_owner(self) -> ActionProvider:
         if not isinstance(self._whole_body_task, ActionProvider):
             raise ValueError("This policy does not supply contextual actions")
@@ -844,12 +868,5 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
                 # The ordinary hardware fence, shared stop and connection
                 # watchdog still apply. Hand writes are not body-policy history.
                 ControlCoordinator._publish_command(self, robot, values)
-            return
-        task = self._whole_body_task
-        if robot == "g1" and isinstance(task, DrivePreview) and task.previewing_drive():
-            if not self._estopped:
-                for out in self._connections[robot].command_messages(values, time.time()):
-                    if isinstance(out.message, MotorCommandArray):
-                        self.motor_preview.publish(out.message)
             return
         super()._publish_command(robot, values)

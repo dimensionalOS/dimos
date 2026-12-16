@@ -32,6 +32,7 @@ class HumanoidWebXRConfig(VideoArmTeleopConfig):
     policy: Literal[
         "sonic",
         "humanoid_gpt",
+        "hiking",
         "holosoma_local",
         "holosoma_global_mocap",
         "holosoma_global_superodom",
@@ -77,6 +78,12 @@ class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
                 "Holosoma is currently available for dense-reference simulation qualification. "
                 "Controller/body tracking and live driving are not available yet. "
                 "Grip + trigger operates each gripper; A records; all four face buttons latch STOP."
+            )
+        if self.config.policy == "hiking":
+            return (
+                "R3 toggles walk and hold. Push the left stick forward and steer with the "
+                "right stick. Release to stand. Reverse and strafe are unavailable. "
+                "Center both sticks after depth loss. A records. All four face buttons latch STOP."
             )
         if self.config.policy == "humanoid_gpt":
             return (

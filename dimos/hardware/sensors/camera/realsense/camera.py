@@ -52,6 +52,8 @@ class RealSenseCameraConfig(NativeModuleConfig, DepthCameraConfig):
     # Require aligned metric depth and an OpenCV-compatible color projection.
     # Unchecked cameras can expose arbitrary Z16 units and inverse distortion.
     require_metric_rgbd: bool = False
+    # Verify millimetres per Z16 count even when the color stream is disabled.
+    require_metric_depth: bool = False
     enable_depth: bool = True
     enable_color: bool = True
     # On, auto-exposure halves the color frame rate to lengthen exposure.

@@ -91,6 +91,7 @@ struct Config {
     frame_id_prefix: Nullable<String>,
     align_depth_to_color: bool,
     require_metric_rgbd: bool,
+    require_metric_depth: bool,
     enable_depth: bool,
     enable_color: bool,
     color_auto_exposure_priority: bool,
@@ -402,6 +403,17 @@ fn image<K>(
     }
 }
 
+/// The 16UC1 image encoding carries no scale. Verify it before publishing.
+fn check_metric_depth(enabled: bool, depth_scale: f32) -> Result<(), &'static str> {
+    if !enabled {
+        return Err("enable the depth stream");
+    }
+    if !depth_scale.is_finite() || (depth_scale - 0.001).abs() > 1e-9 {
+        return Err("verify Depth Units is 0.001 metres per Z16 count");
+    }
+    Ok(())
+}
+
 /// A consumer using OpenCV and millimetre 16UC1 needs stronger guarantees
 /// than the shared CameraInfo and Image encodings provide on their own.
 fn check_metric_rgbd(
@@ -412,9 +424,7 @@ fn check_metric_rgbd(
     if !aligned {
         return Err("enable both streams and align depth to color");
     }
-    if !depth_scale.is_finite() || (depth_scale - 0.001).abs() > 1e-9 {
-        return Err("verify Depth Units is 0.001 metres per Z16 count");
-    }
+    check_metric_depth(true, depth_scale)?;
     let intrinsics = color.ok_or("color intrinsics unavailable")?;
     // Modified and inverse Brown-Conrady projections aren't plumb_bob.
     // An undistorted stream from one of those devices is still usable.
@@ -626,7 +636,7 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
     }
 
     // The IR imagers are the depth sensor, and it owns the emitter option.
-    let mut depth_scale = if cfg.require_metric_rgbd {
+    let mut depth_scale = if cfg.require_metric_rgbd || cfg.require_metric_depth {
         f32::NAN
     } else {
         0.001
@@ -683,6 +693,10 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
     } else {
         None
     };
+    if cfg.require_metric_depth {
+        check_metric_depth(cfg.enable_depth, depth_scale)
+            .unwrap_or_else(|e| fail("metric depth", e));
+    }
     if cfg.require_metric_rgbd {
         check_metric_rgbd(
             align.is_some() && cfg.enable_color && cfg.enable_depth,
@@ -1418,6 +1432,15 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_only_needs_a_verified_millimetre_scale() {
+        assert!(check_metric_depth(true, 0.001).is_ok());
+        assert!(check_metric_depth(false, 0.001).is_err());
+        for scale in [f32::NAN, f32::INFINITY, 0.0, 0.0001, 0.01] {
+            assert!(check_metric_depth(true, scale).is_err());
+        }
+    }
 
     #[test]
     fn metric_depth_needs_known_units_and_a_forward_projection() {

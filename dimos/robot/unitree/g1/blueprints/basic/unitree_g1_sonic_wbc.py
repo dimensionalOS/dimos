@@ -14,7 +14,7 @@
 
 """G1 whole-body policies with hardware or sim2, WebXR and recording.
 
-Select policy=sonic (default) or policy=humanoid_gpt in this same composition.
+Select policy=sonic (default), policy=hiking or policy=humanoid_gpt in this same composition.
 
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco --choice scene=kitchen_living
@@ -79,10 +79,19 @@ from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.hiking_depth import (
+    HikingDepthRenderer,
+    hiking_real_camera,
+    hiking_sim_camera,
+)
 from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.onboard_workspace import OnboardWorkspace
 from dimos.robot.unitree.g1.support import G1SupportState
-from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import (
+    G1Dex1MotorCoordinator,
+    G1HikingMotorCoordinator,
+    G1MotorCoordinator,
+)
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
 from dimos.robot.unitree.g1.workspace_localizer import WorkspaceLocalizer
 from dimos.sim2.camera import SimCamera, SimCameraConfig
@@ -117,6 +126,7 @@ class G1SonicRecorderConfig(RecorderConfig):
     record_workspace: bool = False
     # Lossless workspace depth is for short calibration or failure replays.
     record_workspace_images: bool = False
+    record_policy_depth: bool = False
     # Full scans are several MB/s. Retain them only for localization replay.
     record_lidar_inputs: bool = False
     db_path: str | Path = Field(
@@ -187,7 +197,8 @@ class G1SonicRecorder(Recorder):
             ports.pop("workspace_camera_info", None)
         if not (self.config.record_workspace and self.config.record_workspace_images):
             ports.pop("workspace_color", None)
-            ports.pop("workspace_depth", None)
+            if not self.config.record_policy_depth:
+                ports.pop("workspace_depth", None)
         if not self.config.record_kitchen_actions or self.config.record_workspace:
             ports.pop("object_contacts", None)
         if not self.config.record_kitchen_actions:
@@ -387,8 +398,11 @@ def _robot(
     switching: bool = False,
     commissioning: CommissioningMode | None = None,
 ) -> MetaBlueprint:
-    if bool(commissioning) != (not simulation and policy == "holosoma_global_mocap"):
-        raise ValueError("Measured GlobalMocap hardware requires explicit commissioning")
+    hiking = policy == "hiking"
+    if hiking and commissioning == "supported_stand":
+        raise ValueError("Hiking supports shadow and operator commissioning only")
+    if bool(commissioning) != (not simulation and (hiking or policy == "holosoma_global_mocap")):
+        raise ValueError("Measured GlobalMocap and Hiking hardware require explicit commissioning")
     if switching and (not simulation or policy != "sonic"):
         raise ValueError("Only stationary SONIC to HGPT simulation switching is qualified")
     body = G1Dex1BodySim if simulation else G1Body
@@ -400,7 +414,13 @@ def _robot(
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
     kitchen_actions = simulation and scene is KitchenLiving and policy == "holosoma_global_mocap"
-    coordinator = G1Dex1MotorCoordinator if holosoma else G1MotorCoordinator
+    coordinator = (
+        G1Dex1MotorCoordinator
+        if holosoma
+        else G1HikingMotorCoordinator
+        if hiking
+        else G1MotorCoordinator
+    )
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     hands = []
@@ -449,6 +469,19 @@ def _robot(
             )
 
     def sensors(source: Localization) -> MetaBlueprint:
+        if hiking:
+            if not simulation:
+                return autoconnect(hiking_real_camera())
+            return autoconnect(
+                CameraRenderModule.blueprint(
+                    renderer=HikingDepthRenderer, cameras=("camera/simdepthcameramodule",)
+                ),
+                on_mount(
+                    hiking_sim_camera(body.mounts.camera.name),
+                    body.mounts.camera,
+                    shared={"depth_image", "camera_info"},
+                ),
+            )
         return (
             autoconnect(
                 CameraRenderModule.blueprint(
@@ -509,7 +542,7 @@ def _robot(
         # In onboard mode the primary RGB and intrinsics are already recorded.
         # Save head depth on the same optional metric depth stream as the rig.
         remaps = [(G1SonicRecorder, "lidar_imu", "lidar/imu")]
-        if source == "premap":
+        if source == "premap" or hiking:
             remaps.append((G1SonicRecorder, "workspace_depth", "depth_image"))
         return autoconnect(
             EpisodeMonitorModule.blueprint(
@@ -523,6 +556,7 @@ def _robot(
                 record_tf=True,
                 record_kitchen_actions=kitchen_actions,
                 record_workspace=workspace,
+                record_policy_depth=hiking,
                 stream_remapping={"object_contacts": "simulator_object_contacts"},
                 poseless_streams=[
                     "color_image",
@@ -615,6 +649,8 @@ def _robot(
                         name=policy,
                         type="g1_holosoma"
                         if holosoma
+                        else "g1_hiking"
+                        if hiking
                         else "g1_humanoid_gpt"
                         if humanoid_gpt
                         else "g1_sonic_wbc",
@@ -655,6 +691,8 @@ def _robot(
                             "default_ramp_seconds": 0.0 if simulation else 3.0,
                         }
                         if humanoid_gpt
+                        else {"simulation": simulation, "commissioning": commissioning}
+                        if hiking
                         else {
                             "simulation": simulation,
                             "cpu_simulation": simulation and platform.system() == "Darwin",
@@ -705,9 +743,9 @@ def _robot(
                 )
             )
         gains: dict[str, tuple[float, ...] | None] = {}
-        if holosoma and simulation:
+        if (holosoma or hiking) and simulation:
             gains = {"kp": None, "kd": None}
-        elif not holosoma:
+        elif not (holosoma or hiking):
             gains = {
                 "kp": tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
                 "kd": tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
@@ -729,7 +767,9 @@ def _robot(
                     # Use the same 100 Hz feedback as the other onboard policies
                     # (2 samples/control tick, 4/scan). Survey capture needs the
                     # full 2 ms grid. Both retain the 500 Hz DDS command pump.
-                    "feedback_rate_hz": 500.0 if commissioning and not estimated_root else 100.0,
+                    "feedback_rate_hz": 500.0
+                    if commissioning and not (hiking or estimated_root)
+                    else 100.0,
                     "release_sport_mode": commissioning is None,
                     "commissioning": commissioning,
                 }
@@ -765,6 +805,7 @@ def _robot(
             *localization_modules,
             HumanoidWebXRTeleopModule.blueprint(
                 input_timeout_s=0.15,
+                **({"server_host": "127.0.0.1"} if hiking else {}),
                 policy=policy,
                 policy_switching="stationary_hgpt" if switching else "off",
             ),
@@ -807,17 +848,16 @@ def _robot(
                     backend=MujocoBackend,
                     object_contact_rates={"t*": 50.0} if kitchen_actions and not workspace else {},
                 ),
-                _mapping(spawn.name, spawn.frame.partition("/")[0], onboard),
+                *([] if hiking else [_mapping(spawn.name, spawn.frame.partition("/")[0], onboard)]),
                 *([_station_camera()] if source == "workspace" else []),
                 on_mount(
                     robot,
                     spawn,
                     shared={
                         "odom",
-                        "color_image",
+                        *({"color_image", "lidar"} if not hiking else set()),
                         *({"depth_image"} if onboard else set()),
                         "camera_info",
-                        "lidar",
                         "cmd_vel",
                         "object_contacts",
                     },
@@ -834,7 +874,9 @@ def _robot(
         )
         return robot.transports({(f"{prefix}imu", Imu): imu})
 
-    if simulation:
+    if hiking:
+        robot = with_control()
+    elif simulation:
 
         def lidar(rate_hz: float) -> Blueprint:
             return on_mount(
@@ -992,6 +1034,11 @@ def _robot(
                 ZenohTopic("dimos/g1/workspace_estimate", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),
             (f"{prefix}workspace_color", Image): _latest("g1/workspace_color", Image),
+            **(
+                {(f"{prefix}depth_image", Image): _latest("g1/depth_image", Image)}
+                if hiking
+                else {}
+            ),
             (f"{prefix}workspace_depth", Image): _latest("g1/workspace_depth", Image),
             (f"{prefix}workspace_camera_info", CameraInfo): _latest(
                 "g1/workspace_camera_info", CameraInfo
@@ -1050,24 +1097,33 @@ def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBluep
                             "operator": _robot(
                                 simulation=False, policy=policy, commissioning="operator"
                             ),
-                            "supported_stand": _robot(
-                                simulation=False, policy=policy, commissioning="supported_stand"
+                            **(
+                                {
+                                    "supported_stand": _robot(
+                                        simulation=False,
+                                        policy=policy,
+                                        commissioning="supported_stand",
+                                    )
+                                }
+                                if policy != "hiking"
+                                else {}
                             ),
                         },
                     )
                 )
-                if not simulation and policy == "holosoma_global_mocap"
+                if not simulation and policy in ("holosoma_global_mocap", "hiking")
                 else _robot(simulation=simulation, policy=policy, scene=scene)
                 for policy in (
                     (
                         "sonic",
                         "humanoid_gpt",
+                        "hiking",
                         "holosoma_local",
                         "holosoma_global_mocap",
                         "holosoma_global_superodom",
                     )
                     if simulation
-                    else ("sonic", "humanoid_gpt", "holosoma_global_mocap")
+                    else ("sonic", "humanoid_gpt", "hiking", "holosoma_global_mocap")
                 )
             },
             default="sonic",

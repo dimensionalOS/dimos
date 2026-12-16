@@ -403,3 +403,49 @@ def test_onboard_holosoma_uses_one_real_sensor_path(stage: str) -> None:
     assert params["auto_dry_run"] and not params["auto_arm"]
     assert bp.remapping_map["g1lio", "pelvis_odometry"] == "odom"
     assert bp.remapping_map["g1lio", "lidar_odometry"] == bp.remapping_map["pointlio", "odometry"]
+
+
+@pytest.mark.parametrize("stage", ["mujoco", "shadow", "operator"])
+@pytest.mark.parametrize("recording", ["on", "off"])
+def test_hiking_one_motor_owner_and_measured_depth(stage: str, recording: str) -> None:
+    simulation = stage == "mujoco"
+    choices = {
+        "backend": "mujoco" if simulation else "real",
+        "policy": "hiking",
+        "recording": recording,
+    }
+    if stage == "operator":
+        choices["commissioning"] = stage
+    bp = unitree_g1_sonic_wbc.solidify(choices=choices)
+    atoms = {a.name: a for a in bp.blueprints}
+    prefix = "main/" if simulation else ""
+    coordinator = atoms[prefix + "ControlCoordinator"]
+    (task,) = coordinator.kwargs["tasks"]
+    assert task.type == "g1_hiking" and coordinator.kwargs["tick_rate"] == 50
+    assert task.params == {"simulation": simulation, "commissioning": None if simulation else stage}
+    assert len(coordinator.kwargs["connections"]) == 1
+    assert atoms[prefix + "humanoidwebxrteleopmodule"].kwargs["server_host"] == "127.0.0.1"
+    remap = bp.remapping_map
+    camera = "main/camera/simdepthcameramodule" if simulation else "realsensecamera"
+    depth = remap.get((camera, "depth_image"), "depth_image")
+    assert remap.get((coordinator.name, "depth_image"), "depth_image") == depth
+    assert remap[(coordinator.name, "twist_command")] == "cmd_vel"
+    assert remap[(coordinator.name, "g1_motor_command")] == prefix + "motor_command"
+    assert remap[(coordinator.name, "g1_imu")] == prefix + "imu"
+    if recording == "on":
+        recorder = atoms[prefix + "g1sonicrecorder"]
+        assert recorder.kwargs["record_policy_depth"]
+        assert remap[(recorder.name, "workspace_depth")] == depth
+    if simulation:
+        assert atoms["main/g1dex1bodysim"].kwargs["kp"] is None
+        for side in ("left", "right"):
+            assert (
+                remap[(f"main/{side}_hand/dex1sim", "gripper_command")]
+                == f"main/{side}_gripper_command"
+            )
+    else:
+        body = atoms["g1body"].kwargs
+        assert body["commissioning"] == stage and not body["release_sport_mode"]
+        assert atoms[camera].kwargs["require_metric_depth"]
+        assert remap[(camera, "imu")] == "head_camera_imu"
+        assert all(atoms[f"{side}_hand/dex1"].kwargs["feedback_only"] for side in ("left", "right"))
