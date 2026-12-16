@@ -103,9 +103,11 @@ def measure(survey: Path, tags: Path) -> dict[str, Any]:
     left, il, ir, right = offsets(local, 0, 4)
     front, inner_front, inner_rear, rear = offsets(local, 1, 4)
     x, y = np.array([(left + right) / 2, (front + rear) / 2]) @ [[c, s], [-s, c]]
-    # Only use points well inside the opening to estimate the base thickness.
-    inside = (tray[:, :2] - [x, y]) @ [[c, -s], [s, c]]
-    base = tray[(np.abs(inside) < np.array([ir - il, inner_rear - inner_front]) * 0.4).all(1)]
+    # Query the full selection inside the measured opening. With high sides,
+    # visible patches of the base can be disconnected from the walls.
+    inside = (above[:, :2] - [x, y]) @ [[c, -s], [s, c]]
+    base = above[(np.abs(inside) < np.array([ir - il, inner_rear - inner_front]) * 0.4).all(1)]
+    base_plane = fit_plane(base)
     rim = tray[tray[:, 2] > height + 0.105]
     bottle = fit_arc(flask[(flask[:, 2] > height + 0.03) & (flask[:, 2] < height + 0.18)])
     spool = fit_arc(puck[puck[:, 2] < height + 0.034])
@@ -131,7 +133,8 @@ def measure(survey: Path, tags: Path) -> dict[str, Any]:
             width=right - left,
             depth=rear - front,
             opening=[ir - il, inner_rear - inner_front],
-            base=fit_plane(base).center_m[2] - height,
+            base=base_plane.center_m[2] - height,
+            base_observation=base_plane.model_dump(),
             height=max(offsets(rim, 2, 2)) - height,
         ),
         bottle=dict(**bottle.model_dump(), height=tall),

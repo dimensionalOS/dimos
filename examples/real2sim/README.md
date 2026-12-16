@@ -122,3 +122,21 @@ sensor coordinates. It tests timing, extrinsics and storage. It does not
 simulate different visibility along the new coordinate trajectory. Compare
 `run-2/survey/points.npy` against `other/inputs/lidar.npy` after the run to
 measure deskew error separately from scene reconstruction.
+
+### Score the result after authoring
+
+Run this on the complete directory created by the script. `checked.json`
+comes from `exercise.py` on a copy of the exact package using the same
+platform. Independent builds can legitimately yield different camera poses.
+
+```sh
+python examples/real2sim/evaluate.py run synthetic/reference/truth.json \
+    checked.json measured.json
+```
+
+This example checks the 18/12 split, unchanged fit files, imported metric
+geometry, tray yaw, hidden collision, insertion, a changed physics layer,
+five repeated loaded releases and replay on the copied file. The 10 mm
+and 3° targets belong to this experiment. It also recomputes 8-bit RGB
+errors from the comparison images and reports depth with both denominators.
+Visual judgment and agent independence need separate evidence.

@@ -36,6 +36,13 @@ if dimos real2sim probe draft/scene.usda draft/passage.json draft/probe.json; th
     echo "The negative control passed despite a sealed opening." >&2
     exit 1
 fi
+python - <<'PY'
+import json
+from pathlib import Path
+
+failure = json.loads(Path("draft/probe.json").read_bytes())
+assert failure["status"] == "failed" and "/world/Tray/false_lid" in failure["pair"]
+PY
 
 # Author and fit only from the training images, then freeze one asset.
 python "$here/author.py" dimensions.json survey forms
