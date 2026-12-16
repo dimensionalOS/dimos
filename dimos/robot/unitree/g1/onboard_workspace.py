@@ -50,6 +50,8 @@ from dimos.robot.unitree.g1.lio import (
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 from dimos.robot.unitree.g1.workspace import LoadEvidence, WorkspaceEstimate
 from dimos.sim2.camera import SimCameraConfig
+from dimos.sim2.clock import SensorClock
+from dimos.sim2.devices import simulation_sensor_clock
 
 
 def simulated_head_mount(optical_frame: str) -> Registration:
@@ -98,6 +100,7 @@ class OnboardWorkspace(Module):
         super().__init__(**kwargs)
         cfg = self.config
         layout = TableFixture.model_validate_json(cfg.table_fixture.read_bytes())
+        self._sensor_clock: SensorClock | None = None
         if layout.obstacles or not layout.delivery:
             raise ValueError("This transfer requires a cleared worktop and a reviewed destination")
         self._surfaces = (layout.surface, layout.delivery.surface)
@@ -132,6 +135,14 @@ class OnboardWorkspace(Module):
         self._last_age = 0.0
         self._inertial_bridges = 0
         self._changed = False
+
+    @rpc
+    def on_system_modules(self, modules: list[Any]) -> None:
+        if self.config.simulation:
+            self._sensor_clock = simulation_sensor_clock(modules)
+
+    def _sensor_time(self) -> float:
+        return self._sensor_clock.now() if self._sensor_clock else time.time()
 
     def _reject(self, reason: str) -> None:
         self._reason = reason
@@ -238,7 +249,7 @@ class OnboardWorkspace(Module):
         # Wait only for measurements at the image stamp. Never restamp a fix.
         while self._pending and self._roots.samples:
             image = self._pending[0]
-            if not -0.005 <= time.time() - image.ts < 0.09:
+            if not -0.005 <= self._sensor_time() - image.ts < 0.09:
                 self._pending.popleft()
                 self._reject("Depth capture expired or clocks out of sync")
                 continue
@@ -261,7 +272,7 @@ class OnboardWorkspace(Module):
             except ValueError as exc:
                 self._reject(str(exc))
                 continue
-            age = time.time() - image.ts
+            age = self._sensor_time() - image.ts
             if age > 0.095:
                 self._reject("Load estimate exceeded the capture age budget")
                 continue
@@ -348,5 +359,5 @@ class OnboardWorkspace(Module):
             "inertial_bridges": self._inertial_bridges,
             "max_gap_s": self._longest_gap,
             "last_processing_age_s": self._last_age,
-            "last_load_age_s": time.time() - self._last_stamp if self._last_stamp else None,
+            "last_load_age_s": self._sensor_time() - self._last_stamp if self._last_stamp else None,
         }
