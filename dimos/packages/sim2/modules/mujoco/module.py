@@ -42,6 +42,10 @@ class MujocoSimConfig(ModuleConfig):
     realtime_thread: bool = True
     # The share of each timestep the macOS kernel lets the stepping thread compute before it drops it to normal priority for the rest of that timestep. A step and its frame cost 0.3-0.6 ms of a 2 ms timestep, so 0.6 leaves room for a catch-up step while capping what it takes from other threads.
     realtime_cpu_share: float = 0.6
+    # Fuses the scene's jointless bodies into the world body (robots and what they hang off stay), which halves a step in a furnished scene; off keeps every scene body, e.g. to look one up by name while debugging.
+    fuse_static: bool = True
+    # Keeps the compiled world on disk keyed by every byte it is built from, so a start on an unchanged world skips the USD read and compile (tens of seconds for an office); off builds it fresh, e.g. to time a cold start.
+    cache_world: bool = True
 
 
 class MujocoSim(SimWorld):
@@ -69,6 +73,8 @@ class MujocoSim(SimWorld):
             speed=self.config.speed,
             max_burst_seconds=self.config.max_burst_seconds,
             resend_tolerance=self.config.resend_tolerance,
+            fuse_static=self.config.fuse_static,
+            cache_world=self.config.cache_world,
         )
 
     async def _run(self) -> None:
