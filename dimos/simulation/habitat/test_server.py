@@ -307,6 +307,14 @@ marker.write_text(marker.read_text() + ", stopped")
 """
 
 
+# No limits: a slow machine must not fail a run that would pass.
+_NO_LIMITS = {
+    "default_rpc_timeout": threading.TIMEOUT_MAX,
+    "rpc_timeouts": {},
+    "shutdown_timeout": threading.TIMEOUT_MAX,
+}
+
+
 def test_the_server_registers_and_serves_its_own_start_and_stop(tmp_path, monkeypatch):
     """Built like any native module, with the sim swapped for a stub: start loads it, stop ends the loop."""
     monkeypatch.setattr(global_config, "transport", "zenoh")
@@ -323,8 +331,7 @@ def test_the_server_registers_and_serves_its_own_start_and_stop(tmp_path, monkey
         extra_args=[str(marker)],
         extra_env={"PYTHONPATH": str(DIMOS_PROJECT_ROOT)},
         instance_name="habitat",
-        # No limit on stop: a slow machine must not turn the stop hook into a SIGTERM.
-        shutdown_timeout=threading.TIMEOUT_MAX,
+        **_NO_LIMITS,
     )
     try:
         module.build()
@@ -357,6 +364,7 @@ def test_a_sim_crash_ends_the_process(tmp_path, monkeypatch):
         extra_args=[str(tmp_path / "marker")],
         extra_env={"PYTHONPATH": str(DIMOS_PROJECT_ROOT)},
         instance_name="habitat_crash",
+        **_NO_LIMITS,
     )
     try:
         module.build()

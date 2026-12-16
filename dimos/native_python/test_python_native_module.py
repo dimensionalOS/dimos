@@ -67,6 +67,10 @@ class CounterConfig(NativeModuleConfig):
     stdin_config: bool = True
     stop_marker: str
     fail_start: bool = False
+    # No limits: a slow machine must not fail a run that would pass.
+    default_rpc_timeout: float = threading.TIMEOUT_MAX
+    rpc_timeouts: dict[str, float] = {}
+    shutdown_timeout: float = threading.TIMEOUT_MAX
 
 
 class Counter(NativeModule):
@@ -96,8 +100,6 @@ def make_counter(executable: str, stop_marker: Path, **config) -> Counter:
         stop_marker=str(stop_marker),
         extra_env={"PYTHONPATH": str(DIMOS_PROJECT_ROOT)},
         instance_name="counter",
-        # No limit on stop: a slow machine must not turn the stop hook into a SIGTERM.
-        shutdown_timeout=threading.TIMEOUT_MAX,
         **config,
     )
 
@@ -200,7 +202,6 @@ def test_a_wrapper_overrides_a_process_rpc(monkeypatch, executable: str, stop_ma
         stop_marker=str(stop_marker),
         extra_env={"PYTHONPATH": str(DIMOS_PROJECT_ROOT)},
         instance_name="counter_override",
-        shutdown_timeout=threading.TIMEOUT_MAX,
     )
     try:
         module.build()

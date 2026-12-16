@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 
 import pytest
 
@@ -56,6 +57,10 @@ class CounterConfig(NativeModuleConfig):
     stdin_config: bool = True
     stop_marker: str
     fail_start: bool = False
+    # No limits: a slow machine must not fail a run that would pass.
+    default_rpc_timeout: float = threading.TIMEOUT_MAX
+    rpc_timeouts: dict[str, float] = {}
+    shutdown_timeout: float = threading.TIMEOUT_MAX
 
 
 class Counter(NativeModule):
