@@ -26,7 +26,6 @@ logger = setup_logger()
 
 # macOS <mach/thread_policy.h>
 _THREAD_TIME_CONSTRAINT_POLICY = 2
-_THREAD_TIME_CONSTRAINT_POLICY_COUNT = 4
 # Linux <linux/prctl.h>
 _PR_SET_TIMERSLACK = 29
 # The lowest SCHED_FIFO priority: above every normal thread, below anything the system made real-time on purpose.
@@ -75,7 +74,8 @@ def _time_constraint(period: float, cpu_share: float) -> str:
         system.mach_thread_self(),
         _THREAD_TIME_CONSTRAINT_POLICY,
         ctypes.byref(policy),
-        _THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+        # The policy's length in integer_t words, as THREAD_TIME_CONSTRAINT_POLICY_COUNT defines it.
+        ctypes.sizeof(_TimeConstraint) // ctypes.sizeof(ctypes.c_int),
     )
     if result != 0:
         return f"none (thread_policy_set returned {result})"
