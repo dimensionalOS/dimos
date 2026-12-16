@@ -76,17 +76,21 @@ def test_estimate_marker_pose_roundtrip() -> None:
 
 def test_marker_reprojection_error_of_one_shifted_corner() -> None:
     marker_length = 0.16
-    h = marker_length / 2.0
-    obj = np.array([[-h, h, 0.0], [h, h, 0.0], [h, -h, 0.0], [-h, -h, 0.0]], dtype=np.float32)
-    k = np.array([[420.0, 0.0, 60.0], [0.0, 420.0, 50.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    half_length = marker_length / 2.0
+    obj = half_length * np.array(
+        [[-1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, -1.0, 0.0], [-1.0, -1.0, 0.0]], dtype=np.float32
+    )
+    camera_matrix = np.array(
+        [[420.0, 0.0, 60.0], [0.0, 420.0, 50.0], [0.0, 0.0, 1.0]], dtype=np.float64
+    )
     dist = np.zeros((5, 1), dtype=np.float64)
     rvec = np.array([[0.05], [-0.02], [0.01]], dtype=np.float64)
     tvec = np.array([[0.1], [-0.05], [1.8]], dtype=np.float64)
-    projected, _jac = cv2.projectPoints(obj, rvec, tvec, k, dist)
+    projected, _jac = cv2.projectPoints(obj, rvec, tvec, camera_matrix, dist)
     corners = projected.reshape(4, 2).astype(np.float32)
     corners[1] += np.array([3.0, -4.0], dtype=np.float32)
 
-    error = marker_reprojection_error(corners, marker_length, k, dist, rvec, tvec)
+    error = marker_reprojection_error(corners, marker_length, camera_matrix, dist, rvec, tvec)
 
     assert error == pytest.approx(2.5)
 
