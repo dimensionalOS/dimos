@@ -57,6 +57,13 @@ class EffortCheck:
     validation_rmse_nm: float
 
 
+def pd_demand(
+    q: Array, dq: Array, kp: Array, kd: Array, tau: Array, pos: Array, vel: Array
+) -> Array:
+    """Compare the full unclipped motor demand, including commanded velocity."""
+    return kp * (q - pos) + kd * (dq - vel) + tau
+
+
 def _clock(values: Array, source: str) -> None:
     if (
         values.ndim != 1

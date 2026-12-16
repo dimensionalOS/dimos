@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The existing G1 apartment composition, owned by an isolated eval lifecycle."""
+"""G1 apartment and surveyed-room compositions owned by the isolated eval lifecycle."""
 
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -36,6 +36,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
     _robot,
     unitree_g1_sonic_wbc,
@@ -416,14 +417,7 @@ def apartment_plant(
     coordinator = next(
         atom for atom in blueprint.blueprints if issubclass(atom.module, G1MotorCoordinator)
     )
-    declaration = next(
-        config for config in coordinator.kwargs["connections"] if config.source == "g1"
-    )
-    contract = command_limits(declaration)
-    velocities = [contract[f"{name}/{Interface.VELOCITY}"] for name in G1_JOINT_NAMES]
-    if any(bound.lo is None or bound.hi is None for bound in velocities):
-        raise ValueError("G1 evaluation requires declared velocity command limits")
-    velocity_bounds = np.array([[bound.lo, bound.hi] for bound in velocities], dtype=np.float64)
+    velocity_bounds = velocity_command_bounds(coordinator)
     return G1Plant(
         backend,
         model.jnt_qposadr[joints],
@@ -437,25 +431,61 @@ def apartment_plant(
     )
 
 
+def velocity_command_bounds(coordinator: BlueprintAtom) -> NDArray[np.float64]:
+    """Read the actual coordinator's G1 velocity contract in motor order."""
+    declaration = next(
+        config for config in coordinator.kwargs["connections"] if config.source == "g1"
+    )
+    contract = command_limits(declaration)
+    velocities = [contract[f"{name}/{Interface.VELOCITY}"] for name in G1_JOINT_NAMES]
+    if any(bound.lo is None or bound.hi is None for bound in velocities):
+        raise ValueError("G1 evaluation requires declared velocity command limits")
+    return np.array([[bound.lo, bound.hi] for bound in velocities], dtype=np.float64)
+
+
+@dataclass(frozen=True)
+class SurveyedPlant:
+    world: UsdModel
+    parts: tuple[HardwareModule, ...]
+    backend: MujocoBackend
+    control: BlueprintAtom
+
+
+def surveyed_assembly() -> tuple[tuple[BlueprintAtom, ...], BlueprintAtom]:
+    """Resolve the installed G1 model and controller, without starting either."""
+    blueprint = _robot(
+        simulation=True, policy="holosoma_global_mocap", scene=SurveyedRoom
+    ).solidify()
+    coordinator = next(
+        atom for atom in blueprint.blueprints if issubclass(atom.module, G1MotorCoordinator)
+    )
+    return tuple(blueprint.blueprints), coordinator
+
+
+def surveyed_plant(resources: ExitStack, config: SimSceneConfig) -> SurveyedPlant:
+    """Compose the reviewed room and all attachments, without starting any controller."""
+    atoms, coordinator = surveyed_assembly()
+    parts: list[HardwareModule] = []
+    for atom in atoms:
+        if issubclass(atom.module, HardwareModule):
+            options = {"usd": config.usd} if atom.module is SurveyedRoom else {}
+            part = atom.module(**{**atom.kwargs, **options})
+            resources.callback(part.stop)
+            parts.append(part)
+    world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
+    robots = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
+    backend = MujocoBackend(world, robots)
+    resources.callback(backend.close)
+    return SurveyedPlant(world, tuple(parts), backend, coordinator)
+
+
 def check_surveyed_spawn(
     config: SimSceneConfig, start_xy_m: tuple[float, float], envelope_m: tuple[float, float, float]
 ) -> dict[str, Any]:
     """Compile the G1 and all attachments at the reviewed start, without starting a controller."""
-    blueprint = _robot(
-        simulation=True, policy="holosoma_global_mocap", scene=SurveyedRoom
-    ).solidify(choices={"localization": "truth"})
     with ExitStack() as resources:
-        parts: list[HardwareModule] = []
-        for atom in blueprint.blueprints:
-            if issubclass(atom.module, HardwareModule):
-                options = {"usd": config.usd} if atom.module is SurveyedRoom else {}
-                part = atom.module(**{**atom.kwargs, **options})
-                resources.callback(part.stop)
-                parts.append(part)
-        world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
-        robots = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
-        backend = MujocoBackend(world, robots)
-        resources.callback(backend.close)
+        plant = surveyed_plant(resources, config)
+        backend, parts = plant.backend, plant.parts
         model, data = backend.model, backend.data
         mujoco.mj_forward(model, data)
         pelvis = data.xpos[model.body("main/pelvis").id]

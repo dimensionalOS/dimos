@@ -29,7 +29,12 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.calibration.contact import ContactBench, LoadDynamics, fit_contact
 from dimos.evals.environments.g1_kitchen import HZ, POLICY, SOLVES, KitchenConfig
-from dimos.evals.environments.lib.g1_effort import Array, EffortCheck, check_effort
+from dimos.evals.environments.lib.g1_effort import (
+    Array,
+    EffortCheck,
+    check_effort,
+    pd_demand as pd_demand,
+)
 from dimos.evals.environments.lib.g1_plant import FeedbackNoise
 from dimos.evals.environments.lib.g1_premap import apartment_premap
 from dimos.evals.environments.lib.workspace_timing import WorkspaceTiming, recorded_delivery
@@ -344,13 +349,6 @@ def _write_deliveries(output: Path, profile: KitchenConfig, slow: KitchenConfig 
             (output / name).write_text(
                 config.model_dump_json(indent=2, exclude={"output_root"}) + "\n"
             )
-
-
-def pd_demand(
-    q: Array, dq: Array, kp: Array, kd: Array, tau: Array, pos: Array, vel: Array
-) -> Array:
-    """Compare the full unclipped motor demand, including commanded velocity."""
-    return kp * (q - pos) + kd * (dq - vel) + tau
 
 
 def identify_workspace(data: WorkspaceEvidence) -> WorkspaceFit:

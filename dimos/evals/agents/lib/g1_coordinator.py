@@ -139,7 +139,10 @@ class SteppedG1:
     """One sensor snapshot, one coordinator tick, one validated pair of gripper commands."""
 
     def __init__(
-        self, resources: ExitStack, backend: MujocoBackend, coordinator: G1Dex1MotorCoordinator
+        self,
+        resources: ExitStack,
+        backend: MujocoBackend | None,
+        coordinator: G1Dex1MotorCoordinator,
     ) -> None:
         self.coordinator = coordinator
         self.stamp = 10.0
@@ -163,6 +166,11 @@ class SteppedG1:
             ("left", coordinator.left_dex1_joint_state, coordinator.left_dex1_position_command),
             ("right", coordinator.right_dex1_joint_state, coordinator.right_dex1_position_command),
         ):
+            resources.callback(command_port.subscribe(self._hand_commands[side].append))
+            if backend is None:
+                # A sensor-only recording can run the exact same controller
+                # with no plant, driver, command destination or hardware.
+                continue
             hand = Dex1Sim(
                 instance_name=f"main/{side}_hand/dex1sim",
                 side=side,
@@ -182,7 +190,6 @@ class SteppedG1:
                 )
             )
             resources.callback(hand.joint_state.subscribe(state_port.transport.publish))
-            resources.callback(command_port.subscribe(self._hand_commands[side].append))
             self._hands.append(hand)
 
     def seconds(self) -> float:
@@ -215,6 +222,15 @@ class SteppedG1:
                 hand.joint_state.publish(_hand_state(hand, self.stamp))
             self._hand_commands[hand.config.side].clear()
         return motors
+
+    def recorded_hands(self, left: JointState, right: JointState) -> None:
+        """Supply the observed fingers of a recording to a driverless coordinator."""
+        if self._hands:
+            raise RuntimeError("Cannot replace live simulated hand feedback")
+        self.coordinator.left_dex1_joint_state.transport.publish(left)
+        self.coordinator.right_dex1_joint_state.transport.publish(right)
+        for pending in self._hand_commands.values():
+            pending.clear()
 
     def tick(self) -> MotorCommandArray | None:
         self._commands.clear()
