@@ -105,7 +105,7 @@ pub fn native_config(_attr: TokenStream, item: TokenStream) -> TokenStream {
     .into()
 }
 
-/// Serves every method of the impl block as an rpc; see "RPCs served by a Rust module" in docs/usage/native_modules.md.
+/// Serves every method of the impl block as an rpc; see "RPCs served by a Rust module" in packages/dimos-core/docs/usage/native_modules.md.
 #[proc_macro_attribute]
 pub fn rpc_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let block = parse_macro_input!(item as syn::ItemImpl);

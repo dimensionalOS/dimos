@@ -21,7 +21,7 @@ export const InventorySchema = Type.Object({
     robot_ips: nullable(Type.String()),
     zenoh_connect: nullable(Type.String()),
     zenoh_scouting: Type.Boolean(),
-    /** Path of `docs/usage/python-api.md`. */
+    /** Path of `packages/dimos-core/docs/usage/python-api.md`. */
     python_api_guide: nullable(Type.String()),
     relay: nullable(Type.Object({ url: Type.String(), robot: Type.String() })),
   }),

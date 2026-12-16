@@ -12,7 +12,7 @@ To integrate with a running system, see the [Python agent runtime](/docs/usage/a
 
 The built-in agent runs as a dimOS module. It calls tools to request a camera frame, query spatial memory or give a navigation goal. The robot's controllers handle motion.
 
-For example, the [`observe()` skill](/docs/capabilities/agents/vision.md) reads one frame from the camera stream when called. The model gets an image, not the continuous feed. The default [Zenoh transport](/docs/usage/transports/index.md#choosing-a-backend) does not require ROS 2.
+For example, the [`observe()` skill](/docs/capabilities/agents/vision.md) reads one frame from the camera stream when called. The model gets an image, not the continuous feed. The default [Zenoh transport](/packages/dimos-core/docs/usage/transports/index.md#choosing-a-backend) does not require ROS 2.
 
 <details>
 <summary>Pikchr</summary>
@@ -132,7 +132,7 @@ class MySkillContainer(Module):
 
 External clients and the built-in agent can share one MCP server.
 
-On `main`, open both terminals in the same directory for the demo below. This keeps them in the same default [domain](/docs/usage/transports/index.md). After the demo starts, run `dimos status` there and use the reported MCP URL if it differs from the default. In dimOS 0.0.16.post1, `dimos status` does not show the URL.
+On `main`, open both terminals in the same directory for the demo below. This keeps them in the same default [domain](/packages/dimos-core/docs/usage/transports/index.md). After the demo starts, run `dimos status` there and use the reported MCP URL if it differs from the default. In dimOS 0.0.16.post1, `dimos status` does not show the URL.
 
 * `McpServer` exposes methods annotated with `@skill` as MCP tools over Streamable HTTP at `http://localhost:9990/mcp` by default. External MCP clients can connect directly without running `Agent`.
 * `Agent` has a LangGraph LLM which calls MCP tools from `McpServer`.
@@ -163,7 +163,7 @@ client = McpAdapter.from_run_entry()
 print(client.call_tool_text("echo", {"message": "hello"}))
 ```
 
-This prints `hello`. To expose your own `@skill` methods, replace `StressTestModule.blueprint()` in the [example blueprint](/docs/usage/cli.md#dimos-mcp) with your module's blueprint. You can [build it in Python](/docs/usage/blueprints.md#building) or [register it for `dimos run`](/docs/usage/blueprints.md#publishing-external-blueprints).
+This prints `hello`. To expose your own `@skill` methods, replace `StressTestModule.blueprint()` in the [example blueprint](/packages/dimos-core/docs/usage/cli.md#dimos-mcp) with your module's blueprint. You can [build it in Python](/packages/dimos-core/docs/usage/blueprints.md#building) or [register it for `dimos run`](/packages/dimos-core/docs/usage/blueprints.md#publishing-external-blueprints).
 
 Connect an external coding agent (Claude Code, Codex, Cursor, and more):
 

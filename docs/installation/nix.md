@@ -14,7 +14,7 @@ Nix is an option for Arch Linux and other distributions whose package managers t
 
 On Ubuntu, prefer the [system-package path](/docs/installation/ubuntu.md), which is tested in CI. Nix libraries can conflict with PyPI wheels on Ubuntu 22.04.
 
-See [installer options](/docs/installation/index.md) and the [DDS guide](/docs/usage/transports/dds.md) for specialized setup.
+See [installer options](/docs/installation/index.md) and the [DDS guide](/packages/dimos-core/docs/usage/transports/dds.md) for specialized setup.
 
 ## Manual installation
 

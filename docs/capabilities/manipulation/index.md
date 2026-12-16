@@ -555,4 +555,4 @@ planner is locked for its whole native call.
 | [`planning/planners/roboplan_planner.py`](/dimos/manipulation/planning/planners/roboplan_planner.py) | RoboPlan-native joint and Cartesian planner |
 | [`planning/planners/rrt_planner.py`](/dimos/manipulation/planning/planners/rrt_planner.py) | RRT-Connect motion planner |
 
-An xArm's address is `--xarmconnection.ip`. Each arm's connection takes its own address; see [Hardware configuration](/docs/usage/configuration.md#hardware-configuration).
+An xArm's address is `--xarmconnection.ip`. Each arm's connection takes its own address; see [Hardware configuration](/packages/dimos-core/docs/usage/configuration.md#hardware-configuration).

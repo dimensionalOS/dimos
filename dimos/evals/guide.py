@@ -17,7 +17,7 @@
 In an eval, dimOS is already running when the agent starts, so the guide covers
 connecting to it. Every case gets it; a case's own inputs add what is specific to it.
 When the API changes, update this guide and the matching docs together:
-docs/usage/python-api.md and docs/capabilities/manipulation/python_api.md.
+packages/dimos-core/docs/usage/python-api.md and docs/capabilities/manipulation/python_api.md.
 """
 
 PYTHON_API_GUIDE = """\

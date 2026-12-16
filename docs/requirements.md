@@ -16,7 +16,7 @@ The `main` branch supports Python 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer
 
 > GPU is optional for basic robot control. Required for perception, VLMs, and AI features.
 
-For [`ROSTransport`](/docs/usage/transports/index.md#using-transports-with-blueprints), match the dimOS interpreter to the [Python version used by ROS 2](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst). The packaged `rclpy` extension depends on it. On Ubuntu outside Nix, the [installer](/docs/installation/index.md#choose-a-mode) defaults to Python 3.12 in library mode and 3.14 in developer mode.
+For [`ROSTransport`](/packages/dimos-core/docs/usage/transports/index.md#using-transports-with-blueprints), match the dimOS interpreter to the [Python version used by ROS 2](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst). The packaged `rclpy` extension depends on it. On Ubuntu outside Nix, the [installer](/docs/installation/index.md#choose-a-mode) defaults to Python 3.12 in library mode and 3.14 in developer mode.
 
 - **Ubuntu 24.04 / Jazzy:** use CPython 3.12, including for source checkouts. For manual setup, use `uv venv --python 3.12`.
 - **Ubuntu 26.04 / Lyrical:** use CPython 3.14 with a checkout of `main`. The published dimOS 0.0.16.post1 package requires Python below 3.13.

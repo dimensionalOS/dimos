@@ -53,7 +53,7 @@ for match in store.streams.color_image_embedded.search(search_vector, k=5):
     print(match.ts, match.pose, match.similarity)
 ```
 
-Check `match.data` to verify each image and `match.ts` for the time. Without [recorded poses](/docs/usage/recording.md#spatial-queries), `match.pose` is `None`.
+Check `match.data` to verify each image and `match.ts` for the time. Without [recorded poses](/packages/dimos-core/docs/usage/recording.md#spatial-queries), `match.pose` is `None`.
 
 ## Plot the camera stream
 

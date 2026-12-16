@@ -195,7 +195,7 @@ loginctl enable-linger "$USER"
 
 Every command except `load` and `service` runs `node dimos/agents/dist/cli.js` with the same arguments. Before it starts Node, `dimos` checks the Node version and the build. It sets `DIMOS_ROOT`, `DIMOS_PYTHON`, `DIMOS_CLI`, `DIMOS_MCP_URL` and `DIMOS_RUNS_DIR` to tell the gateway where dimOS is.
 
-`DIMOS_MCP_URL` gives the gateway its initial server address. `McpServer` uses `listen_host` and port 9990 by default. If that port is busy, the server records its assigned port in the run registry. The gateway uses the address returned by `dimos agent load` after each restart. Setting only `MCPSERVER__HOST` still allows the port to change. Set `MCPSERVER__PORT` in the environment or `.env` to require a specific port. See [Configuration](/docs/usage/configuration.md).
+`DIMOS_MCP_URL` gives the gateway its initial server address. `McpServer` uses `listen_host` and port 9990 by default. If that port is busy, the server records its assigned port in the run registry. The gateway uses the address returned by `dimos agent load` after each restart. Setting only `MCPSERVER__HOST` still allows the port to change. Set `MCPSERVER__PORT` in the environment or `.env` to require a specific port. See [Configuration](/packages/dimos-core/docs/usage/configuration.md).
 
 A running gateway keeps the build it started with. After a rebuild, `dimos agent`, `run` and `conversations` refuse a gateway of the old build, and `status` reports it. Restart the gateway with `dimos agent stop`, or with `systemctl --user restart dimos-agent.service` when it runs as the service.
 

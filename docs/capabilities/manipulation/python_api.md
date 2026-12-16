@@ -25,7 +25,7 @@ MUJOCO_GL=egl dimos --simulation --viewer none run xarm-perception-sim --headles
 ```
 
 Wait for the Modules and sensor streams to start. In terminal two, using the same
-project environment, open the generic [dimOS shell](/docs/usage/cli.md#dimos-shell):
+project environment, open the generic [dimOS shell](/packages/dimos-core/docs/usage/cli.md#dimos-shell):
 
 ```bash skip
 dimos shell

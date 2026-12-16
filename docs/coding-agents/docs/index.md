@@ -38,12 +38,12 @@ The `Configurable` class is defined in [`service/spec.py`](/packages/dimos-core/
 ### Doc-to-doc references
 Use `.md` as the link target:
 ```markdown
-See [Configuration](/docs/usage/configuration.md) for more details.
+See [Configuration](/packages/dimos-core/docs/usage/configuration.md) for more details.
 ```
 
 Becomes:
 ```markdown
-See [Configuration](/docs/usage/configuration.md) for more details.
+See [Configuration](/packages/dimos-core/docs/usage/configuration.md) for more details.
 ```
 
 More information on this in [doclinks](/docs/coding-agents/docs/doclinks.md)

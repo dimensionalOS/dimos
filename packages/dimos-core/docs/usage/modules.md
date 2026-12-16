@@ -58,7 +58,7 @@ We can see that the camera module outputs two streams:
 
 Every module also has the lifecycle RPCs `start()` and `stop()`; `io()` leaves those out.
 
-Camera observation as an agentic [skill](/docs/usage/blueprints.md#defining-skills) is provided separately by the reusable `ObserveSkill` container (`dimos/agents/skills/observe_skill.py`), which subscribes to `color_image` and can be added to any blueprint (more on skills in the Blueprints guide).
+Camera observation as an agentic [skill](/packages/dimos-core/docs/usage/blueprints.md#defining-skills) is provided separately by the reusable `ObserveSkill` container (`dimos/agents/skills/observe_skill.py`), which subscribes to `color_image` and can be added to any blueprint (more on skills in the Blueprints guide).
 
 We can start this module and explore the output of its streams in real time (this will use your webcam).
 
@@ -464,7 +464,7 @@ to_svg(unitree_go2_agentic, "assets/go2_agentic.svg")
 
 ![output](assets/go2_agentic.svg)
 
-To see more information on how to use Blueprints, see [Blueprints](/docs/usage/blueprints.md).
+To see more information on how to use Blueprints, see [Blueprints](/packages/dimos-core/docs/usage/blueprints.md).
 
 ## Low level manual plumbing
 
@@ -509,7 +509,7 @@ detector.stop()
 
 Run each in its own terminal and detections start printing as soon as both are up. The channel name and message type must match on both sides `LCMTransport("/camera/rgb", Image)` maps to the typed channel `/camera/rgb#sensor_msgs.Image`, which you can watch with `dimos spy` or `dimos topic echo /camera/rgb`.
 
-Available transports live in `dimos.core.transport` (`ZenohTransport`, `LCMTransport`, `ROSTransport`, ...); see [Transports](/docs/usage/transports/index.md) for choosing between them.
+Available transports live in `dimos.core.transport` (`ZenohTransport`, `LCMTransport`, `ROSTransport`, ...); see [Transports](/packages/dimos-core/docs/usage/transports/index.md) for choosing between them.
 
 ### Raw transports (no modules)
 
