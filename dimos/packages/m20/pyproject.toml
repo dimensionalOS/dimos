@@ -14,7 +14,6 @@ dependencies = [
     "dimos-m20-airy",
     "dimos-m20-yesense",
     "dimos-m20-rockchip-h264",
-    "mujoco>=3.3.4",
     "onnxruntime>=1.21",
     # The real modules read their joints and frames from m20.usda.
     "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
