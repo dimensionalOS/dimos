@@ -183,6 +183,7 @@ _PYTHON_ONLY = frozenset(
         "report_max_age_s",
         "busy_goal_cancel_period_s",
         "joint_zero_timeout_s",
+        "lights_timeout_s",
     }
 )
 
@@ -252,6 +253,8 @@ class M20ControllerConfig(NativeModuleConfig):
     busy_goal_cancel_period_s: float = Field(default=1.0, gt=0.0)
     # reset_joint_zero(): AutoSetHome's ~12 s of frames and rl_deploy's ~5 s startup after them
     joint_zero_timeout_s: float = Field(default=30.0, gt=0.0)
+    # set_lights(): how long the controller's report may take to show the new fill lights
+    lights_timeout_s: float = Field(default=2.0, gt=0.0)
 
     def to_config_dict(self) -> dict[str, Any]:
         # the Python RPCs' fields; the native struct rejects unknown fields
@@ -277,6 +280,8 @@ class M20ControllerApi(CompositeResource):
     gait_cmd: In[UInt32]
     # basic_server's usage mode: 0 regular, 1 navigation (cmd_vel is obeyed in 1 and 2), 2 assist
     usage_mode: In[UInt32]
+    # basic_server's /LED/FILL request: the fill lights (headlights), back | front << 16 (1 on, 0 off)
+    fill_light_cmd: In[Int32]
     dock_pose: In[PoseStamped]
     dock_cmd: In[String]
     dock_obstacle: In[Float32]
@@ -307,6 +312,8 @@ class M20ControllerApi(CompositeResource):
     tf: Out[TFMessage]
     # basic_server's /LED/STATUS (its LED thread's rules) for the m20_ctrlmcu module: 6 bytes per entry, on change
     led_status: Out[UInt8MultiArray]
+    # basic_server's /LED/FILL for the m20_ctrlmcu module: fill_light_cmd's and the app's LED command
+    fill_light: Out[Int32]
     # nav goal cancels around docking
     goal: Out[PoseStamped]
 
@@ -469,6 +476,18 @@ class M20ControllerApi(CompositeResource):
             logger.error(f"unsupported M20 usage mode: {mode}")
             return False
         self._send("usage_mode", UInt32(mode))
+        return True
+
+    @rpc
+    def set_lights(self, front: bool, back: bool) -> bool:
+        """Switch the front and back headlights (basic_server's fill lights). True once the controller reports them."""
+        lights = {"front": int(front), "back": int(back)}
+        self._send("fill_light_cmd", Int32((lights["front"] << 16) | lights["back"]))
+        if not self._wait_status(
+            lambda s: s.get("fill_light") == lights, self.config.lights_timeout_s
+        ):
+            logger.error("M20 did not report the headlights switched")
+            return False
         return True
 
     @rpc

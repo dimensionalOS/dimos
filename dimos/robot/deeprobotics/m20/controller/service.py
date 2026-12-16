@@ -95,6 +95,7 @@ class M20ControllerClientConfig(ModuleConfig):
     report_max_age_s: float = Field(default=3.0, gt=0.0)
     busy_goal_cancel_period_s: float = Field(default=1.0, gt=0.0)
     joint_zero_timeout_s: float = Field(default=30.0, gt=0.0)
+    lights_timeout_s: float = Field(default=2.0, gt=0.0)
 
 
 class M20ControllerClient(M20ControllerApi, Module):

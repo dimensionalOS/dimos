@@ -65,8 +65,7 @@ pub mod error {
 }
 
 /// TODO(jeff): decide each; until then basic_server's "Unsupported function" (0xe00a).
-pub const UNSUPPORTED: [(i64, i64); 11] = [
-    (1101, 2), // LED: the m20-ctrlmcu crate could drive it
+pub const UNSUPPORTED: [(i64, i64); 10] = [
     (1101, 3), // SetDevice power rails: m20-ctrlmcu
     (1101, 6), // SetSleep: ctrlmcu power rails plus a lie-down / wake in the controller
     (1101, 7), // GetSleepConfig
@@ -90,6 +89,8 @@ pub struct Links {
     pub velocity_limits: [f64; 3],
     /// ResetJointsZero's requests to the 1 kHz loop
     pub joint_zero: Arc<crate::joint_zero::Requests>,
+    /// the fill lights (headlights) LED sets and the device report shows
+    pub fill_light: Arc<crate::fill_light::FillLight>,
 }
 
 pub struct App {
@@ -229,6 +230,7 @@ impl App {
             (2, 22) => code(self.motion(items)),
             (2, 23) => code(self.gait(items)),
             (2, 24) => code(self.charge(items)),
+            (1101, 2) => self.led(items),
             (1101, 4) => code(self.direction(items, restricted)),
             (1101, 5) => code(self.usage_mode(items, restricted)),
             (1101, 8) => self.reset_joints_zero(),
@@ -367,6 +369,27 @@ impl App {
         Ok(())
     }
 
+    /// cmdHandle_LED (v1.2.75 0xd3cb0): Front / Back over the held value into SetLED_FILL; always answered 0.
+    fn led(&self, items: &Value) -> Answer {
+        let held = self.links.fill_light.held();
+        // an int's low 16 bits, a string through std::stoi (one it throws on is kept here); anything else keeps the side
+        let side = |key: &str, current: u16| match items.get(key) {
+            Some(Value::Number(n)) => n
+                .as_i64()
+                .filter(|n| i32::try_from(*n).is_ok())
+                .map_or(current, |n| n as u16),
+            Some(Value::String(t)) => stoi(t).map_or(current, |n| n as u16),
+            _ => current,
+        };
+        let sides = crate::fill_light::Sides {
+            front: side("Front", held.front),
+            back: side("Back", held.back),
+        };
+        info!(?sides, "app fill lights");
+        self.links.fill_light.set(sides.to_vendor());
+        Answer::Code(error::OK)
+    }
+
     /// cmdHandle_Direction (0x18c040): the restricted client class 0xe007; any value stored (1 reverses the steer).
     fn direction(&self, items: &Value, restricted: bool) -> Result<(), i32> {
         if restricted {
@@ -432,7 +455,7 @@ impl App {
             out.push(document(
                 1002,
                 5,
-                &app_reports::device_items(&robot, packs.as_ref()),
+                &app_reports::device_items(&robot, packs.as_ref(), self.links.fill_light.held()),
             ));
             out.push(document(
                 1002,
@@ -464,6 +487,7 @@ mod tests {
             snapshots: Arc::default(),
             velocity_limits: [2.0, 1.0, 2.0],
             joint_zero: Arc::default(),
+            fill_light: Arc::default(),
         };
         (App::new(cfg, links.clone()), links)
     }
@@ -675,6 +699,36 @@ mod tests {
         });
         assert_eq!(code(&send(&app, 1101, 9, serde_json::json!({}))), error::OK);
         assert!(links.usage.align.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn led_switches_the_fill_lights_as_cmd_handle_led_and_the_device_report_shows_them() {
+        let (app, links) = app();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = sent.clone();
+        links
+            .fill_light
+            .connect(move |value| into.lock().unwrap().push(value));
+        let led = |items: Value| code(&send(&app, 1101, 2, items));
+        // Andrew's vendor set_lights(front=True, back=False): {"Front": 1, "Back": 0}
+        assert_eq!(led(serde_json::json!({"Front": 1, "Back": 0})), error::OK);
+        // a missing side, a float or a bool keeps the held one; a string goes through stoi
+        assert_eq!(led(serde_json::json!({"Back": "1"})), error::OK);
+        assert_eq!(
+            led(serde_json::json!({"Front": 0.0, "Back": true})),
+            error::OK
+        );
+        assert_eq!(led(serde_json::json!({"Front": 0})), error::OK);
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [0x0001_0000, 0x0001_0001, 0x0001_0001, 0x0000_0001]
+        );
+        let reports = app.reports(true);
+        let device: Value = serde_json::from_slice(&reports[1]).unwrap();
+        assert_eq!(
+            device["PatrolDevice"]["Items"]["Led"],
+            serde_json::json!({"Fill": {"Front": 0, "Back": 1}})
+        );
     }
 
     #[test]

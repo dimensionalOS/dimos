@@ -193,6 +193,15 @@ def test_the_controllers_status_leds_reach_the_ctrlmcu() -> None:
     )
 
 
+def test_the_controllers_fill_lights_reach_the_ctrlmcu() -> None:
+    blueprint = _solid()
+    assert (
+        _topic(blueprint, "m20controller", "fill_light")
+        == _topic(blueprint, "m20ctrlmcu", "fill_light")
+        == "fill_light"
+    )
+
+
 def test_the_ray_tracer_subsamples_as_m20() -> None:
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
     m20_atoms = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}

@@ -408,6 +408,15 @@ struct Led {
     fill: Sides,
 }
 
+impl From<crate::fill_light::Sides> for Sides {
+    fn from(s: crate::fill_light::Sides) -> Sides {
+        Sides {
+            front: i32::from(s.front),
+            back: i32::from(s.back),
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Gps {
@@ -491,7 +500,11 @@ pub struct DeviceItems {
 }
 
 /// T1002/C5's Items: whole volts and the level as integers, the pack's hottest sensor; zeros before a battery frame.
-pub fn device_items(r: &RobotView, packs: Option<&[PackView; 2]>) -> DeviceItems {
+pub fn device_items(
+    r: &RobotView,
+    packs: Option<&[PackView; 2]>,
+    fill_light: crate::fill_light::Sides,
+) -> DeviceItems {
     let empty = PackView::default();
     let (l, rt) = packs.map_or((&empty, &empty), |p| (&p[0], &p[1]));
     let cpu = || Cpu {
@@ -545,7 +558,9 @@ pub fn device_items(r: &RobotView, packs: Option<&[PackView; 2]>) -> DeviceItems
             num_satellites: 0,
             visible_satellites: 0,
         },
-        led: Led { fill: sides() },
+        led: Led {
+            fill: fill_light.into(),
+        },
     }
 }
 
@@ -613,7 +628,12 @@ mod tests {
             },
             PackView::default(),
         ];
-        let v: serde_json::Value = serde_json::to_value(device_items(&r, Some(&packs))).unwrap();
+        let v: serde_json::Value = serde_json::to_value(device_items(
+            &r,
+            Some(&packs),
+            crate::fill_light::Sides { front: 1, back: 0 },
+        ))
+        .unwrap();
         let b = &v["BatteryStatus"];
         assert_eq!(
             (b["VoltageLeft"].as_i64(), b["BatteryLevelLeft"].as_i64()),
@@ -635,7 +655,7 @@ mod tests {
         for key in ["CPU", "DevEnable", "GPS", "Led"] {
             assert!(v[key].is_object(), "{key}");
         }
-        assert_eq!(v["Led"]["Fill"]["Front"], 0);
+        assert_eq!(v["Led"]["Fill"], serde_json::json!({"Front": 1, "Back": 0}));
     }
 
     #[test]
