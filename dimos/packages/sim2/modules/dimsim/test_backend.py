@@ -24,6 +24,7 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.packages.sim2.environments.dimsim_room.module import ROOM
+from dimos.packages.sim2.modules.dimsim import backend as dimsim_backend
 from dimos.packages.sim2.modules.dimsim.backend import WORLD_DIR, DimSimBackend
 from dimos.packages.sim2.modules.dimsim.module import DimSimSim, DimSimSimConfig
 from dimos.packages.sim2.protocols.scene import scene_usd
@@ -53,9 +54,22 @@ def _needs_dimsim() -> None:
         pytest.skip("the dimsim world runs on Deno, which is not installed")
 
 
+class _Clock:
+    """The backend's wall clock, moved by the test."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
 class _Stepped:
-    def __init__(self, backend: DimSimBackend) -> None:
-        self.backend, self.world = backend, WorldMirror()
+    """Steps the world exactly through step(), moving its clock a burst at a time."""
+
+    def __init__(self, backend: DimSimBackend, clock: _Clock) -> None:
+        self.backend, self.clock, self.world = backend, clock, WorldMirror()
+        self.stepped = 0
         self.step(0)
 
     def drive(self, vx: float, vy: float, wz: float) -> None:
@@ -64,8 +78,15 @@ class _Stepped:
         )
 
     def step(self, steps: int = 1) -> WorldMirror:
-        frame = self.backend.advance(steps) if steps else self.backend.frame()
-        self.world.apply(frame)
+        if not steps:
+            self.world.apply(self.backend.frame())
+        burst = PACING["max_burst_steps"]
+        for start in range(0, steps, burst):
+            taken = min(burst, steps - start)
+            # half a step past the due time, so the backend's floor of the elapsed steps is exactly `taken`
+            self.clock.now = (self.stepped + taken + 0.5) * TIMESTEP / PACING["speed"]
+            self.world.apply(self.backend.step())
+            self.stepped += taken
         return self.world
 
     def pose(self, name: str) -> list[float]:
@@ -88,11 +109,13 @@ def _world() -> tuple[UsdModel, SimulatedRobot]:
 
 
 @pytest.fixture
-def backend() -> Iterator[_Stepped]:
+def backend(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Stepped]:
     _needs_dimsim()
+    clock = _Clock()
+    monkeypatch.setattr(dimsim_backend, "time", clock)
     world, robot = _world()
     engine = DimSimBackend(world, [robot], timestep=TIMESTEP, **PACING)
-    yield _Stepped(engine)
+    yield _Stepped(engine, clock)
     engine.close()
 
 

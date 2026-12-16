@@ -157,11 +157,6 @@ class DimSimBackend:
         self._started = time.monotonic() - self._time / self._speed
         self.world.rebase(self._time)
 
-    def advance(self, steps: int = 1) -> WorldObservations:
-        """``steps`` steps now, whatever the wall clock says: how a test steps the world exactly."""
-        self._apply_pending()
-        return self._advance(steps)
-
     def apply(self, actions: Sequence[Action]) -> None:
         with self._lock:
             self._pending.extend(actions)

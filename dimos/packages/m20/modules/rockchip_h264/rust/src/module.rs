@@ -14,7 +14,7 @@
 //! A front and a rear V4L2 camera on a Rockchip RK3588 relayed as H.264 `CompressedVideo`, every frame (optionally deskewed), with
 //! a CameraInfo describing what each stream actually sends.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
@@ -25,7 +25,7 @@ use tracing::warn;
 use rockchip_h264::deskew::{new_camera, Interpolation, Model, Options, Projection};
 
 use crate::geometry::{camera_info, intrinsics, rectified_camera_info};
-use crate::relay::{relay, wall_s, Camera, Encode, Encoder};
+use crate::relay::{relay, Camera, Encode, Encoder};
 
 fn valid_model(name: &str) -> Result<(), validator::ValidationError> {
     name.parse::<Model>().map(|_| ()).map_err(|_| {
@@ -115,9 +115,6 @@ pub struct Config {
     /// Seconds without an answer or a frame before the stream is dropped and reopened.
     #[validate(range(min = 0.1, max = 60.0))]
     stall_timeout_s: f64,
-    /// Seconds between publishes of the CameraInfo.
-    #[validate(range(min = 0.01, max = 60.0))]
-    metadata_period_s: f64,
     /// Seconds between the per-camera fps / keyframe / bitrate log lines.
     #[validate(range(min = 0.1, max = 3600.0))]
     stats_period_s: f64,
@@ -182,6 +179,17 @@ impl Config {
     }
 
     /// The raw camera at a capture size.
+    /// A camera's CameraInfo at the configured size: the deskewed camera's when the rust encoder deskews, else the raw one's.
+    fn camera_info(&self, frame_id: &str) -> CameraInfo {
+        let raw = self.camera(self.width as u32, self.height as u32);
+        match self.deskew_options() {
+            Some(options) if encoder_is_rust(self) => {
+                rectified_camera_info(&new_camera(&raw, &options), frame_id, 0.0)
+            }
+            _ => camera_info(&raw, frame_id, 0.0),
+        }
+    }
+
     fn camera(&self, width: u32, height: u32) -> rockchip_h264::deskew::Intrinsics {
         intrinsics(
             width,
@@ -228,7 +236,7 @@ impl RockchipH264Cameras {
             frame_id: frame(&self.frames, "front_camera_optical"),
             video: self.front_camera.clone(),
             info: self.front_camera_info.clone(),
-            size: Mutex::new(None),
+            camera_info: config.camera_info(&frame(&self.frames, "front_camera_optical")),
         });
         let rear = Arc::new(Camera {
             name: "rear_camera".into(),
@@ -236,14 +244,13 @@ impl RockchipH264Cameras {
             frame_id: frame(&self.frames, "rear_camera_optical"),
             video: self.rear_camera.clone(),
             info: self.rear_camera_info.clone(),
-            size: Mutex::new(None),
+            camera_info: config.camera_info(&frame(&self.frames, "rear_camera_optical")),
         });
         let retry = Duration::from_secs_f64(config.retry_s);
         let stall = Duration::from_secs_f64(config.stall_timeout_s);
         let stats = Duration::from_secs_f64(config.stats_period_s);
-        tokio::spawn(relay(front.clone(), encode.clone(), retry, stall, stats));
-        tokio::spawn(relay(rear.clone(), encode.clone(), retry, stall, stats));
-        tokio::spawn(publish_metadata(config, [front, rear]));
+        tokio::spawn(relay(front, encode.clone(), retry, stall, stats));
+        tokio::spawn(relay(rear, encode, retry, stall, stats));
     }
 }
 
@@ -261,29 +268,4 @@ fn encoder_is_rust(config: &Config) -> bool {
         .encoder
         .parse::<Encoder>()
         .map_or(true, |e| e == Encoder::Rust)
-}
-
-/// Each camera's CameraInfo every period, once its size is known.
-async fn publish_metadata(config: Config, cameras: [Arc<Camera>; 2]) {
-    let mut ticks = tokio::time::interval(Duration::from_secs_f64(config.metadata_period_s));
-    loop {
-        ticks.tick().await;
-        let ts = wall_s();
-        for camera in &cameras {
-            let Some((width, height)) = *camera.size.lock().unwrap_or_else(|e| e.into_inner())
-            else {
-                continue;
-            };
-            let raw = config.camera(width, height);
-            let info = match config.deskew_options() {
-                Some(options) if encoder_is_rust(&config) => {
-                    rectified_camera_info(&new_camera(&raw, &options), &camera.frame_id, ts)
-                }
-                _ => camera_info(&raw, &camera.frame_id, ts),
-            };
-            if let Err(error) = camera.info.publish(&info).await {
-                warn!(%error, "cannot publish the camera info");
-            }
-        }
-    }
 }

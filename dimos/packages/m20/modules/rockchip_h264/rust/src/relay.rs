@@ -29,7 +29,7 @@
 
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -50,8 +50,8 @@ pub struct Camera {
     pub frame_id: String,
     pub video: Output<CompressedVideo>,
     pub info: Output<CameraInfo>,
-    /// The capture size, for its CameraInfo (fixed by the pipeline caps).
-    pub size: Mutex<Option<(u32, u32)>>,
+    /// Its CameraInfo (the size is fixed by the pipeline caps), sent with each frame under that frame's stamp.
+    pub camera_info: CameraInfo,
 }
 
 /// How the pipeline captures and encodes each camera.
@@ -114,7 +114,6 @@ pub async fn relay(
     stall: Duration,
     stats: Duration,
 ) {
-    *camera.size.lock().unwrap_or_else(|e| e.into_inner()) = Some((encode.width, encode.height));
     loop {
         match stream(&camera, &encode, stall, stats).await {
             Ok(()) => warn!(camera = %camera.name, "camera pipeline ended"),
@@ -324,16 +323,17 @@ async fn publish(
         keyframes += keyframe as u32;
         bytes += unit.len();
         let ts = wall_s();
+        let (sec, nanosec) = (ts.trunc() as i32, (ts.fract() * 1e9) as i32);
         let message = CompressedVideo {
-            timestamp: Time {
-                sec: ts.trunc() as i32,
-                nanosec: (ts.fract() * 1e9) as i32,
-            },
+            timestamp: Time { sec, nanosec },
             frame_id: camera.frame_id.clone(),
             data: unit,
             format: "h264".into(),
         };
         camera.video.publish(&message).await?;
+        let mut info = camera.camera_info.clone();
+        (info.header.stamp.sec, info.header.stamp.nsec) = (sec, nanosec);
+        camera.info.publish(&info).await?;
         if window.elapsed() >= stats {
             let seconds = window.elapsed().as_secs_f64();
             let fps = f64::from(frames) / seconds;

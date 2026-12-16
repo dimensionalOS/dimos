@@ -82,8 +82,6 @@ class M20RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
     retry_s: float = Field(default=2.0, ge=0.1, le=60.0)
     # Without an answer or a frame for this long, the stream is dropped and reopened.
     stall_timeout_s: float = Field(default=2.0, ge=0.1, le=60.0)
-    # Period of the CameraInfo.
-    metadata_period_s: float = Field(default=1.0, ge=0.01, le=60.0)
     # Period of the per-camera fps / keyframe / bitrate log line.
     stats_period_s: float = Field(default=10.0, ge=0.1, le=3600.0)
     # Seconds of frames held while a publish is slow, then new ones are dropped; longer rides out longer hiccups.
