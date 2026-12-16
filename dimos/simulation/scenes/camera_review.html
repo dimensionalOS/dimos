@@ -1,176 +1,644 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<title>DimOS · Scene review</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-:root{color-scheme:dark;--ink:#f2f5f3;--sub:#a8b8ba;--line:#324044;--accent:#adf0d9;--panel:#172023}
-*{box-sizing:border-box}body{background:#0f1517;color:var(--ink);font:14px/1.5 system-ui,sans-serif;margin:0}
-main{max-width:1900px;margin:auto;padding:20px 2.3vw}header,nav,.line,.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:17px}
-h1{font-size:21px;letter-spacing:-.5px;margin:0}h1 span{color:var(--accent);font-weight:500}
-p{color:var(--sub);margin:6px 0}code,.mono{font:12px/1.55 ui-monospace,monospace;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;padding:20px 0}
-button,a{background:#223035;border:1px solid transparent;text-decoration:none;cursor:pointer;color:var(--ink);padding:7px 11px;font:inherit;white-space:nowrap;border-radius:6px}
-button:hover,a:hover{border-color:var(--sub)}button[aria-pressed=true]{background:var(--accent);color:#0c2724}
-button:focus-visible,a:focus-visible{outline:2px solid white;outline-offset:2px}
-nav{margin-bottom:12px}.stretch{flex:1}.small{font-size:12px;color:var(--sub)}
-section{min-width:0}#source{overflow-wrap:anywhere}
-#viewport{overflow:auto;border-radius:7px;max-height:76vh;background:#090d0f;scrollbar-width:thin}
-figure{position:relative;margin:0;cursor:crosshair;isolation:isolate}img{display:block;width:100%;user-select:none}
-#layer,#area,#divide{position:absolute;left:0;top:0;pointer-events:none}
-#area{outline:2px solid white;box-shadow:0 0 0 4px #0008;border-radius:2px}
-#divide{width:2px;height:100%;background:#fafbee;box-shadow:0 0 3px #0008}
-#pick{font:12px/1.5 ui-monospace,monospace;color:var(--accent);overflow-wrap:anywhere;margin:9px 0}
-.controls{color:var(--sub);font-size:12px;gap:12px;margin:10px 0}input{accent-color:var(--accent);min-width:60px;flex:1}
-#frames{display:flex;gap:7px;overflow:auto;padding:7px 1px;scrollbar-width:thin}
-#frames button{flex:none;padding:4px;background:var(--panel);width:86px;font-size:11px}
-#frames button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
-#frames img{height:46px;object-fit:cover;margin-bottom:4px;border-radius:3px}
-aside{border-left:1px solid var(--line);padding-left:18px;min-width:0}
-aside h2{font-size:15px;margin:0 0 9px}#issues{max-height:43vh;overflow:auto;margin:10px 0;scrollbar-width:thin}
-#issues button{width:100%;display:flex;flex-direction:column;text-align:left;align-items:flex-start;margin-bottom:4px;background:var(--panel);color:var(--ink);white-space:normal}
-#issues button[aria-pressed=true]{background:#24443f;border-color:#58aa93}
-#issues strong{font-weight:560;overflow-wrap:anywhere;max-width:100%}
-#focus{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
-#proposals{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-#proposals button{font-size:12px;padding:5px 9px}
-.legend{color:var(--sub);display:flex;gap:6px 18px;font-size:12px;flex-wrap:wrap}
-.legend b:before{content:' ';display:inline-block;border-radius:2px;width:9px;height:9px;background:var(--t);margin-right:6px}
-.legend b{font-weight:400}#detail{margin-top:12px}.muted{color:var(--sub)}
-@media(max-width:980px){.grid{grid-template-columns:minmax(0,1fr)}aside{border:0;padding:0}#issues{max-height:32vh}main{padding:16px}}
-</style></head>
-<body><main>
-<header><h1><span>DimOS</span> &nbsp; / &nbsp; Scene review</h1><div class="line"><span class="mono" id="revision"></span><a href="scores.json">Measurements ↗</a></div></header>
-<div class="grid"><section>
-<nav aria-label="Image mode"><button data-mode="sim">Sim2</button><button data-mode="overlay">Geometry</button><button data-mode="error">RGB error</button><button data-mode="photo">Photo</button>
-<span class="stretch"></span><button id="zoom">1:1</button><a id="open" target="_blank" rel="noopener">Open image ↗</a></nav>
-<div id="viewport"><figure id="figure"><img alt="Rectified photograph" id="base" draggable="false"><img id="layer" alt="Matched camera" draggable="false"><div id="divide"></div><div id="area" hidden></div></figure></div>
-<div class="controls"><span>Photo</span><input aria-label="Comparison wipe" type="range" id="wipe" min="0" max="100" value="50"><span id="direction">Sim2</span></div>
-<div id="pick">Point to a surface to see its USD path. Click to inspect it.</div>
-<div class="legend"><b style="--t:#00f5f2">Simulated edge</b><b style="--t:#ff5f18">Too near</b><b style="--t:#9740ff">Too far</b><b style="--t:#ffd000">Missing in Sim2</b></div>
-<div id="detail"></div><div id="frames" aria-label="Frames"></div>
-<p class="small" id="source"></p></section>
-<aside><h2>Inspect disagreements</h2>
-<div class="line"><button id="objects">Objects</button><button id="missing">Unexplained</button><span class="stretch"></span><button id="clear">Clear</button></div>
-<p id="reason" class="small"></p><div id="issues"></div><div id="focus"></div><div id="proposals"></div></aside>
-</div></main><script>
-const report={{REPORT}};
-const $=id=>document.getElementById(id), keys=Object.keys(report.views).sort();
-const num=(n,p=1)=>n==null?'—':n.toFixed(p), mm=v=>num(v*1000)+' mm';
-const frame=k=>'Frame '+parseInt(k.slice(6),10), press=(el,yes)=>el.setAttribute('aria-pressed',String(yes));
-const add=(parent,tag,text,cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;parent.append(el);return el};
-let active=keys[Math.floor(keys.length/2)], mode='sim', queue='objects', selected=null, actual=false, runs=null;
-$('revision').textContent=report.split+' · '+keys.length+' views · '+num(report.mean_rgb_mae)+' / 255 mean RGB error · '+report.scene_revision.slice(0,12);
-$('source').textContent=(report.depth_source?report.depth_source.source+' · Threshold '+mm(report.tolerance_m):'No reference depth.')+
- ' Unmeasured rays carry no clearance information. Use ← and → to change frames.';
-function ownership(name,encoded){
- if(name!==active)return;
- runs=new Uint32Array(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)).buffer)
-}
-function inspect(e){
- if(!runs)return;
- const rect=$('figure').getBoundingClientRect(),[w,h]=report.views[active].size_wh;
- const x=Math.floor((e.clientX-rect.left)*w/rect.width),y=Math.floor((e.clientY-rect.top)*h/rect.height);
- let lo=0,hi=runs.length/2;
- while(lo<hi){const mid=(lo+hi)>>>1;if(runs[2*mid] <= y*w+x)lo=mid+1;else hi=mid}
- const id=runs[2*lo+1];
- $('pick').textContent='('+x+', '+y+')  '+(report.geometry_paths[id]||'No simulated surface');
- if(e.type==='click' && id){
-  selected=report.objects.find(o=>o.path===report.object_paths[id]);queue='objects';list();focusIssue()
- }
-}
-$('figure').onmousemove=$('figure').onclick=inspect;
-function wipe(){
- const value=mode==='photo'?0:Number($('wipe').value);
- $('layer').style.clipPath='inset(0 0 0 '+(100-value)+'%)';
- $('divide').style.left=(100-value)+'%';$('divide').hidden=value===0||value===100;
-}
-$('wipe').oninput=wipe;
-function show(){
- const row=report.views[active], [w,h]=row.size_wh;
- $('base').src=active+'.photo.png';$('layer').src=active+'.'+mode+'.png';$('open').href=$('layer').src;
- $('figure').style.width=actual?w+'px':'100%';$('figure').style.aspectRatio=w+'/'+h;
- $('zoom').textContent=actual?'Fit':'1:1';$('wipe').disabled=mode==='photo';
- document.querySelectorAll('[data-mode]').forEach(b=>{press(b,b.dataset.mode===mode);if(b.dataset.mode===mode)$('direction').textContent=b.textContent});
- $('detail').textContent=frame(active)+' · '+w+' × '+h+' · RGB error '+num(row.rgb_mae,2)+' / 255'+
- (row.depth?' · Median signed depth '+mm(row.depth.median_signed_m)+' · Paired '+num(row.paired_fraction*100)+'%':'')+
- (row.ambiguous_rays!=null?' · '+row.ambiguous_rays.toLocaleString()+' occlusion candidates excluded':'');
- document.querySelectorAll('[data-frame]').forEach(b=>press(b,b.dataset.frame===active));
- wipe();focusIssue();
-}
-function go(name){
- active=name;runs=null;
- const script=document.createElement('script');script.src=active+'.ids.js';script.onload=()=>script.remove();document.body.append(script);
- $('pick').textContent='Point to a surface to see its USD path. Click to inspect it.';show();
- const thumb=$('frames').querySelector('[aria-pressed=true]');
- if(thumb)$('frames').scrollLeft=thumb.offsetLeft-$('frames').offsetLeft-$('frames').clientWidth/2+thumb.offsetWidth/2;
-}
-function focusIssue(){
- const box=$('area'),info=$('focus'),choices=$('proposals');info.replaceChildren();choices.replaceChildren();box.hidden=true;
- if(!selected){add(info,'p','Select an item for the measured error, source views and location.');return}
- const o=selected, obj=queue==='objects', local=o.views[active];
- add(info,'code',obj?o.path:'Survey position in metres');
- if(obj){
-  const phys=o.physical;
-  if(phys.support)add(info,'p','Expected support  '+phys.support,'mono');
-  if(phys.support_issue)add(info,'p',phys.support_issue);
-  if(phys.support_distance_m!=null)add(info,'p','Signed separation  '+mm(phys.support_distance_m));
-  if(phys.penetration_m)add(info,'p','Penetration  '+mm(phys.penetration_m));
-  if(phys.mass_kg!=null)add(info,'p','Simulated mass  '+num(phys.mass_kg,3)+' kg');
-  if(local){
-   add(info,'p','Visible pixels  '+local.pixels.toLocaleString()+' · RGB error '+num(local.rgb_mae,2));
-   if(local.edge_to_photo_px!=null)add(info,'p','Mean distance to photo edges  '+num(local.edge_to_photo_px)+' px');
-   if(local.paired)add(info,'p','Depth error  '+mm(local.depth_mae_m)+' · '+local.paired.toLocaleString()+' paired rays');
-  } else add(info,'p','No visible pixels in this frame.');
- }else{
-  add(info,'p',(local||o).center_m.map(x=>num(x,3)).join('   '),'mono');
-  if(local){
-   add(info,'p',local.pixels.toLocaleString()+' measured rays · '+local.no_hit.toLocaleString()+' missing in Sim2');
-   if(local.median_relative_error!=null)add(info,'p','Median relative depth error  '+num(100*local.median_relative_error)+'%');
-  } else add(info,'p','No corresponding region in this frame.');
- }
- for(const name of o.proposals||[o.image]){
-  const b=add(choices,'button',frame(name));press(b,active===name);b.onclick=()=>go(name)
- }
- if(local){
-  const [x,y,w,h]=local.xywh,[iw,ih]=report.views[active].size_wh;box.hidden=false;
-  Object.assign(box.style,{left:100*x/iw+'%',top:100*y/ih+'%',width:100*w/iw+'%',height:100*h/ih+'%'});
-  if(actual){$('viewport').scrollTo(x+w/2-$('viewport').clientWidth/2,y+h/2-$('viewport').clientHeight/2)}
- }
-}
-function list(){
- const panel=$('issues'),obj=queue==='objects';panel.replaceChildren();press($('objects'),obj);press($('missing'),!obj);
- $('reason').textContent=obj?'Ordered by contact errors, then by visible RGB error. Select a surface to inspect it.':
- 'Measured surfaces in front of the model, ranked across views. Check for missing objects or moves between visits.';
- const items=obj?report.objects:report.unexplained;
- if(!items.length)add(panel,'p',report.depth_source?'No candidates in this split.':'Supply a depth reference for this review.');
- function append(start){
-  for(const item of items.slice(start,start+40)){
-   const b=add(panel,'button','');press(b,item===selected);
-   add(b,'strong',obj?item.path:frame(item.image)+' · '+item.pixels.toLocaleString()+' rays');
-   add(b,'span',obj?(item.physical.support_issue||(num(item.error_m*1000)!=='0.0'?mm(item.error_m)+' contact error · ':'')+'RGB '+num(item.rgb_mae)):
-    (Object.keys(item.views).length+(Object.keys(item.views).length===1?' view · ':' views · ')+num(item.observed_fraction*100)+'% coverage'),'small');
-   b.onclick=()=>{
-    selected=item;panel.querySelectorAll('button').forEach(el=>press(el,el===b));
-    const next=obj?item.proposals[0]:item.image;
-    if(!obj){mode='overlay';$('wipe').value=100}
-    if(next)go(next);else focusIssue()
-   }
-  }
-  if(items.length>start+40){const b=add(panel,'button','Show more');b.onclick=()=>{b.remove();append(start+40)}}
- }
- append(0)
-}
-for(const key of keys){
- const b=add($('frames'),'button','');b.dataset.frame=key;
- const img=add(b,'img','');img.loading='lazy';img.src=key+'.photo.png';img.alt=frame(key);
- add(b,'span','#'+parseInt(key.slice(6),10)+' · '+num(report.views[key].rgb_mae));b.onclick=()=>go(key)
-}
-for(const id of ['objects','missing','clear'])$(id).onclick=()=>{if(id!=='clear')queue=id;selected=null;list();focusIssue()};
-document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;$('wipe').value=100;show()});
-$('zoom').onclick=()=>{actual=!actual;show()};
-document.onkeydown=e=>{if(e.target.tagName!=='INPUT' && ['ArrowRight','ArrowLeft'].includes(e.key)){
- e.preventDefault();go(keys[(keys.indexOf(active)+(e.key==='ArrowRight'?1:-1)+keys.length)%keys.length])
-}};
-list();go(active);
-</script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>DimOS · Scene review</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #f2f5f3;
+        --sub: #a8b8ba;
+        --line: #324044;
+        --accent: #adf0d9;
+        --panel: #172023;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #0f1517;
+        color: var(--ink);
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+        margin: 0;
+      }
+      main {
+        max-width: 1900px;
+        margin: auto;
+        padding: 20px 2.3vw;
+      }
+      header,
+      nav,
+      .line,
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 17px;
+      }
+      h1 {
+        font-size: 21px;
+        letter-spacing: -0.5px;
+        margin: 0;
+      }
+      h1 span {
+        color: var(--accent);
+        font-weight: 500;
+      }
+      p {
+        color: var(--sub);
+        margin: 6px 0;
+      }
+      code,
+      .mono {
+        font:
+          12px/1.55 ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+        font-variant-numeric: tabular-nums;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 320px;
+        gap: 20px;
+        padding: 20px 0;
+      }
+      button,
+      a {
+        background: #223035;
+        border: 1px solid transparent;
+        text-decoration: none;
+        cursor: pointer;
+        color: var(--ink);
+        padding: 7px 11px;
+        font: inherit;
+        white-space: nowrap;
+        border-radius: 6px;
+      }
+      button:hover,
+      a:hover {
+        border-color: var(--sub);
+      }
+      button[aria-pressed="true"] {
+        background: var(--accent);
+        color: #0c2724;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid white;
+        outline-offset: 2px;
+      }
+      nav {
+        margin-bottom: 12px;
+      }
+      .stretch {
+        flex: 1;
+      }
+      .small {
+        font-size: 12px;
+        color: var(--sub);
+      }
+      section {
+        min-width: 0;
+      }
+      #source {
+        overflow-wrap: anywhere;
+      }
+      #viewport {
+        overflow: auto;
+        border-radius: 7px;
+        max-height: 76vh;
+        background: #090d0f;
+        scrollbar-width: thin;
+      }
+      figure {
+        position: relative;
+        margin: 0;
+        cursor: crosshair;
+        isolation: isolate;
+      }
+      img {
+        display: block;
+        width: 100%;
+        user-select: none;
+      }
+      #layer,
+      #area,
+      #divide {
+        position: absolute;
+        left: 0;
+        top: 0;
+        pointer-events: none;
+      }
+      #area {
+        outline: 2px solid white;
+        box-shadow: 0 0 0 4px #0008;
+        border-radius: 2px;
+      }
+      #divide {
+        width: 2px;
+        height: 100%;
+        background: #fafbee;
+        box-shadow: 0 0 3px #0008;
+      }
+      #pick {
+        font:
+          12px/1.5 ui-monospace,
+          monospace;
+        color: var(--accent);
+        overflow-wrap: anywhere;
+        margin: 9px 0;
+      }
+      .controls {
+        color: var(--sub);
+        font-size: 12px;
+        gap: 12px;
+        margin: 10px 0;
+      }
+      input {
+        accent-color: var(--accent);
+        min-width: 60px;
+        flex: 1;
+      }
+      #frames {
+        display: flex;
+        gap: 7px;
+        overflow: auto;
+        padding: 7px 1px;
+        scrollbar-width: thin;
+      }
+      #frames button {
+        flex: none;
+        padding: 4px;
+        background: var(--panel);
+        width: 86px;
+        font-size: 11px;
+      }
+      #frames button[aria-pressed="true"] {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      #frames img {
+        height: 46px;
+        object-fit: cover;
+        margin-bottom: 4px;
+        border-radius: 3px;
+      }
+      aside {
+        border-left: 1px solid var(--line);
+        padding-left: 18px;
+        min-width: 0;
+      }
+      aside h2 {
+        font-size: 15px;
+        margin: 0 0 9px;
+      }
+      #issues {
+        max-height: 43vh;
+        overflow: auto;
+        margin: 10px 0;
+        scrollbar-width: thin;
+      }
+      #issues button {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        text-align: left;
+        align-items: flex-start;
+        margin-bottom: 4px;
+        background: var(--panel);
+        color: var(--ink);
+        white-space: normal;
+      }
+      #issues button[aria-pressed="true"] {
+        background: #24443f;
+        border-color: #58aa93;
+      }
+      #issues strong {
+        font-weight: 560;
+        overflow-wrap: anywhere;
+        max-width: 100%;
+      }
+      #focus {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+        margin-top: 14px;
+      }
+      #proposals {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 10px;
+      }
+      #proposals button {
+        font-size: 12px;
+        padding: 5px 9px;
+      }
+      .legend {
+        color: var(--sub);
+        display: flex;
+        gap: 6px 18px;
+        font-size: 12px;
+        flex-wrap: wrap;
+      }
+      .legend b:before {
+        content: " ";
+        display: inline-block;
+        border-radius: 2px;
+        width: 9px;
+        height: 9px;
+        background: var(--t);
+        margin-right: 6px;
+      }
+      .legend b {
+        font-weight: 400;
+      }
+      #detail {
+        margin-top: 12px;
+      }
+      .muted {
+        color: var(--sub);
+      }
+      @media (max-width: 980px) {
+        .grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        aside {
+          border: 0;
+          padding: 0;
+        }
+        #issues {
+          max-height: 32vh;
+        }
+        main {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1><span>DimOS</span> &nbsp; / &nbsp; Scene review</h1>
+        <div class="line">
+          <span class="mono" id="revision"></span><a href="scores.json">Measurements ↗</a>
+        </div>
+      </header>
+      <div class="grid">
+        <section>
+          <nav aria-label="Image mode">
+            <button data-mode="sim">Sim2</button><button data-mode="overlay">Geometry</button
+            ><button data-mode="error">RGB error</button><button data-mode="photo">Photo</button>
+            <span class="stretch"></span><button id="zoom">1:1</button
+            ><a id="open" target="_blank" rel="noopener">Open image ↗</a>
+          </nav>
+          <div id="viewport">
+            <figure id="figure">
+              <img alt="Rectified photograph" id="base" draggable="false" /><img
+                id="layer"
+                alt="Matched camera"
+                draggable="false"
+              />
+              <div id="divide"></div>
+              <div id="area" hidden></div>
+            </figure>
+          </div>
+          <div class="controls">
+            <span>Photo</span
+            ><input aria-label="Comparison wipe" type="range" id="wipe" min="0" max="100" value="50" /><span
+              id="direction"
+              >Sim2</span
+            >
+          </div>
+          <div id="pick">Point to a surface to see its USD path. Click to inspect it.</div>
+          <div class="legend">
+            <b style="--t: #00f5f2">Simulated edge</b><b style="--t: #ff5f18">Too near</b
+            ><b style="--t: #9740ff">Too far</b><b style="--t: #ffd000">Missing in Sim2</b>
+          </div>
+          <div id="detail"></div>
+          <div id="frames" aria-label="Frames"></div>
+          <p class="small" id="source"></p>
+        </section>
+        <aside>
+          <h2>Inspect disagreements</h2>
+          <div class="line">
+            <button id="objects">Objects</button><button id="missing">Unexplained</button
+            ><span class="stretch"></span><button id="clear">Clear</button>
+          </div>
+          <p id="reason" class="small"></p>
+          <div id="issues"></div>
+          <div id="focus"></div>
+          <div id="proposals"></div>
+        </aside>
+      </div>
+    </main>
+    <script>
+      const report = {{REPORT}};
+      const $ = (id) => document.getElementById(id),
+        keys = Object.keys(report.views).sort();
+      const num = (n, p = 1) => (n == null ? "—" : n.toFixed(p)),
+        mm = (v) => num(v * 1000) + " mm";
+      const frame = (k) => "Frame " + parseInt(k.slice(6), 10),
+        press = (el, yes) => el.setAttribute("aria-pressed", String(yes));
+      const add = (parent, tag, text, cls = "") => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        el.className = cls;
+        parent.append(el);
+        return el;
+      };
+      let active = keys[Math.floor(keys.length / 2)],
+        mode = "sim",
+        queue = "objects",
+        selected = null,
+        actual = false,
+        runs = null;
+      $("revision").textContent =
+        report.split +
+        " · " +
+        keys.length +
+        " views · " +
+        num(report.mean_rgb_mae) +
+        " / 255 mean RGB error · " +
+        report.scene_revision.slice(0, 12);
+      $("source").textContent =
+        (report.depth_source
+          ? report.depth_source.source + " · Threshold " + mm(report.tolerance_m)
+          : "No reference depth.") +
+        " Unmeasured rays carry no clearance information. Use ← and → to change frames.";
+      function ownership(name, encoded) {
+        if (name !== active) return;
+        runs = new Uint32Array(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)).buffer);
+      }
+      function inspect(e) {
+        if (!runs) return;
+        const rect = $("figure").getBoundingClientRect(),
+          [w, h] = report.views[active].size_wh;
+        const x = Math.floor(((e.clientX - rect.left) * w) / rect.width),
+          y = Math.floor(((e.clientY - rect.top) * h) / rect.height);
+        let lo = 0,
+          hi = runs.length / 2;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (runs[2 * mid] <= y * w + x) lo = mid + 1;
+          else hi = mid;
+        }
+        const id = runs[2 * lo + 1];
+        $("pick").textContent =
+          "(" + x + ", " + y + ")  " + (report.geometry_paths[id] || "No simulated surface");
+        if (e.type === "click" && id) {
+          selected = report.objects.find((o) => o.path === report.object_paths[id]);
+          queue = "objects";
+          list();
+          focusIssue();
+        }
+      }
+      $("figure").onmousemove = $("figure").onclick = inspect;
+      function wipe() {
+        const value = mode === "photo" ? 0 : Number($("wipe").value);
+        $("layer").style.clipPath = "inset(0 0 0 " + (100 - value) + "%)";
+        $("divide").style.left = 100 - value + "%";
+        $("divide").hidden = value === 0 || value === 100;
+      }
+      $("wipe").oninput = wipe;
+      function show() {
+        const row = report.views[active],
+          [w, h] = row.size_wh;
+        $("base").src = active + ".photo.png";
+        $("layer").src = active + "." + mode + ".png";
+        $("open").href = $("layer").src;
+        $("figure").style.width = actual ? w + "px" : "100%";
+        $("figure").style.aspectRatio = w + "/" + h;
+        $("zoom").textContent = actual ? "Fit" : "1:1";
+        $("wipe").disabled = mode === "photo";
+        document.querySelectorAll("[data-mode]").forEach((b) => {
+          press(b, b.dataset.mode === mode);
+          if (b.dataset.mode === mode) $("direction").textContent = b.textContent;
+        });
+        $("detail").textContent =
+          frame(active) +
+          " · " +
+          w +
+          " × " +
+          h +
+          " · RGB error " +
+          num(row.rgb_mae, 2) +
+          " / 255" +
+          (row.depth
+            ? " · Median signed depth " +
+              mm(row.depth.median_signed_m) +
+              " · Paired " +
+              num(row.paired_fraction * 100) +
+              "%"
+            : "") +
+          (row.ambiguous_rays != null
+            ? " · " + row.ambiguous_rays.toLocaleString() + " occlusion candidates excluded"
+            : "");
+        document.querySelectorAll("[data-frame]").forEach((b) => press(b, b.dataset.frame === active));
+        wipe();
+        focusIssue();
+      }
+      function go(name) {
+        active = name;
+        runs = null;
+        const script = document.createElement("script");
+        script.src = active + ".ids.js";
+        script.onload = () => script.remove();
+        document.body.append(script);
+        $("pick").textContent = "Point to a surface to see its USD path. Click to inspect it.";
+        show();
+        const thumb = $("frames").querySelector("[aria-pressed=true]");
+        if (thumb)
+          $("frames").scrollLeft =
+            thumb.offsetLeft - $("frames").offsetLeft - $("frames").clientWidth / 2 + thumb.offsetWidth / 2;
+      }
+      function focusIssue() {
+        const box = $("area"),
+          info = $("focus"),
+          choices = $("proposals");
+        info.replaceChildren();
+        choices.replaceChildren();
+        box.hidden = true;
+        if (!selected) {
+          add(info, "p", "Select an item for the measured error, source views and location.");
+          return;
+        }
+        const o = selected,
+          obj = queue === "objects",
+          local = o.views[active];
+        add(info, "code", obj ? o.path : "Survey position in metres");
+        if (obj) {
+          const phys = o.physical;
+          if (phys.support) add(info, "p", "Expected support  " + phys.support, "mono");
+          if (phys.support_issue) add(info, "p", phys.support_issue);
+          if (phys.support_distance_m != null)
+            add(info, "p", "Signed separation  " + mm(phys.support_distance_m));
+          if (phys.penetration_m) add(info, "p", "Penetration  " + mm(phys.penetration_m));
+          if (phys.mass_kg != null) add(info, "p", "Simulated mass  " + num(phys.mass_kg, 3) + " kg");
+          if (local) {
+            add(
+              info,
+              "p",
+              "Visible pixels  " + local.pixels.toLocaleString() + " · RGB error " + num(local.rgb_mae, 2),
+            );
+            if (local.edge_to_photo_px != null)
+              add(info, "p", "Mean distance to photo edges  " + num(local.edge_to_photo_px) + " px");
+            if (local.paired)
+              add(
+                info,
+                "p",
+                "Depth error  " +
+                  mm(local.depth_mae_m) +
+                  " · " +
+                  local.paired.toLocaleString() +
+                  " paired rays",
+              );
+          } else add(info, "p", "No visible pixels in this frame.");
+        } else {
+          add(info, "p", (local || o).center_m.map((x) => num(x, 3)).join("   "), "mono");
+          if (local) {
+            add(
+              info,
+              "p",
+              local.pixels.toLocaleString() +
+                " measured rays · " +
+                local.no_hit.toLocaleString() +
+                " missing in Sim2",
+            );
+            if (local.median_relative_error != null)
+              add(info, "p", "Median relative depth error  " + num(100 * local.median_relative_error) + "%");
+          } else add(info, "p", "No corresponding region in this frame.");
+        }
+        for (const name of o.proposals || [o.image]) {
+          const b = add(choices, "button", frame(name));
+          press(b, active === name);
+          b.onclick = () => go(name);
+        }
+        if (local) {
+          const [x, y, w, h] = local.xywh,
+            [iw, ih] = report.views[active].size_wh;
+          box.hidden = false;
+          Object.assign(box.style, {
+            left: (100 * x) / iw + "%",
+            top: (100 * y) / ih + "%",
+            width: (100 * w) / iw + "%",
+            height: (100 * h) / ih + "%",
+          });
+          if (actual) {
+            $("viewport").scrollTo(
+              x + w / 2 - $("viewport").clientWidth / 2,
+              y + h / 2 - $("viewport").clientHeight / 2,
+            );
+          }
+        }
+      }
+      function list() {
+        const panel = $("issues"),
+          obj = queue === "objects";
+        panel.replaceChildren();
+        press($("objects"), obj);
+        press($("missing"), !obj);
+        $("reason").textContent = obj
+          ? "Ordered by contact errors, then by visible RGB error. Select a surface to inspect it."
+          : "Measured surfaces in front of the model, ranked across views. Check for missing objects or moves between visits.";
+        const items = obj ? report.objects : report.unexplained;
+        if (!items.length)
+          add(
+            panel,
+            "p",
+            report.depth_source
+              ? "No candidates in this split."
+              : "Supply a depth reference for this review.",
+          );
+        function append(start) {
+          for (const item of items.slice(start, start + 40)) {
+            const b = add(panel, "button", "");
+            press(b, item === selected);
+            add(
+              b,
+              "strong",
+              obj ? item.path : frame(item.image) + " · " + item.pixels.toLocaleString() + " rays",
+            );
+            add(
+              b,
+              "span",
+              obj
+                ? item.physical.support_issue ||
+                    (num(item.error_m * 1000) !== "0.0" ? mm(item.error_m) + " contact error · " : "") +
+                      "RGB " +
+                      num(item.rgb_mae)
+                : Object.keys(item.views).length +
+                    (Object.keys(item.views).length === 1 ? " view · " : " views · ") +
+                    num(item.observed_fraction * 100) +
+                    "% coverage",
+              "small",
+            );
+            b.onclick = () => {
+              selected = item;
+              panel.querySelectorAll("button").forEach((el) => press(el, el === b));
+              const next = obj ? item.proposals[0] : item.image;
+              if (!obj) {
+                mode = "overlay";
+                $("wipe").value = 100;
+              }
+              if (next) go(next);
+              else focusIssue();
+            };
+          }
+          if (items.length > start + 40) {
+            const b = add(panel, "button", "Show more");
+            b.onclick = () => {
+              b.remove();
+              append(start + 40);
+            };
+          }
+        }
+        append(0);
+      }
+      for (const key of keys) {
+        const b = add($("frames"), "button", "");
+        b.dataset.frame = key;
+        const img = add(b, "img", "");
+        img.loading = "lazy";
+        img.src = key + ".photo.png";
+        img.alt = frame(key);
+        add(b, "span", "#" + parseInt(key.slice(6), 10) + " · " + num(report.views[key].rgb_mae));
+        b.onclick = () => go(key);
+      }
+      for (const id of ["objects", "missing", "clear"])
+        $(id).onclick = () => {
+          if (id !== "clear") queue = id;
+          selected = null;
+          list();
+          focusIssue();
+        };
+      document.querySelectorAll("[data-mode]").forEach(
+        (b) =>
+          (b.onclick = () => {
+            mode = b.dataset.mode;
+            $("wipe").value = 100;
+            show();
+          }),
+      );
+      $("zoom").onclick = () => {
+        actual = !actual;
+        show();
+      };
+      document.onkeydown = (e) => {
+        if (e.target.tagName !== "INPUT" && ["ArrowRight", "ArrowLeft"].includes(e.key)) {
+          e.preventDefault();
+          go(keys[(keys.indexOf(active) + (e.key === "ArrowRight" ? 1 : -1) + keys.length) % keys.length]);
+        }
+      };
+      list();
+      go(active);
+    </script>
+  </body>
+</html>

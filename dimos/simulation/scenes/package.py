@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import TypedDict
 
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import compile_scene
@@ -27,7 +27,17 @@ from dimos.utils.usd_utils.assets import publish_usd_assets
 from dimos.utils.usd_utils.pxr import load_pxr
 
 
-def pack_scene(usd: Path, output: Path, *, physics: Path | None = None) -> dict[str, Any]:
+class SceneDelivery(TypedDict):
+    """Identity, relative assets and effective values read back from the imported scene."""
+
+    scene_revision: str
+    entry: str
+    assets: list[str]
+    mass_kg: dict[str, float]
+    sliding_friction: dict[str, float]
+
+
+def pack_scene(usd: Path, output: Path, *, physics: Path | None = None) -> SceneDelivery:
     """Compose an optional, stronger USD layer with measured properties and test the result.
 
     The USDZ opens directly in OpenUSD and Sim2. The root layer is

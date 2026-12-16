@@ -48,7 +48,7 @@ from dimos.sim2.scene import scene_usd
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.state import BODY_WIDTH
-from dimos.simulation.scenes.diagnosis import Diagnosis
+from dimos.simulation.scenes.diagnosis import Diagnosis, Findings
 from dimos.simulation.scenes.inspection import inspect_view, review_index, write_rgb
 from dimos.simulation.scenes.passage import PrimPath
 from dimos.utils.usd_utils.assets import resolve_usd_assets
@@ -161,6 +161,19 @@ def photo_camera(scene: UsdModel, lens: CameraView) -> Iterator[PhotoCamera]:
         renderer.close()
 
 
+class Comparison(Findings):
+    """JSON fields written to scores.json. Distances are in metres, RGB in counts out of 255."""
+
+    scene_revision: str
+    calibration_sha256: str
+    split: Literal["fit", "check"]
+    views: dict[str, dict[str, Any]]
+    mean_rgb_mae: float
+    depth_source: dict[str, Any] | None
+    tolerance_m: float
+    review_order: list[str]
+
+
 def compare_photos(
     folder: Path,
     calibration: Path,
@@ -174,7 +187,7 @@ def compare_photos(
     visibility: tuple[int, float] | None = None,
     supports: Path | None = None,
     tolerance_m: float = 0.05,
-) -> dict[str, Any]:
+) -> Comparison:
     """Score only the chosen split and keep the original raster for every diagnostic."""
     if (
         not 0 < tolerance_m < float("inf")
@@ -307,7 +320,7 @@ def compare_photos(
     if (stereo or lidar is not None) and reference_set is not None:
         reference_set = reference_set.model_copy(update={"axial_metres": hashes})
         (output / "references.json").write_text(reference_set.model_dump_json(indent=2) + "\n")
-    report = {
+    report: Comparison = {
         "scene_revision": revision,
         "calibration_sha256": digest,
         "split": split,

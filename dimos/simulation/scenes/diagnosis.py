@@ -19,7 +19,7 @@ from __future__ import annotations
 import base64
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import cv2
 import mujoco as mj
@@ -227,6 +227,23 @@ def _write_regions(path: Path, ids: Labels) -> None:
     path.write_text(f'ownership("{path.name.removesuffix(".ids.js")}","{encoded}")\n')
 
 
+class ObjectFinding(TypedDict):
+    path: str
+    physical: dict[str, Any]
+    error_m: float
+    rgb_mae: float | None
+    views: dict[str, dict[str, Any]]
+    proposals: list[str]
+
+
+class Findings(TypedDict):
+    objects: list[ObjectFinding]
+    unexplained: list[dict[str, Any]]
+    unexplained_regions: int
+    geometry_paths: tuple[str, ...]
+    object_paths: list[str]
+
+
 class Diagnosis:
     """Accumulate evidence only for the rendered split and one scene revision."""
 
@@ -315,8 +332,8 @@ class Diagnosis:
                 for region in _missing(view, valid, reference, depth, tolerance_m)
             )
 
-    def report(self, views: dict[str, CameraView]) -> dict[str, Any]:
-        objects = []
+    def report(self, views: dict[str, CameraView]) -> Findings:
+        objects: list[ObjectFinding] = []
         for path, frames in self.rows.items():
             physical = self.physical.get(path, {})
             areas = {k: int(r["pixels"]) for k, r in frames.items()}

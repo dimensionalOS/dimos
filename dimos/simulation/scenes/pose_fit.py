@@ -26,13 +26,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from dimos.perception.survey.calibration import PhotoSet
 from dimos.perception.survey.landmarks import CameraView, Name, Pixel, Vec3
 from dimos.perception.survey.planes import Digest
 from dimos.perception.survey.video import sha256
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.scene import scene_usd
-from dimos.simulation.scenes.photometry import PhotoSet
 from dimos.utils.usd_utils.pxr import load_pxr
 
 

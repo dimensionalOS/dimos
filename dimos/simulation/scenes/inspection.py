@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import json
 from pathlib import Path
 from typing import Any
@@ -85,7 +86,7 @@ def inspect_view(
     return overlay, result
 
 
-def review_index(output: Path, report: dict[str, Any]) -> None:
+def review_index(output: Path, report: Mapping[str, Any]) -> None:
     """Static local HTML, including a full-resolution split view for each frame."""
     data = json.dumps(report, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
     page = Path(__file__).with_name("camera_review.html").read_text()
