@@ -723,7 +723,7 @@ jobs:
       # The key follows the references in the docs, so a new dataset makes a new cache.
       - name: Hash the dataset references in the docs
         id: datasets
-        run: echo "key=$(git grep -hoE '[0-9a-f]{32}/' -- docs README.md | sort -u | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(git grep -hoE '[0-9a-f]{32}/' -- docs ':(glob)packages/*/docs/**' README.md | sort -u | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
       - name: Cache the datasets needed by doc code blocks
         uses: actions/cache@v6.1.0
         with:
@@ -754,7 +754,7 @@ jobs:
           # cache then. restore-keys still seeds the new cache with the
           # previously cached models, so only genuinely new models are
           # downloaded.
-          key: hf-models-${{ hashFiles('docs/**/*.md') }}
+          key: hf-models-${{ hashFiles('docs/**/*.md', 'packages/*/docs/**/*.md') }}
           restore-keys: |
             hf-models-
       - name: Prefetch Hugging Face models
@@ -777,7 +777,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ~/.cache/huggingface
-          key: hf-models-${{ hashFiles('docs/**/*.md') }}
+          key: hf-models-${{ hashFiles('docs/**/*.md', 'packages/*/docs/**/*.md') }}
       - name: Run Hugging Face offline on exact cache hit
         # Zero huggingface.co requests when every model is already cached:
         # immune to rate limiting.

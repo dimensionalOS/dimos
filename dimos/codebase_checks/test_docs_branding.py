@@ -14,15 +14,15 @@
 
 from pathlib import Path
 
+from dimos.codebase_checks.sources import docs_dirs
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 DOC_EXTENSIONS = {".md", ".mdx"}
 
 
 def find_old_branding() -> list[tuple[Path, int, str]]:
-    docs_dir = DIMOS_PROJECT_ROOT / "docs"
     hits: list[tuple[Path, int, str]] = []
-    for path in sorted(docs_dir.rglob("*")):
+    for path in sorted(path for folder in docs_dirs() for path in folder.rglob("*")):
         if path.suffix not in DOC_EXTENSIONS:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -33,11 +33,13 @@ def find_old_branding() -> list[tuple[Path, int, str]]:
 
 
 def test_docs_use_current_branding() -> None:
-    """Fail if any file under docs/ spells the brand "DimOS" instead of "dimOS"."""
+    """Fail if any docs page spells the brand "DimOS" instead of "dimOS"."""
     hits = find_old_branding()
     if hits:
         listing = "\n".join(
             f"  - {p.relative_to(DIMOS_PROJECT_ROOT)}:{lineno}: {line.strip()}"
             for p, lineno, line in hits
         )
-        raise AssertionError(f'Found "DimOS" in docs/:\n{listing}\n\nThe brand is spelled "dimOS".')
+        raise AssertionError(
+            f'Found "DimOS" in the docs:\n{listing}\n\nThe brand is spelled "dimOS".'
+        )

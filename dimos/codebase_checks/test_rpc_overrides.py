@@ -28,7 +28,7 @@ from pathlib import Path
 import re
 
 from dimos.codebase_checks.import_paths import is_type_checking, module_name
-from dimos.codebase_checks.sources import python_files
+from dimos.codebase_checks.sources import docs_dirs, python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 ROOTS = {"dimos.core.module.Module", "dimos.core.module.ModuleBase"}
@@ -145,7 +145,7 @@ def _doc_classes(python_table: dict[str, _ClassDef]) -> dict[str, _ClassDef]:
     }
     table: dict[str, _ClassDef] = {}
     paths = sorted(DIMOS_PROJECT_ROOT.glob("*.md")) + sorted(
-        (DIMOS_PROJECT_ROOT / "docs").rglob("*.md")
+        path for folder in docs_dirs() for path in folder.rglob("*.md")
     )
     for path in paths:
         text = path.read_text(encoding="utf-8")
