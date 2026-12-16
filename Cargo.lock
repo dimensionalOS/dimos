@@ -1484,6 +1484,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-sim2-ray-scene"
+version = "0.1.0"
+dependencies = [
+ "numpy",
+ "pyo3",
+ "pyo3-build-config",
+ "rand 0.9.5",
+ "rand_distr 0.5.1",
+]
+
+[[package]]
 name = "dimos-trajectory-follower"
 version = "0.1.0"
 dependencies = [

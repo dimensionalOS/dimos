@@ -25,6 +25,7 @@ members = [
     "dimos/packages/m20/modules/ctrlmcu/rust",
     "dimos/packages/m20/modules/rockchip_h264/rust",
     "dimos/packages/m20/modules/yesense/rust",
+    "dimos/packages/sim2/modules/view_sensor/rust",
     "dimos/perception/depth2depth_cloud/rust",
     "dimos/perception/fiducial/rust",
     "dimos/robot/galaxea/r1pro/floor_prior/rust",

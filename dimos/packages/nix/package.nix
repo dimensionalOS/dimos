@@ -4,7 +4,7 @@
   # the package's folder (./.) and where it sits under dimos/packages
   src
 , path
-  # its rust crates' folders, under src
+  # its rust crates' folders, under src: native modules' binaries, or python extensions its distribution ships
 , rust ? [ ]
   # the package flakes its dimos-* python dependencies come from, and the dependencies left out
 , siblings ? [ ]
@@ -56,6 +56,13 @@ let
       ownCrates = lib.listToAttrs (lib.concatLists (lib.zipListsWith
         (crate: manifest: lib.optional (builtHere crate) (lib.nameValuePair manifest.package.name crates.${manifest.package.name}))
         rust manifests));
+      # each own crate that is a python extension (its manifest's package.metadata.dimos.extension.python) -> the .so its distribution ships
+      extensions = lib.concatLists (lib.zipListsWith
+        (crate: manifest: lib.optional (builtHere crate && manifest.package.metadata.dimos.extension or null != null) {
+          file = "${lib.replaceStrings [ "." ] [ "/" ] manifest.package.metadata.dimos.extension.python}.abi3.so";
+          library = "${crates.${manifest.package.name}.lib}/lib/lib${manifest.lib.name}${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+        })
+        rust manifests);
 
       # Python: setuptools from the package's pyproject.toml, dependencies by pyproject-nix's reading of it.
       python = pkgs.python313;
@@ -100,6 +107,7 @@ let
         mkdir -p $out/dimos/packages/${path}
         cp -r ${builtins.path { path = src; name = "${pyproject.project.name}-source"; }}/. $out/dimos/packages/${path}/
         chmod -R u+w $out
+        ${lib.concatMapStrings (extension: "cp ${extension.library} $out/${extension.file}\n") extensions}
       '' + lib.optionalString (messages != [ ]) ''
         cd $out/dimos/packages/${path}
         ${generate "." (map (message: "${message.package}/${message.name}.lcm") lcmFiles)}

@@ -19,7 +19,8 @@ where = ["../../../../.."]
 include = ["dimos.packages.sim2.modules.view_sensor*"]
 
 [tool.setuptools.package-data]
-"dimos.packages.sim2.modules.view_sensor" = ["assets/*"]
+# The ray scene's Rust extension, which the flake builds and puts here.
+"dimos.packages.sim2.modules.view_sensor" = ["assets/*", "*.so"]
 
 [project.entry-points."dimos.blueprints"]
 view-sensor = "dimos.packages.sim2.modules.view_sensor.module:ViewSensor"

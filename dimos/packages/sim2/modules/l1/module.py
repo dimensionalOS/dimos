@@ -16,7 +16,7 @@
 import asyncio
 from collections.abc import Coroutine
 import math
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -98,6 +98,7 @@ class L1Voxels:
 
 class SimL1(ViewSensor):
     config: SimL1Config
+    casts_rays: ClassVar[bool] = True
     lidar: Out[PointCloud2]
 
     def loops(self) -> list[Coroutine[Any, Any, None]]:

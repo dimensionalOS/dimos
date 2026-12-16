@@ -17,14 +17,16 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine
 import math
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.core.core import rpc
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.packages.sim2.modules.view_sensor.native import ray_scene_native
 from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
 from dimos.packages.sim2.modules.view_sensor.sensor_world import WorldView, open_view, robot_ids
@@ -33,6 +35,15 @@ from dimos.packages.sim2.protocols.sim import SimSensor
 
 class ViewSensor(SimSensor):
     """Runs its ``loops()`` while it runs, each reading a view ``open_view`` opens."""
+
+    # A sensor casting rays has the ray scene's Rust extension built with the run's native code.
+    casts_rays: ClassVar[bool] = False
+
+    @rpc
+    def build(self) -> None:
+        super().build()
+        if self.casts_rays:
+            ray_scene_native(rebuild=self.config.g.build_native)
 
     async def main(self) -> AsyncIterator[None]:
         self._world = self.mirror_world()

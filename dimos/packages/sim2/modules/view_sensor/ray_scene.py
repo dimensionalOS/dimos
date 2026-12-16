@@ -12,14 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Sensor rays cast through Embree BVHs (static triangles as one scene, each moving body in its own frame), MuJoCo for the rest: mj_multiRay over office 555's 4150 geoms costs ~60 ms a scan."""
+"""Sensor rays cast in Rust (./rust): static triangles in one Embree BVH, each moving body's in its own frame, and MuJoCo's planes and rounded geoms as mj_ray casts them (mj_multiRay over office 555's 4150 geoms costs ~60 ms a scan)."""
 
 from collections.abc import Collection
-from typing import Any
 
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
+
+from dimos.packages.sim2.modules.view_sensor.native import ray_scene_native
 
 _BOX_CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
 _BOX_FACES = np.array(
@@ -41,6 +42,8 @@ _CASTABLE = frozenset(
     }
 )
 
+Poses = tuple[NDArray[np.float64], ...]
+
 
 class RayScene:
     def __init__(
@@ -60,129 +63,58 @@ class RayScene:
         moves = {g: bool(model.body_weldid[model.geom_bodyid[g]] != 0) for g in seen}
         kind = {g: int(model.geom_type[g]) for g in seen}
         static = [g for g in seen if kind[g] in _TRIANGULATED and not moves[g]]
-        self._static = _scene(*_triangles(model, data, static, np.eye(4))) if static else None
+        fixed_vertices, fixed_faces = (
+            _triangles(model, data, static, np.eye(4))
+            if static
+            else (np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64))
+        )
         by_body: dict[int, list[int]] = {}
         for g in seen:
             if kind[g] in _TRIANGULATED and moves[g]:
                 by_body.setdefault(int(model.geom_bodyid[g]), []).append(g)
         self._bodies = np.array(sorted(by_body), dtype=np.int64)
-        self._body_scenes, radii = [], []
-        for body in self._bodies:
-            vertices, faces = _triangles(model, data, by_body[body], _pose(data, body))
-            self._body_scenes.append(_scene(vertices, faces))
-            radii.append(np.linalg.norm(vertices, axis=1).max())
+        meshes = [
+            _triangles(model, data, by_body[body], _pose(data, body)) for body in self._bodies
+        ]
         self._planes = np.array([g for g in seen if kind[g] == _PLANE], dtype=np.int64)
-        self._plane_sizes = {int(g): model.geom_size[g].copy() for g in self._planes}
-        rounded = [g for g in seen if kind[g] not in _TRIANGULATED and kind[g] != _PLANE]
-        self._rounded = _RoundedCast(model, data, rounded, moves)
-        self._radii = np.concatenate([radii, model.geom_rbound[rounded]])
-
-    def cast(
-        self, origin: NDArray[np.float64], directions: NDArray[np.float64], max_range: float
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        data = self._data
-        directions = np.ascontiguousarray(directions, dtype=np.float64)
-        origin = np.asarray(origin, dtype=np.float64)
-        dist = np.full(len(directions), np.inf)
-        normals = np.zeros((len(directions), 3))
-        for g in self._planes:
-            _nearer(
-                dist,
-                normals,
-                slice(None),
-                *_plane(data, g, self._plane_sizes[g], origin, directions),
-            )
-        if self._static is not None:
-            _nearer(dist, normals, slice(None), *_embree(self._static, origin, directions))
-        centers = np.concatenate([data.xpos[self._bodies], self._rounded.centers()]) - origin
-        near = _near(centers, self._radii, directions)
-        for k in np.flatnonzero(near[: len(self._bodies)].any(axis=1)):
-            rays = np.flatnonzero(near[k])
-            rotation = data.xmat[self._bodies[k]].reshape(3, 3)
-            local_dist, local_normals = _embree(
-                self._body_scenes[k], -centers[k] @ rotation, directions[rays] @ rotation
-            )
-            _nearer(dist, normals, rays, local_dist, local_normals @ rotation.T)
-        rays = np.flatnonzero(near[len(self._bodies) :].any(axis=0))
-        if len(rays):
-            _nearer(dist, normals, rays, *self._rounded.cast(origin, directions[rays], max_range))
-        miss = ~(dist <= max_range)
-        dist[miss] = -1.0
-        normals[miss] = 0.0
-        return dist, normals
-
-
-class _RoundedCast:
-    """MuJoCo's cast against spheres, capsules, ellipsoids and cylinders, the moving ones on mocap bodies."""
-
-    def __init__(
-        self, model: mujoco.MjModel, data: mujoco.MjData, geoms: list[int], moves: dict[int, bool]
-    ) -> None:
-        self._data = data
-        self._geoms = np.array(geoms, dtype=np.int64)
-        self._moving = np.array([g for g in geoms if moves[g]], dtype=np.int64)
-        spec = mujoco.MjSpec()
-        for g in geoms:
-            if not moves[g]:
-                _add_geom(spec.worldbody, model, g, data.geom_xpos[g], _quat(data.geom_xmat[g]))
-        for g in self._moving:
-            _add_geom(spec.worldbody.add_body(mocap=True), model, int(g))
-        self._model = spec.compile()
-        self._cast_data = mujoco.MjData(self._model)
-
-    def centers(self) -> NDArray[np.float64]:
-        return np.asarray(self._data.geom_xpos[self._geoms], dtype=np.float64)
-
-    def cast(
-        self, origin: NDArray[np.float64], directions: NDArray[np.float64], max_range: float
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        model, data, n = self._model, self._cast_data, len(directions)
-        data.mocap_pos[:] = self._data.geom_xpos[self._moving]
-        for i, matrix in enumerate(self._data.geom_xmat[self._moving]):
-            mujoco.mju_mat2Quat(data.mocap_quat[i], matrix)
-        mujoco.mj_kinematics(model, data)
-        dist = np.full(n, -1.0)
-        geom = np.full(n, -1, dtype=np.int32)
-        normals = np.zeros(3 * n)
-        mujoco.mj_multiRay(
-            model, data, origin, directions.ravel(), None, 1, -1, geom, dist, normals, n, max_range
+        self._rounded = np.array(
+            [g for g in seen if kind[g] not in _TRIANGULATED and kind[g] != _PLANE], dtype=np.int64
         )
-        dist[geom < 0] = np.inf
-        return dist, normals.reshape(n, 3)
+        # Open3D's RaycastingScene took float32 triangles, and the Rust scene takes them as it did.
+        self.native = ray_scene_native().Scene(
+            fixed_vertices.astype(np.float32),
+            fixed_faces.astype(np.uint32),
+            [vertices.astype(np.float32) for vertices, _ in meshes],
+            [faces.astype(np.uint32) for _, faces in meshes],
+            [float(np.linalg.norm(vertices, axis=1).max()) for vertices, _ in meshes],
+            np.asarray(model.geom_size[self._planes], dtype=np.float64).reshape(-1, 3),
+            [int(model.geom_type[g]) for g in self._rounded],
+            np.asarray(model.geom_size[self._rounded], dtype=np.float64).reshape(-1, 3),
+            [float(model.geom_rbound[g]) for g in self._rounded],
+        )
 
+    def poses(self) -> Poses:
+        """Where the data poses the moving bodies, planes and rounded geoms now: what a cast reads besides its rays."""
+        data = self._data
+        return (
+            data.xpos[self._bodies],
+            data.xmat[self._bodies],
+            data.geom_xpos[self._planes],
+            data.geom_xmat[self._planes],
+            data.geom_xpos[self._rounded],
+            data.geom_xmat[self._rounded],
+        )
 
-def _plane(
-    data: mujoco.MjData,
-    g: int,
-    size: NDArray[np.float64],
-    origin: NDArray[np.float64],
-    directions: NDArray[np.float64],
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """mj_ray's plane: hit from its front only, within its half sizes where they are positive."""
-    rotation = data.geom_xmat[g].reshape(3, 3)
-    point = (origin - data.geom_xpos[g]) @ rotation
-    toward = directions @ rotation
-    front = toward[:, 2] < -mujoco.mjMINVAL
-    dist = np.full(len(directions), np.inf)
-    dist[front] = -point[2] / toward[front, 2]
-    dist[dist < 0] = np.inf
-    for axis in (0, 1):
-        if size[axis] > 0:
-            with np.errstate(invalid="ignore"):
-                dist[np.abs(point[axis] + dist * toward[:, axis]) > size[axis]] = np.inf
-    return dist, np.broadcast_to(rotation[:, 2], directions.shape)
-
-
-def _near(
-    centers: NDArray[np.float64], radii: NDArray[np.float64], directions: NDArray[np.float64]
-) -> NDArray[np.bool_]:
-    """spheres x rays: whether each ray passes through each sphere (centers relative to the origin)."""
-    along = centers.astype(np.float32) @ directions.T.astype(np.float32)
-    outside = (np.sum(centers**2, axis=1) - radii**2).astype(np.float32)[:, None]
-    near: NDArray[np.bool_] = (along * along > outside) & (
-        along > -radii.astype(np.float32)[:, None]
-    )
-    return near
+    def cast(
+        self, origin: NDArray[np.float64], directions: NDArray[np.float64], max_range: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        dist, normals = self.native.cast(
+            [float(x) for x in origin],
+            np.ascontiguousarray(directions, dtype=np.float64).reshape(-1, 3),
+            float(max_range),
+            self.poses(),
+        )
+        return dist, normals
 
 
 def _seen(
@@ -198,57 +130,10 @@ def _seen(
     )
 
 
-def _scene(vertices: NDArray[np.float64], faces: NDArray[np.int64]) -> Any:
-    import open3d as o3d  # type: ignore[import-untyped]
-
-    scene = o3d.t.geometry.RaycastingScene()
-    scene.add_triangles(
-        o3d.core.Tensor(vertices.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32))
-    )
-    return scene
-
-
-def _embree(
-    scene: Any,
-    origin: NDArray[np.float64],
-    directions: NDArray[np.float64],
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Distance (inf on a miss) and the hit face's normal, turned to face the ray as MuJoCo's is."""
-    import open3d as o3d  # type: ignore[import-untyped]
-
-    rays = np.empty((len(directions), 6), dtype=np.float32)
-    rays[:, :3], rays[:, 3:] = origin, directions
-    result = scene.cast_rays(o3d.core.Tensor(rays))
-    dist = result["t_hit"].numpy().astype(np.float64)
-    normals = result["primitive_normals"].numpy().astype(np.float64)
-    normals *= -np.sign(np.sum(normals * directions, axis=1, keepdims=True))
-    return dist, normals
-
-
-def _nearer(
-    dist: NDArray[np.float64],
-    normals: NDArray[np.float64],
-    rays: slice | NDArray[np.int64],
-    other_dist: NDArray[np.float64],
-    other_normals: NDArray[np.float64],
-) -> None:
-    """Keep, ray by ray, whichever of the two hits is nearer."""
-    closer = other_dist < dist[rays]
-    index = np.flatnonzero(closer) if isinstance(rays, slice) else rays[closer]
-    dist[index] = other_dist[closer]
-    normals[index] = other_normals[closer]
-
-
 def _pose(data: mujoco.MjData, body: int) -> NDArray[np.float64]:
     pose = np.eye(4)
     pose[:3, :3], pose[:3, 3] = data.xmat[body].reshape(3, 3), data.xpos[body]
     return pose
-
-
-def _quat(matrix: NDArray[np.float64]) -> NDArray[np.float64]:
-    quat = np.zeros(4)
-    mujoco.mju_mat2Quat(quat, matrix)
-    return quat
 
 
 def _mesh(model: mujoco.MjModel, g: int) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
@@ -277,16 +162,3 @@ def _triangles(
         faces.append(triangles + offset)
         offset += len(local)
     return np.concatenate(vertices), np.concatenate(faces)
-
-
-def _add_geom(
-    body: Any,
-    model: mujoco.MjModel,
-    g: int,
-    pos: NDArray[np.float64] | None = None,
-    quat: NDArray[np.float64] | None = None,
-) -> None:
-    geom = body.add_geom(contype=0, conaffinity=0, group=0)
-    geom.type, geom.size = mujoco.mjtGeom(model.geom_type[g]), model.geom_size[g]
-    if pos is not None and quat is not None:
-        geom.pos, geom.quat = pos, quat

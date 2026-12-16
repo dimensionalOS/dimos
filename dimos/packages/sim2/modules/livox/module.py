@@ -24,6 +24,7 @@ import numpy as np
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.packages.sim2.modules.view_sensor.lidar_sweep import LidarSweep
 from dimos.packages.sim2.modules.view_sensor.module import ViewSensor, imu_message
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
 from dimos.packages.sim2.modules.view_sensor.sensor_world import WorldView, rotation_matrix
@@ -55,6 +56,7 @@ class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
     """A Mid-360 on its mount, sending what the real Mid360 module sends: a cloud each scan and its IMU, each stamped with the world time it read."""
 
     config: LivoxSimConfig
+    casts_rays: ClassVar[bool] = True
     lidar: Out[PointCloud2]
     imu: Out[Imu]
     # The one view the lidar and IMU loops read, opened by whichever ticks first.
@@ -85,7 +87,7 @@ class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
     async def _scan(self) -> None:
         site = self.frame_id
         view: WorldView | None = None
-        sensor: SimLidar | None = None
+        sensor: LidarSweep | None = None
         points_per_scan = int(self.point_rate / self.config.rate_hz)
         async for _ in self._world.ticks(self.config.rate_hz):
             if view is None:
@@ -93,8 +95,12 @@ class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
                 blind = (
                     () if self.config.sees_own_robot else tuple(filter(None, [view.owner(site)]))
                 )
-                sensor = self.make_lidar(
-                    view.raycaster(self.config.geom_groups, mounted_at=site, blind_to_robots=blind)
+                sensor = LidarSweep(
+                    self.make_lidar(
+                        view.raycaster(
+                            self.config.geom_groups, mounted_at=site, blind_to_robots=blind
+                        )
+                    )
                 )
                 if waited:
                     # Opening took this tick, so the next tick is the first read on time.
