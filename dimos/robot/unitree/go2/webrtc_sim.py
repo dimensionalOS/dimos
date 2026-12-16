@@ -80,7 +80,7 @@ class Go2WebRtcSimConfig(SimSensorConfig):
         "camera_optical": f"{BODY}/camera_link/camera_optical",
         "l1": f"{BODY}/l1",
     }
-    # The frame its odometry (and so its L1's map) is in: the mount it started on holds it, and it holds base_link.
+    # The frame its odometry (and so its L1's map) is in: the mount it started on holds it, and it holds base_link, on tf as a real Go2's GO2Connection puts it.
     odom_frame: str = "odom"
     # How often it reads cmd_vel into its servos and sends its odometry.
     control_rate_hz: float = 50.0
@@ -143,7 +143,7 @@ class Go2WebRtcSim(ViewSensor):
     def hardware_edge_ids(
         cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
     ) -> set[tuple[str, str]]:
-        """The static edges below its body, and the mount holding its odometry frame: odometry holds the body, so nothing above it is its parent."""
+        """The static edges below its body, the mount holding its odometry frame, and odometry -> body: odometry holds the body, so nothing above it is its parent."""
         body = frames[BODY]
         usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
         static = {(frames[edge.parent], frames[edge.child]) for edge in usd.static_transforms()}
@@ -152,9 +152,11 @@ class Go2WebRtcSim(ViewSensor):
             for parent, child in static
             if child.startswith(f"{body}/") or parent == body
         }
+        odom_frame = cast("Go2WebRtcSimConfig", config).odom_frame
+        odom = f"{namespace}/{odom_frame}" if namespace else odom_frame
+        edges.add((odom, body))
         if config.attached_to is not None:
-            odom = cast("Go2WebRtcSimConfig", config).odom_frame
-            edges.add((namespace, f"{namespace}/{odom}" if namespace else odom))
+            edges.add((namespace, odom))
         return edges
 
     @rpc
@@ -201,7 +203,12 @@ class Go2WebRtcSim(ViewSensor):
                 robot, SERVOS, velocity=along, kp=(0.0,) * len(SERVOS), kd=self._gains
             )
             self.world_actions.publish(world_action(self._world, command))
-            self.odom.publish(self._odometry((x, y, yaw), moving, self._world.time))
+            odometry = self._odometry((x, y, yaw), moving, self._world.time)
+            self.odom.publish(odometry)
+            # Its body on tf where the world has it, as a real Go2's GO2Connection puts its odometry.
+            self.tfbuffer.publish(
+                Transform.from_pose(self.tf_frames[BODY], odometry.to_pose_stamped())
+            )
 
     def _servo_states(
         self, robot: str

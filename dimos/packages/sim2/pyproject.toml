@@ -21,7 +21,6 @@ dependencies = [
     "dimos-sim2-imu",
     "dimos-sim2-livox",
     "dimos-sim2-l1",
-    "dimos-sim2-odom-tf",
     "dimos-sim2-sim-slam",
     "dimos-sim2-logistics",
     "dimos-sim2-office-555",

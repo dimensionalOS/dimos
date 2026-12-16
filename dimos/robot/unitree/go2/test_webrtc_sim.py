@@ -130,10 +130,10 @@ class _DrivenWorld:
         )
 
 
-def test_driven_it_sends_odometry_in_its_namespaced_frames_and_only_static_tf(
+def test_driven_it_sends_odometry_in_its_namespaced_frames_and_its_body_on_tf_at_it(
     go2: Go2WebRtcSim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Driven, it sends odometry and puts nothing on tf; its static edges never place its body or what its servos move."""
+    """Driven, it sends odometry and puts odom -> body on tf at it, as a real GO2Connection does; its static edges never place its body or what its servos move."""
     assert go2.tf_frames[BODY] == go2.frame.base_link == "main/base_link"
     assert (go2.frame.camera_optical, go2.attach_frame) == ("main/camera_optical", "main/odom")
     # Facing +y, sliding +y along its mount at 0.5 m/s and turning at 0.2 rad/s.
@@ -155,14 +155,19 @@ def test_driven_it_sends_odometry_in_its_namespaced_frames_and_only_static_tf(
     monkeypatch.setattr(webrtc_sim, "world_action", lambda world, command: None)
     go2._world = _DrivenWorld()
     asyncio.run(go2._drive())
-    assert on_tf == []
     assert len(odometry) == 5
+    assert [(edge.frame_id, edge.child_frame_id) for edge in on_tf] == [
+        ("main/odom", "main/base_link")
+    ] * 5
+    for edge, odom in zip(on_tf, odometry, strict=True):
+        assert edge.ts == odom.ts
+        assert (edge.translation.x, edge.translation.y) == (odom.position.x, odom.position.y)
     static = go2.static_transforms(ts=0.0)
     moving_children = {edge.child_frame_id for edge in go2.moving_transforms()}
     assert moving_children, "its USD's servos move frames, which tf would have to carry"
     assert not {edge.child_frame_id for edge in static} & (moving_children | {"main/base_link"})
     edges = {(edge.frame_id, edge.child_frame_id) for edge in static}
-    assert edges == go2.tf_edge_ids
+    assert edges | {("main/odom", "main/base_link")} == go2.tf_edge_ids
     assert {("main", "main/odom"), ("main/base_link", "main/camera_link")} <= edges
 
 

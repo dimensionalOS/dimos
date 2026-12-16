@@ -373,7 +373,6 @@ all_modules = {
     "object-tracker2-d": "dimos.perception.experimental.object_tracker_2d.ObjectTracker2D",
     "object-tracking": "dimos.perception.experimental.object_tracker.ObjectTracking",
     "observe-skill": "dimos.agents.skills.observe_skill.ObserveSkill",
-    "odom-tf": "dimos.packages.sim2.modules.odom_tf.module.OdomTf",
     "odometry-hist": "dimos.mapping.odometry_hist.OdometryHist",
     "office555": "dimos.packages.sim2.environments.office_555.module.Office555",
     "office555-watched": "dimos.robot.unitree.g1.blueprints.sim.unitree_g1_sim_office_three.Office555Watched",

@@ -33,7 +33,6 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
 from dimos.packages.sim2.modules.mujoco.module import MujocoSimConfig
-from dimos.packages.sim2.modules.odom_tf.module import OdomTf
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.sim import (
     JointCommand,
@@ -42,7 +41,7 @@ from dimos.packages.sim2.protocols.sim import (
     fetched_usd,
     read_actions,
 )
-from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_TF, G1BodySim
+from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_FRAME, G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.utils.usd_utils.frames import applies_api
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
@@ -109,19 +108,17 @@ def test_its_usd_drives_every_joint_and_its_mounts_and_pelvis_imu_are_isaac_sim_
     assert np.linalg.norm(imu_in_body[:3, 3]) < 0.2
 
 
-def test_its_mount_holds_its_odom_and_the_odom_tf_its_body_with_the_pelvis_above_the_mount(
+def test_its_mount_holds_its_odom_and_its_odom_its_body_with_the_pelvis_above_the_mount(
     g1: G1BodySim,
 ) -> None:
     static = {(t.frame_id, t.child_frame_id) for t in g1.static_transforms()}
     assert (MOUNT, g1.attach_frame) in static
     assert not any(child == g1.body_frame for _, child in static), sorted(static)
     # Point-LIO puts its namespace in front of its frame_id itself.
-    assert g1.attach_frame == f"{MOUNT}/{G1_ODOM_TF['tf_frames_local']['odom']}"
-    odom_tf = OdomTf(instance_name=f"{MOUNT}/OdomTf", **G1_ODOM_TF)
-    try:
-        assert odom_tf.tf_edge_ids == {(g1.attach_frame, g1.body_frame)}
-    finally:
-        odom_tf.stop()
+    assert g1.attach_frame == f"{MOUNT}/{G1_ODOM_FRAME}"
+    assert g1.body_frame == f"{MOUNT}/base_link"
+    # With no SLAM module estimating it, its odometry goes on tf as odom -> its pelvis.
+    assert (g1.attach_frame, g1.body_frame) in g1.tf_edge_ids
 
     x, y, z = MOUNT_XYZ
     scene = SCENE.read_text().replace(

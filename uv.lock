@@ -82,7 +82,6 @@ members = [
     "dimos-sim2-logistics",
     "dimos-sim2-messages",
     "dimos-sim2-mujoco",
-    "dimos-sim2-odom-tf",
     "dimos-sim2-office-555",
     "dimos-sim2-protocols",
     "dimos-sim2-sim-slam",
@@ -3663,7 +3662,6 @@ dependencies = [
     { name = "dimos-sim2-logistics" },
     { name = "dimos-sim2-messages" },
     { name = "dimos-sim2-mujoco" },
-    { name = "dimos-sim2-odom-tf" },
     { name = "dimos-sim2-office-555" },
     { name = "dimos-sim2-protocols" },
     { name = "dimos-sim2-sim-slam" },
@@ -3683,7 +3681,6 @@ requires-dist = [
     { name = "dimos-sim2-logistics", editable = "dimos/packages/sim2/environments/logistics" },
     { name = "dimos-sim2-messages", editable = "dimos/packages/sim2/messages" },
     { name = "dimos-sim2-mujoco", editable = "dimos/packages/sim2/modules/mujoco" },
-    { name = "dimos-sim2-odom-tf", editable = "dimos/packages/sim2/modules/odom_tf" },
     { name = "dimos-sim2-office-555", editable = "dimos/packages/sim2/environments/office_555" },
     { name = "dimos-sim2-protocols", editable = "dimos/packages/sim2/protocols" },
     { name = "dimos-sim2-sim-slam", editable = "dimos/packages/sim2/modules/sim_slam" },
@@ -3837,17 +3834,6 @@ requires-dist = [
     { name = "mujoco", marker = "python_full_version >= '3.11'", specifier = ">=4.0.0" },
     { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=4.0.0" },
 ]
-
-[[package]]
-name = "dimos-sim2-odom-tf"
-version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/odom_tf" }
-dependencies = [
-    { name = "dimos" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "dimos", specifier = "==0.0.17" }]
 
 [[package]]
 name = "dimos-sim2-office-555"
