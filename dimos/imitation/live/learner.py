@@ -31,8 +31,10 @@ import ssl
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 import uuid
+
+import numpy as np
 
 from dimos.imitation.live.client import write_local_token
 from dimos.imitation.live.episode import (
@@ -41,17 +43,16 @@ from dimos.imitation.live.episode import (
     save_bytes_atomic,
     validate_episode,
 )
-from dimos.imitation.live.wire import (
+from dimos.inference.wire import (
     DEFAULT_LEARNER_PORT,
     MAX_EPISODE_BYTES,
     MAX_HELLO_HEADER_BYTES,
     recv_frame,
     send_frame,
 )
+from dimos.training.online.device import GpuProbeResult, probe_local_gpu
+from dimos.training.online.spec import OnlineLearnerSpec, PrecisionMode, WeightSyncSpec
 from dimos.utils.logging_config import setup_logger
-
-if TYPE_CHECKING:
-    from dimos.imitation.live.model import LiveDiffusionAlgorithm, PrecisionMode
 
 logger = setup_logger()
 
@@ -115,6 +116,7 @@ class LearnerConfig:
     host: str = "127.0.0.1"
     port: int = DEFAULT_LEARNER_PORT
     token: str = ""
+    backend: str = "live_diffusion"
     autonorm: int = 10
     batch: int = 512
     micro: int = 64
@@ -131,6 +133,10 @@ class LearnerConfig:
     precision: PrecisionMode = "auto"
     compile: bool = False
     device: str | None = None
+    infer_device: str | None = None
+    train_device: str | None = None
+    sync_every: int = 1
+    auto_probe: bool = False
     frozen: bool = False
     init_checkpoint: Path | None = None
     tls_cert: Path | None = None
@@ -160,8 +166,11 @@ class LiveLearnerServer:
                 for line in ledger_path.read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ]
-        self.algo: LiveDiffusionAlgorithm | None = None
+        self.algo: OnlineLearnerSpec | None = None
         self.norm: dict[str, Any] | None = None
+        self.probe: GpuProbeResult | None = (
+            probe_local_gpu(run_benchmark=True) if config.auto_probe else None
+        )
         self.status: dict[str, float | int] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -170,6 +179,7 @@ class LiveLearnerServer:
         self._starting = False
         self._start_error: str | None = None
         self._train_error: str | None = None
+        self._generation = uuid.uuid4().hex
         self._last_infer = 0.0
         self._start_thread: threading.Thread | None = None
         self._train_thread: threading.Thread | None = None
@@ -230,10 +240,10 @@ class LiveLearnerServer:
     def port(self) -> int:
         return self._bound_port
 
-    def _model_config(self) -> Any:
-        from dimos.imitation.live.model import ModelConfig
+    def _runtime_config(self) -> Any:
+        from dimos.training.online.runtime import OnlineRuntimeConfig
 
-        return ModelConfig(
+        return OnlineRuntimeConfig(
             batch=self.config.batch,
             micro=self.config.micro,
             updates=self.config.updates,
@@ -248,6 +258,10 @@ class LiveLearnerServer:
             precision=self.config.precision,
             compile=self.config.compile,
             device=self.config.device,
+            infer_device=self.config.infer_device,
+            train_device=self.config.train_device,
+            sync_every=self.config.sync_every,
+            frozen=self.config.frozen,
         )
 
     def _require_frozen_checkpoint(self) -> None:
@@ -278,10 +292,10 @@ class LiveLearnerServer:
         self._start_thread.start()
 
     def _start_algorithm(self) -> None:
-        algo: LiveDiffusionAlgorithm | None = None
+        algo: OnlineLearnerSpec | None = None
         published = False
         try:
-            from dimos.imitation.live.model import LiveDiffusionAlgorithm
+            from dimos.training.online.registry import build_learner
 
             if self._stop.is_set() or self.algo is not None or self.spec is None:
                 return
@@ -292,7 +306,7 @@ class LiveLearnerServer:
             norm = json.loads(norm_path.read_text(encoding="utf-8"))
             if self._stop.is_set():
                 return
-            algo = LiveDiffusionAlgorithm(self.spec, norm, self._model_config())
+            algo = build_learner(self.config.backend, self.spec, norm, self._runtime_config())
             ckpt_path = self.run_dir / "checkpoint.pt"
             if ckpt_path.is_file():
                 algo.load_checkpoint(ckpt_path, weights_only_init=False)
@@ -311,24 +325,22 @@ class LiveLearnerServer:
             with self._lock:
                 if self._stop.is_set() or self.algo is not None:
                     return
-                for entry in self.ledger:
-                    if self._stop.is_set():
-                        return
-                    if entry.get("outcome") == "success":
+                if not self.config.frozen:
+                    for entry in self.ledger:
+                        if self._stop.is_set():
+                            return
                         ep = load_episode(self.run_dir / "episodes" / entry["file"])
+                        ep["attrs"].setdefault("outcome", entry.get("outcome", ""))
                         algo.add_episode(ep)
-                    else:
-                        algo.add_episode(
-                            {"attrs": {"outcome": entry.get("outcome", "")}, "human": []}
-                        )
                 if self._stop.is_set():
                     return
                 self.algo = algo
                 self.norm = norm
+                self._generation = uuid.uuid4().hex
                 published = True
                 self._start_error = None
                 self._train_error = None
-                self.status = {"updates": algo.updates, "rows": len(algo.rows)}
+                self.status = {"updates": algo.updates, "rows": algo.num_rows}
             if self._stop.is_set():
                 return
             gc.collect()
@@ -355,9 +367,11 @@ class LiveLearnerServer:
 
     def _train_loop(
         self,
-        algo: LiveDiffusionAlgorithm | None = None,
+        algo: OnlineLearnerSpec | None = None,
         stop_event: threading.Event | None = None,
     ) -> None:
+        if self.config.frozen:
+            return
         last_save = time.monotonic()
         blocks = 0
         local_stop = stop_event if stop_event is not None else self._train_stop
@@ -408,10 +422,14 @@ class LiveLearnerServer:
         state: dict[str, Any] = {
             "ready": self.algo is not None and self._train_error is None,
             "frozen": self.config.frozen,
+            "backend": self.config.backend,
+            "generation": self._generation,
             "episodes": len(self.ledger),
             "autonorm": self.config.autonorm,
             "status": self.status,
         }
+        if self.probe is not None:
+            state["probe"] = self.probe.to_dict()
         if self._start_error is not None:
             state["start_error"] = self._start_error
         if self._train_error is not None:
@@ -423,7 +441,6 @@ class LiveLearnerServer:
             "rate",
             "chunk",
             "execute",
-            "prefetch",
             "dim",
             "image_shape",
             "bounds",
@@ -742,7 +759,7 @@ class LiveLearnerServer:
         start_thread = self._start_thread
         if start_thread is not None and start_thread.is_alive():
             start_thread.join(timeout=15.0)
-        algo_to_close: LiveDiffusionAlgorithm | None = None
+        algo_to_close: OnlineLearnerSpec | None = None
         train_thread: threading.Thread | None = None
         with self._lock:
             if not self.ledger:
@@ -785,13 +802,14 @@ class LiveLearnerServer:
                 algo_to_close = self.algo
                 self.algo = None
                 self.norm = None
+                self._generation = uuid.uuid4().hex
                 self.status = {}
                 self._start_error = None
                 self._train_error = None
                 (self.run_dir / "norm.json").unlink(missing_ok=True)
-            elif self.algo is not None:
+            elif self.algo is not None and not self.config.frozen:
                 self.algo.pop_last_episode()
-                self.status = {**self.status, "rows": len(self.algo.rows)}
+                self.status = {**self.status, "rows": self.algo.num_rows}
             reply = {**self._state(), "discarded": removed["file"]}
 
         if train_thread is not None and train_thread.is_alive():
@@ -865,7 +883,7 @@ class LiveLearnerServer:
         with self._staging_lock:
             for uid in list(self._staged_episodes):
                 self._cleanup_staged_unlocked(uid)
-        algo_to_close: LiveDiffusionAlgorithm | None = None
+        algo_to_close: OnlineLearnerSpec | None = None
         should_save = False
         with self._lock:
             if self.algo is not None:
@@ -944,6 +962,10 @@ class LiveLearnerServer:
         conn: socket.socket = sock
         conn_staged: dict[str, _StagedEpisode] = {}
         try:
+            with self._clients_lock:
+                if self._stop.is_set():
+                    return
+                self._client_socks.add(conn)
             hello_timeout_s = self.config.hello_timeout_s
             hello_deadline = (time.monotonic() + hello_timeout_s) if hello_timeout_s > 0 else None
             conn.settimeout(hello_timeout_s if hello_timeout_s > 0 else None)
@@ -1036,6 +1058,57 @@ class LiveLearnerServer:
                     )
                 elif op == "status":
                     send_frame(conn, self._state())
+                elif op == "ping":
+                    send_frame(conn, {"ok": True, "ts": header.get("ts", 0.0)})
+                elif op == "pull_weights":
+                    with self._lock:
+                        active_algo = self.algo
+                        current_gen = self._generation
+                        train_error = self._train_error
+                    if (
+                        active_algo is None
+                        or train_error is not None
+                        or not isinstance(active_algo, WeightSyncSpec)
+                    ):
+                        pull_reply: dict[str, Any] = {
+                            "ready": False,
+                            "updates": 0,
+                            "changed": False,
+                            "generation": current_gen,
+                        }
+                        if train_error is not None:
+                            pull_reply["error"] = train_error
+                        send_frame(conn, pull_reply)
+                        continue
+                    since = int(header.get("since_updates", -1))
+                    client_gen = header.get("generation")
+                    same_gen = client_gen is None or client_gen == current_gen
+                    if same_gen and active_algo.updates <= since:
+                        send_frame(
+                            conn,
+                            {
+                                "ready": True,
+                                "updates": active_algo.updates,
+                                "changed": False,
+                                "generation": current_gen,
+                            },
+                        )
+                        continue
+                    raw, upd = active_algo.export_trainable_bytes(
+                        half=bool(header.get("half", True))
+                    )
+                    send_frame(
+                        conn,
+                        {
+                            "ready": True,
+                            "updates": upd,
+                            "changed": True,
+                            "generation": current_gen,
+                            "bytes": len(raw),
+                            "status": self.status,
+                        },
+                        {"weights": np.frombuffer(raw, dtype=np.uint8)},
+                    )
                 elif op in ("save", "quit"):
                     saved = self.save() if not self.config.frozen else False
                     send_frame(conn, {"saved": saved})
@@ -1169,7 +1242,8 @@ def train_offline(
     save_every_steps: int = 1000,
 ) -> dict[str, float | int]:
     """Train from scratch or fine-tune from ``config.init_checkpoint`` offline, then free GPU."""
-    from dimos.imitation.live.model import LiveDiffusionAlgorithm, ModelConfig
+    from dimos.training.online.registry import build_learner
+    from dimos.training.online.runtime import OnlineRuntimeConfig
 
     run_dir = config.run_dir.expanduser().resolve()
     spec = json.loads((run_dir / "spec.json").read_text(encoding="utf-8"))
@@ -1180,7 +1254,7 @@ def train_offline(
         if line.strip()
     ]
 
-    model_cfg = ModelConfig(
+    runtime_cfg = OnlineRuntimeConfig(
         batch=config.batch,
         micro=config.micro,
         updates=min(log_every, steps),
@@ -1195,8 +1269,11 @@ def train_offline(
         precision=config.precision,
         compile=config.compile,
         device=config.device,
+        infer_device=config.infer_device,
+        train_device=config.train_device,
+        sync_every=config.sync_every,
     )
-    algo = LiveDiffusionAlgorithm(spec, norm, model_cfg)
+    algo = build_learner(config.backend, spec, norm, runtime_cfg)
     try:
         ckpt_path = run_dir / "checkpoint.pt"
         if ckpt_path.exists():
@@ -1209,15 +1286,15 @@ def train_offline(
             logger.info("loaded weights for offline fine-tuning", init_checkpoint=str(init_path))
 
         for entry in ledger:
-            if entry.get("outcome") == "success":
-                ep = load_episode(run_dir / "episodes" / entry["file"])
-                algo.add_episode(ep)
-        if len(algo.rows) == 0:
+            ep = load_episode(run_dir / "episodes" / entry["file"])
+            ep["attrs"].setdefault("outcome", entry.get("outcome", ""))
+            algo.add_episode(ep)
+        if algo.num_rows == 0:
             raise RuntimeError(f"no usable training rows found in {run_dir}")
 
         last_stats: dict[str, float | int] = {
             "updates": algo.updates,
-            "rows": len(algo.rows),
+            "rows": algo.num_rows,
             "loss": 0.0,
         }
         last_save = algo.updates

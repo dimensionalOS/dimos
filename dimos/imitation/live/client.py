@@ -30,10 +30,11 @@ import uuid
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.imitation.live.safety import SmoothingKind
-import dimos.imitation.live.wire as live_wire
-from dimos.imitation.live.wire import (
+from dimos.inference.chunking import SmoothingKind
+import dimos.inference.wire as live_wire
+from dimos.inference.wire import (
     MAX_ARRAY_BYTES,
+    measure_wire_rtt_ms,
     recv_frame,
     send_frame,
 )
@@ -124,6 +125,7 @@ class _LearnerClient:
         self._allow_insecure_remote = bool(allow_insecure_remote)
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()
+        self.wire_rtt_ms: float | None = None
         self.info: dict[str, Any] = {
             "ready": False,
             "episodes": 0,
@@ -155,24 +157,29 @@ class _LearnerClient:
             sock: socket.socket = socket.create_connection(
                 (self._host, self._port), timeout=timeout_s
             )
-            sock.settimeout(5.0)
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            if self._tls:
-                ctx = ssl.create_default_context(
-                    cafile=str(Path(self._tls_ca).expanduser()) if self._tls_ca else None
-                )
-                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-                sock = ctx.wrap_socket(sock, server_hostname=self._host)
             try:
+                sock.settimeout(5.0)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                if self._tls:
+                    ctx = ssl.create_default_context(
+                        cafile=str(Path(self._tls_ca).expanduser()) if self._tls_ca else None
+                    )
+                    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                    sock = ctx.wrap_socket(sock, server_hostname=self._host)
                 send_frame(sock, {"op": "hello", "token": effective_token, **self._hello})
                 reply, _ = recv_frame(sock)
                 if "error" in reply:
                     raise RuntimeError(str(reply["error"]))
+                shape = self._hello.get("image_shape", [128, 128, 3])
+                payload_bytes = int(shape[0]) * int(shape[1]) * int(shape[2])
+                rtt_ms = measure_wire_rtt_ms(sock, payload_bytes=payload_bytes, samples=3)
             except Exception:
                 sock.close()
+                self.wire_rtt_ms = None
                 raise
             self._sock = sock
             self.info = reply
+            self.wire_rtt_ms = rtt_ms
             return reply
 
     def _call_unlocked(

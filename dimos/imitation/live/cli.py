@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import select
@@ -27,8 +28,9 @@ import typer
 from dimos.imitation.live.episode import clean_run
 from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer, train_offline
 from dimos.imitation.live.module import LiveImitationControlSpec, LiveImitationStatus
-from dimos.imitation.live.wire import DEFAULT_LEARNER_PORT
+from dimos.inference.wire import DEFAULT_LEARNER_PORT
 from dimos.porcelain.dimos import Dimos
+from dimos.training.online.device import probe_local_gpu
 
 live_app = typer.Typer(
     help="Live Imitation: online human-in-the-loop diffusion policy learner, trainer, cleaner, and controls"
@@ -94,6 +96,20 @@ def learner(
     device: str | None = typer.Option(
         None, "--device", help="Torch device override (e.g. cuda:0, cpu)"
     ),
+    infer_device: str | None = typer.Option(
+        None, "--infer-device", help="Dedicated inference device for multi-GPU split (e.g. cuda:0)"
+    ),
+    train_device: str | None = typer.Option(
+        None, "--train-device", help="Dedicated training device for multi-GPU split (e.g. cuda:1)"
+    ),
+    backend: str = typer.Option(
+        "live_diffusion",
+        "--backend",
+        help="Online backend name (live_diffusion, residual) or 'package.module:factory'",
+    ),
+    auto_probe: bool = typer.Option(
+        False, "--auto-probe", help="Run empirical local GPU capability probe at startup"
+    ),
     seed: int = typer.Option(0, "--seed", help="Random seed"),
     tls_cert: Path | None = typer.Option(
         None, "--tls-cert", help="Optional PEM certificate file to enable TLS on the learner socket"
@@ -113,6 +129,7 @@ def learner(
         host=host,
         port=port,
         token=os.environ.get("LI_TOKEN", ""),
+        backend=backend,
         autonorm=autonorm,
         batch=batch,
         micro=micro,
@@ -129,6 +146,9 @@ def learner(
         frozen=frozen,
         init_checkpoint=init_checkpoint,
         device=device,
+        infer_device=infer_device,
+        train_device=train_device,
+        auto_probe=auto_probe,
         seed=seed,
         tls_cert=tls_cert,
         tls_key=tls_key,
@@ -184,11 +204,17 @@ def train(
     device: str | None = typer.Option(
         None, "--device", help="Torch device override (e.g. cuda:0, cpu)"
     ),
+    backend: str = typer.Option(
+        "live_diffusion",
+        "--backend",
+        help="Online backend name (live_diffusion, residual) or 'package.module:factory'",
+    ),
     seed: int = typer.Option(0, "--seed", help="Random seed"),
 ) -> None:
     """Train from scratch or fine-tune offline on a Live Imitation run directory, then free the GPU."""
     cfg = LearnerConfig(
         run_dir=run,
+        backend=backend,
         batch=batch,
         micro=micro,
         replay_weight=replay_weight,
@@ -206,6 +232,29 @@ def train(
     typer.echo(
         f"Saved {run.expanduser().resolve() / 'checkpoint.pt'} "
         f"(updates={stats['updates']}, loss={float(stats['loss']):.4f}, rows={stats['rows']})"
+    )
+
+
+@live_app.command()
+def probe(
+    json_output: bool = typer.Option(
+        False, "--json", help="Emit machine-readable JSON for agents and dashboards"
+    ),
+    no_benchmark: bool = typer.Option(
+        False, "--no-benchmark", help="Skip the 150 ms dummy infer/microbatch timing check"
+    ),
+) -> None:
+    """Probe local GPU memory and 20 Hz latency to classify online-learning readiness."""
+    res = probe_local_gpu(run_benchmark=not no_benchmark)
+    if json_output:
+        typer.echo(json.dumps(res.to_dict(), indent=2))
+        return
+    typer.echo(
+        f"tier={res.tier}  device={res.device} ({res.device_name})  hardware={res.hardware}\n"
+        f"mem={res.free_mem_gb:.1f}/{res.total_mem_gb:.1f} GB (unified={res.unified_memory})  "
+        f"infer_ms={res.infer_ms}  micro_ms={res.micro_ms}\n"
+        f"recommended: micro={res.recommended_micro}, precision={res.recommended_precision}\n"
+        f"reason: {res.reason}"
     )
 
 
