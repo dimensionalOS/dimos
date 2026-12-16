@@ -14,6 +14,7 @@
 
 """Dex1 IO through sim2 world actions, sharing the hardware command contract."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar, Self
 
@@ -82,9 +83,22 @@ class Dex1Sim(Dex1Base):
         async for _ in super().main():
             yield
 
+    async def _feedback_ticks(self) -> AsyncIterator[None]:
+        # Both wrists sample the same 50 Hz physics boundaries. Two free-running
+        # sleep loops drift by half a period and cannot be paired at capture.
+        ticks = self._world.ticks(50.0)
+        while True:
+            try:
+                await asyncio.wait_for(anext(ticks), timeout=0.04)
+            except asyncio.TimeoutError:
+                # Keep checking the wall-clock watchdog if the world stops.
+                ticks = self._world.ticks(50.0)
+            yield
+
     def _read_motor(self) -> None:
         with self._world.lock:
             names, rows = self._world.joints(self.namespace)
+            stamp = self._world.time
         joints = dict(zip(names, rows, strict=True))
         if "finger_1_joint" not in joints or "finger_2_joint" not in joints:
             return
@@ -94,6 +108,7 @@ class Dex1Sim(Dex1Base):
             calibration.motor_position(float((first[0] + second[0]) / 2)),
             float((first[1] + second[1]) / (2 * calibration.meters_per_radian)),
             float((first[2] + second[2]) * calibration.meters_per_radian),
+            stamp=stamp,
         )
 
     def _send(self, q: float, kp: float, kd: float) -> None:

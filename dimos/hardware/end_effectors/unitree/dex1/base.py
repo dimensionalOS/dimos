@@ -72,14 +72,18 @@ class Dex1Base(HardwareModule, ConnectionModule):
         super().__init__(**kwargs)
         self._reading_lock = threading.Lock()
         self._reading: tuple[float, float, float, float] | None = None
+        self._acquired: float | None = None
         self._target: tuple[float, float] | None = None
         self._estopped = False
 
-    def receive_motor(self, q: float, dq: float, tau: float) -> None:
-        if not all(math.isfinite(value) for value in (q, dq, tau)):
+    def receive_motor(self, q: float, dq: float, tau: float, *, stamp: float | None = None) -> None:
+        if not all(math.isfinite(value) for value in (q, dq, tau)) or (
+            stamp is not None and not math.isfinite(stamp)
+        ):
             return
         with self._reading_lock:
             self._reading = (q, dq, tau, time.monotonic())
+            self._acquired = stamp
 
     def write(self, values: Values) -> None:
         if self.config.feedback_only:
@@ -162,11 +166,12 @@ class Dex1Base(HardwareModule, ConnectionModule):
     def feedback(self, after: float) -> tuple[float, JointState, JointState] | None:
         """One shaft sample and its corresponding two-finger projection."""
         with self._reading_lock:
-            reading = self._reading
+            reading, stamp = self._reading, self._acquired
         if reading is None or reading[3] <= after:
             return None
         q, dq, tau, captured = reading
-        stamp = time.time() - (time.monotonic() - captured)
+        if stamp is None:
+            stamp = time.time() - (time.monotonic() - captured)
         source = self.config.source
         calibration = self.config.calibration
         motor = JointState(
@@ -180,9 +185,14 @@ class Dex1Base(HardwareModule, ConnectionModule):
         )
         return captured, motor, fingers
 
+    async def _feedback_ticks(self) -> AsyncIterator[None]:
+        while True:
+            yield
+            await asyncio.sleep(0.02)
+
     async def _publish_readings(self) -> None:
         previous = 0.0
-        while True:
+        async for _ in self._feedback_ticks():
             sample = self.feedback(previous)
             if sample:
                 previous, motor, fingers = sample
@@ -200,7 +210,6 @@ class Dex1Base(HardwareModule, ConnectionModule):
                 with self._hardware_lock:
                     if self._target is not None:
                         self.halt()
-            await asyncio.sleep(0.02)
 
     @rpc
     def dex1_status(self) -> dict[str, Any]:
