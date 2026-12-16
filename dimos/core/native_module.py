@@ -63,7 +63,7 @@ from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, session_config
-from dimos.protocol.service.lcmservice import LCMConfig
+from dimos.protocol.service.lcmservice import LCMConfig, default_lcm_url
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
 from dimos.utils.data import get_project_root
@@ -394,6 +394,11 @@ class NativeModule(Module):
         env = {**os.environ, **self.config.extra_env}
 
         env["DIMOS_TRANSPORT"] = global_config.transport
+        if global_config.transport == "lcm" and "LCM_DEFAULT_URL" not in env:
+            pinned = getattr(self.config, "session", None)
+            env["LCM_DEFAULT_URL"] = (
+                pinned.rebased().url if isinstance(pinned, LCMConfig) else default_lcm_url()
+            )
 
         env["RUST_LOG"] = f"{rust_log_level()},{ZENOH_LOG_DIRECTIVES}"
         return env

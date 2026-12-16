@@ -55,6 +55,7 @@ workflows:
         - 'actions/create-github-app-token@v3.3.0'
         - 'astral-sh/setup-uv@v10.2.0'
     '.github/workflows/e2e.yml':
+        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'astral-sh/setup-uv@v10.2.0'
         - 'codecov/codecov-action@v7.1.1'

@@ -29,6 +29,7 @@ from pydantic import ValidationError
 import typer
 
 from dimos.cli.commands.record import stop_recorders
+from dimos.cli.environment import set_domain_env
 from dimos.constants import CONFIG_DIR, LOG_DIR
 from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningError
 from dimos.core.daemon import (
@@ -40,7 +41,13 @@ from dimos.core.daemon import (
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
-from dimos.core.run_registry import RunZenoh, get_most_recent, is_pid_alive, stop_entry
+from dimos.core.run_registry import (
+    RunZenoh,
+    get_most_recent,
+    is_pid_alive,
+    list_runs,
+    stop_entry,
+)
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge.topic_descriptors import with_topic_metadata
@@ -166,14 +173,14 @@ def _run_hosted(
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     # The fragments run in the run's own domain, as clients of their Host's router. So does a recorder,
     # on this board's Host when it has one, so the streams made here are recorded without leaving it.
-    domain = global_config.model_copy(update={"zenoh_domain": entry.run_id})
+    domain = global_config.model_copy(update={"domain_id": entry.run_id})
     recorded_from = [local.client_endpoint] if local else connect
     client = ZenohConfig(mode="client", connect=recorded_from, multicast=False, scouting=False)
     entry.zenoh = RunZenoh(zenoh_prefix(domain), client.to_wire())
     try:
         typer.echo("Waiting for Hosts...")
         _record(entry)
-        with root_rpc(connect) as rpc:
+        with root_rpc(connect) as rpc, rpc.in_domain(entry.run_id) as run_rpc:
             descriptors = wait_for_hosts(rpc, named, tag_sets=tag_sets)
             with deployed(
                 blueprint,
@@ -191,9 +198,10 @@ def _run_hosted(
                 entry.save()
                 served = None
                 if global_config.serve_coordinator_rpc:
+                    global_config.update(transport="zenoh", domain_id=entry.run_id)
                     placed = set(placement.values())
                     served = serve_hosted_run_coordinator(
-                        rpc,
+                        run_rpc,
                         [
                             run_coordinator_rpc_name(entry.run_id, d.host_id)
                             for d in descriptors
@@ -264,6 +272,12 @@ def run(
         BlueprintConfigParser,
         split_run_arguments,
     )
+    from dimos.core.coordination.blueprint_config.sources import (
+        canonicalize_global_mapping,
+        configuration_environment,
+        merge_global_environment,
+    )
+    from dimos.core.coordination.blueprint_config.values import plain_mapping
     from dimos.core.coordination.blueprints import ChoiceResolutionError, autoconnect
     from dimos.core.coordination.module_coordinator import (
         check_module_dependencies,
@@ -416,6 +430,28 @@ def run(
     # Workers inherit DIMOS_RUN_LOG_DIR env var via forkserver.
     set_run_log_dir(log_dir)
 
+    effective_domain_id = (
+        run_id if blueprint.hosted_placements else str(parsed_config.global_config["domain_id"])
+    )
+    bp_global = canonicalize_global_mapping(plain_mapping(blueprint.global_config_overrides))
+    file_cli_global = canonicalize_global_mapping(parsed_config.file_and_cli.get("g", {}))
+    env_global: dict[str, Any] = {}
+    merge_global_environment(env_global, configuration_environment(None))
+    user_set_domain = (
+        "domain_id" in canonicalize_global_mapping(global_option_overrides)
+        or "domain_id" in file_cli_global
+        or "domain_id" in env_global
+    )
+    domain_pinned_by_blueprint = (
+        not blueprint.hosted_placements
+        and effective_domain_id == ""
+        and bp_global.get("domain_id") == ""
+        and not user_set_domain
+    )
+    try:
+        run_cwd: str | None = os.getcwd()
+    except OSError:
+        run_cwd = None
     entry = RunEntry(
         run_id=run_id,
         pid=os.getpid(),
@@ -425,6 +461,9 @@ def run(
         cli_args=list(blueprint_names),
         config_overrides=global_option_overrides,
         original_argv=sys.argv,
+        domain_id=effective_domain_id,
+        cwd=run_cwd,
+        domain_pinned_by_blueprint=domain_pinned_by_blueprint,
     )
     # The build applies these values anyway. The recorder needs them now, to reach the run's session.
     global_config.update(**parsed_config.global_config_values())
@@ -469,7 +508,7 @@ def run(
             typer.echo("✓ Health check passed")
             typer.echo("✓ DimOS running in background\n")
             typer.echo(f"  Run ID:    {run_id}")
-            _print_process_details(status["pid"], status["mcp_url"])
+            _print_process_details(status["pid"], status["mcp_url"], status.get("domain_id"))
             typer.echo(f"  Log:       {log_dir}")
             typer.echo("  Stop:      dimos stop")
             typer.echo("  Status:    dimos status")
@@ -489,6 +528,7 @@ def run(
                     "n_modules": coordinator.n_modules,
                     "pid": entry.pid,
                     "mcp_url": entry.mcp_url,
+                    "domain_id": entry.domain_id,
                 },
             )
             os.close(status_fd)
@@ -524,19 +564,24 @@ def run(
             raise typer.Exit(1) from exc
 
 
-def _print_process_details(pid: int, mcp_url: str | None) -> None:
+def _print_process_details(pid: int, mcp_url: str | None, domain_id: str | None = None) -> None:
     typer.echo(f"  PID:       {pid}")
+    if domain_id is not None:
+        typer.echo(f"  Domain:    {domain_id or '(default)'}")
     if mcp_url:
         typer.echo(f"  MCP:       {mcp_url}")
 
 
-def status() -> None:
-    """Show the running DimOS instance."""
-    entry = get_most_recent(alive_only=True)
-    if not entry:
-        typer.echo("No running DimOS instance")
-        return
+def _print_other_domain_runs(others: list[RunEntry], *, err: bool = False) -> None:
+    for other in others:
+        domain = other.domain_id if other.domain_id is not None else "(unknown)"
+        typer.echo(
+            f"  {other.run_id}  ({other.blueprint}, PID {other.pid}, domain {domain!r})",
+            err=err,
+        )
 
+
+def _print_run_status(entry: RunEntry) -> None:
     try:
         started = datetime.fromisoformat(entry.started_at)
         age = datetime.now(timezone.utc) - started
@@ -547,7 +592,7 @@ def status() -> None:
         uptime = "unknown"
 
     typer.echo(f"  Run ID:    {entry.run_id}")
-    _print_process_details(entry.pid, entry.mcp_url)
+    _print_process_details(entry.pid, entry.mcp_url, entry.domain_id)
     typer.echo(f"  Blueprint: {entry.blueprint}")
     typer.echo(f"  Uptime:    {uptime}")
     typer.echo(f"  Log:       {entry.log_dir}")
@@ -560,14 +605,74 @@ def status() -> None:
             )
 
 
+def _argv_has_domain_flag(argv: list[str]) -> bool:
+    return any(
+        arg in ("--domain-id", "--zenoh-domain", "--g.domain-id", "--g.zenoh-domain")
+        or arg.startswith(
+            ("--domain-id=", "--zenoh-domain=", "--g.domain-id=", "--g.zenoh-domain=")
+        )
+        for arg in argv
+    )
+
+
+def status(
+    all_runs: bool = typer.Option(
+        False, "--all", "-a", help="Show all running DimOS instances across all domains"
+    ),
+) -> None:
+    """Show the running DimOS instance for the active domain, or all running instances."""
+    if all_runs:
+        entries = list_runs(alive_only=True)
+        if not entries:
+            typer.echo("No running DimOS instance")
+            return
+        for idx, run_entry in enumerate(entries):
+            if idx:
+                typer.echo("")
+            _print_run_status(run_entry)
+        return
+
+    include_legacy = "domain_id" not in global_config.model_fields_set
+    entry = get_most_recent(
+        alive_only=True,
+        domain_id=global_config.domain_id,
+        include_legacy=include_legacy,
+    )
+    if not entry:
+        others = list_runs(alive_only=True)
+        if others:
+            typer.echo(f"No running DimOS instance in domain {global_config.domain_id!r}.")
+            typer.echo("Running in other domains (pass --domain-id <domain> to target):")
+            _print_other_domain_runs(others)
+            return
+        typer.echo("No running DimOS instance")
+        return
+
+    _print_run_status(entry)
+
+
 def stop(
     force: bool = typer.Option(False, "--force", "-f", help="Force kill (SIGKILL)"),
 ) -> None:
-    """Stop the running DimOS instance."""
+    """Stop the running DimOS instance for the active domain."""
 
-    entry = get_most_recent(alive_only=True)
+    include_legacy = "domain_id" not in global_config.model_fields_set
+    entry = get_most_recent(
+        alive_only=True,
+        domain_id=global_config.domain_id,
+        include_legacy=include_legacy,
+    )
     if not entry:
-        typer.echo("No running DimOS instance", err=True)
+        others = list_runs(alive_only=True)
+        if others:
+            typer.echo(
+                f"No running DimOS instance in domain {global_config.domain_id!r}. "
+                "Pass --domain-id <domain> to stop another run:",
+                err=True,
+            )
+            _print_other_domain_runs(others, err=True)
+        else:
+            typer.echo("No running DimOS instance", err=True)
         raise typer.Exit(1)
 
     sig_name = "SIGKILL" if force else "SIGTERM"
@@ -587,7 +692,12 @@ def log_cmd(
     """View logs from a DimOS run."""
     from dimos.core.log_viewer import follow_log, format_line, read_log, resolve_log_path
 
-    path = resolve_log_path(run_id)
+    include_legacy = "domain_id" not in global_config.model_fields_set
+    path = resolve_log_path(
+        run_id,
+        domain_id=global_config.domain_id,
+        include_legacy=include_legacy,
+    )
     if not path:
         typer.echo("No log files found", err=True)
         raise typer.Exit(1)
@@ -614,10 +724,24 @@ def log_cmd(
 def restart(
     force: bool = typer.Option(False, "--force", "-f", help="Force kill before restarting"),
 ) -> None:
-    """Restart the running DimOS instance with the same arguments."""
-    entry = get_most_recent(alive_only=True)
+    """Restart the running DimOS instance for the active domain with the same arguments."""
+    include_legacy = "domain_id" not in global_config.model_fields_set
+    entry = get_most_recent(
+        alive_only=True,
+        domain_id=global_config.domain_id,
+        include_legacy=include_legacy,
+    )
     if not entry:
-        typer.echo("No running DimOS instance to restart", err=True)
+        others = list_runs(alive_only=True)
+        if others:
+            typer.echo(
+                f"No running DimOS instance to restart in domain {global_config.domain_id!r}. "
+                "Pass --domain-id <domain> to restart another run:",
+                err=True,
+            )
+            _print_other_domain_runs(others, err=True)
+        else:
+            typer.echo("No running DimOS instance to restart", err=True)
         raise typer.Exit(1)
 
     if not entry.original_argv:
@@ -647,6 +771,15 @@ def restart(
         if not is_pid_alive(old_pid):
             break
         time.sleep(0.1)
+
+    # Preserve the run's original working directory and domain ID so restarting from
+    # another directory never moves the stack onto the caller's directory domain.
+    if entry.cwd and Path(entry.cwd).is_dir():
+        os.chdir(entry.cwd)
+    if entry.has_automatic_domain:
+        set_domain_env(os.environ, None)
+    elif entry.domain_id is not None and not _argv_has_domain_flag(entry.original_argv):
+        set_domain_env(os.environ, entry.domain_id)
 
     typer.echo(f"  Running: {' '.join(argv)}")
     try:

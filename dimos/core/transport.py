@@ -103,17 +103,27 @@ class PubSubTransport(Transport[T]):
     def cbor_decode(cls, data: dict[str, Any]) -> PubSubTransport[Any]:
         return cls(**data)
 
+    def _copy_kwargs(self) -> dict[str, Any]:
+        kwargs = self.cbor_encode()
+        # Workers need the resolved address. Local copies still follow the build domain.
+        if (
+            isinstance(self, (LCMTransport, pLCMTransport))
+            and "url" not in self.lcm.config.model_fields_set
+        ):
+            kwargs.pop("url", None)
+        return kwargs
+
     def __deepcopy__(self, memo: dict[int, Any]) -> PubSubTransport[T]:
         # A fresh instance from the same settings, never a copy of the live pubsub:
         # blueprint config values are deep-copied before deployment.
         return cast(
-            "PubSubTransport[T]", type(self).cbor_decode(copy.deepcopy(self.cbor_encode(), memo))
+            "PubSubTransport[T]", type(self).cbor_decode(copy.deepcopy(self._copy_kwargs(), memo))
         )
 
     def with_topic(self, topic: str) -> PubSubTransport[T]:
         """A copy of this transport on another topic, keeping every other setting."""
         return cast(
-            "PubSubTransport[T]", type(self).cbor_decode({**self.cbor_encode(), "topic": topic})
+            "PubSubTransport[T]", type(self).cbor_decode({**self._copy_kwargs(), "topic": topic})
         )
 
 

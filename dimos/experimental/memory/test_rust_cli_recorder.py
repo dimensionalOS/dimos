@@ -228,4 +228,6 @@ def test_prepare_builds_a_missing_recorder(
     popen = mocker.patch.object(subprocess, "Popen", side_effect=build)
     assert rust_cli_recorder.prepare_rust_recorder() == executable
     assert popen.call_args.kwargs["cwd"] == str(source)
-    assert popen.call_args.args[0] == "nix build -L path:."
+    assert popen.call_args.args[0] == (
+        "nix build -L -f ../../../../native/rust dimos-transport-recorder"
+    )

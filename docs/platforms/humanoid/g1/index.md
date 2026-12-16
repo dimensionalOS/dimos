@@ -1,5 +1,7 @@
 # Unitree G1
 
+To try the Unitree G1 without hardware, [choose the MuJoCo blueprint for your dimOS version](/docs/quickstart.md#simulation-mujoco). The steps below are for a physical G1 EDU.
+
 ## Requirements
 
 - Unitree G1 EDU (need SDK/SSH access)

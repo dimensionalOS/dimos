@@ -119,6 +119,7 @@ def test_native_collection_records_typed_zenoh_streams(
         )
 
     try:
+        recorder.build()
         recorder.start()
         ready = EpisodeStatus(
             ts=1.0,

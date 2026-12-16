@@ -46,10 +46,25 @@ def abilities_of(modules: list[str], notes: dict[str, Any]) -> list[str]:
     return [ability for ability in notes.get("abilities", {}) if ability in have]
 
 
-def labelled_choices(record: dict[str, Any], note: dict[str, Any]) -> list[dict[str, Any]]:
-    """The blueprint's choice tree with its annotations.yaml labels."""
+def option_modules(option: dict[str, Any]) -> list[str]:
+    """The registry names of the modules an option (or a blueprint) adds, its nested choices' options included."""
+    return [module["module"] for module in option.get("modules") or []] + [
+        name
+        for choice in option.get("choices") or []
+        for nested in choice["options"]
+        for name in option_modules(nested)
+    ]
+
+
+def labelled_choices(
+    record: dict[str, Any], note: dict[str, Any], notes: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The blueprint's choice tree with its annotations.yaml labels, and each option's abilities."""
     labelled: list[dict[str, Any]] = copy.deepcopy(record.get("choices") or [])
     choices.annotate({"choices": labelled}, note.get("choices"))
+    for choice in choices.every_choice(labelled):
+        for option in choice["options"]:
+            option["abilities"] = abilities_of(option_modules(option), notes)
     return labelled
 
 
@@ -82,10 +97,9 @@ def blueprints(
                 "hidden": note.get("hidden", annotation_file.HIDDEN_NAME.search(name) is not None),
                 "recommended_config": note.get("recommended_config", []),
                 "modules": [module["module"] for module in record.get("modules") or []],
-                "abilities": abilities_of(
-                    [module["module"] for module in record.get("modules") or []], notes
-                ),
-                "choices": labelled_choices(record, note),
+                # what it can do under some pick of its choices: the default's modules and every option's
+                "abilities": abilities_of(option_modules(record), notes),
+                "choices": labelled_choices(record, note, notes),
                 "importable": record.get("importable"),
                 "import_error": record.get("import_error"),
                 "missing_module": record.get("missing_module"),

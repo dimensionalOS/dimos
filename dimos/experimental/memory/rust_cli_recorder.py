@@ -67,7 +67,7 @@ class RecorderBinaryConfig(NativeModuleConfig):
     """Where the recorder's binary is and how it is built. It runs as a plain process, never as a module."""
 
     executable: str = "result/bin/dimos-transport-recorder"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-transport-recorder"
     source_dir: str | None = "dimos/experimental/memory/transport_recorder"
 
 

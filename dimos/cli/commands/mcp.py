@@ -25,7 +25,8 @@ import requests
 import typer
 
 from dimos.agents.mcp.mcp_adapter import McpAdapter, McpError
-from dimos.core.run_registry import list_runs
+from dimos.core.global_config import global_config
+from dimos.core.run_registry import list_runs, narrow_to_workspace
 
 mcp_app = typer.Typer(help="Interact with the running MCP server")
 
@@ -38,8 +39,22 @@ def _get_adapter(timeout: int | None = None) -> McpAdapter:
 def _connection_error(url: str) -> str:
     """Describe a failed connection without inferring capabilities from missing metadata."""
     error = f"Error: could not reach MCP server at {url}."
-    runs = list_runs()
+    runs = narrow_to_workspace(
+        list_runs(
+            domain_id=global_config.domain_id,
+            include_legacy="domain_id" not in global_config.model_fields_set,
+        )
+    )
     if not runs:
+        others = list_runs()
+        if others:
+            other_domains = ", ".join(
+                f"{run.blueprint} (domain {run.domain_id!r})" for run in others
+            )
+            return (
+                f"{error} No running DimOS instance found in domain "
+                f"{global_config.domain_id!r}. Running in other domains: {other_domains}."
+            )
         return f"{error} No running DimOS instance found."
     for run in reversed(runs):
         if run.mcp_url == url:
@@ -60,14 +75,17 @@ def _connection_error(url: str) -> str:
 
 @contextmanager
 def _mcp_request(timeout: int | None = None) -> Iterator[McpAdapter]:
-    adapter = _get_adapter(timeout)
+    adapter: McpAdapter | None = None
     try:
+        adapter = _get_adapter(timeout)
         yield adapter
     except requests.Timeout:
-        typer.echo(f"Error: MCP request to {adapter.url} timed out.", err=True)
+        url = adapter.url if adapter is not None else "MCP server"
+        typer.echo(f"Error: MCP request to {url} timed out.", err=True)
         raise typer.Exit(1) from None
     except requests.ConnectionError:
-        typer.echo(_connection_error(adapter.url), err=True)
+        url = adapter.url if adapter is not None else "MCP server"
+        typer.echo(_connection_error(url), err=True)
         raise typer.Exit(1) from None
     except McpError as e:
         typer.echo(f"Error: {e}", err=True)

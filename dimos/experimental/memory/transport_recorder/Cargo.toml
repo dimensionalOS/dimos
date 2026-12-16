@@ -12,19 +12,19 @@ required-features = ["zenoh"]
 
 [dependencies]
 # For stamp_offsets! alone: compile-time, nothing of it is linked in.
-dimos-module-macros = { path = "../../../../native/rust/dimos-module-macros" }
+dimos-module-macros = { workspace = true }
 glob = "0.3"
-mcap = { version = "0.25.0", default-features = false, features = ["zstd"] }
+mcap = { workspace = true, features = ["zstd"] }
 # The rest is the binary's, behind the zenoh feature.
-dimos-module = { path = "../../../../native/rust/dimos-module", optional = true }
-libc = { version = "0.2", optional = true }
+dimos-module = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 mimalloc = { version = "0.1", optional = true }
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
-tracing = { version = "0.1", optional = true }
-tracing-subscriber = { version = "0.3", features = ["json", "env-filter"], optional = true }
-zenoh = { version = "=1.10.2", default-features = false, optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, features = ["json", "env-filter"], optional = true }
+zenoh = { workspace = true, optional = true }
 
 [features]
 # Nothing by default: the plain crate is the core, which knows no transport.
@@ -33,16 +33,4 @@ default = []
 zenoh = ["dep:dimos-module", "dep:libc", "dep:mimalloc", "dep:serde", "dep:serde_json", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:zenoh"]
 
 [dev-dependencies]
-tempfile = "3"
-
-[workspace]
-
-[profile.release]
-lto = "thin"
-codegen-units = 1
-
-[profile.dev]
-debug = 0
-
-[profile.test]
-debug = 0
+tempfile = { workspace = true }

@@ -19,20 +19,20 @@ use syn::{parse_macro_input, Data, DeriveInput, Field, Fields, Ident, Path, Type
 
 mod messages;
 
-/// `messages!(geometry_msgs::PoseStamped, ...)`: `pub mod lcm_msgs` with one `pub mod <pkg>` per package with those types and all they include, generated from dimos/messages; call it once per crate.
+/// Expands the given .lcm files into structs under `lcm_msgs`.
 #[proc_macro]
 pub fn messages(input: TokenStream) -> TokenStream {
-    match messages::expand(input.into(), false) {
+    match messages::expand(input.into()) {
         Ok(ts) => ts.into(),
         Err(e) => e.to_compile_error().into(),
     }
 }
 
-/// dimos-module's own `messages!`: generates its types instead of re-exporting them.
+/// Expands every .lcm file of dimos/messages into structs under `lcm_msgs`.
 #[doc(hidden)]
 #[proc_macro]
-pub fn __dimos_module_messages(input: TokenStream) -> TokenStream {
-    match messages::expand(input.into(), true) {
+pub fn __dimos_module_messages(_input: TokenStream) -> TokenStream {
+    match messages::expand_all() {
         Ok(ts) => ts.into(),
         Err(e) => e.to_compile_error().into(),
     }

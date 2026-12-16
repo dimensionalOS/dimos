@@ -16,7 +16,7 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 | `--robot-ips` | TEXT | `None` | Multiple robot IPs |
 | `--simulation` | TEXT | empty | Select simulation (`mujoco` or `dimsim`); a bare flag selects MuJoCo. `dimsim` needs a source checkout |
 | `--replay` / `--no-replay` | bool | `False` | Use recorded replay data |
-| `--replay-db` | TEXT | `go2_short` | Recording to replay: a dataset name, or a `.db` or `.mcap` path |
+| `--replay-db` | TEXT | `8a19846a0adf5755815fd039492c0255/go2_short` | Recording to replay: a [reference](/docs/development/large_file_management.md), or a `.db` or `.mcap` path |
 | `--record [sqlite\|mcap]` | `sqlite\|mcap` | off | Record selected streams to one artifact; bare `--record` means SQLite ([Recording](/docs/usage/recording.md)) |
 | `--record-engine` | `python\|rust` | `python` | Recording implementation; Rust is experimental and never selected implicitly |
 | `--record-topics` | TEXT | `*` | Comma-separated globs on stream names to record |
@@ -105,7 +105,7 @@ dimos --record --simulation run unitree-go2
 dimos --replay --replay-db recordings/<run-id>/memory.db run unitree-go2
 
 # Replay Big Office (Zenoh is the default transport)
-dimos --transport=zenoh --dtop --replay --replay-db=go2_bigoffice run unitree-go2
+dimos --transport=zenoh --dtop --replay --replay-db=e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2
 
 # Real robot
 dimos run unitree-go2-agentic --robot-ip 192.168.123.161
@@ -233,13 +233,17 @@ directly from Python have no run-registry metadata and are shown as
 
 ### `dimos status`
 
-Show the running dimOS instance.
+Show the running dimOS instance for the active domain, or all running instances.
 
 ```bash
-dimos status
+dimos status [--all]
 ```
 
-Reads the run registry, verifies the PID is alive, and displays the run ID, PID, blueprint name, uptime, and log path. If the stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of the run as `recording`, `finishing` or `dead`, with its PID and file.
+| Option | Description |
+|--------|-------------|
+| `--all`, `-a` | Show all running dimOS instances across all domains |
+
+Reads the run registry, verifies each PID is alive, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of a run as `recording`, `finishing` or `dead`, with its PID and file.
 
 ### `dimos stop`
 
@@ -313,8 +317,9 @@ dimos log --json | jq .event # raw JSONL, extract events
 dimos log -r 20260306-143022-a3f1-unitree-go2  # specific run
 ```
 
-`dimos log` shows the running instance. When nothing is running it shows the most recently started run,
-so the log of a stopped run or of a failed start can still be read.
+`dimos log` shows the live run in the selected domain. If there is no match, it searches the
+log directory for stopped runs and failed starts across all domains and shows the one with
+the latest start time. Use `--run` to select a specific run.
 
 All processes (main + workers) write to the same `main.jsonl`. Filter by module:
 
@@ -416,21 +421,23 @@ A successful send confirms publication, not that an agent received or processed 
 
 Interact with the running MCP server. **Requires a blueprint that includes `McpServer`**, for example `unitree-go2-agentic`. The MCP server runs at `http://localhost:9990/mcp` by default (`--mcpserver.port` / `--mcpserver.host` after the blueprint name to override; `dimos mcp` and an `Agent` in the blueprint find the endpoint themselves).
 
-To add MCP to a blueprint, include both `McpServer` (exposes skills as HTTP tools) and `Agent.blueprint()` (LLM agent that fetches tools from the server):
+To expose a module's [skills](/docs/capabilities/agents/index.md#skills) to an external MCP client, put the module and `McpServer` in the same blueprint. If you also want the built-in LLM agent, import `Agent` from `dimos.agents.agent` and add `Agent.blueprint()`.
+
+The `demo-mcp-stress-test` blueprint pairs a module with the server:
 
 ```python
-from dimos.agents.agent import Agent
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.demos.stress_test_module import StressTestModule
 
-# Example wiring (replace # -ed with your stack and skill):
-my_mcp_blueprint = autoconnect(
-    # my_robot_stack,
+demo_mcp_stress_test = autoconnect(
+    StressTestModule.blueprint(),
     McpServer.blueprint(),
-    Agent.blueprint(),
-    # my_skill_containers,
 )
 ```
+
+Run `dimos run demo-mcp-stress-test` in one terminal. In another, `dimos mcp call echo --arg message=hello` prints `hello`. See the [Python client example](/docs/capabilities/agents/index.md#mcp) for the same call.
+Running `dimos run mcp-server` alone does not load `StressTestModule` or its `echo` tool.
 
 #### `dimos mcp list-tools`
 

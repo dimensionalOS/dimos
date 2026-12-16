@@ -42,6 +42,7 @@ import dimos.core.run_registry as run_registry
 from dimos.core.run_registry import RecorderEntry, RunEntry
 from dimos.core.stream import Out
 from dimos.core.transport import LCMTransport
+from dimos.core.transport_factory import zenoh_prefix
 import dimos.experimental.memory.rust_cli_recorder as rust_cli_recorder
 from dimos.hosted.machine import HostRecord
 from dimos.manipulation.manipulation_module import ManipulationModule
@@ -887,7 +888,7 @@ def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
     )
 
     assert result.exit_code == 0, result.output
-    assert started == [(False, "dimos/", "memory.mcap")]
+    assert started == [(False, zenoh_prefix(), "memory.mcap")]
     # The run's entry holds the recorder, which is where status and stop find it.
     assert entries[0].recorders == [recorder]
     stop.assert_called_once_with(recorder, force=False)

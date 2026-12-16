@@ -14,9 +14,6 @@
 
 //! Onboard trajectory controller: the stateless hinted pursuit law, plus the native module behind the module feature.
 
-#[cfg(feature = "module")]
-dimos_module::messages!(dir = "../../../messages", std_msgs::Bool);
-
 pub mod emb;
 pub mod hinted;
 

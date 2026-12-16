@@ -49,9 +49,9 @@ from toolz import pipe  # type: ignore[import-untyped]
 from dimos.constants import RECORDINGS_DIR, WORKER_SHUTDOWN_TIMEOUT
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
 from dimos.core.core import rpc
-from dimos.core.global_config import global_config
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.transport_factory import transport_topic
+from dimos.core.transport_factory import transport_topic, zenoh_prefix
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.tf2_msgs.TFMessage import TfFrameTree, TFMessage
@@ -59,7 +59,7 @@ from dimos.protocol.pubsub.impl.lcmpubsub import LCM
 from dimos.protocol.pubsub.impl.zenohpubsub import KEY_PREFIX, Topic as ZenohTopic, Zenoh
 from dimos.protocol.pubsub.patterns import Glob, pattern_matches
 from dimos.protocol.pubsub.spec import SubscribeAllCapable
-from dimos.protocol.service.lcmservice import autoconf
+from dimos.protocol.service.lcmservice import autoconf, default_lcm_url
 from dimos.utils.executable import find_executable
 from dimos.utils.generic import get_local_ips
 from dimos.utils.logging_config import setup_logger
@@ -248,6 +248,8 @@ def _default_pubsubs(config: Any = None) -> list[SubscribeAllCapable[Any, Any]]:
     transport = getattr(config, "transport", None) or global_config.transport
     if transport == "zenoh":
         return [Zenoh()]
+    if isinstance(config, GlobalConfig) and config is not global_config:
+        return [LCM(url=default_lcm_url(config))]
     return [LCM()]
 
 
@@ -285,9 +287,12 @@ class Config(ModuleConfig):
     static: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
     max_hz: dict[str, float] = field(default_factory=dict)
 
-    # Topic names without the `dimos/` prefix; empty means every topic.
+    # Topic names without the `dimos/` prefix; empty means every topic in this domain.
     # On zenoh an unlisted topic never crosses the link, unlike `visual_override: None`.
     topics: list[str] = field(default_factory=list)
+    # Listen across every Zenoh domain (`dimos/**` and `dimos-domains/**`) instead of
+    # only this run's domain (useful for a standalone viewer watching hosted runs).
+    all_domains: bool = False
     entity_prefix: str = "world"
     # Length of the triads to draw
     tf_axes: float = 0.0
@@ -607,7 +612,8 @@ class RerunBridgeModule(Module):
         if not self.config.topics:
             if isinstance(pubsub, Zenoh):
                 keyed = {name: attrgetter("seq") for name in self._keyed_topics()}
-                return pubsub.subscribe_all(self._on_message, keyed=keyed)
+                prefix = None if self.config.all_domains else zenoh_prefix(self.config.g)
+                return pubsub.subscribe_all(self._on_message, keyed=keyed, prefix=prefix)
             return pubsub.subscribe_all(self._on_message)
 
         if not isinstance(pubsub, Zenoh):

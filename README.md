@@ -20,6 +20,7 @@
 
 [Docs](https://docs.dimensional.org) •
 [Research](https://research.dimensional.org/) •
+[Demos](https://demos.dimensional.org/archive) •
 [Hardware](#hardware) •
 [Installation](#installation) •
 [Agent CLI & MCP](#agent-cli-and-mcp) •
@@ -183,18 +184,18 @@ Activate the environment using the command printed by the installer, then run:
 
 ```bash
 # Replay a recorded quadruped session (no hardware needed)
-# NOTE: First run will show a black rerun window while ~75 MB downloads from LFS
+# NOTE: First run will show a black rerun window while ~75 MB of data downloads
 dimos --replay run unitree-go2
 ```
 
 ```bash
 # The installer's default extras include simulation support.
-# Run quadruped in MuJoCo simulation
+# Run Go2 mapping and navigation in MuJoCo without ROS
 dimos --simulation run unitree-go2
-
-# Run humanoid in simulation
-dimos --simulation run unitree-g1
 ```
+
+For G1 simulation, run `dimos list`. If you see `unitree-g1-sim` (dimOS 0.0.16.post1), use `dimos --simulation run unitree-g1-sim`. On `main`, use `dimos --simulation run unitree-g1`.
+See [Viewer Backends](docs/usage/visualization.md) to open Rerun in a browser or turn it off.
 
 ```bash
 # Control a real robot (Unitree quadruped over WebRTC)
@@ -207,9 +208,9 @@ dimos run unitree-go2
 | Run command | What it does |
 |-------------|-------------|
 | `dimos --replay run unitree-go2` | Quadruped navigation replay — SLAM, costmap, A* planning |
-| `dimos --replay --replay-db go2_bigoffice run unitree-go2-memory` | Quadruped temporal memory replay |
+| `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2-memory` | Quadruped temporal memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped agentic + MCP server in simulation |
-| `dimos --simulation run unitree-g1` | Humanoid in MuJoCo simulation |
+| `dimos --simulation run unitree-g1` | G1 in MuJoCo on `main` ([choose the blueprint for your version](docs/quickstart.md#simulation-mujoco)) |
 | `dimos --replay run drone-basic` | Drone video + telemetry replay (requires `dimos[drone]` extra) |
 | `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay, requires `dimos[drone]` extra) |
 | `dimos run demo-camera` | Webcam demo — no hardware needed |
@@ -235,6 +236,10 @@ dimos stop                                # Shut down
 ```
 
 > Full CLI reference: [docs/usage/cli.md](docs/usage/cli.md)
+>
+> Connect a coding agent (Claude Code, Codex, Cursor, …): [dimos/agents/mcp/README.md](dimos/agents/mcp/README.md)
+
+<!-- mcp-name: io.github.dimensionalOS/dimos -->
 
 # dimTELE: Remote Teleop
 
