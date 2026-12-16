@@ -112,19 +112,39 @@ class M20ControllerClient(M20ControllerApi, Module):
         super().start()
         # the run's inputs go to the service, the service's outputs come into the run
         for name in inputs:
-            stream = getattr(self, name)
-            self.register_disposable(Disposable(stream.subscribe(self._service[name].publish)))
+            self._bridge(self._run_transport(name), self._service[name])
         for name in outputs:
-            out = getattr(self, name)
-            self.register_disposable(Disposable(self._service[name].subscribe(out.publish)))
+            self._bridge(self._service[name], self._run_transport(name))
 
     @rpc
     def stop(self) -> None:
         # stop: a zero velocity; the service keeps the robot as it is
         self._send("cmd_vel", Twist.zero())
+        super().stop()
         for transport in self._service.values():
             transport.stop()
-        super().stop()
+
+    def _run_transport(self, port: str) -> ZenohTransport[Any]:
+        transport = getattr(self, port).transport
+        if not isinstance(transport, ZenohTransport):
+            raise TypeError(f"M20ControllerClient: {port} needs a zenoh transport (the service's)")
+        return transport
+
+    def _bridge(self, source: ZenohTransport[Any], target: ZenohTransport[Any]) -> None:
+        """Every sample on source's key onto target's as its bytes (joint_state and tf are 1 kHz: no decoding)."""
+        source.start()
+        target.start()
+        qos = target.topic.qos.publisher_kwargs() if target.topic.qos is not None else {}
+        publisher = target.zenoh.session.declare_publisher(target.channel, **qos)
+        subscriber = source.zenoh.session.declare_subscriber(
+            source.channel, lambda sample: publisher.put(sample.payload)
+        )
+
+        def undeclare() -> None:
+            subscriber.undeclare()
+            publisher.undeclare()
+
+        self.register_disposable(Disposable(undeclare))
 
     def _can_sequence(self, what: str) -> bool:
         return True
@@ -136,7 +156,7 @@ class M20ControllerClient(M20ControllerApi, Module):
         return self._service[port].subscribe(callback)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Write the m20-controller service's launch line (launch.json)."
     )
@@ -157,16 +177,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--zenoh-connect", default="tcp/127.0.0.1:7447", help="the board's zenoh router"
     )
-    args = parser.parse_args(argv)
-    global_config.update(zenoh_mode="client", zenoh_connect=args.zenoh_connect, zenoh_domain="")
-    config = M20ControllerConfig(
+    return parser
+
+
+def launch_config(argv: list[str] | None = None) -> M20ControllerConfig:
+    """The service's controller config from install.sh's arguments."""
+    args = _parser().parse_args(argv)
+    return M20ControllerConfig(
         policy=True,
         allow_gains=args.allow_gains,
         policy_dir=args.policy_dir,
         controller_config=args.controller_config,
         command_timeout_s=args.command_timeout_s,
     )
-    sys.stdout.write(launch_line(config) + "\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    global_config.update(zenoh_mode="client", zenoh_connect=args.zenoh_connect, zenoh_domain="")
+    sys.stdout.write(launch_line(launch_config(argv)) + "\n")
     return 0
 
 

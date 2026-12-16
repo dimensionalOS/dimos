@@ -1,7 +1,8 @@
 # The M20 controller on AOS like rl_deploy.service: holds the robot whether or not a run is up (install.sh installs it).
 [Unit]
 Description=M20 controller (dimos pure-Rust rl_deploy replacement)
-After=network-online.target dimos-host-router.service
+# the zenoh router it connects to: AOS's Host
+After=network-online.target dimos-host.service dimos-host-router.service
 Conflicts=rl_deploy.service
 
 [Service]
