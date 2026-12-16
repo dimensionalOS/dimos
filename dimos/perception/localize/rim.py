@@ -171,13 +171,13 @@ class RimTracker:
         self.last: Array | None = None
         self.stamp: float | None = None
 
-    def _acquire(self, points: Cloud, camera: Array) -> Array:
+    def _acquire(self, points: Cloud, camera: Array, *, band: float = 0.016) -> Array:
         """Search visible worktops without a seed pose, known pixel or designated pickup coordinate."""
         candidates = []
         length, width, height = self.size
         for support in self.surfaces:
             inside = _inside(points, support)
-            mask = inside & (abs(points[:, :, 2] - support.height - height) < 0.016)
+            mask = inside & (abs(points[:, :, 2] - support.height - height) < band)
             _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
             for i, (left, top, w, h, area) in enumerate(stats[1:], start=1):
                 if area < 80:
@@ -195,6 +195,11 @@ class RimTracker:
                 guess[:3, :3] = Rotation.from_euler("z", yaw).as_matrix()
                 guess[:3, 3] = (x, y, z)
                 candidates.append(guess)
+        if not candidates and band > 0.004:
+            # At a grazing view a standing item can touch the lip in the
+            # image. Separate it on the measured plane and re-run the same
+            # dimensions, uniqueness and full 3D rim checks.
+            return self._acquire(points, camera, band=0.004)
         if len(candidates) != 1:
             raise ValueError(
                 f"Expected one open container on a visible worktop, found {len(candidates)}"
@@ -238,12 +243,8 @@ class RimTracker:
         delta[:3, 3] = basis @ np.array([*xy, offset - height]) + [0.0, 0.0, height]
         return prior @ delta
 
-    def observe(self, depth: Image, camera: Transform) -> tuple[Transform, float | None]:
-        """Return the base-centred container pose and the visible worktop height in map coordinates."""
-        if depth.frame_id != camera.child_frame_id or abs(depth.ts - camera.ts) > 0.001:
-            raise ValueError("Depth and camera pose must have the same optical frame and capture")
-        if not np.isfinite(depth.ts) or (self.stamp is not None and depth.ts <= self.stamp):
-            raise ValueError("Depth timestamps must increase")
+    def backproject(self, depth: Image) -> Cloud:
+        """Return the calibrated optical XYZ image used by this tracker, with zero holes."""
         if depth.format not in (ImageFormat.DEPTH16, ImageFormat.DEPTH) or depth.data.shape != (
             self.lens.height,
             self.lens.width,
@@ -255,7 +256,16 @@ class RimTracker:
         valid = np.isfinite(z) & (z > 0)
         z -= self.depth_bias_m
         z[~valid | (z <= 0)] = 0
-        points = self.rays * z[..., None]
+        return self.rays * z[..., None]
+
+    def observe(self, depth: Image, camera: Transform) -> tuple[Transform, float | None]:
+        """Return the base-centred container pose and the visible worktop height in map coordinates."""
+        if depth.frame_id != camera.child_frame_id or abs(depth.ts - camera.ts) > 0.001:
+            raise ValueError("Depth and camera pose must have the same optical frame and capture")
+        if not np.isfinite(depth.ts) or (self.stamp is not None and depth.ts <= self.stamp):
+            raise ValueError("Depth timestamps must increase")
+        points = self.backproject(depth)
+        z = points[..., 2]
         pose = camera.to_matrix()
         if not np.isfinite(pose).all():
             raise ValueError("Invalid camera pose")

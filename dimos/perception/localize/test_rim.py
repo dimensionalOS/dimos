@@ -72,6 +72,16 @@ def test_locates_a_moved_rim_from_depth_and_measures_support(noise: bool) -> Non
         assert abs(Rotation.from_quat(tuple(pose.rotation)).as_euler("xyz")[2] - 0.08) < 0.02
 
 
+def test_level_rim_is_separate_from_a_touching_depth_silhouette() -> None:
+    tracker = RimTracker(LENS, SIZE, [BENCH])
+    image, camera = capture(centers=(0.0,), yaw=0)
+    # A shoulder 10 mm below the rim merges with it in the wide height slice.
+    image.data[190:235, 414:458] = 0.57
+    pose, support = tracker.observe(image, camera)
+    np.testing.assert_allclose(tuple(pose.translation), [0.0, 0.04, 0.73], atol=0.003)
+    assert support == pytest.approx(BENCH.height, abs=0.001)
+
+
 def test_rejects_occlusion_ambiguous_instances_and_solid_tops() -> None:
     tracker = RimTracker(LENS, SIZE, [BENCH])
     with pytest.raises(ValueError, match="found 2"):
