@@ -11,16 +11,16 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-//! Each camera captured straight off its V4L2 device as MJPEG and hardware-encoded to H.264, published as
+//! The camera captured straight off its V4L2 device as MJPEG and hardware-encoded to H.264, published as
 //! `CompressedVideo` (`h264`) — the direct path that replaces the vendor's RTSP server (a `gst-launch` pipeline into
 //! `mediamtx`). Encoding H.264 at the source means the Desktop gateway passes it through to every browser instead of
 //! decoding the vendor's H.265 and re-encoding H.264, which freed the robot's big cores for navigation.
 //!
 //! Two ways to do the Rockchip hardware work (JPEG decode → H.264 encode), picked by `Encode::encoder`:
 //! - `Encoder::Rust` (the default): in this process, through the `rockchip-h264` crate (the RK3588's JPEG decoder and VEPU580 driven
-//!   straight through `/dev/mpp_service`), one blocking thread per camera capturing V4L2 MJPEG and producing one
+//!   straight through `/dev/mpp_service`), a blocking thread capturing V4L2 MJPEG and producing one
 //!   access unit per frame.
-//! - `Encoder::Gstreamer` (opt-in fallback): a `gst-launch-1.0` pipeline per camera (`mppjpegdec` → `mpph264enc`) writing an Annex-B
+//! - `Encoder::Gstreamer` (opt-in fallback): a `gst-launch-1.0` pipeline (`mppjpegdec` → `mpph264enc`) writing an Annex-B
 //!   byte stream to its stdout, split back into access units here. The vendor plugin on AOS leaks a dmabuf fd per
 //!   frame (~510k fds and 2.6 fps after a day), which is why the Rust path exists.
 //!
@@ -54,7 +54,7 @@ pub struct Camera {
     pub camera_info: CameraInfo,
 }
 
-/// How the pipeline captures and encodes each camera.
+/// How the pipeline captures and encodes the camera.
 #[derive(Clone)]
 pub struct Encode {
     pub width: u32,

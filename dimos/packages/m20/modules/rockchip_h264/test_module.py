@@ -29,8 +29,8 @@ import pytest
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.hardware_module import HardwareModuleConfig
 from dimos.packages.m20.modules.rockchip_h264.module import (
-    M20RockchipH264Cameras,
-    M20RockchipH264CamerasConfig,
+    RockchipH264Camera,
+    RockchipH264CameraConfig,
 )
 
 _RUST = Path(__file__).parent / "rust"
@@ -39,15 +39,15 @@ _RUST = Path(__file__).parent / "rust"
 def _config_fields() -> set[str]:
     # A HardwareModule's USD and frames cross in the launch's tf and hardware sections, not its config.
     return (
-        set(M20RockchipH264CamerasConfig.model_fields)
+        set(RockchipH264CameraConfig.model_fields)
         - set(NativeModuleConfig.model_fields)
         - set(HardwareModuleConfig.model_fields)
     )
 
 
 def test_config_dict_is_the_camera_config() -> None:
-    config = M20RockchipH264CamerasConfig().to_config_dict()
-    launched = M20RockchipH264Cameras._launch_section_fields()
+    config = RockchipH264CameraConfig().to_config_dict()
+    launched = RockchipH264Camera._launch_section_fields()
     wire = json.loads(json.dumps({k: v for k, v in config.items() if k not in launched}))
     assert set(wire) == _config_fields()
 
@@ -66,14 +66,14 @@ def test_rust_struct_has_every_config_key() -> None:
 def test_ports_match_registry() -> None:
     ports = {
         name
-        for name, hint in M20RockchipH264Cameras.__annotations__.items()
+        for name, hint in RockchipH264Camera.__annotations__.items()
         if "Out[" in str(hint) or "In[" in str(hint)
     }
     manifest = tomllib.loads((_RUST / "Cargo.toml").read_text())
-    registry = manifest["package"]["metadata"]["dimos"]["module"]["m20_rockchip_h264_cameras"]
+    registry = manifest["package"]["metadata"]["dimos"]["module"]["rockchip_h264_camera"]
     assert set(registry["outputs"]) | set(registry.get("inputs", {})) == ports
 
 
 def test_frame_id_is_refused() -> None:
     with pytest.raises(ValidationError, match="tf_frames_local"):
-        M20RockchipH264CamerasConfig(frame_id="front_camera_optical")
+        RockchipH264CameraConfig(frame_id="camera_optical")

@@ -1869,8 +1869,17 @@ def Xform "M20" (
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
         }
 
-        def Xform "cameras"
+        def Xform "front_camera"
         {
+            double3 xformOp:translate = (0.37646, 0, 0.03738)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "rear_camera"
+        {
+            quatf xformOp:orient = (0, 0, 0, 1)
+            double3 xformOp:translate = (-0.37646, 0, 0.03738)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
         }
 
         def Xform "imu"

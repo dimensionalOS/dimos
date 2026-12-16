@@ -11,8 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-//! A front and a rear V4L2 camera on a Rockchip RK3588 relayed as H.264 `CompressedVideo`, every frame (optionally deskewed), with
-//! a CameraInfo describing what each stream actually sends.
+//! One V4L2 camera on a Rockchip RK3588 relayed as H.264 `CompressedVideo`, every frame (optionally deskewed), with
+//! a CameraInfo describing what the stream actually sends; one camera per process, knowing nothing of any other camera.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,9 +67,8 @@ fn valid_lens(config: &Config) -> Result<(), validator::ValidationError> {
 #[derive(Clone)]
 #[validate(schema(function = "valid_lens"))]
 pub struct Config {
-    /// V4L2 device nodes of the two cameras (MJPEG off the vendor AOS board)
-    front_device: String,
-    rear_device: String,
+    /// V4L2 device node of the camera (MJPEG), e.g. /dev/video0
+    device: String,
     /// capture + encode: the pipeline forces these caps and the Rockchip H.264 encoder's bitrate and GOP
     #[validate(range(min = 1))]
     width: i64,
@@ -81,7 +80,7 @@ pub struct Config {
     bitrate_bps: i64,
     #[validate(range(min = 1, max = 600))]
     gop: i64,
-    /// `rust` (in-process, the rockchip-h264 crate) or `gstreamer` (a gst-launch child per camera)
+    /// `rust` (in-process, the rockchip-h264 crate) or `gstreamer` (a gst-launch child)
     #[validate(custom(function = "valid_encoder"))]
     encoder: String,
     /// Focal length calibrated at `focal_length_width_px` wide, scaled to each stream's width.
@@ -115,7 +114,7 @@ pub struct Config {
     /// Seconds without an answer or a frame before the stream is dropped and reopened.
     #[validate(range(min = 0.1, max = 60.0))]
     stall_timeout_s: f64,
-    /// Seconds between the per-camera fps / keyframe / bitrate log lines.
+    /// Seconds between the camera's fps / keyframe / bitrate log lines.
     #[validate(range(min = 0.1, max = 3600.0))]
     stats_period_s: f64,
     /// Seconds of frames held for a slow publish before new ones are dropped.
@@ -143,16 +142,12 @@ pub struct Config {
 
 #[derive(Module)]
 #[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE), setup = start)]
-pub struct RockchipH264Cameras {
+pub struct RockchipH264Camera {
     #[output(encode = CompressedVideo::encode)]
-    front_camera: Output<CompressedVideo>,
-    #[output(encode = CompressedVideo::encode)]
-    rear_camera: Output<CompressedVideo>,
+    video: Output<CompressedVideo>,
     #[output(encode = CameraInfo::encode)]
-    front_camera_info: Output<CameraInfo>,
-    #[output(encode = CameraInfo::encode)]
-    rear_camera_info: Output<CameraInfo>,
-    // Its USD's frame ids by role: front_camera_optical and rear_camera_optical.
+    camera_info: Output<CameraInfo>,
+    // Its USD's frame ids by role: camera_optical.
     #[frames]
     frames: Frames,
 
@@ -202,7 +197,7 @@ impl Config {
     }
 }
 
-impl RockchipH264Cameras {
+impl RockchipH264Camera {
     async fn start(&mut self) {
         let config = self.config.clone();
         let encoder = config.encoder.parse().unwrap_or(Encoder::Rust);
@@ -230,27 +225,20 @@ impl RockchipH264Cameras {
                 )
             }),
         };
-        let front = Arc::new(Camera {
-            name: "front_camera".into(),
-            device: config.front_device.clone(),
-            frame_id: frame(&self.frames, "front_camera_optical"),
-            video: self.front_camera.clone(),
-            info: self.front_camera_info.clone(),
-            camera_info: config.camera_info(&frame(&self.frames, "front_camera_optical")),
-        });
-        let rear = Arc::new(Camera {
-            name: "rear_camera".into(),
-            device: config.rear_device.clone(),
-            frame_id: frame(&self.frames, "rear_camera_optical"),
-            video: self.rear_camera.clone(),
-            info: self.rear_camera_info.clone(),
-            camera_info: config.camera_info(&frame(&self.frames, "rear_camera_optical")),
+        let optical = frame(&self.frames, "camera_optical");
+        // logged by its optical frame, which names its mount (front_camera/camera_optical)
+        let camera = Arc::new(Camera {
+            name: optical.clone(),
+            device: config.device.clone(),
+            frame_id: optical.clone(),
+            video: self.video.clone(),
+            info: self.camera_info.clone(),
+            camera_info: config.camera_info(&optical),
         });
         let retry = Duration::from_secs_f64(config.retry_s);
         let stall = Duration::from_secs_f64(config.stall_timeout_s);
         let stats = Duration::from_secs_f64(config.stats_period_s);
-        tokio::spawn(relay(front, encode.clone(), retry, stall, stats));
-        tokio::spawn(relay(rear, encode, retry, stall, stats));
+        tokio::spawn(relay(camera, encode, retry, stall, stats));
     }
 }
 

@@ -28,7 +28,7 @@ HARDWARE_USDS = [
     pytest.param(M20_USD, marks=needs_m20_meshes),
     "dimos/packages/m20/modules/airy/assets/airy.usda",
     "dimos/packages/m20/modules/yesense/assets/yesense.usda",
-    "dimos/packages/m20/modules/rockchip_h264/assets/rockchip_h264_cameras.usda",
+    "dimos/packages/m20/modules/rockchip_h264/assets/rockchip_h264_camera.usda",
     "dimos/packages/sim2/modules/livox/assets/mid360.usda",
 ]
 

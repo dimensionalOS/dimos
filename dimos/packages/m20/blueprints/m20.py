@@ -74,8 +74,8 @@ from dimos.packages.m20.modules.controller.module import M20Controller
 from dimos.packages.m20.modules.controller.sim import M20ControllerSim
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
-from dimos.packages.m20.modules.rockchip_h264.module import M20RockchipH264Cameras
-from dimos.packages.m20.modules.rockchip_h264.sim import M20RockchipH264CamerasSim
+from dimos.packages.m20.modules.rockchip_h264.module import RockchipH264Camera
+from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CameraSim
 from dimos.packages.m20.modules.yesense.module import M20YesenseImu
 from dimos.packages.m20.modules.yesense.sim import M20YesenseImuSim
 from dimos.packages.m20.utils.constants import constants
@@ -326,6 +326,21 @@ def _airy(
     )
 
 
+def _camera(mount: Mount, device: str) -> Blueprint:
+    """The camera on ``device`` on its own mount at full 1080p30, onto the topics named after the mount (front_camera and front_camera_info); bitrate is the 720p 4 Mb/s times the pixel ratio."""
+    topic = mount.name
+    return _mounted(
+        RockchipH264Camera,
+        mount,
+        {topic, f"{topic}_info"},
+        [("video", topic), ("camera_info", f"{topic}_info")],
+        device=device,
+        width=1920,
+        height=1080,
+        bitrate_bps=9_000_000,
+    )
+
+
 # the Airys' sweeps' frames, which dimSLAM, the dock detector, relocalization and the ctrlmcu tell them apart by
 _LIDAR_FRAMES = {
     side: airy_frame(getattr(M20_MOUNTS, f"{side}_lidar")) for side in ("front", "rear")
@@ -391,15 +406,9 @@ _m20_real = autoconnect(
         # samples rotated into the imu mount's axes (base_link's), as yesense_node does: the mount holds it unturned
         mount_rpy_rad=tuple(math.radians(degrees) for degrees in constants.imu_mount_rpy_deg),
     ).hosted(tags=AOS),
-    # AOS's two cameras at full 1080p30, on the controller's cameras mount; bitrate is the 720p 4 Mb/s times the pixel ratio
-    _mounted(
-        M20RockchipH264Cameras,
-        M20_MOUNTS.cameras,
-        {"front_camera", "rear_camera", "front_camera_info", "rear_camera_info"},
-        width=1920,
-        height=1080,
-        bitrate_bps=9_000_000,
-    ).hosted(tags=AOS),
+    # AOS's two cameras, each on its own controller mount
+    _camera(M20_MOUNTS.front_camera, "/dev/video0").hosted(tags=AOS),
+    _camera(M20_MOUNTS.rear_camera, "/dev/video2").hosted(tags=AOS),
     # the body MCU (power, fans, lights) on AOS's /dev/ttyS3 in ctrlmcu_node's place, and the Airys' power cycles
     M20CtrlMcu.blueprint(
         allow_power=True,
@@ -461,6 +470,23 @@ def _airy_sim(mount: Mount) -> Blueprint:
     )
 
 
+def _camera_sim(mount: Mount) -> Blueprint:
+    """One camera's twin onto the topics _camera puts the real one on, at a sim's pace: two rendered 1080p30 streams would starve the physics of a laptop."""
+    topic = mount.name
+    return on_mount(
+        RockchipH264CameraSim.blueprint(
+            attached_to=mount.name, width=640, height=360, fps=10
+        ).remappings(
+            [
+                (RockchipH264CameraSim, "video", topic),
+                (RockchipH264CameraSim, "camera_info", f"{topic}_info"),
+            ]
+        ),
+        mount,
+        shared={topic, f"{topic}_info"},
+    )
+
+
 def _controller_sim(slam_frame: str) -> Blueprint:
     """The controller's twin on the spawn point (the M20's body and its walking policy on the Yesense twin's imu), its map frame on the mount and a SLAM module estimating map -> ``slam_frame``."""
     return M20ControllerSim.blueprint(
@@ -510,14 +536,8 @@ _m20_sim = autoconnect(
                 M20_MOUNTS.imu,
                 shared={"imu", "imu_rpy"},
             ),
-            # the camera pair's twin at a sim's pace: two rendered 1080p30 streams would starve the physics of a laptop
-            on_mount(
-                M20RockchipH264CamerasSim.blueprint(
-                    attached_to=M20_MOUNTS.cameras.name, width=640, height=360, fps=10
-                ),
-                M20_MOUNTS.cameras,
-                shared={"front_camera", "rear_camera", "front_camera_info", "rear_camera_info"},
-            ),
+            _camera_sim(M20_MOUNTS.front_camera),
+            _camera_sim(M20_MOUNTS.rear_camera),
             M20CtrlMcuSim.blueprint(),
         ),
         _SPAWN,

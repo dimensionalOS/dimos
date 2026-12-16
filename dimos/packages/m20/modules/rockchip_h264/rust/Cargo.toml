@@ -1,27 +1,25 @@
 [package]
-name = "dimos-m20-rockchip-h264-cameras"
+name = "dimos-rockchip-h264-camera"
 version = "0.1.0"
 edition = "2021"
-description = "The M20's camera pair as a dimos hardware module: a front and a rear V4L2 camera on a Rockchip RK3588, hardware-encoded to H.264 CompressedVideo, every frame"
+description = "A V4L2 camera on a Rockchip RK3588 as a dimos hardware module (one camera per process, its device and lens configured), hardware-encoded to H.264 CompressedVideo, every frame"
 license = "Apache-2.0"
 
 [lib]
-name = "m20_rockchip_h264_cameras"
+name = "rockchip_h264_camera"
 path = "src/lib.rs"
 
 [[bin]]
-name = "m20_rockchip_h264_cameras"
-path = "src/bin/m20_rockchip_h264_cameras.rs"
+name = "rockchip_h264_camera"
+path = "src/bin/rockchip_h264_camera.rs"
 
-[package.metadata.dimos.module.m20_rockchip_h264_cameras]
-path = "m20_rockchip_h264_cameras::module::RockchipH264Cameras"
-python = "dimos.packages.m20.modules.rockchip_h264.module:M20RockchipH264Cameras"
+[package.metadata.dimos.module.rockchip_h264_camera]
+path = "rockchip_h264_camera::module::RockchipH264Camera"
+python = "dimos.packages.m20.modules.rockchip_h264.module:RockchipH264Camera"
 
-[package.metadata.dimos.module.m20_rockchip_h264_cameras.outputs]
-front_camera = "foxglove_msgs.CompressedVideo"
-rear_camera = "foxglove_msgs.CompressedVideo"
-front_camera_info = "sensor_msgs.CameraInfo"
-rear_camera_info = "sensor_msgs.CameraInfo"
+[package.metadata.dimos.module.rockchip_h264_camera.outputs]
+video = "foxglove_msgs.CompressedVideo"
+camera_info = "sensor_msgs.CameraInfo"
 
 [dependencies]
 dimos-hardware-loader = { workspace = true }

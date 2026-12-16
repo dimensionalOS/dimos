@@ -25,9 +25,9 @@
     )
 )]
 
-use m20_rockchip_h264_cameras::module::RockchipH264Cameras;
+use rockchip_h264_camera::module::RockchipH264Camera;
 
 #[tokio::main]
 async fn main() {
-    dimos_module::run_with_transport::<RockchipH264Cameras>().await;
+    dimos_module::run_with_transport::<RockchipH264Camera>().await;
 }

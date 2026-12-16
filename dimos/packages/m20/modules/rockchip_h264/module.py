@@ -12,9 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A front and a rear camera on a Rockchip RK3588, captured off V4L2 (MJPEG) and hardware-encoded to H.264, every frame, by the native ``m20_rockchip_h264_cameras`` module (on the M20, the direct path that replaces the vendor RTSP server).
+"""One camera on a Rockchip RK3588, captured off its V4L2 device (MJPEG) and hardware-encoded to H.264, every frame, by the native ``rockchip_h264_camera`` module (on the M20, one per camera on its own mount: the direct path that replaces the vendor RTSP server).
 
-Each ``CompressedVideo`` is one H.264 Annex-B access unit, so a stream holds P-frames and decodes only
+Each ``CompressedVideo`` is one H.264 Annex-B access unit, so the stream holds P-frames and decodes only
 in order. The SPS/PPS go in front of every keyframe, so a late
 subscriber starts decoding at the next keyframe, about a GOP away. A lost message corrupts the picture
 until the next keyframe, so these topics keep zenoh's reliable delivery rather than ``QOS_LATEST_WINS``.
@@ -34,25 +34,24 @@ from dimos.core.stream import Out
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.packages.m20.modules.rockchip_h264.frames import CAMERAS_FRAMES, CAMERAS_USD_PATH
+from dimos.packages.m20.modules.rockchip_h264.frames import CAMERA_FRAMES, CAMERA_USD_PATH
 from dimos.robot.assets.model import UsdModel
 
 
-class M20RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
+class RockchipH264CameraConfig(NativeModuleConfig, HardwareModuleConfig):
     source_dir: str | None = "dimos/packages/m20/modules/rockchip_h264/rust"
-    executable: str = "result/bin/m20_rockchip_h264_cameras"
+    executable: str = "result/bin/rockchip_h264_camera"
     build_command: str | None = (
-        "nix build -L -f ../../../../../../native/rust dimos-m20-rockchip-h264-cameras"
+        "nix build -L -f ../../../../../../native/rust dimos-rockchip-h264-camera"
     )
-    # Both cameras where the M20 holds them, on the one mount the pair sits on.
-    usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(CAMERAS_USD_PATH))
-    # The optical frames (z forward, x right, y down) each camera's video and CameraInfo are in, by role, as its sim twin names them.
-    tf_frames_local: dict[str, str] = Field(default_factory=lambda: dict(CAMERAS_FRAMES))
+    # The camera, centered on the mount it sits on, looking along the mount's x.
+    usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(CAMERA_USD_PATH))
+    # The optical frame (z forward, x right, y down) the video and CameraInfo are in, by role, as its sim twin names it.
+    tf_frames_local: dict[str, str] = Field(default_factory=lambda: dict(CAMERA_FRAMES))
     stdin_config: bool = True
 
-    # V4L2 device nodes of the two cameras (MJPEG)
-    front_device: str = "/dev/video0"
-    rear_device: str = "/dev/video2"
+    # V4L2 device node of the camera (MJPEG)
+    device: str = "/dev/video0"
     # capture + encode: the pipeline forces these caps and the Rockchip H.264 encoder's bitrate and GOP
     width: int = Field(default=1280, ge=1)
     height: int = Field(default=720, ge=1)
@@ -64,7 +63,7 @@ class M20RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
     # The lenses' focal length at focal_length_width_px wide, scaled to each stream's width.
     focal_length_px: float = Field(default=607.0, gt=0.0)
     focal_length_width_px: int = Field(default=1280, ge=1)
-    # CameraInfo distortion model (uncalibrated; a plumb-line fit to one rear frame gave equidistant, focal 486 px at 1280 wide, k1..k4 = 0).
+    # CameraInfo distortion model (uncalibrated; a plumb-line fit to one frame of an M20 camera gave equidistant, focal 486 px at 1280 wide, k1..k4 = 0).
     distortion_model: Literal[
         "plumb_bob", "rational_polynomial", "equidistant", "fisheye", "kannala_brandt"
     ] = "plumb_bob"
@@ -82,7 +81,7 @@ class M20RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
     retry_s: float = Field(default=2.0, ge=0.1, le=60.0)
     # Without an answer or a frame for this long, the stream is dropped and reopened.
     stall_timeout_s: float = Field(default=2.0, ge=0.1, le=60.0)
-    # Period of the per-camera fps / keyframe / bitrate log line.
+    # Period of the camera's fps / keyframe / bitrate log line.
     stats_period_s: float = Field(default=10.0, ge=0.1, le=3600.0)
     # Seconds of frames held while a publish is slow, then new ones are dropped; longer rides out longer hiccups.
     queued_s: float = Field(default=2.0, ge=0.0, le=60.0)
@@ -104,23 +103,21 @@ class M20RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
     def _refuse_frame_id(cls, value: str | None) -> str | None:
         if value:
             raise ValueError(
-                "the cameras stamp their video and CameraInfo with their USD's optical frames "
-                "(tf_frames_local), so frame_id (which nothing reads) is refused; mount them "
-                "(M20RockchipH264Cameras.attach) instead"
+                "the camera stamps its video and CameraInfo with its USD's optical frame "
+                "(tf_frames_local), so frame_id (which nothing reads) is refused; mount it "
+                "(RockchipH264Camera.attach) instead"
             )
         return value
 
 
-class M20RockchipH264Cameras(NativeModule, HardwareModule):
-    """Both cameras as H.264 ``CompressedVideo`` (direct V4L2 capture), every frame."""
+class RockchipH264Camera(NativeModule, HardwareModule):
+    """One camera as H.264 ``CompressedVideo`` (direct V4L2 capture of ``device``), every frame, with its CameraInfo."""
 
-    config: M20RockchipH264CamerasConfig
+    config: RockchipH264CameraConfig
 
-    front_camera: Out[CompressedVideo]
-    rear_camera: Out[CompressedVideo]
-    front_camera_info: Out[CameraInfo]
-    rear_camera_info: Out[CameraInfo]
+    video: Out[CompressedVideo]
+    camera_info: Out[CameraInfo]
 
 
 if TYPE_CHECKING:
-    M20RockchipH264Cameras()
+    RockchipH264Camera()

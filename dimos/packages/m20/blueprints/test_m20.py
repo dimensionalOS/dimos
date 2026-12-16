@@ -34,7 +34,7 @@ from dimos.core.coordination.module_coordinator import stream_name_types, verify
 from dimos.core.domain_id import default_domain_id
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
-from dimos.hardware.hardware_module import HardwareModule
+from dimos.hardware.hardware_module import HardwareModule, Mount
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
 from dimos.mapping.dim_slam.dim_slam import DimSlam
@@ -61,10 +61,10 @@ from dimos.packages.m20.modules.controller.sim import M20ControllerSim
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
 from dimos.packages.m20.modules.rockchip_h264.module import (
-    M20RockchipH264Cameras,
-    M20RockchipH264CamerasConfig,
+    RockchipH264Camera,
+    RockchipH264CameraConfig,
 )
-from dimos.packages.m20.modules.rockchip_h264.sim import M20RockchipH264CamerasSim
+from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CameraSim
 from dimos.packages.m20.modules.yesense.module import M20YesenseImu, M20YesenseImuConfig
 from dimos.packages.m20.modules.yesense.sim import M20YesenseImuSim
 from dimos.packages.m20.utils.constants import constants
@@ -90,7 +90,8 @@ _HOSTS = (
 _AOS_DRIVERS = {
     "m20controller",
     "imu/m20yesenseimu",
-    "cameras/m20rockchiph264cameras",
+    "front_camera/rockchiph264camera",
+    "rear_camera/rockchiph264camera",
     "m20ctrlmcu",
 }
 # one driver per Airy reads the multicast on NOS, dimSLAM and the dock detector beside them on the same raw sweeps
@@ -318,16 +319,26 @@ def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars()
     assert m20_atoms["premapmodule"].kwargs["attempt_after_frames"] == []
 
 
-def test_the_cameras_get_the_m20s_devices_mount_and_focal_length() -> None:
-    (atom,) = (a for a in _solid().active_blueprints if a.name == "cameras/m20rockchiph264cameras")
-    config = M20RockchipH264CamerasConfig(**{**atom.kwargs, "instance_name": atom.name})
-    assert (config.front_device, config.rear_device) == ("/dev/video0", "/dev/video2")
-    # the pair on the controller's cameras mount, each optical frame under it
-    assert config.attached_to == M20_MOUNTS.cameras.name
-    frames = M20RockchipH264Cameras.frame_ids_of(atom)
-    assert (frames["front_camera_optical"], frames["rear_camera_optical"]) == (
-        "cameras/front_camera_optical",
-        "cameras/rear_camera_optical",
+@pytest.mark.parametrize(
+    ("mount", "device"),
+    [(M20_MOUNTS.front_camera, "/dev/video0"), (M20_MOUNTS.rear_camera, "/dev/video2")],
+)
+def test_each_camera_gets_its_device_its_own_mount_topics_and_focal_length(
+    mount: Mount, device: str
+) -> None:
+    blueprint = _solid()
+    name = f"{mount.name}/rockchiph264camera"
+    (atom,) = (a for a in blueprint.active_blueprints if a.name == name)
+    config = RockchipH264CameraConfig(**{**atom.kwargs, "instance_name": atom.name})
+    assert config.device == device
+    # on its own controller mount, its optical frame under it
+    assert config.attached_to == mount.name
+    assert RockchipH264Camera.frame_ids_of(atom)["camera_optical"] == f"{mount.name}/camera_optical"
+    # onto the topics the robot's consumers read, named after the mount
+    remapped = _remappings(blueprint, name)
+    assert (remapped[(name, "video")], remapped[(name, "camera_info")]) == (
+        mount.name,
+        f"{mount.name}_info",
     )
     assert config.focal_length_px == 607.0
     assert (config.width, config.height, config.fps, config.bitrate_bps, config.deskew) == (
@@ -384,7 +395,7 @@ def test_each_real_hardware_module_has_one_twin_named_after_it() -> None:
         M20Airy: M20AirySim,
         M20YesenseImu: M20YesenseImuSim,
         M20CtrlMcu: M20CtrlMcuSim,
-        M20RockchipH264Cameras: M20RockchipH264CamerasSim,
+        RockchipH264Camera: RockchipH264CameraSim,
     }
     real = [a.module for a in _REAL.active_blueprints]
     sim = [a.module for a in _SIM.active_blueprints]
@@ -640,7 +651,8 @@ _SENSOR_TWINS = (
     (M20Airy, M20AirySim, M20_MOUNTS.front_lidar),
     (M20Airy, M20AirySim, M20_MOUNTS.rear_lidar),
     (M20YesenseImu, M20YesenseImuSim, M20_MOUNTS.imu),
-    (M20RockchipH264Cameras, M20RockchipH264CamerasSim, M20_MOUNTS.cameras),
+    (RockchipH264Camera, RockchipH264CameraSim, M20_MOUNTS.front_camera),
+    (RockchipH264Camera, RockchipH264CameraSim, M20_MOUNTS.rear_camera),
 )
 
 

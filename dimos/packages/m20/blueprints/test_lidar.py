@@ -30,7 +30,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.packages.m20.blueprints.m20 import m20
 from dimos.packages.m20.modules.airy.frames import AIRY_USD_PATH
 from dimos.packages.m20.modules.airy.module import M20Airy, M20AiryConfig
-from dimos.packages.m20.modules.rockchip_h264.frames import CAMERAS_FRAMES, CAMERAS_USD_PATH
+from dimos.packages.m20.modules.rockchip_h264.frames import CAMERA_FRAMES, CAMERA_USD_PATH
 from dimos.packages.m20.utils.usd import (
     M20_BODY,
     M20_MOUNTS,
@@ -166,15 +166,16 @@ def test_the_imu_mount_holds_the_yesense_unturned_where_the_vendor_puts_it() -> 
     assert np.allclose(pose[:3, 3], (0.0632, -0.0268, -0.0435), atol=1e-6)
 
 
-def test_the_camera_pair_sits_where_the_vendor_puts_each_camera_looking_out_its_end() -> None:
-    cameras = UsdModel.from_file(CAMERAS_USD_PATH)
-    assert np.allclose(_in_base(M20_MOUNTS.cameras.frame), np.eye(4), atol=1e-6)
-    # each optical frame (z forward, x right, y down) turned from its camera's x-forward frame, the rear one turned to look back
+def test_each_camera_sits_on_its_own_mount_where_the_vendor_puts_it_looking_out_its_end() -> None:
+    camera = UsdModel.from_file(CAMERA_USD_PATH)
+    # the optical frame (z forward, x right, y down) at the camera's center, turned from its mount's x-forward axes
     camera_from_optical = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
-    for side, outward in (("front", 1), ("rear", -1)):
-        optical = usd_frame_pose(
-            cameras.usd, CAMERAS_FRAMES[f"{side}_camera_optical"], cameras.asset_root
-        )
-        assert np.allclose(optical[:3, 3], (outward * 0.37646, 0, 0.03738), atol=1e-6)
+    optical = usd_frame_pose(camera.usd, CAMERA_FRAMES["camera_optical"], camera.asset_root)
+    assert np.allclose(optical[:3, 3], 0, atol=1e-6)
+    assert np.allclose(optical[:3, :3], camera_from_optical, atol=1e-6)
+    for mount, outward in ((M20_MOUNTS.front_camera, 1), (M20_MOUNTS.rear_camera, -1)):
+        in_base = _in_base(mount.frame) @ optical
+        # the centers from the Deep Robotics docs, the rear one turned to look back
+        assert np.allclose(in_base[:3, 3], (outward * 0.37646, 0, 0.03738), atol=1e-6)
         facing = np.diag([outward, outward, 1])
-        assert np.allclose(optical[:3, :3], facing @ camera_from_optical, atol=1e-6)
+        assert np.allclose(in_base[:3, :3], facing @ camera_from_optical, atol=1e-6)

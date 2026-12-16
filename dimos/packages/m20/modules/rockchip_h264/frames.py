@@ -11,13 +11,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The camera pair's USD and the names of its optical frames, which its sim twin and the M20's real camera driver both stamp with."""
+"""The camera's USD and the name of its optical frame, which its sim twin and its real driver both stamp with."""
 
 from pathlib import Path
 
-CAMERAS_USD_PATH = Path(__file__).parent / "assets" / "rockchip_h264_cameras.usda"
-# Each optical frame (z forward, x right, y down) by the name the real driver stamps its video and CameraInfo with.
-CAMERAS_FRAMES = {
-    "front_camera_optical": "rockchip_h264_cameras/cameras_link/front_optical",
-    "rear_camera_optical": "rockchip_h264_cameras/cameras_link/rear_optical",
-}
+CAMERA_USD_PATH = Path(__file__).parent / "assets" / "rockchip_h264_camera.usda"
+# The optical frame (z forward, x right, y down) by the name the real driver stamps its video and CameraInfo with.
+CAMERA_FRAMES = {"camera_optical": "rockchip_h264_camera/camera_link/camera_optical"}

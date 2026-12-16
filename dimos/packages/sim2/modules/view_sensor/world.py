@@ -98,7 +98,7 @@ def _add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
     taken = {*bodies, *(site.name for site in spec.sites)}
     cache = pxr.UsdGeom.XformCache()
     named = {str(path) for top in stage.Traverse() for path in named_frame_paths(top)}
-    # A frame's tf id need not end as its prim's path does (front_camera_optical on the prim front_optical).
+    # A frame's tf id need not end as its prim's path does (front_camera/camera_optical on the prim rockchip_h264_camera/camera_link/camera_optical).
     frames = sorted(
         (frame, f"/{path}")
         for frame, path in world_frame_prims(stage).items()

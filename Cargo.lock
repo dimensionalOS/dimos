@@ -1298,20 +1298,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-m20-rockchip-h264-cameras"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dimos-hardware-loader",
- "dimos-module",
- "rockchip-h264",
- "serde",
- "tokio",
- "tracing",
- "validator",
-]
-
-[[package]]
 name = "dimos-m20-yesense-imu"
 version = "0.1.0"
 dependencies = [
@@ -1465,6 +1451,20 @@ dependencies = [
  "robosense-airy",
  "serde",
  "serde_json",
+ "tokio",
+ "tracing",
+ "validator",
+]
+
+[[package]]
+name = "dimos-rockchip-h264-camera"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dimos-hardware-loader",
+ "dimos-module",
+ "rockchip-h264",
+ "serde",
  "tokio",
  "tracing",
  "validator",

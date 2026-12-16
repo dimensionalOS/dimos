@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dimos-m20-rockchip-h264"
 version = "0.0.17"
-description = "The M20's Rockchip H.264 camera pair: the hardware module on its mount, and its simulated twin"
+description = "A Rockchip H.264 camera (one per instance, its device and lens configured): the hardware module on its mount, and its simulated twin"
 requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
 license = "Apache-2.0"
 dependencies = ["dimos==0.0.17", "dimos-sim2-view-sensor"]
@@ -22,5 +22,5 @@ include = ["dimos.packages.m20.modules.rockchip_h264*"]
 "dimos.packages.m20.modules.rockchip_h264" = ["assets/*.usda"]
 
 [project.entry-points."dimos.blueprints"]
-m20-rockchip-h264-cameras = "dimos.packages.m20.modules.rockchip_h264.module:M20RockchipH264Cameras"
-m20-rockchip-h264-cameras-sim = "dimos.packages.m20.modules.rockchip_h264.sim:M20RockchipH264CamerasSim"
+rockchip-h264-camera = "dimos.packages.m20.modules.rockchip_h264.module:RockchipH264Camera"
+rockchip-h264-camera-sim = "dimos.packages.m20.modules.rockchip_h264.sim:RockchipH264CameraSim"

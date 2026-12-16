@@ -83,20 +83,20 @@ def world(twins: list[Any]) -> Path:
 def test_every_frame_a_twin_names_carries_a_sensor_in_the_world(
     twins: list[Any], world: Path
 ) -> None:
-    # The cameras' optical frames are named on tf by role, not by their prims' names; a twin mounts on that name.
+    # A camera's optical frame is named on tf by role, not by its prim's name; a twin mounts on that name.
     frames = sorted(twin.tf_frames[role] for twin in twins for role in twin.config.tf_frames_local)
-    assert "main/cameras/front_camera_optical" in frames
+    assert {"main/front_camera/camera_optical", "main/rear_camera/camera_optical"} <= set(frames)
     for frame in frames:
         view = MujocoView(world, ["main"], SensorMount("camera", frame, frame, 60.0))
         view.close()
 
 
 def test_a_camera_sits_where_its_optical_prim_is(world: Path) -> None:
-    # The front camera's prim, on a mount at the robot's origin: 0.376 m ahead, 0.037 m up.
-    frame = "main/cameras/front_camera_optical"
+    # The front camera's optical prim is at the camera's center, which sits on its mount, here at the robot's origin.
+    frame = "main/front_camera/camera_optical"
     view = MujocoView(world, ["main"], SensorMount("camera", frame, frame, 60.0))
     # A camera's pose is worked out with the lights, which a view does on its first update.
     mujoco.mj_forward(view.model, view.data)
     position, _ = view.pose(frame)
     view.close()
-    assert np.allclose(position, [0.37646, 0.0, 0.03738], atol=1e-4)
+    assert np.allclose(position, [0.0, 0.0, 0.0], atol=1e-4)
