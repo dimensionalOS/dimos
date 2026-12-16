@@ -12,20 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""After a `nix build` replaces `result`, delete what only the old build used."""
+"""After a nix build replaces a module's executable, delete what only the old build used."""
 
 import json
 import os
-from pathlib import Path
 import subprocess
 
 
-def nix_result(build_command: str, cwd: str | None) -> str | None:
-    """The store path `result` points at, for a `nix build` command."""
-    result = Path(cwd or ".") / "result"
-    if not build_command.startswith("nix build") or not result.exists():
+def nix_build_of(executable: str) -> str | None:
+    """The nix store path an executable lives in, or None when it isn't a nix build's output."""
+    real = os.path.realpath(executable)
+    if real == os.path.abspath(executable) or not os.path.exists(real):
         return None
-    return os.path.realpath(result)
+    store_dir = subprocess.run(
+        ["nix", "eval", "--raw", "--expr", "builtins.storeDir"], capture_output=True, text=True
+    )
+    inside = os.path.relpath(real, store_dir.stdout) if store_dir.returncode == 0 else ".."
+    if inside.startswith(".."):
+        return None
+    return os.path.join(store_dir.stdout, inside.split(os.sep)[0])
 
 
 def free_old_build(old: str | None, new: str | None) -> None:

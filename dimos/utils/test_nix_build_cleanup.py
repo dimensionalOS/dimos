@@ -20,7 +20,7 @@ import uuid
 
 import pytest
 
-from dimos.utils.nix_build_cleanup import free_old_build
+from dimos.utils.nix_build_cleanup import free_old_build, nix_build_of
 
 # Plain store files: old uses AA, BB and DD; new uses DD; another root keeps BB.
 _FILES = """{ nonce }: let f = name: text: builtins.toFile "${name}-${nonce}" text; in rec {
@@ -66,3 +66,25 @@ def test_rebuild_deletes_only_what_the_old_build_alone_used(tmp_path: Path) -> N
             (tmp_path / name).unlink()
         alive = [path for path in paths.values() if os.path.exists(path)]
         subprocess.run(["nix", "store", "delete", *alive], capture_output=True)
+
+
+@pytest.mark.skipif(shutil.which("nix") is None, reason="needs nix")
+def test_nix_build_of_finds_the_store_path_behind_any_link(tmp_path: Path) -> None:
+    store_path = subprocess.run(
+        [
+            "nix",
+            "build",
+            "--expr",
+            'builtins.toFile "x" "x"',
+            "--impure",
+            "--print-out-paths",
+            "-o",
+            str(tmp_path / "out"),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    plain = tmp_path / "plain"
+    plain.write_text("x")
+    assert [nix_build_of(str(tmp_path / "out")), nix_build_of(str(plain))] == [store_path, None]
