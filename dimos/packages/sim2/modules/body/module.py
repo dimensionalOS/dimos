@@ -26,7 +26,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
-from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, hardware_usd
+from dimos.hardware.hardware_module import HardwareModuleConfig, hardware_usd
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -40,6 +40,7 @@ from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObser
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.sim import (
     JointCommand,
+    SimHardware,
     SimulatedRobot,
     SimulatedWorldSpec,
     WorldMirror,
@@ -96,7 +97,7 @@ class SimBodyConfig(HardwareModuleConfig):
     odom_frame: str = "odom"
 
 
-class SimBody(HardwareModule):
+class SimBody(SimHardware):
     """A body the world moves; mount it on a frame of the scene, which is where it starts.
 
     It drives each joint of a position_command to its target with its gains. Its odometry (where its

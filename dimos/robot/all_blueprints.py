@@ -437,6 +437,7 @@ all_modules = {
     "sim-body": "dimos.packages.sim2.modules.body.module.SimBody",
     "sim-camera": "dimos.packages.sim2.modules.camera.module.SimCamera",
     "sim-go2-world": "dimos.simulation.go2_sim.world.SimGo2World",
+    "sim-hardware": "dimos.packages.sim2.protocols.sim.SimHardware",
     "sim-imu": "dimos.packages.sim2.modules.imu.module.SimImu",
     "sim-l1": "dimos.packages.sim2.modules.l1.module.SimL1",
     "sim-scene": "dimos.packages.sim2.protocols.scene.SimScene",

@@ -27,12 +27,10 @@ from dimos.utils.usd_utils.frames import usd_frame_pose
 M20_USD_PATH = Path(__file__).parents[1] / "assets" / "m20.usda"
 # Its root link; named here so building a blueprint needs no USD read.
 M20_BODY = "M20/base_link"
-# Where its two Airys (placed and turned as the vendor URDF and driver config put them), two cameras and Yesense IMU sit (each x forward), as prims of its USD; the real camera pair sits on cameras.
+# Where its two Airys (placed and turned as the vendor URDF and driver config put them), its camera pair and Yesense IMU sit (each x forward), as prims of its USD.
 M20_MOUNTS = Mounts(
     f"{M20_BODY}/front_lidar",
     f"{M20_BODY}/rear_lidar",
-    f"{M20_BODY}/front_camera",
-    f"{M20_BODY}/rear_camera",
     f"{M20_BODY}/cameras",
     imu=f"{M20_BODY}/imu",
 )

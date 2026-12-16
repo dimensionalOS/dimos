@@ -42,6 +42,9 @@ class _World:
         self.time = 1.0
         self.ticked: list[float] = []
 
+    async def ready(self) -> None:
+        """It has a frame from the start."""
+
     async def ticks(self, rate_hz: float) -> AsyncIterator[float]:
         for _ in range(TICKS):
             self.ticked.append(self.time)
@@ -433,7 +436,7 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     """A real MuJoCo view of the toy dog standing in a scene, with ``sensor`` grafted on at ``mount``."""
     from pathlib import Path
 
-    from dimos.packages.sim2.protocols.scene import TOY, layer_file
+    from dimos.packages.sim2.protocols.scene import layer_file
     from dimos.packages.sim2.protocols.sim import (
         ODOM_FRAME,
         ROBOT,
@@ -442,6 +445,7 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
         compose_usds,
         fetched_usd,
     )
+    from dimos.packages.sim2.tests.toy import TOY
     from dimos.robot.assets.model import UsdModel
     from dimos.utils.usd_utils.layers import usd_under_namespace
 

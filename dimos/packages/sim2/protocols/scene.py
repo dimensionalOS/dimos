@@ -381,8 +381,3 @@ class SimScene(SimSensor):
                 needed.add(frame)
                 frame = parent_of[frame]
         return [t for t in transforms if t.child_frame_id in needed]
-
-
-# A toy robot, for tests.
-
-TOY = Path(__file__).parent / "assets" / "toy.usda"

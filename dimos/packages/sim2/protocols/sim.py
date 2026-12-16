@@ -37,6 +37,7 @@ from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.packages.sim2.messages.world_msgs.BodyState import BodyState
 from dimos.packages.sim2.messages.world_msgs.CborKeyValue import CborKeyValue
 from dimos.packages.sim2.messages.world_msgs.CborKeyValueCommand import (
@@ -509,9 +510,8 @@ def once_built(ask: Callable[[], T]) -> T:
 
 
 class HardwareSpec(Spec, Protocol):
-    """A running HardwareModule, as the world finds the hardware of a blueprint (hosted ones included)."""
+    """A running SimHardware, as the world finds the hardware of a blueprint (hosted ones included)."""
 
-    def get_usd(self) -> str: ...
     # A module can have a namespace without being mounted; this tells them apart.
     def attached_to(self) -> str | None: ...
 
@@ -740,6 +740,23 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
     return UsdModel.from_layer(overlay_usds(roots[0], mounted))
 
 
+class SimHardware(HardwareModule):
+    """Hardware the world composes into itself: it says what holds it, and poses its USD's moving edges."""
+
+    @rpc
+    def attached_to(self) -> str | None:
+        """The tf frame this hardware is mounted on, or None if nothing holds it."""
+        return self.namespace if self.config.attached_to is not None else None
+
+    def moving_transforms(
+        self, positions: Mapping[str, float] | None = None, ts: float | None = None
+    ) -> list[Transform]:
+        """The USD's edges that move, at ``positions`` (the USD's own names; one not named sits at zero)."""
+        return self._usd_edges_as_namespaced_transforms(
+            self.tf_usd.moving_transforms(positions), ts
+        )
+
+
 # A simulated sensor: hardware with its own USD, reading the world the physics backend publishes.
 
 
@@ -748,7 +765,7 @@ class SimSensorConfig(HardwareModuleConfig):
     stamp_tolerance: float | None = None
 
 
-class SimSensor(HardwareModule):
+class SimSensor(SimHardware):
     """Stamps each reading with the world time it read, which is wall time when the world keeps up; a reading too far off it is not sent."""
 
     world: SimulatedWorldSpec

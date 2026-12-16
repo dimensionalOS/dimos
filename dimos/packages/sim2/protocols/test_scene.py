@@ -31,7 +31,6 @@ from dimos.packages.sim2.environments.logistics.module import LOGISTICS
 from dimos.packages.sim2.environments.office_555.module import SCENE
 from dimos.packages.sim2.protocols import scene
 from dimos.packages.sim2.protocols.scene import (
-    TOY,
     SimScene,
     SimSceneConfig,
     SpawnMounts,
@@ -42,6 +41,7 @@ from dimos.packages.sim2.protocols.scene import (
     spawn_volume_paths,
 )
 from dimos.packages.sim2.protocols.sim import compose_usds
+from dimos.packages.sim2.tests.toy import TOY
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils import lfs
 from dimos.utils.usd_utils.frames import usd_frame_names

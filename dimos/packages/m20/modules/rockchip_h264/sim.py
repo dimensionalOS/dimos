@@ -111,9 +111,8 @@ class RockchipH264CamerasSim(ViewSensor):
         config, optical = self.config, self.tf_frames[role]
         lens = self.lens(optical)
         fovy = math.degrees(2 * math.atan(config.height / 2 / self.focal_px))
-        # The world it views is composed once the sim runs, which its first tick says.
-        async for _ in self._world.ticks(config.fps):
-            break
+        # The world it views is composed once the sim runs, which its first frame says.
+        await self._world.ready()
         view = await asyncio.to_thread(
             self.open_view, SensorMount("camera", optical, optical, fovy), config.render
         )

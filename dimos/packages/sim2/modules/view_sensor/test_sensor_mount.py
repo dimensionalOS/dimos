@@ -24,8 +24,9 @@ pytest.importorskip("mujoco._usd")
 
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount, mount_sensor
 from dimos.packages.sim2.modules.view_sensor.world import compile_world
-from dimos.packages.sim2.protocols.scene import TOY, usd_layer
+from dimos.packages.sim2.protocols.scene import usd_layer
 from dimos.packages.sim2.protocols.sim import SimulatedRobot, compose_usds
+from dimos.packages.sim2.tests.toy import TOY
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace

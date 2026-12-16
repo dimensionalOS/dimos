@@ -28,7 +28,7 @@ pytest.importorskip("pxr")
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
 from dimos.packages.sim2.environments.logistics.module import LOGISTICS, Logistics
-from dimos.packages.sim2.protocols.scene import TOY
+from dimos.packages.sim2.protocols import sim as sim_protocol
 from dimos.packages.sim2.protocols.sim import (
     HardwareSpec,
     SimulatedRobot,
@@ -43,6 +43,7 @@ from dimos.packages.sim2.protocols.sim import (
     sim,
     validate,
 )
+from dimos.packages.sim2.tests.toy import TOY
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
@@ -75,11 +76,9 @@ def test_a_world_needs_exactly_one_unmounted_usd_and_mounts_something_offers() -
 
 
 def test_the_sim_finds_parts_by_their_rpcs_names_robots_once_and_imports_no_engine() -> None:
-    room = SimpleNamespace(rpcs={"get_usd", "attached_to", "get_hardware_transform_ids", "start"})
-    dog = SimpleNamespace(
-        rpcs={"get_usd", "attached_to", "get_hardware_transform_ids", "simulated_robot"}
-    )
-    other = SimpleNamespace(rpcs={"get_usd", "describe"})
+    room = SimpleNamespace(rpcs={"attached_to", "start"})
+    dog = SimpleNamespace(rpcs={"attached_to", "simulated_robot"})
+    other = SimpleNamespace(rpcs={"describe"})
     assert meeting(HardwareSpec, [room, dog, other]) == [room, dog]
     assert meeting(SimulatedRobotSpec, [room, dog, other]) == [dog]
     with pytest.raises(ValueError, match="duplicate"):
@@ -122,7 +121,17 @@ def _started_world() -> WorldMirror:
     return mirror
 
 
-def test_a_sensor_always_behind_its_rate_still_lets_the_loop_s_other_tasks_run() -> None:
+def test_a_sensor_always_behind_its_rate_still_lets_the_loop_s_other_tasks_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A clock a whole second on each time it is read: every tick is already late.
+    reads = iter(range(1, 1_000_000))
+
+    def late() -> float:
+        return float(next(reads))
+
+    monkeypatch.setattr(sim_protocol, "time", SimpleNamespace(time=late, time_ns=time.time_ns))
+
     async def behind() -> int:
         handled = 0
 
@@ -135,8 +144,6 @@ def test_a_sensor_always_behind_its_rate_still_lets_the_loop_s_other_tasks_run()
         handling = asyncio.ensure_future(handler())
         ticks = 0
         async for _ in _started_world().ticks(10_000):
-            # Work that never yields, at a rate it can never keep up with.
-            time.sleep(2 * PERIOD / 10)
             ticks += 1
             if ticks == 10:
                 break

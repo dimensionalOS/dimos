@@ -151,15 +151,15 @@ def test_the_imu_mount_holds_the_yesense_unturned_where_the_vendor_puts_it() -> 
     assert np.allclose(pose[:3, 3], (0.0632, -0.0268, -0.0435), atol=1e-6)
 
 
-def test_the_camera_pairs_usd_puts_each_camera_on_its_m20_mount() -> None:
+def test_the_camera_pair_sits_where_the_vendor_puts_each_camera_looking_out_its_end() -> None:
     cameras = RockchipH264CamerasConfig().usd
     assert np.allclose(_in_base(M20_MOUNTS.cameras.frame), np.eye(4), atol=1e-6)
-    # each optical frame (z forward, x right, y down) turned from its camera's x-forward frame
+    # each optical frame (z forward, x right, y down) turned from its camera's x-forward frame, the rear one turned to look back
     camera_from_optical = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
-    for side in ("front", "rear"):
+    for side, outward in (("front", 1), ("rear", -1)):
         optical = usd_frame_pose(
             cameras.usd, f"{cameras.top_frame}/cameras_link/{side}_optical", cameras.asset_root
         )
-        camera = _in_base(getattr(M20_MOUNTS, f"{side}_camera").frame)
-        assert np.allclose(optical[:3, 3], camera[:3, 3], atol=1e-6)
-        assert np.allclose(optical[:3, :3], camera[:3, :3] @ camera_from_optical, atol=1e-6)
+        assert np.allclose(optical[:3, 3], (outward * 0.37646, 0, 0.03738), atol=1e-6)
+        facing = np.diag([outward, outward, 1])
+        assert np.allclose(optical[:3, :3], facing @ camera_from_optical, atol=1e-6)

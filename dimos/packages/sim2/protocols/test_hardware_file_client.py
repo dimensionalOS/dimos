@@ -94,7 +94,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
         announce()
         fetching.join()
         (usd,) = result
-        assert usd.read_text() == files.usd
+        assert usd.read_bytes() == files.announcement().data
 
         from pxr import Usd, UsdUtils
 

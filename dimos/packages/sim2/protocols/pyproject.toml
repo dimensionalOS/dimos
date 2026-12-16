@@ -19,7 +19,7 @@ where = ["../../../.."]
 include = ["dimos.packages.sim2.protocols*"]
 
 [tool.setuptools.package-data]
-"dimos.packages.sim2.protocols" = ["schema/*", "assets/*.usda"]
+"dimos.packages.sim2.protocols" = ["schema/*"]
 
 [project.entry-points."dimos.blueprints"]
 sim-sensor = "dimos.packages.sim2.protocols.sim:SimSensor"

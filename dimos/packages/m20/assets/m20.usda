@@ -97,29 +97,6 @@ def Xform "M20" (
         matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 1, 1) )
         uniform token[] xformOpOrder = ["xformOp:transform"]
 
-        def Sphere "imu_site" (
-            apiSchemas = ["MjcSiteAPI"]
-        )
-        {
-            uniform int mjc:group = 0
-            color3f[] primvars:displayColor = [(1, 0, 0)]
-            uniform token purpose = "guide"
-            double radius = 0.005
-            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.0632, -0.0268, -0.0435, 1) )
-            uniform token[] xformOpOrder = ["xformOp:transform"]
-        }
-
-        def Sphere "base_site" (
-            apiSchemas = ["MjcSiteAPI"]
-        )
-        {
-            uniform int mjc:group = 0
-            uniform token purpose = "guide"
-            double radius = 0.005
-            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
-            uniform token[] xformOpOrder = ["xformOp:transform"]
-        }
-
         def Xform "base_link"
         {
             def Mesh "Mesh" (
@@ -1889,20 +1866,6 @@ def Xform "M20" (
         {
             quatf xformOp:orient = (0.70710677, 0, -0.70710677, 0)
             double3 xformOp:translate = (-0.32028, 0, -0.013)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
-        }
-
-        def Xform "front_camera"
-        {
-            quatf xformOp:orient = (1, 0, 0, 0)
-            double3 xformOp:translate = (0.37646, 0, 0.03738)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
-        }
-
-        def Xform "rear_camera"
-        {
-            quatf xformOp:orient = (0, 0, 0, 1)
-            double3 xformOp:translate = (-0.37646, 0, 0.03738)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
         }
 

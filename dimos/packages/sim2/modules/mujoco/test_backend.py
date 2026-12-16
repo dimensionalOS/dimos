@@ -17,6 +17,7 @@ import contextlib
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, cast
 import uuid
 
@@ -33,20 +34,21 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
-from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
+from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
 from dimos.packages.sim2.environments.logistics.module import LOGISTICS
 from dimos.packages.sim2.modules.mujoco import module as mujoco_sim
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
 from dimos.packages.sim2.modules.mujoco.module import MujocoSim, MujocoSimConfig, _LatestPublisher
 from dimos.packages.sim2.modules.view_sensor.world import compile_world
 from dimos.packages.sim2.protocols import sim as sim_protocol
-from dimos.packages.sim2.protocols.scene import TOY, layer_file, scene_usd, usd_layer
+from dimos.packages.sim2.protocols.scene import layer_file, scene_usd, usd_layer
 from dimos.packages.sim2.protocols.sim import (
     ODOM_FRAME,
     ROBOT,
     CborKeyValueCommand,
     Entity,
     JointCommand,
+    SimHardware,
     SimulatedRobot,
     WorldMirror,
     WorldWriter,
@@ -55,6 +57,7 @@ from dimos.packages.sim2.protocols.sim import (
     sim,
     world_action,
 )
+from dimos.packages.sim2.tests.toy import TOY
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -165,7 +168,7 @@ class _RoomConfig(HardwareModuleConfig):
     usd: UsdModel = _scene(dog=_spot(0.0, 0.0, 1.0))
 
 
-class _Room(HardwareModule):
+class _Room(SimHardware):
     config: _RoomConfig
     mounts = Mounts("scene/dog")
 
@@ -174,7 +177,7 @@ class _DogConfig(HardwareModuleConfig):
     usd: UsdModel = UsdModel.from_file(TOY)
 
 
-class _Dog(HardwareModule):
+class _Dog(SimHardware):
     config: _DogConfig
 
     @rpc
@@ -320,8 +323,15 @@ def test_a_held_robot_stands_still_on_a_running_clock_until_commanded_then_moves
 
 
 def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to_drive_them(
-    world: UsdModel, robot_model: UsdModel
+    world: UsdModel, robot_model: UsdModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Wall time held still, so the first frame is stamped exactly with it.
+    held_ns = 1_700_000_000_000_000_000
+    held = SimpleNamespace(
+        **{name: getattr(time, name) for name in dir(time) if not name.startswith("_")}
+    )
+    held.time_ns = lambda: held_ns
+    monkeypatch.setattr(sim_protocol, "time", held)
     backend = MujocoBackend(
         world,
         [SimulatedRobot("dog", robot_model, odom_frame="world")],
@@ -334,7 +344,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert dog.cbor[ODOM_FRAME] == "world"
     assert seen.world.joints("dog")[0] == ["neck"]
     assert _pose(seen.world, "crate")[:3] == pytest.approx([0, 2, 0.5])
-    assert seen.world.time == pytest.approx(time.time(), abs=5.0)
+    assert seen.world.time == held_ns / 1e9
 
     # Velocity and acceleration come from MuJoCo, linear then angular in world axes, without gravity.
     model, data = backend.model, backend.data

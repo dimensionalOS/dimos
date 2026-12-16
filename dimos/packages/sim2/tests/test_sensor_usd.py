@@ -14,7 +14,10 @@
 
 
 import math
+from pathlib import Path
+import tempfile
 from typing import Any, get_origin, get_type_hints
+import uuid
 
 import pytest
 
@@ -37,14 +40,33 @@ def _sensor(kind: str) -> Any:
     from dimos.packages.sim2.modules.livox.module import LivoxSim
 
     sensor = {"camera": SimCamera, "imu": SimImu, "livox": LivoxSim}[kind]
-    return sensor(instance_name=f"left/{kind}")
+    return sensor(instance_name=f"left/{kind}", check_usd_skeleton=False)
+
+
+def _served_usd(sensor: Any) -> str:
+    """The USD a sensor provides, fetched over its hardware_file streams as the world fetches it."""
+    from dimos.core.transport_factory import make_transport
+    from dimos.msgs.files.File import File
+    from dimos.msgs.std_msgs.String import String
+    from dimos.packages.sim2.protocols.hardware_file_client import (
+        fetch_hardware_files,
+        hardware_file_topics,
+    )
+
+    namespace = f"{sensor.namespace}_{uuid.uuid4().hex[:8]}"
+    request_topic, response_topic = hardware_file_topics(namespace)
+    sensor.hardware_file_request.transport = make_transport(request_topic, String)
+    sensor.hardware_file_response.transport = make_transport(response_topic, File)
+    sensor.provide_hardware_files()
+    with tempfile.TemporaryDirectory() as cache:
+        return fetch_hardware_files(namespace, Path(cache)).read_text()
 
 
 @pytest.mark.parametrize(("kind", "frames"), _SENSORS)
 def test_a_sensor_serves_its_usd_under_its_namespace(kind: str, frames: set[str]) -> None:
     sensor = _sensor(kind)
     try:
-        usd = sensor.get_usd()
+        usd = _served_usd(sensor)
     finally:
         sensor.stop()
 
@@ -94,7 +116,7 @@ def test_a_camera_looks_down_its_frame_s_x_and_its_camera_info_is_as_wide_as_its
 
     camera = _sensor("camera")
     try:
-        usd, config, lens_info = camera.get_usd(), camera.config, camera.lens()
+        usd, config, lens_info = _served_usd(camera), camera.config, camera.lens()
     finally:
         camera.stop()
     layer = Sdf.Layer.CreateAnonymous(".usda")
