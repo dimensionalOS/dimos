@@ -81,8 +81,8 @@ export type Agent = {
   readonly profiles: Profiles;
   /** pi-durable, for watching, aborting and configuring conversations. Inputs go through `inputs`, never `submit()`. */
   readonly harness: Harness;
-  /** The store's scan of a conversation's submissions, settled ones included, which the harness does not offer. */
-  readonly storage: Pick<Storage, "scanSubmissions">;
+  /** Stored conversation outcomes and image entries. */
+  readonly storage: Pick<Storage, "scanSubmissions" | "entry">;
   readonly inputs: InputGate;
   readonly skills: Live<readonly SkillSummary[]>;
   readonly conversations: Conversations;
@@ -251,8 +251,8 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
   refreshTimer.unref();
   loader.status.subscribe((status) => {
     if (status.state === "loaded") {
-      connection.retryNow();
-      refreshCatalog();
+      connection.retryNow(new URL(status.result.mcp_url));
+      if (connection.status.value.state === "up") refreshCatalog();
     }
   });
   await intake.start(context);

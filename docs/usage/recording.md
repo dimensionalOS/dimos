@@ -9,11 +9,27 @@ dimos --record --simulation run unitree-go2
 dimos --record --robot-ip 192.168.123.161 run unitree-go2
 ```
 
-Bare `--record` means `--record sqlite`. SQLite lands at
-`recordings/<run-id>/memory.db`; MCAP lands at
-`recordings/<run-id>/memory.mcap`. The root is under the checkout, or
-`~/.local/state/dimos/recordings/` for an installed package. `<run-id>` is the
-same `YYYYMMDD-HHMMSS-<4 hex>-<blueprint>` used by the run's `logs/` directory.
+Bare `--record` means `--record sqlite`. SQLite writes `<run-id>/memory.db`
+and MCAP writes `<run-id>/memory.mcap` under the recording root, the first of:
+
+1. `recordingsDir` in `DIMOS_APP`, the JSON Desktop starts its apps and the
+   gateway with. Desktop sets it only when you choose a folder in its settings.
+2. `DIMOS_RECORDINGS_DIR`, if you export it yourself.
+3. `recordings.dir` in Desktop's `config.yaml` (in `DIMOS_APP`'s `home`, else
+   `~/.dimos`), read as the gateway reads it.
+4. The checkout's `recordings/` directory or, with default XDG settings,
+   `~/.local/state/dimos/recordings/` for an installed package.
+
+A run the Desktop Launcher starts inherits the gateway's environment, so it
+records into the folder the gateway's `GET /history/recordings` names, which is
+the one the Recordings app shows.
+
+A relative folder from 1 or 3 is under the checkout. A `DIMOS_APP` that isn't
+JSON, or a `config.yaml` that is missing, unreadable or has no `recordings.dir`,
+is passed over.
+
+`<run-id>` is the same `YYYYMMDD-HHMMSS-<4 hex>-<blueprint>` used by the run's
+`logs/` directory.
 
 ## Experimental Rust engine
 
@@ -70,17 +86,15 @@ none of the selected streams is recordable, startup fails.
 ## Inspecting and replaying
 
 `dimos mem summary` and `dimos mem rerun` accept a `.db` or `.mcap` path, a
-dataset name in cwd/project/data (including LFS), or a recording folder name
+[data reference](/docs/development/large_file_management.md), a dataset name in cwd/project/data, or a recording folder name
 such as `20260830-120000-1a2b-unitree-go2`. They also find cloud downloads by their
 stored filename or stem, original filename or stem, timestamp-and-ID tag, or
 upload ID prefix. Downloads store only the first eight ID characters; use that
 stored ID or a shorter unique prefix, not the full upload ID.
 
 Lookup checks cwd and the checkout (`~/.local/state/dimos/` for an installed
-package), then data/LFS, before searching the default recording and download
-directories. An installed package may need to clone the data repository before
-finding an existing local recording, and a network failure can prevent that
-fallback. If recording or download aliases
+package), then the data directory, before searching the default recording and download
+directories. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
@@ -107,7 +121,25 @@ $ dimos mem summary recordings/<run-id>/memory.db
 │ total           │                           │ 8,952 │       │      │                     │          │  35.66 MiB │
 └─────────────────┴───────────────────────────┴───────┴───────┴──────┴─────────────────────┴──────────┴────────────┘
 ```
-Replay a recording, SQLite or MCAP:
+
+To replay a dimOS recording without the original robot stack, use the `replay` blueprint.
+For a view-only export that does not publish to the bus, use `dimos mem rerun` with
+the recording path and `--no-gui` instead.
+
+**Replay republishes recorded streams, including commands.** Use an offline computer
+with no robot attached or other stacks running. Choose an unused [Zenoh domain](/docs/usage/transports/index.md)
+and replace the example run ID below with yours.
+
+```bash
+recording=recordings/20260830-120000-1a2b-unitree-go2/memory.db
+dimos --transport=zenoh --zenoh-domain replay-check --replay-db "$recording" --viewer none run replay
+```
+
+Stop with Ctrl+C. To see the streams in Rerun, first review [network exposure](/docs/usage/visualization.md#network-exposure),
+then omit `--viewer none`. Keep the run directory in the path so Rerun can recover the original blueprint's layout when available.
+
+To feed recorded inputs into the Go2 navigation stack instead, use `--replay` with `unitree-go2`:
+
 ```bash
 dimos --replay --replay-db recordings/<run-id>/memory.db run unitree-go2
 dimos --replay --replay-db recordings/<run-id>/memory.mcap run unitree-go2

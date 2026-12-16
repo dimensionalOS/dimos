@@ -107,7 +107,6 @@ class MotorCommandArray:
     def _get_hash_recursive(cls, parents: list[type]) -> int:
         if cls in parents:
             return 0
-        # Distinct fingerprint from JointCommand (0x8A3D2E1C5F4B6A9D)
         tmphash = (0x9B4E3F2D6A5C7B8E) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

@@ -12,12 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from pathlib import Path
 
 from pydantic import ValidationError
 import pytest
 
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import GlobalConfig
+from dimos.utils.testing.domain_process import run_domain_probe
 
 
 @pytest.mark.parametrize("robot_ips", [None, "", "   ", " , , "])
@@ -72,3 +76,89 @@ def test_dotenv_is_ignored_under_pytest(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.delenv("ROBOT_IP", raising=False)
 
     assert GlobalConfig().robot_ip is None
+
+
+def test_explicit_dotenv_files_and_encoding_under_pytest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "environ", {})
+    first = tmp_path / "first.env"
+    second = tmp_path / "second.env"
+    first.write_text("G__DOMAIN_ID=first\nROBOT_MODEL=café\n", encoding="latin-1")
+    second.write_text("G__DOMAIN_ID=second\n")
+
+    config = GlobalConfig(_env_file=(first, second), _env_file_encoding="latin-1")
+
+    assert config.domain_id == "second"
+    assert config.robot_model == "café"
+
+
+def _dotenv_choices() -> list[tuple[str, str | None]]:
+    configs = [
+        GlobalConfig(),
+        GlobalConfig(_env_file=None),
+        GlobalConfig(_env_file=".env"),
+        GlobalConfig(_env_file="settings/other.env"),
+    ]
+    return [(config.domain_id, config.robot_ip) for config in configs]
+
+
+def test_only_default_dotenv_searches_the_workspace(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".env").write_text("G__DOMAIN_ID=workspace\nROBOT_IP=192.0.2.1\n")
+    subdir = tmp_path / "subdir"
+    (subdir / "settings").mkdir(parents=True)
+    (subdir / "settings/other.env").write_text("DIMOS_DOMAIN_ID=other\nROBOT_IP=192.0.2.2\n")
+
+    automatic = default_domain_id(subdir)
+    assert run_domain_probe(_dotenv_choices, cwd=subdir) == [
+        ["workspace", "192.0.2.1"],
+        [automatic, None],
+        [automatic, None],
+        ["other", "192.0.2.2"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        ({"G__DOMAIN_ID": "alpha"}, "alpha"),
+        ({"G__DIMOS_DOMAIN_ID": "alpha"}, "alpha"),
+        ({"G__ZENOH_DOMAIN": "alpha"}, "alpha"),
+        ({"g__zenoh-domain": "alpha"}, "alpha"),
+        ({"G__DOMAIN_ID": "", "ZENOH_DOMAIN": "legacy"}, ""),
+        ({"DOMAIN_ID": "bare", "g__dimos-domain_id": "primary"}, "primary"),
+        ({"G__DOMAIN_ID": "grouped", "DIMOS_DOMAIN_ID": "primary"}, "primary"),
+        ({"G__DOMAIN_ID": "grouped", "DOMAIN_ID": "bare"}, "grouped"),
+        ({"DOMAIN_ID": "bare", "G__DOMAIN_ID": "grouped"}, "bare"),
+    ],
+)
+def test_grouped_domains_match_blueprint_precedence(
+    environment: dict[str, str], expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "environ", environment)
+    parsed = BlueprintConfigParser.preparse_global_config(environ=environment)
+    config = GlobalConfig()
+
+    assert config.domain_id == parsed["domain_id"] == expected
+    assert "domain_id" in config.model_fields_set
+    assert GlobalConfig(domain_id="explicit").domain_id == "explicit"
+
+
+def _domain_aliases() -> list[str]:
+    settings = GlobalConfig()
+    return [settings.domain_id, settings.zenoh_domain]
+
+
+def test_global_config_env_aliases_and_precedence(tmp_path: Path) -> None:
+    for env, expected in [
+        ({}, default_domain_id(tmp_path)),
+        ({"DIMOS_DOMAIN_ID": ""}, ""),
+        ({"ZENOH_DOMAIN": "legacy-dom"}, "legacy-dom"),
+        ({"ZENOH_DOMAIN": "legacy-dom", "DIMOS_DOMAIN_ID": "primary-dom"}, "primary-dom"),
+    ]:
+        assert run_domain_probe(_domain_aliases, cwd=tmp_path, env=env) == [expected, expected]
+    assert GlobalConfig(domain_id="5").domain_id == "5"
+    for invalid in (5, "bad/slash"):
+        with pytest.raises(ValidationError):
+            GlobalConfig.model_validate({"domain_id": invalid})

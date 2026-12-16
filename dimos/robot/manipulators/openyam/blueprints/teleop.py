@@ -31,7 +31,11 @@ from dimos.robot.manipulators.damiao.damiao_blueprint import (
     arm_remaps,
 )
 from dimos.robot.manipulators.openyam.blueprints.basic import _gripper_task, _trajectory_task
-from dimos.robot.manipulators.openyam.config import OPENYAM_POLICY_TCP, make_openyam_model_config
+from dimos.robot.manipulators.openyam.config import (
+    OPENYAM_POLICY_TCP,
+    OPENYAM_TELEOP_JOINT_SPEEDS,
+    make_openyam_model_config,
+)
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection
 from dimos.robot.manipulators.openyam.joints import OPENYAM_GRIPPER_JOINT
 from dimos.robot.manipulators.openyam.teleop_ik import OpenYamPinkPoseTargetSolver
@@ -121,7 +125,10 @@ _openyam_webxr_task = TaskConfig(
         "pink": OPENYAM_QUEST_KINEMATICS,
         "timeout": 0.5,
         "max_command_tracking_error_deg": 10.0,
-        "max_joint_velocity_rad_s": 2.0,
+        "max_joint_velocity_rad_s": max(OPENYAM_TELEOP_JOINT_SPEEDS),
+        "joint_velocity_limits_rad_s": dict(
+            zip(_openyam_model.joint_names, OPENYAM_TELEOP_JOINT_SPEEDS, strict=True)
+        ),
         "joint_command_filter_cutoff_hz": 30.0,
     },
 )

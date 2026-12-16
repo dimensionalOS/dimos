@@ -62,7 +62,13 @@ JETSON: dict[str, Any] = {"iface": "enP8p1s0"}
 
 go2_dds = (
     GO2DDS.blueprint(**JETSON)
-    .global_config(transport="zenoh", zenoh_connect=HOST_ROUTER, robot_model="unitree_go2")
+    .global_config(
+        transport="zenoh",
+        zenoh_connect=HOST_ROUTER,
+        robot_model="unitree_go2",
+        # Shared default namespace for Jetson <-> viewer cross-machine pairing; override with --domain-id.
+        domain_id="",
+    )
     .requirements(host_router)
 )
 
@@ -94,6 +100,8 @@ go2_nav = _go2_nav_stack.global_config(
     zenoh_connect=HOST_ROUTER,
     n_workers=11,
     robot_model="unitree_go2",
+    # Shared default namespace for Jetson <-> viewer cross-machine pairing; override with --domain-id.
+    domain_id="",
 ).requirements(host_router)
 
 # go2-nav plus the head L1's deskewed scans on l1_lidar, in Point-LIO's odom. The later
@@ -229,6 +237,8 @@ VIEWER_GLOBAL_CONFIG = {
     # the robot's stack owns the bus-wide `Coordinator` name; this one only watches
     "serve_coordinator_rpc": False,
     "robot_model": "unitree_go2",
+    # Matches the robot stack's default namespace across machines; override with --domain-id on both sides.
+    "domain_id": "",
 }
 
 go2_nav_viewer = autoconnect(nav_viewer()).global_config(n_workers=3, **VIEWER_GLOBAL_CONFIG)
