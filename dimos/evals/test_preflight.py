@@ -23,6 +23,7 @@ from pytest_mock import MockerFixture
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.agents.policy import POLICY_MODULE
 from dimos.evals.environments.base import Environment
+from dimos.evals.environments.hardware import HardwareEnvironment
 from dimos.evals.preflight import check_wiring, compose, unmet
 from dimos.evals.runner import EvalRunner, summarize
 from dimos.evals.suites.dimsim_apartment_qa import SUITE as QUESTION_SUITE
@@ -50,6 +51,13 @@ def test_a_policy_on_a_question_suite_is_refused_for_the_module_its_stack_lacks(
 
     with pytest.raises(Exception, match="PolicyControlSpec"):
         check_wiring(_composed(stack, POLICY))
+
+
+def test_an_environment_attached_to_a_running_dimos_launches_no_stack() -> None:
+    launched = HardwareEnvironment(blueprint=["xarm-policy"], task="pick")
+    attached = HardwareEnvironment(blueprint=["xarm-policy"], task="pick", attach=True)
+
+    assert (launched.blueprints(), attached.blueprints()) == (("xarm-policy",), ())
 
 
 def test_an_environment_without_a_stack_composes_nothing() -> None:

@@ -87,7 +87,8 @@ class LiveEnvironment(Environment):
     config: LiveEnvironmentConfig
 
     def blueprints(self) -> tuple[str, ...]:
-        return tuple(self.config.blueprint)
+        # An attached dimos is already running; this environment launches nothing.
+        return () if self.config.attach else tuple(self.config.blueprint)
 
     @property
     def provides_raw_robot(self) -> bool:
