@@ -218,8 +218,23 @@ def with_choice_notes(text: str, notes: Mapping[str, dict[str, Any]]) -> str:
     def indent(line: str) -> int:
         return len(line) - len(line.lstrip())
 
+    def parent(i: int) -> str:
+        return next(
+            (
+                line.strip()
+                for line in reversed(lines[:i])
+                if line.strip() and indent(line) < indent(lines[i])
+            ),
+            "",
+        )
+
     def entry_line(name: str) -> int:
-        return next(i for i, line in enumerate(lines) if line.strip() == f"{name}:")
+        # the blueprint's entry, not a robot that shares its name
+        return next(
+            i
+            for i, line in enumerate(lines)
+            if line.strip() == f"{name}:" and parent(i) == "blueprints:"
+        )
 
     # in file order, so an anchor comes before its aliases
     for name in sorted(notes, key=entry_line):

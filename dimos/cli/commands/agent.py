@@ -31,8 +31,12 @@ import click
 import typer
 from typer.core import TyperCommand, TyperGroup
 
-from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys
+from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys, set_domain_env
 from dimos.constants import CONFIG_DIR, DIMOS_PROJECT_ROOT, STATE_DIR
+from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
+from dimos.core.coordination.blueprint_config.sources import global_environment_names
+from dimos.core.domain_id import domain_env_alias, resolve_workspace_dir
+from dimos.core.global_config import global_config
 from dimos.core.run_registry import REGISTRY_DIR
 
 SERVICE = "dimos-agent.service"
@@ -101,6 +105,7 @@ _forwarded(
 _forwarded("stop", "Stop the gateway.")
 _forwarded("status", "Show whether the gateway runs.")
 _forwarded("conversations", "List the conversations, newest first.")
+_forwarded("profile-inputs", "Print the directories needed to stage a saved profile in an eval.")
 _forwarded("version", "Print the agent's version and build.")
 
 
@@ -108,7 +113,7 @@ _forwarded("version", "Print the agent's version and build.")
 def load_cmd() -> None:
     """Ensure the relay bridge, HarnessRuntime and McpServer are running.
 
-    Prints one JSON line: {"loaded": [...], "already": [...]}.
+    Prints one JSON line with loaded, already and mcp_url.
     """
     # The runtime imports the porcelain and module stack; keep `dimos --help` fast.
     from dimos.agents.harness.runtime.load import main
@@ -131,7 +136,7 @@ def service_install(no_systemctl: bool = NO_SYSTEMCTL) -> None:
     stop = _node_argv(["stop"])
     _write_unit(unit)
     _systemctl("daemon-reload")
-    if subprocess.run(stop, env=_node_environment()).returncode != 0:
+    if subprocess.run(stop, env=_node_environment(resolve_mcp=False)).returncode != 0:
         _fail("`dimos agent stop` failed, so the service could not take over the gateway's socket.")
     _systemctl("enable", "--now", SERVICE)
     if not _lingers():
@@ -178,7 +183,13 @@ def service_uninstall(no_systemctl: bool = NO_SYSTEMCTL) -> None:
 
 def _exec_node(args: list[str]) -> NoReturn:
     argv = _node_argv(args)
-    os.execve(argv[0], argv, _node_environment())
+    command = args[0] if args else None
+    options = args[: args.index("--")] if "--" in args else args
+    resolve_mcp = (
+        command not in ("stop", "status", "version", "profile-inputs", "help")
+        and "--help" not in options
+    )
+    os.execve(argv[0], argv, _node_environment(resolve_mcp=resolve_mcp))
 
 
 def _node_argv(args: list[str]) -> list[str]:
@@ -226,7 +237,7 @@ def _build(package: Path, node: str) -> None:
             except BlockingIOError:
                 typer.echo("Waiting for another `dimos agent` to finish building.", err=True)
                 fcntl.flock(lock, fcntl.LOCK_EX)
-            environment = _node_environment()
+            environment = _node_environment(resolve_mcp=False)
             if not _installed(package):
                 _refuse_while_serving(package, node, environment)
                 _install(package, node, environment)
@@ -336,18 +347,8 @@ def _npm(node: str, args: list[str], package: Path, environment: dict[str, str])
         _fail(f"`{command}` failed.")
 
 
-def _node_environment() -> dict[str, str]:
-    """This process's environment, plus where DimOS is. Of what `dimos` loaded from .env,
-    only GlobalConfig settings stay, such as the transport and the robot's address, and
-    McpServer's settings.
-
-    bash inherits the gateway's environment, and .env holds API keys.
-    """
-    # The resolver imports the module stack; keep `dimos --help` fast.
-    from dimos.agents.harness.runtime.load import mcp_server_url
-    from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
-    from dimos.core.coordination.blueprint_config.sources import global_environment_names
-
+def _node_environment(*, resolve_mcp: bool = True) -> dict[str, str]:
+    """Pass only global and McpServer settings from .env to Node and its child processes."""
     loaded = dotenv_keys() | {DOTENV_KEYS_ENV}
     settings = global_environment_names()
     environment = {
@@ -355,23 +356,35 @@ def _node_environment() -> dict[str, str]:
         for name, value in os.environ.items()
         if name not in loaded
         or name.lower() in settings
-        # The gateway starts `dimos agent load` in the checkout, which does not read the
-        # working directory's .env again. Without these the loader dials another endpoint
-        # than DIMOS_MCP_URL below, which is built from them.
+        or domain_env_alias(name) is not None
+        # The loader starts in the checkout and cannot reread the caller's .env.
         or name.lower().startswith("mcpserver__")
     }
-    try:
-        mcp_url = mcp_server_url()
-    except BlueprintConfigError as error:
-        _fail(str(error))
     environment.update(
         DIMOS_ROOT=str(DIMOS_PROJECT_ROOT),
         DIMOS_PYTHON=sys.executable,
         DIMOS_CLI=str(_dimos_executable()),
-        DIMOS_MCP_URL=mcp_url,
         DIMOS_RUNS_DIR=str(REGISTRY_DIR),
         DIMOS_STATE_DIR=str(STATE_DIR),
     )
+    if resolve_mcp:
+        # Only gateway commands need the runtime module stack.
+        from dimos.agents.harness.runtime.load import mcp_server_url
+
+        try:
+            environment["DIMOS_MCP_URL"] = mcp_server_url()
+        except BlueprintConfigError as error:
+            _fail(str(error))
+
+        # In this checkout the loader can rediscover a hosted run after its ID changes.
+        domain = global_config.domain_id
+        explicit_domain = "domain_id" in global_config.model_fields_set
+        if (
+            explicit_domain
+            or domain == ""
+            or resolve_workspace_dir() != resolve_workspace_dir(DIMOS_PROJECT_ROOT)
+        ):
+            set_domain_env(environment, domain)
     return environment
 
 

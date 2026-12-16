@@ -27,7 +27,7 @@ from dimos.visualization.rerun.urdf_robot import (
 )
 
 G1_RERUN_ROOT = "world/odom/g1"
-G1_RERUN_URDF = "g1_urdf/g1.fixed.urdf"
+G1_RERUN_URDF = "c8e1ed990471461d54069876873b1fed/g1_urdf/g1.fixed.urdf"
 G1_LIDAR_MOUNT_HEIGHT = G1.internal_odom_offsets["mid360_link"].z
 
 # Classic costmap palette, indexed by grid value + 1:

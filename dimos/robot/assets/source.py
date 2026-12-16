@@ -120,14 +120,8 @@ class RobotDescriptionPath(type(Path())):  # type: ignore[misc]
         except AttributeError:
             return object.__getattribute__(self, name)
 
-        # The CBOR codec is not listed: it looks cbor_encode up on the class.
-        if name.startswith("_robot_description_") or name in {
-            "_resolve",
-            "__reduce__",
-            "__reduce_ex__",
-            "__deepcopy__",
-            "__class__",
-        }:
+        # Introspection, including Pydantic's serializer probes, must leave the path lazy.
+        if name == "_resolve" or name.startswith(("_robot_description_", "__")):
             return object.__getattribute__(self, name)
 
         if name == "parent":

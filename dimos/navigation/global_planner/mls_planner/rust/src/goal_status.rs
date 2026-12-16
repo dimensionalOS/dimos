@@ -17,9 +17,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::lcm_msgs::actionlib_msgs::{GoalID, GoalStatus};
-use crate::lcm_msgs::std_msgs::Time;
 use crate::voxel::Xyz;
+use dimos_module::lcm_msgs::actionlib_msgs::{GoalID, GoalStatus};
+use dimos_module::lcm_msgs::std_msgs::Time;
 use dimos_module::{error_throttled, Output};
 
 /// The last status reported. Held across each publish, so a heartbeat can
