@@ -150,7 +150,7 @@ the old revision has already stopped. Modules stop with the system; their saved 
 `AgentModule` runs in a dedicated worker by default. `subscribe(stream, callback)` registers cleanup and logs callback
 exceptions through the normal dimOS logger. Ordinary `@rpc`, `@skill`, stream handlers, and module lifecycle methods
 remain available. Declare `In[T]` and `Out[T]` ports to join streams by name and type, and use
-[Specs](/docs/usage/modules.md) to call other modules.
+[Specs](/packages/dimos-core/docs/usage/modules.md) to call other modules.
 
 `notify(text, **data)` publishes an `AgentNotice` and returns `True`. It returns `False` when rate-limited by the class
 attribute `notify_interval_s`, which defaults to 10 seconds. The next published notice includes the number suppressed.
@@ -189,6 +189,6 @@ By default, `RUNTIME_MODULES_DIR` is `~/.local/state/dimos/modules` and `HARNESS
 ## See also
 
 - [The MCP server README](/dimos/agents/mcp/README.md), for the server and its tool protocol.
-- [Modules](/docs/usage/modules.md), for streams, lifecycle, and typed RPC dependencies.
-- [The Python API](/docs/usage/python-api.md), for connecting to and changing a running system.
-- [Configuration](/docs/usage/configuration.md), for module settings and environment variables.
+- [Modules](/packages/dimos-core/docs/usage/modules.md), for streams, lifecycle, and typed RPC dependencies.
+- [The Python API](/packages/dimos-core/docs/usage/python-api.md), for connecting to and changing a running system.
+- [Configuration](/packages/dimos-core/docs/usage/configuration.md), for module settings and environment variables.

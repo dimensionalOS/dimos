@@ -4,7 +4,7 @@ The `dimos` CLI manages the full lifecycle of a dimOS robot stack: start, stop, 
 
 ## Global Options
 
-Every [`GlobalConfig`](/docs/usage/configuration.md) field is available as a CLI flag. Flags override environment variables, `.env`, and blueprint defaults.
+Every [`GlobalConfig`](/packages/dimos-core/docs/usage/configuration.md) field is available as a CLI flag. Flags override environment variables, `.env`, and blueprint defaults.
 
 ```bash
 dimos [GLOBAL OPTIONS] COMMAND [ARGS]
@@ -17,7 +17,7 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 | `--simulation` | TEXT | empty | Select simulation (`mujoco` or `dimsim`); a bare flag selects MuJoCo. `dimsim` needs a source checkout |
 | `--replay` / `--no-replay` | bool | `False` | Use recorded replay data |
 | `--replay-db` | TEXT | `8a19846a0adf5755815fd039492c0255/go2_short` | Recording to replay: a [reference](/docs/development/large_file_management.md), or a `.db` or `.mcap` path |
-| `--record [sqlite\|mcap]` | `sqlite\|mcap` | off | Record selected streams to one artifact; bare `--record` means SQLite, and `mcap` records with the experimental Rust engine ([Recording](/docs/usage/recording.md)) |
+| `--record [sqlite\|mcap]` | `sqlite\|mcap` | off | Record selected streams to one artifact; bare `--record` means SQLite, and `mcap` records with the experimental Rust engine ([Recording](/packages/dimos-core/docs/usage/recording.md)) |
 | `--record-topics` | TEXT | `*` | Comma-separated globs on stream names to record |
 | `--viewer` | `rerun\|none` | `rerun` | Visualization backend |
 | `--n-workers` | INT | `2` | Number of forkserver workers |
@@ -33,7 +33,7 @@ Values resolve in this order: schema defaults → blueprint values → JSON conf
 
 `dimos` reads two `.env` files: the one of the checkout it runs from, then the one in the working directory. An installed package has no checkout, so put its `.env` in the folder you start `dimos` from. A variable that is already set is kept, so the environment wins over both files and the checkout's file wins over the working directory's.
 
-Module settings go after the blueprint names, for example `dimos --replay run unitree-go2 --go2connection.replay-exit true`. Use `dimos run <blueprint> --help` for that stack's options. See [Configuration](/docs/usage/configuration.md#migrating-former-global-settings) for the migration from global flags.
+Module settings go after the blueprint names, for example `dimos --replay run unitree-go2 --go2connection.replay-exit true`. Use `dimos run <blueprint> --help` for that stack's options. See [Configuration](/packages/dimos-core/docs/usage/configuration.md#migrating-former-global-settings) for the migration from global flags.
 
 Module booleans require an explicit value (`--go2connection.replay-exit true` or `--go2connection.replay-exit=true`); they have no bare-flag or `--no-` form. Global booleans still accept paired flags such as `--replay` / `--no-replay`.
 
@@ -76,7 +76,7 @@ dimos run <blueprint> [<blueprint> ...] [--daemon] [--disable <module>]... [--ch
 | `--config`, `-c` | Path to a JSON configuration file; dynamic flags override its values |
 | `--daemon`, `-d` | Run in background (double-fork, health check, writes run registry) |
 | `--disable` | A module to exclude, by its registry name such as `speak-skill`; repeat the flag for each module |
-| `--choice` | Select a named blueprint alternative with `NAME=OPTION`; repeat for multiple choices. Choices without defaults are required. See [Choices](/docs/usage/blueprints.md#choices). |
+| `--choice` | Select a named blueprint alternative with `NAME=OPTION`; repeat for multiple choices. Choices without defaults are required. See [Choices](/packages/dimos-core/docs/usage/blueprints.md#choices). |
 | `--<config-field>` | Set a blueprint configuration field using its kebab-case name, for example `--voxel-size=1`; qualify ambiguous fields as `--pgovoxelmapper.voxel-size=1` |
 | `--local-relay` | Start a relay on this machine and open the cockpit in the browser (see [Web](/docs/web/index.md)) |
 | `--relay-url` | Connect the robot to a relay started elsewhere, by its HTTP URL. `--relay-ca` adds a private CA and `--relay-key` the robot's key (see [Bridge](/docs/web/bridge.md#robot-side-options)) |
@@ -154,7 +154,7 @@ This regenerates `dimos/registry/<package>.py`, the list of the
 [package](/docs/development/packages.md) that owns the blueprint's file.
 `dimos.robot.all_blueprints` merges the lists of all packages. External
 packages do not edit those files. They expose blueprints through Python package entry
-points. See [blueprints](/docs/usage/blueprints.md) for composition and external
+points. See [blueprints](/packages/dimos-core/docs/usage/blueprints.md) for composition and external
 publishing details.
 
 ### `dimos graph`
@@ -180,7 +180,7 @@ dimos shell
 ```
 
 The command requires an interactive terminal. For scripts and automation, use
-`Dimos.connect()` through the [Python API](/docs/usage/python-api.md) instead.
+`Dimos.connect()` through the [Python API](/packages/dimos-core/docs/usage/python-api.md) instead.
 While attaching, the shell displays a waiting indicator and retries coordinator
 discovery within the default five-second connection budget.
 
@@ -271,7 +271,7 @@ If the run has Rust recorders, `dimos stop` then waits for each to finish its fi
 
 ### `dimos record`
 
-Record a running dimOS instance with the Rust engine, and stop recording it. See [Recording](/docs/usage/recording.md#recording-a-running-instance).
+Record a running dimOS instance with the Rust engine, and stop recording it. See [Recording](/packages/dimos-core/docs/usage/recording.md#recording-a-running-instance).
 
 ```bash
 dimos record start [--run <run-id>] [--topics <globs>]
@@ -409,7 +409,7 @@ Upload recordings (or any file) to hosted storage and pull them back. See [Cloud
 
 ### `dimos host`
 
-Run this machine as a Host for [distributed runs](/docs/usage/distributed/index.md). See [`dimos host`](/docs/usage/distributed/cli.md).
+Run this machine as a Host for [distributed runs](/packages/dimos-core/docs/usage/distributed/index.md). See [`dimos host`](/packages/dimos-core/docs/usage/distributed/cli.md).
 
 ## Agent & MCP Commands
 

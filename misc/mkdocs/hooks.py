@@ -17,7 +17,7 @@
 Two repo conventions are not markdown conventions, so we translate them while
 building instead of rewriting 73 documents:
 
-- links are repo-root absolute (`/docs/usage/modules.md`, `/dimos/core/module.py`),
+- links are repo-root absolute (`/docs/quickstart.md`, `/dimos/core/module.py`),
   the form `bin/doclinks` maintains and github renders natively
 - code fences carry md-babel parameters (```python skip session=rx)
 
@@ -160,7 +160,7 @@ def _rewrite_link(match: re.Match[str], src_uri: str) -> str:
 
 
 def _page_url(path: str) -> str:
-    """docs/usage/modules.md -> usage/modules/, the url mkdocs actually builds.
+    """docs/web/cockpit.md -> web/cockpit/, the url mkdocs actually builds.
 
     Only needed for raw html attributes: mkdocs rewrites markdown links itself,
     but never looks inside an <a href> or an <img src>.
@@ -209,7 +209,7 @@ def _readme_as_home() -> str:
         rf'(href="){_DOCS}([^"]+\.md)"', lambda m: f'{m.group(1)}{_page_url(m.group(2))}"', text
     )
 
-    # docs/usage/modules.md -> usage/modules.md, since the site root is docs/.
+    # docs/web/cockpit.md -> web/cockpit.md, since the site root is docs/.
     text = re.sub(rf"\]\({_DOCS}", "](", text)
     # The readme opens with a centred banner rather than a heading, so give the
     # page a title for the nav and the browser tab.

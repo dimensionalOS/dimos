@@ -432,7 +432,7 @@ and other data. Use blueprint namespaces or remappings to separate selected topi
 
 ## Running across machines
 
-`.hosted(...)` places part of a blueprint on another machine. See [Placing modules](/docs/usage/distributed/blueprints.md).
+`.hosted(...)` places part of a blueprint on another machine. See [Placing modules](/packages/dimos-core/docs/usage/distributed/blueprints.md).
 
 ## Overriding global configuration.
 
@@ -586,7 +586,7 @@ class ModuleC(Module):
 
 ## Defining skills
 
-Skills are methods on a `Module` decorated with `@skill`. To [expose them as MCP tools](/docs/usage/cli.md#dimos-mcp), include `McpServer.blueprint()` alongside the module. External clients can call the tools without `Agent.blueprint()`, which adds the built-in LLM agent.
+Skills are methods on a `Module` decorated with `@skill`. To [expose them as MCP tools](/packages/dimos-core/docs/usage/cli.md#dimos-mcp), include `McpServer.blueprint()` alongside the module. External clients can call the tools without `Agent.blueprint()`, which adds the built-in LLM agent.
 
 ```python session=blueprint-ex4
 from dimos.core.core import rpc

@@ -98,6 +98,11 @@ Reference: `dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic.py`
 
 ```
 packages/dimos-core/         # The dimos-core package
+├── docs/                    # The pages about core, on the site at their path below this folder
+│   ├── usage/modules.md         # ← Module system deep dive
+│   ├── usage/blueprints.md      # Blueprint composition guide
+│   ├── usage/configuration.md   # GlobalConfig + Configurable pattern
+│   └── usage/cli.md             # CLI usage, adding blueprints
 ├── msgs/                    # Message definitions (.lcm), the source of dimos.msgs.raw
 ├── crates/                  # Rust module SDK and memory recorder
 └── python/dimos/            # Imported as dimos.*, like the files of dimos/ below
@@ -143,12 +148,8 @@ dimos/                       # The packages that have not moved yet
 ├── navigation/              # Path planning, frontier exploration
 ├── perception/              # Object detection, tracking, memory
 └── visualization/rerun/     # Rerun bridge
-docs/
-├── usage/modules.md         # ← Module system deep dive
-├── usage/blueprints.md      # Blueprint composition guide
-├── usage/configuration.md   # GlobalConfig + Configurable pattern
+docs/                        # The pages about no single package, and of the packages that have not moved yet
 ├── development/testing.md   # Fast/slow tests, pytest usage
-├── usage/cli.md             # CLI usage, adding blueprints
 └── capabilities/agents/     # Agent system documentation
 ```
 
@@ -434,12 +435,12 @@ A command is a file in the `subcommands/` folder of the package it belongs to. `
 ## Further Reading
 
 - Python package boundaries: `docs/development/packages.md`
-- Module system: `docs/usage/modules.md`
-- Blueprints: `docs/usage/blueprints.md`
+- Module system: `packages/dimos-core/docs/usage/modules.md`
+- Blueprints: `packages/dimos-core/docs/usage/blueprints.md`
 - Visualization: `docs/usage/visualization.md`
-- Configuration: `docs/usage/configuration.md`
+- Configuration: `packages/dimos-core/docs/usage/configuration.md`
 - Testing: `docs/development/testing.md`
-- CLI / dimos run: `docs/usage/cli.md`
+- CLI / dimos run: `packages/dimos-core/docs/usage/cli.md`
 - Web (cockpit, web SDK, relay): `docs/web/index.md`
 - Datasets: `docs/development/large_file_management.md`
 - Agent system: `docs/capabilities/agents/`

@@ -134,12 +134,12 @@ def configuration_environment(
         raise BlueprintConfigError(
             f"Environment variable(s) of removed global settings: {hints}. "
             "Remove the old names and configure their replacements "
-            "(see docs/usage/configuration.md)."
+            "(see packages/dimos-core/docs/usage/configuration.md)."
         )
     if removed:
         logger.warning(
             "Ignoring environment variables of removed global settings; "
-            "use their replacements (see docs/usage/configuration.md)",
+            "use their replacements (see packages/dimos-core/docs/usage/configuration.md)",
             replacements={name: REMOVED_ENVIRONMENT_NAMES[name.upper()] for name in removed},
         )
     return environ

@@ -15,11 +15,11 @@ Rust modules use the types in `dimos_module::lcm_msgs`, such as `dimos_module::l
 
 A Rust module can define its own messages too: put e.g. `package my_robot_msgs; struct Waypoint { std_msgs.Header header; double tolerance; }` in `msgs/Waypoint.lcm` next to its crate, and list the file in `dimos_module::messages!("msgs/Waypoint.lcm");`, which gives `crate::lcm_msgs::my_robot_msgs::Waypoint`. Paths are relative to the crate's `Cargo.toml`, and its fields can use any dimos message (see [packages/dimos-core/crates](/packages/dimos-core/crates/README.md#your-own-messages)).
 
-Our LCM implementation [outperformed ROS for most payload sizes in earlier local benchmarks](/docs/usage/transports/index.md#benchmarks).
+Our LCM implementation [outperformed ROS for most payload sizes in earlier local benchmarks](/packages/dimos-core/docs/usage/transports/index.md#benchmarks).
 
 ## Native Modules
 
-Given LCM is so portable, we can easily run dimos [Modules](/docs/usage/modules.md) written in [third party languages](/docs/usage/native_modules.md)
+Given LCM is so portable, we can easily run dimos [Modules](/packages/dimos-core/docs/usage/modules.md) written in [third party languages](/packages/dimos-core/docs/usage/native_modules.md)
 
 ## Generated Messages
 

@@ -44,7 +44,7 @@ https://errors.pydantic.dev/2.12/v/extra_forbidden
 
 ## Configurable modules
 
-[Modules](/docs/usage/modules.md) inherit from `Configurable`. Their configuration classes inherit from `ModuleConfig`, which provides `g` for shared runtime settings. Put a setting on the module that consumes it; helper classes receive the relevant config or scalar arguments explicitly.
+[Modules](/packages/dimos-core/docs/usage/modules.md) inherit from `Configurable`. Their configuration classes inherit from `ModuleConfig`, which provides `g` for shared runtime settings. Put a setting on the module that consumes it; helper classes receive the relevant config or scalar arguments explicitly.
 
 For `dimos run`, values resolve in this order: schema defaults → blueprint values → JSON config → `.env` → environment → CLI flags. Python callers can also pass `overrides` to `BlueprintConfigParser.parse()`; these apply after environment values and before CLI flags. Explicit `global_overrides` apply last.
 

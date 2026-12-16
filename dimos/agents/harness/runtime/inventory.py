@@ -56,7 +56,7 @@ class Environment:
     zenoh_connect: str | None
     zenoh_scouting: bool
     python_api_guide: str | None
-    """docs/usage/python-api.md, when the checkout has it."""
+    """packages/dimos-core/docs/usage/python-api.md, when the checkout has it."""
     relay: dict[str, str] | None
 
     def to_json(self) -> dict[str, JSON]:
@@ -353,7 +353,7 @@ def _commit() -> str | None:
 
 
 def environment(relay: dict[str, str] | None = None) -> Environment:
-    guide = DIMOS_PROJECT_ROOT / "docs" / "usage" / "python-api.md"
+    guide = DIMOS_PROJECT_ROOT / "packages/dimos-core/docs/usage/python-api.md"
     try:
         version: str | None = importlib.metadata.version("dimos")
     except importlib.metadata.PackageNotFoundError:

@@ -30,7 +30,7 @@ To run the same stack on a simulated Go2 in MuJoCo, use `dimos --simulation run 
 
 LCM over UDP can be unreliable on macOS for large or high-rate replay workloads. The default transport is **Zenoh**. Use `--transport=lcm` if you need to force the legacy multicast path.
 
-See the [Zenoh transport guide](/docs/usage/transports/index.md#zenoh) for what the localhost-pinned default reaches and how to point it at a robot or the LAN.
+See the [Zenoh transport guide](/packages/dimos-core/docs/usage/transports/index.md#zenoh) for what the localhost-pinned default reaches and how to point it at a robot or the LAN.
 
 ## Manual installation
 

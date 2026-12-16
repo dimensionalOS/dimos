@@ -4,7 +4,7 @@ Use the release branch and commit recorded in the [shared setup](README.md#befor
 
 ## 1.1 Tests
 
-Run on a host that can execute the high-memory simulation tests as well as the default suite. On Python 3.14 the sync builds `cyclonedds` against the CycloneDDS 11.1.0 C library at `CYCLONEDDS_HOME`, and the tests load it from there. See [Linux arm64 and Python 3.14](../../docs/usage/transports/dds.md#linux-arm64-and-python-314). The ROS tests need a ROS 2 distribution built for the venv's Python (Lyrical for Python 3.14), with its `setup.bash` sourced.
+Run on a host that can execute the high-memory simulation tests as well as the default suite. On Python 3.14 the sync builds `cyclonedds` against the CycloneDDS 11.1.0 C library at `CYCLONEDDS_HOME`, and the tests load it from there. See [Linux arm64 and Python 3.14](../../packages/dimos-core/docs/usage/transports/dds.md#linux-arm64-and-python-314). The ROS tests need a ROS 2 distribution built for the venv's Python (Lyrical for Python 3.14), with its `setup.bash` sourced.
 
 Export `TYPESAFENAVIGATIONAGENT__API_KEY` first (see the [TypeSafe navigation agent check](07_agents.md#74-typesafe-navigation-agent)). Without it `dimos/e2e_tests/test_dimsim_typesafe_agent.py` is skipped and `--error-for-skips` turns that skip into an error.
 
