@@ -26,7 +26,7 @@ from pydantic import TypeAdapter
 import typer
 
 real2sim_app = typer.Typer(
-    help="Inspect a recorded survey or prepare a Sim2 scene from a walkthrough.",
+    help="Align video and LiDAR, author ordinary USD, review it through Sim2 and deliver one USDZ. Start with guide.",
     no_args_is_help=True,
 )
 
@@ -59,7 +59,7 @@ def _intervals(path: Path | None) -> tuple[tuple[int, int], ...]:
     )
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Survey and measurement")
 def prepare(
     video: Path,
     lidar: Path,
@@ -109,7 +109,7 @@ def prepare(
         )
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Author and validate USD")
 def check_views(
     video: Path,
     survey: Path,
@@ -124,7 +124,29 @@ def check_views(
         typer.echo(json.dumps(result, indent=2))
 
 
-@real2sim_app.command()
+@real2sim_app.command("inspect", rich_help_panel="Survey and measurement")
+def inspect_survey(
+    survey: Path,
+    output: Path,
+    scene: Path | None = None,
+    capture: Path | None = None,
+    max_points: int = typer.Option(
+        750000, min=1, help="Display samples only. Measurements still use all returns."
+    ),
+    views: int = typer.Option(
+        8, min=1, help="Evenly spaced fit views to include at full resolution."
+    ),
+) -> None:
+    """Inspect alignment in 3D, measure points and overlay imported collision shapes offline."""
+    with _errors():
+        inspection = import_module("dimos.simulation.scenes.survey_review")
+        report = inspection.inspect_survey(
+            survey, output, scene=scene, capture=capture, max_points=max_points, views=views
+        )
+        typer.echo(json.dumps({k: v for k, v in report.items() if k != "views"}, indent=2))
+
+
+@real2sim_app.command(rich_help_panel="Survey and measurement")
 def measure(
     points: Path,
     kind: Literal["plane", "footprint", "arc", "faces"],
@@ -149,7 +171,7 @@ def measure(
             typer.echo(geometry.measure(cloud, kind).model_dump_json(indent=2))
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Author and validate USD")
 def pack(
     usd: Path,
     output: Path,
@@ -157,13 +179,13 @@ def pack(
         None, help="Stronger USD layer with measured physical properties."
     ),
 ) -> None:
-    """Export one USDZ. Extract scene.usda and its assets together for Sim2."""
+    """Pack one portable USDZ for direct use in OpenUSD and Sim2."""
     with _errors():
         package = import_module("dimos.simulation.scenes.package")
         typer.echo(json.dumps(package.pack_scene(usd, output, physics=physics), indent=2))
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Camera and recording tools")
 def inspect_walk(
     recording: Path,
     prefix: str = "",
@@ -179,7 +201,7 @@ def inspect_walk(
         typer.echo(report.model_dump_json(indent=2))
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Camera and recording tools")
 def register(
     clip: Path,
     folder: Path,
@@ -208,7 +230,7 @@ def register(
         )
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Camera and recording tools")
 def recover(
     capture: Path, output: Path, threads: int = 4, window: int = 86, stride: int = 5
 ) -> None:
@@ -229,7 +251,7 @@ def recover(
         )
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Camera and recording tools")
 def calibrate(capture: Path, anchors: Path, output: Path) -> None:
     """Fit a horizontal square marker frame. Write metric views and withheld length error."""
     with _errors():
@@ -250,7 +272,7 @@ def calibrate(capture: Path, anchors: Path, output: Path) -> None:
         )
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Author and validate USD")
 def probe(usd: Path, plan: Path, output: Path) -> None:
     """Check a collision sweep and released support. Exit 1 for failed or unknown."""
     with _errors():
@@ -260,7 +282,7 @@ def probe(usd: Path, plan: Path, output: Path) -> None:
             raise typer.Exit(1)
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Box proxy workflow")
 def draft(
     clip: Path, folder: Path, hz: float = 3.0, max_size: int = 1600, threads: int = 4
 ) -> None:
@@ -290,7 +312,7 @@ def draft(
         )
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Box proxy workflow")
 def refine(folder: Path, edits: Path, output: Path) -> None:
     """Refit edited training tracks and draw overlays. No measured distance required."""
     with _errors():
@@ -301,7 +323,7 @@ def refine(folder: Path, edits: Path, output: Path) -> None:
             raise ValueError(f"No usable tops. Inspect {output / 'fit.json'} for rejected tracks")
 
 
-@real2sim_app.command("export")
+@real2sim_app.command("export", rich_help_panel="Box proxy workflow")
 def export_scene(folder: Path, plan: Path, output: Path) -> None:
     """Check independent measurements and publish an inspected USD revision."""
     with _errors():
@@ -321,7 +343,7 @@ def export_scene(folder: Path, plan: Path, output: Path) -> None:
         )
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Box proxy workflow")
 def verify(
     output: Path,
     revision: str,
@@ -351,7 +373,7 @@ def verify(
         typer.echo(json.dumps({"revision": revision, **checks}))
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Author and validate USD")
 def compare(
     folder: Path,
     calibration: Path,
@@ -395,7 +417,7 @@ def compare(
         typer.echo(json.dumps(result))
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Author and validate USD")
 def bake(folder: Path, calibration: Path, usd: Path, plan: Path, output: Path) -> None:
     """Bake rectified surface materials and evidence masks from visible fit views."""
     with _errors():
@@ -404,7 +426,7 @@ def bake(folder: Path, calibration: Path, usd: Path, plan: Path, output: Path) -
         typer.echo(json.dumps(result))
 
 
-@real2sim_app.command()
+@real2sim_app.command(rich_help_panel="Author and validate USD")
 def relight(folder: Path, calibration: Path, usd: Path, plan: Path, output: Path) -> None:
     """Fit grouped USD light exposure and select the best actual Sim2 rerender."""
     with _errors():
@@ -413,7 +435,7 @@ def relight(folder: Path, calibration: Path, usd: Path, plan: Path, output: Path
         typer.echo(json.dumps(result["selected"]))
 
 
-@real2sim_app.command("fit-pose")
+@real2sim_app.command("fit-pose", rich_help_panel="Author and validate USD")
 def fit_pose(folder: Path, calibration: Path, usd: Path, plan: Path, output: Path) -> None:
     """Propose an XY and yaw correction from tracked object landmarks on fit images."""
     with _errors():

@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>DimOS · Survey inspection</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #f2f5f3;
+        --sub: #a8b8ba;
+        --line: #324044;
+        --accent: #adf0d9;
+        --panel: #172023;
+        --warm: #ffc264;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #0f1517;
+        color: var(--ink);
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+        margin: 0;
+      }
+      main {
+        max-width: 1900px;
+        margin: auto;
+        padding: 20px 2.3vw;
+      }
+      header,
+      nav,
+      .line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 17px;
+      }
+      h1 {
+        font-size: 21px;
+        letter-spacing: -0.5px;
+        margin: 0;
+      }
+      h1 span {
+        color: var(--accent);
+        font-weight: 500;
+      }
+      h2 {
+        font-size: 15px;
+        margin: 0 0 10px;
+      }
+      p {
+        color: var(--sub);
+        margin: 7px 0;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 302px;
+        gap: 20px;
+        padding: 20px 0;
+      }
+      nav {
+        margin-bottom: 12px;
+      }
+      button,
+      a,
+      select {
+        background: #223035;
+        border: 1px solid transparent;
+        text-decoration: none;
+        cursor: pointer;
+        color: var(--ink);
+        padding: 7px 11px;
+        font: inherit;
+        border-radius: 6px;
+        max-width: 100%;
+      }
+      button:hover,
+      a:hover,
+      select:hover {
+        border-color: var(--sub);
+      }
+      button[aria-pressed="true"] {
+        background: var(--accent);
+        color: #0c2724;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid white;
+        outline-offset: 2px;
+      }
+      figure {
+        position: relative;
+        margin: 0;
+        background: radial-gradient(ellipse at 50% 40%, #1b2b30, #080d12);
+        border-radius: 8px;
+        overflow: hidden;
+        height: clamp(420px, 73vh, 1050px);
+      }
+      canvas,
+      img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        touch-action: none;
+        cursor: crosshair;
+      }
+      article,
+      aside {
+        min-width: 0;
+      }
+      section {
+        border-top: 1px solid var(--line);
+        padding: 15px 0;
+      }
+      section:first-child {
+        padding-top: 0;
+        border: none;
+      }
+      section label {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        line-height: 2;
+      }
+      input {
+        accent-color: var(--accent);
+      }
+      input[type="range"] {
+        width: 100%;
+        min-width: 55px;
+        flex: 1;
+      }
+      small {
+        font-size: 12px;
+        color: var(--sub);
+      }
+      code,
+      output,
+      .mono {
+        font:
+          12px/1.55 ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      output {
+        display: block;
+        color: var(--accent);
+        margin-bottom: 8px;
+      }
+      code {
+        display: block;
+        background: var(--panel);
+        padding: 10px;
+        border-radius: 6px;
+        user-select: all;
+        margin: 10px 0;
+      }
+      #bar {
+        position: absolute;
+        left: 15px;
+        bottom: 15px;
+        pointer-events: none;
+        background: #0e151ad9;
+        border-radius: 5px;
+        padding: 6px 12px;
+      }
+      #layers {
+        width: 100%;
+        margin-top: 7px;
+      }
+      b {
+        color: var(--warm);
+        font-weight: 550;
+      }
+      @media (max-width: 930px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        figure {
+          height: 60vh;
+        }
+        main {
+          padding: 14px;
+        }
+        nav {
+          gap: 5px;
+        }
+        button {
+          padding: 6px 8px;
+        }
+        aside {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+          gap: 15px;
+        }
+        section {
+          min-width: 0;
+          border-top: none;
+          padding: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>DimOS <span>/ Survey</span></h1>
+        <div id="count" class="mono"></div>
+      </header>
+      <div class="grid">
+        <article>
+          <nav>
+            <button data-view="orbit" aria-pressed="true">Orbit</button><button data-view="top">Top</button
+            ><button data-view="front">Front</button><button data-view="right">Side</button>
+            <select id="views" aria-label="View from a calibrated fit camera">
+              <option value="">Fit cameras</option>
+            </select>
+            <a id="full" target="_blank" rel="noopener" hidden>Full photo ↗</a>
+          </nav>
+          <figure>
+            <img id="photo" alt="Rectified reference photograph" hidden /><canvas
+              id="cloud"
+              aria-label="LiDAR points in the metric survey frame"
+            ></canvas>
+            <div class="mono" id="bar"></div>
+          </figure>
+          <p id="hint">
+            Drag to orbit · Shift-drag to pan · Scroll to zoom · Pick two measured points for distance
+          </p>
+          <small id="source" class="mono"></small>
+        </article>
+        <aside>
+          <section>
+            <h2>Range samples</h2>
+            <div class="line">
+              <button id="rgb" aria-pressed="true">Photo colour</button><button id="elevation">Height</button>
+            </div>
+            <p id="colorNote"></p>
+            <label>Opacity <input id="opacity" type="range" min="0" max="1" step=".05" value="1" /></label>
+            <label>Radius <input id="radius" type="range" min="0" max="3" step="1" value="1" /></label>
+            <label
+              >Cut above <input id="height" type="range" step="0.001" /><span id="level" class="mono"></span
+            ></label>
+            <label><input id="poses" type="checkbox" />Camera positions</label>
+          </section>
+          <section id="solids">
+            <h2>Sim2 contacts</h2>
+            <label><input id="show" type="checkbox" checked /><b id="num"></b></label>
+            <select id="layers" aria-label="Contact shape">
+              <option value="">All collision shapes</option>
+            </select>
+            <p id="unsupported"></p>
+          </section>
+          <section>
+            <h2>Measure in metres</h2>
+            <output id="measure" aria-live="polite">Pick the first return.</output>
+            <div class="line">
+              <button id="clear">Clear</button><button id="center">Centre selection</button>
+            </div>
+            <p id="assist"></p>
+            <code id="bounds" hidden></code>
+          </section>
+        </aside>
+      </div>
+    </main>
+    <script id="data" type="application/json">
+      {{SURVEY}}
+    </script>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const survey = JSON.parse($("data").textContent);
+      const decode = (str) => Uint8Array.from(atob(str), (ch) => ch.charCodeAt(0));
+      const floats = (str) => new Float32Array(decode(str).buffer);
+      const xyz = floats(survey.points),
+        colors = decode(survey.colors);
+      const shapes = Object.entries(survey.outlines).map(([name, value]) => [name, floats(value)]);
+      const cameras = Object.entries(survey.views);
+      const num = (n) => n.toLocaleString("en-US");
+      const label = (p) => p.map((x) => x.toFixed(4)).join("  ");
+      const [lo, hi] = survey.bounds_m;
+      const diff = (a, b) => a.map((v, i) => v - b[i]);
+      const mid = (a, b) => a.map((v, i) => (v + b[i]) / 2);
+      const extent = Math.hypot(...diff(hi, lo));
+      const canvas = $("cloud"),
+        ctx = canvas.getContext("2d");
+      const range = $("height");
+      let center = mid(lo, hi),
+        span = extent,
+        az = 0,
+        el = 0,
+        rgb = true,
+        view,
+        picks = [],
+        drag = null;
+      let width,
+        height,
+        depth,
+        ids,
+        pixels,
+        scale,
+        basis,
+        projection,
+        scheduled = false;
+      $("count").textContent = num(survey.displayed) + " / " + num(survey.total) + " returns · Z up · m";
+      $("source").textContent =
+        "Survey " +
+        survey.survey_sha256.slice(0, 14) +
+        (survey.scene_revision ? "  /  scene " + survey.scene_revision.slice(0, 14) : "");
+      $("num").textContent = survey.contacts + " imported shapes";
+      $("solids").hidden = !survey.scene_revision;
+      $("unsupported").textContent = survey.unshown.length
+        ? "Omitted from outlines · " + survey.unshown.join(", ")
+        : "Amber outlines show contact geometry, including hidden shapes.";
+      for (const [path] of shapes) $("layers").add(new Option(path, path));
+      for (const [name, cam] of cameras) $("views").add(new Option(name, name));
+      range.min = lo[2];
+      range.max = Math.ceil(1000 * hi[2]) / 1000;
+      range.value = range.max;
+      function request() {
+        if (scheduled) return;
+        scheduled = true;
+        requestAnimationFrame(() => {
+          scheduled = false;
+          draw();
+        });
+      }
+      function preset(mode) {
+        view = null;
+        $("photo").hidden = true;
+        $("full").hidden = true;
+        $("views").value = "";
+        center = mid(lo, hi);
+        span = extent * 0.86;
+        [az, el] = { orbit: [0.24, 0.57], top: [0, Math.PI / 2], front: [0, 0], right: [Math.PI / 2, 0] }[
+          mode
+        ];
+        for (const b of document.querySelectorAll("[data-view]"))
+          b.setAttribute("aria-pressed", b.dataset.view === mode);
+        $("hint").textContent =
+          "Drag to orbit · Shift-drag to pan · Scroll to zoom · Pick two returns to measure";
+        request();
+      }
+      function colour(useRGB) {
+        rgb = useRGB;
+        $("rgb").setAttribute("aria-pressed", rgb);
+        $("elevation").setAttribute("aria-pressed", !rgb);
+        $("colorNote").textContent = rgb
+          ? num(survey.colored) + " returns sampled from fit photos. Grey points have no colour observation."
+          : "Low to high runs from indigo to gold. The cut affects displayed points only.";
+        request();
+      }
+      function selectCamera() {
+        const name = $("views").value;
+        if (!name) {
+          preset("orbit");
+          return;
+        }
+        view = survey.views[name];
+        $("photo").src = view.file;
+        $("full").href = view.file;
+        $("photo").hidden = false;
+        $("full").hidden = false;
+        for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", "false");
+        $("hint").textContent =
+          "Rectified fit camera · Adjust opacity to inspect registration · Click a return to measure";
+        colour(false);
+      }
+      function configure() {
+        const w = canvas.clientWidth,
+          h = canvas.clientHeight;
+        const d = window.devicePixelRatio || 1;
+        width = Math.round(d * w);
+        height = Math.round(d * h);
+        if (width !== canvas.width || height !== canvas.height || !pixels) {
+          canvas.width = width;
+          canvas.height = height;
+          depth = new Float32Array(width * height);
+          ids = new Int32Array(width * height);
+          pixels = ctx.createImageData(width, height);
+        }
+        if (view) {
+          const [f, cx, cy] = view.intrinsics;
+          const fit = Math.min(width / view.width, height / view.height);
+          basis = view.camera_from_world;
+          center = view.center;
+          scale = fit * f;
+          projection = [width / 2 + (cx - view.width / 2) * fit, height / 2 + (cy - view.height / 2) * fit];
+        } else {
+          const a = Math.cos(az),
+            b = Math.sin(az),
+            c = Math.cos(el),
+            s = Math.sin(el);
+          basis = [
+            [a, b, 0],
+            [s * b, -s * a, -c],
+            [-c * b, c * a, -s],
+          ];
+          scale = Math.min(width, height * 1.35) / span;
+          projection = [width / 2, height / 2];
+        }
+      }
+      function project(point) {
+        const p = diff(point, center);
+        const [x, y, z] = basis.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2]);
+        if (view && z <= 0.005) return null;
+        const a = scale / (view ? z : 1);
+        return [x * a + projection[0], y * a + projection[1]];
+      }
+      const ramp = Array.from({ length: 256 }, (_, i) => {
+        const t = i / 255;
+        return [81 + 174 * t, 115 + 112 * Math.sin(Math.PI * t * 0.83), 235 - 140 * t];
+      });
+      function draw() {
+        configure();
+        const cutoff = Number(range.value);
+        $("level").textContent = cutoff.toFixed(2);
+        const screen = pixels.data;
+        ids.fill(-1);
+        depth.fill(Infinity);
+        screen.fill(0);
+        const [u, v, w] = basis,
+          [a, b, c] = center,
+          [ox, oy] = projection;
+        const radius = Number($("radius").value);
+        const alpha = Math.round(255 * Number($("opacity").value));
+        const dz = hi[2] - lo[2] || 1;
+        for (let i = 0; i < xyz.length; i += 3) {
+          if (xyz[i + 2] > cutoff) continue;
+          const x = xyz[i] - a,
+            y = xyz[i + 1] - b,
+            z = xyz[i + 2] - c;
+          const front = x * w[0] + y * w[1] + z * w[2];
+          if (view && front <= 0.005) continue;
+          const k = scale / (view ? front : 1);
+          const px = Math.floor(ox + k * (x * u[0] + y * u[1] + z * u[2])),
+            py = Math.floor(oy + k * (x * v[0] + y * v[1] + z * v[2]));
+          if (px < 0 || py < 0 || px >= width || py >= height) continue;
+          const o = (i / 3) * 4,
+            h = ramp[Math.round(((xyz[i + 2] - lo[2]) * 255) / dz)];
+          const r = rgb ? (colors[o + 3] ? colors[o] : 91) : h[0],
+            g = rgb ? (colors[o + 3] ? colors[o + 1] : 109) : h[1],
+            blue = rgb ? (colors[o + 3] ? colors[o + 2] : 115) : h[2];
+          for (let j = Math.max(0, py - radius); j <= Math.min(height - 1, py + radius); j++) {
+            for (let q = Math.max(0, px - radius); q <= Math.min(width - 1, px + radius); q++) {
+              const p = j * width + q;
+              if (front >= depth[p]) continue;
+              depth[p] = front;
+              ids[p] = i;
+              screen[p * 4] = r;
+              screen[p * 4 + 1] = g;
+              screen[p * 4 + 2] = blue;
+              screen[p * 4 + 3] = alpha;
+            }
+          }
+        }
+        ctx.putImageData(pixels, 0, 0);
+        const d = width / canvas.clientWidth;
+        function line(a, b) {
+          const from = project(a),
+            to = project(b);
+          if (!from || !to) return;
+          ctx.moveTo(...from);
+          ctx.lineTo(...to);
+        }
+        if ($("show").checked) {
+          ctx.beginPath();
+          for (const [path, edges] of shapes) {
+            if ($("layers").value && $("layers").value !== path) continue;
+            for (let i = 0; i < edges.length; i += 6)
+              line(edges.subarray(i, i + 3), edges.subarray(i + 3, i + 6));
+          }
+          ctx.lineWidth = d * 1.25;
+          ctx.strokeStyle = "#ffbd56e8";
+          ctx.stroke();
+        }
+        if ($("poses").checked && !view) {
+          ctx.lineWidth = d * 1.5;
+          ctx.strokeStyle = "#98f1df";
+          ctx.beginPath();
+          for (const [, cam] of cameras) {
+            const pc = cam.center,
+              [right, down, forward] = cam.camera_from_world;
+            const rim = [
+              [-1, -1],
+              [1, -1],
+              [1, 1],
+              [-1, 1],
+            ].map(([x, y]) =>
+              pc.map((v, i) => v + extent * 0.032 * (forward[i] + 0.5 * x * right[i] + 0.32 * y * down[i])),
+            );
+            rim.forEach((v, i) => {
+              line(pc, v);
+              line(v, rim[(i + 1) % 4]);
+            });
+          }
+          ctx.stroke();
+        }
+        if (picks.length === 2) {
+          ctx.lineWidth = 2 * d;
+          ctx.strokeStyle = "white";
+          ctx.beginPath();
+          line(...picks);
+          ctx.stroke();
+        }
+        picks.forEach((p, i) => {
+          const xy = project(p);
+          if (!xy) return;
+          ctx.beginPath();
+          ctx.arc(...xy, 5 * d, 0, 2 * Math.PI);
+          ctx.fillStyle = "#a2ffe4";
+          ctx.fill();
+          ctx.strokeStyle = "#081617";
+          ctx.lineWidth = 2 * d;
+          ctx.stroke();
+          ctx.font = "bold " + 14 * d + "px system-ui";
+          ctx.fillStyle = "white";
+          ctx.fillText(i ? "B" : "A", xy[0] + 9 * d, xy[1] - 8 * d);
+        });
+        $("bar").textContent = view
+          ? view.width + " × " + view.height + " px"
+          : ((100 * d) / scale).toFixed(3) + " m / 100 px";
+      }
+      function pick(e) {
+        const d = width / canvas.clientWidth;
+        const x = Math.floor(e.offsetX * d),
+          y = Math.floor(e.offsetY * d);
+        let nearest = -1,
+          distance = 100 * d * d;
+        const r = Math.floor(10 * d);
+        for (let a = Math.max(0, y - r); a <= Math.min(height - 1, y + r); a++) {
+          for (let b = Math.max(0, x - r); b <= Math.min(width - 1, x + r); b++) {
+            const hit = ids[a * width + b],
+              delta = (x - b) ** 2 + (y - a) ** 2;
+            if (hit >= 0 && delta < distance) {
+              nearest = hit;
+              distance = delta;
+            }
+          }
+        }
+        if (nearest < 0) {
+          $("assist").textContent = "No return there. Pick a visible point.";
+          return;
+        }
+        if (picks.length === 2) picks = [];
+        picks.push(Array.from(xyz.subarray(nearest, nearest + 3)));
+        showMeasurement();
+      }
+      function showMeasurement() {
+        $("measure").textContent = picks.length
+          ? picks.map((p, i) => (i ? "B  " : "A  ") + label(p)).join("\n")
+          : "Pick the first return.";
+        $("bounds").hidden = picks.length !== 2;
+        $("assist").textContent = "";
+        if (picks.length === 2) {
+          const delta = diff(picks[1], picks[0]);
+          $("measure").textContent +=
+            "\nΔ  " + label(delta) + "\n\n" + Math.hypot(...delta).toFixed(4) + " m apart";
+          const min = picks[0].map((x, i) => Math.min(x, picks[1][i]));
+          const max = picks[0].map((x, i) => Math.max(x, picks[1][i]));
+          $("assist").textContent =
+            "Opposite corners. Select these bounds to copy into dimos real2sim measure. Refine them for the surface of interest.";
+          $("bounds").textContent = "--low " + min.join(" ") + " --high " + max.join(" ");
+        }
+        request();
+      }
+      $("center").onclick = () => {
+        if (!picks.length) return;
+        if (view) preset("orbit");
+        center = picks.length === 1 ? picks[0] : mid(...picks);
+        span = picks.length === 1 ? span * 0.5 : Math.max(0.05, Math.hypot(...diff(...picks)) * 2);
+        request();
+      };
+      $("clear").onclick = () => {
+        picks = [];
+        showMeasurement();
+      };
+      for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => preset(b.dataset.view);
+      $("rgb").onclick = () => colour(true);
+      $("elevation").onclick = () => colour(false);
+      for (const id of ["poses", "show", "opacity", "radius", "height", "layers"]) $(id).oninput = request;
+      $("views").onchange = selectCamera;
+      canvas.onpointerdown = (e) => {
+        canvas.setPointerCapture(e.pointerId);
+        drag = { x: e.clientX, y: e.clientY, a: az, e: el, focus: center, pan: e.shiftKey || e.button === 1 };
+      };
+      canvas.onpointermove = (e) => {
+        if (!drag || view) return;
+        const x = e.clientX - drag.x,
+          y = e.clientY - drag.y;
+        if (drag.pan)
+          center = drag.focus.map(
+            (p, i) => p - ((x * basis[0][i] + y * basis[1][i]) * width) / canvas.clientWidth / scale,
+          );
+        else {
+          az = drag.a - x * 0.008;
+          el = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, drag.e + y * 0.008));
+        }
+        request();
+      };
+      canvas.onpointerup = (e) => {
+        if (drag && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) pick(e);
+        drag = null;
+      };
+      canvas.onpointercancel = () => {
+        drag = null;
+      };
+      canvas.onwheel = (e) => {
+        if (view) return;
+        e.preventDefault();
+        span *= Math.exp(e.deltaY * 0.001);
+        request();
+      };
+      new ResizeObserver(request).observe(canvas);
+      preset("orbit");
+      colour(true);
+    </script>
+  </body>
+</html>
