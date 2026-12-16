@@ -25,17 +25,17 @@ from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.core.stream import Out
-from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.packages.m20.modules.rockchip_h264.frames import CAMERAS_FRAMES, CAMERAS_USD_PATH
+from dimos.packages.m20.modules.rockchip_h264.module import M20RockchipH264CamerasConfig
 from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
 from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
 from dimos.packages.sim2.protocols.sim import SimSensorConfig
 from dimos.robot.assets.model import UsdModel
 
-_REAL = RockchipH264CamerasConfig.model_fields
+_REAL = M20RockchipH264CamerasConfig.model_fields
 
 
 class RockchipH264CamerasSimConfig(SimSensorConfig):

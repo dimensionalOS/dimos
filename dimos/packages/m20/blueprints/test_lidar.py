@@ -24,11 +24,12 @@ import pytest
 # The M20 blueprint reads its mounts' frames from its USD.
 pytest.importorskip("pxr")
 
-from dimos.core.coordination.blueprints import Blueprint
-from dimos.hardware.sensors.lidar.robosense.module import Airy, AiryConfig
+from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.packages.m20.blueprints.m20 import m20
+from dimos.packages.m20.modules.airy.frames import AIRY_USD_PATH
+from dimos.packages.m20.modules.airy.module import M20Airy, M20AiryConfig
 from dimos.packages.m20.modules.rockchip_h264.frames import CAMERAS_FRAMES, CAMERAS_USD_PATH
 from dimos.packages.m20.utils.usd import (
     M20_BODY,
@@ -39,16 +40,20 @@ from dimos.packages.m20.utils.usd import (
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
-FRONT, REAR = "front_lidar/airy", "rear_lidar/airy"
+FRONT, REAR = "front_lidar/m20airy", "rear_lidar/m20airy"
 
 
 def _real(**choices: str) -> Blueprint:
     return m20.solidify(choices={"M20Mode": "real", **choices})
 
 
+def _atom(name: str, **choices: str) -> BlueprintAtom:
+    return {atom.name: atom for atom in _real(**choices).active_blueprints}[name]
+
+
 def _wire(name: str, **choices: str) -> dict[str, Any]:
-    atom = {atom.name: atom for atom in _real(**choices).active_blueprints}[name]
-    return AiryConfig(**{**atom.kwargs, "instance_name": atom.name}).to_config_dict()
+    atom = _atom(name, **choices)
+    return M20AiryConfig(**{**atom.kwargs, "instance_name": atom.name}).to_config_dict()
 
 
 def test_each_lidar_has_its_network_and_the_vendor_drivers_range_and_clock() -> None:
@@ -92,7 +97,7 @@ def test_both_namespaced_lidars_land_on_lidar_and_the_global_tf() -> None:
     blueprint = _real()
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
     for name in (FRONT, REAR):
-        assert atoms[name].module is Airy
+        assert atoms[name].module is M20Airy
         assert blueprint.remapping_map.get((name, "lidar"), "lidar") == "lidar"
         assert blueprint.remapping_map[(name, "imu")] == "lidar_imu"
         # tf is exposed, never namespaced
@@ -106,17 +111,20 @@ def test_the_lidars_send_raw_full_sweeps_on_their_mounts() -> None:
         # rounded as the vendor driver's build rounds, for the dock detector
         assert wire["fused_multiply_add"] is True
         assert wire["enable_imu"] is True
-        # each on the controller's mount frame, its lidar_link right at the mount as airy.usda puts it
-        assert wire["mount_parent_frame_id"] == mount.name
-        assert np.allclose(wire["mount_xyz"], 0.0)
-        assert np.allclose(_matrix(wire["mount_rpy"]), np.eye(3))
+        # each attached to the controller's mount, its lidar_link right at the mount as airy.usda puts it
+        assert _atom(name).kwargs["attached_to"] == mount.name
+    airy = UsdModel.from_file(AIRY_USD_PATH)
+    top, lidar = (
+        usd_frame_pose(airy.usd, path, airy.asset_root) for path in (airy.top_frame, airy.root_link)
+    )
+    assert np.allclose(np.linalg.inv(top) @ lidar, np.eye(4), atol=1e-9)
 
 
 def test_frames_are_the_airy_twins_under_its_mount() -> None:
     for name, mount in ((FRONT, M20_MOUNTS.front_lidar), (REAR, M20_MOUNTS.rear_lidar)):
-        wire = _wire(name)
+        frames = M20Airy.frame_ids_of(_atom(name))
         # the IMU samples are rotated into the lidar's axes, so they share its frame
-        assert wire["frame_id"] == wire["imu_frame_id"] == f"{mount.name}/lidar_link"
+        assert frames["lidar_link"] == frames["imu_link"] == f"{mount.name}/lidar_link"
 
 
 def _matrix(rpy: tuple[float, float, float]) -> np.ndarray:

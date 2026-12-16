@@ -1,0 +1,34 @@
+[package]
+name = "dimos-m20-rockchip-h264-cameras"
+version = "0.1.0"
+edition = "2021"
+description = "The M20's camera pair as a dimos hardware module: a front and a rear V4L2 camera on a Rockchip RK3588, hardware-encoded to H.264 CompressedVideo, every frame"
+license = "Apache-2.0"
+
+[lib]
+name = "m20_rockchip_h264_cameras"
+path = "src/lib.rs"
+
+[[bin]]
+name = "m20_rockchip_h264_cameras"
+path = "src/bin/m20_rockchip_h264_cameras.rs"
+
+[package.metadata.dimos.module.m20_rockchip_h264_cameras]
+path = "m20_rockchip_h264_cameras::module::RockchipH264Cameras"
+python = "dimos.packages.m20.modules.rockchip_h264.module:M20RockchipH264Cameras"
+
+[package.metadata.dimos.module.m20_rockchip_h264_cameras.outputs]
+front_camera = "foxglove_msgs.CompressedVideo"
+rear_camera = "foxglove_msgs.CompressedVideo"
+front_camera_info = "sensor_msgs.CameraInfo"
+rear_camera_info = "sensor_msgs.CameraInfo"
+
+[dependencies]
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util"] }
+serde = { workspace = true, features = ["derive"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+anyhow = { workspace = true }
+rockchip-h264 = "0.4.1"

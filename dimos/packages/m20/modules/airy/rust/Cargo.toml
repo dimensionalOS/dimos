@@ -1,0 +1,34 @@
+[package]
+name = "dimos-m20-airy"
+version = "0.1.0"
+edition = "2021"
+description = "The M20's RoboSense Airy lidars as a dimos hardware module: stamped with its USD's frames, placed by its mount"
+license = "Apache-2.0"
+
+[lib]
+name = "m20_airy"
+path = "src/lib.rs"
+
+[[bin]]
+name = "m20_airy"
+path = "src/main.rs"
+
+[package.metadata.dimos.module.m20_airy]
+path = "m20_airy::module::Airy"
+python = "dimos.packages.m20.modules.airy.module:M20Airy"
+
+[package.metadata.dimos.module.m20_airy.outputs]
+lidar = "sensor_msgs.PointCloud2"
+imu = "sensor_msgs.Imu"
+lidar_command = "std_msgs.String"
+
+[dependencies]
+robosense-airy = { workspace = true }
+libc = { workspace = true }
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }

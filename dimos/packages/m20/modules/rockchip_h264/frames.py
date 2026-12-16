@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The camera pair's USD and the names of its optical frames, which its sim twin carries and the M20's real camera driver hard-codes."""
+"""The camera pair's USD and the names of its optical frames, which its sim twin and the M20's real camera driver both stamp with."""
 
 from pathlib import Path
 
