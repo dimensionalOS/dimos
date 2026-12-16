@@ -126,15 +126,23 @@ class PickupSteps(BaseModel):
     lead_foot: Literal["right", "left"] | None = None
 
     @property
+    def max_reach(self) -> float:
+        return _MAX_PICKUP_REACH_M
+
+    @property
+    def hip_clearance(self) -> float:
+        return _HIP_CLEARANCE_M
+
+    @property
     def max_depth(self) -> float:
         """Maximum rim centre depth from the physical lip, in metres."""
-        return _MAX_PICKUP_REACH_M - _HIP_CLEARANCE_M
+        return self.max_reach - self.hip_clearance
 
     def reach_at(self, depth: float) -> float:
         """Back the pelvis off for deeper items while keeping both wrists in range."""
         if not 0 <= depth <= self.max_depth + 1e-8:
             raise ValueError("No reaching stance clear of the support")
-        return max(self.reach, depth + _HIP_CLEARANCE_M)
+        return max(self.reach, depth + self.hip_clearance)
 
     def stance(self, goal: KeypointPoses) -> PlantedFeet:
         heading = float(
@@ -410,91 +418,224 @@ class ToteWalk(BaseModel):
             or abs(heading - np.pi) > 0.2
         ):
             raise ValueError("Walk requires the apartment pickup stance and right counter")
-        steps = len(self.approach) + 2
         route = np.array(
             [(*centre, np.rad2deg(heading)), *self.route(goal_xy), (*goal_xy, 91), (*goal_xy, 90)]
         )
-        route[:, 2] = np.deg2rad(route[:, 2])
-        path = PchipInterpolator(np.arange(steps + 1), route)
-        time = np.arange(round(self.duration * CONTROL_RATE) + 1) / CONTROL_RATE
-        phase_clock = (time - _PREPARE_S) / self.step_seconds
-        phase = np.clip(phase_clock, 0, steps)
-        poses = np.repeat(pos[None], len(time), axis=0)
-        rotations = np.repeat(quat[None], len(time), axis=0)
-
-        contacts = [pos[2, :2], pos[3, :2]]
-        for i in range(steps):
-            foot = 2 + i % 2  # right, then left
-            side = -1 if foot == 2 else 1
-            lead = 0.25 if i < 2 else 0.5
-            x, y, yaw = path(min(i + 1 + lead, steps))
-            landing = np.array(
-                [
-                    x - np.sin(yaw) * side * _STANCE_WIDTH_M / 2,
-                    y + np.cos(yaw) * side * _STANCE_WIDTH_M / 2,
-                    _ANKLE_HEIGHT_M,
-                ]
-            )
-            heading_at_contact = yaw + side * np.deg2rad(6)
-            if self.preview and i < len(self.preview.initial_landings):
-                x, y, degrees = self.preview.initial_landings[i]
-                landing = np.array([x, y, _ANKLE_HEIGHT_M])
-                heading_at_contact = np.deg2rad(degrees)
-            if self.preview and np.linalg.norm(landing[:2] - contacts[-2]) > 0.60:
-                raise ValueError("A planned ankle transfer exceeds the aisle stride bound")
-            contacts.append(landing[:2])
-            toe_out = Rotation.from_euler("z", heading_at_contact)
-            swing = np.clip((phase - i - self.double_support / 2) / (1 - self.double_support), 0, 1)
-            alpha = minimum_jerk(swing)[:, None]
-            poses[:, foot] += alpha * (landing - poses[:, foot])
-            height = self.departure_swing_height if i < 2 else self.swing_height
-            # A cubic zero at each end gives zero height, velocity and
-            # acceleration at both contacts. No filtering across stance.
-            arc = (
-                (4 * swing * (1 - swing)) ** 3
-                if self.smoothing_seconds
-                else np.sin(np.pi * swing) ** 2
-            )
-            poses[:, foot, 2] += height * arc
-            old = Rotation.from_quat(rotations[:, foot], scalar_first=True)
-            delta = Rotation.from_rotvec(alpha * (old.inv() * toe_out).as_rotvec())
-            rotations[:, foot] = (old * delta).as_quat(scalar_first=True)
-
-        root = path(phase)
-        departure = 1 - minimum_jerk((phase - 1) / 2)
-        weight_phase = np.clip(phase_clock + 0.16 * departure, 0, steps)
-        sway = (self.sway + 0.024 * departure) * np.sin(np.pi * weight_phase)
-        lateral = np.column_stack((-np.sin(root[:, 2]), np.cos(root[:, 2]))) * sway[:, None]
-        rise = minimum_jerk(time / _PREPARE_S)
-        bob = _TORSO_RISE_M * (rise + np.sin(np.pi * phase) ** 2)
-        if self.smoothing_seconds:
-            # Offline and zero-phase. Smooth the shared rigid transform,
-            # never each wrist or a stream of delayed actuator commands.
-            # The constant leads at both ends are longer than the kernel.
-            path_samples = np.column_stack((root, lateral, bob - _TORSO_RISE_M * rise))
-            smooth = gaussian_filter1d(
-                path_samples, self.smoothing_seconds * CONTROL_RATE, axis=0, mode="nearest"
-            )
-            root, lateral, bob = smooth[:, :3], smooth[:, 3:5], smooth[:, 5] + _TORSO_RISE_M * rise
-        if self.preview:
-            lateral = (
-                self.preview.center(
-                    phase_clock, np.array(contacts), self.double_support, self.smoothing_seconds
-                )
-                - root[:, :2]
-            )
-        root[:, :2] += lateral
-        turn = Rotation.from_euler("z", root[:, 2:3] - heading)
-        shift = np.column_stack((root[:, :2] - centre, bob))
-        pivot = pos[1]
-        for body in (0, 1, 4, 5):
-            poses[:, body] = pivot + shift + turn.apply(pos[body] - pivot)
-            rotations[:, body] = (turn * attitude[body]).as_quat(scalar_first=True)
-        # Clear the table, then raise the load before its leading edge reaches
-        # the counter. Both wrists undergo exactly the same world transform.
-        poses[:, 4:6, :2] -= (1 - self.hand_sway_fraction) * lateral[:, None, :]
-        lift = (0.065 - _TORSO_RISE_M) * rise + self.counter_rise * minimum_jerk(
-            (phase - (steps - 8)) / 4
+        return _carry_reference(
+            start,
+            route,
+            self,
+            heading=heading,
+            lift_m=0.065,
+            arrival_rise_m=self.counter_rise,
+            preview=self.preview,
         )
-        poses[:, 4:6, 2] += lift[:, None]
-        return FivePointTrajectory(poses, rotations)
+
+
+class OpposingTables(BaseModel):
+    """Retreat, pivot through a half turn and approach the opposite worktop.
+
+    The caller provides a landing stance in the same frame as the measured
+    ankles. Heading follows the source normal, independent of world axes.
+    A positive lateral offset is to the left of the starting stance. The
+    initial and final double support belong to the same phase clock.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    steps: int = Field(default=18, ge=12, le=28)
+    straight_steps: int = Field(default=2, ge=0, le=5)
+    lateral_m: FiniteFloat = Field(default=0, ge=-0.3, le=0.3)
+    turn_first: FiniteFloat = Field(default=0, ge=0, le=0.7)
+    preview_height_m: FiniteFloat | None = Field(default=None, ge=0.5, le=1.05)
+    step_seconds: FiniteFloat = Field(default=0.52, ge=0.42, le=0.65)
+    smoothing_seconds: FiniteFloat = Field(default=0.075, ge=0, le=0.16)
+    departure_swing_height: FiniteFloat = Field(default=0.108, ge=0.06, le=0.15)
+    swing_height: FiniteFloat = Field(default=0.09, ge=0.06, le=0.15)
+    double_support: FiniteFloat = Field(default=0.14, ge=0.06, le=0.25)
+    sway: FiniteFloat = Field(default=0.025, ge=0.01, le=0.075)
+    sway_lead: FiniteFloat = Field(default=0, ge=-0.2, le=0.25)
+    stance_width_m: FiniteFloat = Field(default=0.205, ge=0.17, le=0.27)
+    hand_sway_fraction: FiniteFloat = Field(default=0.28, ge=0, le=1)
+    lift_m: FiniteFloat = Field(default=0.01, ge=-0.03, le=0.08)
+    arrival_rise_m: FiniteFloat = Field(default=0, ge=-0.04, le=0.08)
+    carry_inset_m: FiniteFloat = Field(default=0, ge=0, le=0.09)
+    lean_back_rad: FiniteFloat = Field(default=0, ge=0, le=0.15)
+
+    @model_validator(mode="after")
+    def check_turning_steps(self) -> Self:
+        if self.steps - 1 - 2 * self.straight_steps < 9:
+            raise ValueError("Too few steps for the half turn")
+        return self
+
+    @property
+    def duration(self) -> float:
+        seconds = _PREPARE_S + self.steps * self.step_seconds + _SETTLE_S
+        return round(seconds * CONTROL_RATE) / CONTROL_RATE
+
+    def reference(self, start: KeypointPoses, goal_xy: FloatArray) -> FivePointTrajectory:
+        """Turn clockwise starting with a right step and close the final stance."""
+        pos, quat = keypoint_arrays(start.positions, start.orientations, (6,), "walk start")
+        heading = float(Rotation.from_quat(quat[1], scalar_first=True).as_euler("xyz")[2])
+        centre = pos[2:4, :2].mean(axis=0)
+        forward = np.array([np.cos(heading), np.sin(heading)])
+        left = np.array([-forward[1], forward[0]])
+        n = self.steps - 1
+        turning = n - 2 * self.straight_steps
+        if (
+            goal_xy.shape != (2,)
+            or not np.isfinite(goal_xy).all()
+            or np.max(np.abs(pos[2:4, 2] - _ANKLE_HEIGHT_M)) > 0.02
+            or (pos[3, :2] - pos[2, :2]) @ left < 0.115
+            or not 0.45 <= (centre - goal_xy) @ forward <= 1.6
+            or abs((centre - goal_xy) @ left) > 0.50
+            or turning < 9
+        ):
+            raise ValueError("Check both feet and the opposite landing stance before turning")
+        index = np.minimum(np.arange(self.steps + 1), n)
+        fraction = index / n
+        travel = (1 - self.turn_first) * fraction + self.turn_first * fraction**3
+        xy = centre + travel[:, None] * (goal_xy - centre)
+        xy += (self.lateral_m * np.sin(np.pi * fraction) ** 2)[:, None] * left
+        yaw = np.degrees(heading) - 180 * np.clip((index - self.straight_steps) / turning, 0, 1)
+        route = np.column_stack((xy, yaw))
+        if np.max(np.linalg.norm(np.diff(xy, axis=0), axis=1)) > 0.18:
+            raise ValueError("Increase the step count for the distance between worktops")
+        walk = _carry_reference(
+            start,
+            route,
+            self,
+            heading=heading,
+            lift_m=self.lift_m,
+            arrival_rise_m=self.arrival_rise_m,
+            preview=SupportPreview(com_height=self.preview_height_m)
+            if self.preview_height_m
+            else None,
+        )
+        if not (self.carry_inset_m or self.lean_back_rad):
+            return walk
+        # Bring the rigid load toward the chest while turning. Ease back
+        # out to the supplied terminal reference for closed-loop set-down.
+        positions = walk.positions.copy()
+        turns = walk.orientations.copy()
+        torso = Rotation.from_quat(turns[:, 1], scalar_first=True)
+        yaw = torso.as_euler("xyz")[:, 2]
+        direction = np.column_stack([np.cos(yaw), np.sin(yaw)])
+        t = np.arange(len(positions)) / CONTROL_RATE
+        blend = minimum_jerk(t / 1.2) * minimum_jerk((walk.duration - t) / 1.1)
+        positions[:, 4:6, :2] -= self.carry_inset_m * blend[:, None, None] * direction[:, None]
+        if self.lean_back_rad:
+            tilt = Rotation.from_euler("y", -self.lean_back_rad * blend[:, None])
+            for i in (0, 1):
+                attitude = Rotation.from_quat(turns[:, i], scalar_first=True)
+                turns[:, i] = (attitude * tilt).as_quat(scalar_first=True)
+        return FivePointTrajectory(positions, turns)
+
+
+def _carry_reference(
+    start: KeypointPoses,
+    route: FloatArray,
+    gait: ToteWalk | OpposingTables,
+    *,
+    heading: float,
+    lift_m: float,
+    arrival_rise_m: float,
+    preview: SupportPreview | None = None,
+) -> FivePointTrajectory:
+    """Track one route with the torso, two wrists and alternating planted feet."""
+    pos, quat = start.positions, start.orientations
+    attitude = Rotation.from_quat(quat, scalar_first=True)
+    centre = route[0, :2]
+    steps = len(route) - 1
+    route = route.copy()
+    route[:, 2] = np.deg2rad(route[:, 2])
+    path = PchipInterpolator(np.arange(steps + 1), route)
+    time = np.arange(round(gait.duration * CONTROL_RATE) + 1) / CONTROL_RATE
+    phase_clock = (time - _PREPARE_S) / gait.step_seconds
+    phase = np.clip(phase_clock, 0, steps)
+    poses = np.repeat(pos[None], len(time), axis=0)
+    rotations = np.repeat(quat[None], len(time), axis=0)
+
+    width = gait.stance_width_m if isinstance(gait, OpposingTables) else _STANCE_WIDTH_M
+    contacts = [pos[2, :2], pos[3, :2]]
+    for i in range(steps):
+        foot = 2 + i % 2  # right, then left
+        side = -1 if foot == 2 else 1
+        lead = 0.25 if i < 2 else 0.5
+        x, y, yaw = path(min(i + 1 + lead, steps))
+        landing = np.array(
+            [
+                x - np.sin(yaw) * side * width / 2,
+                y + np.cos(yaw) * side * width / 2,
+                _ANKLE_HEIGHT_M,
+            ]
+        )
+        heading_at_contact = yaw + side * np.deg2rad(6)
+        if preview and i < len(preview.initial_landings):
+            x, y, degrees = preview.initial_landings[i]
+            landing = np.array([x, y, _ANKLE_HEIGHT_M])
+            heading_at_contact = np.deg2rad(degrees)
+        if (preview or isinstance(gait, OpposingTables)) and np.linalg.norm(
+            landing[:2] - contacts[-2]
+        ) > 0.60:
+            raise ValueError("A planned ankle transfer exceeds the aisle stride bound")
+        contacts.append(landing[:2])
+        toe_out = Rotation.from_euler("z", heading_at_contact)
+        swing = np.clip((phase - i - gait.double_support / 2) / (1 - gait.double_support), 0, 1)
+        alpha = minimum_jerk(swing)[:, None]
+        poses[:, foot] += alpha * (landing - poses[:, foot])
+        height = gait.departure_swing_height if i < 2 else gait.swing_height
+        # A cubic zero at each end gives zero height, velocity and
+        # acceleration at both contacts. No filtering across stance.
+        arc = (
+            (4 * swing * (1 - swing)) ** 3 if gait.smoothing_seconds else np.sin(np.pi * swing) ** 2
+        )
+        poses[:, foot, 2] += height * arc
+        old = Rotation.from_quat(rotations[:, foot], scalar_first=True)
+        delta = Rotation.from_rotvec(alpha * (old.inv() * toe_out).as_rotvec())
+        rotations[:, foot] = (old * delta).as_quat(scalar_first=True)
+
+    root = path(phase)
+    departure = 1 - minimum_jerk((phase - 1) / 2)
+    lead = gait.sway_lead if isinstance(gait, OpposingTables) else 0.0
+    weight_phase = np.clip(phase_clock + 0.16 * departure + lead, 0, steps)
+    sway = (gait.sway + 0.024 * departure) * np.sin(np.pi * weight_phase)
+    lateral = np.column_stack((-np.sin(root[:, 2]), np.cos(root[:, 2]))) * sway[:, None]
+    rise = minimum_jerk(time / _PREPARE_S)
+    bob = _TORSO_RISE_M * (rise + np.sin(np.pi * phase) ** 2)
+    if gait.smoothing_seconds:
+        # Offline and zero-phase. Smooth the shared rigid transform,
+        # never each wrist or a stream of delayed actuator commands.
+        # The constant leads at both ends are longer than the kernel.
+        path_samples = np.column_stack((root, lateral, bob - _TORSO_RISE_M * rise))
+        smooth = gaussian_filter1d(
+            path_samples, gait.smoothing_seconds * CONTROL_RATE, axis=0, mode="nearest"
+        )
+        root, lateral, bob = smooth[:, :3], smooth[:, 3:5], smooth[:, 5] + _TORSO_RISE_M * rise
+    if preview:
+        lateral = (
+            preview.center(
+                phase_clock, np.array(contacts), gait.double_support, gait.smoothing_seconds
+            )
+            - root[:, :2]
+        )
+    root[:, :2] += lateral
+    turn = Rotation.from_euler("z", root[:, 2:3] - heading)
+    shift = np.column_stack((root[:, :2] - centre, bob))
+    pivot = pos[1]
+    if isinstance(gait, OpposingTables):
+        # The source torso may be several centimetres off the ankle midpoint
+        # after a sidestep. Carry the grip as a rigid pair and converge on the
+        # destination stance instead of repeating that lean at the far bench.
+        blend = minimum_jerk((phase - (steps - 8)) / 4)
+        shift[:, :2] -= blend[:, None] * (pivot[:2] - centre)
+    for body in (0, 1, 4, 5):
+        poses[:, body] = pivot + shift + turn.apply(pos[body] - pivot)
+        rotations[:, body] = (turn * attitude[body]).as_quat(scalar_first=True)
+    # Clear the table, then raise the load before its leading edge reaches
+    # the counter. Both wrists undergo exactly the same world transform.
+    poses[:, 4:6, :2] -= (1 - gait.hand_sway_fraction) * lateral[:, None, :]
+    lift = (lift_m - _TORSO_RISE_M) * rise + arrival_rise_m * minimum_jerk(
+        (phase - (steps - 8)) / 4
+    )
+    poses[:, 4:6, 2] += lift[:, None]
+    return FivePointTrajectory(poses, rotations)

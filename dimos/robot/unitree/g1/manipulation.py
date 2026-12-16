@@ -23,7 +23,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses, keypoint_arrays
 from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
-from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet, ToteWalk
+from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, PlantedFeet, ToteWalk
 
 MAX_TICK_GAP = 0.15
 MAX_DURATION = 60.0
@@ -106,7 +106,7 @@ class ReferenceUpdate:
     target: KeypointPoses
     duration: float
     correction: bool = False
-    walk: ToteWalk | PickupSteps | PlantedFeet | None = None
+    walk: ToteWalk | OpposingTables | PickupSteps | PlantedFeet | None = None
 
     def trajectory(self, start: KeypointPoses) -> FivePointTrajectory:
         if isinstance(self.walk, (PickupSteps, PlantedFeet)):
@@ -118,6 +118,8 @@ class ReferenceUpdate:
 
 class PoseProgram:
     """Issue a sequence of reference targets. The action owner verifies the physical effect."""
+
+    controls_grippers = True
 
     def __init__(self, stages: tuple[PoseStage, ...], *, settle_seconds: float) -> None:
         if not np.isfinite(settle_seconds) or settle_seconds < 0:

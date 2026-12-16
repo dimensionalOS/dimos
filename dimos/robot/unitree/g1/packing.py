@@ -1,0 +1,1194 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Load a square pump bottle, then transfer a loaded open tote between opposing benches.
+
+The station is surveyed in a level frame with +X across the aisle, +Y along
+the long rims. Only the two worktops, the landing patch and the floor mark
+are fixed. Measure the bottle and tote at execution. The references drive
+the released GlobalMocap tracker through its normal 50 Hz program owner.
+"""
+
+from collections import deque
+from dataclasses import dataclass, replace
+from typing import Literal
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from scipy.spatial.transform import Rotation
+from typing_extensions import Self
+
+from dimos.control.holosoma.policy import FloatArray, KeypointPoses
+from dimos.control.holosoma.reference import refine_wrist_poses
+from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
+from dimos.manipulation.grasping.tote import TransferRoles
+from dimos.manipulation.surfaces import WorkSurface
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.perception.fiducial.registration import CameraIntrinsics
+from dimos.perception.localize.pump_bottles import (
+    XY,
+    PumpInventory,
+    RimClearance,
+    blue_rim_clearance,
+    filter_depth,
+    inventory,
+)
+from dimos.perception.localize.rim import RimTracker
+from dimos.perception.localize.support_plane import refine_level_support
+from dimos.robot.unitree.g1.kitchen_workspace import Station, TaskFrame
+from dimos.robot.unitree.g1.manipulation import (
+    ObjectObservation,
+    PoseProgram,
+    PoseStage,
+    ReferenceUpdate,
+)
+from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, PlantedFeet
+
+# The insertion point, relative to the measured tote base, leaves room for
+# the jaw to open. Only use this layout with an observed vacant pocket.
+_INSERT = np.array([0.015, -0.076, 0.007])
+_CROSS_INSERT = np.array([-0.025, -0.080, 0.007])
+_TRACKING_S = 0.43
+_STROKE_M = 0.154
+# Outer edge of the Dex1-1 collision mesh in finger coordinates. Include
+# both prismatic travel and finger thickness when clearing a rim.
+_DEX = Dex1Calibration()
+_OPEN_PAD_M = 0.03894 + _DEX.finger_position(_DEX.command_open_rad)
+# Wrist to fingertip along the Dex1-1 axis, mount plus collision mesh.
+_HAND_LENGTH_M = 0.0415 + 0.14326
+
+
+class PackingSite(BaseModel):
+    """Reviewed worktop patches, container geometry and nominal starting stance."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    roles: TransferRoles
+    source: WorkSurface
+    destination: WorkSurface
+    mark_xy_m: XY
+    goal_xy_m: XY
+    tote_m: tuple[float, float, float]
+    scene_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    survey_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @property
+    def frame(self) -> TaskFrame:
+        return TaskFrame(np.array([*self.mark_xy_m, 0.0]), Rotation.from_euler("z", np.pi))
+
+    def clear_worktops(self, wrists: FloatArray) -> None:
+        """Keep low, free wrist targets inside the registered aisle in odometry.
+
+        A pivot swings the outside hand into a bench even when the feet
+        stay clear. Only constrain the outgoing wrist preview, never the
+        operator's calibration, ankle targets or a programmed grasp.
+        """
+        for bench, sign, edge in (
+            (self.source, 1, self.source.x[1]),
+            (self.destination, -1, self.destination.x[0]),
+        ):
+            y = self.mark_xy_m[1] - wrists[..., 1]
+            dy = np.maximum(0, np.maximum(bench.y[0] - y, y - bench.y[1]))
+            dz = np.maximum(0, wrists[..., 2] - bench.height)
+            gap = _HAND_LENGTH_M**2 - dy**2 - dz**2
+            limit = sign * (self.mark_xy_m[0] - edge) - np.sqrt(np.maximum(gap, 0))
+            wrists[..., 0] -= sign * np.where(
+                gap > 0, np.maximum(0, sign * wrists[..., 0] - limit), 0
+            )
+
+    @model_validator(mode="after")
+    def check_fit(self) -> Self:
+        length, width, height = self.tote_m
+        if not (0.28 <= length <= 0.30 and 0.18 <= width <= 0.205 and 0.095 <= height <= 0.115):
+            raise ValueError("This pinch requires the reviewed short, thin-lipped tote")
+        if (
+            "+x" not in self.source.access
+            or "-x" not in self.destination.access
+            or not 1.24 <= self.destination.x[0] - self.source.x[1] <= 1.95
+            or not 0.73 <= self.source.height <= 0.775
+            or not 0.76 <= self.destination.height <= 0.825
+            or not 0.22 <= self.mark_xy_m[0] - self.source.x[1] <= 0.40
+            or abs(self.mark_xy_m[1] - self.goal_xy_m[1]) > 0.15
+            or not self.destination.fits(
+                (*self.goal_xy_m, self.destination.height), (width + 0.06, length + 0.06, height), 0
+            )
+        ):
+            raise ValueError("Check opposing edges, floor mark and clear landing on both worktops")
+        return self
+
+
+class PackingSurvey:
+    """Confirm both supports from two disjoint scan windows before seeing any inventory.
+
+    The reviewed edges and floor mark define the footprints. The pickup strip
+    is excluded, so bottle caps and the tote floor cannot define the worktop.
+    Never change either vertical datum once the action menu has been enabled.
+    """
+
+    _WINDOW = 12
+
+    def __init__(self, site: PackingSite) -> None:
+        self.prior = site
+        self.windows: list[XY] = []
+        self.failure: str | None = None
+        self.result: PackingSite | None = None
+        self._scans: list[FloatArray] = []
+        self._last: float | None = None
+
+    @property
+    def pending(self) -> bool:
+        return self.result is None and self.failure is None
+
+    def _height(self, points: FloatArray, bench: WorkSurface, *, pickup: bool) -> float:
+        x, y, z = points.T
+        mask = (
+            (x > bench.x[0] + 0.03)
+            & (x < bench.x[1] - 0.03)
+            & (y > bench.y[0] + 0.03)
+            & (y < bench.y[1] - 0.03)
+            & (np.abs(z - bench.height) <= 0.04)
+        )
+        if pickup:
+            mask &= np.abs(y - self.prior.mark_xy_m[1]) > 0.33
+        patch = points[mask]
+        if len(patch) < 80:
+            raise ValueError("Too little registered depth on both worktops")
+        # A coarse mode from the bare patch seeds the existing planar fit.
+        # Check the result against the independent survey, not just that seed.
+        seed = float(np.median(patch[:, 2]))
+        measured = -refine_level_support(patch, seed).coefficients[3]
+        if abs(measured - bench.height) > 0.02:
+            raise ValueError("Worktop differs from the survey by over 20 mm")
+        return measured
+
+    def observe(self, stamp: float, points: FloatArray) -> None:
+        if not self.pending:
+            raise ValueError("Initial worktop registration already closed")
+        try:
+            if not np.isfinite(stamp) or (
+                self._last is not None and not 0.03 <= stamp - self._last <= 0.09
+            ):
+                raise ValueError("Repeated or discontinuous worktop scan")
+            self._last = stamp
+            if points.ndim != 2 or points.shape[1] != 3 or not len(points):
+                raise ValueError("Missing registered XYZ data")
+            self._scans.append(points.copy())
+            if len(self._scans) < self._WINDOW:
+                return
+            cloud = np.concatenate(self._scans)
+            self._scans.clear()
+            first, second = self.prior.source, self.prior.destination
+            self.windows.append(
+                (
+                    self._height(cloud, first, pickup=True),
+                    self._height(cloud, second, pickup=False),
+                )
+            )
+            if len(self.windows) == 1:
+                return
+            if np.ptp(self.windows, axis=0).max() > 0.003:
+                raise ValueError("Worktop measurements disagree between scans")
+            start, end = np.mean(self.windows, axis=0)
+            self.result = PackingSite.model_validate(
+                {
+                    **self.prior.model_dump(),
+                    "source": replace(first, height=float(start)),
+                    "destination": replace(second, height=float(end)),
+                }
+            )
+        except ValueError as exc:
+            self.failure = str(exc)
+            self._scans.clear()
+
+
+class PackingCandidate(BaseModel):
+    """Bounded program parameters. The station, controller, observations and grader are fixed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    version: Literal[1] = 1
+    variant: Literal["global_mocap"] = "global_mocap"
+    name: str = Field(min_length=1, max_length=80)
+    hypothesis: str = Field(min_length=1, max_length=512)
+    walk: OpposingTables
+    support: Literal["tracker", "gravity"] = "tracker"
+    bottle_pitch_deg: float = Field(default=35, ge=28, le=45)
+    bottle_offset_m: float = Field(default=0.019, ge=0, le=0.027)
+    pinch_yaw_deg: float = Field(default=20, ge=12, le=30)
+    pinch_roll_deg: float = Field(default=20, ge=12, le=30)
+    pinch_pitch_deg: float = Field(default=45, ge=35, le=60)
+    pinch_along_m: float = Field(default=0, ge=-0.018, le=0.018)
+    pinch_height_m: float = Field(default=0.088, ge=0.08, le=0.103)
+    lift_m: float = Field(default=0.232, ge=0.18, le=0.255)
+    level_deg: float = Field(default=6, ge=0, le=10)
+    landing_bias_m: XY = (0.006, -0.002)
+    landing_gain: float = Field(default=0.94, ge=0.4, le=1)
+    descent_m: float = Field(default=0.12, ge=0.10, le=0.15)
+
+    @model_validator(mode="after")
+    def bounded_placement(self) -> Self:
+        if np.linalg.norm(self.landing_bias_m) > 0.025:
+            raise ValueError("Placement bias exceeds the local correction bound")
+        return self
+
+
+@dataclass(frozen=True)
+class Stock:
+    tote: FloatArray
+    bottle: FloatArray | None
+    yaw_rad: float = 0.0
+
+    @property
+    def hand(self) -> int:
+        """Wrist order is left, right. Survey +Y points to the robot's right."""
+        return int(self.bottle is not None and self.bottle[1] > self.tote[1])
+
+    @property
+    def insertion(self) -> FloatArray:
+        return self.in_survey(_CROSS_INSERT if self.hand else _INSERT)
+
+    def in_survey(self, offsets: FloatArray) -> FloatArray:
+        """Offsets are specified for a tote with the long side parallel to the worktop."""
+        relative: FloatArray = Rotation.from_euler("z", self.yaw_rad).apply(offsets)
+        return self.tote + relative
+
+
+class InventoryOccludedError(ValueError):
+    """No complete count yet. Do not treat a failed fit or occupied pocket as occlusion."""
+
+
+class PackingFeedback:
+    """Short, episode-local history of measured hand states and independent camera captures.
+
+    Times supplied to the program are capture times on the control clock.
+    No successful receipt can be issued from reference completion alone.
+    """
+
+    def __init__(self, site: PackingSite, *, register_heights: bool = False) -> None:
+        self.site = site
+        self.survey = PackingSurvey(site) if register_heights else None
+        self._hands: tuple[float, JointState, JointState] | None = None
+        self._open_since: float | None = None
+        self._counts: deque[tuple[float, PumpInventory]] = deque(maxlen=8)
+        self._rims: deque[tuple[float, RimClearance]] = deque(maxlen=8)
+
+    def scan(self, captured: float, points: FloatArray) -> None:
+        if self.survey is None or self._counts or self._rims:
+            raise ValueError("Worktop registration must precede all camera observations")
+        self.survey.observe(captured, points)
+        if self.survey.result is not None:
+            self.site = self.survey.result
+
+    def _require_supports(self) -> None:
+        if self.survey is not None and self.survey.result is None:
+            raise ValueError(self.survey.failure or "Waiting for both registered worktops")
+
+    def hands(self, captured: float, left: JointState, right: JointState) -> None:
+        if (
+            not np.isfinite([captured, left.ts, right.ts]).all()
+            or abs(left.ts - right.ts) > 0.005
+            or (
+                self._hands
+                and (
+                    captured <= self._hands[0]
+                    or left.ts <= self._hands[1].ts
+                    or right.ts <= self._hands[2].ts
+                )
+            )
+        ):
+            raise ValueError("Missing or repeated Dex1 observation")
+        for side, motor in (("left", left), ("right", right)):
+            if (
+                list(motor.name) != [f"{side}_dex1/motor"]
+                or any(len(field) != 1 for field in (motor.position, motor.velocity, motor.effort))
+                or not np.isfinite([motor.position[0], motor.velocity[0], motor.effort[0]]).all()
+            ):
+                raise ValueError(f"Invalid {side} Dex1 feedback")
+        # A shaft can cross the opening threshold at speed and rebound under
+        # load. Measure settling in distinct shaft captures, never policy ticks.
+        if not all(self._open(hand) and abs(hand.velocity[0]) <= 0.25 for hand in (left, right)):
+            self._open_since = None
+        elif self._open_since is None or self._hands is None or captured - self._hands[0] > 0.08:
+            self._open_since = captured
+        self._hands = captured, left, right
+
+    def _fresh_hands(self, now: float) -> tuple[JointState, JointState]:
+        if self._hands is None or not 0 <= now - self._hands[0] <= 0.08:
+            raise ValueError("Dex1 motor evidence expired")
+        return self._hands[1], self._hands[2]
+
+    @staticmethod
+    def _open(motor: JointState) -> bool:
+        return motor.position[0] >= 4.8 and abs(motor.effort[0]) <= 0.08
+
+    def both_open(self, now: float, *, after: float, settling: bool) -> bool:
+        left, right = self._fresh_hands(now)
+        assert self._hands is not None
+        captured = self._hands[0]
+        if settling:
+            return self._open_since is not None and captured - max(after, self._open_since) >= 0.04
+        return captured > after and self._open(left) and self._open(right)
+
+    def require_empty(self, now: float) -> None:
+        left, right = self._fresh_hands(now)
+        if any(abs(hand.effort[0]) > 0.08 for hand in (left, right)):
+            raise ValueError("Gripper under load. Check both hands before returning home")
+
+    def check_pickup_return(self, now: float, phase: str, hand: int = 0) -> None:
+        hands = self._fresh_hands(now)
+        if not self._open(hands[1 - hand]) or not (
+            self._open(hands[hand]) or (phase == "close" and self.held(now, bottle=True, hand=hand))
+        ):
+            raise ValueError("Check both grippers before returning to ready")
+
+    def held(self, now: float, *, bottle: bool, released: bool = False, hand: int = 0) -> bool:
+        hands = self._fresh_hands(now)
+        for motor in (hands[hand],) if bottle else hands:
+            shaft, effort = motor.position[0], motor.effort[0]
+            if released:
+                if shaft < (4.8 if bottle else 2.65) or abs(effort) > 0.08:
+                    return False
+            # The oblique pinch wedges over the lips at different shaft angles.
+            # Both must remain blocked above the calibrated 0.5 rad empty stop.
+            elif not (
+                (2.12 <= shaft <= 3.25 if bottle else 0.56 <= shaft <= 2.28) and effort <= -0.08
+            ):
+                return False
+        return True
+
+    def camera(
+        self,
+        captured: float,
+        phase: str,
+        lens: CameraIntrinsics,
+        camera: Transform,
+        rgb: Image,
+        depth: Image,
+        *,
+        depth_bias_m: float = 0.0,
+    ) -> PumpInventory | RimClearance:
+        """Reacquire independently at each stopped target. No tracking through occlusion."""
+        self._require_supports()
+        if camera.frame_id != "survey":
+            raise ValueError("Camera is not registered to the worktops")
+        bench = self.site.destination if phase in ("carry", "place", "rest") else self.site.source
+        depth = filter_depth(depth)
+        tracker = RimTracker(lens, self.site.tote_m, [bench], depth_bias_m=depth_bias_m)
+        if phase in ("hold", "carry", "place"):
+            clearance = blue_rim_clearance(tracker, bench, rgb, depth, camera)
+            self.gap(captured, clearance)
+            return clearance
+        observed = inventory(tracker, bench, depth, camera)
+        self.count(captured, observed)
+        return observed
+
+    def count(self, captured: float, view: PumpInventory) -> None:
+        if (
+            not np.isfinite([captured, view.container.ts, view.surface_z]).all()
+            or view.container.frame_id != "survey"
+            or (
+                self._counts
+                and (
+                    captured <= self._counts[-1][0]
+                    or view.container.ts <= self._counts[-1][1].container.ts
+                )
+            )
+        ):
+            raise ValueError("Inventory requires a new registered camera capture")
+        self._counts.append((captured, view))
+
+    def gap(self, captured: float, view: RimClearance) -> None:
+        if not np.isfinite([captured, view.ts, *view.center, view.gap_m, view.spread_m]).all() or (
+            self._rims and (captured <= self._rims[-1][0] or view.ts <= self._rims[-1][1].ts)
+        ):
+            raise ValueError("Invalid or repeated visual clearance measurement")
+        self._rims.append((captured, view))
+
+    def clearance(self, now: float) -> tuple[FloatArray, float]:
+        recent = [r for t, r in self._rims if 0 <= now - t <= 0.36 and 0 <= r.spread_m <= 0.023]
+        if len(recent) < 2:
+            raise ValueError("Need two fresh depths on the rim and worktop")
+        return np.median([r.center for r in recent], axis=0), float(
+            np.median([r.gap_m for r in recent])
+        )
+
+    def stock(
+        self, now: float, stage: Literal["ready", "loaded", "delivered"], *, after: float = -np.inf
+    ) -> Stock:
+        """Only complete, fresh inventories can authorize a reach or confirm a transfer."""
+        return self._measure(now, stage, after=after)
+
+    def source_rim(self, now: float, *, after: float = -np.inf) -> FloatArray:
+        """Return a viewpoint cue even when turning has just put the rim out of view.
+
+        Only use it to line up empty-handed. An expired observation cannot
+        reach the wrist planner, which requires a new inventory after landing.
+        """
+        # A turn can clip the last visible rim at the image boundary.
+        # Search only this episode's short capture buffer for the latest
+        # consistent window. Do not relax the current-frame test for a grasp.
+        for captured, _ in reversed(self._counts):
+            if after < captured <= now:
+                try:
+                    return self._measure(captured, "rim", after=after).tote
+                except ValueError:
+                    continue
+        raise ValueError("Bring the tote rim into view")
+
+    def _measure(
+        self,
+        now: float,
+        stage: Literal["ready", "loaded", "delivered", "rim"],
+        *,
+        after: float = -np.inf,
+    ) -> Stock:
+        self._require_supports()
+        expected = 5 if stage == "ready" else 6
+        bench = self.site.destination if stage == "delivered" else self.site.source
+        recent = [
+            v
+            for t, v in self._counts
+            if t > after
+            and 0 <= now - t <= 0.55
+            and (stage == "rim" or (len(v.packed) == expected and len(v.loose) == 6 - expected))
+            and abs(v.surface_z - bench.height) < 0.009
+        ]
+        if (
+            len(recent) < 2
+            or (stage != "rim" and recent[-1] is not self._counts[-1][1])
+            or recent[-1].container.ts - recent[0].container.ts < 0.08
+        ):
+            if stage == "rim":
+                raise ValueError("Bring the tote rim into view")
+            raise InventoryOccludedError(
+                f"Need two recent views of {expected} packed and {6 - expected} loose bottles"
+            )
+        xyz = np.array([tuple(v.container.translation) for v in recent])
+        center = np.median(xyz, axis=0)
+        # One weak scan can move *all* registrations for a capture together.
+        # Reject a discordant latest capture and require stable majority support.
+        agree = np.max(abs(xyz - center), axis=1) <= 0.005
+        if not agree[-1] or int(agree.sum()) <= len(recent) // 2:
+            raise ValueError("Waiting for consistent registered tote measurements")
+        recent = [row for row, valid in zip(recent, agree, strict=True) if valid]
+        xyz = xyz[agree]
+        center = np.median(xyz, axis=0)
+        if (
+            not np.isfinite(xyz).all()
+            or np.ptp(xyz, axis=0).max() > 0.008
+            or any(abs(v.container.to_matrix()[0, 0]) > 0.105 for v in recent)
+        ):
+            raise ValueError("Tote moving, outside the worktop or misaligned with the edge")
+        center[2] = np.median([v.surface_z for v in recent])
+        if stage == "delivered":
+            if np.linalg.norm(center[:2] - self.site.goal_xy_m) > 0.025:
+                raise ValueError("Observed delivery is outside the landing tolerance")
+        # Rim yaw is only defined modulo pi. Measure its departure from the
+        # reviewed edge, so either sign of the detected long axis yields the
+        # same opposing pinches. Suppress sub-millimetre endpoint jitter.
+        axes = np.stack([view.container.to_matrix()[:2, 0] for view in recent])
+        yaw = np.arctan2(-axes[:, 0], axes[:, 1])
+        offsets = (yaw + np.pi / 2) % np.pi - np.pi / 2
+        if not np.isfinite(offsets).all() or np.ptp(offsets) > 0.045:
+            raise ValueError("Inconsistent observed tote heading")
+        angle = float(np.median(offsets))
+        if not bench.fits(tuple(center), self.site.tote_m, np.pi / 2 + angle):
+            raise ValueError("Measured tote extends beyond the worktop")
+        stock = Stock(center, None, angle if abs(angle) * self.site.tote_m[0] / 2 >= 0.001 else 0.0)
+        if expected == 6:
+            return stock
+        xy = np.array([v.loose[0] for v in recent])
+        bottle = np.array([*np.median(xy, axis=0), center[2]])
+        stock = Stock(center, bottle, stock.yaw_rad)
+        if (
+            not np.isfinite(xy).all()
+            or np.ptp(xy, axis=0).max() > 0.008
+            or not bench.contains(tuple(bottle), margin=0.045)
+            or np.linalg.norm(recent[-1].packed - stock.insertion[:2], axis=1).min() < 0.045
+        ):
+            raise ValueError("Check bottle pickup and vacant insertion pocket")
+        local = Rotation.from_euler("z", -angle).apply(bottle - center)
+        half = np.array([self.site.tote_m[1], self.site.tote_m[0]]) / 2
+        space = np.abs(local[:2]) - half
+        if max(space) < _OPEN_PAD_M:
+            raise ValueError(
+                f"Open fingers would hit the rim. Move the bottle {np.ceil((_OPEN_PAD_M - max(space)) * 100):.0f} cm farther out"
+            )
+        return stock
+
+
+def _rotation(q: FloatArray) -> Rotation:
+    return Rotation.from_quat(q, scalar_first=True)
+
+
+def _poses(positions: FloatArray, turns: Rotation) -> KeypointPoses:
+    return KeypointPoses(positions, turns.as_quat(scalar_first=True))
+
+
+_APPROACH = PickupSteps(reach=0.45, sway=0.055, height=0.135)
+
+
+def _work_pose(site: PackingSite, stock: Stock) -> FloatArray:
+    """Choose one table-facing stance in reach of the grip and the open pocket.
+
+    Distances here describe the G1 and the edge, never a scene placement.
+    Project the comfortable two-hand stance onto the reachable interval for
+    the active shoulder. Deeper bottles can pull that stance toward the edge.
+    """
+    tote, bottle = stock.tote, stock.bottle
+    edge = site.source.x[1]
+    depth = edge - tote[0]
+    x = tote[0] + _APPROACH.reach_at(depth)
+    y = tote[1]
+    if bottle is not None:
+        # Keep the working shoulder between the two ends of the loaded move.
+        side = 1 if stock.hand else -1
+        slot = stock.insertion
+        # Put a cross-body insertion on the midline so the loaded wrist
+        # stays clear of the opposite shoulder and the packed pumps.
+        if side * (slot[1] - y) < 0:
+            y = slot[1]
+        shoulder_y = y + side * _APPROACH.stance_width / 2
+        near = max(edge + _APPROACH.hip_clearance, tote[0] + site.tote_m[1] / 2 + _STROKE_M)
+        for point in (bottle, slot):
+            reach = _APPROACH.max_reach
+            remaining = reach**2 - (point[1] - shoulder_y) ** 2
+            if remaining <= 0 or point[0] + np.sqrt(remaining) < near:
+                raise ValueError("Move the bottle closer to the tote or the front edge")
+            x = min(x, point[0] + np.sqrt(remaining))
+    return np.array([x, y, 0.815])
+
+
+@dataclass(frozen=True)
+class PackingApproach:
+    """A view may guide footsteps. Only a fresh full inventory can guide the wrists."""
+
+    loading: bool
+    tote: FloatArray
+    stock: Stock | None
+    stages: tuple[PoseStage, ...]
+
+    @classmethod
+    def plan(
+        cls,
+        feedback: PackingFeedback,
+        now: float,
+        loading: bool,
+        actual: KeypointPoses | None,
+        *,
+        after: float = -np.inf,
+        require_inventory: bool = False,
+    ) -> "PackingApproach":
+        site = feedback.site
+        occlusion = None
+        try:
+            stock = feedback.stock(now, "ready" if loading else "loaded", after=after)
+            tote = stock.tote
+        except InventoryOccludedError as exc:
+            if require_inventory or actual is None:
+                raise
+            try:
+                tote = feedback.source_rim(now, after=after)
+            except ValueError:
+                raise exc from None
+            stock = None
+            occlusion = exc
+        torso = _work_pose(site, stock or Stock(tote, None))
+        if actual is None:
+            return cls(loading, tote, stock, ())
+        pelvis, q = actual.positions[0], actual.orientations[0]
+        if not 0.70 < pelvis[2] < 0.84 or _rotation(q).as_matrix()[2, 2] < 0.94:
+            raise ValueError("Stand upright before approaching the bench")
+        goal = site.frame.rotation.inv().apply(torso - site.frame.origin)
+        station = Station(goal, 0.0)
+        if not station.alignment(pelvis, q):
+            if occlusion is not None:
+                raise occlusion
+            return cls(loading, tote, stock, ())
+
+        # Carry the empty wrists around with the body. The last three-point
+        # target is the start of the existing five-point pickup gait.
+        measured = KeypointPoses(actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]])
+        turn = Rotation.from_euler("z", station.turn(q))
+        upright = Rotation.identity()
+        target = _poses(
+            np.vstack([turn.apply(measured.positions[:2] - measured.positions[2]) + goal, goal]),
+            Rotation.concatenate([turn * _rotation(measured.orientations[:2]), upright]),
+        )
+        site.clear_worktops(target.positions[:2])
+        try:
+            _APPROACH.stance(target).approach_distance(actual.positions[2:4])
+        except ValueError as exc:
+            shift = _rotation(q).inv().apply(goal - pelvis)
+            raise ValueError(
+                f"{exc}. Face the bench. Stance is {abs(shift[0]) * 100:.0f} cm "
+                f"{'ahead' if shift[0] > 0 else 'back'}, {abs(shift[1]) * 100:.0f} cm "
+                f"{'left' if shift[1] > 0 else 'right'}"
+            ) from None
+        stages = (
+            PoseStage("steady", measured, 1.3, 1.0),
+            PoseStage("align", target, 2.8, 1.0).from_pose(actual, 0.25, 1.0),
+        )
+        return cls(loading, tote, stock, stages)
+
+
+def _stages(
+    site: PackingSite, policy: PackingCandidate, stock: Stock, actual: KeypointPoses
+) -> tuple[PoseStage, ...]:
+    frame = site.frame
+    stages = []
+    torso = _work_pose(site, stock)
+    lean = Rotation.from_euler("ZY", [180, 6], degrees=True)
+    ready = Rotation.from_euler("ZY", [180, 45], degrees=True)
+
+    def add(
+        name: str,
+        hands: FloatArray,
+        turns: Rotation,
+        duration: float,
+        opened: bool,
+        body: FloatArray = torso,
+        attitude: Rotation = lean,
+    ) -> None:
+        goals = _poses(np.vstack([hands, body]), Rotation.concatenate([turns, attitude]))
+        stages.append(PoseStage(name, frame.odom(goals), duration, float(opened)))
+
+    start = frame.task(actual)
+    # After Home either hand can be below the tote rim. Raise beside the body
+    # before reaching across the bench, as for the original bottle approach.
+    rim_height = site.source.height + site.tote_m[2]
+    if stock.bottle is not None or np.min(start.positions[4:6, 2]) < rim_height + 0.10:
+        raised = start.positions[4:6].copy()
+        raised[:, 2] = 1.121
+        add(
+            "raise",
+            raised,
+            Rotation.concatenate([ready, ready]),
+            3.65,
+            True,
+            start.positions[1],
+            _rotation(start.orientations[1]),
+        )
+    if stock.bottle is not None:
+        # Keep the second hand clear. Grasp the square body below the collar.
+        spare = torso + np.array([-0.177, -0.24 if stock.hand else 0.24, 0.25])
+        wrist = Rotation.from_euler("ZY", [180, policy.bottle_pitch_deg], degrees=True)
+        reach = np.array([policy.bottle_offset_m, 0, 0.093]) - wrist.apply([_STROKE_M, 0, 0])
+        pick, slot = stock.bottle, stock.insertion
+        # When crossing the packed row, clear the pump tops with the whole
+        # bottle. On the near side the hand can approach along the open pocket.
+        height_m = 0.27 if stock.hand else 0.19
+        for key, base, height, duration, opened in (
+            ("over", pick, 0.15, 2.4, True),
+            ("lower", pick, 0, 1.8, True),
+            ("close", pick, 0, 1.95, False),
+            ("lift", pick, height_m, 2, False),
+            ("move", slot, height_m, 2.2, False),
+            ("set", slot, 0.027, 1.9, False),
+            ("release", slot, 0.027, 1.5, True),
+            (
+                "clear" if stock.hand else "retract",
+                slot,
+                height_m if stock.hand else 0.17,
+                1.6,
+                True,
+            ),
+        ):
+            hands = np.array([base + reach + np.array([0, 0, height]), spare])
+            order = [stock.hand, 1 - stock.hand]
+            add(key, hands[order], Rotation.concatenate([wrist, ready])[order], duration, opened)
+        if stock.hand:
+            # The right forearm crosses the camera's view of the newly
+            # seated pump. Withdraw above the rim before counting again.
+            parked = torso + np.array([[-0.177, -0.24, 0.25], [-0.147, 0.24, 0.35]])
+            add("retract", parked, Rotation.concatenate([ready, ready]), 2.8, True)
+    else:
+        # Oblique opposing pinches leave room for the narrow lip between the pads.
+        wrists = Rotation.from_euler(
+            "ZYX",
+            [
+                [180 - s * policy.pinch_yaw_deg, policy.pinch_pitch_deg, s * policy.pinch_roll_deg]
+                for s in (-1, 1)
+            ],
+            degrees=True,
+        )
+        half = site.tote_m[0] / 2 - 0.002
+        wrists = Rotation.from_euler("z", stock.yaw_rad) * wrists
+        grip = stock.in_survey(
+            np.array([[policy.pinch_along_m, s * half, policy.pinch_height_m] for s in (-1, 1)])
+        )
+        grip -= wrists.apply([_STROKE_M, 0, 0])
+        add("tote_over", grip + np.array([0, 0, 0.15]), wrists, 2.6, True)
+        add("tote_lower", grip, wrists, 1.7, True)
+        add("tote_close", grip, wrists, 1.35, False)
+        high = grip + np.array([0, 0, policy.lift_m])
+        level = Rotation.from_euler("y", policy.level_deg, degrees=True) * wrists
+        for name, seconds, opened in (
+            ("tote_lift", 2.5, False),
+            ("hold", 0.6, False),
+            ("carry", policy.walk.duration, False),
+            ("place", 2.2, False),
+            ("tote_release", 1.8, True),
+            ("withdraw", 1.9, True),
+            ("rest", 1.1, True),
+        ):
+            add(name, high, level, seconds, opened)
+    return tuple(stages)
+
+
+_CORRECTIONS = {
+    "over": 1,
+    "lower": 3,
+    "lift": 1,
+    "move": 1,
+    "set": 1,
+    "tote_over": 1,
+    "tote_lower": 2,
+}
+_PLACING = ("place", "tote_release", "withdraw", "rest")
+
+
+class PackingProgram(PoseProgram):
+    """Finite closed-loop pickup or transfer. Observations gate every change of possession."""
+
+    def __init__(
+        self,
+        policy: PackingCandidate,
+        feedback: PackingFeedback,
+        approach: PackingApproach,
+        initial: KeypointPoses,
+    ) -> None:
+        stages = approach.stages
+        if not stages:
+            assert approach.stock is not None
+            stages = _stages(feedback.site, policy, approach.stock, initial)
+        super().__init__(stages, settle_seconds=_TRACKING_S)
+        self.policy = policy
+        self.feedback = feedback
+        self.loading = approach.loading
+        self._positioned_from_inventory = approach.stock is not None
+        self.hand = approach.stock.hand if approach.stock else 0
+        self.home = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
+        self.last_pose = initial
+        self._target = self.stages[0].target
+        self._translation = np.zeros((3, 3))
+        self._rotation = Rotation.identity(3)
+        self._refinements = 0
+        self._missing_since: float | None = None
+        self._feet: PlantedFeet | None = None
+        self._arrival: KeypointPoses | None = None
+        self._placement = np.zeros(2)
+        self._descent = self.policy.descent_m
+        self._gait = policy.walk
+        self.verified = False
+
+    @property
+    def openings(self) -> tuple[float, float]:
+        if self.loading:
+            return (1.0, self.opening) if self.hand else (self.opening, 1.0)
+        # On release return to the same clearance used to enter the rim.
+        return (0.58, 0.58) if self.opening else (0.0, 0.0)
+
+    @property
+    def needs_camera(self) -> bool:
+        """Request observations near stopped targets, away from the fast servo loop."""
+        return self.phase in ("align", "retract", "hold", "carry", "place", "rest") and (
+            self.reference_end - self._previous_time <= 0.45
+        )
+
+    def correct(self, now: float, pose: KeypointPoses) -> None:
+        self.last_pose = pose
+
+    @property
+    def approaching(self) -> bool:
+        return self.stages[0].name == "steady"
+
+    @property
+    def before_lift(self) -> bool:
+        return (
+            self.loading
+            and not self.approaching
+            and self.phase in ("prepare", "raise", "over", "lower", "close")
+        )
+
+    def check_release(self, measured: KeypointPoses) -> None:
+        if not self.before_lift:
+            raise ValueError("Withdrawal requires a pickup stopped before lift")
+        if self.phase != "close":
+            return
+        # The fingers occlude the square shoulder. Compare the measured pad
+        # centre with the pickup the registered head camera saw before reaching.
+        # This is an in-place release only. No lowering or search with a load.
+        contact = np.array([_STROKE_M, 0.0, 0.0])
+        target = self.stages[self.index].target
+        i = self.hand
+        expected = target.positions[i] + _rotation(target.orientations[i]).apply(contact)
+        actual = measured.positions[4 + i] + _rotation(measured.orientations[4 + i]).apply(contact)
+        delta = actual - expected
+        if (
+            not np.isfinite(delta).all()
+            or abs(delta[2]) > 0.012
+            or np.linalg.norm(delta[:2]) > 0.018
+        ):
+            raise ValueError("Grasp left the observed pickup. Use Restart Stack to reset the scene")
+
+    def _grip(self, now: float) -> None:
+        if self.phase not in ("lift", "move", "set", "tote_lift", "hold", "carry", "place"):
+            return
+        if self.feedback.held(now, hand=self.hand, bottle=self.loading):
+            self._missing_since = None
+        elif self._missing_since is None:
+            self._missing_since = now
+        elif now - self._missing_since >= 0.08:
+            # Load can come off a jaw as the worktop takes the weight. Keep
+            # requiring fresh motor telemetry and recheck both depths until open.
+            if self.phase == "place" and self.reference_end - now <= 0.3:
+                center, gap = self.feedback.clearance(now)
+                if (
+                    -0.006 <= gap <= 0.016
+                    and np.linalg.norm(center - self.feedback.site.goal_xy_m) <= 0.025
+                ):
+                    return
+            raise ValueError(f"{self.phase}: lost blocked jaw and closing effort")
+
+    def _check_effect(self, now: float) -> None:
+        if self.phase == "align":
+            actual = self.last_pose
+            # A rim-only turn can reveal a bottle on the opposite side.
+            # Only a full, post-landing inventory can choose the working
+            # shoulder. Allow that new information to change the stance once.
+            approach = PackingApproach.plan(
+                self.feedback,
+                now,
+                self.loading,
+                actual,
+                after=self.reference_end,
+                require_inventory=True,
+            )
+            stock = approach.stock
+            assert stock is not None
+            if approach.stages:
+                if self._positioned_from_inventory:
+                    station = Station(approach.stages[-1].target.positions[2], 0.0)
+                    error = station.alignment(actual.positions[0], actual.orientations[0])
+                    raise ValueError(f"Recheck the pickup after stepping. {error}")
+                self._positioned_from_inventory = True
+                self.stages = approach.stages
+                self.index = -1
+                return
+            self.hand = stock.hand
+            self.home = KeypointPoses(actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]])
+            self.stages = _stages(self.feedback.site, self.policy, stock, actual)
+            self.index = -1
+        elif self.phase in ("close", "tote_close"):
+            if not self.feedback.held(now, hand=self.hand, bottle=self.loading):
+                raise ValueError("Closing did not produce the expected width and effort")
+        elif self.phase in ("release", "tote_release", "retract", "rest"):
+            if not self.feedback.held(now, hand=self.hand, bottle=self.loading, released=True):
+                raise ValueError("Open hand and unloaded motor not confirmed")
+            if self.phase in ("retract", "rest"):
+                self.feedback.stock(now, "loaded" if self.loading else "delivered")
+                self.verified = True
+        elif self.phase in ("hold", "carry", "place"):
+            center, gap = self.feedback.clearance(now)
+            site = self.feedback.site
+            if self.phase == "hold":
+                if not 0.08 <= gap <= 0.20:
+                    raise ValueError("Tote did not clear the source")
+                # Preserve the measured clearance over the higher worktop.
+                # Apply the correction during the turn, before the final stride.
+                gait = self.policy.walk
+                rise = site.destination.height - site.source.height + 0.096 - gap - gait.lift_m
+                self._gait = OpposingTables.model_validate(
+                    {**gait.model_dump(), "arrival_rise_m": max(gait.arrival_rise_m, rise)}
+                )
+                return
+            residual = site.goal_xy_m - center
+            if self.phase == "carry":
+                if not 0.025 <= gap <= 0.16 or np.linalg.norm(residual) > 0.095:
+                    raise ValueError("Tote is outside the visual set-down range")
+                self._placement = self.policy.landing_gain * residual + self.policy.landing_bias_m
+                # A lighter load rides higher in the same pinch. Use the actual rim
+                # height on arrival to take out that difference before release.
+                self._descent = min(
+                    0.15, self.policy.descent_m + float(np.clip(gap - 0.096, 0, 0.018))
+                )
+            elif not -0.008 <= gap <= 0.023 or np.linalg.norm(residual) > 0.036:
+                raise ValueError("Tote is not close enough to the observed landing to open")
+
+    def _refine(self, now: float, observed: KeypointPoses) -> ReferenceUpdate:
+        goal = self.stages[self.index].target
+        if self.loading:
+            # Leave the spare wrist parked through each visual servo correction.
+            measured = KeypointPoses(goal.positions[:2].copy(), goal.orientations[:2].copy())
+            measured.positions[self.hand] = observed.positions[self.hand]
+            measured.orientations[self.hand] = observed.orientations[self.hand]
+            observed = measured
+        self._target = refine_wrist_poses(
+            goal,
+            self._target,
+            observed,
+            gain=0.77,
+            max_position_offset=0.12,
+            max_orientation_offset=0.4,
+        )
+        self._translation = self._target.positions - goal.positions
+        self._rotation = _rotation(self._target.orientations) * _rotation(goal.orientations).inv()
+        self._refinements += 1
+        self.reference_end = now + 1.05
+        return ReferenceUpdate(self._target, 1.05, correction=True)
+
+    def _cross(self, previous: KeypointPoses, target: KeypointPoses) -> ReferenceUpdate:
+        site = self.feedback.site
+        # The target stance is measured from the surveyed receiving edge, not the robot's root.
+        stance = np.array([*site.goal_xy_m, 0.0]) - np.array([0.47, 0, 0])
+        landing = site.frame.rotation.inv().apply(stance - site.frame.origin)[:2]
+        target.positions[2, :2] = landing
+        gait = self._gait
+        self._feet = PlantedFeet(landing, -np.pi, gait.stance_width_m)
+        pos = previous.positions.copy()
+        pos[:, :2] += landing - previous.positions[2, :2]
+        pos[:2, :2] = 2 * pos[2, :2] - pos[:2, :2]
+        pos[:2, 2] += gait.lift_m + gait.arrival_rise_m
+        pos[2, 2] += 0.012
+        self._arrival = _poses(
+            pos, Rotation.from_euler("z", -np.pi) * _rotation(previous.orientations)
+        )
+        return ReferenceUpdate(target, gait.duration, walk=gait)
+
+    def _place(self, stage: PoseStage) -> ReferenceUpdate:
+        if self._feet is None or self._arrival is None:
+            raise ValueError("No arrival stance for set-down")
+        pos = self._arrival.positions.copy()
+        # The survey and odometry frames differ by a half turn.
+        pos[:2, :2] -= self._placement
+        pos[:2, 2] -= self._descent
+        if stage.name in ("withdraw", "rest"):
+            pos[:2, 2] += 0.179
+        self._target = KeypointPoses(pos, self._arrival.orientations.copy())
+        return ReferenceUpdate(self._target, stage.duration, walk=self._feet)
+
+    def step(
+        self,
+        now: float,
+        observed_wrists: KeypointPoses,
+        *,
+        settled: bool,
+        observation: ObjectObservation | None = None,
+    ) -> ReferenceUpdate | None:
+        self._check_tick(now, observed_wrists)
+        if self.done:
+            return None
+        self._grip(now)
+        if self.index >= 0:
+            due = self.reference_end + self.settle_seconds
+            if now + 1e-6 < due:
+                return None
+            if self._refinements < _CORRECTIONS.get(self.phase, 0):
+                return self._refine(now, observed_wrists)
+            try:
+                self._check_effect(now)
+                self.wait_reason = None
+            except ValueError as exc:
+                self.wait_reason = str(exc)
+                if now > due + 0.70:
+                    raise
+                return None
+        self.index += 1
+        self._refinements = 0
+        if self.done:
+            if not self.verified:
+                raise ValueError("Withdrawal did not confirm physical completion")
+            return None
+        stage = self.stages[self.index]
+        self.reference_end = now + stage.duration
+        if stage.name in _PLACING:
+            return self._place(stage)
+        previous = self._target
+        if stage.name == "retract" and self.loading and self.hand:
+            self._translation[:] = 0
+            self._rotation = Rotation.identity(3)
+        self._target = _poses(
+            stage.target.positions + self._translation,
+            self._rotation * _rotation(stage.target.orientations),
+        )
+        if stage.name == "align":
+            return ReferenceUpdate(self._target, stage.duration, walk=_APPROACH)
+        if stage.name == "carry":
+            return self._cross(previous, self._target)
+        # A longer crossover or an oblique starting pose can require more
+        # time than the nominal trajectory, including accumulated corrections.
+        if self.index > 0:
+            start = KeypointPoses(
+                self.last_pose.positions.copy(), self.last_pose.orientations.copy()
+            )
+            start.positions[[4, 5, 1]] = previous.positions
+            start.orientations[[4, 5, 1]] = previous.orientations
+            stage = replace(stage, target=self._target).from_pose(start, 0.25, 1.0)
+            self.reference_end = now + stage.duration
+        return ReferenceUpdate(self._target, stage.duration)
+
+
+class ArmHome(PoseProgram):
+    """Retract empty hands to the policy stance at the current heading."""
+
+    controls_grippers = False
+
+    def __init__(
+        self,
+        feedback: PackingFeedback,
+        measured: KeypointPoses,
+        reference: KeypointPoses,
+        neutral: KeypointPoses,
+        linear: float,
+        angular: float,
+    ) -> None:
+        self.feedback = feedback
+        root = measured.positions[0]
+        attitude = _rotation(measured.orientations[0])
+        if not 0.70 < root[2] < 0.84 or attitude.as_matrix()[2, 2] < 0.94:
+            raise ValueError("Stand upright before returning the arms home")
+        station = Station(root.copy(), float(attitude.as_euler("ZYX")[0]))
+        site = feedback.site
+        rim = max(site.source.height, site.destination.height) + site.tote_m[2]
+        stages = station.move(reference, neutral, linear, angular, rim_height=rim)
+        super().__init__(stages, settle_seconds=_TRACKING_S)
+
+    def step(
+        self,
+        now: float,
+        observed_wrists: KeypointPoses,
+        *,
+        settled: bool,
+        observation: ObjectObservation | None = None,
+    ) -> ReferenceUpdate | None:
+        self.feedback.require_empty(now)
+        if self.index == len(self.stages) - 1 and now >= self.reference_end + self.settle_seconds:
+            target = self.stages[-1].target
+            error = np.linalg.norm(observed_wrists.positions - target.positions[:2], axis=1)
+            angle = (
+                _rotation(observed_wrists.orientations) * _rotation(target.orientations[:2]).inv()
+            ).magnitude()
+            if np.max(error) > 0.075 or np.max(angle) > 0.40:
+                if now > self.reference_end + self.settle_seconds + 1.0:
+                    raise ValueError("Wrists have not reached home. Check arm clearance")
+                self.wait_reason = "Checking wrist position"
+                return None
+            self.wait_reason = None
+        return super().step(now, observed_wrists, settled=settled, observation=observation)
+
+
+class PackingRecovery(PoseProgram):
+    """Back out along an interrupted pickup approach, then reobserve the bench."""
+
+    def __init__(
+        self,
+        pickup: PackingProgram,
+        initial: KeypointPoses,
+        *,
+        resume: "PackingRecovery | None" = None,
+    ) -> None:
+        self.feedback = pickup.feedback
+        self._opened_at: float | None = None
+        self._pickup = pickup
+        self.verified = False
+        # The three-point targets are ordered left wrist, right wrist, torso.
+        self.last_pose = initial
+        previous = resume.last_pose if resume else pickup.last_pose
+        shift = np.linalg.norm(initial.positions - previous.positions, axis=1)
+        turn = (
+            _rotation(initial.orientations) * _rotation(previous.orientations).inv()
+        ).magnitude()
+        if np.max(shift) > 0.06 or np.max(turn) > 0.40:
+            raise ValueError(
+                "Robot moved since cancellation. Check the grasp and restart the stack"
+            )
+        if resume is not None and resume.index >= 0:
+            # Release was confirmed. Retake only the uncompleted targets from
+            # the stopped reference. Never reach back down to the bottle.
+            self._opened_at = resume._opened_at
+            super().__init__(resume.stages[resume.index :], settle_seconds=_TRACKING_S)
+            return
+        pickup.check_release(initial)
+        stages = []
+        raised, over = pickup.stages[:2]
+        if pickup.phase in ("lower", "close"):
+            # First move straight up at the observed pickup, keeping the wrist
+            # orientation. Never sweep across the bottle with partly closed fingers.
+            high = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
+            hand = pickup.hand
+            high.positions[hand, 2] = max(high.positions[hand, 2], over.target.positions[hand, 2])
+            stages.append(PoseStage("clear", high, 1.95, 1.0))
+        if pickup.phase not in ("prepare", "raise"):
+            stages.append(PoseStage("withdraw", raised.target, 2.85, 1.0))
+        stages.append(PoseStage("return", pickup.home, raised.duration, 1.0))
+        super().__init__(tuple(stages), settle_seconds=_TRACKING_S)
+
+    @property
+    def needs_camera(self) -> bool:
+        return self.phase == "return" and self.reference_end - self._previous_time <= 0.45
+
+    def retry(self, now: float, actual: KeypointPoses) -> "PackingRecovery":
+        """Revalidate a stopped withdrawal without losing its original pickup."""
+        if self.index < 0:
+            self.feedback.check_pickup_return(now, self._pickup.phase, self._pickup.hand)
+        elif self._opened_at is None or not self.feedback.both_open(
+            now, after=self._opened_at, settling=True
+        ):
+            raise ValueError("Both grippers must be open and unloaded before withdrawal")
+        return PackingRecovery(self._pickup, actual, resume=self)
+
+    def correct(self, now: float, pose: KeypointPoses) -> None:
+        if self._opened_at is None:
+            self._pickup.check_release(pose)
+        self.last_pose = pose
+
+    @property
+    def phase(self) -> str:
+        return "open" if self.index < 0 else super().phase
+
+    def step(
+        self,
+        now: float,
+        observed_wrists: KeypointPoses,
+        *,
+        settled: bool,
+        observation: ObjectObservation | None = None,
+    ) -> ReferenceUpdate | None:
+        # The coordinator sends both open commands on the first tick. Preserve
+        # the held world reference until release is confirmed by both shafts.
+        if self._opened_at is None:
+            self.feedback.check_pickup_return(now, self._pickup.phase, self._pickup.hand)
+            self._opened_at = now
+            return None
+        if not self.feedback.both_open(now, after=self._opened_at, settling=self.index < 0):
+            # Allow the same opening and settling time as the pickup's release.
+            if self.index < 0 and now - self._opened_at < 1.5 + self.settle_seconds:
+                return None
+            raise ValueError("Both grippers must be open and unloaded before withdrawal")
+        if self.phase == "return" and now >= self.reference_end + self.settle_seconds:
+            target = self.stages[-1].target.positions[:2]
+            if np.linalg.norm(observed_wrists.positions - target, axis=1).max() > 0.075:
+                raise ValueError("Wrists have not returned to the starting pose")
+            try:
+                self.feedback.stock(now, "ready")
+            except ValueError as exc:
+                if now > self.reference_end + self.settle_seconds + 1.5:
+                    raise
+                self.wait_reason = str(exc)
+                return None
+            self.wait_reason = None
+            self.verified = True
+        return super().step(now, observed_wrists, settled=settled, observation=observation)

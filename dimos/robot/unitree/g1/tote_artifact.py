@@ -31,9 +31,11 @@ import tempfile
 from dimos.autoresearch.artifact import RuntimeRequirements, digest, open_candidate, pack_candidate
 from dimos.control.holosoma import models
 from dimos.control.holosoma.policy import CONTROL_RATE, JOINT_NAMES, KEYPOINT_NAMES
+from dimos.robot.unitree.g1.packing import PackingCandidate, PackingSite
 from dimos.robot.unitree.g1.tote_program import ToteCandidate
 
 RUNTIME = "dimos.robot.unitree.g1.tote_program/v1"
+PACKING_RUNTIME = "dimos.robot.unitree.g1.packing/v1"
 
 
 def tote_contract() -> bytes:
@@ -128,13 +130,110 @@ def pack_tote_candidate(
 ) -> None:
     """Package validated parameters, owner contract and released learned weights."""
     candidate = ToteCandidate.model_validate_json(source.read_bytes())
+    _pack_reference(candidate, destination, source_revision, lockfile, RUNTIME, tote_contract())
+
+
+def packing_contract() -> bytes:
+    """Bind the policy to the sensor and reference implementation, never to the evaluator."""
+    common = json.loads(tote_contract())
+    semantics = {
+        key: common[key]
+        for key in (
+            "joint_names",
+            "keypoint_names",
+            "control_rate_hz",
+            "pose",
+            "joint_position",
+            "joint_velocity",
+            "root_velocity",
+            "reference",
+            "capabilities",
+            "gripper",
+            "controller_sources",
+        )
+    }
+    semantics.update(
+        schema=PackingCandidate.model_json_schema(),
+        site=PackingSite.model_json_schema(),
+        frames="Register pelvis attitude to the surveyed room. X across aisle, Z up. Stance faces -X.",
+        observations=[
+            "Synchronized 25 Hz MID-360 cloud, pelvis IMU and waist encoders in registered survey",
+            "50 Hz joint states, pelvis IMU, left and right shaft position and effort",
+            "Registered head RGB-D at observation gates and measured opposing support patches",
+        ],
+        routine=["load observed bottle into measured tote", "deliver observed loaded tote"],
+        approach=(
+            "Manual GlobalMocap walking uses measured feet. An empty-handed turn or approach "
+            "requires a new inventory before reaching. Use the bottle-side hand for pickup."
+        ),
+        root="Survey odometry, inertial propagation from calibrated pelvis IMU. Preserve capture age.",
+        geometry=common["geometry_sources"],
+        privileged_inputs=[],
+        lifecycle=(
+            "One simulated episode. No automatic retries. Operator or stale feedback cancels. "
+            "Home returns empty arms at the current stance. Only a verified supported pickup may open in place."
+        ),
+        assets=json.loads(models.MANIFEST.read_text()),
+        sources={
+            path: digest(Path(__file__).parents[3] / path)
+            for path in (
+                "robot/unitree/g1/packing.py",
+                "robot/unitree/g1/packing_actions.py",
+                "robot/unitree/g1/packing_coordinator.py",
+                "robot/unitree/g1/packing_sensors.py",
+                "sim2/clock.py",
+                "robot/unitree/g1/packing_support.py",
+                "robot/unitree/g1/commissioning.py",
+                "robot/unitree/g1/policy_commands.py",
+                "robot/unitree/g1/manip_config.py",
+                "robot/unitree/g1/g1.urdf",
+                "manipulation/planning/kinematics/pinocchio_ik.py",
+                "robot/unitree/g1/manipulation.py",
+                "robot/unitree/g1/tote_walk.py",
+                "robot/unitree/g1/kitchen_workspace.py",
+                "robot/unitree/g1/whole_body_coordinator.py",
+                "robot/unitree/g1/survey_tracking.py",
+                "robot/unitree/g1/lio.py",
+                "control/holosoma/kinematics.py",
+                "control/tasks/g1_holosoma_task/grippers.py",
+                "hardware/end_effectors/unitree/dex1/kinematics.py",
+                "mapping/relocalization/position_icp.py",
+                "perception/localize/rim.py",
+                "perception/localize/pump_bottles.py",
+                "perception/localize/support_plane.py",
+                "orchestration/action_routine.py",
+                "orchestration/engine.py",
+                "agents/skills/contextual.py",
+            )
+        },
+    )
+    return json.dumps(semantics, sort_keys=True, separators=(",", ":")).encode()
+
+
+def pack_packing_candidate(
+    candidate: PackingCandidate, destination: Path, *, source_revision: str, lockfile: Path
+) -> None:
+    """Freeze a station-independent policy and its GlobalMocap checkpoint."""
+    _pack_reference(
+        candidate, destination, source_revision, lockfile, PACKING_RUNTIME, packing_contract()
+    )
+
+
+def _pack_reference(
+    candidate: ToteCandidate | PackingCandidate,
+    destination: Path,
+    source_revision: str,
+    lockfile: Path,
+    runtime: str,
+    semantics: bytes,
+) -> None:
     models.setup_models(variants=[candidate.variant], check=True)
     model = models.model_path(candidate.variant)
     with tempfile.TemporaryDirectory(prefix="dimos-tote-pack-") as temporary:
         directory = Path(temporary)
         config, contract = directory / "program.json", directory / "contract.json"
         config.write_text(candidate.model_dump_json(indent=2))
-        contract.write_bytes(tote_contract())
+        contract.write_bytes(semantics)
         pack_candidate(
             destination,
             {
@@ -143,11 +242,18 @@ def pack_tote_candidate(
                 model.name: model,
                 "environment.lock": lockfile,
             },
-            runtime=RUNTIME,
+            runtime=runtime,
             entrypoint="program.json",
             contract="contract.json",
             requirements=RuntimeRequirements.installed(
-                "dimos", "pydantic", "numpy", "scipy", "holosoma-inference", "onnxruntime", "mujoco"
+                "dimos",
+                "pydantic",
+                "numpy",
+                "scipy",
+                "holosoma-inference",
+                "onnxruntime",
+                "mujoco",
+                *(("pin", "opencv-contrib-python") if runtime == PACKING_RUNTIME else ()),
             ),
             source_revision=source_revision,
         )
@@ -173,6 +279,15 @@ def open_tote_candidate(path: Path) -> Iterator[ToteArtifact]:
             yield ToteArtifact(candidate, resolved.root)
     else:
         raise ValueError("Tote candidate must be a development JSON or validated ZIP bundle")
+
+
+@contextmanager
+def open_packing_candidate(path: Path) -> Iterator[tuple[PackingCandidate, Path]]:
+    """Validate the full portable artifact before constructing the normal policy owner."""
+    with open_candidate(path, runtime=PACKING_RUNTIME, contract=packing_contract()) as resolved:
+        policy = PackingCandidate.model_validate_json(resolved.entrypoint.read_bytes())
+        models.setup_models(resolved.root, variants=[policy.variant], check=True)
+        yield policy, resolved.root
 
 
 def load_tote_candidate(path: Path, *, model_directory: Path = models.MODEL_DIR) -> ToteCandidate:

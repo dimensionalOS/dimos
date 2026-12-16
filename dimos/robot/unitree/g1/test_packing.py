@@ -1,0 +1,983 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""One registered loose pump, six seated, then a bilateral opposing-bench delivery."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from dimos.control.holosoma.policy import FloatArray, KeypointPoses, MotorTargets
+from dimos.manipulation.grasping.tote import TransferRoles
+from dimos.manipulation.surfaces import WorkSurface
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance
+from dimos.robot.unitree.g1.manipulation import ProgramExecution
+from dimos.robot.unitree.g1.packing import (
+    ArmHome,
+    PackingCandidate,
+    PackingFeedback,
+    PackingProgram,
+    PackingRecovery,
+    PackingSite,
+)
+from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.packing_support import PackingSupport, _project
+from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps
+from dimos.spec.actions import Action
+
+SITE = PackingSite(
+    roles=TransferRoles(
+        item="bin",
+        item_name="Blue tote",
+        source="bench",
+        source_name="Bench",
+        destination="counter",
+    ),
+    source=WorkSurface("bench", (-0.94, -0.30), (-0.58, 0.65), 0.75, ("+x",)),
+    destination=WorkSurface("counter", (1.23, 1.93), (-0.58, 0.65), 0.79, ("-x",)),
+    mark_xy_m=(0.0, 0.0),
+    goal_xy_m=(1.41, 0.0),
+    tote_m=(0.29, 0.19, 0.105),
+    scene_sha256="a" * 64,
+    survey_sha256="b" * 64,
+)
+POLICY = PackingCandidate(name="test", hypothesis="A fixed pair of pinches", walk=OpposingTables())
+LOOSE = ((-0.40, -0.25),)
+PACKED = ((-0.51, 0.045), (-0.49, -0.015), (-0.45, 0.045), (-0.42, -0.015), (-0.395, 0.045))
+LOAD = Action(verb="load", target="bin")
+DELIVER = Action(verb="deliver", target="counter")
+
+
+def observed(
+    stamp: float, *, displacement: float = 0.0, full: bool = False, end: bool = False
+) -> PumpInventory:
+    x, y = SITE.goal_xy_m if end else (-0.455, 0.0)
+    h = (SITE.destination if end else SITE.source).height
+    frame = np.eye(4)
+    frame[:3, :3] = Rotation.from_euler("z", np.pi / 2).as_matrix()
+    frame[:3, 3] = [x + displacement, y, h]
+    transform = Transform.from_matrix(frame, frame_id="survey", child_frame_id="bin", ts=stamp)
+    packed = (*PACKED, (-0.44, -0.076)) if full else PACKED
+    return PumpInventory(
+        transform, h, tuple((a + x + 0.455, b) for a, b in packed), () if full else LOOSE
+    )
+
+
+def standing() -> KeypointPoses:
+    return KeypointPoses(
+        np.array(
+            [
+                [0, 0, 0.78],
+                [0, 0, 0.815],
+                [0, -0.10, 0.035],
+                [0, 0.10, 0.035],
+                [0.4, 0.15, 1.06],
+                [0.4, -0.15, 1.06],
+            ]
+        ),
+        Rotation.identity(6).as_quat(scalar_first=True),
+    )
+
+
+def motor(stamp: float, side: str, shaft: float, effort: float) -> JointState:
+    return JointState(
+        ts=stamp, name=[f"{side}_dex1/motor"], position=[shaft], velocity=[0], effort=[effort]
+    )
+
+
+def _relocated(
+    t: float, shift: tuple[float, float], loose: tuple[float, float] | None
+) -> PumpInventory:
+    sample = observed(t)
+    matrix = sample.container.to_matrix()
+    matrix[:2, 3] += shift
+    return replace(
+        sample,
+        container=Transform.from_matrix(matrix, frame_id="survey", child_frame_id="bin", ts=t),
+        packed=tuple((x + shift[0], y + shift[1]) for x, y in sample.packed),
+        loose=(loose,) if loose else (),
+    )
+
+
+def _approaching(yaw: float, dx: float, dy: float) -> KeypointPoses:
+    pose = standing()
+    turn = Rotation.from_euler("z", yaw)
+    return KeypointPoses(
+        turn.apply(pose.positions) + np.array([dx, dy, 0]),
+        (turn * Rotation.identity(6)).as_quat(scalar_first=True),
+    )
+
+
+@pytest.mark.parametrize("yaw,dx,dy", [(-0.2, 0.02, 0.06), (0.48, 0.0, -0.02), (0.0, -0.16, 0.0)])
+@pytest.mark.parametrize("occluded", [False, True])
+def test_load_lines_up_then_uses_only_post_step_inventory(
+    yaw: float, dx: float, dy: float, occluded: bool
+) -> None:
+    inputs = PackingFeedback(SITE)
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    pose = _approaching(yaw, dx, dy)
+    for t in (10.0, 10.12):
+        inputs.count(t, _relocated(t, (-0.02, 0.09), None if occluded else (-0.42, -0.17)))
+    offer = owner.context(10.13, None, pose)
+    load = offer.resolve(LOAD, offer.revision)
+    assert load.position == pytest.approx((-0.475, 0.09, 0.75))
+    program = owner.prepare(LOAD, 10.13, pose)
+    assert isinstance(program, PackingProgram)
+    assert [s.name for s in program.stages] == ["steady", "align"]
+    wrists = KeypointPoses(pose.positions[4:6], pose.orientations[4:6])
+    program.step(10.14, wrists, settled=True)
+    step = program.step(program.reference_end + 0.44, wrists, settled=True)
+    assert step and isinstance(step.walk, PickupSteps)
+    walk = step.trajectory(pose)
+    np.testing.assert_allclose(walk.positions[0], pose.positions, atol=1e-8)
+    np.testing.assert_allclose(walk.positions[-1, 1, :2], (0.025, -0.09), atol=1e-8)
+    assert np.min(np.max(walk.positions[:, 2:4, 2], axis=0)) > 0.10
+    landed = _approaching(0, 0.025, -0.09)
+    wrists = KeypointPoses(landed.positions[4:6], landed.orientations[4:6])
+    end = program.reference_end
+    program.correct(end, landed)
+    # Both pre-landing views are recent. Neither may authorize the reach.
+    for t in (end - 0.10, end - 0.01):
+        inputs.count(t, _relocated(t, (-0.02, 0.09), (-0.42, -0.17)))
+    assert program.step(end + 0.44, wrists, settled=True) is None
+    assert program.needs_camera and program.phase == "align"
+    for t in (end + 0.45, end + 0.57):
+        inputs.count(t, _relocated(t, (-0.025, 0.08), (-0.46, -0.23)))
+    assert program.step(end + 0.59, wrists, settled=True)
+    assert program.phase == "raise" and program.wait_reason is None
+    lower = next(s for s in program.stages if s.name == "lower")
+    assert lower.target.positions[0, 1] == pytest.approx(0.23)
+    np.testing.assert_allclose(program.home.positions, landed.positions[[4, 5, 1]])
+
+
+def test_turning_out_of_view_can_only_authorize_empty_handed_alignment() -> None:
+    inputs = PackingFeedback(SITE)
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t))
+    pose = _approaching(0.7, 0.01, 0.0)
+    with pytest.raises(ValueError, match="recent"):
+        owner.prepare(LOAD, 12.0, standing())
+    program = owner.prepare(LOAD, 12.0, pose)
+    assert isinstance(program, PackingProgram)
+    assert [s.name for s in program.stages] == ["steady", "align"]
+    wrists = KeypointPoses(pose.positions[4:6], pose.orientations[4:6])
+    program.step(12.02, wrists, settled=True)
+    program.step(program.reference_end + 0.44, wrists, settled=True)
+    with pytest.raises(ValueError, match="recent"):
+        program.step(program.reference_end + 1.2, wrists, settled=True)
+    assert program.phase == "align" and program.openings == (1, 1)
+    assert not program.verified
+
+
+def test_clipped_rim_can_guide_a_turn_but_only_new_inventory_can_choose_a_hand() -> None:
+    inputs = PackingFeedback(SITE)
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    for t in (10.0, 10.12):
+        inputs.count(t, _relocated(t, (0.0, 0.0), None))
+    inputs.count(10.24, _relocated(10.24, (0.0, -0.02), None))
+    pose = _approaching(0.7, 0, 0)
+    program = owner.prepare(LOAD, 12.0, pose)
+    assert isinstance(program, PackingProgram)
+    assert program.stages[-1].target.positions[2, 1] == pytest.approx(0.0)
+    now = 12.02
+    for landed_y, expected in ((0.0, "steady"), (0.08, "raise")):
+        wrists = KeypointPoses(pose.positions[4:6], pose.orientations[4:6])
+        if program.index == -1:
+            program.step(now, wrists, settled=True)
+        assert program.phase == "steady"
+        program.step(program.reference_end + 0.44, wrists, settled=True)
+        assert program.phase == "align"
+        pose = _approaching(0, 0.005, landed_y)
+        end = program.reference_end
+        program.correct(end, pose)
+        wrists = KeypointPoses(pose.positions[4:6], pose.orientations[4:6])
+        for t in (end + 0.12, end + 0.24):
+            inputs.count(t, _relocated(t, (0.0, 0.0), (-0.41, 0.25)))
+        now = end + 0.44
+        assert program.step(now, wrists, settled=True)
+        assert program.phase == expected
+        now += 0.02
+    assert program.hand == 1
+
+
+def test_free_wrists_clear_both_edges_without_changing_high_or_distant_targets() -> None:
+    wrists = np.array(
+        [[[0.24, 0.05, 0.75], [-1.17, 0.1, 0.8]], [[0.35, 0.12, 1.17], [-1.27, 1.0, 0.73]]]
+    )
+    before = wrists.copy()
+    SITE.clear_worktops(wrists)
+    np.testing.assert_array_equal(wrists[1], before[1])
+    np.testing.assert_array_equal(wrists[..., 1:], before[..., 1:])
+    assert wrists[0, 0, 0] + 0.18 < -SITE.source.x[1]
+    assert wrists[0, 1, 0] - 0.18 > -SITE.destination.x[0]
+
+
+def test_offer_and_dispatch_share_feet_and_reach_checks() -> None:
+    inputs = PackingFeedback(SITE)
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t))
+    stale = owner.context(10.13, None, standing())
+    stale.resolve(LOAD, stale.revision)
+    too_far = _approaching(0, -0.60, 0)
+    menu = owner.context(10.13, None, too_far)
+    with pytest.raises(ValueError, match="cm ahead"):
+        menu.resolve(LOAD, menu.revision)
+    with pytest.raises(ValueError, match="cm ahead"):
+        owner.prepare(LOAD, 10.13, too_far)
+    for t in (11, 11.12):
+        inputs.count(t, _relocated(t, (-0.02, 0.0), (-0.42, -0.183)))
+    with pytest.raises(ValueError, match="fingers would hit"):
+        owner.prepare(LOAD, 11.13, standing())
+    for t in (12, 12.12):
+        inputs.count(t, _relocated(t, (-0.02, 0.0), (-0.78, -0.50)))
+    with pytest.raises(ValueError, match="closer"):
+        owner.prepare(LOAD, 12.13, standing())
+
+
+def test_right_hand_pickup_checks_the_matching_shaft_and_release() -> None:
+    inputs = PackingFeedback(SITE)
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    for t in (10.0, 10.12):
+        inputs.count(t, _relocated(t, (0.0, 0.076), (-0.41, 0.33)))
+    program = owner.prepare(LOAD, 10.13, standing())
+    assert isinstance(program, PackingProgram) and program.hand == 1
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "close")
+    assert program.openings == (1.0, 0.0)
+    pose = standing()
+    grip = program.stages[program.index].target
+    assert grip.positions[1, 1] == pytest.approx(-0.33)
+    pose.positions[[4, 5, 1]] = grip.positions
+    pose.orientations[[4, 5, 1]] = grip.orientations
+    program.correct(10.2, pose)
+    owner.execution = ProgramExecution(program, "workspace", 10.13, owner.digest)
+    owner.execution.cancel("Operator stopped motion", 10.21)
+    _hands(inputs, 10.22, closed=True)
+    with pytest.raises(ValueError, match="both grippers"):
+        owner.prepare(RECOVER, 10.23, pose)
+    inputs.hands(10.24, motor(10.24, "left", 5.4, 0), motor(10.24, "right", 2.64, -0.31))
+    recovery = owner.prepare(RECOVER, 10.25, pose)
+    assert isinstance(recovery, PackingRecovery)
+    assert recovery.stages[0].target.positions[1, 2] > pose.positions[5, 2] + 0.12
+    np.testing.assert_allclose(recovery.stages[0].target.positions[0], pose.positions[4])
+
+
+def test_landing_centres_the_body_even_after_an_offset_pickup() -> None:
+    pose = standing()
+    pose.positions[2:4, :2] += [0.02, -0.08]
+    goal = np.array([-0.94, 0.0])
+    path = OpposingTables().reference(pose, goal)
+    np.testing.assert_allclose(path.positions[0], pose.positions, atol=1e-10)
+    np.testing.assert_allclose(path.positions[-1, 1, :2], goal, atol=1e-6)
+    np.testing.assert_allclose(path.positions[-1, 2:4, :2].mean(axis=0), goal, atol=1e-6)
+    np.testing.assert_allclose(
+        path.positions[-1, 4:6, :2], goal - pose.positions[4:6, :2], atol=1e-6
+    )
+
+
+def test_completion_requires_camera_evidence_and_live_receipt() -> None:
+    inputs = PackingFeedback(SITE)
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    menu = owner.context(10, None)
+    with pytest.raises(ValueError):
+        menu.resolve(LOAD, menu.revision)
+    inputs.count(10, observed(10))
+    inputs.count(10.12, observed(10.12))
+    ready = owner.context(10.13, None)
+    ready.resolve(LOAD, ready.revision)
+    with pytest.raises(ValueError):
+        ready.resolve(DELIVER, ready.revision)
+    program = owner.prepare(LOAD, 10.13, standing())
+    execution = ProgramExecution(program, "workspace", 10.13, "1" * 64)
+    owner.execution = execution
+    execution.state = "completed"
+    assert owner.current and owner.current.state == "failed"
+    program.verified = True
+    stale = owner.context(42, None)
+    with pytest.raises(ValueError):
+        stale.resolve(DELIVER, stale.revision)
+    for t in (42.0, 42.12):
+        inputs.count(t, observed(t, full=True))
+    loaded = owner.context(42.15, None)
+    with pytest.raises(ValueError):
+        loaded.resolve(DELIVER, ready.revision)
+    loaded.resolve(DELIVER, loaded.revision)
+    carry = owner.prepare(DELIVER, 42.15, standing())
+    assert isinstance(carry, PackingProgram) and not carry.loading
+    owner.execution = ProgramExecution(carry, "workspace", 42.15, "1" * 64)
+    owner.execution.cancel("Operator stopped motion", 42.16)
+    stopped = owner.context(42.17, None)
+    assert stopped.current and stopped.current.state == "cancelled"
+    assert all(offer.reason for offer in stopped.offers)
+    with pytest.raises(ValueError):
+        stopped.resolve(DELIVER, stopped.revision)
+
+
+RECOVER = Action(verb="recover", target=SITE.roles.source)
+
+
+def _hands(inputs: PackingFeedback, t: float, *, closed: bool = False) -> None:
+    inputs.hands(
+        t,
+        motor(t, "left", 2.64 if closed else 5.4, -0.31 if closed else 0.0),
+        motor(t, "right", 5.4, 0.0),
+    )
+
+
+def _interrupted_pickup(
+    phase: str, reason: str = "Operator stopped motion"
+) -> tuple[PackingActions, str]:
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t))
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    original = owner.context(10.13, None).revision
+    program = owner.prepare(LOAD, 10.13, standing())
+    assert isinstance(program, PackingProgram)
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == phase)
+    pose = standing()
+    pose.positions[[4, 5, 1]] = program.stages[program.index].target.positions
+    pose.orientations[[4, 5, 1]] = program.stages[program.index].target.orientations
+    program.correct(20, pose)
+    owner.execution = ProgramExecution(program, "workspace", 10.13, owner.digest)
+    owner.execution.cancel(reason, 20.0)
+    return owner, original
+
+
+@pytest.mark.parametrize("phase", ["raise", "over", "lower", "close"])
+def test_return_to_ready_requires_own_motion_and_new_inventory(phase: str) -> None:
+    owner, original = _interrupted_pickup(phase)
+    inputs = owner.feedback
+    before = owner.current
+    assert before and before.state == "cancelled"
+    assert owner.execution and isinstance(owner.execution.program, PackingProgram)
+    initial = owner.execution.program.last_pose
+    _hands(inputs, 25.0, closed=phase == "close")
+    # The grasp hides the bottle until after withdrawal.
+    context = owner.context(25.01, None)
+    context.resolve(RECOVER, context.revision)
+    with pytest.raises(ValueError):
+        context.resolve(LOAD, context.revision)
+    program = owner.prepare(RECOVER, 25.01, initial)
+    assert isinstance(program, PackingRecovery)
+    run = ProgramExecution(program, "workspace", 25.01, owner.digest)
+    owner.execution = run
+    assert owner.current and owner.current.id != before.id
+    # Release in place, keeping the wrist reference unchanged until measured open.
+    assert run.advance(25.02, initial) is None
+    assert program.openings == (1, 1)
+    assert run.advance(25.04, initial) is None
+    assert run.running
+    poses = initial
+    updates = []
+    now = 25.04
+    for i in range(1, 750):
+        now = 25.04 + i * 0.02
+        _hands(inputs, now)
+        if program.phase == "return" and now > program.reference_end:
+            inputs.count(now, observed(now))
+        move = run.advance(now, poses)
+        if move is not None:
+            poses = standing()
+            poses.positions[[4, 5, 1]] = move.target.positions
+            poses.orientations[[4, 5, 1]] = move.target.orientations
+            updates.append(move.target)
+        if not run.running:
+            break
+    assert run.state == "completed", run.reason
+    if phase in ("lower", "close"):
+        assert updates[0].positions[0, 2] >= initial.positions[4, 2] + 0.12
+        np.testing.assert_allclose(updates[0].positions[0, :2], initial.positions[4, :2])
+    np.testing.assert_allclose(updates[-1].positions, standing().positions[[4, 5, 1]])
+    recovered = owner.context(now, None)
+    assert recovered.current and recovered.current.action == RECOVER
+    assert recovered.current.state == "succeeded"
+    assert recovered.state == "ready"
+    recovered.resolve(LOAD, recovered.revision)
+    with pytest.raises(ValueError):
+        recovered.resolve(DELIVER, recovered.revision)
+    with pytest.raises(ValueError, match="expired"):
+        recovered.resolve(LOAD, original)
+
+
+@pytest.mark.parametrize(
+    ("phase", "reason"),
+    [
+        ("lift", "Operator stopped motion"),
+        ("move", "Operator stopped motion"),
+        ("set", "Operator stopped motion"),
+        ("close", "Operator gripper takeover"),
+        ("close", "Gripper feedback expired"),
+    ],
+)
+def test_return_excludes_suspended_load_takeover_and_failures(phase: str, reason: str) -> None:
+    owner, _ = _interrupted_pickup(phase, reason)
+    _hands(owner.feedback, 20.1, closed=True)
+    context = owner.context(20.1, None)
+    assert all(offer.reason for offer in context.offers)
+    with pytest.raises(ValueError):
+        context.resolve(RECOVER, context.revision)
+
+
+def test_return_revalidates_both_hands_and_interrupted_pose() -> None:
+    owner, _ = _interrupted_pickup("close")
+    for t in (20.05, 20.17):
+        owner.feedback.count(t, observed(t))
+    stale = owner.context(20.18, None)
+    with pytest.raises(ValueError, match="Dex1"):
+        stale.resolve(RECOVER, stale.revision)
+    _hands(owner.feedback, 20.18, closed=True)
+    with pytest.raises(ValueError, match="moved"):
+        owner.prepare(RECOVER, 20.19, standing())
+    assert owner.execution and isinstance(owner.execution.program, PackingProgram)
+    start = owner.execution.program.last_pose
+    run = ProgramExecution(owner.prepare(RECOVER, 20.19, start), "workspace", 20.19, owner.digest)
+    owner.execution = run
+    now = 20.19
+    for i in range(1, 111):
+        now = 20.19 + i * 0.02
+        _hands(owner.feedback, now, closed=True)
+        assert run.advance(now, start) is None
+        if not run.running:
+            break
+    assert run.state == "cancelled" and "open" in str(run.reason)
+    assert all(offer.reason for offer in owner.context(now, None).offers)
+
+
+@pytest.mark.parametrize(("axis", "distance"), [(0, 0.025), (1, -0.024), (2, 0.014)])
+def test_return_refuses_to_open_off_the_observed_pickup(axis: int, distance: float) -> None:
+    owner, _ = _interrupted_pickup("close")
+    assert owner.execution and isinstance(owner.execution.program, PackingProgram)
+    stopped = owner.execution.program.last_pose
+    _hands(owner.feedback, 20.10, closed=True)
+    shifted = KeypointPoses(stopped.positions.copy(), stopped.orientations.copy())
+    shifted.positions[4, axis] += distance
+    with pytest.raises(ValueError, match="observed pickup"):
+        owner.prepare(RECOVER, 20.11, shifted)
+    # Loss of support between selection and the first tick also has to cancel.
+    run = ProgramExecution(owner.prepare(RECOVER, 20.11, stopped), "workspace", 20.11, owner.digest)
+    assert run.advance(20.12, shifted) is None
+    assert run.state == "cancelled" and "observed pickup" in str(run.reason)
+
+
+@pytest.mark.parametrize(
+    "scenario", ["missing", "full", "wrong_position", "hand_closed", "cancelled"]
+)
+def test_failed_return_keeps_pickup_disabled(scenario: str) -> None:
+    owner, _ = _interrupted_pickup("raise")
+    assert owner.execution and isinstance(owner.execution.program, PackingProgram)
+    stopped = owner.execution.program.last_pose
+    _hands(owner.feedback, 20.10)
+    program = owner.prepare(RECOVER, 20.11, stopped)
+    run = ProgramExecution(program, "workspace", 20.11, owner.digest)
+    owner.execution = run
+    assert run.advance(20.12, stopped) is None
+    _hands(owner.feedback, 20.14)
+    assert run.advance(20.15, stopped) is None
+    _hands(owner.feedback, 20.17)
+    assert run.advance(20.18, stopped) is not None
+    assert program.phase == "return"
+    now = 20.18
+    for i in range(1, 320):
+        now = 20.18 + i * 0.02
+        _hands(owner.feedback, now, closed=scenario == "hand_closed")
+        if scenario != "missing" and now > program.reference_end:
+            owner.feedback.count(now, observed(now, full=scenario == "full"))
+        if scenario == "cancelled":
+            run.cancel("Operator stopped motion", now)
+        pose = standing()
+        if scenario == "wrong_position":
+            pose.positions[5, 0] += 0.1
+        assert run.advance(now, pose) is None
+        if not run.running:
+            break
+    assert run.state == "cancelled"
+    assert owner.current and owner.current.state == (
+        "cancelled" if scenario == "cancelled" else "failed"
+    )
+    menu = owner.context(now, None)
+    message = "Press Home" if scenario == "cancelled" else "Restart Stack"
+    assert all(offer.reason and message in offer.reason for offer in menu.offers)
+    with pytest.raises(ValueError):
+        menu.resolve(LOAD, menu.revision)
+
+
+def test_return_cannot_release_an_unexpected_or_second_grasp() -> None:
+    owner, _ = _interrupted_pickup("lower")
+    _hands(owner.feedback, 21, closed=True)
+    blocked = owner.context(21, None)
+    with pytest.raises(ValueError, match="Check both grippers"):
+        blocked.resolve(RECOVER, blocked.revision)
+    owner.feedback.hands(22, motor(22, "left", 5.4, 0), motor(22, "right", 2.64, -0.31))
+    blocked = owner.context(22, None)
+    with pytest.raises(ValueError, match="Check both grippers"):
+        blocked.resolve(RECOVER, blocked.revision)
+
+
+@pytest.mark.parametrize("stage", ["open", "clear", "withdraw", "return"])
+def test_home_can_resume_a_stopped_return_without_reaching_down_again(stage: str) -> None:
+    owner, _ = _interrupted_pickup("close")
+    pickup = owner.interrupted_pickup
+    assert pickup
+    pose = pickup.last_pose
+    _hands(owner.feedback, 20.10, closed=True)
+    first = owner.prepare_home(20.11, pose, pose, standing(), 0.25, 1)
+    assert isinstance(first, PackingRecovery)
+    run = ProgramExecution(first, "workspace", 20.11, owner.digest)
+    owner.start_home(run)
+    assert run.advance(20.12, pose) is None
+    now = 20.12
+    for _ in range(600):
+        if first.phase == stage:
+            break
+        now += 0.02
+        _hands(owner.feedback, now)
+        goal = run.advance(now, pose)
+        if goal:
+            pose = standing()
+            pose.positions[[4, 5, 1]] = goal.target.positions
+            pose.orientations[[4, 5, 1]] = goal.target.orientations
+            now += 0.02
+            _hands(owner.feedback, now)
+            run.advance(now, pose)
+    assert first.phase == stage
+    run.cancel("Operator stopped motion", now)
+    assert all(o.reason for o in owner.context(now, None).offers)
+    now += 0.14
+    with pytest.raises(ValueError, match="expired"):
+        owner.prepare_home(now, pose, pose, standing(), 0.25, 1)
+    for offset in (0.02, 0.04, 0.06, 0.08):
+        _hands(owner.feedback, now + offset)
+    now += 0.09
+    with pytest.raises(ValueError, match="moved"):
+        moved = standing()
+        moved.positions[0, 0] = 0.12
+        owner.prepare_home(now, moved, moved, standing(), 0.25, 1)
+    retry = owner.prepare_home(now, pose, pose, standing(), 0.25, 1)
+    assert isinstance(retry, PackingRecovery)
+    assert [s.name for s in retry.stages] == [s.name for s in first.stages[max(first.index, 0) :]]
+    run2 = ProgramExecution(retry, "workspace", now, owner.digest)
+    owner.start_home(run2)
+    assert run2.execution_id != run.execution_id
+    for _ in range(750):
+        now += 0.02
+        _hands(owner.feedback, now)
+        if retry.phase == "return" and now > retry.reference_end:
+            owner.feedback.count(now, observed(now))
+        goal = run2.advance(now, pose)
+        if goal:
+            pose = standing()
+            pose.positions[[4, 5, 1]] = goal.target.positions
+            pose.orientations[[4, 5, 1]] = goal.target.orientations
+        if not run2.running:
+            break
+    assert run2.state == "completed"
+    assert owner.context(now, None).state == "ready"
+
+
+def test_pickup_home_waits_through_opening_rebound_then_monitors_both_shafts() -> None:
+    owner, _ = _interrupted_pickup("close")
+    pickup = owner.interrupted_pickup
+    assert pickup
+    start = pickup.last_pose
+    _hands(owner.feedback, 20.10, closed=True)
+    offer = owner.context(20.11, None).offers[0]
+    assert offer.verb == "recover" and offer.operator_rpc == "home_arms"
+    program = owner.prepare_home(20.11, start, start, standing(), 0.25, 1)
+    assert isinstance(program, PackingRecovery)
+    run = ProgramExecution(program, "workspace", 20.11, owner.digest)
+    owner.start_home(run)
+    assert run.advance(20.12, start) is None
+    # In the interrupted close the jaw passed 4.8 rad at speed, then rebounded.
+    for stamp, value, velocity, effort in (
+        (20.14, 4.806, 6.34, -0.041),
+        (20.16, 4.918, 31.4, -0.178),
+        (20.18, 4.884, -20.4, 0.183),
+        (20.20, 5.11, 23.0, -0.211),
+        (20.22, 5.4, 0.1, 0.0),
+    ):
+        left = motor(stamp, "left", value, effort)
+        left.velocity = [velocity]
+        owner.feedback.hands(stamp, left, motor(stamp, "right", 5.4, 0))
+        assert run.advance(stamp, start) is None
+        assert run.running and program.phase == "open"
+    assert run.advance(20.27, start) is None  # Re-reading one pair is not confirmation.
+    _hands(owner.feedback, 20.28)
+    assert run.advance(20.28, start) is not None
+    assert program.phase == "clear"
+    _hands(owner.feedback, 20.30, closed=True)
+    assert run.advance(20.30, start) is None
+    assert run.state == "cancelled" and "unloaded" in str(run.reason)
+
+
+def test_empty_home_uses_measured_heading_and_stance_without_inventory_or_release() -> None:
+    owner = PackingActions(POLICY, "1" * 64, PackingFeedback(SITE))
+    actual = standing()
+    neutral = standing()
+    neutral.positions[:] -= neutral.positions[0].copy()
+    neutral.positions[4:6] = [[0.04, 0.23, -0.21], [0.04, -0.23, -0.21]]
+    turn = Rotation.from_euler("z", 1.2)
+    root = np.array([3.2, -1.5, 0.78])
+    actual.positions[:] = turn.apply(actual.positions - actual.positions[0]) + root
+    actual.orientations[:] = turn.as_quat(scalar_first=True)
+    with pytest.raises(ValueError, match="expired"):
+        owner.prepare_home(10, actual, actual, neutral, 0.25, 1.0)
+    _hands(owner.feedback, 10.01, closed=True)
+    with pytest.raises(ValueError, match="under load"):
+        owner.prepare_home(10.02, actual, actual, neutral, 0.25, 1.0)
+    _hands(owner.feedback, 10.03)
+    program = owner.prepare_home(10.04, actual, actual, neutral, 0.25, 1.0)
+    assert isinstance(program, ArmHome) and not program.controls_grippers
+    assert program.stages[0].name == "withdraw"
+    target = program.stages[-1].target
+    np.testing.assert_allclose(target.positions, turn.apply(neutral.positions[[4, 5, 1]]) + root)
+    run = ProgramExecution(program, "workspace", 10.04, owner.digest)
+    revision = owner.context(10.04, None).revision
+    owner.start_home(run)
+    assert owner.context(10.04, None).revision != revision
+    assert owner.execution is None and owner.current is None
+    for tick in range(1, 1000):
+        now = 10.04 + tick * 0.02
+        _hands(owner.feedback, now)
+        move = run.advance(now, actual)
+        if move is not None:
+            assert move.walk is None
+            actual.positions[[4, 5, 1]] = move.target.positions
+            actual.orientations[[4, 5, 1]] = move.target.orientations
+        if not run.running:
+            break
+    assert run.state == "completed"
+    np.testing.assert_allclose(actual.positions[0], root)
+    assert owner.current is None
+
+
+@pytest.mark.parametrize("phase", ["lift", "move", "set"])
+def test_home_after_a_drop_uses_measured_empty_hands(phase: str) -> None:
+    owner, _ = _interrupted_pickup(phase)
+    _hands(owner.feedback, 20.10)
+    program = owner.prepare_home(20.11, standing(), standing(), standing(), 0.25, 1.0)
+    assert isinstance(program, ArmHome) and not program.controls_grippers
+    run = ProgramExecution(program, "workspace", 20.11, owner.digest)
+    owner.start_home(run)
+    assert owner.home is run
+
+
+def test_delivery_from_home_first_clears_the_rim_and_keeps_the_normal_approach() -> None:
+    owner = PackingActions(POLICY, "1" * 64, PackingFeedback(SITE))
+    for stamp in (10, 10.12):
+        owner.feedback.count(stamp, observed(stamp, full=True))
+    normal = owner.prepare(DELIVER, 10.14, standing())
+    lowered = standing()
+    lowered.positions[4:6, 2] = 0.51
+    after_home = owner.prepare(DELIVER, 10.15, lowered)
+    assert normal.stages[0].name == "tote_over"
+    first = after_home.stages[0]
+    assert first.name == "raise" and first.opening
+    np.testing.assert_allclose(first.target.positions[:2, :2], lowered.positions[4:6, :2])
+    assert np.min(first.target.positions[:2, 2]) > SITE.source.height + SITE.tote_m[2]
+    for stage, original in zip(after_home.stages[1:], normal.stages, strict=True):
+        assert (stage.duration, stage.opening) == (original.duration, original.opening)
+        np.testing.assert_allclose(stage.target.positions, original.target.positions)
+        np.testing.assert_allclose(stage.target.orientations, original.target.orientations)
+
+
+def test_tote_consensus_rejects_bad_latest_measurement_and_recovers() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t))
+    inputs.count(10.24, observed(10.24, displacement=0.022))
+    with pytest.raises(ValueError, match="consistent"):
+        inputs.stock(10.25, "ready")
+    inputs.count(10.36, observed(10.36))
+    item = inputs.stock(10.37, "ready")
+    assert item.bottle is not None
+    np.testing.assert_allclose(item.bottle, [-0.4, -0.25, 0.75])
+    with pytest.raises(ValueError, match="capture"):
+        inputs.count(10.4, observed(10.36))
+    with pytest.raises(ValueError, match="recent"):
+        inputs.stock(11.25, "ready")
+
+
+def test_occupied_insertion_cannot_be_authorized_by_the_count() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        inputs.count(t, replace(observed(t), packed=(*PACKED[:4], (-0.44, -0.076))))
+    with pytest.raises(ValueError, match="vacant"):
+        inputs.stock(1.13, "ready")
+
+
+def test_grip_needs_fresh_independent_shafts_and_closing_force() -> None:
+    inputs = PackingFeedback(SITE)
+    left = motor(1.0, "left", 2.63, -0.25)
+    right = motor(1.0, "right", 5.4, 0.0)
+    inputs.hands(1.0, left, right)
+    assert inputs.held(1.03, bottle=True)
+    assert not inputs.held(1.03, bottle=False)
+    with pytest.raises(ValueError, match="repeated"):
+        inputs.hands(1.03, left, right)
+    with pytest.raises(ValueError, match="expired"):
+        inputs.held(1.09, bottle=True)
+    for i, angle, force, held in [
+        (1, 0.5, -0.3, False),
+        (2, 1.1, 0.0, False),
+        (3, 1.2, -0.12, True),
+    ]:
+        now = 1 + i * 0.12
+        inputs.hands(now, motor(now, "left", 1.3, -0.25), motor(now, "right", angle, force))
+        assert inputs.held(now, bottle=False) == held
+
+
+def test_clearance_rejects_unsynchronized_or_old_views() -> None:
+    feedback = PackingFeedback(SITE)
+    feedback.gap(1.0, RimClearance(1.0, (-0.45, 0.0), 0.13, 0.002))
+    with pytest.raises(ValueError, match="two fresh"):
+        feedback.clearance(1.02)
+    with pytest.raises(ValueError, match="repeated"):
+        feedback.gap(1.04, RimClearance(1.0, (-0.45, 0.0), 0.13, 0.002))
+    feedback.gap(1.12, RimClearance(1.12, (-0.45, 0.0), 0.11, 0.002))
+    assert feedback.clearance(1.13)[1] == pytest.approx(0.12)
+    with pytest.raises(ValueError, match="two fresh"):
+        feedback.clearance(1.6)
+
+
+@pytest.mark.parametrize("inset,lean", [(0.0, 0.0), (0.035, 0.105)])
+def test_opposing_tables_turn_keeps_hand_relation_and_support(inset: float, lean: float) -> None:
+    walk = OpposingTables(
+        steps=16,
+        turn_first=0.4,
+        straight_steps=2,
+        hand_sway_fraction=0,
+        carry_inset_m=inset,
+        lean_back_rad=lean,
+    )
+    start = standing()
+    goal = np.array([-0.94, 0.0])
+    ref = walk.reference(start, goal)
+    assert ref.duration == walk.duration
+    np.testing.assert_allclose(ref.positions[0], start.positions, atol=1e-10)
+    moving = np.linalg.norm(np.diff(ref.positions[:, 2:4], axis=0), axis=-1) > 1e-6
+    assert moving.sum(axis=1).max() == 1
+    np.testing.assert_allclose(ref.positions[-1, 2:4, :2].mean(axis=0), goal, atol=0.001)
+    wrist = Rotation.from_quat(ref.orientations[:, 4].copy(), scalar_first=True)
+    rigid = wrist.inv().apply(ref.positions[:, 5] - ref.positions[:, 4])
+    np.testing.assert_allclose(np.diff(rigid, axis=0), 0.0, atol=1e-12)
+    np.testing.assert_allclose(wrist[-1].apply([1, 0, 0]), [-1, 0, 0], atol=1e-10)
+    with pytest.raises(ValueError, match="opposite"):
+        walk.reference(start, -goal)
+    with pytest.raises(ValueError, match="Too few steps"):
+        OpposingTables(steps=12, straight_steps=4)
+
+
+@pytest.mark.parametrize(
+    "change", [{"goal_xy_m": (0, 0)}, {"tote_m": (0.3, 0.2, 0.17)}, {"mark_xy_m": (1.0, 0.0)}]
+)
+def test_preflight_refuses_incompatible_setup(change: dict[str, tuple[float, ...]]) -> None:
+    with pytest.raises(ValueError):
+        PackingSite.model_validate({**SITE.model_dump(), **change})
+
+
+@pytest.mark.parametrize("which_end", [-1, 1])
+def test_rim_frame_ambiguity_preserves_insert_and_pinch(which_end: int) -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (2.0, 2.14):
+        seen = observed(t)
+        matrix = seen.container.to_matrix()
+        matrix[:3, :3] = Rotation.from_euler("z", which_end * np.pi / 2 + 0.048).as_matrix()
+        changed = Transform.from_matrix(matrix, frame_id="survey", child_frame_id="bin", ts=t)
+        inputs.count(t, replace(seen, container=changed))
+    stock = inputs.stock(2.15, "ready")
+    assert stock.yaw_rad == pytest.approx(0.048)
+    left, right = stock.in_survey(np.array([[0, -0.14, 0.08], [0, 0.14, 0.08]]))
+    assert left[0] > right[0] + 0.012
+    assert np.linalg.norm(left - right) == pytest.approx(0.28)
+
+
+def test_release_requires_both_width_and_unloading() -> None:
+    inputs = PackingFeedback(SITE)
+    right = motor(1.0, "right", 2.92, 0.0)
+    inputs.hands(1.0, motor(1.0, "left", 2.94, 0.195), right)
+    assert not inputs.held(1.02, bottle=False, released=True)
+    inputs.hands(1.04, motor(1.04, "left", 3.34, 0.005), motor(1.04, "right", 3.34, 0.005))
+    assert inputs.held(1.05, bottle=False, released=True)
+
+
+def test_load_moves_towards_torso_only_in_transit() -> None:
+    goal = np.array([-0.94, 0.0])
+    original = OpposingTables().reference(standing(), goal)
+    compact = OpposingTables(carry_inset_m=0.035, lean_back_rad=0.105).reference(standing(), goal)
+    np.testing.assert_allclose(compact.positions[[0, -1]], original.positions[[0, -1]], atol=1e-12)
+    np.testing.assert_allclose(
+        compact.orientations[[0, -1]], original.orientations[[0, -1]], atol=1e-12
+    )
+    np.testing.assert_array_equal(compact.positions[:, :4], original.positions[:, :4])
+    np.testing.assert_array_equal(compact.orientations[:, 2:], original.orientations[:, 2:])
+    t = len(original.positions) // 2
+    delta = compact.positions[t, 4] - original.positions[t, 4]
+    torso = Rotation.from_quat(original.orientations[t, 1].copy(), scalar_first=True)
+    np.testing.assert_allclose(torso.inv().apply(delta), [-0.035, 0, 0], atol=1e-10)
+
+
+def test_support_subtracts_estimate_exactly_once_and_limits_feedback() -> None:
+    measured, speed = np.zeros(2), np.array([-0.1, 0.2])
+    command = MotorTargets(
+        np.array([0.7, 0.9]), np.zeros(2), np.zeros(2), np.array([10.0, 30.0]), np.ones(2)
+    )
+    bounds = np.array([[-1.0, 1.0], [-1.0, 1.0]])
+    out = _project(command, measured, speed, np.array([6.0, 2.0]), bounds, 10 * bounds)
+    # First equilibrium is exactly preserved. Only the second would exceed the actuator rating.
+    np.testing.assert_allclose(out.q[0], 0.1)
+    np.testing.assert_allclose(out.tau, [6.0, 2.0])
+    np.testing.assert_allclose(
+        out.kp * (out.q - measured) + out.kd * (out.dq - speed) + out.tau, [7.1, 10.0]
+    )
+    np.testing.assert_array_equal(command.q, [0.7, 0.9])
+    np.testing.assert_array_equal(out.kp, command.kp)
+    np.testing.assert_allclose(out.q[1], (10.0 + 0.2 - 2.0) / 30.0)
+    with pytest.raises(ValueError, match="No packing setpoint"):
+        _project(command, measured, np.full(2, -40.0), np.zeros(2), bounds, 10 * bounds)
+    with pytest.raises(ValueError, match="No packing setpoint"):
+        _project(command, measured, np.full(2, np.nan), np.zeros(2), bounds, 10 * bounds)
+
+
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+def test_support_redistributes_effort_at_joint_limits(sign: float) -> None:
+    position = sign * np.array([0.213, 0.0])
+    velocity = sign * np.array([0.0, -2.97])
+    travel = np.array([[-0.52, 0.52], [-0.52, 0.52]])
+    efforts = np.tile([-35.0, 35.0], (2, 1))
+    command = MotorTargets(
+        sign * np.array([-0.52, 0.52]),
+        np.zeros(2),
+        sign * np.array([-17.0, 21.425]),
+        np.full(2, 28.5),
+        np.full(2, 1.814),
+    )
+    out = _project(command, position, velocity, sign * np.array([-18.0, 12.0]), travel, efforts)
+    np.testing.assert_allclose(out.q, sign * np.array([0.213, (35 - 1.814 * 2.97 - 33.425) / 28.5]))
+    np.testing.assert_allclose(
+        out.kp * (out.q - position) + out.kd * (out.dq - velocity) + out.tau,
+        sign * np.array([-35.0, 35.0]),
+    )
+    assert np.all(np.abs(out.tau) <= 35.0)
+    np.testing.assert_array_equal(out.kp, command.kp)
+    np.testing.assert_array_equal(out.kd, command.kd)
+    np.testing.assert_array_equal(out.dq, command.dq)
+
+
+def test_support_only_changes_the_infeasible_split_in_a_mixed_command() -> None:
+    # Only the first joint is at a travel stop. Preserve both requested torques.
+    q = np.array([0.52, -0.4])
+    command = MotorTargets(
+        q, np.zeros(2), np.array([0.0, -5.0]), np.array([28.5, 80.0]), np.array([1.8, 2.0])
+    )
+    out = _project(
+        command,
+        q,
+        np.array([0.0, -4.5]),
+        np.array([-30.0, 0.0]),
+        np.array([[-0.52, 0.52], [-1.0, 1.0]]),
+        np.array([[-35.0, 35.0], [-5.0, 5.0]]),
+    )
+    np.testing.assert_allclose(out.q, [0.52, -0.4])
+    np.testing.assert_array_equal(out.tau, [0.0, -5.0])
+
+
+def test_static_support_is_yaw_invariant_and_requires_valid_imu() -> None:
+    model = PackingSupport()
+    q = np.zeros(29)
+    q[[15, 22]] = -0.8
+    forward = model.estimate(q, np.array([1.0, 0.0, 0.0, 0.0]))
+    assert np.all(np.abs(forward[[4, 10]]) <= 12)
+    assert np.all(np.abs(forward[[15, 22]]) > 1)
+    np.testing.assert_allclose(
+        forward, model.estimate(q, np.array([0.0, 0.0, 0.0, 1.0])), atol=1e-10
+    )
+    # Vary ankle pose between reads. Cached placements would put the next
+    # pitch moment on a different foot even though the encoders repeat.
+    changed = q.copy()
+    changed[3] = 0.6
+    model.estimate(changed, np.array([1.0, 0.0, 0.0, 0.0]))
+    np.testing.assert_allclose(
+        forward, model.estimate(q, np.array([1.0, 0.0, 0.0, 0.0])), atol=1e-10
+    )
+    with pytest.raises(ValueError, match="unit quaternion"):
+        model.estimate(q, np.zeros(4))
+
+
+def worktops(start: float, end: float) -> FloatArray:
+    samples = [(i, j) for i in (0.08, 0.26, 0.44) for j in (-0.46, -0.41, 0.4, 0.5)]
+    # Include a raised patch around the starting tote. Ignore it for registration.
+    stable = [
+        [b.x[0] + x, y, h]
+        for b, h in [(SITE.source, start), (SITE.destination, end)]
+        for x, y in samples
+    ]
+    return np.array([*stable, *([[-0.45, 0.0, start + 0.009]] * 128)], dtype=float)
+
+
+def test_lidar_confirms_both_prior_heights_before_inventory_and_locks_them() -> None:
+    feedback = PackingFeedback(SITE, register_heights=True)
+    cloud = worktops(0.762, 0.775)
+    for i in range(23):
+        feedback.scan(i / 25, cloud)
+    assert feedback.site == SITE
+    with pytest.raises(ValueError, match="both registered"):
+        feedback.stock(1.0, "ready")
+    feedback.scan(23 / 25, cloud)
+    assert feedback.site.source == replace(SITE.source, height=0.762)
+    assert feedback.site.destination == replace(SITE.destination, height=0.775)
+    assert feedback.site.mark_xy_m == SITE.mark_xy_m
+    assert feedback.site.goal_xy_m == SITE.goal_xy_m
+    assert SITE.source.height == 0.75
+    with pytest.raises(ValueError, match="closed"):
+        feedback.scan(24 / 25, cloud)
+
+
+@pytest.mark.parametrize(
+    "bad,reason",
+    [
+        ("missing", "Too little"),
+        ("duplicate", "discontinuous"),
+        ("gap", "discontinuous"),
+        ("offset", "20 mm"),
+        ("drift", "disagree"),
+        ("slope", "surveyed level"),
+    ],
+)
+def test_unconfirmed_landing_surface_blocks_before_bottle_pickup(bad: str, reason: str) -> None:
+    feedback = PackingFeedback(SITE, register_heights=True)
+    assert feedback.survey
+    for i in range(24):
+        stamp = i / 25
+        if bad == "duplicate" and i == 12:
+            stamp -= 0.04
+        if bad == "gap" and i == 12:
+            stamp += 0.12
+        z = 0.816 if bad == "offset" else (0.796 if bad == "drift" and i >= 12 else 0.79)
+        cloud = worktops(0.75, z)
+        if bad == "missing":
+            cloud = cloud[cloud[:, 0] < 0]
+        if bad == "slope":
+            cloud[cloud[:, 0] > 0, 2] += 0.016 * (cloud[cloud[:, 0] > 0, 0] - 1.46)
+        feedback.scan(stamp, cloud)
+        if not feedback.survey.pending:
+            break
+    assert feedback.site == SITE
+    with pytest.raises(ValueError, match=reason):
+        feedback.stock(1.0, "ready")
