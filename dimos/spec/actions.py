@@ -78,6 +78,9 @@ class ActionOffer(Action):
     # the actual state, including evidence not represented by these labels.
     requires: tuple[Identifier, ...] = Field(min_length=1)
     produces: Identifier
+    # Clients that already present this control can omit the equivalent
+    # shortcut while keeping the action available for routines.
+    operator_rpc: Identifier | None = None
     # Optional explanation of the skill owner's implementation. A prerequisite
     # is another concrete offer the author can include and review before saving.
     method: str | None = None

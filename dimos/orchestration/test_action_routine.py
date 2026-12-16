@@ -459,3 +459,59 @@ def test_contact_loss_stops_place_without_overwriting_pickup(
     assert report["step"] == 2 and arm.blocked in report["detail"]
     assert arm.calls == [pickup.action] and not arm.cancels
     assert skills.interaction_state()["context"]["possession"]["state"] == "lost"
+
+
+@pytest.mark.parametrize("event", ["success", "failure", "offline", "cancel", "replaced"])
+def test_local_steps_require_receipts_before_advancing(tmp_path: Path, event: str) -> None:
+    arm = FixtureArm()
+    skills = ContextualSkills(routines=tmp_path)
+    skills._provider = arm
+    for port in [*skills.inputs, *skills.outputs]:
+        skills.set_transport(port, LocalTransport())
+    try:
+        # Exactly as in a local stepped evaluator, leave main() and its wall timer off.
+        key = skills.save_routine("Store", STEPS)["id"]
+        run = skills.run_routine(key, "r0")
+        status = skills.step_run(run, observe=False, timeout_s=2.0)
+        assert status["action_id"] == "1"
+        assert not status["results"]
+        assert len(arm.calls) == 1
+        with pytest.raises(ValueError, match="Run ID"):
+            skills.step_run("stale", observe=True, timeout_s=2.0)
+        assert skills.step_run(run, observe=True, timeout_s=2.0)["state"] == "running"
+        assert len(arm.calls) == 1
+
+        if event == "offline":
+            arm.offline = True
+        elif event == "cancel":
+            skills.cancel_run(run)
+        elif event == "replaced":
+            assert arm.last
+            arm.last = arm.last.model_copy(update={"id": "other", "state": "succeeded"})
+        else:
+            arm.observe(success=event == "success")
+        status = skills.step_run(run, observe=event != "cancel", timeout_s=2.0)
+        if event == "success":
+            assert status["state"] == "running"
+            assert status["action_id"] == "2"
+            assert [item["id"] for item in status["results"]] == ["1"]
+            assert len(arm.calls) == 2
+            arm.observe()
+            status = skills.step_run(run, observe=True, timeout_s=2.0)
+            assert status["state"] == "succeeded"
+            assert [item["id"] for item in status["results"]] == ["1", "2"]
+        else:
+            assert status["state"] == ("cancelled" if event == "cancel" else "failed")
+            assert len(arm.calls) == 1
+        assert arm.cancels == (["1"] if event in ("cancel", "offline") else [])
+        assert skills.step_run(run, observe=True, timeout_s=2.0) == status
+    finally:
+        skills.stop()
+
+
+def test_stepping_cannot_compete_with_live_observer(
+    owner: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, _ = owner
+    with pytest.raises(RuntimeError, match="live action observer"):
+        skills.step_run("unused", observe=True, timeout_s=2.0)

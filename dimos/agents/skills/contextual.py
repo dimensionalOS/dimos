@@ -111,6 +111,8 @@ class ContextualSkills(Orchestrator):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._guard = threading.RLock()
+        self._dispatch = threading.Condition(self._guard)
+        self._monitoring = False
         self._job: _Run | None = None
         self._saved: dict[str, Routine] = {}
 
@@ -131,11 +133,13 @@ class ContextualSkills(Orchestrator):
         # asyncio loop after a blueprint is stopped or this skill is restarted.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="action-observer") as executor:
             monitor = asyncio.create_task(self._observe(executor))
+            self._monitoring = True
             try:
                 yield
             finally:
                 monitor.cancel()
                 await asyncio.gather(monitor, return_exceptions=True)
+                self._monitoring = False
 
     @rpc
     def interaction_state(self) -> dict[str, Any]:
@@ -328,6 +332,7 @@ class ContextualSkills(Orchestrator):
                 job.action_id = None
                 result = self._provider.start_action(action, job.revision)
                 job.pending = (call, result.id)
+                self._dispatch.notify_all()
                 job.action_id = result.id
                 job.detail = result.detail
                 self.tool_update(
@@ -354,35 +359,90 @@ class ContextualSkills(Orchestrator):
             if self._job:
                 self._cancel_pending(self._job)
 
+    def _pending(self) -> tuple[_Run | None, tuple[Call, str] | None]:
+        with self._guard:
+            return self._job, self._job.pending if self._job else None
+
+    def _sample(self) -> ActionContext | Exception:
+        try:
+            return self._provider.action_context()
+        except Exception as error:
+            return error
+
+    def _record(
+        self,
+        job: _Run | None,
+        pending: tuple[Call, str] | None,
+        observation: ActionContext | Exception,
+    ) -> None:
+        if not job or not pending:
+            return
+        if isinstance(observation, ActionContext):
+            self._outcome(job, pending, observation)
+            return
+        # A failed observation cannot complete an action. Also guard against
+        # a late response from a provider that was cancelled or replaced.
+        with self._guard:
+            if job is self._job and job.pending == pending:
+                job.detail = f"Cannot observe the action: {observation}"
+                try:
+                    self._cancel_pending(job)
+                except Exception as cancel_error:
+                    job.detail += f". Cancellation unconfirmed: {cancel_error}"
+                self._add(ReturnItem(pending[0], raised=True))
+
     async def _observe(self, executor: ThreadPoolExecutor) -> None:
         loop = asyncio.get_running_loop()
         while True:
             await asyncio.sleep(0.1 if self._running else 0.25)
-            with self._guard:
-                job = self._job
-                pending = job.pending if job else None
+            job, pending = self._pending()
             observed_at = _menu_clock_ms()
-            try:
-                context = await loop.run_in_executor(executor, self._provider.action_context)
-            except Exception as error:
-                # Missing evidence is a failure, never permission to proceed.
-                with self._guard:
-                    if job and pending and job is self._job and job.pending == pending:
-                        job.detail = f"Cannot observe the action: {error}"
-                        try:
-                            self._cancel_pending(job)
-                        except Exception as cancel_error:
-                            job.detail += f". Cancellation unconfirmed: {cancel_error}"
-                        self._add(ReturnItem(pending[0], raised=True))
-                menu: dict[str, Any] = {"version": 2, "error": str(error)}
+            observation = await loop.run_in_executor(executor, self._sample)
+            self._record(job, pending, observation)
+            if isinstance(observation, Exception):
+                menu: dict[str, Any] = {"version": 2, "error": str(observation)}
             else:
-                if job and pending:
-                    self._outcome(job, pending, context)
-                menu = self._menu(context)
+                menu = self._menu(observation)
                 menu["menu_time_ms"] = observed_at
             # Observers do not poll a motor worker or need command permission.
             if self.action_menu.transport is not None:
                 self.action_menu.publish(String(json.dumps(menu, ensure_ascii=False)))
+
+    def step_run(self, run_id: str, *, observe: bool, timeout_s: float) -> dict[str, Any]:
+        """Advance the local observer between simulation steps.
+
+        Use only on an isolated instance without the asynchronous monitor.
+        Set observe=False just after start or cancel to await dispatch without
+        consuming an observation. Otherwise read the pending provider once.
+        The orchestrator still owns all transitions. A timeout only bounds
+        the wait for its acknowledgement, never the action's own deadline.
+        """
+        if self._monitoring:
+            raise RuntimeError("The live action observer is already running")
+        job, pending = self._pending()
+        if job is None or job.id != run_id:
+            raise ValueError("Run ID does not match the current run")
+        failed_observation = False
+        if observe and pending and job.state == "running" and not job.cancelling:
+            observation = self._sample()
+            failed_observation = isinstance(observation, Exception)
+            self._record(job, pending, observation)
+
+        def acknowledged() -> bool:
+            return (
+                job is not self._job
+                or job.state != "running"
+                or (job.pending is not None and not job.cancelling and not failed_observation)
+            )
+
+        with self._dispatch:
+            if not self._dispatch.wait_for(acknowledged, timeout_s):
+                raise TimeoutError(
+                    "No matching action or terminal acknowledgement from the orchestrator"
+                )
+            if job is not self._job:
+                raise ValueError("Another operator replaced the run")
+            return job.summary()
 
     def _outcome(self, job: _Run, pending: tuple[Call, str], context: ActionContext) -> None:
         with self._guard:
@@ -431,6 +491,7 @@ class ContextualSkills(Orchestrator):
             if job and job.state == "running":
                 self._halt()
                 job.state = "failed" if fault else str(state)
+                self._dispatch.notify_all()
                 if fault:
                     job.detail = fault
                 elif state == "timeout":
