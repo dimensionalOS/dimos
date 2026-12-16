@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh [--allow-gains] (AOS, root): the m20-controller unit and launch.json from the dimos_host checkout; starts nothing.
+# install.sh [--no-gains] (AOS, root): the m20-controller unit and launch.json from the dimos_host checkout; starts nothing.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 checkout=/var/opt/robot/data/dimos_host
