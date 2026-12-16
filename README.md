@@ -60,7 +60,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
       <a href="docs/capabilities/agents/index.md"><img src="assets/readme/agentic_control.gif" alt="Agents" width="100%"></a>
     </td>
     <td align="center" width="50%">
-      <img src="assets/readme/spatial_memory.gif" alt="Spatial Memory" width="100%">
+      <a href="docs/capabilities/memory/index.md"><img src="assets/readme/spatial_memory.gif" alt="Spatial Memory" width="100%"></a>
     </td>
   </tr>
   <tr>
@@ -69,7 +69,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
       <a href="https://x.com/stash_pomichter/status/2015912688854200322">Watch video</a>
     </td>
     <td align="center" width="50%">
-      <h3>Spatial Memory</h3>
+      <h3><a href="docs/capabilities/memory/index.md">Spatial Memory</a></h3>
       <a href="https://x.com/stash_pomichter/status/1980741077205414328">Watch video</a>
     </td>
   </tr>
@@ -133,7 +133,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
   <tr>
     <td><b>Sensors&nbsp;&amp;&nbsp;teleop</b></td>
     <td>
-      <a href="dimos/hardware/sensors/lidar/livox"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
+      <a href="docs/capabilities/navigation/ray_tracing.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
       <a href="dimos/hardware/sensors/camera/realsense/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Intel&nbsp;RealSense</a>&nbsp;·
       <a href="dimos/teleop/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Meta&nbsp;Quest&nbsp;/&nbsp;PICO</a>&nbsp;·
       <a href="https://github.com/dimensionalOS/openFT-sensor"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;Force&nbsp;Torque&nbsp;Sensor</a>
@@ -180,6 +180,8 @@ If you need to install without the script, follow the system-package and Python 
 
 ## Quickstart
 
+For the replay walkthrough and a first Python edit, follow the [laptop quickstart](docs/quickstart.md#run-your-first-replay).
+
 Activate the environment using the command printed by the installer, then run:
 
 ```bash
@@ -190,12 +192,12 @@ dimos --replay run unitree-go2
 
 ```bash
 # The installer's default extras include simulation support.
-# Run quadruped in MuJoCo simulation
+# Run Go2 mapping and navigation in MuJoCo without ROS
 dimos --simulation run unitree-go2
-
-# Run humanoid in simulation
-dimos --simulation run unitree-g1
 ```
+
+For G1 simulation, run `dimos list`. If you see `unitree-g1-sim` (dimOS 0.0.16.post1), use `dimos --simulation run unitree-g1-sim`. On `main`, use `dimos --simulation run unitree-g1`.
+See [Viewer Backends](docs/usage/visualization.md) to open Rerun in a browser or turn it off.
 
 ```bash
 # Control a real robot (Unitree quadruped over WebRTC)
@@ -210,7 +212,7 @@ dimos run unitree-go2
 | `dimos --replay run unitree-go2` | Quadruped navigation replay — SLAM, costmap, A* planning |
 | `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2-memory` | Quadruped temporal memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped agentic + MCP server in simulation |
-| `dimos --simulation run unitree-g1` | Humanoid in MuJoCo simulation |
+| `dimos --simulation run unitree-g1` | G1 in MuJoCo on `main` ([choose the blueprint for your version](docs/quickstart.md#simulation-mujoco)) |
 | `dimos --replay run drone-basic` | Drone video + telemetry replay (requires `dimos[drone]` extra) |
 | `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay, requires `dimos[drone]` extra) |
 | `dimos run demo-camera` | Webcam demo — no hardware needed |
@@ -343,6 +345,8 @@ blueprint = autoconnect(
 if __name__ == "__main__":
     ModuleCoordinator.build(blueprint).loop()
 ```
+
+For a camera example with a local model, see [Visual questions on a Unitree Go2](docs/capabilities/agents/vision.md).
 
 ## Library API
 

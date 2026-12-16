@@ -72,8 +72,10 @@ overrides. All broker settings can also be passed on the CLI, e.g.
 |-----------|-------|
 | `teleop-hosted-go2-transport` | Drive + camera + minimap + click-to-nav (recommended) |
 | `teleop-hosted-go2-multicam` | Adds a second RealSense, operator-selectable, mux'd into one video track |
+| `teleop-hosted-xarm6` | UFactory xArm6 with front and wrist RealSense cameras |
+| `teleop-hosted-xarm7` | UFactory xArm7 with front and wrist RealSense cameras |
 
-The transport blueprints bind `Cloudflare*` transports directly to the streams
+The Go2 blueprints bind `Cloudflare*` transports directly to the streams
 of several small, per-concern modules: `Go2CommandModule` (command / E-STOP /
 drive guard), `CameraMuxModule` (camera → video track), `MapCompressModule`
 (costmap → minimap), and `HostedStatsModule` (telemetry + acks). The
