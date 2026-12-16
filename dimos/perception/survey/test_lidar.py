@@ -24,7 +24,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.perception.survey.landmarks import CameraView
-from dimos.perception.survey.lidar import Rig, project_returns, read_lidar
+from dimos.perception.survey.lidar import Rig, project_returns, read_lidar, visible_returns
 
 
 def test_sweeping_sensor_uses_per_return_time_and_extrinsic(tmp_path: Path) -> None:
@@ -82,3 +82,15 @@ def test_array_and_ply_are_in_metres(tmp_path: Path) -> None:
     )
     np.testing.assert_array_equal(read_lidar(tmp_path / "room.npy")[0], xyz)
     np.testing.assert_array_equal(read_lidar(path)[0], xyz)
+
+
+def test_visibility_mask_removes_back_layer_without_filling_nearby_holes() -> None:
+    raw = np.zeros((8, 8), np.float32)
+    raw[3, 3:6] = [1, 1.01, 4]
+    raw[3, 7] = 4
+    expected = raw.copy()
+    expected[3, 5] = 0
+    masked = visible_returns(raw, 2, 0.02)
+    np.testing.assert_array_equal(masked, expected)
+    assert raw[3, 5] == 4
+    assert np.all((masked == 0) | (masked == raw))

@@ -19,6 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 import open3d as o3d
@@ -161,3 +162,17 @@ def project_returns(view: CameraView, points: Returns) -> Returns:
         np.minimum.at(depth, (y, x), xyz[inside, 2])
     depth[np.isinf(depth)] = 0
     return depth
+
+
+def visible_returns(depth: Returns, radius_px: int, step_m: float) -> Returns:
+    """Mask ambiguous rays from a multi-view scan, independently of the model.
+
+    A farther return can project through a hole in the foreground sampling.
+    Keep only original measurements on the nearest layer in the supplied pixel
+    neighbourhood. This also loses some real edges. Never fill an empty ray.
+    """
+    if radius_px < 1 or not 0 < step_m < np.inf:
+        raise ValueError("Specify a positive pixel radius and depth step in metres")
+    width = 2 * radius_px + 1
+    near = cv2.erode(np.where(depth > 0, depth, np.inf), np.ones((width, width), np.uint8))
+    return np.where(depth > near + step_m, 0, depth).astype(np.float32)

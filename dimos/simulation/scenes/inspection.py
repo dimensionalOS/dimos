@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import html
 import json
 from pathlib import Path
 from typing import Any
@@ -88,26 +87,6 @@ def inspect_view(
 
 def review_index(output: Path, report: dict[str, Any]) -> None:
     """Static local HTML, including a full-resolution split view for each frame."""
-    buttons = []
-    for name in report["review_order"]:
-        row = report["views"][name]
-        label = html.escape(name)
-        buttons.append(
-            f'<button data-name="{label}">{label[6:14]} <b>{row["rgb_mae"]:.1f}</b></button>'
-        )
-    data = json.dumps(report["views"], allow_nan=False).replace("<", "\\u003c")
+    data = json.dumps(report, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
     page = Path(__file__).with_name("camera_review.html").read_text()
-    info = report["depth_source"]
-    description = (
-        f"{info['kind']} · {info['source']} · tolerance {report['tolerance_m'] * 1000:g} mm"
-        if info
-        else "Only RGB and simulated depth edges are available."
-    )
-    page = (
-        page.replace("SPLIT", report["split"])
-        .replace("BUTTONS", "".join(buttons))
-        .replace("ORDER", json.dumps(report["review_order"][0]))
-        .replace("DATA", data)
-        .replace("DEPTHINFO", html.escape(description))
-    )
-    (output / "index.html").write_text(page)
+    (output / "index.html").write_text(page.replace("{{REPORT}}", data))

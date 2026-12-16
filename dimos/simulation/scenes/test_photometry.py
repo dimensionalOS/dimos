@@ -20,9 +20,18 @@ pytest.importorskip("av")
 pytest.importorskip("mujoco._usd")
 pytest.importorskip("pxr")
 from dimos.perception.survey.landmarks import CameraView
+from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.scene import scene_usd
-from dimos.simulation.scenes.photometry import LightPlan, PhotoSet, difference, rectify
+from dimos.simulation.scenes.photometry import (
+    LightPlan,
+    PhotoSet,
+    _power_step,
+    difference,
+    photo_camera,
+    rectify,
+    solve_powers,
+)
 from dimos.simulation.scenes.surveyed_room import reviewed_usd
 
 
@@ -101,3 +110,68 @@ def test_separate_light_groups_cannot_edit_the_same_prim():
             probe_stops=1,
             max_change_stops=2,
         )
+
+
+def test_joint_light_solve_can_dim_one_group_and_brighten_a_second_with_a_glare_outlier():
+    rng = np.random.default_rng(92)
+    bases = rng.uniform(0.02, 0.25, size=(2, 1200, 3))
+    fixed = np.full((1200, 3), 0.1)
+    source = fixed + 0.5 * bases[0] + 2 * bases[1]
+    source[86] = 1
+    stops, report = solve_powers(fixed, bases, source, 2)
+    assert stops == pytest.approx([-1, 1], abs=0.003)
+    assert report["rank"] == 2
+    _, ambiguous = solve_powers(fixed, np.stack([bases[0], bases[0]]), source, 2)
+    assert ambiguous["rank"] == 1
+
+
+@pytest.mark.self_hosted
+def test_real_camera_attributes_visible_surfaces_and_casts_requested_contact_shadow():
+    view = CameraView(
+        width=256,
+        height=192,
+        intrinsics=(227.5, 128, 96, 0),
+        center=(0, 0, 2),
+        camera_from_world=((1, 0, 0), (0, -1, 0), (0, 0, -1)),
+    )
+    text = """#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world" {
+    def Cube "floor" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+        double size = 1
+        double3 xformOp:scale = (4, 4, .03)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+        color3f[] primvars:displayColor = [(.5, .5, .5)]
+    }
+    def Cube "block" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+        double size = .44
+        double3 xformOp:translate = (.06, .1, .235)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def DistantLight "sun" (prepend apiSchemas = ["ShadowAPI"]) {
+        float inputs:intensity = .95
+        bool inputs:shadow:enable = SHADOW
+        float3 xformOp:rotateXYZ = (30,35,0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+}"""
+    with photo_camera(UsdModel.from_layer(text.replace("SHADOW", "0")), view) as render:
+        plain, plain_depth = render(view)
+    with photo_camera(UsdModel.from_layer(text.replace("SHADOW", "1")), view) as render:
+        shadow, depth = render(view)
+        roots = np.asarray(render.paths)[render.geom_ids(view)]
+    assert roots[0, 0] == "/world/floor"
+    assert roots[96, 128] == "/world/block"
+    np.testing.assert_array_equal(depth, plain_depth)
+    np.testing.assert_allclose(depth[roots == "/world/block"], 1.545, atol=1e-4)
+    dimming = (plain.astype(float) - shadow).mean(axis=2)
+    assert np.count_nonzero((roots == "/world/floor") & (dimming > 20)) > 100
+
+
+def test_render_correction_can_dim_a_light_at_the_upper_bound() -> None:
+    start = np.array([4.0, 3.3, 0.6])
+    derivative = np.eye(3).reshape((3, 1, 3)) / 10
+    current = np.full((1, 3), 0.8)
+    target = np.array([[0.7, 0.74, 0.83]])
+    adjusted = _power_step(current, target, derivative, start, 4)
+    np.testing.assert_allclose(adjusted, [3, 2.7, 0.9], atol=1e-5)

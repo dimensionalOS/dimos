@@ -20,12 +20,14 @@ from contextlib import contextmanager
 from importlib import import_module
 import json
 from pathlib import Path
+from typing import Literal
 
 from pydantic import TypeAdapter
 import typer
 
 real2sim_app = typer.Typer(
-    help="Inspect a recorded survey or prepare a Sim2 scene from a walkthrough.", no_args_is_help=True
+    help="Inspect a recorded survey or prepare a Sim2 scene from a walkthrough.",
+    no_args_is_help=True,
 )
 
 
@@ -34,10 +36,6 @@ def _errors() -> Iterator[None]:
     try:
         yield
     except ImportError as exc:
-        if exc.name and exc.name.split(".")[0] == "aha3d":
-            raise typer.BadParameter(
-                "Install the offline helpers from dimos/perception/survey/requirements-appearance.txt"
-            ) from exc
         raise typer.BadParameter(f"Use Python 3.12 with dimos[real2sim]. {exc}") from exc
     except (ValueError, OSError) as exc:
         raise typer.BadParameter(str(exc)) from exc
@@ -51,6 +49,118 @@ def guide() -> None:
             Path(__file__).resolve().parents[2] / "agents/harness/skills/real2sim/SKILL.md"
         ).read_text()
     )
+
+
+def _intervals(path: Path | None) -> tuple[tuple[int, int], ...]:
+    return (
+        TypeAdapter(tuple[tuple[int, int], ...]).validate_json(path.read_bytes(), strict=True)
+        if path
+        else ()
+    )
+
+
+@real2sim_app.command()
+def prepare(
+    video: Path,
+    lidar: Path,
+    output: Path,
+    calibration: Path | None = typer.Option(
+        None, help="Sensor rig, optional anchors and common static features."
+    ),
+    hz: float = 3.0,
+    max_size: int = typer.Option(
+        0, help="Longest frame dimension. Zero preserves the source resolution."
+    ),
+    threads: int = 4,
+    revisits: int = typer.Option(0, min=0, max=32),
+    exclude: Path | None = None,
+) -> None:
+    """Align phone video or a registered capture with metric LiDAR. Writes evidence for authoring."""
+    with _errors():
+        survey = import_module("dimos.perception.survey.prepare")
+        plan = (
+            survey.Calibration.model_validate_json(calibration.read_bytes())
+            if calibration
+            else None
+        )
+        photos = survey.prepare(
+            video,
+            lidar,
+            output,
+            calibration=plan,
+            hz=hz,
+            max_size=max_size,
+            threads=threads,
+            revisits=revisits,
+            exclude=_intervals(exclude),
+        )
+        report = json.loads((output / "survey.json").read_bytes())
+        typer.echo(
+            json.dumps(
+                {
+                    "registered": len(photos.views),
+                    "extracted": report["extracted"],
+                    "alignment": report["alignment"]["method"],
+                    "track_distance_m": report["alignment"]["sparse_track_distance_m"],
+                    "survey": str(output / "survey.json"),
+                },
+                indent=2,
+            )
+        )
+
+
+@real2sim_app.command()
+def check_views(
+    video: Path,
+    survey: Path,
+    output: Path,
+    capture: Path | None = typer.Option(None, help="Existing registered capture if it was reused."),
+    neighbors: int = typer.Option(6, min=1, help="Fit images matched to each reserved view."),
+) -> None:
+    """Localize reserved intervals against the frozen survey for compare --check."""
+    with _errors():
+        module = import_module("dimos.perception.survey.check_views")
+        result = module.check_views(video, survey, output, capture=capture, neighbors=neighbors)
+        typer.echo(json.dumps(result, indent=2))
+
+
+@real2sim_app.command()
+def measure(
+    points: Path,
+    kind: Literal["plane", "footprint", "arc", "faces"],
+    low: tuple[float, float, float] | None = None,
+    high: tuple[float, float, float] | None = None,
+    normal: tuple[float, float, float] = (0, 0, 1),
+    resolution_m: float = typer.Option(0.005, help="Distance scale for separating parallel faces."),
+    count: int = typer.Option(8, min=1, help="Number of parallel faces to report."),
+) -> None:
+    """Fit a plane, footprint, circular arc or parallel faces to a selection in metres."""
+    with _errors():
+        cloud, _ = import_module("dimos.perception.survey.lidar").read_lidar(points)
+        geometry = import_module("dimos.perception.survey.measure")
+        if low is not None and high is not None:
+            cloud = geometry.crop(cloud, low, high)
+        elif low is not None or high is not None:
+            raise ValueError("Select a region with both --low and --high")
+        if kind == "faces":
+            faces = geometry.parallel_faces(cloud, normal, resolution_m=resolution_m)
+            typer.echo(json.dumps([f.model_dump() for f in faces[:count]], indent=2))
+        else:
+            typer.echo(geometry.measure(cloud, kind).model_dump_json(indent=2))
+
+
+@real2sim_app.command()
+def pack(
+    usd: Path,
+    output: Path,
+    physics: Path | None = typer.Option(
+        None, help="Stronger USD layer with measured physical properties."
+    ),
+) -> None:
+    """Export one USDZ. Extract scene.usda and its assets together for Sim2."""
+    with _errors():
+        package = import_module("dimos.simulation.scenes.package")
+        typer.echo(json.dumps(package.pack_scene(usd, output, physics=physics), indent=2))
 
 
 @real2sim_app.command()
@@ -84,14 +194,7 @@ def register(
         if folder.exists():
             raise ValueError("Choose a fresh capture directory")
         video = import_module("dimos.perception.survey.video")
-        intervals = (
-            TypeAdapter(tuple[tuple[int, int], ...]).validate_json(
-                exclude.read_bytes(), strict=True
-            )
-            if exclude
-            else ()
-        )
-        video.extract_views(clip, folder, hz=hz, max_size=max_size, exclude=intervals)
+        video.extract_views(clip, folder, hz=hz, max_size=max_size, exclude=_intervals(exclude))
         model = video.reconstruct(folder, threads=threads, revisits=revisits)
         typer.echo(
             json.dumps(
@@ -259,6 +362,16 @@ def compare(
     depth_set: Path | None = typer.Option(
         None, help="Registered depth manifest (references.json)."
     ),
+    lidar: Path | None = typer.Option(
+        None, help="Registered metric returns, e.g. survey/points.npy."
+    ),
+    visibility: tuple[int, float] | None = typer.Option(
+        None,
+        help="For multi-view LiDAR, mask likely occlusions within this pixel radius and above this depth step (m). Retain raw statistics.",
+    ),
+    supports: Path | None = typer.Option(
+        None, help="Object prim to expected support prim, or null for no support claim."
+    ),
     tolerance_m: float = typer.Option(
         0.05, help="Highlight signed depth disagreements beyond this distance."
     ),
@@ -274,6 +387,9 @@ def compare(
             check=check,
             stereo=stereo,
             depth_set=depth_set,
+            lidar=lidar,
+            visibility=visibility,
+            supports=supports,
             tolerance_m=tolerance_m,
         )
         typer.echo(json.dumps(result))
@@ -281,7 +397,7 @@ def compare(
 
 @real2sim_app.command()
 def bake(folder: Path, calibration: Path, usd: Path, plan: Path, output: Path) -> None:
-    """Rectify photo materials from fit views, with AHa-3D installed for offline authoring."""
+    """Bake rectified surface materials and evidence masks from visible fit views."""
     with _errors():
         photometry = import_module("dimos.simulation.scenes.photometry")
         result = photometry.bake_surfaces(folder, calibration, usd, plan, output)
