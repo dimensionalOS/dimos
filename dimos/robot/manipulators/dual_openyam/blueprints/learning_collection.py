@@ -92,7 +92,7 @@ def build_dual_openyam_quest_collection() -> MetaBlueprint:
                     instance_name="overhead_cloud",
                     accumulate=False,
                     cloud_hz=5.0,
-                    cloud_voxel_m=0.0075,
+                    cloud_voxel_m=0.005,
                 ).remappings(
                     [
                         ("overhead_cloud", "pointcloud", "overhead_pointcloud"),

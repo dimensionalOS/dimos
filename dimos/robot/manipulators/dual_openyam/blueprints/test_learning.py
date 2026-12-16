@@ -167,7 +167,7 @@ def test_overhead_cloud_goes_to_the_headset_in_the_world_frame():
     assert overhead["enable_pointcloud"] is True
     assert overhead["align_depth_to_color"] is True
     assert overhead["enable_depth"] is False
-    assert (overhead["pointcloud_fps"], overhead["pointcloud_decimation"]) == (5.0, 4)
+    assert (overhead["pointcloud_fps"], overhead["pointcloud_decimation"]) == (5.0, 2)
     assert overhead["depth_trunc_m"] == 1.0
     for wrist in ("left_wrist_camera", "right_wrist_camera"):
         assert "enable_pointcloud" not in atoms[wrist].kwargs
@@ -179,7 +179,7 @@ def test_overhead_cloud_goes_to_the_headset_in_the_world_frame():
         "instance_name": "overhead_cloud",
         "accumulate": False,
         "cloud_hz": 5.0,
-        "cloud_voxel_m": 0.0075,
+        "cloud_voxel_m": 0.005,
     }
     remaps = blueprint.remapping_map
     assert remaps[("overhead_camera", "pointcloud")] == "overhead_pointcloud"

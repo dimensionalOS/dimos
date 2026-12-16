@@ -34,7 +34,7 @@ DUAL_OPENYAM_COLLECTION_JOINTS = [f"arm/{name}" for name in DUAL_OPENYAM_JOINTS]
 _POINTCLOUD = {
     "enable_pointcloud": True,
     "pointcloud_fps": 5.0,
-    "pointcloud_decimation": 4,
+    "pointcloud_decimation": 2,
     "depth_trunc_m": 1.0,
 }
 
