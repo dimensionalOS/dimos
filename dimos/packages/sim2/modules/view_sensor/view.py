@@ -35,11 +35,7 @@ from dimos.packages.sim2.modules.view_sensor.look import (
 )
 from dimos.packages.sim2.modules.view_sensor.ray_scene import RayScene
 from dimos.packages.sim2.modules.view_sensor.renders import RenderProcess, RenderQuality, Renders
-from dimos.packages.sim2.modules.view_sensor.sensor_mount import (
-    SensorMount,
-    at_frame_prim,
-    mount_sensor,
-)
+from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount, mount_sensor
 from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES, compile_world
 from dimos.packages.sim2.protocols.names import resolved
 from dimos.packages.sim2.protocols.sim import WORLD, Entity, WorldMirror
@@ -78,7 +74,7 @@ class MujocoView:
         elif stage is not None:
             _textured_materials_win(spec)
         if mount is not None:
-            mount_sensor(spec, mount if stage is None else at_frame_prim(mount, stage))
+            mount_sensor(spec, mount)
         self._tone_map = (
             (quality.tone_map or stage_tone_map(Path(scene)))
             if stage is not None and self._draws

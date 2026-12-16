@@ -44,6 +44,15 @@ def Xform "m20" {
     }
 }
 """
+# The room it stands in, holding its spawn point, named on tf as the robot's namespace, as office_555 names its own.
+_ROOM = """#usda 1.0
+(defaultPrim = "room")
+def Xform "room" {
+    def Xform "spawns" {
+        def Xform "main" {}
+    }
+}
+"""
 
 
 @pytest.fixture(scope="module")
@@ -62,11 +71,13 @@ def world(twins: list[Any]) -> Path:
     # Each mount named on tf under the robot's namespace, as the M20's own USD names them.
     frames = {f"m20/base_link/{mount}": f"main/{mount}" for mount in mounts}
     body = _M20 % "\n".join(f'        def Xform "{mount}" {{}}' for mount in mounts)
-    root = usd_under_namespace(usd_with_frame_names(body, "main", frames), "main")
+    robot = usd_under_namespace(usd_with_frame_names(body, "main", frames), "main")
+    room = usd_with_frame_names(_ROOM, "", {"room/spawns/main": "main"})
     provided = [
         (twin._hardware_files.announcement().data.decode(), twin.attached_to()) for twin in twins
     ]
-    return layer_file(compose_usds([(root, None), *provided]).usd, called="m20-twins")
+    layers = [(room, None), (robot, "main"), *provided]
+    return layer_file(compose_usds(layers).usd, called="m20-twins")
 
 
 def test_every_frame_a_twin_names_carries_a_sensor_in_the_world(

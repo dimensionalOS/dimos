@@ -85,10 +85,10 @@ def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
 
 
 def _add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
-    """A site for each prim the world names as a tf frame (a mount, a sensor's frame) that MuJoCo made no body of, on the body it rides."""
+    """A site for each tf frame the world names on a prim (a mount, a sensor's frame) that MuJoCo made no body of, on the body it rides, named by its tf id, as a sensor asks for it."""
     if layer.suffix.lower() not in USD_SUFFIXES:
         return
-    from dimos.utils.usd_utils.frames import named_frame_paths
+    from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
     from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
@@ -97,10 +97,16 @@ def _add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
     bodies = {body.name: body for body in spec.bodies}
     taken = {*bodies, *(site.name for site in spec.sites)}
     cache = pxr.UsdGeom.XformCache()
-    named = {path for top in stage.Traverse() for path in named_frame_paths(top)}
-    for path in sorted(named, key=str):
+    named = {str(path) for top in stage.Traverse() for path in named_frame_paths(top)}
+    # A frame's tf id need not end as its prim's path does (front_camera_optical on the prim front_optical).
+    frames = sorted(
+        (frame, f"/{path}")
+        for frame, path in world_frame_prims(stage).items()
+        if f"/{path}" in named
+    )
+    for frame, path in frames:
         prim = stage.GetPrimAtPath(path)
-        if str(path) in taken or not prim or not prim.IsA(pxr.UsdGeom.Xformable):
+        if path in taken or frame in taken or not prim or not prim.IsA(pxr.UsdGeom.Xformable):
             continue
         holder = prim.GetParent()
         while holder and not holder.IsPseudoRoot() and str(holder.GetPath()) not in bodies:
@@ -114,8 +120,9 @@ def _add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
             body, offset = spec.worldbody, cache.GetLocalToWorldTransform(prim)
         placed = pxr.Gf.Transform(offset)
         quat = placed.GetRotation().GetQuat()
+        taken.add(frame)
         body.add_site(
-            name=str(path),
+            name=frame,
             rgba=(0, 0, 0, 0),
             pos=list(placed.GetTranslation()),
             quat=[quat.GetReal(), *quat.GetImaginary()],
