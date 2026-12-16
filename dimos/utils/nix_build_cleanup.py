@@ -16,13 +16,18 @@
 
 import json
 import os
+import shutil
 import subprocess
 
 
 def nix_build_of(executable: str) -> str | None:
     """The nix store path an executable lives in, or None when it isn't a nix build's output."""
     real = os.path.realpath(executable)
-    if real == os.path.abspath(executable) or not os.path.exists(real):
+    if (
+        real == os.path.abspath(executable)
+        or not os.path.exists(real)
+        or shutil.which("nix") is None
+    ):
         return None
     store_dir = subprocess.run(
         ["nix", "eval", "--raw", "--expr", "builtins.storeDir"], capture_output=True, text=True
