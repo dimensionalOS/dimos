@@ -723,15 +723,17 @@ def started_connection(tmp_path, mocker, request):
     arm.disable.assert_called_once()
 
 
-def test_default_connection_accepts_both_typed_streams(started_connection):
+def test_default_connection_accepts_both_typed_streams(started_connection, mocker):
     connection, arm, modes, joint, ee, _ = started_connection
+    # Each reference is sent once and lives 100 ms: keep it live however late the tracker runs.
+    clock = _controlled_ingress_clock(mocker, connection)
     names = [f"arm/{name}" for name in connection.robot.joint_names]
-    state = JointState(ts=time.time(), name=names, position=[0.02] * 7)
+    state = JointState(ts=clock.wall, name=names, position=[0.02] * 7)
     joint.publish(state)
     wait_until(lambda: arm.submit_policy.call_count >= 1, timeout=1, interval=0.005)
     assert modes[0] == 2
     arm.command_jaw.assert_called_once_with(0.02)
-    ee.publish(_pose())
+    ee.publish(_pose(ts=clock.wall))
     wait_until(
         lambda: bool(modes) and modes[-1] == 0 and arm.submit_policy.call_args.args[0][0] > 0.015,
         timeout=1,
