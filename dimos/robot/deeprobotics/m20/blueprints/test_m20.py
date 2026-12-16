@@ -255,6 +255,15 @@ def test_the_controller_walks_on_cmd_vel() -> None:
     assert controller.kwargs["command_timeout_s"] == 0.4
 
 
+def test_the_controller_sends_gains_unless_told_not_to() -> None:
+    """What reaches the Rust controller: gains on as launched, off when an operator sets allow_gains=False."""
+    (controller,) = (a for a in _solid().active_blueprints if a.name == "m20controller")
+    config_type = typing.get_type_hints(controller.module)["config"]
+    kwargs = {key: value for key, value in controller.kwargs.items() if key != "instance_name"}
+    assert config_type(**kwargs).to_config_dict()["allow_gains"] is True
+    assert config_type(**{**kwargs, "allow_gains": False}).to_config_dict()["allow_gains"] is False
+
+
 def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars() -> None:
     """Each Airy publishes its own cloud per sweep: the ray tracer emits a local map per cloud (none waits for the next), and the relocalizer waits for both."""
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
