@@ -31,7 +31,6 @@ from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.protocol.service.spec import BaseConfig, Configurable
 
 if TYPE_CHECKING:
-    from dimos.evals.contract import SubjectContract
     from dimos.evals.environments.base import Environment
 
 
@@ -119,10 +118,6 @@ class EvalSubject(Configurable, ABC):
         """
         if self.config.allowed_tools is not None:
             raise ValueError(f"{type(self).__name__} does not support allowed_tools")
-
-    def contract(self) -> SubjectContract | None:
-        """The channels this subject consumes and the action it emits, if it declares them."""
-        return None
 
     def preflight(self, environment: Environment) -> None:
         """Raise if this agent cannot use the environment, before it starts."""

@@ -21,7 +21,6 @@ from collections.abc import Sequence
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any
 
-from dimos.evals.contract import EnvironmentContract
 from dimos.protocol.service.spec import BaseConfig, Configurable
 
 if TYPE_CHECKING:
@@ -32,8 +31,6 @@ if TYPE_CHECKING:
 class EnvironmentConfig(BaseConfig):
     agent_artifacts: tuple[str, ...] = ()
     """Names of the artifacts the agent is given. The grader gets all of them."""
-    contract: EnvironmentContract | None = None
-    """The robot and what the machine must have. The streams come from the blueprints."""
 
 
 class Environment(Configurable, ABC):
@@ -44,6 +41,10 @@ class Environment(Configurable, ABC):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._resources = ExitStack()
+
+    def blueprints(self) -> tuple[str, ...]:
+        """Registered blueprints this environment launches."""
+        return ()
 
     @property
     def has_robot(self) -> bool:
@@ -59,10 +60,6 @@ class Environment(Configurable, ABC):
     def raw_guide(self) -> str | None:
         """ROBOT.md template describing the raw topics, when provides_raw_robot."""
         return None
-
-    def contract(self) -> EnvironmentContract:
-        """The robot, the machine requirements and the blueprints this environment launches."""
-        return self.config.contract or EnvironmentContract()
 
     def preflight(self, agent: EvalSubject) -> None:
         """Check compatibility before any environment starts."""

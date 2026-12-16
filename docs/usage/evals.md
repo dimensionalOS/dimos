@@ -556,45 +556,24 @@ ROBOT_IP=192.168.123.161 dimos evals run dimos.evals.suites.hardware_go2 --agent
 XARMCONNECTION__IP=192.168.1.185 dimos evals run dimos.evals.suites.hardware_xarm7 --agent dimos.evals.agents.pi
 ```
 
-## Contracts
+## Preflight
 
-Before anything launches, the runner checks that the subject can run in the case's environment
-and reports every mismatch:
+Before anything launches, the runner composes the case's blueprints with the modules the subject
+adds (`config.modules`) and runs the coordinator's own checks on the result. Nothing is declared
+for this in the eval framework.
+
+- **The machine cannot run it:** a blueprint's `requirements(...)` check fails, or a module's
+  `check_dependencies` reports a missing package. The case is reported as `SKIP` with the reason.
+  It is not an error and does not change the exit code.
+- **The stack cannot wire:** a required module reference has no provider, or one stream name
+  carries two types. The case is an error with the coordinator's message:
 
 ```
-ERROR dimsim_apartment_refrigerator_location preflight: PolicySubject cannot run on dimsim_apartment_refrigerator_location:
-  - needs coordinator_joint_state (JointState), no module in unitree-go2 + unitree-skill-container + raw-robot-bridge publishes it
-  - needs a module implementing PolicyControlSpec, unitree-go2 + unitree-skill-container + raw-robot-bridge has none
+ERROR dimsim_apartment_refrigerator_location preflight: LeRobotPolicyModule has a module reference (...) requesting a module that satisfies the PolicyControlSpec spec. No module met that spec.
 ```
 
-Nothing is declared twice. What a subject needs is read from its module: the `In[...]` streams
-and the module references. What an environment provides is read from its blueprints: the
-`Out[...]` streams and the modules. A subject only says what types cannot:
-
-```python skip
-def contract(self) -> SubjectContract:
-    return SubjectContract(
-        module=LeRobotPolicyModule,
-        inputs=("color_image", "coordinator_joint_state"),  # In streams that must be connected
-        shapes={"color_image": (480, 640)},
-        joint_names=("arm/joint1", ...),
-    )
-```
-
-An environment likewise only adds the robot and what the machine must have:
-
-```python skip
-MujocoEnvironment(
-    blueprint=["xarm-sim-policy"],
-    contract=EnvironmentContract(embodiment=XARM7, requires=Requirements(simulator="mujoco")),
-)
-```
-
-`requires` is a simulator, an RTX GPU or GPU memory. A case this machine cannot run is reported
-as `SKIP` with the reason. It is not an error and does not change the exit code.
-
-Subjects whose `contract()` returns `None` (the agent harnesses and single-call subjects) are
-not checked.
+To make a benchmark skip on machines without its simulator or GPU, put the check on its
+blueprint with `.requirements(...)`, as any other blueprint does.
 
 ## Running
 

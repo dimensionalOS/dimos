@@ -36,7 +36,7 @@ from typing import Any
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.constants import DENIED
-from dimos.evals.contract import Host, check, unmet
+from dimos.evals.preflight import check_wiring, compose, unmet
 from dimos.evals.types import (
     EvalCase,
     EvalResult,
@@ -129,13 +129,11 @@ class EvalRunner(Configurable):
 
         results: dict[str, EvalResult] = {}
         runnable: list[EvalCase] = []
-        host = Host.probe()
         for case in selected:
-            missing = unmet(case.environment.contract().requires, host)
-            error = "" if missing else self._preflight(case, agent)
-            if missing:
-                logger.warning("case skipped", case=case.id, missing=missing)
-                results[case.id] = EvalResult(case_id=case.id, skipped="; ".join(missing))
+            skipped, error = self._preflight(case, agent)
+            if skipped:
+                logger.warning("case skipped", case=case.id, missing=skipped)
+                results[case.id] = EvalResult(case_id=case.id, skipped=skipped)
             elif error:
                 results[case.id] = EvalResult(case_id=case.id, error=error)
             else:
@@ -156,25 +154,27 @@ class EvalRunner(Configurable):
         self._write_artifacts(ordered)
         return ordered
 
-    def _preflight(self, case: EvalCase, agent: EvalSubject) -> str:
-        """Both sides checked before anything starts: the failure text, or ``""``."""
+    def _preflight(self, case: EvalCase, agent: EvalSubject) -> tuple[str, str]:
+        """Checked before anything starts: what the machine lacks, or why the launch would fail."""
         try:
-            needed = agent.contract()
-            if needed is not None:
-                check(
-                    case.environment.contract(),
-                    needed,
-                    environment_name=case.id,
-                    subject_name=type(agent).__name__,
-                )
+            blueprint = compose(case.environment.blueprints(), agent.config.modules)
+        except Exception:
+            # ponytail: a stack that cannot be composed here is left to the launch to report.
+            blueprint = None
+        try:
+            if blueprint is not None:
+                missing = unmet(blueprint)
+                if missing:
+                    return "; ".join(missing), ""
+                check_wiring(blueprint)
             case.environment.preflight(agent)
             agent.preflight(case.environment)
         except Exception as e:
             if self.config.strict:
                 raise
             logger.warning("preflight failed", case=case.id, error=str(e))
-            return f"preflight: {e}"
-        return ""
+            return "", f"preflight: {e}"
+        return "", ""
 
     def run_case(self, case: EvalCase, agent: EvalSubject) -> EvalResult:
         t0 = time.monotonic()
