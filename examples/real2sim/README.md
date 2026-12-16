@@ -140,3 +140,22 @@ five repeated loaded releases and replay on the copied file. The 10 mm
 and 3° targets belong to this experiment. It also recomputes 8-bit RGB
 errors from the comparison images and reports depth with both denominators.
 Visual judgment and agent independence need separate evidence.
+
+### Open the scene without DimOS
+
+Use a normal OpenUSD reader for `workbench.usdz`. For direct text editing,
+extract the archive into a new directory and open `scene.usda` alongside
+its relative textures. The example uses explicit visual meshes, named
+Preview Surface materials and separate `guide` collision shapes. To edit
+geometry permanently, change the authoring program or the loose USD,
+update its colliders and recheck the published revision in Sim2. An
+editor import may drop physics metadata on re-export.
+
+This optional check opens an empty background Blender process, imports the
+package, confirms material assignments and moves the bottle 125 mm. It
+writes a receipt and leaves the input unchanged.
+
+```sh
+"${BLENDER:-blender}" --background --factory-startup --python-exit-code 1 \
+    --python examples/real2sim/check_blender.py -- run/workbench.usdz blender.json
+```

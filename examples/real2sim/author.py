@@ -23,7 +23,7 @@ import shutil
 from typing import Any
 
 import numpy as np
-from parts import Vec, body, box, cylinder, painted_face, transform, turned
+from parts import Vec, bind_solid_finishes, body, box, cylinder, painted_face, transform, turned
 from pxr import Gf, Usd, UsdGeom, UsdLux, UsdRender
 from scipy.spatial.transform import Rotation
 
@@ -31,12 +31,37 @@ from dimos.sim2.scene import register_spawn_schema
 from dimos.simulation.scene_assets.fiducial import PrintedTag
 
 # Material choices from fit photos, distinct from the measured shape.
-OAK = (0.58, 0.385, 0.23)
+OAK = (0.485, 0.353, 0.236)
+END_GRAIN = (0.26, 0.185, 0.122)
 STEEL = (0.46, 0.53, 0.54)
-INK = (0.025, 0.058, 0.062)
-TEAL = (0.035, 0.235, 0.23)
-RED = (0.83, 0.14, 0.046)
-CREAM = (0.85, 0.79, 0.65)
+INK = (0.066, 0.092, 0.09)
+TEAL = (0.052, 0.179, 0.178)
+RED = (0.588, 0.17, 0.087)
+CREAM = (0.58, 0.55, 0.46)
+CEMENT = (0.37, 0.39, 0.38)
+PLASTER = (0.66, 0.62, 0.54)
+PAINT = (0.64, 0.658, 0.625)
+BOARD = (0.034, 0.1, 0.11)
+AMBER = (0.62, 0.34, 0.149)
+
+# Linear base colour from comparing interior photo samples with the fit render.
+# Roughness and metallic fraction are artist choices. The two tag inks match PrintedTag.
+PALETTE: dict[str, tuple[Vec, float, float]] = {
+    "Maple": (OAK, 0.68, 0.0),
+    "EndGrain": (END_GRAIN, 0.62, 0.0),
+    "BrushedSteel": (STEEL, 0.37, 0.72),
+    "Graphite": (INK, 0.56, 0.0),
+    "MouldedTeal": (TEAL, 0.42, 0.0),
+    "RedLacquer": (RED, 0.37, 0.0),
+    "Canvas": (CREAM, 0.81, 0.0),
+    "Cement": (CEMENT, 0.91, 0.0),
+    "Plaster": (PLASTER, 0.83, 0.0),
+    "Paint": (PAINT, 0.73, 0.0),
+    "Sign": (BOARD, 0.65, 0.0),
+    "Amber": (AMBER, 0.54, 0.0),
+    "Paper": ((0.97, 0.97, 0.97), 0.87, 0.0),
+    "BlackInk": ((0.006, 0.006, 0.006), 0.76, 0.0),
+}
 Data = dict[str, Any]
 
 
@@ -88,7 +113,7 @@ def surroundings(stage: Any, data: Data) -> None:
         "/world/Room/slab",
         (0, wall - 1.65, floor - 0.05),
         (width, 3.3, 0.1),
-        (0.37, 0.39, 0.38),
+        CEMENT,
     )
     box(stage, "/world/Room/ground", (0, wall - 1.65, floor - 0.05), (width, 3.3, 0.1), None)
     for side, x in (("left", low - 0.05), ("right", high + 0.05)):
@@ -97,10 +122,10 @@ def surroundings(stage: Any, data: Data) -> None:
             f"/world/Room/{side}",
             (x, wall - 1.65, 1.45),
             (0.1, 3.3, 2.9),
-            (0.66, 0.62, 0.54),
+            PLASTER,
         )
         box(stage, f"/world/Room/{side}_solid", (x, wall - 1.65, 1.45), (0.1, 3.3, 2.9), None)
-    box(stage, "/world/Room/back", (0, wall + 0.05, 1.45), (width, 0.1, 2.9), (0.64, 0.658, 0.625))
+    box(stage, "/world/Room/back", (0, wall + 0.05, 1.45), (width, 0.1, 2.9), PAINT)
     box(stage, "/world/Room/back_solid", (0, wall + 0.05, 1.45), (width, 0.1, 2.9), None)
     box(stage, "/world/Room/plinth", (0, wall - 0.018, 0.04), (width, 0.036, 0.08), INK)
     trim = data["battens"]
@@ -132,7 +157,7 @@ def surroundings(stage: Any, data: Data) -> None:
         "/world/Sign/paint",
         ((l + r) / 2, y - 0.0004, (z + top) / 2),
         (r - l - 0.024, 0.001, top - z - 0.024),
-        (0.034, 0.1, 0.11),
+        BOARD,
     )
 
 
@@ -145,7 +170,7 @@ def bench(stage: Any, data: Data) -> None:
     origin = ((x1 + x2) / 2, (y1 + y2) / 2, (top + bottom) / 2)
     size = x2 - x1, y2 - y1, top - bottom
     root = transform(stage, "/world/Bench")
-    box(stage, "/world/Bench/ash", origin, size, OAK)
+    box(stage, "/world/Bench/ash", origin, size, END_GRAIN)
     box(stage, "/world/Bench/top", origin, size, None)
     lx, ly = table["legs_x"], table["legs_y"]
     for a in [0, 2]:
@@ -298,7 +323,7 @@ def containers(stage: Any, data: Data, errors: bool) -> None:
         stage,
         path + "/case",
         [(0, r * 0.94), (0.003, r), (0.77 * h, r), (0.82 * h, 0.93 * r)],
-        (0.97, 0.52, 0.12),
+        AMBER,
     )
     cylinder(stage, path + "/seal", r * 0.75, 0.82 * h, 0.92 * h, INK)
     cylinder(stage, path + "/push", r * 0.54, 0.92 * h, h, STEEL)
@@ -441,6 +466,7 @@ def author(data: Data, survey: Path, folder: Path, textures: Path | None, errors
             width, height = material[name]["repeat_size_m"]
             repeat = (row[0] / width, abs(sum(col)) / height)
             painted_face(stage, path, origin, row, col, asset, repeat)
+    bind_solid_finishes(stage, PALETTE)
     stage.GetRootLayer().Export(str(folder / "scene.usda"))
     write(
         folder,

@@ -65,6 +65,9 @@ def box(stage: Any, path: str, center: Vec, size: Vec, color: Vec | None) -> Non
 
 
 def cylinder(stage: Any, path: str, radius: float, lo: float, hi: float, color: Vec | None) -> None:
+    if color is not None:
+        turned(stage, path, [(lo, radius), (hi, radius)], color)
+        return
     prim = UsdGeom.Cylinder.Define(stage, path)
     prim.CreateAxisAttr("Z")
     prim.CreateHeightAttr(hi - lo)
@@ -112,6 +115,55 @@ def turned(
     finish(mesh, color)
 
 
+def _panel_shape(prim: Any) -> None:
+    """Convert visible unit cubes to meshes for Blender material import."""
+    prim.SetTypeName("Mesh")
+    prim.RemoveProperty("size")
+    mesh = UsdGeom.Mesh(prim)
+    mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+    # A closed box with sharp edges. Face order is +Z, -Z, -Y, +X, +Y, -X.
+    points = [
+        (x, y, z)
+        for z in (0.5, -0.5)
+        for x, y in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))
+    ]
+    axes = [(0, 0, 1), (0, 0, -1), (0, -1, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0)]
+    mesh.CreatePointsAttr(points)
+    mesh.CreateNormalsAttr([n for n in axes for _ in range(4)])
+    mesh.SetNormalsInterpolation(UsdGeom.Tokens.faceVarying)
+    mesh.CreateFaceVertexCountsAttr([4] * 6)
+    mesh.CreateFaceVertexIndicesAttr(
+        [0, 1, 2, 3, 7, 6, 5, 4, 1, 0, 4, 5, 2, 1, 5, 6, 3, 2, 6, 7, 0, 3, 7, 4]
+    )
+
+
+def bind_solid_finishes(stage: Any, palette: dict[str, tuple[Vec, float, float]]) -> None:
+    """Share editable Preview Surface finishes, including paper and ink."""
+    materials = {}
+    UsdGeom.Scope.Define(stage, "/world/Looks")
+    for name, (color, roughness, metallic) in palette.items():
+        path = "/world/Looks/" + name
+        rgb = Gf.Vec3f(*color)
+        material = UsdShade.Material.Define(stage, path)
+        shader = UsdShade.Shader.Define(stage, path + "/surface")
+        shader.CreateIdAttr("UsdPreviewSurface")
+        shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(rgb)
+        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(roughness)
+        shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(metallic)
+        shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(1.0)
+        material.CreateSurfaceOutput().ConnectToSource(
+            shader.CreateOutput("surface", Sdf.ValueTypeNames.Token)
+        )
+        materials[rgb] = material
+    for prim in list(stage.Traverse()):
+        colors = prim.GetAttribute("primvars:displayColor").Get()
+        if not colors:
+            continue
+        if prim.IsA(UsdGeom.Cube):
+            _panel_shape(prim)
+        UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[colors[0]])
+
+
 def painted_face(
     stage: Any,
     path: str,
@@ -122,7 +174,7 @@ def painted_face(
     repeat: tuple[float, float] = (1.0, 1.0),
 ) -> None:
     """An observed, metrically sized surface with a standard UV material."""
-    root = path + "/finish"
+    root = path + "/" + asset.split(".")[0].capitalize() + "Finish"
     shader = UsdShade.Shader.Define(stage, root + "/preview")
     shader.CreateIdAttr("UsdPreviewSurface")
     shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.6)
