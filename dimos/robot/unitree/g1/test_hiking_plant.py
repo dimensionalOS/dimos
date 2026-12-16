@@ -46,9 +46,9 @@ from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.hiking_depth import HikingDepthRenderer, hiking_sim_camera
+from dimos.robot.unitree.g1.hiking_sim import HikingMujocoBackend
 from dimos.robot.unitree.g1.whole_body_coordinator import G1HikingMotorCoordinator
 from dimos.sim2.description import compose_usds
-from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.module import SimDepthCameraModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.utils.usd_utils.frames import usd_with_frame_names
@@ -101,6 +101,24 @@ class _LocalRPC(Mock, RPCSpec):
 @pytest.mark.parametrize("delay_ms", [0, 4, 8, 12, 16, 20], ids=lambda ms: f"{ms}ms")
 @pytest.mark.parametrize("risers", [0, 4], ids=["flat", "upstairs"])
 def test_hiking_stand_walk_stop(mocker: MockerFixture, risers: int, delay_ms: int) -> None:
+    _trial(mocker, risers, delay_ms, stand_ticks=50, drive_ticks=300, settle_ticks=200)
+
+
+@pytest.mark.parametrize("delay_ms", [0, 8, 20], ids=lambda ms: f"{ms}ms")
+def test_hiking_long_idle_then_drive(mocker: MockerFixture, delay_ms: int) -> None:
+    """Catch slow sole slip and late motor targets after waiting for the operator."""
+    _trial(mocker, 0, delay_ms, stand_ticks=1000, drive_ticks=100, settle_ticks=500)
+
+
+def _trial(
+    mocker: MockerFixture,
+    risers: int,
+    delay_ms: int,
+    *,
+    stand_ticks: int,
+    drive_ticks: int,
+    settle_ticks: int,
+) -> None:
     """Only motor feedback, IMU, rendered depth and Twist reach the coordinator."""
     with ExitStack() as stack:
         body = G1Dex1BodySim(
@@ -133,7 +151,7 @@ def test_hiking_stand_walk_stop(mocker: MockerFixture, risers: int, delay_ms: in
         stack.callback(camera.stop)
         parts.append((camera.local_usd(), camera.attached_to()))
         scene = compose_usds(parts)
-        backend = MujocoBackend(scene, robots)
+        backend = HikingMujocoBackend(scene, robots)
         stack.callback(backend.close)
         assert backend.root_ids == ("main/base_link",)
         lens = camera.camera_config(camera.config.renderer_name)
@@ -200,9 +218,9 @@ def test_hiking_stand_walk_stop(mocker: MockerFixture, risers: int, delay_ms: in
                 peak_torque, float(np.max(np.abs(data.qfrc_actuator[dofs]) / ratings))
             )
 
-        # One second standing, six forward and four to settle, identical on both courses.
-        walk, stop = 50, 350
-        trajectory = np.empty((550, 3))
+        walk, stop = stand_ticks, stand_ticks + drive_ticks
+        trajectory = np.empty((stop + settle_ticks, 3))
+        idle_heading = np.empty(walk)
         for tick in range(len(trajectory)):
             sample = backend.frame()
             body._world.apply(sample)
@@ -237,6 +255,8 @@ def test_hiking_stand_walk_stop(mocker: MockerFixture, risers: int, delay_ms: in
             # Ground truth is reserved for scoring after each control interval.
             pelvis = backend.data.body("main/pelvis")
             trajectory[tick] = pelvis.xpos
+            if tick < walk:
+                idle_heading[tick] = np.arctan2(pelvis.xmat[3], pelvis.xmat[0])
             assert pelvis.xpos[2] > 0.6 and pelvis.xmat[8] > 0.8, (tick, pelvis.xpos.copy())
 
         start, braking = trajectory[walk - 1], trajectory[stop - 1]
@@ -244,10 +264,11 @@ def test_hiking_stand_walk_stop(mocker: MockerFixture, risers: int, delay_ms: in
         rise = trajectory[-1, 2] - start[2]
         overshoot = np.max(trajectory[stop:, 0]) - braking[0]
         drift = np.ptp(trajectory[-100:, :2], axis=0).max()
+        yaw = float(np.rad2deg(np.max(np.abs(idle_heading))))
         print(
             f"Hiking {risers} risers, {delay_ms} ms delay, walked {distance:.3f} m, climbed {rise:.3f} m, "
             f"stop overshoot {overshoot:.3f} m, drift over final 2 s {drift:.3f} m, "
-            f"peak error at arrival {peak_arrival_error:.3f} rad, "
+            f"peak idle yaw {yaw:.2f} deg, peak error at arrival {peak_arrival_error:.3f} rad, "
             f"peak requested {peak_request:.2%} of task effort, "
             f"peak simulated {peak_torque:.2%} of joint rating"
         )
@@ -255,7 +276,8 @@ def test_hiking_stand_walk_stop(mocker: MockerFixture, risers: int, delay_ms: in
         assert 0 < peak_torque <= 1.0 + 1e-6
         assert 0 < peak_request <= 0.75 + 1e-6
         assert np.max(np.linalg.norm(trajectory[:walk, :2], axis=1)) < 0.1
-        assert distance > 2.2
+        assert yaw < 5
+        assert distance > (2.2 if drive_ticks == 300 else 0.7)
         assert rise == pytest.approx(risers * 0.12, abs=0.07)
         assert overshoot < 0.6
         assert drift < 0.1

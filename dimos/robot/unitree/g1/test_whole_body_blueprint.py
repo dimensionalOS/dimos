@@ -32,6 +32,7 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
     unitree_g1_sonic_wbc,
 )
 from dimos.robot.unitree.g1.body import G1Body
+from dimos.robot.unitree.g1.hiking_sim import HikingMujocoBackend
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace_localizer import WorkspaceLocalizer
 from dimos.sim2.sensors.camera.module import SimCameraModule
@@ -437,6 +438,7 @@ def test_hiking_one_motor_owner_and_measured_depth(stage: str, recording: str) -
         assert recorder.kwargs["record_policy_depth"]
         assert remap[(recorder.name, "workspace_depth")] == depth
     if simulation:
+        assert atoms["simmodule"].kwargs["backend"] is HikingMujocoBackend
         assert atoms["main/g1dex1bodysim"].kwargs["kp"] is None
         for side in ("left", "right"):
             assert (

@@ -116,16 +116,31 @@ caused a delayed braking fall in development.
 
 The task bounds predicted torque at the sampled state to 75% of the smaller
 policy and connection limits. It uses DiMOS's PD conversion to represent a
-bounded angle and feedforward effort with zero requested velocity. Simply
-clipping the joint target removed stance torque and caused a fall. The final
-hardware guard still checks the target against fresh measured joints. Motion
-between measurement and actuation can increase actual torque.
+target within 0.20 rad of the measured position plus bounded feedforward
+effort with zero requested velocity. Simply clipping the joint target removed
+stance torque and caused a fall. The final hardware guard still checks the
+0.45 rad limit against fresh measured joints. Motion between measurement and
+actuation can increase actual torque.
+
+## Simulated foot contact
+
+The Hiking configuration selects Sim2’s MuJoCo backend with elliptic friction
+cones and `impratio=25`. [MuJoCo describes these settings for contact
+slip](https://mujoco.readthedocs.io/en/stable/modeling.html#solver-settings).
+The default soft contacts let the soles slide under load. At 20 ms motor delay,
+with identical policy inputs at startup, the idle robot turned 18.05° in 20 s
+with default contacts and 1.64° with this profile. We did not change surface
+friction coefficients, weld feet, feed heading to the actor or change other
+policies. This setting applies to every contact in the Hiking scene. It needs
+validation against physical floors.
 
 ## Reproduce the stair trial
 
-With the repo test dependencies installed and the models verified, run
+On the simulation workstation, include the default test dependencies and
+use the verified models. From the activated checkout, run
 
 ```bash
+uv sync --frozen --python 3.12 --extra g1-holosoma --extra web
 export DIMOS_HIKING_CHECKPOINTS="${DIMOS_HIKING_CHECKPOINTS:-$HOME/.cache/dimos/hiking/checkpoints}"
 python -m pytest -m self_hosted -s dimos/robot/unitree/g1/test_hiking_plant.py
 ```
@@ -139,17 +154,25 @@ rise, delivery error and settling. All 12 combinations passed in development.
 
 | Motor delay | Flat travel | Flat overshoot | Stair travel | Settled rise | Stair overshoot |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 ms | 3.155 m | 0.127 m | 3.351 m | 0.477 m | 0.211 m |
-| 4 ms | 3.171 m | 0.307 m | 3.371 m | 0.478 m | 0.194 m |
-| 8 ms | 3.187 m | 0.540 m | 3.376 m | 0.477 m | 0.186 m |
-| 12 ms | 3.216 m | 0.234 m | 3.401 m | 0.477 m | 0.186 m |
-| 16 ms | 3.240 m | 0.554 m | 3.432 m | 0.476 m | 0.208 m |
-| 20 ms | 3.257 m | 0.514 m | 3.526 m | 0.475 m | 0.335 m |
+| 0 ms | 3.137 m | 0.210 m | 3.364 m | 0.477 m | 0.291 m |
+| 4 ms | 3.150 m | 0.147 m | 3.369 m | 0.476 m | 0.287 m |
+| 8 ms | 3.160 m | 0.268 m | 3.394 m | 0.478 m | 0.253 m |
+| 12 ms | 3.188 m | 0.440 m | 3.419 m | 0.477 m | 0.230 m |
+| 16 ms | 3.240 m | 0.590 m | 3.457 m | 0.477 m | 0.299 m |
+| 20 ms | 3.287 m | 0.381 m | 3.483 m | 0.476 m | 0.312 m |
 
 Travel is forward displacement while commanded. Overshoot is the maximum
 additional forward displacement after release. Actual speed exceeded the
-command in these runs. Peak measured joint error at arrival was 0.379 rad.
+command in these runs. Peak measured joint error at arrival was 0.324 rad.
+
+Three additional flat runs waited 20 s before a 2 s forward request and 10 s
+of settling. At 0, 8 and 20 ms motor delay, peak idle yaw was 1.71°, 1.68°
+and 1.64°. Peak target error at delivery was 0.267 rad across these runs.
+All 15 simulations ran on MuJoCo 4.1.0 and ONNX Runtime 1.24.1 on CPU.
+
 These deterministic runs cover one staircase and one approach. They give no
 success rate for unfamiliar stairs, descent, slipping, payloads, camera
 dropouts, jitter or the real robot. A separate live Office 555 run exercised
-the WebXR socket, Zenoh and worker processes on flat ground.
+the WebXR socket, Zenoh and worker processes on flat ground. While the scene
+loads, timeouts and dropped pose samples can appear before the first depth
+frames. Wait for steady feedback and fresh depth before driving.

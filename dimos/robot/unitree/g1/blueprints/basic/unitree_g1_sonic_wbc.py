@@ -84,6 +84,7 @@ from dimos.robot.unitree.g1.hiking_depth import (
     hiking_real_camera,
     hiking_sim_camera,
 )
+from dimos.robot.unitree.g1.hiking_sim import HikingMujocoBackend
 from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.onboard_workspace import OnboardWorkspace
 from dimos.robot.unitree.g1.support import G1SupportState
@@ -845,7 +846,7 @@ def _robot(
                 # In this authored scene t* covers the totes and tins. The surveyed
                 # table retains one tote, so the selector still resolves there.
                 SimModule.blueprint(
-                    backend=MujocoBackend,
+                    backend=HikingMujocoBackend if hiking else MujocoBackend,
                     object_contact_rates={"t*": 50.0} if kitchen_actions and not workspace else {},
                 ),
                 *([] if hiking else [_mapping(spawn.name, spawn.frame.partition("/")[0], onboard)]),

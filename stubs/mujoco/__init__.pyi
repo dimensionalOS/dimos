@@ -147,6 +147,9 @@ def get_mju_user_warning() -> Callable[[str], None] | None: ...
 
 # --- enum-like namespaces ---------------------------------------------
 
+class mjtCone:
+    mjCONE_ELLIPTIC: int
+
 class mjtObj:
     mjOBJ_ACTUATOR: int
     mjOBJ_BODY: int

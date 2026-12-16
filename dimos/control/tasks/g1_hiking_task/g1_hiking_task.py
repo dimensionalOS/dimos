@@ -55,6 +55,8 @@ from dimos.teleop.webxr.controller_types import Buttons
 
 _DEPTH_TIMEOUT = 0.1
 _COMMAND_TIMEOUT = 0.15
+# Leave room inside the independent 0.45 rad arrival check for motion in transit.
+_TARGET_RADIUS = 0.20
 
 
 class HikingConfig(BaseConfig):
@@ -383,8 +385,8 @@ class G1HikingTask(BaseControlTask):
         # The latter can be tighter when a fast ankle brakes near a joint stop.
         kp, kd = self.policy.kp, self.policy.kd
         limit = 0.75 * self.effort
-        lower = np.maximum(self.bounds[:, 0] + 1e-5, q - 0.30)
-        upper = np.minimum(self.bounds[:, 1] - 1e-5, q + 0.30)
+        lower = np.maximum(self.bounds[:, 0] + 1e-5, q - _TARGET_RADIUS)
+        upper = np.minimum(self.bounds[:, 1] - 1e-5, q + _TARGET_RADIUS)
         # Keep rounding on the inside of the feedforward bounds.
         ff = limit - 1e-8
         minimum = np.maximum(-limit, kp * (lower - q) - kd * dq - ff)
