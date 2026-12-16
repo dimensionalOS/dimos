@@ -426,7 +426,10 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(staging, filter="data")
         _remove_write_permission(staging)
+        # macOS refuses to move a directory that has lost its own write permission, so the top one loses it after the move.
+        staging.chmod(0o755)
         staging.rename(store / reference_hash)
+        (store / reference_hash).chmod(0o555)
     finally:
         archive.unlink(missing_ok=True)
         _remove_tree(staging)
