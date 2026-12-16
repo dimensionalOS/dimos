@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum
 from importlib.util import find_spec
 import shutil
 import subprocess
@@ -42,7 +42,7 @@ SIMULATOR_PACKAGES: Mapping[Simulator, str] = {
 }
 
 
-class ActionSpace(StrEnum):
+class ActionSpace(str, Enum):  # TODO(PY311): switch to enum.StrEnum
     JOINT_POSITION = "joint_position"
     JOINT_VELOCITY = "joint_velocity"
     EE_POSE_ABSOLUTE = "ee_pose_absolute"
@@ -163,7 +163,7 @@ def mismatches(environment: EnvironmentContract, subject: SubjectContract) -> tu
             )
     if subject.emits not in environment.accepts:
         accepted = ", ".join(environment.accepts) or "nothing"
-        found.append(f"emits {subject.emits}, environment accepts {accepted}")
+        found.append(f"emits {subject.emits.value}, environment accepts {accepted}")
     embodiment = environment.embodiment.name if environment.embodiment else None
     if subject.embodiments and embodiment not in subject.embodiments:
         trained = ", ".join(subject.embodiments)

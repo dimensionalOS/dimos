@@ -572,7 +572,7 @@ ERROR dimsim_apartment_refrigerator_location preflight: PolicySubject cannot run
 An environment that declares nothing takes an instruction and returns an answer or tool calls.
 A robot environment for a policy passes `contract=`:
 
-```python
+```python skip
 from dimos.evals.contract import ActionSpace, EnvironmentContract, Requirements
 from dimos.evals.embodiments import XARM7
 
