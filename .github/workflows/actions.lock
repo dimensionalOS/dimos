@@ -9,6 +9,8 @@ workflows:
         - 'docker/build-push-action@v7.4.0'
         - 'docker/login-action@v4.6.0'
         - 'docker/setup-buildx-action@v4.4.1'
+    '.github/workflows/_review-template.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/appimage.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -55,10 +57,13 @@ workflows:
         - 'actions/create-github-app-token@v3.3.0'
         - 'astral-sh/setup-uv@v10.2.0'
     '.github/workflows/e2e.yml':
+        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'astral-sh/setup-uv@v10.2.0'
         - 'codecov/codecov-action@v7.1.1'
         - 'denoland/setup-deno@v2.0.5'
+    '.github/workflows/gpu-health.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/install.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
@@ -77,6 +82,7 @@ workflows:
         - 'astral-sh/setup-uv@v10.2.0'
         - 'denoland/setup-deno@v2.0.5'
         - 'pypa/cibuildwheel@v4.2.1'
+    '.github/workflows/review.yml': []
     '.github/workflows/runner-health.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/stale.yml':

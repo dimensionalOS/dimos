@@ -90,7 +90,9 @@ markdown_extensions:
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 plugins:
-  - search
+  - search:
+      # Also split the word joiners used to keep hardware names on one line.
+      separator: '[\s\-\u2060]+'
   - mkdocstrings:
       handlers:
         python:

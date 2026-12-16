@@ -121,7 +121,25 @@ $ dimos mem summary recordings/<run-id>/memory.db
 │ total           │                           │ 8,952 │       │      │                     │          │  35.66 MiB │
 └─────────────────┴───────────────────────────┴───────┴───────┴──────┴─────────────────────┴──────────┴────────────┘
 ```
-Replay a recording, SQLite or MCAP:
+
+To replay a dimOS recording without the original robot stack, use the `replay` blueprint.
+For a view-only export that does not publish to the bus, use `dimos mem rerun` with
+the recording path and `--no-gui` instead.
+
+**Replay republishes recorded streams, including commands.** Use an offline computer
+with no robot attached or other stacks running. Choose an unused [Zenoh domain](/docs/usage/transports/index.md)
+and replace the example run ID below with yours.
+
+```bash
+recording=recordings/20260830-120000-1a2b-unitree-go2/memory.db
+dimos --transport=zenoh --zenoh-domain replay-check --replay-db "$recording" --viewer none run replay
+```
+
+Stop with Ctrl+C. To see the streams in Rerun, first review [network exposure](/docs/usage/visualization.md#network-exposure),
+then omit `--viewer none`. Keep the run directory in the path so Rerun can recover the original blueprint's layout when available.
+
+To feed recorded inputs into the Go2 navigation stack instead, use `--replay` with `unitree-go2`:
+
 ```bash
 dimos --replay --replay-db recordings/<run-id>/memory.db run unitree-go2
 dimos --replay --replay-db recordings/<run-id>/memory.mcap run unitree-go2
