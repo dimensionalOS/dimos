@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import ast
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 import difflib
 import keyword
 import os
@@ -198,6 +198,27 @@ def test_isolated_python_framework_is_not_a_production_module(
     assert _is_production_module_file(tmp_path / relative_path, tmp_path) is False
 
 
+def find_definitions(roots: list[Path]) -> Iterator[tuple[str, Path, Path, list[str], list[str]]]:
+    """Every file of the folders that together hold the dimos package.
+
+    Each comes as its module name, its path, its folder of `roots`, and the blueprints and
+    the module classes it defines. The role folder check reads them too.
+    """
+    # Ordered by module name, so the result does not depend on which folder holds a file.
+    files = sorted(
+        (_path_to_module_name(path, root), path, root)
+        for root in roots
+        for path in _get_all_python_files(root)
+    )
+    module_classes = _build_module_class_set([path for _, path, _ in files])
+    for module_name, file_path, root in files:
+        blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
+        # Only register modules from production files (skip test, deprecated, core)
+        if not _is_production_module_file(file_path, root):
+            module_vars = []
+        yield module_name, file_path, root, blueprint_vars, module_vars
+
+
 def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
     """Scan the folders that together hold the dimos package.
 
@@ -206,20 +227,8 @@ def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
     """
     registries: dict[Path, Registry] = {}
 
-    # Ordered by module name, so the result does not depend on which folder holds a file.
-    files = sorted(
-        (_path_to_module_name(path, root), path, root)
-        for root in roots
-        for path in _get_all_python_files(root)
-    )
-    module_classes = _build_module_class_set([path for _, path, _ in files])
-
     command_files: dict[str, str] = {}
-    for module_name, file_path, root in files:
-        blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
-        # Only register modules from production files (skip test, deprecated, core)
-        if not _is_production_module_file(file_path, root):
-            module_vars = []
+    for module_name, _, root, blueprint_vars, module_vars in find_definitions(roots):
         command = _command_name(module_name)
         if not blueprint_vars and not module_vars and command is None:
             continue
