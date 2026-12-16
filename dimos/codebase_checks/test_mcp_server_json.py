@@ -18,8 +18,6 @@ import json
 import sys
 from typing import Any
 
-from packaging.requirements import Requirement
-
 if sys.version_info >= (3, 11):
     import tomllib
 else:
@@ -28,47 +26,32 @@ else:
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 
-# The last release of dimos before the split into packages. It is not on PyPI until it is cut.
-LAST_RELEASE = "0.0.17"
+# McpServer goes to this package, which requires all that the server needs.
+PACKAGE = "dimos-agents"
 
 
 def _server() -> Any:
     return json.loads((DIMOS_PROJECT_ROOT / "server.json").read_text())
 
 
-def _project() -> Any:
-    return tomllib.loads((DIMOS_PROJECT_ROOT / "pyproject.toml").read_text())["project"]
-
-
-def test_server_json_matches_pyproject() -> None:
-    server, project = _server(), _project()
-    if "Private :: Do Not Upload" in project["classifiers"]:
-        assert server["version"] == LAST_RELEASE, "server.json names the last release of dimos"
-    else:
-        assert server["version"] == project["version"], "Set version in server.json to the release"
+def test_server_json_names_the_package_at_the_workspace_version() -> None:
+    server = _server()
     (package,) = server["packages"]
-    assert (package["registryType"], package["identifier"], package["version"]) == (
-        "pypi",
-        project["name"],
-        server["version"],
-    ), "Point the package in server.json at the PyPI release"
-    (requirement,) = [
-        Requirement(argument["value"])
-        for argument in package["runtimeArguments"]
-        if argument.get("name") == "--with"
-    ]
-    # McpServer serves HTTP with the web extra, and Module._build_skills imports langchain-core
-    # (agents extra) for its skills, so with the web extra alone the server exits at startup.
-    assert requirement.name == project["name"], "--with must name this package"
-    assert {"web", "agents"} <= requirement.extras <= project["optional-dependencies"].keys(), (
-        "--with needs the web and agents extras, and only extras pyproject.toml declares"
+    assert (package["registryType"], package["identifier"]) == ("pypi", PACKAGE)
+    # Every package of the workspace has the version of the root.
+    root = tomllib.loads((DIMOS_PROJECT_ROOT / "pyproject.toml").read_text())
+    assert server["version"] == package["version"] == root["project"]["version"], (
+        "Set both versions in server.json to the version in pyproject.toml"
     )
 
 
 def test_readme_proves_package_ownership() -> None:
-    # The registry reads this token from the PyPI description, which is the readme verbatim.
-    readme = (DIMOS_PROJECT_ROOT / _project()["readme"]["file"]).read_text()
-    assert f"<!-- mcp-name: {_server()['name']} -->" in readme
+    # The registry reads this token from the PyPI description, which is the README verbatim.
+    # The root README keeps the line until the package exists.
+    readme = DIMOS_PROJECT_ROOT / "packages" / PACKAGE / "python" / "README.md"
+    if not readme.exists():
+        readme = DIMOS_PROJECT_ROOT / "README.md"
+    assert f"<!-- mcp-name: {_server()['name']} -->" in readme.read_text()
 
 
 def test_server_json_run_target_exists() -> None:

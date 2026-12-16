@@ -17,21 +17,13 @@
       ]
     }
   ],
-  "version": "0.0.17",
+  "version": "0.1.0",
   "packages": [
     {
       "registryType": "pypi",
-      "identifier": "dimos",
-      "version": "0.0.17",
+      "identifier": "dimos-agents",
+      "version": "0.1.0",
       "runtimeHint": "uvx",
-      "runtimeArguments": [
-        {
-          "type": "named",
-          "name": "--with",
-          "value": "dimos[web,agents]",
-          "description": "Adds the extras McpServer needs: web for its HTTP server, agents for langchain-core."
-        }
-      ],
       "packageArguments": [
         {
           "type": "positional",
@@ -41,7 +33,7 @@
           "type": "positional",
           "valueHint": "blueprint_or_module",
           "value": "mcp-server",
-          "description": "Blueprint or module to run. mcp-server is McpServer on its own; robot blueprints need more extras."
+          "description": "Blueprint or module to run. mcp-server is McpServer on its own. A robot blueprint needs the package of its robot."
         }
       ],
       "transport": {
