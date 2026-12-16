@@ -17,7 +17,7 @@ service --build "$@"
 service --imu --build
 service "$@" > "$conf/launch.json.new"
 mv "$conf/launch.json.new" "$conf/launch.json"
-service --imu > "$conf/imu_launch.json.new"
+service --imu "$@" > "$conf/imu_launch.json.new"
 mv "$conf/imu_launch.json.new" "$conf/imu_launch.json"
 install -m 644 "$here/m20-controller.service" /etc/systemd/system/m20-controller.service
 install -m 644 "$here/m20-imu.service" /etc/systemd/system/m20-imu.service

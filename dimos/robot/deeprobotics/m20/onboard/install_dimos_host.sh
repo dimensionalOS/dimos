@@ -146,7 +146,7 @@ echo "$wanted: $(systemctl is-active "$wanted")"
 # AOS: the M20 controller and its body IMU as services in rl_deploy's and yesense_node's place, so a run stopping leaves the robot held and charging; off in vendor mode
 if [ "$name" = aos ]; then
     if systemctl is-active -q rl_deploy.service; then
-        as_root systemctl disable m20-controller.service m20-imu.service >/dev/null 2>&1 || true
+        as_root systemctl disable --now m20-controller.service m20-imu.service >/dev/null 2>&1 || true
     else
         # with no arguments it keeps the controller settings it was last installed with
         as_root bash dimos/robot/deeprobotics/m20/controller/rust/service/install.sh

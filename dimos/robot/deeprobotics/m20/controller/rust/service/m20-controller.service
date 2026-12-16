@@ -11,6 +11,8 @@ Conflicts=rl_deploy.service
 User=user
 SupplementaryGroups=dialout video
 Environment=HOME=/home/user
+# the transport a native module's run_with_transport reads (it panics without one)
+Environment=DIMOS_TRANSPORT=zenoh
 ExecStart=/var/opt/robot/data/dimos_host/dimos/robot/deeprobotics/m20/controller/rust/result/bin/m20_controller_module
 StandardInput=file:/var/opt/robot/data/m20_controller/launch.json
 # the motor bus (raw eth1), the 1 kHz loop's SCHED_FIFO and pinning ([realtime] in m20_controller.toml)
