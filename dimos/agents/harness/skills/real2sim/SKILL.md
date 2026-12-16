@@ -35,12 +35,16 @@ skip straight to its review. Keep private recordings and their derivatives local
    the original fit views with the return overlay. Inspect widely separated
    structures, orientation, occlusion and competing yaw solutions. A close
    nearest surface by itself does not establish alignment.
-5. Where automatic alignment is ambiguous, mark at least three non-collinear
-   static ties. Give each its LiDAR coordinate and pixel position in at least
-   three fit images. Reserve different features in `check`. Reuse
-   `survey/capture` as the first argument of `prepare` with the revised
-   calibration and a fresh destination. If camera registration is incomplete
-   use `recover`. Re-register the video for a changed lens.
+5. When the video and scan share few horizontal surfaces, or the proposal
+   is ambiguous, run `dimos real2sim ties survey/capture lidar.npy landmarks`.
+   Use `landmarks/index.html` or supply the same `Calibration` in Python.
+   Pick three or more non-collinear fixed points, each with a measured
+   return and marks in at least three separated fit images. Assign separate
+   points to `check`. With raw streams supply the same rig to `ties`.
+   Reuse `survey/capture` as the first argument of `prepare` with the exported
+   `--calibration calibration.json` and a fresh destination. Review each
+   residual. If needed, obtain a capture first with `register --max-size 0`.
+   Use `recover` for missing cameras. Re-register for a changed lens.
 6. Measure independent tags with `dimos real2sim markers survey/capture
    survey/photos.json tags.json --family DICT_4X4_50 --id 4 --id 9`, substituting
    actual IDs and family. Retain every side and rejected observation. A length

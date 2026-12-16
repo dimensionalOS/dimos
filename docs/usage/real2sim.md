@@ -163,6 +163,45 @@ solution use `dimos real2sim recover survey/capture retry`, then prepare
 from `retry`. Pass `--capture retry` to `inspect` and `check-views`.
 Track every unregistered image.
 
+### Mark shared features before alignment
+
+A view of one wall, two identical desks, or a moved cabinet can produce a
+plausible nearest-surface error at the wrong site coordinates. Use measured
+correspondences to establish the frame. The editor works offline, before any
+scan alignment, with plain XYZ or a recording. Use the existing `survey/capture`
+if available. Otherwise register just the video first.
+
+```sh
+dimos real2sim register walk.mp4 capture --max-size 0 --exclude reserved.json
+dimos real2sim ties capture lidar.npy landmarks
+```
+
+Open `landmarks/index.html`. Pick a visible return on a fixed corner. Click
+that same corner in at least three original fit images with a wide baseline.
+Use the zoom controls for small details. Add features across the whole
+scene, including different heights and both ends of a long room. Use three
+or more non-collinear features for alignment. Assign other features to
+**Independent check**. Moving objects make poor references.
+
+Export `calibration.json`, then use the same capture. A second editor run
+can reopen that file using `--calibration calibration.json`. Only the
+original fitting photographs enter this page.
+
+```sh
+dimos real2sim prepare capture lidar.npy aligned --calibration calibration.json
+dimos real2sim inspect aligned inspection --capture capture
+```
+
+For a known lens, pass `--calibration optics.json` to `register`. For raw
+scans, substitute the recording path in both commands and pass
+`--calibration rig.json` to `ties`. The editor retains the registered
+lens and supplied rig in the export. `--max-points` limits the display
+copy. Zoom and cut away upper layers to select the actual surface. Inspect
+each feature’s measured 3D residual, reprojection and leave-one-out error in
+`aligned/survey.json`. The check features do not determine the transform.
+Keep reserved intervals untouched until the candidate is frozen. Then use
+`dimos real2sim check-views walk.mp4 aligned reserved --capture capture`.
+
 ## Model explicitly
 
 Use measurement operations on selected sets of points. Change the

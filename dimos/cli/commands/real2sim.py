@@ -20,10 +20,13 @@ from contextlib import contextmanager
 from importlib import import_module
 import json
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import TypeAdapter
 import typer
+
+if TYPE_CHECKING:
+    from dimos.perception.survey.prepare import Calibration
 
 real2sim_app = typer.Typer(
     help="Align video and LiDAR, author ordinary USD, review it through Sim2 and deliver one USDZ. Start with guide.",
@@ -59,6 +62,13 @@ def _intervals(path: Path | None) -> tuple[tuple[int, int], ...]:
     )
 
 
+def _calibration(path: Path | None) -> "Calibration | None":
+    if path is None:
+        return None
+    kind: type[Calibration] = import_module("dimos.perception.survey.prepare").Calibration
+    return kind.model_validate_json(path.read_bytes())
+
+
 @real2sim_app.command(rich_help_panel="Survey and measurement")
 def prepare(
     video: Path,
@@ -78,16 +88,11 @@ def prepare(
     """Align phone video or a registered capture with metric LiDAR. Writes evidence for authoring."""
     with _errors():
         survey = import_module("dimos.perception.survey.prepare")
-        plan = (
-            survey.Calibration.model_validate_json(calibration.read_bytes())
-            if calibration
-            else None
-        )
         photos = survey.prepare(
             video,
             lidar,
             output,
-            calibration=plan,
+            calibration=_calibration(calibration),
             hz=hz,
             max_size=max_size,
             threads=threads,
@@ -122,6 +127,28 @@ def check_views(
         module = import_module("dimos.perception.survey.check_views")
         result = module.check_views(video, survey, output, capture=capture, neighbors=neighbors)
         typer.echo(json.dumps(result, indent=2))
+
+
+@real2sim_app.command(rich_help_panel="Survey and measurement")
+def ties(
+    capture: Path,
+    lidar: Path,
+    output: Path,
+    calibration: Path | None = typer.Option(
+        None, help="Calibration to edit, including any LiDAR rig."
+    ),
+    max_points: int = typer.Option(750000, min=1, help="Maximum number of displayed LiDAR points."),
+) -> None:
+    """Pair original fit photos with LiDAR in an offline editor. Export JSON for prepare."""
+    with _errors():
+        inspection = import_module("dimos.simulation.scenes.survey_review")
+        report = inspection.tie_points(
+            capture, lidar, output, calibration=_calibration(calibration), max_points=max_points
+        )
+        typer.echo(
+            f"{len(report['frames'])} fit images, {report['displayed']} returns. "
+            f"Open {output / 'index.html'} and save the calibration."
+        )
 
 
 @real2sim_app.command("inspect", rich_help_panel="Survey and measurement")
@@ -238,13 +265,24 @@ def register(
     threads: int = 4,
     revisits: int = typer.Option(0, min=0, max=32),
     exclude: Path | None = None,
+    calibration: Path | None = typer.Option(
+        None, help="Read the fixed lens from a calibration file."
+    ),
 ) -> None:
     """Extract fit frames and recover cameras. Exclude inclusive index pairs before selection."""
     with _errors():
         if folder.exists():
             raise ValueError("Choose a fresh capture directory")
         video = import_module("dimos.perception.survey.video")
-        video.extract_views(clip, folder, hz=hz, max_size=max_size, exclude=_intervals(exclude))
+        plan = _calibration(calibration)
+        video.extract_views(
+            clip,
+            folder,
+            hz=hz,
+            max_size=max_size,
+            exclude=_intervals(exclude),
+            intrinsics=plan.intrinsics if plan else None,
+        )
         model = video.reconstruct(folder, threads=threads, revisits=revisits)
         typer.echo(
             json.dumps(

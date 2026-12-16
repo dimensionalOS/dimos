@@ -213,6 +213,123 @@
           padding: 0;
         }
       }
+      body.pairing .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) 275px;
+        gap: 16px;
+      }
+      body.pairing figure {
+        height: clamp(350px, 60vh, 850px);
+      }
+      body.pairing #views,
+      body.pairing #measurement,
+      body.pairing #display,
+      body.pairing .only-aligned {
+        display: none;
+      }
+      .eyebrow {
+        color: var(--accent);
+        text-transform: uppercase;
+        letter-spacing: 1.2px;
+        font:
+          600 12px ui-monospace,
+          monospace;
+        margin: 0 0 12px;
+      }
+      #framebar {
+        flex-wrap: nowrap;
+      }
+      #frames,
+      #names {
+        flex: 1;
+        min-width: 0;
+      }
+      #viewport {
+        overflow: auto;
+        display: flex;
+        align-items: safe center;
+      }
+      #plane {
+        position: relative;
+        flex: none;
+        width: 100%;
+      }
+      #raw {
+        position: static;
+        height: auto;
+        display: block;
+        touch-action: auto;
+      }
+      #mark {
+        position: absolute;
+        pointer-events: none;
+        width: 21px;
+        height: 21px;
+        border-radius: 50%;
+        border: 2px solid var(--warm);
+        box-shadow:
+          0 0 0 1px #0f1517,
+          inset 0 0 0 1px #0f1517;
+        transform: translate(-50%, -50%);
+      }
+      #mark::after {
+        content: "";
+        position: absolute;
+        top: 7px;
+        left: 7px;
+        width: 3px;
+        height: 3px;
+        background: white;
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px black;
+      }
+      #pixelActions,
+      #laserActions {
+        margin-top: 10px;
+      }
+      #pairCount {
+        margin-top: 12px;
+      }
+      #save {
+        width: 100%;
+        margin-top: 12px;
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      #observations {
+        max-height: 10em;
+        overflow: auto;
+        padding: 6px 0;
+        gap: 4px;
+      }
+      #observations button {
+        padding: 3px 7px;
+        font:
+          12px ui-monospace,
+          monospace;
+      }
+      @media (max-width: 1180px) {
+        body.pairing .grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        body.pairing aside {
+          grid-column: 1/-1;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 15px;
+        }
+        body.pairing figure {
+          height: 43vh;
+        }
+      }
+      @media (max-width: 740px) {
+        body.pairing .grid,
+        body.pairing aside {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        body.pairing figure {
+          height: 38vh;
+        }
+      }
     </style>
   </head>
   <body>
@@ -223,6 +340,7 @@
       </header>
       <div class="grid">
         <article>
+          <div class="eyebrow" id="laserLabel" hidden>01 / Laser returns</div>
           <nav>
             <button data-view="orbit" aria-pressed="true">Orbit</button><button data-view="top">Top</button
             ><button data-view="front">Front</button><button data-view="right">Side</button>
@@ -238,15 +356,62 @@
             ></canvas>
             <div class="mono" id="bar"></div>
           </figure>
+          <div class="line" id="laserActions" hidden>
+            <button id="recenter">Centre selection</button><button id="clearReturn">Clear return</button>
+          </div>
           <p id="hint">
             Drag to orbit · Shift-drag to pan · Scroll to zoom · Pick two measured points for distance
           </p>
           <small id="source" class="mono"></small>
         </article>
+        <article id="pairPhoto" hidden>
+          <div class="eyebrow">02 / Fit photographs</div>
+          <nav id="framebar">
+            <button id="prev" aria-label="Previous fit frame">←</button>
+            <select id="frames" aria-label="Select fit image"></select>
+            <button id="next" aria-label="Next fit frame">→</button>
+          </nav>
+          <figure id="viewport">
+            <div id="plane">
+              <img id="raw" draggable="false" alt="Original fitting frame" />
+              <span id="mark" hidden></span>
+            </div>
+          </figure>
+          <div class="line" id="pixelActions">
+            <button id="fitImage">Fit</button><button id="native">1:1</button>
+            <button id="zoom">Zoom in</button><button id="erase">Clear mark</button>
+          </div>
+          <p>
+            Click the same feature in at least three views with a wide baseline. Scroll to pan when zoomed.
+          </p>
+          <small class="mono" id="pixel"></small>
+        </article>
         <aside>
+          <section id="pairTies" hidden>
+            <div class="eyebrow">03 / Static features</div>
+            <div class="line">
+              <select id="names" aria-label="Feature"></select>
+              <button id="add">Add</button><button id="remove">Delete</button>
+            </div>
+            <label
+              >Use for
+              <select id="role" aria-label="Feature purpose">
+                <option value="fit">Alignment</option>
+                <option value="check">Independent check</option>
+              </select></label
+            >
+            <output id="pairCount" aria-live="polite"></output>
+            <div id="observations" class="line"></div>
+            <p>
+              Choose at least three widely separated alignment features forming a triangle. Save other points
+              for checking.
+            </p>
+            <button id="save">Export calibration ↓</button>
+            <p id="status" aria-live="polite"></p>
+          </section>
           <section>
             <h2>Range samples</h2>
-            <div class="line">
+            <div class="line" id="display">
               <button id="rgb" aria-pressed="true">Photo colour</button><button id="elevation">Height</button>
             </div>
             <p id="colorNote"></p>
@@ -255,7 +420,7 @@
             <label
               >Cut above <input id="height" type="range" step="0.001" /><span id="level" class="mono"></span
             ></label>
-            <label><input id="poses" type="checkbox" />Camera positions</label>
+            <label class="only-aligned"><input id="poses" type="checkbox" />Camera positions</label>
           </section>
           <section id="solids">
             <h2>Sim2 contacts</h2>
@@ -265,7 +430,7 @@
             </select>
             <p id="unsupported"></p>
           </section>
-          <section>
+          <section id="measurement">
             <h2>Measure in metres</h2>
             <output id="measure" aria-live="polite">Pick the first return.</output>
             <div class="line">
@@ -289,7 +454,8 @@
       const xyz = floats(survey.points),
         colors = decode(survey.colors);
       const shapes = Object.entries(survey.outlines).map(([name, value]) => [name, floats(value)]);
-      const cameras = Object.entries(survey.views);
+      const cameras = Object.entries(survey.views || {});
+      let selectReturn;
       const num = (n) => n.toLocaleString("en-US");
       const label = (p) => p.map((x) => x.toFixed(4)).join("  ");
       const [lo, hi] = survey.bounds_m;
@@ -317,13 +483,14 @@
         projection,
         scheduled = false;
       $("count").textContent = num(survey.displayed) + " / " + num(survey.total) + " returns · Z up · m";
-      $("source").textContent =
-        "Survey " +
-        survey.survey_sha256.slice(0, 14) +
-        (survey.scene_revision ? "  /  scene " + survey.scene_revision.slice(0, 14) : "");
-      $("num").textContent = survey.contacts + " imported shapes";
+      $("source").textContent = survey.frames
+        ? "LiDAR " + survey.lidar_sha256.slice(0, 14) + " / cameras " + survey.camera_sha256.slice(0, 14)
+        : "Survey " +
+          survey.survey_sha256.slice(0, 14) +
+          (survey.scene_revision ? "  /  scene " + survey.scene_revision.slice(0, 14) : "");
+      $("num").textContent = (survey.contacts || 0) + " imported shapes";
       $("solids").hidden = !survey.scene_revision;
-      $("unsupported").textContent = survey.unshown.length
+      $("unsupported").textContent = survey.unshown?.length
         ? "Omitted from outlines · " + survey.unshown.join(", ")
         : "Amber outlines show contact geometry, including hidden shapes.";
       for (const [path] of shapes) $("layers").add(new Option(path, path));
@@ -352,7 +519,8 @@
         for (const b of document.querySelectorAll("[data-view]"))
           b.setAttribute("aria-pressed", b.dataset.view === mode);
         $("hint").textContent =
-          "Drag to orbit · Shift-drag to pan · Scroll to zoom · Pick two returns to measure";
+          "Drag to orbit · Shift-drag to pan · Scroll to zoom · " +
+          (survey.frames ? "Click a fixed corner to select its return" : "Pick two returns to measure");
         request();
       }
       function colour(useRGB) {
@@ -553,11 +721,13 @@
           }
         }
         if (nearest < 0) {
-          $("assist").textContent = "No return there. Pick a visible point.";
+          $(selectReturn ? "status" : "assist").textContent = "No return there. Pick a visible point.";
           return;
         }
+        const point = Array.from(xyz.subarray(nearest, nearest + 3));
+        if (selectReturn) return selectReturn(point);
         if (picks.length === 2) picks = [];
-        picks.push(Array.from(xyz.subarray(nearest, nearest + 3)));
+        picks.push(point);
         showMeasurement();
       }
       function showMeasurement() {
@@ -625,9 +795,155 @@
         span *= Math.exp(e.deltaY * 0.001);
         request();
       };
+      function editTies() {
+        document.body.classList.add("pairing");
+        document.title = "DimOS · Static ties";
+        document.querySelector("h1 span").textContent = "/ Static ties";
+        for (const id of ["pairPhoto", "pairTies", "laserLabel", "laserActions"]) $(id).hidden = false;
+        const { fit, check, ...base } = survey.calibration;
+        const features = new Map();
+        for (const [role, group] of Object.entries({ fit, check }))
+          for (const [name, tie] of Object.entries(group)) features.set(name, { role, ...tie });
+        const names = $("names"),
+          frames = $("frames"),
+          image = $("raw"),
+          pane = $("viewport");
+        let current;
+        for (const [i, name] of survey.frames.entries())
+          frames.add(new Option(String(i + 1) + " · " + name, name));
+        function imageMark() {
+          const p = current.pixels[frames.value];
+          $("mark").hidden = !p;
+          $("erase").disabled = !p;
+          const size = image.naturalWidth + " × " + image.naturalHeight + " px";
+          $("pixel").textContent = size + (p ? "   ·   " + p.map((v) => v.toFixed(2)).join(", ") : "");
+          if (p) {
+            $("mark").style.left = (100 * p[0]) / image.naturalWidth + "%";
+            $("mark").style.top = (100 * p[1]) / image.naturalHeight + "%";
+          }
+        }
+        function changeFrame() {
+          $("mark").hidden = true;
+          image.src = frames.value;
+          $("plane").style.width = "100%";
+        }
+        function show(name) {
+          current = features.get(name);
+          names.replaceChildren();
+          for (const [k, v] of features) names.add(new Option(k + " · " + v.role, k));
+          names.value = name;
+          $("role").value = current.role;
+          picks = current.lidar_m ? [current.lidar_m] : [];
+          const seen = Object.keys(current.pixels).sort();
+          $("pairCount").textContent =
+            (picks.length ? "XYZ  " + label(picks[0]) : "Select a LiDAR return.") +
+            "\n" +
+            seen.length +
+            " photo marks";
+          $("observations").replaceChildren();
+          for (const file of seen) {
+            const b = document.createElement("button");
+            b.textContent = file.match(/\d+/)[0].replace(/^0+(?=\d)/, "");
+            b.title = file;
+            b.onclick = () => {
+              frames.value = file;
+              changeFrame();
+            };
+            $("observations").append(b);
+          }
+          $("status").textContent = "";
+          if (image.complete && image.naturalWidth) imageMark();
+          request();
+        }
+        function add() {
+          let i = features.size + 1;
+          while (features.has("point_" + i)) i++;
+          const name = "point_" + i;
+          features.set(name, { role: "fit", pixels: {} });
+          show(name);
+        }
+        selectReturn = (point) => {
+          current.lidar_m = point;
+          show(names.value);
+        };
+        $("recenter").onclick = () => $("center").click();
+        $("clearReturn").onclick = () => {
+          delete current.lidar_m;
+          show(names.value);
+        };
+        $("add").onclick = add;
+        $("remove").onclick = () => {
+          features.delete(names.value);
+          if (features.size) show(features.keys().next().value);
+          else add();
+        };
+        names.onchange = () => show(names.value);
+        $("role").onchange = () => {
+          current.role = $("role").value;
+          show(names.value);
+        };
+        frames.onchange = changeFrame;
+        function step(n) {
+          frames.selectedIndex = (frames.selectedIndex + n + frames.length) % frames.length;
+          changeFrame();
+        }
+        $("prev").onclick = () => step(-1);
+        $("next").onclick = () => step(1);
+        image.onload = imageMark;
+        // Pointer coordinates retain the fractional pixels lost by a click event on a scaled photo.
+        image.onpointerup = (e) => {
+          if (e.button !== 0) return;
+          const rect = image.getBoundingClientRect();
+          current.pixels[frames.value] = [
+            ((e.clientX - rect.left) * image.naturalWidth) / rect.width,
+            ((e.clientY - rect.top) * image.naturalHeight) / rect.height,
+          ];
+          show(names.value);
+        };
+        $("erase").onclick = () => {
+          delete current.pixels[frames.value];
+          show(names.value);
+        };
+        function zoom(w) {
+          const p = current.pixels[frames.value] || [image.naturalWidth / 2, image.naturalHeight / 2];
+          $("plane").style.width = w;
+          pane.scrollLeft = (p[0] * image.clientWidth) / image.naturalWidth - pane.clientWidth / 2;
+          pane.scrollTop = (p[1] * image.clientHeight) / image.naturalHeight - pane.clientHeight / 2;
+        }
+        $("fitImage").onclick = () => zoom("100%");
+        $("native").onclick = () => zoom(image.naturalWidth + "px");
+        $("zoom").onclick = () => zoom(image.clientWidth * 1.6 + "px");
+        $("save").onclick = () => {
+          const result = { ...base, fit: {}, check: {} };
+          for (const [name, { role, lidar_m, pixels }] of features) {
+            if (!lidar_m && !Object.keys(pixels).length) continue;
+            if (!lidar_m || Object.keys(pixels).length < 3) {
+              $("status").textContent = name + " needs a LiDAR return and marks in three photos.";
+              return;
+            }
+            result[role][name] = { lidar_m, pixels };
+          }
+          const a = document.createElement("a");
+          a.download = "calibration.json";
+          a.href = URL.createObjectURL(
+            new Blob([JSON.stringify(result, null, 2) + "\n"], { type: "application/json" }),
+          );
+          a.click();
+          URL.revokeObjectURL(a.href);
+          $("status").textContent =
+            Object.keys(result.fit).length +
+            " fit, " +
+            Object.keys(result.check).length +
+            " check. Use this file with prepare --calibration.";
+        };
+        if (features.size) show(features.keys().next().value);
+        else add();
+        changeFrame();
+      }
+      if (survey.frames) editTies();
       new ResizeObserver(request).observe(canvas);
       preset("orbit");
-      colour(true);
+      colour(!survey.frames);
     </script>
   </body>
 </html>

@@ -20,6 +20,7 @@ import base64
 from itertools import product
 import json
 from pathlib import Path
+import shutil
 from typing import Any
 
 import cv2
@@ -29,7 +30,9 @@ from numpy.typing import NDArray
 
 from dimos.perception.survey.calibration import PhotoSet
 from dimos.perception.survey.landmarks import CameraView
-from dimos.perception.survey.lidar import Returns, project_returns, visible_returns
+from dimos.perception.survey.lidar import Returns, project_returns, read_lidar, visible_returns
+from dimos.perception.survey.planes import cameras
+from dimos.perception.survey.prepare import Calibration
 from dimos.perception.survey.video import _frame_pixels, sha256
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import compile_scene
@@ -135,6 +138,57 @@ def _paint(
     best[ids[keep]] = xyz[ids[keep], 2]
 
 
+def _display_points(cloud: Returns, max_points: int) -> Returns:
+    subset = np.linspace(0, len(cloud) - 1, min(len(cloud), max_points), dtype=int)
+    return np.asarray(cloud[subset], dtype="<f4")
+
+
+def _publish(
+    output: Path,
+    summary: dict[str, Any],
+    xyz: Returns,
+    *,
+    colors: str = "",
+    outlines: dict[str, str] | None = None,
+) -> None:
+    (output / "index.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+    data = dict(summary, points=_encoded(xyz), colors=colors, outlines=outlines or {})
+    payload = json.dumps(data, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
+    html = Path(__file__).with_name("survey_review.html").read_text()
+    (output / "index.html").write_text(html.replace("{{SURVEY}}", payload))
+
+
+def tie_points(
+    capture: Path,
+    lidar: Path,
+    output: Path,
+    *,
+    calibration: Calibration | None = None,
+    max_points: int = 750000,
+) -> dict[str, Any]:
+    """Pair original fit pixels with measured returns, even without an initial alignment."""
+    plan = (calibration or Calibration()).for_capture(capture)
+    model = cameras(capture)
+    points, info = read_lidar(lidar, rig=plan.rig, stream=plan.map_stream)
+    xyz = _display_points(points, max_points)
+    output.mkdir(parents=True)
+    names = sorted(model.views)
+    for name in names:
+        shutil.copyfile(capture / "images" / name, output / name)
+    summary = {
+        "camera_sha256": sha256(capture / "cameras.json"),
+        "lidar_sha256": sha256(lidar),
+        "recording": info,
+        "total": len(points),
+        "displayed": len(xyz),
+        "bounds_m": [xyz.min(0).tolist(), xyz.max(0).tolist()],
+        "frames": names,
+        "calibration": plan.model_dump(exclude_none=True),
+    }
+    _publish(output, summary, xyz)
+    return summary
+
+
 def inspect_survey(
     survey: Path,
     output: Path,
@@ -154,8 +208,7 @@ def inspect_survey(
     source = capture or survey / "capture"
     frames = photos.frames(source)
     cloud = np.load(survey / "points.npy", mmap_mode="r", allow_pickle=False)
-    subset = np.linspace(0, len(cloud) - 1, min(len(cloud), max_points), dtype=int)
-    xyz = np.asarray(cloud[subset], dtype="<f4")
+    xyz = _display_points(cloud, max_points)
     colors = np.zeros((len(xyz), 4), np.uint8)
     best = np.full(len(xyz), np.inf, np.float32)
     output.mkdir(parents=True)
@@ -181,11 +234,5 @@ def inspect_survey(
         "views": selected,
         "bounds_m": [xyz.min(0).tolist(), xyz.max(0).tolist()],
     }
-    (output / "index.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
-    data = dict(
-        summary, points=_encoded(xyz), colors=_encoded(colors), outlines=shapes.get("outlines", {})
-    )
-    payload = json.dumps(data, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
-    html = Path(__file__).with_name("survey_review.html").read_text()
-    (output / "index.html").write_text(html.replace("{{SURVEY}}", payload))
+    _publish(output, summary, xyz, colors=_encoded(colors), outlines=shapes.get("outlines"))
     return summary

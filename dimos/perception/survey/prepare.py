@@ -55,6 +55,13 @@ class Calibration(BaseModel):
     rig: Rig | None = None
     map_stream: str | None = None
 
+    def for_capture(self, capture: Path) -> Calibration:
+        """Preserve the lens used during feature extraction when reusing the camera solution."""
+        lens = Clip.model_validate_json((capture / "clip.json").read_bytes()).intrinsics
+        if self.intrinsics and self.intrinsics != lens:
+            raise ValueError("Different intrinsics require registering the original video again")
+        return self.model_copy(update={"intrinsics": lens})
+
 
 def _metric_frame(frame: MetricFrame, transform: Alignment) -> MetricFrame:
     # Keep the original measured lengths and corner detections. Only change basis.
@@ -192,9 +199,7 @@ def prepare(
         if exclude:
             raise ValueError("Exclude intervals before registering the original video")
         capture = video
-        original = Clip.model_validate_json((capture / "clip.json").read_bytes())
-        if plan.intrinsics and plan.intrinsics != original.intrinsics:
-            raise ValueError("Different intrinsics require registering the original video again")
+        plan = plan.for_capture(capture)
         model = cameras(capture)
     else:
         capture = output / "capture"
