@@ -133,6 +133,8 @@ class Robot:
 
     def unannotated(self, a, b=2) -> None: ...  # type: ignore[no-untyped-def]
 
+    def unresolved(self, a: int, b: "NoSuchType | None" = None) -> None: ...  # type: ignore[name-defined]
+
     def generic(self, a: Input, b: Number, c: Message) -> None: ...
 
 
@@ -365,6 +367,14 @@ def test_positional_only_and_keyword_only_parameters() -> None:
     with pytest.raises(WireError, match="expected at most 2 values"):
         binder(Robot.keyword_only)([1, 2, 3])
     assert binder(Robot.unannotated)({"a": {"any": [1]}}) == ([], {"a": {"any": [1]}})
+
+
+def test_an_unresolved_annotation_leaves_the_evaluated_ones_alone() -> None:
+    assert call(Robot.unresolved, {"a": 1}) == {"a": 1}
+    with pytest.raises(WireError, match="a: expected an integer"):
+        call(Robot.unresolved, {"a": "one"})
+    with pytest.raises(WireError, match="b: its type annotation cannot be resolved"):
+        call(Robot.unresolved, {"a": 1, "b": 2})
 
 
 # Every tag cbor2 or the module RPC codec would turn into an object of the

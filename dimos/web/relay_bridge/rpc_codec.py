@@ -223,12 +223,13 @@ def resolved_annotations(obj: Any) -> dict[str, Any]:
             else owner.__annotations__
         )
         for name, annotation in own.items():
+            if not isinstance(annotation, str):
+                hints[name] = annotation
+                continue
             try:
-                evaluated = eval(annotation, vars(sys.modules[owner.__module__]), late)
+                hints[name] = eval(annotation, vars(sys.modules[owner.__module__]), late)
             except Exception:
                 hints.pop(name, None)
-            else:
-                hints[name] = evaluated if isinstance(annotation, str) else annotation
     return hints
 
 
