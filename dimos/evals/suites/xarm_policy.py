@@ -28,8 +28,8 @@ The camera is 640x480. For a checkpoint trained at another size, e.g. 848x480, a
 from dataclasses import replace
 import os
 
-from dimos.evals.contract import ActionSpace, EnvironmentContract, Requirements
-from dimos.evals.embodiments import WRIST_CAMERA, XARM7
+from dimos.evals.contract import EnvironmentContract, Requirements
+from dimos.evals.embodiments import CAMERA, XARM7
 from dimos.evals.environments.hardware import HardwareEnvironment
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.scorers import human, lifted
@@ -37,13 +37,12 @@ from dimos.evals.types import EvalCase, Suite
 from dimos.utils.data import LfsPath
 
 TASK = "pick up the orange cylinder"
-ACCEPTS = (ActionSpace.JOINT_POSITION,)
-HEIGHT, WIDTH = XARM7.cameras[WRIST_CAMERA]
+HEIGHT, WIDTH = XARM7.shapes[CAMERA]
 # The real camera's size is an environment setting (see the module docstring).
 REAL_XARM7 = replace(
     XARM7,
-    cameras={
-        WRIST_CAMERA: (
+    shapes={
+        CAMERA: (
             int(os.environ.get("REALSENSECAMERA__HEIGHT", HEIGHT)),
             int(os.environ.get("REALSENSECAMERA__WIDTH", WIDTH)),
         )
@@ -59,10 +58,7 @@ SUITE: Suite = [
             scene=LfsPath("xarm7/scene.xml"),
             tracked_bodies=("orange_cylinder",),
             contract=EnvironmentContract(
-                embodiment=XARM7,
-                provides=XARM7.channels(),
-                accepts=ACCEPTS,
-                requires=Requirements(simulator="mujoco"),
+                embodiment=XARM7, requires=Requirements(simulator="mujoco")
             ),
         ),
         grade=lifted("orange_cylinder", by_m=0.05),
@@ -77,9 +73,7 @@ SUITE: Suite = [
             task=TASK,
             stop_rpc="LeRobotPolicyModule.stop_rollout",
             settle_on_joints=True,
-            contract=EnvironmentContract(
-                embodiment=REAL_XARM7, provides=REAL_XARM7.channels(), accepts=ACCEPTS
-            ),
+            contract=EnvironmentContract(embodiment=REAL_XARM7),
         ),
         grade=human(TASK),
         timeout_s=180.0,

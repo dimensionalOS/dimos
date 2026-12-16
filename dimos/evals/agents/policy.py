@@ -31,8 +31,7 @@ from pydantic import Field
 
 from dimos.core.coordination.blueprints import config_key
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
-from dimos.evals.contract import INSTRUCTION, JOINT_STATE, ActionSpace, Channel, SubjectContract
-from dimos.evals.embodiments import WRIST_CAMERA
+from dimos.evals.contract import SubjectContract
 from dimos.evals.environments.live import LiveEnvironment
 from dimos.evals.types import (
     AgentInfo,
@@ -48,8 +47,6 @@ from dimos.imitation.policy.lerobot.module import (
     RolloutControlSpec,
     RolloutStatus,
 )
-from dimos.msgs.sensor_msgs.Image import Image
-from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -94,14 +91,9 @@ class PolicySubject(EvalSubject):
         height = self.config.image_height or module["image_height"].default
         width = self.config.image_width or module["image_width"].default
         return SubjectContract(
-            consumes=(
-                Channel(name=INSTRUCTION, msg_type=str),
-                Channel(
-                    name=JOINT_STATE, msg_type=JointState, shape=(len(self.config.joint_names),)
-                ),
-                Channel(name=WRIST_CAMERA, msg_type=Image, shape=(height, width)),
-            ),
-            emits=ActionSpace.JOINT_POSITION,
+            module=LeRobotPolicyModule,
+            inputs=("color_image", "coordinator_joint_state"),
+            shapes={"color_image": (height, width)},
             joint_names=tuple(self.config.joint_names),
         )
 

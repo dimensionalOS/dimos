@@ -19,6 +19,7 @@ from __future__ import annotations
 from abc import abstractmethod
 from collections.abc import Sequence
 import contextlib
+from dataclasses import replace
 import math
 import os
 from pathlib import Path
@@ -46,6 +47,7 @@ from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
     from dimos.evals.agents.base import EvalSubject
+    from dimos.evals.contract import EnvironmentContract
     from dimos.memory.store.base import Store
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 
@@ -85,6 +87,9 @@ class LiveEnvironment(Environment):
     has_robot = True
 
     config: LiveEnvironmentConfig
+
+    def contract(self) -> EnvironmentContract:
+        return replace(super().contract(), blueprint=tuple(self.config.blueprint))
 
     @property
     def provides_raw_robot(self) -> bool:

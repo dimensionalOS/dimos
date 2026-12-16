@@ -558,41 +558,43 @@ XARMCONNECTION__IP=192.168.1.185 dimos evals run dimos.evals.suites.hardware_xar
 
 ## Contracts
 
-A case's environment declares what it provides and accepts, and a subject may declare what it
-needs. The runner compares the two in preflight, before anything launches, and reports every
-mismatch:
+Before anything launches, the runner checks that the subject can run in the case's environment
+and reports every mismatch:
 
 ```
 ERROR dimsim_apartment_refrigerator_location preflight: PolicySubject cannot run on dimsim_apartment_refrigerator_location:
-  - needs joint_state (JointState), environment does not provide it
-  - needs camera/wrist (Image), environment does not provide it
-  - emits joint_position, environment accepts text, tool_calls
+  - needs coordinator_joint_state (JointState), no module in unitree-go2 + unitree-skill-container + raw-robot-bridge publishes it
+  - needs a module implementing PolicyControlSpec, unitree-go2 + unitree-skill-container + raw-robot-bridge has none
 ```
 
-An environment that declares nothing takes an instruction and returns an answer or tool calls.
-A robot environment for a policy passes `contract=`:
+Nothing is declared twice. What a subject needs is read from its module: the `In[...]` streams
+and the module references. What an environment provides is read from its blueprints: the
+`Out[...]` streams and the modules. A subject only says what types cannot:
 
 ```python skip
-from dimos.evals.contract import ActionSpace, EnvironmentContract, Requirements
-from dimos.evals.embodiments import XARM7
+def contract(self) -> SubjectContract:
+    return SubjectContract(
+        module=LeRobotPolicyModule,
+        inputs=("color_image", "coordinator_joint_state"),  # In streams that must be connected
+        shapes={"color_image": (480, 640)},
+        joint_names=("arm/joint1", ...),
+    )
+```
 
+An environment likewise only adds the robot and what the machine must have:
+
+```python skip
 MujocoEnvironment(
     blueprint=["xarm-sim-policy"],
-    contract=EnvironmentContract(
-        embodiment=XARM7,
-        provides=XARM7.channels(),
-        accepts=(ActionSpace.JOINT_POSITION,),
-        requires=Requirements(simulator="mujoco"),
-    ),
+    contract=EnvironmentContract(embodiment=XARM7, requires=Requirements(simulator="mujoco")),
 )
 ```
 
-`requires` is what the machine must have: a simulator, an RTX GPU, GPU memory. A case this
-machine cannot run is reported as `SKIP` with the reason. It is not an error and does not
-change the exit code.
+`requires` is a simulator, an RTX GPU or GPU memory. A case this machine cannot run is reported
+as `SKIP` with the reason. It is not an error and does not change the exit code.
 
-A subject declares itself by overriding `EvalSubject.contract()`. Subjects that return `None`
-(the agent harnesses) are not checked.
+Subjects whose `contract()` returns `None` (the agent harnesses and single-call subjects) are
+not checked.
 
 ## Running
 

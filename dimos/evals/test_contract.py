@@ -18,20 +18,16 @@ from collections.abc import Sequence
 import importlib
 from pathlib import Path
 import subprocess
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.core.module import Module
+from dimos.core.stream import In, Out
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.agents.policy import PolicySubject
 from dimos.evals.contract import (
-    INSTRUCTION,
-    JOINT_STATE,
-    TEXT_ENVIRONMENT,
-    TEXT_SUBJECT,
-    ActionSpace,
-    Channel,
     ContractError,
     EnvironmentContract,
     Host,
@@ -41,18 +37,18 @@ from dimos.evals.contract import (
     mismatches,
     unmet,
 )
-from dimos.evals.embodiments import WRIST_CAMERA, XARM7
+from dimos.evals.embodiments import XARM7
 from dimos.evals.environments.base import Environment
 from dimos.evals.runner import EvalRunner, summarize
 from dimos.evals.suites import xarm_policy
-from dimos.evals.suites.xarm_policy import SUITE as XARM_POLICY_SUITE
+from dimos.evals.suites.dimsim_apartment_qa import SUITE as QUESTION_SUITE
 from dimos.evals.types import EvalCase, RunningEnvironment, Trajectory
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.spec.utils import Spec
 
-XARM7_SIM = EnvironmentContract(
-    embodiment=XARM7, provides=XARM7.channels(), accepts=(ActionSpace.JOINT_POSITION,)
-)
+SIM = "xarm-sim-policy"
+XARM7_SIM = EnvironmentContract(blueprint=(SIM,), embodiment=XARM7)
 BARE_HOST = Host(simulators=frozenset(), gpu_vram_gb=0.0, gpu_rtx=False)
 
 
@@ -61,13 +57,75 @@ def _policy(**config: Any) -> SubjectContract:
     return PolicySubject(policy_path="ckpt", **config).contract()
 
 
-def _needs(channel: Channel) -> SubjectContract:
-    return SubjectContract(consumes=(channel,), emits=ActionSpace.JOINT_POSITION)
+class Gripper(Spec, Protocol):
+    def squeeze_harder(self) -> None: ...
 
 
-def test_a_policy_fits_the_robot_it_was_configured_for() -> None:
+class Picky(Module):
+    """Needs things the xArm stack does not have, to exercise each derived check."""
+
+    color_image: In[JointState]
+    thermal_image: In[Image]
+    odom: In[Image]
+    coordinator_joint_state: In[JointState]
+    grasped: Out[JointState]
+    _gripper: Gripper
+
+
+def test_a_policy_fits_the_stack_it_was_configured_for() -> None:
     assert mismatches(XARM7_SIM, _policy()) == ()
     check(XARM7_SIM, _policy())
+
+
+def test_what_the_policy_needs_is_read_from_its_module() -> None:
+    declared = _policy()
+
+    assert (declared.module.__name__, declared.inputs) == (
+        "LeRobotPolicyModule",
+        ("color_image", "coordinator_joint_state"),
+    )
+
+
+def test_each_need_the_stack_does_not_meet_is_named() -> None:
+    picky = SubjectContract(module=Picky, inputs=("color_image", "thermal_image"))
+
+    assert mismatches(XARM7_SIM, picky) == (
+        f"needs color_image (JointState), {SIM} publishes Image",
+        f"needs thermal_image (Image), no module in {SIM} publishes it",
+        f"needs a module implementing Gripper, {SIM} has none",
+    )
+
+
+def test_an_input_the_subject_does_not_require_may_stay_unconnected() -> None:
+    relaxed = SubjectContract(module=Picky, inputs=("coordinator_joint_state",))
+
+    assert mismatches(XARM7_SIM, relaxed) == (
+        f"needs a module implementing Gripper, {SIM} has none",
+    )
+
+
+def test_a_policy_on_a_question_suite_is_refused_for_what_its_stack_lacks() -> None:
+    question = QUESTION_SUITE[0].environment.contract()
+
+    found = mismatches(question, _policy())
+
+    assert any("needs a module implementing PolicyControlSpec" in reason for reason in found)
+
+
+def test_a_policy_needs_a_stack_at_all() -> None:
+    assert mismatches(EnvironmentContract(), _policy()) == (
+        "LeRobotPolicyModule needs a running robot stack, the environment launches none",
+    )
+
+
+def test_a_blueprint_that_cannot_be_read_is_left_to_the_launch() -> None:
+    assert mismatches(EnvironmentContract(blueprint=("no-such-blueprint",)), _policy()) == ()
+
+
+def test_a_policy_configured_for_another_image_size_is_refused() -> None:
+    assert mismatches(XARM7_SIM, _policy(image_width=848)) == (
+        "needs color_image of shape (480, 848), environment provides (480, 640)",
+    )
 
 
 def test_a_joint_the_robot_does_not_have_is_named() -> None:
@@ -91,97 +149,14 @@ def test_the_real_camera_size_follows_its_environment_setting(
 
     assert mismatches(hardware.environment.contract(), _policy(image_width=848)) == ()
     assert mismatches(hardware.environment.contract(), _policy()) == (
-        "needs camera/wrist of shape (480, 640), environment provides (480, 848)",
+        "needs color_image of shape (480, 640), environment provides (480, 848)",
     )
     monkeypatch.undo()
     importlib.reload(xarm_policy)
 
 
-def test_a_policy_on_a_question_suite_lists_everything_it_lacks() -> None:
-    with pytest.raises(ContractError) as raised:
-        check(TEXT_ENVIRONMENT, _policy(), environment_name="apartment_qa", subject_name="ACT")
-
-    assert raised.value.mismatches == (
-        "needs joint_state (JointState), environment does not provide it",
-        "needs camera/wrist (Image), environment does not provide it",
-        "emits joint_position, environment accepts text, tool_calls",
-    )
-    assert str(raised.value).startswith("ACT cannot run on apartment_qa:\n  - needs joint_state")
-
-
-def test_a_question_answerer_cannot_drive_a_robot() -> None:
-    assert mismatches(XARM7_SIM, TEXT_SUBJECT) == (
-        "emits text, environment accepts joint_position",
-    )
-
-
-def test_a_question_answerer_fits_a_question_suite() -> None:
-    assert mismatches(TEXT_ENVIRONMENT, TEXT_SUBJECT) == ()
-
-
-@pytest.mark.parametrize(
-    ("needed", "mismatch"),
-    [
-        (
-            Channel(name=JOINT_STATE, msg_type=JointState, shape=(7,)),
-            "needs joint_state of shape (7,), environment provides (8,)",
-        ),
-        (
-            Channel(name=WRIST_CAMERA, msg_type=Image, shape=(480, 848)),
-            "needs camera/wrist of shape (480, 848), environment provides (480, 640)",
-        ),
-        (
-            Channel(name=WRIST_CAMERA, msg_type=JointState),
-            "needs camera/wrist (JointState), environment provides Image",
-        ),
-        (
-            Channel(name="camera/exterior_left", msg_type=Image),
-            "needs camera/exterior_left (Image), environment does not provide it",
-        ),
-    ],
-)
-def test_a_channel_that_does_not_match_is_named(needed: Channel, mismatch: str) -> None:
-    assert mismatches(XARM7_SIM, _needs(needed)) == (mismatch,)
-
-
-def test_a_channel_without_a_shape_accepts_any_size() -> None:
-    assert mismatches(XARM7_SIM, _needs(Channel(name=WRIST_CAMERA, msg_type=Image))) == ()
-
-
-def test_a_policy_configured_for_another_image_size_is_refused() -> None:
-    assert mismatches(XARM7_SIM, _policy(image_width=848)) == (
-        "needs camera/wrist of shape (480, 848), environment provides (480, 640)",
-    )
-
-
-@pytest.mark.parametrize(
-    ("environment", "mismatch"),
-    [
-        (XARM7_SIM, "trained for droid, environment is xarm7"),
-        (
-            EnvironmentContract(provides=(), accepts=(ActionSpace.JOINT_POSITION,)),
-            "trained for droid, environment is not a robot",
-        ),
-    ],
-)
-def test_a_subject_trained_for_another_robot_is_refused(
-    environment: EnvironmentContract, mismatch: str
-) -> None:
-    subject = SubjectContract(consumes=(), emits=ActionSpace.JOINT_POSITION, embodiments=("droid",))
-
-    assert mismatches(environment, subject) == (mismatch,)
-
-
-def test_an_embodiment_provides_its_instruction_joints_and_cameras() -> None:
-    assert XARM7.channels() == (
-        Channel(name=INSTRUCTION, msg_type=str),
-        Channel(name=JOINT_STATE, msg_type=JointState, shape=(8,)),
-        Channel(name=WRIST_CAMERA, msg_type=Image, shape=(480, 640)),
-    )
-
-
 def test_the_xarm_policy_suite_fits_its_own_subject() -> None:
-    for case in XARM_POLICY_SUITE:
+    for case in xarm_policy.SUITE:
         assert mismatches(case.environment.contract(), _policy()) == ()
 
 
@@ -284,11 +259,11 @@ def _run(
 def test_the_runner_refuses_a_mismatch_before_the_environment_starts(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    result, environment = _run(tmp_path, mocker, XARM7_SIM, TEXT_SUBJECT)
+    result, environment = _run(tmp_path, mocker, XARM7_SIM, _policy(image_width=848))
 
     assert result.error == (
         "preflight: DeclaredSubject cannot run on case:\n"
-        "  - emits text, environment accepts joint_position"
+        "  - needs color_image of shape (480, 848), environment provides (480, 640)"
     )
     assert not result.skipped
     assert not environment.started
@@ -299,23 +274,21 @@ def test_an_environment_that_declares_nothing_refuses_a_policy(
 ) -> None:
     result, environment = _run(tmp_path, mocker, None, _policy())
 
-    assert "emits joint_position, environment accepts text, tool_calls" in result.error
+    assert "needs a running robot stack" in result.error
     assert not environment.started
 
 
 def test_a_strict_run_raises_the_contract_error(tmp_path: Path, mocker: MockerFixture) -> None:
     with pytest.raises(ContractError):
-        _run(tmp_path, mocker, XARM7_SIM, TEXT_SUBJECT, strict=True)
+        _run(tmp_path, mocker, None, _policy(), strict=True)
 
 
 def test_the_runner_skips_a_case_this_machine_cannot_run(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    needs_isaac = EnvironmentContract(
-        provides=(), accepts=(ActionSpace.TEXT,), requires=Requirements(simulator="isaacsim")
-    )
+    needs_isaac = EnvironmentContract(requires=Requirements(simulator="isaacsim"))
 
-    result, environment = _run(tmp_path, mocker, needs_isaac, TEXT_SUBJECT)
+    result, environment = _run(tmp_path, mocker, needs_isaac, None)
 
     assert (result.skipped, result.error) == ("needs the isaacsim simulator", "")
     assert not environment.started
@@ -324,8 +297,7 @@ def test_the_runner_skips_a_case_this_machine_cannot_run(
 
 
 @pytest.mark.parametrize(
-    ("environment", "subject"),
-    [(None, TEXT_SUBJECT), (XARM7_SIM, None), (None, None), (TEXT_ENVIRONMENT, TEXT_SUBJECT)],
+    ("environment", "subject"), [(XARM7_SIM, None), (None, None), (XARM7_SIM, _policy())]
 )
 def test_the_runner_starts_cases_that_fit_or_declare_nothing(
     tmp_path: Path,

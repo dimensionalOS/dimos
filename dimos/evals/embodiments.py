@@ -19,15 +19,13 @@ from dimos.evals.contract import Embodiment
 from dimos.imitation.policy.lerobot.module import LeRobotPolicyModuleConfig
 from dimos.robot.manipulators._modeling import joint_names
 
-WRIST_CAMERA = "camera/wrist"
+CAMERA = "color_image"
 
 _POLICY_IMAGE = LeRobotPolicyModuleConfig.model_fields
 XARM7 = Embodiment(
     name="xarm7",
     joint_names=(*joint_names(7, prefix="arm/joint"), "arm/drive_joint"),
-    cameras={
-        WRIST_CAMERA: (_POLICY_IMAGE["image_height"].default, _POLICY_IMAGE["image_width"].default)
-    },
+    shapes={CAMERA: (_POLICY_IMAGE["image_height"].default, _POLICY_IMAGE["image_width"].default)},
 )
 
 EMBODIMENTS = {embodiment.name: embodiment for embodiment in (XARM7,)}

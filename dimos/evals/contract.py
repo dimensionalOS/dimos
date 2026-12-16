@@ -11,74 +11,44 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""What an environment provides and what a subject needs, checked before anything launches.
+"""Whether a subject can run in an environment, checked before anything launches.
 
-An environment declares its observation channels, the action spaces it accepts and what the
-machine must have. A subject declares the channels it consumes and the action space it emits.
-``check`` lists every way the two do not fit; ``unmet`` lists what the machine lacks.
+Nothing here restates what a module already declares. A subject names its module; what it
+needs is that module's ``In[...]`` streams and module references. An environment names its
+blueprints; what it provides is their modules' ``Out[...]`` streams. Only what types cannot say
+is declared: which inputs must be connected, array shapes, joint names, and what the machine
+must have. ``check`` lists every way the two do not fit; ``unmet`` lists what the machine lacks.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import Enum
 from importlib.util import find_spec
 import shutil
 import subprocess
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from dimos.msgs.sensor_msgs.Image import Image
-from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.core.coordination.blueprints import BlueprintAtom
+from dimos.spec.utils import is_spec, spec_structural_compliance
 
-INSTRUCTION = "instruction"
-JOINT_STATE = "joint_state"
+if TYPE_CHECKING:
+    from dimos.core.module import ModuleBase
 
 Simulator = Literal["mujoco", "isaacsim", "habitat"]
-SIMULATOR_PACKAGES: Mapping[Simulator, str] = {
+SIMULATOR_PACKAGES: dict[Simulator, str] = {
     "mujoco": "mujoco",
     "isaacsim": "isaacsim",
     "habitat": "habitat_sim",
 }
 
 
-class ActionSpace(str, Enum):  # TODO(PY311): switch to enum.StrEnum
-    JOINT_POSITION = "joint_position"
-    JOINT_VELOCITY = "joint_velocity"
-    EE_POSE_ABSOLUTE = "ee_pose_absolute"
-    EE_POSE_DELTA = "ee_pose_delta"
-    BASE_TWIST = "base_twist"
-    TEXT = "text"
-    TOOL_CALLS = "tool_calls"
-
-
-@dataclass(frozen=True, kw_only=True)
-class Channel:
-    """One observation stream: a canonical name and the message type it carries."""
-
-    name: str
-    msg_type: type
-    shape: tuple[int, ...] | None = None
-    """``(height, width)`` of an image, ``(joints,)`` of a joint state. None is any."""
-
-
 @dataclass(frozen=True, kw_only=True)
 class Embodiment:
     name: str
     joint_names: tuple[str, ...]
-    """In the order of the state and action vectors."""
-    cameras: Mapping[str, tuple[int, int]] = field(default_factory=dict)
-    """Channel name to ``(height, width)``."""
-
-    def channels(self) -> tuple[Channel, ...]:
-        return (
-            Channel(name=INSTRUCTION, msg_type=str),
-            Channel(name=JOINT_STATE, msg_type=JointState, shape=(len(self.joint_names),)),
-            *(
-                Channel(name=name, msg_type=Image, shape=size)
-                for name, size in self.cameras.items()
-            ),
-        )
+    shapes: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    """Stream name to the shape of what it carries, e.g. ``(height, width)`` of an image."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -92,31 +62,21 @@ class Requirements:
 
 @dataclass(frozen=True, kw_only=True)
 class EnvironmentContract:
-    provides: tuple[Channel, ...]
-    accepts: tuple[ActionSpace, ...]
+    blueprint: tuple[str, ...] = ()
+    """Registered blueprints it launches. A live environment fills this in from its config."""
     embodiment: Embodiment | None = None
     requires: Requirements = Requirements()
 
 
 @dataclass(frozen=True, kw_only=True)
 class SubjectContract:
-    consumes: tuple[Channel, ...]
-    emits: ActionSpace
-    embodiments: tuple[str, ...] = ()
-    """Embodiment names it was trained for. Empty is any."""
+    module: type[ModuleBase]
+    """The module the subject adds. Its stream and reference types are what it needs."""
+    inputs: tuple[str, ...]
+    """Which of the module's ``In`` streams must be connected. The rest are optional."""
+    shapes: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
     joint_names: tuple[str, ...] = ()
     """Joints it reads and commands, in any order. Empty is unchecked."""
-
-
-TEXT_ENVIRONMENT = EnvironmentContract(
-    provides=(Channel(name=INSTRUCTION, msg_type=str),),
-    accepts=(ActionSpace.TEXT, ActionSpace.TOOL_CALLS),
-)
-"""A question over recorded data: an instruction in, an answer or tool calls out."""
-
-TEXT_SUBJECT = SubjectContract(
-    consumes=(Channel(name=INSTRUCTION, msg_type=str),), emits=ActionSpace.TEXT
-)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -150,35 +110,63 @@ class ContractError(ValueError):
 
 def mismatches(environment: EnvironmentContract, subject: SubjectContract) -> tuple[str, ...]:
     """Every way the subject does not fit the environment. Empty means it fits."""
+    module = subject.module.__name__
+    if not environment.blueprint:
+        return (f"{module} needs a running robot stack, the environment launches none",)
+    try:
+        modules, published = _stack(environment.blueprint)
+    except Exception:
+        # ponytail: a blueprint that cannot be read here is left to the launch to report.
+        return ()
+    stack = " + ".join(environment.blueprint)
+    needs = BlueprintAtom.create(subject.module, {})
+    wanted = {stream.name: stream.type for stream in needs.streams}
     found: list[str] = []
-    provided = {channel.name: channel for channel in environment.provides}
-    for needed in subject.consumes:
-        described = f"{needed.name} ({needed.msg_type.__name__})"
-        channel = provided.get(needed.name)
-        if channel is None:
-            found.append(f"needs {described}, environment does not provide it")
-        elif channel.msg_type is not needed.msg_type:
-            found.append(f"needs {described}, environment provides {channel.msg_type.__name__}")
-        elif None not in (needed.shape, channel.shape) and needed.shape != channel.shape:
-            found.append(
-                f"needs {needed.name} of shape {needed.shape}, environment provides {channel.shape}"
-            )
-    if subject.emits not in environment.accepts:
-        accepted = ", ".join(environment.accepts) or "nothing"
-        found.append(f"emits {subject.emits.value}, environment accepts {accepted}")
-    if environment.embodiment:
-        unknown = [
-            name for name in subject.joint_names if name not in environment.embodiment.joint_names
-        ]
+    for name in subject.inputs:
+        described = f"{name} ({wanted[name].__name__})"
+        if name not in published:
+            found.append(f"needs {described}, no module in {stack} publishes it")
+        elif not issubclass(published[name], wanted[name]):
+            found.append(f"needs {described}, {stack} publishes {published[name].__name__}")
+    for reference in needs.module_refs:
+        if not reference.optional and not any(
+            _satisfies(module_class, reference.spec) for module_class in modules
+        ):
+            found.append(f"needs a module implementing {reference.spec.__name__}, {stack} has none")
+    embodiment = environment.embodiment
+    for name, shape in subject.shapes.items():
+        provided = embodiment.shapes.get(name) if embodiment else None
+        if provided is not None and provided != shape:
+            found.append(f"needs {name} of shape {shape}, environment provides {provided}")
+    if embodiment:
+        unknown = [name for name in subject.joint_names if name not in embodiment.joint_names]
         if unknown:
-            found.append(
-                f"needs joints {', '.join(unknown)}, {environment.embodiment.name} has no such joints"
-            )
-    embodiment = environment.embodiment.name if environment.embodiment else None
-    if subject.embodiments and embodiment not in subject.embodiments:
-        trained = ", ".join(subject.embodiments)
-        found.append(f"trained for {trained}, environment is {embodiment or 'not a robot'}")
+            found.append(f"needs joints {', '.join(unknown)}, {embodiment.name} has no such joints")
     return tuple(found)
+
+
+def _stack(blueprints: tuple[str, ...]) -> tuple[list[type], dict[str, type]]:
+    """The modules of registered blueprints and the type of each stream they publish."""
+    from dimos.robot.get_all_blueprints import get_by_name
+
+    modules: list[type] = []
+    published: dict[str, type] = {}
+    for blueprint in blueprints:
+        loaded: Any = get_by_name(blueprint)
+        solid = loaded.solidify() if hasattr(loaded, "solidify") else loaded
+        for atom in solid.active_blueprints:
+            modules.append(atom.module)
+            for stream in atom.streams:
+                wired = solid.remapping_map.get((atom.name, stream.name), stream.name)
+                if stream.direction != "in" and isinstance(wired, str):
+                    published[wired] = stream.type
+    return modules, published
+
+
+def _satisfies(module: type, spec: type) -> bool:
+    if is_spec(spec):
+        return bool(spec_structural_compliance(module, spec))
+    return issubclass(module, spec)
 
 
 def check(
