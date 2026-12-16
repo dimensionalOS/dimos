@@ -36,9 +36,6 @@ from typing import Any
 import numpy as np
 from scipy.stats import mannwhitneyu, norm
 
-# significance level of the cand-vs-base "slower" and "scales worse" tests
-FALSE_FLAG_RATE = 0.05
-
 
 def jobs(run_dir: Path) -> dict[str, list[tuple[float, dict[str, float]]]]:
     """Per stage, each job's (seconds, size inputs)."""
@@ -136,8 +133,9 @@ def distribution(seconds: list[float]) -> dict[str, float]:
     }
 
 
-def compare(battery: Path) -> dict[str, Any]:
-    """Per stage over the maps both sides ran: each side's distribution and exponents, and the flags."""
+def compare(battery: Path, false_flag_rate: float) -> dict[str, Any]:
+    """Per stage over the maps both sides ran: each side's distribution and exponents, and the flags (each test's
+    significance level `false_flag_rate`)."""
     maps = sorted(
         p.name
         for p in (battery / "cand").iterdir()
@@ -153,7 +151,7 @@ def compare(battery: Path) -> dict[str, Any]:
                 pooled[side].setdefault(stage, []).extend(rows)
                 map_of[side].setdefault(stage, []).extend([m] * len(rows))
     out: dict[str, Any] = {"maps": maps, "stages": {}}
-    bound = norm.ppf(1 - FALSE_FLAG_RATE)
+    bound = norm.ppf(1 - false_flag_rate)
     for stage in pooled["cand"]:
         cand, base = pooled["cand"].get(stage, []), pooled["base"].get(stage, [])
         if not cand or not base:
@@ -167,7 +165,7 @@ def compare(battery: Path) -> dict[str, Any]:
         entry["slower_p"] = float(
             mannwhitneyu([r[0] for r in cand], [r[0] for r in base], alternative="greater").pvalue
         )
-        entry["slower"] = entry["slower_p"] < FALSE_FLAG_RATE
+        entry["slower"] = entry["slower_p"] < false_flag_rate
         entry["scales_worse"] = [
             k
             for k, (b, se) in entry["cand_scaling"].items()

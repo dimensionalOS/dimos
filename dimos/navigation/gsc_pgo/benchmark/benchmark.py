@@ -32,7 +32,7 @@ from typing import Any
 
 from dimos.constants import CACHE_DIR
 from dimos.navigation.gsc_pgo.benchmark import overshoots, timing as timing_report
-from dimos.navigation.gsc_pgo.benchmark.score import score_run
+from dimos.navigation.gsc_pgo.benchmark.score import ScoreLimits, score_run
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -46,10 +46,6 @@ RECORDINGS = {
 DEFAULT_TIMING = "mac"
 # every run: the outputs the replay page reads
 FIXED_ARGS = ["--config", "config.json", "--output", "a.json", "--event-dump", "a.kf"]
-
-
-# overshoots listed per run in the score report, worst first (a display length)
-WORST_OVERSHOOTS = 5
 
 
 def cargo_build(crate: Path, name: str = "pgo-eval") -> Path:
@@ -227,7 +223,7 @@ def run(args: argparse.Namespace) -> None:
                 )
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(lambda job: run_one(*job), jobs))
-    score(argparse.Namespace(out=args.out, write=None, db=args.db))
+    score(argparse.Namespace(**vars(args), write=None))
 
 
 def parse_dbs(pairs: list[str]) -> dict[str, Path]:
@@ -257,10 +253,17 @@ def score(args: argparse.Namespace) -> None:
         )
         key = f"{run_dir.parent.name}/{run_dir.name}"
         logger.info(f"scoring {key}")
-        scores[key] = score_run(run_dir, RECORDINGS[name], db)
+        scores[key] = score_run(
+            run_dir,
+            RECORDINGS[name],
+            db,
+            ScoreLimits(
+                args.min_live_keyframes, args.gt_span_slack_s, args.closure_off_m, args.visit_gap_s
+            ),
+        )
         records = overshoots.read(run_dir)
         if records is not None:
-            scores[key]["overshoot_records"] = overshoots.summary(records, WORST_OVERSHOOTS)
+            scores[key]["overshoot_records"] = overshoots.summary(records, args.worst_overshoots)
     path = args.write or args.out / "scores.json"
     path.write_text(json.dumps(scores, indent=1) + "\n")
     print_table(scores)
@@ -298,6 +301,39 @@ def print_table(scores: dict[str, Any]) -> None:
             + "".join(f"{cell(entry, p):>11}" for p in columns.values())
             + f"{overshoots:>11}"
         )
+
+
+def add_score_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--min-live-keyframes",
+        type=int,
+        default=20,
+        help="GT keyframes the live error needs before a fit means anything",
+    )
+    parser.add_argument(
+        "--gt-span-slack-s",
+        type=float,
+        default=1.0,
+        help="keyframes this far outside GT's time span get no GT",
+    )
+    parser.add_argument(
+        "--closure-off-m",
+        type=float,
+        default=10.0,
+        help="a committed closure whose measured distance is this far from GT's counts as off",
+    )
+    parser.add_argument(
+        "--visit-gap-s",
+        type=float,
+        default=20.0,
+        help="tag sightings this far apart start a new visit",
+    )
+    parser.add_argument(
+        "--worst-overshoots",
+        type=int,
+        default=5,
+        help="overshoots listed per run in the score report, worst first",
+    )
 
 
 def main() -> None:
@@ -360,6 +396,7 @@ def main() -> None:
         "--only-timing",
         help="comma-separated timing names (mac, jetson): of each recording's own timings, run only these",
     )
+    add_score_flags(r)
     s = commands.add_parser("score", help="(re)score <out>/{cand,base}/<map>/")
     s.add_argument("out", type=Path)
     s.add_argument("--write", type=Path, help="scores file (default <out>/scores.json)")
@@ -370,6 +407,7 @@ def main() -> None:
         metavar="NAME=PATH",
         help="db for GT/tags instead of the run's --db",
     )
+    add_score_flags(s)
     t = commands.add_parser(
         "timing", help="per-job timing, cand vs base: slower or worse-scaling stages"
     )
@@ -379,13 +417,19 @@ def main() -> None:
         default=f"mac={HERE / 'mac.json'},jetson={HERE / 'jetson.json'}",
         help="NAME=FILE,...: what each timing file assumes relative to the first (not measured)",
     )
+    t.add_argument(
+        "--false-flag-rate",
+        type=float,
+        default=0.05,
+        help='significance level of the cand-vs-base "slower" and "scales worse" tests',
+    )
     args = parser.parse_args()
     if args.command == "run":
         run(args)
     elif args.command == "score":
         score(args)
     else:
-        report = timing_report.compare(args.out)
+        report = timing_report.compare(args.out, args.false_flag_rate)
         (args.out / "timing.json").write_text(json.dumps(report, indent=1) + "\n")
         files = {
             n: Path(p) for n, p in (pair.split("=", 1) for pair in args.timing_files.split(","))

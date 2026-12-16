@@ -26,6 +26,7 @@ error, else rigid). live = at each keyframe's creation, the map then published i
 """
 
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from functools import cache
 import json
 from pathlib import Path
@@ -51,14 +52,20 @@ CLOSURE_RECORD = np.dtype(
         ("dq", "<f4", 4),
     ]
 )
-# live error needs this many GT keyframes before a fit means anything
-MIN_LIVE_KEYFRAMES = 20
-# keyframes this far outside GT's time span get no GT
-GT_SPAN_SLACK_S = 1.0
-# a committed closure whose measured distance is this far from GT's counts as off (an estimate, not truth)
-CLOSURE_OFF_M = 10.0
-# tag sightings this far apart start a new visit
-VISIT_GAP_S = 20.0
+
+
+@dataclass(frozen=True)
+class ScoreLimits:
+    """The scores' limits, set by benchmark.py's flags."""
+
+    # live error needs this many GT keyframes before a fit means anything
+    min_live_keyframes: int
+    # keyframes this far outside GT's time span get no GT
+    gt_span_slack_s: float
+    # a committed closure whose measured distance is this far from GT's counts as off (an estimate, not truth)
+    closure_off_m: float
+    # tag sightings this far apart start a new visit
+    visit_gap_s: float
 
 
 def read_states(path: Path) -> list[tuple[float, np.ndarray]]:
@@ -184,7 +191,7 @@ def _correction(
 
 
 def gt_positions(
-    specs: list[dict[str, Any]], db: Path, ts: np.ndarray, raw: np.ndarray
+    specs: list[dict[str, Any]], db: Path, ts: np.ndarray, raw: np.ndarray, gt_span_slack_s: float
 ) -> tuple[np.ndarray, str] | None:
     """(N, 3) GT xyz per keyframe (NaN outside GT's span) and where it came from, or None without GT."""
     found = next((f for f in (_correction(s, db) for s in specs) if f is not None), None)
@@ -210,7 +217,7 @@ def gt_positions(
     # re-anchor by heading only: another sensor's correction carries that sensor's mount tilt
     anchor_inv = R.from_euler("z", anchor_rotation.as_euler("ZYX")[:, 0]).inv()
     out = anchor_inv.apply(xyz - anchor_translation)
-    out[(ts < span[0, 0] - GT_SPAN_SLACK_S) | (ts > span[-1, 0] + GT_SPAN_SLACK_S)] = np.nan
+    out[(ts < span[0, 0] - gt_span_slack_s) | (ts > span[-1, 0] + gt_span_slack_s)] = np.nan
     return out, description
 
 
@@ -269,7 +276,11 @@ def _published(
 
 
 def live_error(
-    kf: np.ndarray, states: list[tuple[float, np.ndarray]], gt: np.ndarray, with_scale: bool
+    kf: np.ndarray,
+    states: list[tuple[float, np.ndarray]],
+    gt: np.ndarray,
+    with_scale: bool,
+    min_live_keyframes: int,
 ) -> dict[str, Any]:
     ok = np.isfinite(gt[:, 0])
     raw = kf["raw"][:, :3]
@@ -286,7 +297,7 @@ def live_error(
             # keyframes newer than the published state ride its newest correction
             current[newest + 1 :] = rotation.apply(raw[newest + 1 : k + 1]) + shift
         sel = ok[: k + 1]
-        if sel.sum() < MIN_LIVE_KEYFRAMES:
+        if sel.sum() < min_live_keyframes:
             continue
         align = fit_yaw(current[sel], gt[: k + 1][sel], with_scale)
         e = np.linalg.norm(align(current[sel]) - gt[: k + 1][sel], axis=1)
@@ -312,6 +323,7 @@ def tag_spread(
     odom_stream: str,
     camera_frame: str,
     moving: list[int],
+    visit_gap_s: float,
 ) -> dict[str, Any]:
     """AprilTag agreement: each tag's visits (one median position per visit) should land on one spot. Per tag, the RMS
     distance of its visit positions to their centroid; mean over tags seen on 2+ visits (m, lower = tighter).
@@ -360,7 +372,7 @@ def tag_spread(
         out: list[list[tuple[float, np.ndarray]]] = []
         last: float | None = None
         for ts, xyz in rows:
-            if last is None or ts - last > VISIT_GAP_S:
+            if last is None or ts - last > visit_gap_s:
                 out.append([])
             out[-1].append((ts, xyz))
             last = ts
@@ -454,7 +466,9 @@ def summarize(log: str) -> dict[str, Any]:
     return summary
 
 
-def score_run(run: Path, recording: dict[str, Any], db: Path | None) -> dict[str, Any]:
+def score_run(
+    run: Path, recording: dict[str, Any], db: Path | None, limits: ScoreLimits
+) -> dict[str, Any]:
     """Every score of one run dir (a.kf, a.kf.closures, a.json, solve.jsonl, run.log, summary.json)."""
     kf = np.fromfile(run / "a.kf", KEYFRAME)
     states = read_states(run / "a.kf.closures")
@@ -487,7 +501,7 @@ def score_run(run: Path, recording: dict[str, Any], db: Path | None) -> dict[str
     if db is None or not db.is_file():
         return out | {"gt": None}
     scaled = bool(recording.get("fit_scale"))
-    found = gt_positions(recording.get("gt", []), db, kf["ts"], kf["raw"])
+    found = gt_positions(recording.get("gt", []), db, kf["ts"], kf["raw"], limits.gt_span_slack_s)
     if found is not None:
         gt, source = found
         ok = np.isfinite(gt[:, 0])
@@ -506,14 +520,14 @@ def score_run(run: Path, recording: dict[str, Any], db: Path | None) -> dict[str
             "raw": {"median_m": round(float(np.median(raw)), 3)},
             "keyframes_with_gt": int(ok.sum()),
         }
-        out["live_moment"] = live_error(kf, states, gt, scaled)
+        out["live_moment"] = live_error(kf, states, gt, scaled, limits.min_live_keyframes)
         off = [
             (
                 abs(
                     np.linalg.norm(gt[c["source_id"]] - gt[c["target_id"]])
                     - scale * np.linalg.norm(c["translation"])
                 )
-                > CLOSURE_OFF_M,
+                > limits.closure_off_m,
                 (c.get("gnc_weight") or 0) > 0.5,
             )
             for c in edges
@@ -523,7 +537,7 @@ def score_run(run: Path, recording: dict[str, Any], db: Path | None) -> dict[str
             "off_pct": round(100 * sum(o for o, _ in off) / len(off), 1) if off else None,
             "kept_off": sum(1 for o, k in off if o and k),
             "checked": len(off),
-            "off_m": CLOSURE_OFF_M,
+            "off_m": limits.closure_off_m,
         }
     if "tags" in recording:
         out["tags"] = tag_spread(
@@ -533,5 +547,6 @@ def score_run(run: Path, recording: dict[str, Any], db: Path | None) -> dict[str
             recording["odom"],
             recording["camera_frame"],
             recording["tags"].get("moving", []),
+            limits.visit_gap_s,
         )
     return out
