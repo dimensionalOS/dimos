@@ -348,8 +348,8 @@ autoconnect(
 
 An editable checkout builds from its own sources. A wheel has no native sources,
 so an installed dimOS clones the repository the first time it builds a module. It
-clones the tag of its release, such as `v0.0.17`, into a folder named after its
-version, such as `repo-0.0.17`. The folder is in `site-packages/dimos/data/` of
+clones the tag of its release, such as `v0.1.0`, into a folder named after its
+version, such as `repo-0.1.0`. The folder is in `site-packages/dimos/data/` of
 the virtual environment. Without one it is in `~/.local/share/dimos/` (Linux) or
 `~/Library/Application Support/dimos/` (macOS). An upgrade makes a new clone and
 leaves the old one alone. A clone is never updated.
