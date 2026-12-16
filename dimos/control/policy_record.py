@@ -14,7 +14,25 @@
 
 """Policy provenance joined to an exact published command, without actuator ownership."""
 
+from dataclasses import dataclass
+
 from pydantic import BaseModel, ConfigDict, Field
+
+
+@dataclass(frozen=True)
+class PolicyTiming:
+    """Stamps of the inputs used for one inference and its host wall-clock interval.
+
+    Sensor stamps come from the messages. Only subtract clocks that share a time base.
+    """
+
+    joint_state_ts: float | None
+    imu_ts: float | None
+    root_ts: float | None
+    attitude_ts: float | None
+    tick_ts: float
+    inference_start_ts: float
+    inference_end_ts: float
 
 
 class PolicyCommandRecord(BaseModel):
@@ -41,3 +59,4 @@ class PolicyCommandRecord(BaseModel):
     command_port: str
     command_type: str
     command_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    timing: PolicyTiming | None = None
