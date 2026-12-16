@@ -1,7 +1,5 @@
 // Copyright 2026 Dimensional Inc.
 // SPDX-License-Identifier: Apache-2.0
-//
-// What its wrapper's start and stop made it do, for the Python end-to-end test.
 
 #include <fstream>
 #include <string>
@@ -16,6 +14,7 @@ struct ProbeConfig {
     std::string marker;
 };
 
+// Writes what its wrapper's start and stop made it do, for the Python end-to-end test.
 class LifecycleProbe : public Module {
 public:
     void build(Builder& /*builder*/, Config& config) override { config_ = config.parse<ProbeConfig>(); }
