@@ -32,7 +32,7 @@
     dimos-sim2-camera.inputs.lib.follows = "lib";
     dimos-sim2-camera.inputs.dimos-sim2-view-sensor.follows = "dimos-sim2-view-sensor";
     dimos-sim2-imu.inputs.lib.follows = "lib";
-    dimos-sim2-imu.inputs.dimos-sim2-view-sensor.follows = "dimos-sim2-view-sensor";
+    dimos-sim2-imu.inputs.dimos-sim2-protocols.follows = "dimos-sim2-protocols";
     dimos-sim2-livox.inputs.lib.follows = "lib";
     dimos-sim2-livox.inputs.dimos-sim2-view-sensor.follows = "dimos-sim2-view-sensor";
     dimos-sim2-l1.inputs.lib.follows = "lib";

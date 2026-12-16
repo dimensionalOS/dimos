@@ -66,7 +66,7 @@
         "dimos-sim2-office-555": "dimos-sim2-office-555",
         "dimos-sim2-protocols": "dimos-sim2-protocols_4",
         "dimos-sim2-sim-slam": "dimos-sim2-sim-slam",
-        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor_4",
+        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor_3",
         "lib": [
           "lib"
         ]
@@ -175,7 +175,7 @@
     },
     "dimos-sim2-imu": {
       "inputs": {
-        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor_3",
+        "dimos-sim2-protocols": "dimos-sim2-protocols_3",
         "lib": [
           "dimos-m20-yesense",
           "lib"
@@ -195,9 +195,9 @@
     },
     "dimos-sim2-imu_2": {
       "inputs": {
-        "dimos-sim2-view-sensor": [
+        "dimos-sim2-protocols": [
           "dimos-sim2",
-          "dimos-sim2-view-sensor"
+          "dimos-sim2-protocols"
         ],
         "lib": [
           "dimos-sim2",
@@ -358,7 +358,6 @@
         "lib": [
           "dimos-m20-yesense",
           "dimos-sim2-imu",
-          "dimos-sim2-view-sensor",
           "dimos-sim2-protocols",
           "lib"
         ]
@@ -374,7 +373,6 @@
       "parent": [
         "dimos-m20-yesense",
         "dimos-sim2-imu",
-        "dimos-sim2-view-sensor",
         "dimos-sim2-protocols"
       ]
     },
@@ -499,7 +497,6 @@
         "lib": [
           "dimos-m20-yesense",
           "dimos-sim2-imu",
-          "dimos-sim2-view-sensor",
           "lib"
         ]
       },
@@ -513,8 +510,7 @@
       },
       "parent": [
         "dimos-m20-yesense",
-        "dimos-sim2-imu",
-        "dimos-sim2-view-sensor"
+        "dimos-sim2-imu"
       ]
     },
     "dimos-sim2-protocols_4": {
@@ -602,28 +598,6 @@
       ]
     },
     "dimos-sim2-view-sensor_3": {
-      "inputs": {
-        "dimos-sim2-protocols": "dimos-sim2-protocols_3",
-        "lib": [
-          "dimos-m20-yesense",
-          "dimos-sim2-imu",
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "../view_sensor",
-        "type": "path"
-      },
-      "original": {
-        "path": "../view_sensor",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-m20-yesense",
-        "dimos-sim2-imu"
-      ]
-    },
-    "dimos-sim2-view-sensor_4": {
       "inputs": {
         "dimos-sim2-protocols": [
           "dimos-sim2",

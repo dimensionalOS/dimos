@@ -12,19 +12,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import asyncio
-from collections.abc import Coroutine
+
+"""A simulated IMU with no world of its own: a native twin (rust/, sim2_imu) mirrors the body it rides from the world's frames and reads it at its rate."""
+
+from threading import Event, Thread
 from typing import Any
 
+from pydantic import model_validator
+
+from dimos.core.core import rpc
+from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.packages.sim2.modules.view_sensor.module import ViewSensor, imu_message
-from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
-from dimos.packages.sim2.protocols.sim import SimSensorConfig
+from dimos.packages.sim2.protocols.sim import SimSensor, SimSensorConfig
 from dimos.robot.assets.model import UsdModel
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 
-class SimImuConfig(SimSensorConfig):
+class SimImuConfig(NativeModuleConfig, SimSensorConfig):
+    source_dir: str | None = "dimos/packages/sim2/modules/imu/rust"
+    executable: str = "result/bin/sim2_imu"
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-sim2-imu"
+    stdin_config: bool = True
     usd: UsdModel = UsdModel.from_layer("""#usda 1.0
 (defaultPrim = "sim_imu")
 def Xform "sim_imu" {
@@ -33,28 +44,39 @@ def Xform "sim_imu" {
 """)
     rate_hz: float = 200.0
 
+    @model_validator(mode="after")
+    def _one_period_unless_given(self) -> "SimImuConfig":
+        # The process takes a number: None is one sample period.
+        if self.stamp_tolerance is None:
+            self.stamp_tolerance = 1 / self.rate_hz
+        return self
 
-class SimImu(ViewSensor):
+
+class SimImu(NativeModule, SimSensor):
+    """Its readings are the world's own state of the body it is fixed on (the robot's root, or the link a joint moves it on), turned into its frame: gyro, accelerometer (gravity's reaction included) and orientation, stamped with the world time read."""
+
     config: SimImuConfig
     imu: Out[Imu]
 
-    def publish_reading(self, imu: Imu) -> None:
-        self.imu.publish(imu)
+    @native_rpc
+    def ride(
+        self, snapshot: dict[str, Any], entity: str, frame_on_body: list[float], frame_id: str
+    ) -> None: ...
 
-    def loops(self) -> list[Coroutine[Any, Any, None]]:
-        return [self._read()]
+    @rpc
+    def build(self) -> None:
+        # Builds and launches the process, which serves its rpcs and listens to the world from now on.
+        super().build()
+        Thread(target=self._ride_the_world, name=f"{self.frame_id} mount", daemon=True).start()
 
-    async def _read(self) -> None:
-        site = self.frame_id
-        view = None
-        async for _ in self._world.ticks(self.config.rate_hz):
-            if view is None:
-                view = await asyncio.to_thread(self.open_view, SensorMount("imu", site, site))
-                # Opening took this tick, so the next tick is the first read on time.
-                continue
-            view.update(self._world)
-            stamp = view.time
-            if not self.on_time("imu", stamp, 1 / self.config.rate_hz, self.config.stamp_tolerance):
-                continue
-            self.publish_reading(imu_message(view, site))
-            self.publish_moving_tf(stamp)
+    def _ride_the_world(self) -> None:
+        """Once the world sends a frame (it is built), tell the process the body it rides and what the world said before it listened."""
+        built = Event()
+        unsubscribe = self.world_observations.subscribe(lambda _: built.set())
+        built.wait()
+        unsubscribe()
+        try:
+            entity, frame_on_body = self.world.frame_on_body(self.frame_id)
+            self.ride(self.world.snapshot(), entity, frame_on_body, self.frame_id)
+        except Exception:
+            logger.exception(f"{self.frame_id}: the IMU could not be mounted on the world")

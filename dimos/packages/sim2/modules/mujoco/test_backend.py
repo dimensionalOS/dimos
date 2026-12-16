@@ -493,3 +493,30 @@ def test_frames_offered_while_one_is_in_flight_are_merged_not_lost() -> None:
     assert len(published) == 2
     assert crate is not None and crate.cbor["note"] == {"a": 1}
     assert crate.pose is not None and crate.pose[:3] == pytest.approx([1.0, 0.0, 0.0])
+
+
+def test_a_frame_sits_on_the_body_holding_it_and_a_link_it_rides_is_then_reported() -> None:
+    from dimos.packages.sim2.modules.view_sensor.test_sensor_world import _compose
+
+    toy = UsdModel.from_file(TOY)
+    backend = MujocoBackend(
+        UsdModel.from_file(_compose()), [SimulatedRobot("dog", toy)], **PACING, cache_world=False
+    )
+    try:
+        # The IMU rides the base, which the world reports as the dog.
+        entity, on_body = backend.frame_on_body("dog/imu")
+        assert entity == "dog"
+        assert on_body == pytest.approx([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+        # The lidar rides the head, which the neck moves: the head becomes an entity, its state sent from the next frame.
+        entity, on_body = backend.frame_on_body("dog/lidar")
+        assert entity != "dog"
+        frame = backend.frame()
+        named = {item.entity_id for item in frame.cbor_key_values}
+        head = backend.world.ids[entity]
+        assert head in named
+        assert head in {state.entity_id for state in frame.body_states}
+        with pytest.raises(KeyError):
+            backend.frame_on_body("dog/nowhere")
+        assert sim_protocol.GRAVITY in backend.world.snapshot()["entities"][0]
+    finally:
+        backend.close()

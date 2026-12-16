@@ -78,8 +78,8 @@
     },
     "dimos-sim2-imu": {
       "inputs": {
-        "dimos-sim2-view-sensor": [
-          "dimos-sim2-view-sensor"
+        "dimos-sim2-protocols": [
+          "dimos-sim2-protocols"
         ],
         "lib": [
           "lib"

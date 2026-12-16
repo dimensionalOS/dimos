@@ -40,5 +40,5 @@ dimos_module::messages!(
 pub mod mirror;
 pub mod motion;
 
-pub use mirror::{Entity, WorldMirror, WORLD};
+pub use mirror::{Entity, WorldMirror, GRAVITY, WORLD};
 pub use motion::{ImuReading, Motion};

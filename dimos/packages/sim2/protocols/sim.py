@@ -149,7 +149,12 @@ class WorldWriter:
                 effort=float(effort),
             )
         )
-        self._state.setdefault(self.ids[path], {})[_JOINT] = [position, velocity, effort]
+        # Plain floats, so a snapshot crosses to a native module (a numpy scalar is a Python-only type there).
+        self._state.setdefault(self.ids[path], {})[_JOINT] = [
+            float(position),
+            float(velocity),
+            float(effort),
+        ]
 
     def snapshot(self) -> dict[str, Any]:
         """The last frame's stamp and number, and each entity id to everything said about it so far."""
@@ -347,6 +352,8 @@ async def wall_ticks(rate_hz: float) -> AsyncIterator[float]:
 ODOM_FRAME = "odom_frame"
 # The key a world marks each robot's entity with.
 ROBOT = "robot"
+# The key a world announces its gravity under (world axes, m/s²), on its own entity.
+GRAVITY = "gravity"
 
 
 @dataclass(frozen=True)
@@ -486,6 +493,7 @@ class SimulatedWorldSpec(Spec, Protocol):
 
     def get_world_usd(self) -> str: ...
     def snapshot(self) -> dict[str, Any]: ...
+    def frame_on_body(self, frame: str) -> tuple[str, list[float]]: ...
 
 
 class SimulatedRobotSpec(HardwareSpec, Protocol):
@@ -501,6 +509,7 @@ class Backend(Protocol):
 
     def frame(self) -> WorldObservations: ...
     def snapshot(self) -> dict[str, Any]: ...
+    def frame_on_body(self, frame: str) -> tuple[str, list[float]]: ...
     def apply(self, actions: Sequence[Action]) -> None: ...
     def close(self) -> None: ...
 
@@ -569,6 +578,15 @@ class SimWorld(Module):
             raise self._failure
         assert self._backend is not None
         return self._backend.snapshot()
+
+    @rpc
+    def frame_on_body(self, frame: str) -> tuple[str, list[float]]:
+        """The entity whose body holds tf frame ``frame`` fixed, and where the frame sits on that body (x, y, z, qx, qy, qz, qw): a body state of the entity is then the frame's too."""
+        self._built.wait()
+        if self._failure is not None:
+            raise self._failure
+        assert self._backend is not None
+        return self._backend.frame_on_body(frame)
 
     def _build(self, world: UsdModel, simulated: list[SimulatedRobot]) -> Backend:
         raise NotImplementedError

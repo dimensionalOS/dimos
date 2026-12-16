@@ -31,6 +31,7 @@ from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObser
 from dimos.packages.sim2.modules.dimsim.scene import PURPOSES, is_guide, stage_bodies
 from dimos.packages.sim2.protocols.names import resolve
 from dimos.packages.sim2.protocols.sim import (
+    GRAVITY,
     ODOM_FRAME,
     REFUSED,
     ROBOT,
@@ -48,6 +49,8 @@ if TYPE_CHECKING:
 # The Deno world dimsim steps, shipped with this package.
 WORLD_DIR = Path(__file__).parent / "world"
 STILL = (0.0,) * 6
+# world.ts's GRAVITY, which pulls along -z.
+WORLD_GRAVITY = (0.0, 0.0, -9.81)
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,13 @@ class DimSimBackend:
     def snapshot(self) -> dict[str, Any]:
         with self._frame_lock:
             return self.world.snapshot()
+
+    def frame_on_body(self, frame: str) -> tuple[str, list[float]]:
+        """None: a robot here moves by servos off a still root, so no body state it sends holds a frame on the robot fixed."""
+        raise ValueError(
+            f"dimsim holds no frame fixed on a body it reports, {frame!r} included: its robots move by "
+            "servos off their root; run a sensor that needs one on the mujoco world"
+        )
 
     def step(self) -> WorldObservations:
         """Catch the world up to real time (times ``speed``), at most ``max_burst_steps`` at once."""
@@ -243,7 +253,7 @@ class DimSimBackend:
     def _announce(self) -> None:
         """Name every entity once; a listener that missed it asks the world for its ``snapshot()``."""
         world = self.world
-        world.add("world", backend="dimsim")
+        world.add("world", backend="dimsim", **{GRAVITY: list(WORLD_GRAVITY)})
         for robot in self._robots:
             announced = {} if robot.odom_frame is None else {ODOM_FRAME: robot.odom_frame}
             world.add(robot.robot_id, **{ROBOT: True}, **announced)

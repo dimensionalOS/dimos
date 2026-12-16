@@ -198,3 +198,33 @@ def test_a_mirror_caught_up_from_a_snapshot_never_moves_back_to_older_frames() -
         assert box is not None and box.pose is not None
         assert (mirror.frame, box.pose[0]) == (second.frame, 2.0)
     assert mirror.ts == second.ts
+
+
+def test_a_snapshot_of_a_jointed_robot_crosses_to_a_native_rpc_as_plain_cbor() -> None:
+    import cbor2
+    import numpy as np
+
+    from dimos.protocol.encode.cbor import TAG_TUPLE, encode
+
+    writer = WorldWriter()
+    writer.add("world", **{sim_protocol.GRAVITY: [0.0, 0.0, -9.81]})
+    writer.add("dog", **{sim_protocol.ROBOT: True})
+    writer.add("dog/neck")
+    # MuJoCo hands over numpy scalars, which Python's encoder tags as numpy and Rust cannot read.
+    writer.body_state("dog", np.array([0, 0, 1, 0, 0, 0, 1.0]), np.zeros(6), np.zeros(6))
+    writer.joint("dog/neck", np.float64(0.5), np.float64(0.1), np.float64(0.0))
+    writer.end_frame(1.0)
+
+    def python_only_tags(value: object) -> list[int]:
+        if isinstance(value, cbor2.CBORTag):
+            own = [] if value.tag == TAG_TUPLE else [value.tag]
+            return own + python_only_tags(value.value)
+        if isinstance(value, dict):
+            return [t for k, v in value.items() for t in python_only_tags(k) + python_only_tags(v)]
+        if isinstance(value, (list, tuple)):
+            return [t for item in value for t in python_only_tags(item)]
+        return []
+
+    # The args a native rpc receives: (args, kwargs), as a stub forwards them.
+    sent = cbor2.loads(encode(((writer.snapshot(), "dog", [0.0] * 7, "dog/imu"), {})))
+    assert python_only_tags(sent) == []

@@ -27,6 +27,7 @@ from dimos.packages.sim2.protocols.drives import usd_with_mjc_servos
 from dimos.packages.sim2.protocols.names import resolve, resolved, short_names
 from dimos.packages.sim2.protocols.scene import usd_layer
 from dimos.packages.sim2.protocols.sim import (
+    GRAVITY,
     ODOM_FRAME,
     REFUSED,
     ROBOT,
@@ -83,6 +84,9 @@ class MujocoBackend:
         self._sent: dict[str, np.ndarray] = {}
         self._sent_joints: dict[str, np.ndarray] = {}
         self._refusals: list[tuple[str, str]] = []
+        # The links (bodies a joint moves) a sensor rides, which the world reports as entities: asked for, and announced.
+        self._links_asked: dict[str, int] = {}
+        self._links: dict[str, int] = {}
         self._servo_lookup: dict[tuple[str, tuple[str, ...]], tuple[np.ndarray, np.ndarray]] = {}
         # Set on the first step, which rebases.
         self._started: float
@@ -126,6 +130,40 @@ class MujocoBackend:
 
     def snapshot(self) -> dict[str, Any]:
         return self.world.snapshot()
+
+    def frame_on_body(self, frame: str) -> tuple[str, list[float]]:
+        """The entity whose body holds tf frame ``frame`` (a body or site) fixed, and where the frame sits on that body (x, y, z, qx, qy, qz, qw): an entity's root, or the link a joint moves it on, which the world then reports as an entity of its own. Read from the model alone, so a stepping world is not read mid-step."""
+        model = self.model
+        bodies = [model.body(b).name for b in range(model.nbody)]
+        sites = [model.site(s).name for s in range(model.nsite)]
+        position, quat = np.zeros(3), np.array([1.0, 0.0, 0.0, 0.0])
+        if (name := resolved(bodies, frame)) is not None:
+            body = model.body(name).id
+        elif (name := resolved(sites, frame)) is not None:
+            site = model.site(name).id
+            body = int(model.site_bodyid[site])
+            position, quat = model.site_pos[site].copy(), model.site_quat[site].copy()
+        else:
+            raise KeyError(f"no body or site of this world is the frame {frame!r}")
+        entities = {root: entity for entity, root in self._roots.items()}
+        # Up through the bodies welded to the one carrying it, to an entity's root or the first link a joint moves.
+        while body not in entities and model.body_jntnum[body] == 0:
+            if body == 0:
+                raise KeyError(f"{frame!r} is fixed to the world, on no body that moves")
+            moved, turned = np.zeros(3), np.zeros(4)
+            mujoco.mju_rotVecQuat(moved, position, model.body_quat[body])
+            mujoco.mju_mulQuat(turned, model.body_quat[body], quat)
+            position, quat = model.body_pos[body] + moved, turned
+            body = int(model.body_parentid[body])
+        on_body = [*map(float, position), *_xyzw(quat)]
+        if body in entities:
+            return entities[body], on_body
+        link = model.body(body).name
+        if link in self.world.ids and link not in self._links:
+            raise ValueError(f"{frame!r} rides {link!r}, which already names another entity")
+        with self._lock:
+            self._links_asked[link] = body
+        return link, on_body
 
     def close(self) -> None:
         """Nothing to release: the world lives in this process."""
@@ -272,15 +310,7 @@ class MujocoBackend:
         # Body accelerations (cacc), which stepping leaves uncomputed.
         mujoco.mj_rnePostConstraint(model, data)
         for name, body in self._roots.items():
-            pose = np.array([*data.xpos[body], *_xyzw(data.xquat[body])])
-            velocity, acceleration = _motion(model, data, body)
-            # A body is sent when it moved or its velocity changed, so the last one sent of a body that stopped is still.
-            state = np.concatenate([pose, velocity])
-            sent = self._sent.get(name)
-            # Not np.allclose: its overhead, per entity every step, was a sixth of the physics loop.
-            if sent is None or np.abs(sent - state).max() > self._resend_tolerance:
-                world.body_state(name, pose.tolist(), velocity.tolist(), acceleration.tolist())
-                self._sent[name] = state
+            self._send_body(name, body)
             joints, joint_names = self._joints[name]
             if joints:
                 rows = np.column_stack(
@@ -295,15 +325,40 @@ class MujocoBackend:
                     for joint_name, (q, dq, effort) in zip(joint_names, rows, strict=True):
                         world.joint(f"{name}/{joint_name}", q, dq, effort)
                     self._sent_joints[name] = rows
+        with self._lock:
+            asked = {
+                link: body for link, body in self._links_asked.items() if link not in self._links
+            }
+        for link in asked:
+            world.add(link)
+        self._links.update(asked)
+        for link, body in self._links.items():
+            self._send_body(link, body)
         for target, reason in self._refusals:
             world.set(target if target in world.ids else "world", REFUSED, {"reason": reason})
         self._refusals.clear()
         return world.end_frame(float(data.time))
 
+    def _send_body(self, name: str, body: int) -> None:
+        """A body's state, sent when it moved or its velocity changed, so the last one sent of a body that stopped is still."""
+        data = self.data
+        pose = np.array([*data.xpos[body], *_xyzw(data.xquat[body])])
+        velocity, acceleration = _motion(self.model, data, body)
+        state = np.concatenate([pose, velocity])
+        sent = self._sent.get(name)
+        # Not np.allclose: its overhead, per entity every step, was a sixth of the physics loop.
+        if sent is None or np.abs(sent - state).max() > self._resend_tolerance:
+            self.world.body_state(name, pose.tolist(), velocity.tolist(), acceleration.tolist())
+            self._sent[name] = state
+
     def _announce(self) -> None:
         """Name every entity once; a listener that missed it asks the world for ``snapshot()``."""
         world = self.world
-        world.add("world", backend="mujoco")
+        world.add(
+            "world",
+            backend="mujoco",
+            **{GRAVITY: self.model.opt.gravity.tolist()},
+        )
         for name in self._roots:
             robot = self._robots.get(name)
             announced: dict[str, bool | str] = {} if robot is None else {ROBOT: True}

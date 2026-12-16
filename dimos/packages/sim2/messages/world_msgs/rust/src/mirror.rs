@@ -17,9 +17,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ciborium::Value;
+use dimos_module::nalgebra::{Isometry3, Vector3};
 
 use crate::lcm_msgs::world_msgs::WorldObservations;
-use crate::motion::Motion;
+use crate::motion::{ImuReading, Motion};
 
 /// The world's own entity id.
 pub const WORLD: i64 = 0;
@@ -27,6 +28,8 @@ pub const WORLD: i64 = 0;
 const PATH: &str = "path";
 const BODY: &str = "_body";
 const JOINT: &str = "_joint";
+/// The CBOR key the world announces its gravity under (world axes, m/s²), on its own entity: GRAVITY in protocols/sim.py.
+pub const GRAVITY: &str = "gravity";
 
 /// What the world has said about one entity, and the frame it last said it in.
 #[derive(Debug, Clone, Default)]
@@ -144,6 +147,30 @@ impl WorldMirror {
 
     pub fn entity_by_id(&self, id: i64) -> Option<&Entity> {
         self.entities.get(&id)
+    }
+
+    /// Every entity it holds, by id, the ones not yet named included.
+    pub fn entities(&self) -> impl Iterator<Item = (i64, &Entity)> {
+        self.entities.iter().map(|(id, entity)| (*id, entity))
+    }
+
+    /// The gravity the world announced, world axes.
+    pub fn gravity(&self) -> Option<Vector3<f64>> {
+        let said = self.entity_by_id(WORLD)?.cbor.get(GRAVITY)?;
+        floats::<3>(said).ok().map(Vector3::from)
+    }
+
+    /// How a frame fixed at `on_body` on `entity`'s body moves, once the world has moved that body.
+    pub fn frame_motion(&self, entity: &str, on_body: &Isometry3<f64>) -> Option<Motion> {
+        Some(self.entity(entity)?.motion.as_ref()?.fixed_at(on_body))
+    }
+
+    /// What an IMU fixed at `on_body` on `entity`'s body reads, in the world's gravity; `SimulatedWorldSpec.frame_on_body(frame)` gives the entity and `on_body` of a tf frame.
+    pub fn imu_reading(&self, entity: &str, on_body: &Isometry3<f64>) -> Option<ImuReading> {
+        Some(
+            self.frame_motion(entity, on_body)?
+                .imu_reading(&self.gravity()?),
+        )
     }
 
     fn touched(&mut self, id: i64, frame: i64) -> &mut Entity {
