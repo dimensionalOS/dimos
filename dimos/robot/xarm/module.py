@@ -59,7 +59,7 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     stale_after_s: float = 0.1
     # The gripper joint's angle when closed (rad); None reads it from the USD's joint limit.
     gripper_closed_rad: float | None = None
-    # How far a joint target may be from where the joint is, in seconds at max_joint_speed.
+    # How far a joint target may be from where the joint is, in seconds at max_joint_speed; raise it for a planner that sends sparser targets.
     jump_limit_s: float = 0.1
     # The arm joints' top speed (rad/s); None reads the slowest arm joint's limit from the USD. Lower it to tighten the jump check.
     max_joint_speed: float | None = None
@@ -70,7 +70,7 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     # The arm joints' names on the graph, base to tip, and the gripper joint's: start() fills them in from the USD once the namespace is known.
     arm_joints: list[str] = []
     gripper_joint: str = ""
-    # How long the arm keeps a joint speed without a newer one before it stops by itself.
+    # How long the arm keeps a joint speed without a newer one before it stops by itself; raise it if speeds arrive late on a laggy link, lower it to stop sooner.
     velocity_hold_s: float = 0.2
 
     @model_validator(mode="after")
@@ -121,14 +121,14 @@ def _slowest_joint_speed(usd: str, names: tuple[str, ...]) -> float:
     return min(limits)
 
 
-class XArm6Config(XArmConfig, NativeModuleConfig):
+class XArm6Config(XArmConfig):
     source_dir: str | None = "packages/xarm/modules/xarm6_driver"
     build_command: str | None = "nix build -L path:."
     executable: str = "result/bin/xarm6_native"
     usd: UsdModel = UsdModel.from_file(_ASSETS / "xarm6.usda")
 
 
-class XArm7Config(XArmConfig, NativeModuleConfig):
+class XArm7Config(XArmConfig):
     source_dir: str | None = "packages/xarm/modules/xarm7_driver"
     build_command: str | None = "nix build -L path:."
     executable: str = "result/bin/xarm7_native"

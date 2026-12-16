@@ -253,8 +253,8 @@ impl Arm {
         self.motion("vc_set_joint_velocity", reg::VC_SET_JOINTV, &params)
     }
 
-    /// Every joint's position, speed and torque: get_joint_states.
-    pub fn joint_states(&mut self) -> Result<JointStates, ArmError> {
+    /// Every joint's position (rad): get_joint_states, which answers positions, speeds and torques.
+    pub fn joint_positions(&mut self) -> Result<Vec<f64>, ArmError> {
         let reply = self.call(
             "get_joint_states",
             reg::GET_JOINT_POS,
@@ -262,23 +262,14 @@ impl Arm {
             self.timeouts.reply,
         )?;
         let values = protocol::read_f32s(&reply.data);
-        let mut kinds = values
-            .as_chunks::<JOINT_SLOTS>()
-            .0
-            .iter()
-            .map(|kind| kind.to_vec());
-        match (kinds.next(), kinds.next(), kinds.next()) {
-            (Some(position), Some(velocity), Some(effort)) => Ok(JointStates {
-                position,
-                velocity,
-                effort,
-            }),
-            _ => Err(ArmError::Refused(format!(
+        if values.len() < 3 * JOINT_SLOTS {
+            return Err(ArmError::Refused(format!(
                 "get_joint_states: {} values, expected {}",
                 values.len(),
                 3 * JOINT_SLOTS
-            ))),
+            )));
         }
+        Ok(values[..JOINT_SLOTS].to_vec())
     }
 
     /// The tool port's baud rate.

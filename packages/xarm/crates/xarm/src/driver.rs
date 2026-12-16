@@ -63,7 +63,7 @@ pub struct Reading {
     pub gripper: Option<f64>,
 }
 
-/// Where readings and refusals go.
+/// Where readings go.
 pub trait Sink {
     fn reading(&mut self, reading: &Reading) -> bool;
 }
@@ -271,15 +271,13 @@ impl Driver {
         self.codes(report.error, report.warning);
     }
 
-    /// Read the joints once, cut to this arm's.
-    fn measure(&mut self) -> Result<JointStates, ArmError> {
-        let mut joints = self.arm.joint_states()?;
-        joints.position.truncate(self.dof);
-        joints.velocity.truncate(self.dof);
-        joints.effort.truncate(self.dof);
-        self.measured.clone_from(&joints.position);
+    /// Read where the joints are once, cut to this arm's.
+    fn measure(&mut self) -> Result<(), ArmError> {
+        let mut position = self.arm.joint_positions()?;
+        position.truncate(self.dof);
+        self.measured = position;
         self.measured_at = Instant::now();
-        Ok(joints)
+        Ok(())
     }
 
     /// Turn an error the last reply flagged into a fault, and log a new warning.
