@@ -82,7 +82,11 @@ def test_rerun_bridge_forwards_bridge_and_global_options(
 def test_dimcode_is_dimos_agent(monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture) -> None:
     forward = mocker.patch("dimos.cli.commands.agent._exec_node")
     monkeypatch.setattr(sys, "argv", ["dimcode", "run", "--json", "hello"])
-    entry = next(e for e in distribution("dimos").entry_points if e.name == "dimcode")
+    entry = next(
+        entry_point
+        for entry_point in distribution("dimos").entry_points
+        if entry_point.name == "dimcode"
+    )
 
     with pytest.raises(SystemExit) as exited:
         entry.load()()
