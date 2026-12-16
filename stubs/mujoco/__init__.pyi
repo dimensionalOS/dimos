@@ -187,7 +187,6 @@ class mjtTexture:
     mjTEXTURE_SKYBOX: int
 
 class mjtColorSpace:
-    mjCOLORSPACE_AUTO: int
     mjCOLORSPACE_LINEAR: int
     mjCOLORSPACE_SRGB: int
 
