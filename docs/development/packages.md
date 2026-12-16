@@ -81,7 +81,8 @@ path. An older package keeps the root it has today, such as `dimos/robot/unitree
 
 New code goes below a folder named after what it defines (rule 13). The
 [role folder check](/dimos/codebase_checks/test_role_folders.py) fails a file that defines
-one of these anywhere else.
+one of these anywhere else. Run it with
+`uv run pytest dimos/codebase_checks/test_role_folders.py`.
 
 | What a file defines | Folder | What counts |
 |---|---|---|
@@ -95,9 +96,11 @@ below its own folder, such as `dimos/mapping/modules/`. A package with parts of 
 keep them per part, as the arms do with `dimos/robot/manipulators/xarm/blueprints/`.
 
 - Helpers, algorithms and types have no role folder. They sit wherever the package wants.
-- A test sits next to the code it tests. The check does not read test files.
-- The check skips what the generator skips, such as test helpers and the framework classes
-  below `dimos/core/`.
+- A test sits next to the code it tests. A module class or a Spec protocol in a test file
+  does not count. A blueprint at module level of a test file does, because the generator
+  lists it.
+- A module class in a test helper or below `dimos/core/`, where the framework classes are,
+  does not count. The generator does not list it.
 - `msgs/` holds generated classes, so the check has nothing to read there.
 
 Files that are older than the rule stay where they are. The
