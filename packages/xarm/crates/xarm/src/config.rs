@@ -28,7 +28,7 @@ pub struct Config {
     pub ip: String,
     #[validate(range(exclusive_min = 0.0))]
     pub connect_timeout_s: f64,
-    /// How long to wait for the controller to answer a request.
+    /// How long to wait for the controller to answer a request, or for its next pushed report.
     #[validate(range(exclusive_min = 0.0))]
     pub reply_timeout_s: f64,
     /// How long to wait for the motors to turn on.

@@ -49,7 +49,7 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     ip: str
     # How long to wait for the controller to accept the connection; raise it on a slow link.
     connect_timeout_s: float = 5.0
-    # How long to wait for the controller to answer a request: UFACTORY's SDK waits 2 s.
+    # How long to wait for the controller to answer a request, or for its next pushed report before the arm counts as lost: UFACTORY's SDK waits 2 s.
     reply_timeout_s: float = 2.0
     # Turning the motors on answers slower: the SDK waits 5 s for it.
     enable_timeout_s: float = 5.0
