@@ -248,9 +248,8 @@ class Go2WebRtcSim(ViewSensor):
         info = self._camera_info()
         fovy = math.degrees(2 * math.atan(info.height / 2 / info.K[4]))
         mount = SensorMount("camera", camera, "go2_front_camera", fovy)
-        # The world it views is composed once the sim runs, which its first tick says.
-        async for _ in self._world.ticks(config.camera_rate_hz):
-            break
+        # The world it views is composed once the sim runs, which its first frame says.
+        await self._world.ready()
         view = await asyncio.to_thread(self.open_view, mount, config.render)
         raycaster = view.raycaster(
             config.l1.geom_groups, mounted_at=l1, blind_to_robots=(self.namespace,)

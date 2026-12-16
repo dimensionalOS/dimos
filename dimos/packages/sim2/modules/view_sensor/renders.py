@@ -49,6 +49,8 @@ class RenderQuality:
     headlight: bool | None = None
     # Nothing nearer the lens than this many meters is drawn; MuJoCo's default (vis.map.znear) scales with the scene's size, ~16 cm in a room.
     near: float = 0.01
+    # A sun (DistantLight) shines this many times its USD irradiance, as Blender 5.1 renders one (measured); another renderer to match may need another.
+    sun_strength: float = 4.0
 
     def apply_to_model(self, model: mujoco.MjModel) -> None:
         """Set the knobs a GL context reads from the model when it is made."""

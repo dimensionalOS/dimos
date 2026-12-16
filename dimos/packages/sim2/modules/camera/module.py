@@ -128,9 +128,8 @@ class SimCamera(ViewSensor, perception.Camera):
     async def _capture(self) -> None:
         config, optical = self.config, self.optical_frame_id
         lens = self.lens()
-        # The world it views is composed once the sim runs, which its first tick says.
-        async for _ in self._world.ticks(config.rate_hz):
-            break
+        # The world it views is composed once the sim runs, which its first frame says.
+        await self._world.ready()
         mount = SensorMount("camera", optical, optical, config.fovy)
         view = await asyncio.to_thread(self.open_view, mount, config.render)
         drawers = [view.twin() for _ in range(config.views)]

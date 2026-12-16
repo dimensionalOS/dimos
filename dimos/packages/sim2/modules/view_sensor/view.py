@@ -64,7 +64,7 @@ class MujocoView:
         # Only a camera draws the world, and decoding a scene's textures can take gigabytes a view.
         self._draws = mount is None or mount.kind == "camera"
         if stage is not None:
-            apply_lights(spec, Path(scene))
+            apply_lights(spec, Path(scene), quality)
         if not self._draws:
             # Every texture one blank pixel, for a view that never renders; deleting them takes ~14 ms each.
             for texture in spec.textures:

@@ -22,12 +22,13 @@ import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 
-def apply_lights(spec: mujoco.MjSpec, scene: Path) -> int:
+def apply_lights(spec: mujoco.MjSpec, scene: Path, quality: RenderQuality = RenderQuality()) -> int:
     """Light `spec` with the lights its stage authors; the number of MuJoCo lights added."""
     from dimos.utils.usd_utils.pxr import load_pxr
 
@@ -68,7 +69,7 @@ def apply_lights(spec: mujoco.MjSpec, scene: Path) -> int:
             # USD matrices are row-vector, so a direction maps through the upper 3x3 from the left.
             direction = np.array([0.0, 0.0, -1.0]) @ to_world[:3, :3]
             direction /= np.linalg.norm(direction)
-            irradiance = _sun_irradiance(UsdLux, prim, radiance) / math.pi
+            irradiance = _sun_irradiance(UsdLux, prim, radiance * quality.sun_strength) / math.pi
             spec.worldbody.add_light(
                 name=name,
                 type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
@@ -245,21 +246,19 @@ def _linear_image(path: Path) -> NDArray[np.float32] | None:
 
 
 def _sun_irradiance(UsdLux: Any, prim: Any, radiance: NDArray[np.float64]) -> NDArray[np.float64]:
-    """A DistantLight's irradiance as Blender 5.1 imports and renders it, so a Lambert surface sends back a·E/π."""
+    """A DistantLight's irradiance from its (strength-scaled) radiance, so a Lambert surface sends back a·E/π."""
     light = UsdLux.DistantLight(prim)
-    # Measured in Blender 5.1: strength 4·I; unnormalized, that is the radiance of a disc of half-angle inputs:angle, so times π·sin²(angle).
-    if _value(light.GetNormalizeAttr(), False):
-        return 4.0 * radiance
-    half_angle = math.radians(_value(light.GetAngleAttr(), 0.53))
-    return 4.0 * radiance * math.pi * math.sin(half_angle) ** 2
+    # Unnormalized, a sun is a disc of half-angle inputs:angle of that radiance, so times π·sin²(angle).
+    if light.GetNormalizeAttr().Get():
+        return radiance
+    half_angle = math.radians(light.GetAngleAttr().Get())
+    return radiance * math.pi * math.sin(half_angle) ** 2
 
 
 def _radiance(UsdLux: Any, light: Any) -> NDArray[np.float64]:
     color = np.array(_value(light.GetColorAttr(), (1.0, 1.0, 1.0)), dtype=float)
     if _value(light.GetEnableColorTemperatureAttr(), False):
-        color *= np.array(
-            UsdLux.BlackbodyTemperatureAsRgb(_value(light.GetColorTemperatureAttr(), 6500.0))
-        )
+        color *= np.array(UsdLux.BlackbodyTemperatureAsRgb(light.GetColorTemperatureAttr().Get()))
     intensity = _value(light.GetIntensityAttr(), 1.0)
     radiance: NDArray[np.float64] = color * intensity * 2.0 ** _value(light.GetExposureAttr(), 0.0)
     return radiance
