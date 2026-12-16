@@ -14,7 +14,9 @@
 
 """Finding and validating the dimos a live eval case drives."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
+import json
+from pathlib import Path
 import subprocess
 import time
 
@@ -30,8 +32,22 @@ def attached_mcp_url() -> str:
     return (runs[-1].mcp_url or "") if runs else ""
 
 
+def launch_error(report: Path | None) -> str:
+    """The exception ``dimos run`` reported before it exited, as ``Type: message``.
+
+    Empty when it reported none: it was killed, or it exited without an exception.
+    """
+    if report is None:
+        return ""
+    try:
+        error = json.loads(report.read_text())
+    except (OSError, ValueError):
+        return ""
+    return f"{error['type']}: {error['message']}"
+
+
 def launched_run(
-    process: subprocess.Popen[bytes], deadline: float, output: Callable[[], str] = str
+    process: subprocess.Popen[bytes], deadline: float, error_report: Path | None = None
 ) -> RunEntry:
     """The run entry a launched ``dimos run`` registered for itself.
 
@@ -43,10 +59,10 @@ def launched_run(
         if entry is not None:
             return entry
         if process.poll() is not None:
-            reason = output()
+            error = launch_error(error_report)
             raise RuntimeError(
                 f"dimos exited with code {process.returncode} before registering its run"
-                + (f":\n{reason}" if reason else "")
+                + (f": {error}" if error else "")
             )
         if time.monotonic() >= deadline:
             raise TimeoutError("dimos did not register its run before the launch deadline")

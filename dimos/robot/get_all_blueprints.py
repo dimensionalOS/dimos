@@ -106,7 +106,7 @@ def _fail_or_exit(name: str, candidates: list[str]) -> NoReturn:
         typer.echo("Did you mean one of these?", err=True)
         for s in suggestions:
             typer.echo(f"  {s}", err=True)
-    raise typer.Exit(1)
+    raise typer.Exit(1) from ValueError(f"Unknown blueprint or module: {name}")
 
 
 def _exit_with_error(message: str) -> NoReturn:

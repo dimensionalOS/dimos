@@ -25,11 +25,12 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import tempfile
 import time
 from typing import TYPE_CHECKING, Any, cast
 
 from dimos.agents.mcp.mcp_adapter import McpAdapter
-from dimos.constants import RECORDINGS_DIR
+from dimos.constants import LAUNCH_ERROR_FILE, RECORDINGS_DIR
 from dimos.core.run_registry import list_runs
 from dimos.e2e_tests.dimos_cli_call import DimosCliCall
 from dimos.evals.constants import MCP_SERVER, RAW_ENDPOINT
@@ -165,7 +166,6 @@ class LiveEnvironment(Environment):
         if not self.config.attach:
             modules = self._launch_modules(modules, requires_mcp)
             proc = DimosCliCall()
-            proc.keep_output = True
             self.configure_launch(proc)
             proc.extra_env.update(self._module_env)
             proc.global_args.append("--record")
@@ -174,11 +174,17 @@ class LiveEnvironment(Environment):
                 self._raw_endpoint = f"tcp/127.0.0.1:{_free_port()}"  # one bridge per run
                 proc.extra_env["RAWROBOTBRIDGE__ENDPOINT"] = self._raw_endpoint
             proc.demo_args = ["run", *self.config.blueprint, *modules, *disabled]
+            # dimos run writes the exception that ends it here, so a failed launch says why.
+            handle, name = tempfile.mkstemp(prefix="dimos-launch-error-", suffix=".json")
+            os.close(handle)
+            error_report = Path(name)
+            self._resources.callback(error_report.unlink, missing_ok=True)
+            proc.extra_env[LAUNCH_ERROR_FILE] = name
             self._resources.callback(self._stop_process, proc)
             proc.start()
             assert proc.process is not None
             pid = proc.process.pid
-            entry = launched_run(proc.process, deadline, proc.output)
+            entry = launched_run(proc.process, deadline, error_report)
             if MCP_SERVER in (*self.config.blueprint, *modules) and entry.mcp_url is None:
                 raise RuntimeError(f"dimos run {entry.run_id} has no McpServer in its blueprint")
             mcp_url = entry.mcp_url or ""

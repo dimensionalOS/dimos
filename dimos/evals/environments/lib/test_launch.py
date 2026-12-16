@@ -12,18 +12,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 from pathlib import Path
 import time
 from types import SimpleNamespace
+from typing import Any
 import uuid
 
 import pytest
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.run_registry import RunEntry
-from dimos.e2e_tests.dimos_cli_call import MAX_REPORTED_LINES, DimosCliCall
-from dimos.evals.environments.lib.launch import launched_mcp_url, launched_run, wait_connectable
+from dimos.evals.environments.lib.launch import (
+    launch_error,
+    launched_mcp_url,
+    launched_run,
+    wait_connectable,
+)
 
 
 def _entry(run_id: str, pid: int, mcp_url: str | None) -> RunEntry:
@@ -103,118 +109,43 @@ def test_wait_connectable_fails_when_dimos_exits_or_the_deadline_passes(mocker) 
         wait_connectable(time.monotonic())
 
 
-# What `dimos run` prints for each way a launch exits early, and the line that is the reason.
-LAUNCH_FAILURES = {
-    "missing module reference": (
-        "Starting DimOS\nTraceback (most recent call last):\n"
-        '  File "module_coordinator.py", line 1302, in _resolve_single_ref\n'
-        '    raise Exception(_ref_msg(m, module_ref, s, "No module met that spec."))\n'
-        "Exception: LeRobotPolicyModule has a module reference. No module met that spec.",
-        "Exception: LeRobotPolicyModule has a module reference. No module met that spec.",
-    ),
-    "invalid module setting": (
-        "Starting DimOS\nError: Invalid blueprint configuration: xarmconnection.ip: Field required",
-        "Error: Invalid blueprint configuration: xarmconnection.ip: Field required",
-    ),
-    "missing dependency": (
-        "Starting DimOS\nError: xArm vendor SDK unavailable: No module named 'xarm'.",
-        "Error: xArm vendor SDK unavailable: No module named 'xarm'.",
-    ),
-    "unknown blueprint": (
-        "Starting DimOS\nUnknown blueprint or module: no-such-blueprint\n"
-        "Did you mean one of these?\n  go2-coordinator\n  unitree-go2-security\n  voice-input\n"
-        "  flow-base-coordinator\n  demo-pico-body-tracking",
-        "Unknown blueprint or module: no-such-blueprint",
-    ),
-    "two types on one stream": (
-        "Starting DimOS\nTraceback (most recent call last):\n"
-        "ValueError: Blueprint cannot start because there are conflicting streams.\n"
-        "    - 'color_image' has conflicting types. Image in Camera, JointState in Picky",
-        "ValueError: Blueprint cannot start because there are conflicting streams.",
-    ),
-    "reason followed by blank lines": (
-        "Error: no route to robot\n\n\n",
-        "Error: no route to robot",
-    ),
-}
+def _report_path(tmp_path: Path) -> Path:
+    # Not in tmp_path itself: the fixture above makes that the run registry, which clears it.
+    folder = tmp_path / "launch"
+    folder.mkdir()
+    return folder / "error.json"
 
 
-def _failed_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, printed: str) -> str:
-    (tmp_path / "printed").write_text(printed)
-    fake = tmp_path / "dimos"
-    fake.write_text(f"#!/bin/sh\ncat {tmp_path / 'printed'} >&2\nexit 1\n")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    call = DimosCliCall()
-    call.keep_output = True
-    call.demo_args = ["run", "anything"]
-    call.start()
-    try:
-        assert call.process is not None
-        call.process.wait(timeout=10)
-        with pytest.raises(RuntimeError) as raised:
-            launched_run(call.process, time.monotonic() + 5, call.output)
-    finally:
-        call.stop()
-        assert call.output_path is not None and call.output_path.exists()  # kept: it failed
-        call.output_path.unlink()
-    return str(raised.value)
+def _exited(code: int) -> Any:
+    return SimpleNamespace(pid=-1, poll=lambda: code, returncode=code)
 
 
-@pytest.mark.parametrize(("printed", "reason"), LAUNCH_FAILURES.values(), ids=LAUNCH_FAILURES)
-def test_a_launch_that_exits_early_reports_everything_it_printed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, printed: str, reason: str
-) -> None:
-    error = _failed_launch(tmp_path, monkeypatch, printed)
+def test_a_launch_that_exits_early_raises_the_exception_dimos_reported(tmp_path: Path) -> None:
+    report = _report_path(tmp_path)
+    report.write_text(json.dumps({"type": "ValueError", "message": "conflicting streams"}))
 
-    head, *reported, log = error.splitlines()
-    assert head == "dimos exited with code 1 before registering its run:"
-    assert reported == printed.splitlines()
-    assert reason in reported
-    assert log.startswith("full output: ")
+    with pytest.raises(RuntimeError) as raised:
+        launched_run(_exited(1), time.monotonic() + 5, report)
 
-
-def test_a_launch_that_prints_nothing_reports_only_the_exit_code(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert _failed_launch(tmp_path, monkeypatch, "") == (
-        "dimos exited with code 1 before registering its run"
+    assert str(raised.value) == (
+        "dimos exited with code 1 before registering its run: ValueError: conflicting streams"
     )
 
 
-def test_a_reason_far_from_the_end_is_still_reported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("written", [None, "", "not json"], ids=["no file", "empty", "torn"])
+def test_a_launch_that_reported_nothing_raises_only_the_exit_code(
+    tmp_path: Path, written: str | None
 ) -> None:
-    printed = "\n".join(["Error: the reason", *(f"shutdown line {n}" for n in range(150))])
+    report = _report_path(tmp_path)
+    if written is not None:
+        report.write_text(written)
 
-    assert "Error: the reason" in _failed_launch(tmp_path, monkeypatch, printed).splitlines()
-
-
-def test_a_very_long_log_is_cut_and_says_where_the_rest_is(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    printed = "\n".join(f"line {number}" for number in range(MAX_REPORTED_LINES + 30))
-
-    _, cut, *reported, log = _failed_launch(tmp_path, monkeypatch, printed).splitlines()
-
-    assert cut == "... 30 earlier lines are in the log ..."
-    assert reported == [f"line {number}" for number in range(30, MAX_REPORTED_LINES + 30)]
-    assert log.startswith("full output: ")
+    assert launch_error(report) == ""
+    with pytest.raises(RuntimeError) as raised:
+        launched_run(_exited(-9), time.monotonic() + 5, report)
+    assert str(raised.value) == "dimos exited with code -9 before registering its run"
 
 
-def test_the_log_of_a_launch_we_stopped_is_removed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = tmp_path / "dimos"
-    fake.write_text("#!/bin/sh\necho up\nexec sleep 30\n")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    call = DimosCliCall()
-    call.keep_output = True
-    call.demo_args = ["run", "anything"]
-    call.start()
-    log = call.output_path
-    assert log is not None
-    call.stop()
-
-    assert not log.exists()
+def test_a_launcher_that_asked_for_no_report_gets_the_exit_code() -> None:
+    with pytest.raises(RuntimeError, match="^dimos exited with code 2 before registering its run$"):
+        launched_run(_exited(2), time.monotonic() + 5)

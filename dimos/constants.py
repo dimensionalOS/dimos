@@ -88,3 +88,6 @@ CODEC_LIBS = {
     "bz2": ("bz2", ".bz2"),
     "xz": ("lzma", ".xz"),
 }
+
+# A launcher sets this to a file path; ``dimos run`` writes the exception that ends it there.
+LAUNCH_ERROR_FILE = "DIMOS_LAUNCH_ERROR_FILE"
