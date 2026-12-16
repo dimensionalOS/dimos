@@ -36,7 +36,6 @@ from typing import Any
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.constants import DENIED
-from dimos.evals.preflight import check_wiring, compose, unmet
 from dimos.evals.types import (
     EvalCase,
     EvalResult,
@@ -62,27 +61,24 @@ class RunSummary:
     mean_score: float
     pass_rate: float
     errors: int
-    skipped: int
     duration_s: float
     cost_usd: float | None
 
 
 def summarize(results: Sequence[EvalResult]) -> RunSummary:
-    """Score the cases that ran. ``n``, ``errors`` and ``skipped`` still count the whole suite.
+    """Score the cases that ran. ``n`` and ``errors`` still count the whole suite.
 
     Preflight and other ``error`` rows are infrastructure, not a model judgment, so
-    they stay out of ``mean_score`` / ``pass_rate``, as do cases this machine cannot run.
-    A run of only errors scores 0.
+    they stay out of ``mean_score`` / ``pass_rate``. A run of only errors scores 0.
     """
     n = len(results)
-    judged = [result for result in results if not result.error and not result.skipped]
+    judged = [r for r in results if not r.error]
     k = len(judged)
     return RunSummary(
         n=n,
         mean_score=sum(r.score for r in judged) / k if k else 0.0,
         pass_rate=sum(r.passed for r in judged) / k if k else 0.0,
-        errors=sum(bool(result.error) for result in results),
-        skipped=sum(bool(result.skipped) for result in results),
+        errors=n - k,
         duration_s=sum(r.duration_s for r in results),
         cost_usd=total_cost(r.cost_usd for r in results),
     )
@@ -130,11 +126,8 @@ class EvalRunner(Configurable):
         results: dict[str, EvalResult] = {}
         runnable: list[EvalCase] = []
         for case in selected:
-            skipped, error = self._preflight(case, agent)
-            if skipped:
-                logger.warning("case skipped", case=case.id, missing=skipped)
-                results[case.id] = EvalResult(case_id=case.id, skipped=skipped)
-            elif error:
+            error = self._preflight(case, agent)
+            if error:
                 results[case.id] = EvalResult(case_id=case.id, error=error)
             else:
                 runnable.append(case)
@@ -154,27 +147,17 @@ class EvalRunner(Configurable):
         self._write_artifacts(ordered)
         return ordered
 
-    def _preflight(self, case: EvalCase, agent: EvalSubject) -> tuple[str, str]:
-        """Checked before anything starts: what the machine lacks, or why the launch would fail."""
+    def _preflight(self, case: EvalCase, agent: EvalSubject) -> str:
+        """Both sides checked before anything starts: the failure text, or ``""``."""
         try:
-            blueprint = compose(case.environment.blueprints(), agent.config.modules)
-        except Exception:
-            # ponytail: a stack that cannot be composed here is left to the launch to report.
-            blueprint = None
-        try:
-            if blueprint is not None:
-                missing = unmet(blueprint)
-                if missing:
-                    return "; ".join(missing), ""
-                check_wiring(blueprint)
             case.environment.preflight(agent)
             agent.preflight(case.environment)
         except Exception as e:
             if self.config.strict:
                 raise
             logger.warning("preflight failed", case=case.id, error=str(e))
-            return "", f"preflight: {e}"
-        return "", ""
+            return f"preflight: {e}"
+        return ""
 
     def run_case(self, case: EvalCase, agent: EvalSubject) -> EvalResult:
         t0 = time.monotonic()

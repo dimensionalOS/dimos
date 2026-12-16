@@ -42,10 +42,6 @@ class Environment(Configurable, ABC):
         super().__init__(**kwargs)
         self._resources = ExitStack()
 
-    def blueprints(self) -> tuple[str, ...]:
-        """Registered blueprints this environment launches."""
-        return ()
-
     @property
     def has_robot(self) -> bool:
         """Whether this environment supplies a live robot without agent modules."""

@@ -78,12 +78,8 @@ class EvalModule(Module):
             provenance=run_provenance({"kind": "suite_module", "value": suite}, agent, {}),
         )
         s = summarize(results)
-        skipped = "".join(
-            f"\nskipped {result.case_id}: {result.skipped}" for result in results if result.skipped
-        )
         return SkillResult(
-            f"{s.n} cases: mean={s.mean_score:.2f} pass={s.pass_rate:.0%} errors={s.errors}"
-            f" skipped={s.skipped}{skipped}",
+            f"{s.n} cases: mean={s.mean_score:.2f} pass={s.pass_rate:.0%} errors={s.errors}",
             metadata={"run_dir": str(runner.run_dir)},
         )
 

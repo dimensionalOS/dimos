@@ -12,9 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections import deque
 import os
 import signal
 import subprocess
+import sys
+import threading
 import time
 
 import requests
@@ -44,9 +47,13 @@ class DimosCliCall:
     dimsim_port: int | None = None
     # None: no --simulation flag (e.g. replay runs via --robot-ip fake).
     simulator: str | None = "mujoco"
+    # Keep the last lines dimos prints, still echoed, so a failed launch can say why.
+    keep_output: bool = False
 
     def __init__(self) -> None:
         self.process = None
+        self._output: deque[bytes] = deque(maxlen=50)
+        self._echo: threading.Thread | None = None
         # Root-level CLI flags (before the subcommand), e.g. ["--robot-ip", "fake"].
         self.global_args: list[str] = []
         self.extra_env: dict[str, str] = {}
@@ -80,7 +87,26 @@ class DimosCliCall:
             ],
             start_new_session=True,
             env=env,
+            stdout=subprocess.PIPE if self.keep_output else None,
+            stderr=subprocess.STDOUT if self.keep_output else None,
         )
+        if self.keep_output:
+            self._echo = threading.Thread(target=self._echo_output, daemon=True)
+            self._echo.start()
+
+    def _echo_output(self) -> None:
+        assert self.process is not None and self.process.stdout is not None
+        for line in self.process.stdout:
+            sys.stderr.buffer.write(line)
+            sys.stderr.buffer.flush()
+            self._output.append(line)
+
+    def last_output(self) -> str:
+        """The last line dimos printed, once it has exited: why a launch failed."""
+        if self._echo is not None:
+            self._echo.join(timeout=2.0)
+        lines = [line.decode(errors="replace").strip() for line in self._output]
+        return next((line for line in reversed(lines) if line), "")
 
     def stop(self) -> None:
         # Detach before signalling so stop() is idempotent: once the first

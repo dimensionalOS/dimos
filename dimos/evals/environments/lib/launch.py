@@ -14,7 +14,7 @@
 
 """Finding and validating the dimos a live eval case drives."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import subprocess
 import time
 
@@ -30,7 +30,9 @@ def attached_mcp_url() -> str:
     return (runs[-1].mcp_url or "") if runs else ""
 
 
-def launched_run(process: subprocess.Popen[bytes], deadline: float) -> RunEntry:
+def launched_run(
+    process: subprocess.Popen[bytes], deadline: float, last_output: Callable[[], str] = str
+) -> RunEntry:
     """The run entry a launched ``dimos run`` registered for itself.
 
     The run entry is written once the blueprint is up, so this also waits out
@@ -41,8 +43,10 @@ def launched_run(process: subprocess.Popen[bytes], deadline: float) -> RunEntry:
         if entry is not None:
             return entry
         if process.poll() is not None:
+            reason = last_output()
             raise RuntimeError(
                 f"dimos exited with code {process.returncode} before registering its run"
+                + (f": {reason}" if reason else "")
             )
         if time.monotonic() >= deadline:
             raise TimeoutError("dimos did not register its run before the launch deadline")

@@ -556,25 +556,6 @@ ROBOT_IP=192.168.123.161 dimos evals run dimos.evals.suites.hardware_go2 --agent
 XARMCONNECTION__IP=192.168.1.185 dimos evals run dimos.evals.suites.hardware_xarm7 --agent dimos.evals.agents.pi
 ```
 
-## Preflight
-
-Before anything launches, the runner composes the case's blueprints with the modules the subject
-adds (`config.modules`) and runs the coordinator's own checks on the result. Nothing is declared
-for this in the eval framework.
-
-- **The machine cannot run it:** a blueprint's `requirements(...)` check fails, or a module's
-  `check_dependencies` reports a missing package. The case is reported as `SKIP` with the reason.
-  It is not an error and does not change the exit code.
-- **The stack cannot wire:** a required module reference has no provider, or one stream name
-  carries two types. The case is an error with the coordinator's message:
-
-```
-ERROR dimsim_apartment_refrigerator_location preflight: LeRobotPolicyModule has a module reference (...) requesting a module that satisfies the PolicyControlSpec spec. No module met that spec.
-```
-
-To make a benchmark skip on machines without its simulator or GPU, put the check on its
-blueprint with `.requirements(...)`, as any other blueprint does.
-
 ## Running
 
 - **CLI**: `dimos evals run <dotted.suite> --agent <agent-module> [--set model=gpt-4o] [--tags nav] [--limit 5]`.

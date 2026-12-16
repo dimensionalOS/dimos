@@ -86,10 +86,6 @@ class LiveEnvironment(Environment):
 
     config: LiveEnvironmentConfig
 
-    def blueprints(self) -> tuple[str, ...]:
-        # An attached dimos is already running; this environment launches nothing.
-        return () if self.config.attach else tuple(self.config.blueprint)
-
     @property
     def provides_raw_robot(self) -> bool:
         return self.config.raw_bridge
@@ -169,6 +165,7 @@ class LiveEnvironment(Environment):
         if not self.config.attach:
             modules = self._launch_modules(modules, requires_mcp)
             proc = DimosCliCall()
+            proc.keep_output = True
             self.configure_launch(proc)
             proc.extra_env.update(self._module_env)
             proc.global_args.append("--record")
@@ -181,7 +178,7 @@ class LiveEnvironment(Environment):
             proc.start()
             assert proc.process is not None
             pid = proc.process.pid
-            entry = launched_run(proc.process, deadline)
+            entry = launched_run(proc.process, deadline, proc.last_output)
             if MCP_SERVER in (*self.config.blueprint, *modules) and entry.mcp_url is None:
                 raise RuntimeError(f"dimos run {entry.run_id} has no McpServer in its blueprint")
             mcp_url = entry.mcp_url or ""

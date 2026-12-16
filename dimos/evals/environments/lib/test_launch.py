@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import os
+from pathlib import Path
 import time
 from types import SimpleNamespace
 import uuid
@@ -21,6 +22,7 @@ import pytest
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.run_registry import RunEntry
+from dimos.e2e_tests.dimos_cli_call import DimosCliCall
 from dimos.evals.environments.lib.launch import launched_mcp_url, launched_run, wait_connectable
 
 
@@ -99,3 +101,25 @@ def test_wait_connectable_fails_when_dimos_exits_or_the_deadline_passes(mocker) 
         wait_connectable(time.monotonic() + 5, exited)
     with pytest.raises(TimeoutError, match="launch deadline"):
         wait_connectable(time.monotonic())
+
+
+def test_a_launch_that_exits_early_reports_what_dimos_last_printed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = tmp_path / "dimos"
+    fake.write_text("#!/bin/sh\necho starting\necho 'Error: no module met that spec' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    call = DimosCliCall()
+    call.keep_output = True
+    call.demo_args = ["run", "anything"]
+    call.start()
+    assert call.process is not None
+    call.process.wait(timeout=10)
+
+    with pytest.raises(RuntimeError) as raised:
+        launched_run(call.process, time.monotonic() + 5, call.last_output)
+
+    assert str(raised.value) == (
+        "dimos exited with code 1 before registering its run: Error: no module met that spec"
+    )
