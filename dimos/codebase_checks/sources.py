@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Where the first-party Python code is.
+"""Where the first-party Python code and the docs pages are.
 
 Every check that walks the tree asks here. A check with its own idea of the folders
 keeps passing after code moves, because it no longer sees the moved files.
@@ -35,6 +35,11 @@ def source_dirs() -> dict[Path, str]:
         **dict.fromkeys(dimos_dirs(), "dimos"),
         DIMOS_PROJECT_ROOT / "experimental" / "gateway": "experimental.gateway",
     }
+
+
+def docs_dirs() -> list[Path]:
+    """The folders that hold the pages of the docs site: `docs/` and the one of each package."""
+    return [DIMOS_PROJECT_ROOT / "docs", *sorted(DIMOS_PROJECT_ROOT.glob("packages/*/docs"))]
 
 
 def dimos_dirs() -> list[Path]:
