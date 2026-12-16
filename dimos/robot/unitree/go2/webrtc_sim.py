@@ -19,7 +19,7 @@ from collections.abc import Coroutine, Mapping
 from functools import cached_property
 import math
 import time
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -101,6 +101,8 @@ class Go2WebRtcSim(ViewSensor):
     """A Go2 the world moves: cmd_vel sets the velocity its body slides and turns at (until it times out), and walls stop it."""
 
     config: Go2WebRtcSimConfig
+    # Its L1 casts through the ray scene's Rust extension, built with the run's native code.
+    casts_rays: ClassVar[bool] = True
     cmd_vel: In[Twist]
     world_actions: Out[WorldAction]
     odom: Out[Odometry]

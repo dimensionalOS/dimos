@@ -12,35 +12,41 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A simulated Livox Mid-360: the real Mid360 module's lidar and imu streams, cast and read from the simulated world."""
+"""A simulated Livox Mid-360: the real Mid360 module's lidar and imu streams, read from the simulated world by the native sim2_lidar (./rust), which poses the world's shapes from its observations and casts each sweep itself."""
 
-import asyncio
-from collections.abc import Coroutine
 from pathlib import Path
+from threading import Thread
 from typing import Any, ClassVar
 
-import numpy as np
+from pydantic import Field
 
+from dimos.core.core import rpc
+from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.packages.sim2.modules.view_sensor.lidar_sweep import LidarSweep
-from dimos.packages.sim2.modules.view_sensor.module import ViewSensor, imu_message
-from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
-from dimos.packages.sim2.modules.view_sensor.sensor_world import WorldView, rotation_matrix
-from dimos.packages.sim2.protocols.sim import SimSensorConfig
+from dimos.packages.sim2.protocols.sim import SimSensor, SimSensorConfig
 from dimos.robot.assets.model import UsdModel
-from dimos.simulation.sensors.lidar import Raycaster, SimLidar
+from dimos.simulation.sensors.airy.pattern import AiryPattern
+from dimos.simulation.sensors.lidar import SimLidar
 from dimos.simulation.sensors.mid360.lidar import sim_mid360
-from dimos.simulation.sensors.mid360.pattern import POINT_RATE
+from dimos.simulation.sensors.mid360.pattern import POINT_RATE, Mid360Pattern
 from dimos.spec import perception
+from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.lfs import pull_model_assets
+
+logger = setup_logger()
 
 
-class LivoxSimConfig(SimSensorConfig):
-    usd: UsdModel = UsdModel.from_file(Path(__file__).parent / "assets" / "mid360.usda")
+class LivoxSimConfig(NativeModuleConfig, SimSensorConfig):
+    source_dir: str | None = "dimos/packages/sim2/modules/livox/rust"
+    executable: str = "result/bin/sim2_lidar"
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-sim2-livox"
+    stdin_config: bool = True
+    usd: UsdModel = Field(
+        default_factory=lambda: UsdModel.from_file(Path(__file__).parent / "assets" / "mid360.usda")
+    )
     rate_hz: float = 10.0
-    # Seconds a cloud may reach its stream after the world time it was cast at (its cast included); a later one is dropped with a warning. None is one scan period.
-    stamp_tolerance: float | None = None
     imu_rate_hz: float = 200.0
     # stamp_tolerance for its IMU; None is one IMU sample period.
     imu_stamp_tolerance: float | None = None
@@ -50,97 +56,111 @@ class LivoxSimConfig(SimSensorConfig):
     # False: no returns off the robot it rides, as a SLAM module's body mask leaves its clouds.
     sees_own_robot: bool = True
     seed: int = 0
+    # Points a second, and the lidar the pattern and returns are read from: the Mid-360's, which a lidar like it swaps.
+    point_rate: ClassVar[float] = POINT_RATE
+
+    def sim_lidar(self) -> SimLidar:
+        """The Python lidar whose pattern, returns, first point and lens the native one fires; it casts nothing."""
+        return sim_mid360(None, self.seed)  # type: ignore[arg-type]
+
+    def imu_role(self) -> str:
+        return f"{self.usd.root_link}/imu_link"
+
+    def to_config_dict(self) -> dict[str, Any]:
+        """The native lidar's config: the rates and tolerances, and the lidar's pattern tables and return model as the Python lidar holds them."""
+        lidar = self.sim_lidar()
+        returns = lidar.returns
+        return {
+            "lidar_role": self.usd.root_link,
+            "imu_role": self.imu_role(),
+            "rate_hz": self.rate_hz,
+            "stamp_tolerance": 1 / self.rate_hz
+            if self.stamp_tolerance is None
+            else self.stamp_tolerance,
+            "imu_rate_hz": self.imu_rate_hz,
+            "imu_stamp_tolerance": 1 / self.imu_rate_hz
+            if self.imu_stamp_tolerance is None
+            else self.imu_stamp_tolerance,
+            "geom_groups": list(self.geom_groups),
+            "keep_every": self.keep_every,
+            "sees_own_robot": self.sees_own_robot,
+            "points_per_scan": int(self.point_rate / self.rate_hz),
+            "pattern": _pattern(lidar.pattern),
+            "returns": {
+                "blind_range": returns.blind_range,
+                "max_range": returns.max_range,
+                "noise_floor_m": returns.noise_floor_m,
+                "noise_per_m": returns.noise_per_m,
+                "incidence_exponent": returns.incidence_exponent,
+                "incidence_deg": list(returns.incidence_deg),
+                "incidence_p_return": list(returns.incidence_p_return),
+            },
+            "seed": lidar.seed,
+            "first_point": lidar._k,
+            "lens_height": lidar.lens_height,
+        }
 
 
-class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
+def _pattern(pattern: object) -> dict[str, Any]:
+    """A pattern's tables, as the native lidar fires them."""
+    if isinstance(pattern, AiryPattern):
+        from dimos.simulation.sensors.airy import pattern as airy
+
+        return {
+            "spinning": {
+                "elevation": [float(x) for x in airy._ELEVATION],
+                "azimuth_offset": [float(x) for x in airy._AZIMUTH_OFFSET],
+                "azimuth_steps": airy.AZIMUTH_STEPS,
+            }
+        }
+    if isinstance(pattern, Mid360Pattern):
+        from dimos.simulation.sensors.mid360 import pattern as mid360
+
+        return {
+            "harmonic": {
+                "point_rate": mid360.POINT_RATE,
+                "channels": mid360.CHANNELS,
+                "freq_fast": pattern.freq_fast,
+                "order_fast": pattern.order_fast,
+                "freq_slow": pattern.freq_slow,
+                "order_slow": pattern.order_slow,
+                "m_idx": [int(m) for m in pattern._m_idx],
+                "q_idx": [int(q) for q in pattern._q_idx],
+                "folded": [[[c.real, c.imag] for c in term] for term in pattern._folded],
+            }
+        }
+    raise TypeError(f"no native lidar fires a {type(pattern).__name__}")
+
+
+class LivoxSim(NativeModule, SimSensor, perception.Lidar, perception.IMU):
     """A Mid-360 on its mount, sending what the real Mid360 module sends: a cloud each scan and its IMU, each stamped with the world time it read."""
 
     config: LivoxSimConfig
-    casts_rays: ClassVar[bool] = True
     lidar: Out[PointCloud2]
     imu: Out[Imu]
-    # The one view the lidar and IMU loops read, opened by whichever ticks first.
-    _opening: "asyncio.Future[WorldView] | None" = None
 
-    # Points a second, and the lidar casting them from a raycaster: the Mid-360's, which a lidar like it swaps.
-    point_rate: ClassVar[float] = POINT_RATE
-
-    def make_lidar(self, raycaster: Raycaster) -> SimLidar:
-        return sim_mid360(raycaster, self.config.seed)
+    @native_rpc
+    def load_world(
+        self, snapshot: dict[str, Any], imu_entity: str, imu_on_body: list[float]
+    ) -> None: ...
 
     @property
     def imu_frame_id(self) -> str:
-        return self.tf_frames[f"{self.config.usd.root_link}/imu_link"]
+        return self.tf_frames[self.config.imu_role()]
 
-    def loops(self) -> list[Coroutine[Any, Any, None]]:
-        return [self._scan(), self._read_imu()]
+    @rpc
+    def build(self) -> None:
+        # Before its process (launched here, as it serves rpcs) serves its files, which name every mesh layer its USD references.
+        pull_model_assets(self.config.usd)
+        super().build()
+        # The world answers once it is built, after every module started: asked off the caller's thread.
+        Thread(target=self._join_world, name=f"{self.frame_id} world", daemon=True).start()
 
-    async def _view(self) -> tuple[WorldView, bool]:
-        """The shared view, and whether this tick was spent waiting for it to open."""
-        if self._opening is None:
-            mount = SensorMount("lidar", self.frame_id, self.frame_id)
-            self._opening = asyncio.ensure_future(asyncio.to_thread(self.open_view, mount))
-        waited = not self._opening.done()
-        # Shielded, so one loop stopping mid-open leaves the other its view.
-        return await asyncio.shield(self._opening), waited
-
-    async def _scan(self) -> None:
-        site = self.frame_id
-        view: WorldView | None = None
-        sensor: LidarSweep | None = None
-        points_per_scan = int(self.point_rate / self.config.rate_hz)
-        async for _ in self._world.ticks(self.config.rate_hz):
-            if view is None:
-                view, waited = await self._view()
-                blind = (
-                    () if self.config.sees_own_robot else tuple(filter(None, [view.owner(site)]))
-                )
-                sensor = LidarSweep(
-                    self.make_lidar(
-                        view.raycaster(
-                            self.config.geom_groups, mounted_at=site, blind_to_robots=blind
-                        )
-                    )
-                )
-                if waited:
-                    # Opening took this tick, so the next tick is the first read on time.
-                    continue
-            assert sensor is not None
-            view.update(self._world)
-            stamp = view.time
-            position, orientation = view.pose(site)
-            points = await asyncio.to_thread(
-                sensor.cast,
-                position,
-                rotation_matrix(orientation),
-                points_per_scan,
-                self.config.keep_every,
-            )
-            period, tolerance = 1 / self.config.rate_hz, self.config.stamp_tolerance
-            if not self.on_time("lidar", stamp, period, tolerance):
-                continue
-            self.lidar.publish(
-                PointCloud2.from_numpy(
-                    points,
-                    self.frame_id,
-                    stamp,
-                    offset_times=np.zeros(len(points), np.uint32),
-                )
-            )
-            self.publish_moving_tf(stamp)
-
-    async def _read_imu(self) -> None:
-        site, view = self.imu_frame_id, None
-        async for _ in self._world.ticks(self.config.imu_rate_hz):
-            if view is None:
-                shared, waited = await self._view()
-                # Its own poses, as the lidar casts against the shared view's in a thread while this updates.
-                view = shared.twin()
-                if waited:
-                    # Opening took this tick, so the next tick is the first read on time.
-                    continue
-            view.update(self._world)
-            period, tolerance = 1 / self.config.imu_rate_hz, self.config.imu_stamp_tolerance
-            if not self.on_time("imu", view.time, period, tolerance):
-                continue
-            self.imu.publish(imu_message(view, site))
+    def _join_world(self) -> None:
+        """Hand the process what it cannot ask the world itself: everything said before it listened, and which body its IMU rides."""
+        try:
+            snapshot = self.world.snapshot()
+            entity, on_body = self.world.frame_on_body(self.imu_frame_id)
+            self.load_world(snapshot, entity, on_body)
+        except Exception:
+            logger.exception(f"{self.frame_id}: the world never answered, so it reads nothing")

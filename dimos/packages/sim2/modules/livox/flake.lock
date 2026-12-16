@@ -3,7 +3,6 @@
     "dimos-sim2-messages": {
       "inputs": {
         "lib": [
-          "dimos-sim2-view-sensor",
           "dimos-sim2-protocols",
           "lib"
         ]
@@ -17,7 +16,6 @@
         "type": "path"
       },
       "parent": [
-        "dimos-sim2-view-sensor",
         "dimos-sim2-protocols"
       ]
     },
@@ -25,7 +23,6 @@
       "inputs": {
         "dimos-sim2-messages": "dimos-sim2-messages",
         "lib": [
-          "dimos-sim2-view-sensor",
           "lib"
         ]
       },
@@ -35,25 +32,6 @@
       },
       "original": {
         "path": "../../protocols",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-sim2-view-sensor"
-      ]
-    },
-    "dimos-sim2-view-sensor": {
-      "inputs": {
-        "dimos-sim2-protocols": "dimos-sim2-protocols",
-        "lib": [
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "../view_sensor",
-        "type": "path"
-      },
-      "original": {
-        "path": "../view_sensor",
         "type": "path"
       },
       "parent": []
@@ -153,7 +131,7 @@
     },
     "root": {
       "inputs": {
-        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor",
+        "dimos-sim2-protocols": "dimos-sim2-protocols",
         "lib": "lib"
       }
     },

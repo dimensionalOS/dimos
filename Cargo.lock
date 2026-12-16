@@ -1498,6 +1498,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-sim2-l1"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "dimos-hardware-loader",
+ "dimos-module",
+ "dimos-sim2-livox",
+ "dimos-sim2-world",
+ "serde",
+ "tokio",
+ "tracing",
+ "validator",
+]
+
+[[package]]
+name = "dimos-sim2-livox"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "dimos-hardware-loader",
+ "dimos-module",
+ "dimos-sim2-ray-scene",
+ "dimos-sim2-world",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "validator",
+]
+
+[[package]]
 name = "dimos-sim2-ray-scene"
 version = "0.1.0"
 dependencies = [

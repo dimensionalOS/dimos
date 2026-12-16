@@ -12,35 +12,45 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""A simulated Unitree L1: the real one's voxel map in the odometry of the robot it rides, read from the simulated world by the native sim2_l1 (./rust), which poses the world's shapes from its observations and casts its rays itself."""
 
-import asyncio
-from collections.abc import Coroutine
 import math
-from typing import Any, ClassVar
+from threading import Thread
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field
+from scipy.spatial.transform import Rotation
 
+from dimos.core.core import rpc
+from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import Out
 from dimos.mapping.voxels.keys import KEY_OFFSET, pack_indices, unpack_keys
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
-from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
-from dimos.packages.sim2.modules.view_sensor.sensor_world import WorldView, rotation_matrix
-from dimos.packages.sim2.protocols.sim import ODOM_FRAME, SimSensorConfig
+from dimos.packages.sim2.protocols.sim import ODOM_FRAME, PATH, ROBOT, SimSensor, SimSensorConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.sensors.lidar import Raycaster
+from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose, world_frame_prims
 from dimos.utils.usd_utils.pxr import open_stage
 
+logger = setup_logger()
 
-class SimL1Config(SimSensorConfig):
-    usd: UsdModel = UsdModel.from_layer("""#usda 1.0
+
+class SimL1Config(NativeModuleConfig, SimSensorConfig):
+    source_dir: str | None = "dimos/packages/sim2/modules/l1/rust"
+    executable: str = "result/bin/sim2_l1"
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-sim2-l1"
+    stdin_config: bool = True
+    usd: UsdModel = Field(
+        default_factory=lambda: UsdModel.from_layer("""#usda 1.0
 (defaultPrim = "sim_l1")
 def Xform "sim_l1" {
     def Xform "l1_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
 }
 """)
+    )
     # Seconds between voxel maps sent; another firmware's rate would change it.
     period: float = 0.13
     # The L1 datasheet's point rate and range; a different lidar would change them.
@@ -52,12 +62,28 @@ def Xform "sim_l1" {
     z_range: tuple[float, float] = (-0.6, 1.3)
     # The MuJoCo geom groups its rays hit: 0 (the default) and 3 (collision shapes, by MuJoCo's convention).
     geom_groups: tuple[int, ...] = (0, 3)
-    # Seeds the random ray directions, so a run can be repeated.
+    # Seeds the random ray directions (as numpy's default_rng), so a run can be repeated.
     seed: int = 0
+
+    def to_config_dict(self) -> dict[str, Any]:
+        return {
+            "lidar_role": self.usd.root_link,
+            "period": self.period,
+            "stamp_tolerance": self.period
+            if self.stamp_tolerance is None
+            else self.stamp_tolerance,
+            "rays": int(self.points_per_second * self.period),
+            "max_range": self.max_range,
+            "cell": self.cell,
+            "half_width_cells": self.half_width_cells,
+            "z_range": list(self.z_range),
+            "geom_groups": list(self.geom_groups),
+            "seed": self.seed,
+        }
 
 
 class L1Voxels:
-    """The L1's voxel map as it grows, in the odometry frame of the robot it rides: what the real one sends."""
+    """The L1's voxel map as it grows, in the odometry frame of the robot it rides: what the real one sends; the Go2 WebRTC twin maps with it in Python, as SimL1 does in Rust."""
 
     def __init__(self, config: SimL1Config) -> None:
         self.config = config
@@ -75,7 +101,10 @@ class L1Voxels:
     ) -> NDArray[np.float64]:
         """Cast one period's rays from ``origin``, add their hits, and return the map's points around ``center`` (both in world)."""
         config = self.config
-        directions = _hemisphere(self._rng, self.rays) @ rotation_matrix(orientation).T
+        directions = (
+            _hemisphere(self._rng, self.rays)
+            @ Rotation.from_quat(orientation, scalar_first=True).as_matrix().T
+        )
         distance, _ = raycaster.cast(origin, directions, config.max_range)
         hit = distance > 0
         hits = _moved(from_world, origin + directions[hit] * distance[hit, None])
@@ -96,63 +125,45 @@ class L1Voxels:
         return keys[inside]
 
 
-class SimL1(ViewSensor):
+class SimL1(NativeModule, SimSensor):
     config: SimL1Config
-    casts_rays: ClassVar[bool] = True
     lidar: Out[PointCloud2]
 
-    def loops(self) -> list[Coroutine[Any, Any, None]]:
-        return [self._map()]
+    @native_rpc
+    def load_world(
+        self, snapshot: dict[str, Any], odom_frame: str, odom_from_world: list[float]
+    ) -> None: ...
 
-    async def _map(self) -> None:
-        config, site = self.config, self.frame_id
-        view: WorldView | None = None
-        raycaster: Raycaster | None = None
-        rider: str | None = None
-        odom_frame, from_world = "", np.eye(4)
-        voxels = L1Voxels(config)
-        async for _ in self._world.ticks(1 / config.period):
-            if view is None:
-                mount = SensorMount("lidar", site, site)
-                view = await asyncio.to_thread(self.open_view, mount)
-                rider = view.owner(site)
-                # The real L1's voxel map has no returns off the robot it rides (none within 0.3 m of a Go2's base, two recordings).
-                raycaster = view.raycaster(
-                    config.geom_groups,
-                    mounted_at=site,
-                    blind_to_robots=() if rider is None else (rider,),
-                )
-                odom_frame, from_world = await asyncio.to_thread(self._rider_odometry, rider)
-                # Opening took this tick, so the next tick is the first read on time.
-                continue
-            assert raycaster is not None
-            view.update(self._world)
-            stamp = view.time
-            origin, orientation = view.pose(site)
-            points = voxels.scan(
-                raycaster, origin, orientation, from_world, self._center(rider, origin)
-            )
-            if not self.on_time("lidar", stamp, config.period, config.stamp_tolerance):
-                continue
-            self.lidar.publish(PointCloud2.from_numpy(points, odom_frame, stamp))
-            self.publish_moving_tf(stamp)
+    @rpc
+    def build(self) -> None:
+        super().build()
+        # The world answers once it is built, after every module started: asked off the caller's thread.
+        Thread(target=self._join_world, name=f"{self.frame_id} world", daemon=True).start()
 
-    def _rider_odometry(self, rider: str | None) -> tuple[str, NDArray[np.float64]]:
-        """The rider's odometry frame, and world -> odom: odometry starts at the rider's scene mount."""
-        announced = self._world.entity(rider) if rider is not None else None
-        if rider is None or announced is None or ODOM_FRAME not in announced.cbor:
-            raise ValueError(
-                f"an L1 maps in the odometry of the robot it rides, and {self.frame_id} rides "
-                f"{rider!r}, which the world announces with no {ODOM_FRAME}"
-            )
-        # A robot's id is its namespace, the tf frame of the mount it started on.
-        world = self.world_layer(self._world).read_text()
-        mount = usd_frame_pose(world, world_frame_prims(open_stage(world))[rider])
-        return str(announced.cbor[ODOM_FRAME]), np.asarray(np.linalg.inv(mount), dtype=np.float64)
+    def _join_world(self) -> None:
+        """Hand the process what the world said before it listened, and its rider's odometry frame and where it starts."""
+        try:
+            snapshot = self.world.snapshot()
+            odom = rider_odometry(self.world.get_world_usd(), snapshot, self.frame_id)
+            self.load_world(snapshot, *odom)
+        except Exception:
+            logger.exception(f"{self.frame_id}: the world never answered, so it maps nothing")
 
-    def _center(self, rider: str | None, origin: NDArray[np.float64]) -> NDArray[np.float64]:
-        entity = self._world.entity(rider) if rider is not None else None
-        return origin if entity is None or entity.pose is None else entity.pose[:3]
+
+def rider_odometry(
+    world_usd: str, snapshot: dict[str, Any], frame_id: str
+) -> tuple[str, list[float]]:
+    """The odometry frame of the robot ``frame_id`` rides, and world -> odom (row-major 4x4): odometry starts at the scene mount the robot's id names."""
+    robots = [said for said in snapshot["entities"].values() if ROBOT in said]
+    riders = [said for said in robots if frame_id.startswith(f"{said[PATH]}/")]
+    rider = max(riders, key=lambda said: len(said[PATH]), default=None)
+    if rider is None or ODOM_FRAME not in rider:
+        raise ValueError(
+            f"an L1 maps in the odometry of the robot it rides, and {frame_id} rides "
+            f"{None if rider is None else rider[PATH]!r}, which the world announces with no {ODOM_FRAME}"
+        )
+    mount = usd_frame_pose(world_usd, world_frame_prims(open_stage(world_usd))[rider[PATH]])
+    return str(rider[ODOM_FRAME]), [float(x) for x in np.linalg.inv(mount).ravel()]
 
 
 def _moved(transform: NDArray[np.float64], points: NDArray[np.float64]) -> NDArray[np.float64]:

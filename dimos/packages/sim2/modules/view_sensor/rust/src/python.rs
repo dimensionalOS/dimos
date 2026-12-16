@@ -12,16 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The Python extension module sim2_ray_scene: Scene (RayScene's cast) and Lidar (SimLidar's sweep).
+//! The Python extension module sim2_ray_scene: Scene, RayScene's cast.
 
 use numpy::ndarray::Array2;
-use numpy::{Complex64, IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::embree::Mesh;
-use crate::lidar::{Lidar, Returns};
-use crate::pattern::Pattern;
 use crate::scene::{Body, Poses, RoundedGeom, Scene};
 use crate::shapes::{Mat3, Rounded, Vec3};
 
@@ -198,138 +196,8 @@ impl PyScene {
     }
 }
 
-/// How a lidar fires: SimLidar's ReturnModel, its seed, the global index of its first point and its lens height.
-type Firing<'py> = (Bound<'py, PyAny>, u64, u64, f64);
-
-fn lidar_of(pattern: Pattern, firing: Firing<'_>) -> PyResult<PyLidar> {
-    let (model, seed, next, lens_height) = firing;
-    let returns = Returns {
-        blind_range: model.getattr("blind_range")?.extract()?,
-        max_range: model.getattr("max_range")?.extract()?,
-        noise_floor_m: model.getattr("noise_floor_m")?.extract()?,
-        noise_per_m: model.getattr("noise_per_m")?.extract()?,
-        incidence_exponent: model.getattr("incidence_exponent")?.extract()?,
-        incidence_deg: model.getattr("incidence_deg")?.extract()?,
-        incidence_p_return: model.getattr("incidence_p_return")?.extract()?,
-    };
-    Ok(PyLidar {
-        lidar: Lidar::new(pattern, returns, seed, next, lens_height),
-    })
-}
-
-#[pyclass(name = "Lidar", module = "sim2_ray_scene")]
-struct PyLidar {
-    lidar: Lidar,
-}
-
-#[pymethods]
-impl PyLidar {
-    /// A spinning fan (AiryPattern): beam elevations and azimuth offsets (radians) and steps a turn.
-    #[staticmethod]
-    fn spinning(
-        elevation: Vec<f64>,
-        azimuth_offset: Vec<f64>,
-        azimuth_steps: u64,
-        firing: Firing<'_>,
-    ) -> PyResult<PyLidar> {
-        if elevation.len() != azimuth_offset.len() || elevation.is_empty() {
-            return Err(PyValueError::new_err(
-                "each beam needs an elevation and an azimuth offset",
-            ));
-        }
-        let pattern = Pattern::Spinning {
-            elevation,
-            azimuth_offset,
-            azimuth_steps,
-        };
-        lidar_of(pattern, firing)
-    }
-
-    /// A harmonic rosette (Mid360Pattern): its point rate and channels, its fast and slow rotations' frequency and order, and its terms (each one's fast and slow power and folded complex coefficients, channels x 3).
-    #[staticmethod]
-    fn harmonic(
-        point_rate: f64,
-        channels: usize,
-        fast: (f64, usize),
-        slow: (f64, usize),
-        terms: (Vec<usize>, Vec<usize>, PyReadonlyArray2<'_, Complex64>),
-        firing: Firing<'_>,
-    ) -> PyResult<PyLidar> {
-        let ((freq_fast, order_fast), (freq_slow, order_slow)) = (fast, slow);
-        let (m_idx, q_idx, folded) = terms;
-        let folded: Vec<Vec<(f64, f64)>> = folded
-            .as_array()
-            .rows()
-            .into_iter()
-            .map(|row| row.iter().map(|c| (c.re, c.im)).collect())
-            .collect();
-        if m_idx.len() != folded.len() || q_idx.len() != folded.len() {
-            return Err(PyValueError::new_err(
-                "each term needs its fast and slow power",
-            ));
-        }
-        let axes = Vec3::default().len();
-        if folded.iter().any(|term| term.len() != channels * axes)
-            || m_idx.iter().any(|&m| m > order_fast)
-            || q_idx.iter().any(|&q| q > 2 * order_slow)
-        {
-            return Err(PyValueError::new_err(
-                "the terms do not fit the channels and orders",
-            ));
-        }
-        let pattern = Pattern::Harmonic {
-            point_rate,
-            channels,
-            freq_fast,
-            freq_slow,
-            order_fast,
-            order_slow,
-            m_idx,
-            q_idx,
-            folded,
-        };
-        lidar_of(pattern, firing)
-    }
-
-    /// The global index of the next point the pattern fires.
-    #[getter]
-    fn next(&self) -> u64 {
-        self.lidar.next
-    }
-
-    /// Every keep_every-th of the pattern's next n points cast into `scene` posed by `poses`, from the sensor's world position and world_from_sensor rotation, as (n, 3) float32 sensor-frame returns.
-    fn sweep<'py>(
-        &mut self,
-        py: Python<'py>,
-        scene: PyRef<'py, PyScene>,
-        sensor: ([f64; 3], PyReadonlyArray2<'py, f64>),
-        n: usize,
-        keep_every: usize,
-        poses: PoseArrays<'py>,
-    ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-        if keep_every == 0 {
-            return Err(PyValueError::new_err("keep_every must be at least 1"));
-        }
-        let (origin, world_from_sensor) = sensor;
-        let rotation: [Vec3; 3] = rows(&world_from_sensor, "world_from_sensor")?
-            .try_into()
-            .map_err(|_| PyValueError::new_err("world_from_sensor must be 3 x 3"))?;
-        let rotation: Mat3 = rotation.concat().try_into().expect("3 x 3");
-        let poses = OwnedPoses::new(&scene.scene, &poses)?;
-        let (lidar, scene) = (&mut self.lidar, &scene.scene);
-        let points = py
-            .allow_threads(|| lidar.sweep(scene, &poses.view(), origin, &rotation, n, keep_every));
-        let count = points.len();
-        let flat: Vec<f32> = points.into_iter().flatten().collect();
-        Ok(Array2::from_shape_vec((count, 3), flat)
-            .expect("3 per point")
-            .into_pyarray(py))
-    }
-}
-
 #[pymodule]
 fn sim2_ray_scene(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyScene>()?;
-    module.add_class::<PyLidar>()?;
     Ok(())
 }

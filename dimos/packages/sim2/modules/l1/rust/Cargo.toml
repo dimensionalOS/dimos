@@ -1,0 +1,35 @@
+[package]
+name = "dimos-sim2-l1"
+version = "0.1.0"
+edition = "2021"
+description = "sim2's simulated Unitree L1 as a native module: random rays cast into the world's shapes, posed from its observations with no MuJoCo of its own, kept as a voxel map in its rider's odometry"
+license = "Apache-2.0"
+
+[lib]
+name = "sim2_l1"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sim2_l1"
+path = "src/bin/sim2_l1.rs"
+
+[package.metadata.dimos.module.sim2_l1]
+path = "sim2_l1::l1::L1Sim"
+python = "dimos.packages.sim2.modules.l1.module:SimL1"
+
+[package.metadata.dimos.module.sim2_l1.inputs]
+world_observations = "world_msgs.WorldObservations"
+
+[package.metadata.dimos.module.sim2_l1.outputs]
+lidar = "sensor_msgs.PointCloud2"
+
+[dependencies]
+ciborium = "0.2"
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+dimos-sim2-livox = { version = "=0.1.0", path = "../../livox/rust" }
+dimos-sim2-world = { version = "=0.1.0", path = "../../../messages/world_msgs/rust" }
+serde = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
