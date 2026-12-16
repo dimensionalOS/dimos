@@ -3772,13 +3772,13 @@ version = "0.0.17"
 source = { editable = "dimos/packages/sim2/modules/l1" }
 dependencies = [
     { name = "dimos" },
-    { name = "dimos-sim2-view-sensor" },
+    { name = "dimos-sim2-protocols" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "dimos", specifier = "==0.0.17" },
-    { name = "dimos-sim2-view-sensor" },
+    { name = "dimos-sim2-protocols" },
 ]
 
 [[package]]
@@ -3787,13 +3787,13 @@ version = "0.0.17"
 source = { editable = "dimos/packages/sim2/modules/livox" }
 dependencies = [
     { name = "dimos" },
-    { name = "dimos-sim2-view-sensor" },
+    { name = "dimos-sim2-protocols" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "dimos", specifier = "==0.0.17" },
-    { name = "dimos-sim2-view-sensor" },
+    { name = "dimos-sim2-protocols" },
 ]
 
 [[package]]
