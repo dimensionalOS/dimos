@@ -46,8 +46,6 @@ class TfModuleConfig(ModuleConfig):
     tf_edges: list[tuple[str, str]] = Field(default_factory=list)
     # Opt this module out of tf checks (its tfbuffer publishes any edge).
     skip_tf_checks: bool = False
-    # Look up any frame (ones its messages name), not only declared ones; publishes stay checked.
-    tf_lookup_any_frame: bool = False
 
     @model_validator(mode="after")
     def _check_roles(self) -> "TfModuleConfig":
@@ -110,7 +108,6 @@ class TfModule(Module):
                 "frames": self.tf_frames,
                 "edges": sorted(self.tf_edge_ids),
                 "skip_tf_checks": self.config.skip_tf_checks,
-                "lookup_any_frame": self.config.tf_lookup_any_frame,
             }
         }
 
@@ -221,7 +218,7 @@ class TfModule(Module):
         return TF(
             port,
             edges=self.tf_edge_ids,
-            frames=None if self.config.tf_lookup_any_frame else self.tf_frames.values(),
+            frames=self.tf_frames.values(),
             module_name=self.config.instance_name or type(self).__name__,
         )
 

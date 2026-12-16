@@ -263,10 +263,12 @@ def test_navigation_and_relocalization_match_m20() -> None:
     shared = {atom.name for atom in m20_nav_stack().solidify().active_blueprints} | {
         atom.name for atom in m20_relocalization().active_blueprints
     }
-    # allowed to differ, each checked elsewhere: two lidars' sweep pacing, map-frame-only matching, the USD's body link
+    # allowed to differ, each checked elsewhere: two lidars' sweep pacing and the frames their scans arrive in, map-frame-only matching, the USD's body link
     thinning = {
         "emit_every",
         "attempt_after_frames",
+        "cloud_frames",
+        "tf_frames_global",
         "attempt_every_sweeps",
         "odom_frame",
         "base_frame",

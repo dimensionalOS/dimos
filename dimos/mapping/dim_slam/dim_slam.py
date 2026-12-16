@@ -21,7 +21,7 @@ place each sensor's frame relative to ``output_frame_id`` (the body being tracke
   uint32 ``offset_time`` in ns after the stamp) and ``imu``; list each lidar in ``lidars`` and each IMU in ``imus``;
   leave ``camera_mode`` unset.
 - Camera (visual odometry): connect ``image`` and ``camera_info`` (and ``depth_image``/``depth_camera_info`` for
-  depth); set ``camera_mode`` and list the rig in ``cameras`` (or leave it empty to discover it from camera_info).
+  depth); set ``camera_mode`` and list the rig in ``cameras``.
   Add ``imu`` and ``imus`` for visual-inertial.
 - Camera + lidar: both of the above at once.
 - Other odometry (wheels, another SLAM): connect ``odom_sources`` and list each in ``odom_sources``.
@@ -242,6 +242,8 @@ class BodyMaskConfig(_Strict):
     links: list[str] = Field(default_factory=list)
     # s of joint states kept to interpolate between (a standing robot may send one a second)
     keep_s: float = Field(default=3.0, gt=0)
+    # tf frame of the robot USD's root link; empty: output_frame_id
+    root_frame: str = ""
 
 
 class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
@@ -258,7 +260,7 @@ class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
 
     # unset: no camera tracking (camera messages are dropped); multisensor is experimental
     camera_mode: Literal["mono", "stereo", "rgbd", "multisensor"] | None = None
-    # rig cameras first, then settings-only streams like depth (empty: found from camera_info, except multisensor)
+    # rig cameras first, then settings-only streams like depth; each frame is declared for tf lookups
     cameras: list[CameraConfig] = Field(default_factory=list)
     # track on the GPU; off uses the CPU backend
     use_gpu: bool = True
@@ -282,8 +284,6 @@ class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
     output_frame_id: str = "base_link"
     # publish odom_frame_id -> output_frame_id on tf; off when something else owns that transform
     publish_tf: bool = True
-    # sensors are placed by the frames their messages name (and a found camera rig's), so any frame is looked up
-    tf_lookup_any_frame: bool = True
     # publish every Nth pose the filter makes (it makes one per lidar scan, IMU sample or measurement)
     publish_every: int = Field(default=1, ge=1)
     # publish the estimate at the stamp of each input message with this frame_id; "" picks the frame with the most of the last recent_window messages
@@ -340,39 +340,44 @@ class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
                 )
         return data
 
-    @model_validator(mode="before")
-    @classmethod
-    def _tf_from_frame_ids(cls, data: Any) -> Any:
-        """Its tf roles and edge come from odom_frame_id, output_frame_id and publish_tf, frame ids as given (never namespaced)."""
-        if not isinstance(data, dict):
-            return data
-
-        odom, body, publish = (
-            data.get(name, cls.model_fields[name].default)
-            for name in ("odom_frame_id", "output_frame_id", "publish_tf")
-        )
-        derived = {
+    @model_validator(mode="after")
+    def _tf_from_frame_ids(self) -> DimSlamConfig:
+        """Its tf comes from its frame ids as given (never namespaced): the edge odom -> body, and every frame it looks up to place a sensor."""
+        lookups = {
+            "rig": self.rig_frame_id,
+            **{f"camera_{i}": camera.frame_id for i, camera in enumerate(self.cameras)},
+            **{f"imu_{i}": imu.frame_id for i, imu in enumerate(self.imus)},
+            **{f"lidar_{i}": lidar.frame_id for i, lidar in enumerate(self.lidars)},
+            **{f"source_{i}": s.child_frame_id for i, s in enumerate(self.odom_sources)},
+            "body_root": self.body_mask.root_frame if self.body_mask.enabled else "",
+        }
+        derived: dict[str, Any] = {
             "tf_frames_local": {},
-            "tf_frames_global": {"odom": odom, "body": body},
-            "tf_edges": [("odom", "body")] if publish else [],
+            "tf_frames_global": {
+                "odom": self.odom_frame_id,
+                "body": self.output_frame_id,
+                **{role: frame for role, frame in lookups.items() if frame},
+            },
+            "tf_edges": [("odom", "body")] if self.publish_tf else [],
         }
         for name, value in derived.items():
-            given = data.get(name)
             # edges come back as lists after a round trip
-            if name == "tf_edges" and given is not None:
+            given = getattr(self, name)
+            if name == "tf_edges":
                 given = [tuple(edge) for edge in given]
-            if given is not None and given != value:
+            if name in self.model_fields_set and given != value:
                 raise ValueError(
-                    f"DimSlam's {name} comes from odom_frame_id, output_frame_id and publish_tf; set those instead"
+                    f"DimSlam's {name} comes from its frame ids (odom_frame_id, output_frame_id, publish_tf, the sensors' frame_id, body_mask.root_frame); set those instead"
                 )
-        return {**data, **derived}
+            setattr(self, name, value)
+        return self
 
     @model_validator(mode="after")
-    def _multisensor_lists_its_rig(self) -> DimSlamConfig:
-        if self.camera_mode == "multisensor" and not self.cameras:
+    def _a_camera_rig_is_listed(self) -> DimSlamConfig:
+        if self.camera_mode is not None and not self.cameras:
             raise ValueError(
-                "camera_mode='multisensor' requires cameras; auto-discovery cannot know "
-                "how many cameras the rig has"
+                f"camera_mode={self.camera_mode!r} needs its cameras listed in `cameras` (each image stream's frame_id), "
+                "so the frames it looks up in tf are declared"
             )
         return self
 
@@ -443,6 +448,7 @@ class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
             "padding_m": body_mask.padding_m,
             "links": body_mask.links,
             "keep_s": body_mask.keep_s,
+            "root_frame": body_mask.root_frame,
         }
 
     @field_serializer("camera_mode")

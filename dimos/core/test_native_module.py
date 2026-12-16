@@ -385,7 +385,7 @@ def test_install_runs_the_shipped_variant_of_a_module(
     monkeypatch.setattr(depth2depth_cloud, "l4t_release", lambda: release)
     monkeypatch.setattr(v4l2, "l4t_release", lambda: release)
     configs = {
-        "dim_slam": lambda: dim_slam.DimSlamConfig(camera_mode="stereo"),
+        "dim_slam": dim_slam.DimSlamConfig,
         "depth2depth_cloud": depth2depth_cloud.Depth2DepthCloudConfig,
         "v4l2_camera": v4l2.V4L2CameraConfig,
     }
@@ -586,7 +586,6 @@ def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> 
         "frames": {"world": "world", "body": "go2/base_link"},
         "edges": [["world", "go2/base_link"]],
         "skip_tf_checks": False,
-        "lookup_any_frame": False,
     }
     # The Rust config struct never sees them.
     assert launch["config"] == {"some_param": 1.5}

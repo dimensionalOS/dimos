@@ -128,38 +128,55 @@ class Config(TfModuleConfig):
     match_interval_s: float = 1.0
     # relocalize_once off: time constant (s) for easing refinements into the fix, 0 applies them at once
     fix_smoothing_s: float = 2.0
-    # scans, live clouds and named locations are placed by the frames they name, so any frame is looked up
-    tf_lookup_any_frame: bool = True
+    # frames the lidar scans, local_map clouds and named locations arrive in, besides world_frame, map and the premap's
+    cloud_frames: list[str] = []
 
     @model_validator(mode="before")
     @classmethod
     def _tf_from_frames(cls, data: Any) -> Any:
-        """Its tf roles and edges come from world_frame and map_frame, frame ids as given (never namespaced)."""
+        """Its tf comes from its frames as given (never namespaced): the edges it publishes, and every frame it looks up."""
         if not isinstance(data, dict):
             return data
-
+        map_frame = data.get("map_frame")
+        # no map_frame: the premap's own, read from map_file now so its edge can be declared
+        if map_frame is None and data.get("map_file"):
+            map_frame = resolve_premap(data["map_file"], data.get("cloud_stream"))[1]
         world = data.get("world_frame", cls.model_fields["world_frame"].default)
-        premap = data.get("map_frame") or DEFAULT_MAP_FRAME
+        premap = map_frame or DEFAULT_MAP_FRAME
         # split (odometry in map, apart from world and the premap): world -> map and world -> premap
         split = DEFAULT_MAP_FRAME not in (world, premap)
+        clouds = data.get("cloud_frames", [])
         derived: dict[str, Any] = {
+            "map_frame": map_frame,
             "tf_frames_local": {},
-            "tf_frames_global": {"world": world, "map": DEFAULT_MAP_FRAME, "premap": premap},
+            "tf_frames_global": {
+                "world": world,
+                "map": DEFAULT_MAP_FRAME,
+                "premap": premap,
+                **{f"cloud_{i}": frame for i, frame in enumerate(clouds)},
+            },
             "tf_edges": [("world", "map"), ("world", "premap")] if split else [("world", "premap")],
         }
-        for name, value in derived.items():
+        for name in ("tf_frames_local", "tf_frames_global", "tf_edges"):
             given = data.get(name)
             # edges come back as lists after a round trip
             if name == "tf_edges" and given is not None:
                 given = [tuple(edge) for edge in given]
-            if given is not None and given != value:
+            if given is not None and given != derived[name]:
                 raise ValueError(
-                    f"PremapModule's {name} comes from world_frame and map_frame; set those instead"
+                    f"PremapModule's {name} comes from world_frame, map_frame (or map_file) and cloud_frames; set those instead"
                 )
-        # no map_frame: the premap's frame is read from map_file at start, so no edge can be declared for it
-        if data.get("map_file") and not data.get("map_frame") and "skip_tf_checks" not in data:
-            derived["skip_tf_checks"] = True
         return {**data, **derived}
+
+
+def resolve_premap(map_file: str, cloud_stream: str | None) -> tuple[str, str, str]:
+    """(cloud stream, map frame, locations stream) of the premap recording *map_file*."""
+    from dimos.memory.cli.dataset import open_store
+
+    path = resolve_named_path(map_file, Path(map_file).suffix)
+    with open_store(path, decode_metadata=True) as store:
+        streams = store.list_streams()
+    return resolve_map(streams, cloud_stream)
 
 
 class PremapModule(TfModule):
@@ -477,13 +494,8 @@ class PremapModule(TfModule):
         return Transform(frame_id=self.config.world_frame, child_frame_id=self.map_frame)
 
     def _resolve_map(self, map_file: str) -> None:
-        from dimos.memory.cli.dataset import open_store
-
-        path = resolve_named_path(map_file, Path(map_file).suffix)
-        with open_store(path, decode_metadata=True) as store:
-            streams = store.list_streams()
-        self._cloud_stream, self._map_frame, self._locations_stream = resolve_map(
-            streams, self.config.cloud_stream
+        self._cloud_stream, self._map_frame, self._locations_stream = resolve_premap(
+            map_file, self.config.cloud_stream
         )
         logger.info(
             "map chosen",

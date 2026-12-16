@@ -115,6 +115,8 @@ struct BodyMaskConfig {
     links: Vec<String>,
     /// s of joint states kept to interpolate between.
     keep_s: f64,
+    /// tf frame of the robot USD's root link; empty is output_frame_id.
+    root_frame: String,
 }
 
 #[native_config]
@@ -123,7 +125,7 @@ struct DimSlamConfig {
     camera_mode: String,
     /// In cuVSLAM's index order: the rig cameras first (two for stereo, the whole list for
     /// multisensor, one otherwise), then any settings-only streams such as an rgbd depth
-    /// camera. Empty discovers the rig off camera_info; multisensor requires the list.
+    /// camera. Python requires the list, so every frame looked up is declared.
     cameras: Vec<CameraConfig>,
     use_gpu: bool,
     rig_frame_id: String,
@@ -392,18 +394,22 @@ impl DimSlam {
         }
     }
 
-    /// Hands the body to the filter once output_frame_id is placed in its root link (at once when they match).
+    /// Hands the body to the filter once tf places output_frame_id in body_mask.root_frame (at once when they match).
     fn place_body(&mut self) {
         let shared = self.slam.clone();
         let mut guard = lock(&shared);
-        let (Some(body), Some(slam)) = (self.unplaced_body.as_ref(), guard.as_mut()) else {
+        let Some(slam) = guard.as_mut().filter(|_| self.unplaced_body.is_some()) else {
             return;
         };
-        let root_from_output = if body.root_link() == self.config.output_frame_id {
+        let output = &self.config.output_frame_id;
+        let root = match self.config.body_mask.root_frame.as_str() {
+            "" => output,
+            root => root,
+        };
+        let root_from_output = if root == output {
             Transform::IDENTITY
         } else {
-            let Some(pose) = tf_lookup(&self.tf)(body.root_link(), &self.config.output_frame_id)
-            else {
+            let Some(pose) = tf_lookup(&self.tf)(root, output) else {
                 return;
             };
             let q = pose.rotation;

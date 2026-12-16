@@ -96,18 +96,6 @@ def test_skip_tf_checks_publishes_any_edge() -> None:
         module.stop()
 
 
-def test_tf_lookup_any_frame_looks_up_any_frame_and_still_refuses_an_undeclared_edge() -> None:
-    module = Odom(tf_lookup_any_frame=True)
-    module._tf = module._create_tfbuffer(None)
-    try:
-        assert module.tfbuffer.get("map", "lidar") is None
-        with pytest.raises(ValueError, match="publishes undeclared tf edge"):
-            module.tfbuffer.publish(Transform(frame_id="map", child_frame_id="lidar", ts=1.0))
-    finally:
-        module._tf = None
-        module.stop()
-
-
 def test_edges_must_use_declared_roles() -> None:
     with pytest.raises(ValueError, match=r"undeclared tf roles \['lidar'\]"):
         OdomConfig(tf_edges=[("body", "lidar")])

@@ -27,7 +27,7 @@ from typing import Any
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
-from dimos.mapping.dim_slam.dim_slam import DimSlam
+from dimos.mapping.dim_slam.dim_slam import CameraConfig, DimSlam
 from dimos.mapping.odometry_hist import OdometryHist, path_at_true_height
 from dimos.visualization.vis_module import vis_module
 
@@ -68,7 +68,14 @@ demo_dim_slam_realsense = (
             enable_color=False,
             enable_depth=False,
         ),
-        DimSlam.blueprint(camera_mode="stereo"),
+        DimSlam.blueprint(
+            camera_mode="stereo",
+            # the RealSense's IR pair under its default camera_link, left first
+            cameras=[
+                CameraConfig(frame_id="camera_infra1_optical_frame"),
+                CameraConfig(frame_id="camera_infra2_optical_frame"),
+            ],
+        ),
         OdometryHist.blueprint(),
         vis_module(
             global_config.viewer,

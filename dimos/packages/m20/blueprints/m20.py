@@ -189,6 +189,8 @@ def m20_relocalization(
         # a lost fix keeps refining by ICP and never falls back to a whole-premap search: that search pegged 4 GOS cores
         global_after_refusals=0,
         attempt_after_frames=attempt_after_frames or [],
+        # the scans on `lidar` arrive in these frames
+        cloud_frames=attempt_after_frames or [],
         attempt_every_sweeps=attempt_every_sweeps,
     ).remappings([(PremapModule, "lidar", lidar)])
 
@@ -256,7 +258,8 @@ def m20_dim_slam(
         max_position_m=0.0,
         # each sweep deskewed into its lidar's frame, body cut, one point per map voxel (full 1 MB sweeps flooded the ray tracer)
         deskew=DeskewConfig(enabled=True, frame="lidar", voxel=constants.voxel_size_m),
-        body_mask=BodyMaskConfig(enabled=body_mask),
+        # the M20 USD's root link is its body frame
+        body_mask=BodyMaskConfig(enabled=body_mask, root_frame=framed(M20_BODY)),
         # odometry and tf at 60 Hz (Jeff), each the estimate at the wall clock's now
         publish_freq_sec=1 / 60,
         cpus=list(cpus),

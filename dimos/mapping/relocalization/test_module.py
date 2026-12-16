@@ -811,7 +811,6 @@ def test_split_declares_world_to_map_and_world_to_premap() -> None:
     config = Config(world_frame="world", map_frame="premap")
     assert config.tf_frames_global == {"world": "world", "map": "map", "premap": "premap"}
     assert config.tf_edges == [("world", "map"), ("world", "premap")]
-    assert not config.skip_tf_checks
 
 
 def test_a_premap_in_map_declares_world_to_map_only() -> None:
@@ -819,9 +818,11 @@ def test_a_premap_in_map_declares_world_to_map_only() -> None:
     assert Config(world_frame="odom").tf_frames_global["premap"] == "map"
 
 
-def test_a_premap_frame_read_from_its_file_skips_tf_checks() -> None:
-    assert Config(map_file="office").skip_tf_checks
-    assert not Config(map_file="office", map_frame="premap").skip_tf_checks
+def test_the_frames_its_clouds_arrive_in_are_declared() -> None:
+    config = Config(world_frame="world", map_frame="premap", cloud_frames=["front", "rear"])
+    assert config.tf_frames_global["cloud_0"] == "front"
+    assert config.tf_frames_global["cloud_1"] == "rear"
+    assert config.tf_edges == [("world", "map"), ("world", "premap")]
 
 
 def test_a_fix_outside_its_declared_edges_is_refused(module) -> None:

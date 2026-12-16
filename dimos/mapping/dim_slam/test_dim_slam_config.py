@@ -21,6 +21,7 @@ import pytest
 
 from dimos.core.stream import In
 from dimos.mapping.dim_slam.dim_slam import (
+    Covariance,
     DimSlam,
     DimSlamConfig,
     ImuConfig,
@@ -98,6 +99,7 @@ def test_body_mask_reaches_the_module_with_where_to_fetch_the_usds() -> None:
         "padding_m": 0.1,
         "links": ["leg"],
         "keep_s": 2.0,
+        "root_frame": "",
     }
     # off by default, filtering when on
     assert DimSlamConfig().to_config_dict()["body_mask"]["enabled"] is False
@@ -130,10 +132,57 @@ def test_its_tf_edge_is_odom_frame_id_to_output_frame_id_as_given() -> None:
     assert config.tf_edges == [("odom", "body")]
 
 
+def test_every_frame_it_looks_up_is_declared() -> None:
+    config = DimSlamConfig(
+        lidars=[LidarConfig(frame_id="front"), LidarConfig(frame_id="rear")],
+        imus=[ImuConfig(frame_id="rear_imu")],
+        odom_sources=[
+            SourceConfig(
+                parent_frame_id="wheel_odom",
+                child_frame_id="wheels",
+                pose_variances=Covariance(x=0.1),
+            )
+        ],
+        camera_mode="stereo",
+        cameras=[{"frame_id": "left"}, {"frame_id": "right"}],
+        rig_frame_id="rig",
+        deskew={"enabled": True},
+        body_mask={"enabled": True, "root_frame": "robot/base_link"},
+    )
+    assert set(config.tf_frames_global.values()) == {
+        "odom",
+        "base_link",
+        "front",
+        "rear",
+        "rear_imu",
+        "wheels",
+        "left",
+        "right",
+        "rig",
+        "robot/base_link",
+    }
+    assert config.tf_edges == [("odom", "body")]
+
+
+def test_a_camera_mode_needs_its_cameras_listed() -> None:
+    with pytest.raises(ValidationError, match="needs its cameras listed"):
+        DimSlamConfig(camera_mode="mono")
+
+
+def test_a_config_round_trips_with_its_tf() -> None:
+    config = DimSlamConfig(lidars=[LidarConfig(frame_id="front")])
+    assert (
+        DimSlamConfig(
+            **config.model_dump(include={"lidars", "tf_frames_global", "tf_edges"})
+        ).tf_frames_global
+        == config.tf_frames_global
+    )
+
+
 def test_publish_tf_off_declares_no_edge() -> None:
     assert DimSlamConfig(publish_tf=False).tf_edges == []
 
 
 def test_its_tf_edges_cannot_be_set_apart_from_its_frame_ids() -> None:
     with pytest.raises(ValidationError, match="set those instead"):
-        DimSlamConfig(tf_edges=[("body", "odom")])
+        DimSlamConfig(tf_frames_global={"odom": "odom", "body": "elsewhere"})
