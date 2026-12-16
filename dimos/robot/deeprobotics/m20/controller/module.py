@@ -592,6 +592,19 @@ class M20ControllerApi(CompositeResource):
             logger.warning("M20 dropped velocity while docking or on the dock, cancelling the goal")
             self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
 
+    def _clear_charge_error(self) -> bool:
+        """A failed dock / undock's error state left with a stop (charge_manager's command 2), standing only."""
+        with self._state_lock:
+            state, error = self._status.get("state"), self._dock_state.get("error_code")
+        if self._charger() != CHARGE_ERROR or state != "RlControl":
+            return False
+        logger.info(f"M20 clears the charge error ({error}) left by a failed dock or undock")
+        self._send("dock_cmd", String("cancel"))
+        # the same wait as for the robot to accept a dock command
+        return self._wait_status(
+            lambda _: self._charger() == CHARGE_IDLE, self.config.dock_start_timeout_s
+        )
+
     def _dock_refusal(self) -> str | None:
         status = self._charger()
         if status is None:
@@ -600,6 +613,11 @@ class M20ControllerApi(CompositeResource):
             job, state = self._charge_job, self._status.get("state")
         if job is not None:
             return f"a {job} is still running"
+        if status == CHARGE_ERROR:
+            if self._clear_charge_error():
+                return None
+            if state != "RlControl":
+                return "its charge status is error and the robot is not standing ready to walk"
         if status != CHARGE_IDLE:
             return f"its charge status is {CHARGE_LABELS.get(status, status)}"
         if state != "RlControl":
@@ -668,7 +686,9 @@ class M20ControllerApi(CompositeResource):
             if status in (CHARGE_ENTERING, CHARGE_ON_DOCK):
                 self._send("dock_cmd", String("cancel"))
             detail = "" if error is None else f" ({error})"
-            return f"Docking failed: {failure}{detail}.", True
+            # an error left standing is cleared (else navigation waits for an idle that never comes)
+            resume = status != CHARGE_ERROR or self._clear_charge_error()
+            return f"Docking failed: {failure}{detail}.", resume
 
     def _resume_navigation(self) -> str:
         """Navigation mode back once the robot is idle (idle switches it to Basic)."""
