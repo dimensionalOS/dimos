@@ -35,8 +35,8 @@ class LidarSweep:
         if isinstance(lidar.raycaster, RayScene) and lidar.occlusion is None:
             self._scene = lidar.raycaster
             # SimLidar's first point index, drawn from its seed when it was made.
-            args = (lidar.returns, lidar.seed, lidar._k, lidar.lens_height)
-            self._native = _native_lidar(lidar.pattern, args)
+            firing = (lidar.returns, lidar.seed, lidar._k, lidar.lens_height)
+            self._native = _native_lidar(lidar.pattern, firing)
 
     def cast(
         self,
@@ -50,8 +50,7 @@ class LidarSweep:
             return self._simlidar.cast(origin, world_from_sensor, n, keep_every)
         points: NDArray[np.float32] = self._native.sweep(
             self._scene.native,
-            [float(x) for x in origin],
-            np.ascontiguousarray(world_from_sensor, dtype=np.float64),
+            ([float(x) for x in origin], np.ascontiguousarray(world_from_sensor, dtype=np.float64)),
             n,
             keep_every,
             self._scene.poses(),
@@ -59,24 +58,20 @@ class LidarSweep:
         return points
 
 
-def _native_lidar(pattern: object, args: tuple[Any, ...]) -> Any:
+def _native_lidar(pattern: object, firing: tuple[Any, ...]) -> Any:
     """The Rust lidar firing `pattern`'s rays, from the pattern's own tables."""
     native = ray_scene_native().Lidar
     if isinstance(pattern, airy.AiryPattern):
         return native.spinning(
-            list(airy._ELEVATION), list(airy._AZIMUTH_OFFSET), airy.AZIMUTH_STEPS, *args
+            list(airy._ELEVATION), list(airy._AZIMUTH_OFFSET), airy.AZIMUTH_STEPS, firing
         )
     if isinstance(pattern, mid360.Mid360Pattern):
         return native.harmonic(
             mid360.POINT_RATE,
             mid360.CHANNELS,
-            pattern.freq_fast,
-            pattern.freq_slow,
-            pattern.order_fast,
-            pattern.order_slow,
-            [int(m) for m in pattern._m_idx],
-            [int(q) for q in pattern._q_idx],
-            pattern._folded,
-            *args,
+            (pattern.freq_fast, pattern.order_fast),
+            (pattern.freq_slow, pattern.order_slow),
+            ([int(m) for m in pattern._m_idx], [int(q) for q in pattern._q_idx], pattern._folded),
+            firing,
         )
     raise TypeError(f"no Rust sweep fires a {type(pattern).__name__}")

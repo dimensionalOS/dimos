@@ -91,6 +91,8 @@ const SCENE_FLAG_ROBUST: i32 = 1 << 2;
 const BUILD_QUALITY_HIGH: i32 = 2;
 const INVALID_GEOMETRY_ID: u32 = u32::MAX;
 
+// Found through the linker's search path: nix puts Embree there (crate.nix), a local build passes -L.
+#[link(name = "embree4")]
 extern "C" {
     fn rtcNewDevice(config: *const std::ffi::c_char) -> *mut c_void;
     fn rtcNewScene(device: *mut c_void) -> *mut c_void;

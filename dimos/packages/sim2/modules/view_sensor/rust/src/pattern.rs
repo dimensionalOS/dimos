@@ -15,7 +15,7 @@
 //! Scan patterns: the unit sensor-frame direction of each global point index, as dimos.simulation.sensors' patterns compute them.
 
 use crate::shapes::Vec3;
-use std::f64::consts::PI;
+use std::f64::consts::TAU;
 
 pub enum Pattern {
     /// A spinning fan (AiryPattern): every beam fires at each of `azimuth_steps` steps a turn.
@@ -68,8 +68,8 @@ impl Pattern {
                 (k0..k0 + n as u64)
                     .map(|k| {
                         let beam = (k % beams) as usize;
-                        let azimuth = 2.0 * PI * (k / beams) as f64 / *azimuth_steps as f64
-                            + azimuth_offset[beam];
+                        let azimuth =
+                            TAU * (k / beams) as f64 / *azimuth_steps as f64 + azimuth_offset[beam];
                         let (cos_el, sin_el) = fans[beam];
                         let (sin_az, cos_az) = azimuth.sin_cos();
                         [cos_el * cos_az, -cos_el * sin_az, sin_el]
@@ -96,7 +96,7 @@ impl Pattern {
                 let mut out = Vec::with_capacity((g1 - g0 + 1) as usize * channels);
                 for group in g0..=g1 {
                     let t = group as f64 / group_rate;
-                    let (fast, slow) = (2.0 * PI * freq_fast * t, 2.0 * PI * freq_slow * t);
+                    let (fast, slow) = (TAU * freq_fast * t, TAU * freq_slow * t);
                     let fast_pow = powers((fast.cos(), fast.sin()), *order_fast);
                     let slow_pos = powers((slow.cos(), slow.sin()), *order_slow);
                     // Powers -order_slow ..= order_slow: the negative ones conjugate the positive.

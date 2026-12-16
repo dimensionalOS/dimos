@@ -123,25 +123,15 @@ struct PyScene {
 
 #[pymethods]
 impl PyScene {
-    /// Static triangles (world frame, none for no BVH), each moving body's triangles in its frame with their bounding radius, plane half sizes, and rounded geoms' mjtGeom types, sizes and bounding radii.
+    /// Static triangles (world frame, no faces for no BVH), each moving body's triangles in its frame with their bounding radius, plane half sizes, and rounded geoms' mjtGeom types, sizes and bounding radii.
     #[new]
-    #[allow(clippy::too_many_arguments)]
     fn new(
-        fixed_vertices: PyReadonlyArray2<'_, f32>,
-        fixed_faces: PyReadonlyArray2<'_, u32>,
-        body_vertices: Vec<PyReadonlyArray2<'_, f32>>,
-        body_faces: Vec<PyReadonlyArray2<'_, u32>>,
-        body_radii: Vec<f64>,
+        fixed: (PyReadonlyArray2<'_, f32>, PyReadonlyArray2<'_, u32>),
+        bodies: Vec<(PyReadonlyArray2<'_, f32>, PyReadonlyArray2<'_, u32>, f64)>,
         plane_sizes: PyReadonlyArray2<'_, f64>,
-        rounded_types: Vec<i32>,
-        rounded_sizes: PyReadonlyArray2<'_, f64>,
-        rounded_radii: Vec<f64>,
+        rounded: (Vec<i32>, PyReadonlyArray2<'_, f64>, Vec<f64>),
     ) -> PyResult<PyScene> {
-        if body_vertices.len() != body_faces.len() || body_faces.len() != body_radii.len() {
-            return Err(PyValueError::new_err(
-                "each body needs its vertices, faces and radius",
-            ));
-        }
+        let (rounded_types, rounded_sizes, rounded_radii) = rounded;
         let rounded_sizes = rows::<3, f64>(&rounded_sizes, "rounded geom sizes")?;
         if rounded_types.len() != rounded_sizes.len() || rounded_sizes.len() != rounded_radii.len()
         {
@@ -149,18 +139,18 @@ impl PyScene {
                 "each rounded geom needs its type, size and radius",
             ));
         }
-        let fixed_faces = rows::<3, u32>(&fixed_faces, "static faces")?;
+        let fixed_faces = rows::<3, u32>(&fixed.1, "static faces")?;
         let fixed = if fixed_faces.is_empty() {
             None
         } else {
             Some(Mesh::new(
-                &rows::<3, f32>(&fixed_vertices, "static vertices")?,
+                &rows::<3, f32>(&fixed.0, "static vertices")?,
                 &fixed_faces,
             ))
         };
-        let mut bodies = Vec::with_capacity(body_radii.len());
-        for ((vertices, faces), radius) in body_vertices.iter().zip(&body_faces).zip(&body_radii) {
-            bodies.push(Body {
+        let mut moving = Vec::with_capacity(bodies.len());
+        for (vertices, faces, radius) in &bodies {
+            moving.push(Body {
                 mesh: Mesh::new(
                     &rows::<3, f32>(vertices, "body vertices")?,
                     &rows::<3, u32>(faces, "body faces")?,
@@ -168,22 +158,22 @@ impl PyScene {
                 radius: *radius,
             });
         }
-        let mut rounded = Vec::with_capacity(rounded_types.len());
+        let mut geoms = Vec::with_capacity(rounded_types.len());
         for ((kind, size), radius) in rounded_types.iter().zip(rounded_sizes).zip(rounded_radii) {
             let kind = Rounded::from_mjtgeom(*kind).ok_or_else(|| {
                 PyValueError::new_err(format!(
                     "mjtGeom {kind} is not a sphere, capsule, ellipsoid or cylinder"
                 ))
             })?;
-            rounded.push(RoundedGeom { kind, size, radius });
+            geoms.push(RoundedGeom { kind, size, radius });
         }
         let planes = rows::<3, f64>(&plane_sizes, "plane sizes")?;
         Ok(PyScene {
             scene: Scene {
                 fixed,
-                bodies,
+                bodies: moving,
                 planes,
-                rounded,
+                rounded: geoms,
             },
         })
     }
@@ -208,8 +198,12 @@ impl PyScene {
     }
 }
 
-fn returns_of(model: &Bound<'_, PyAny>) -> PyResult<Returns> {
-    Ok(Returns {
+/// How a lidar fires: SimLidar's ReturnModel, its seed, the global index of its first point and its lens height.
+type Firing<'py> = (Bound<'py, PyAny>, u64, u64, f64);
+
+fn lidar_of(pattern: Pattern, firing: Firing<'_>) -> PyResult<PyLidar> {
+    let (model, seed, next, lens_height) = firing;
+    let returns = Returns {
         blind_range: model.getattr("blind_range")?.extract()?,
         max_range: model.getattr("max_range")?.extract()?,
         noise_floor_m: model.getattr("noise_floor_m")?.extract()?,
@@ -217,6 +211,9 @@ fn returns_of(model: &Bound<'_, PyAny>) -> PyResult<Returns> {
         incidence_exponent: model.getattr("incidence_exponent")?.extract()?,
         incidence_deg: model.getattr("incidence_deg")?.extract()?,
         incidence_p_return: model.getattr("incidence_p_return")?.extract()?,
+    };
+    Ok(PyLidar {
+        lidar: Lidar::new(pattern, returns, seed, next, lens_height),
     })
 }
 
@@ -227,17 +224,13 @@ struct PyLidar {
 
 #[pymethods]
 impl PyLidar {
-    /// A spinning fan (AiryPattern): beam elevations and azimuth offsets (radians) and steps a turn, with a ReturnModel, the seed, the first point index and the lens height.
+    /// A spinning fan (AiryPattern): beam elevations and azimuth offsets (radians) and steps a turn.
     #[staticmethod]
-    #[allow(clippy::too_many_arguments)]
     fn spinning(
         elevation: Vec<f64>,
         azimuth_offset: Vec<f64>,
         azimuth_steps: u64,
-        returns: &Bound<'_, PyAny>,
-        seed: u64,
-        next: u64,
-        lens_height: f64,
+        firing: Firing<'_>,
     ) -> PyResult<PyLidar> {
         if elevation.len() != azimuth_offset.len() || elevation.is_empty() {
             return Err(PyValueError::new_err(
@@ -249,29 +242,21 @@ impl PyLidar {
             azimuth_offset,
             azimuth_steps,
         };
-        Ok(PyLidar {
-            lidar: Lidar::new(pattern, returns_of(returns)?, seed, next, lens_height),
-        })
+        lidar_of(pattern, firing)
     }
 
-    /// A harmonic rosette (Mid360Pattern): its rates, orders, term powers and folded (terms, channels x 3) complex coefficients, with the rest as spinning's.
+    /// A harmonic rosette (Mid360Pattern): its point rate and channels, its fast and slow rotations' frequency and order, and its terms (each one's fast and slow power and folded complex coefficients, channels x 3).
     #[staticmethod]
-    #[allow(clippy::too_many_arguments)]
     fn harmonic(
         point_rate: f64,
         channels: usize,
-        freq_fast: f64,
-        freq_slow: f64,
-        order_fast: usize,
-        order_slow: usize,
-        m_idx: Vec<usize>,
-        q_idx: Vec<usize>,
-        folded: PyReadonlyArray2<'_, Complex64>,
-        returns: &Bound<'_, PyAny>,
-        seed: u64,
-        next: u64,
-        lens_height: f64,
+        fast: (f64, usize),
+        slow: (f64, usize),
+        terms: (Vec<usize>, Vec<usize>, PyReadonlyArray2<'_, Complex64>),
+        firing: Firing<'_>,
     ) -> PyResult<PyLidar> {
+        let ((freq_fast, order_fast), (freq_slow, order_slow)) = (fast, slow);
+        let (m_idx, q_idx, folded) = terms;
         let folded: Vec<Vec<(f64, f64)>> = folded
             .as_array()
             .rows()
@@ -283,7 +268,8 @@ impl PyLidar {
                 "each term needs its fast and slow power",
             ));
         }
-        if folded.iter().any(|term| term.len() != channels * 3)
+        let axes = Vec3::default().len();
+        if folded.iter().any(|term| term.len() != channels * axes)
             || m_idx.iter().any(|&m| m > order_fast)
             || q_idx.iter().any(|&q| q > 2 * order_slow)
         {
@@ -302,9 +288,7 @@ impl PyLidar {
             q_idx,
             folded,
         };
-        Ok(PyLidar {
-            lidar: Lidar::new(pattern, returns_of(returns)?, seed, next, lens_height),
-        })
+        lidar_of(pattern, firing)
     }
 
     /// The global index of the next point the pattern fires.
@@ -313,14 +297,12 @@ impl PyLidar {
         self.lidar.next
     }
 
-    /// Every keep_every-th of the pattern's next n points cast into `scene` posed by `poses`, as (n, 3) float32 sensor-frame returns.
-    #[allow(clippy::too_many_arguments)]
+    /// Every keep_every-th of the pattern's next n points cast into `scene` posed by `poses`, from the sensor's world position and world_from_sensor rotation, as (n, 3) float32 sensor-frame returns.
     fn sweep<'py>(
         &mut self,
         py: Python<'py>,
         scene: PyRef<'py, PyScene>,
-        origin: [f64; 3],
-        world_from_sensor: PyReadonlyArray2<'py, f64>,
+        sensor: ([f64; 3], PyReadonlyArray2<'py, f64>),
         n: usize,
         keep_every: usize,
         poses: PoseArrays<'py>,
@@ -328,11 +310,11 @@ impl PyLidar {
         if keep_every == 0 {
             return Err(PyValueError::new_err("keep_every must be at least 1"));
         }
-        let rotation: Vec<[f64; 3]> = rows(&world_from_sensor, "world_from_sensor")?;
-        if rotation.len() != 3 {
-            return Err(PyValueError::new_err("world_from_sensor must be 3 x 3"));
-        }
-        let rotation: Mat3 = std::array::from_fn(|i| rotation[i / 3][i % 3]);
+        let (origin, world_from_sensor) = sensor;
+        let rotation: [Vec3; 3] = rows(&world_from_sensor, "world_from_sensor")?
+            .try_into()
+            .map_err(|_| PyValueError::new_err("world_from_sensor must be 3 x 3"))?;
+        let rotation: Mat3 = rotation.concat().try_into().expect("3 x 3");
         let poses = OwnedPoses::new(&scene.scene, &poses)?;
         let (lidar, scene) = (&mut self.lidar, &scene.scene);
         let points = py

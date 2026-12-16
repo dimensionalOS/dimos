@@ -82,15 +82,22 @@ class RayScene:
         )
         # Open3D's RaycastingScene took float32 triangles, and the Rust scene takes them as it did.
         self.native = ray_scene_native().Scene(
-            fixed_vertices.astype(np.float32),
-            fixed_faces.astype(np.uint32),
-            [vertices.astype(np.float32) for vertices, _ in meshes],
-            [faces.astype(np.uint32) for _, faces in meshes],
-            [float(np.linalg.norm(vertices, axis=1).max()) for vertices, _ in meshes],
-            np.asarray(model.geom_size[self._planes], dtype=np.float64).reshape(-1, 3),
-            [int(model.geom_type[g]) for g in self._rounded],
-            np.asarray(model.geom_size[self._rounded], dtype=np.float64).reshape(-1, 3),
-            [float(model.geom_rbound[g]) for g in self._rounded],
+            (fixed_vertices.astype(np.float32), fixed_faces.astype(np.uint32)),
+            # Each body's triangles with the radius about its origin that holds them.
+            [
+                (
+                    vertices.astype(np.float32),
+                    faces.astype(np.uint32),
+                    float(np.linalg.norm(vertices, axis=1).max()),
+                )
+                for vertices, faces in meshes
+            ],
+            model.geom_size[self._planes],
+            (
+                [int(model.geom_type[g]) for g in self._rounded],
+                model.geom_size[self._rounded],
+                [float(model.geom_rbound[g]) for g in self._rounded],
+            ),
         )
 
     def poses(self) -> Poses:
@@ -110,7 +117,7 @@ class RayScene:
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         dist, normals = self.native.cast(
             [float(x) for x in origin],
-            np.ascontiguousarray(directions, dtype=np.float64).reshape(-1, 3),
+            np.ascontiguousarray(directions, dtype=np.float64),
             float(max_range),
             self.poses(),
         )
