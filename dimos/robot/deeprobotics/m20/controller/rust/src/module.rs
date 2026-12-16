@@ -27,7 +27,7 @@
 //! Every frame is published as it arrives; a publish still in flight when newer data lands makes the older data be
 //! skipped (latest wins).
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -308,22 +308,23 @@ fn forward<T: Clone + Send + Sync + 'static>(
     });
 }
 
-/// Every `every`th joint state the channel holds as the USD's links on tf (newest wins when the output falls behind).
+/// The USD's links on tf once per `every` joint states the bus saw (`states` counts them, so states the channel dropped count too).
 fn forward_links(
     links: crate::links::Links,
     mut latest: watch::Receiver<Option<JointState>>,
+    states: Arc<AtomicU64>,
     output: Output<TFMessage>,
     every: u32,
 ) {
     tokio::spawn(async move {
-        let mut seen: u32 = 0;
+        let mut sent_batch = 0;
         while latest.changed().await.is_ok() {
-            seen = seen.wrapping_add(1);
-            if seen % every != 0 {
-                latest.borrow_and_update();
+            let state = latest.borrow_and_update().clone();
+            let batch = states.load(Ordering::Relaxed) / u64::from(every);
+            if batch == sent_batch {
                 continue;
             }
-            let state = latest.borrow_and_update().clone();
+            sent_batch = batch;
             let Some(state) = state else { continue };
             match links.tf(&state) {
                 Ok(message) => {
@@ -341,6 +342,8 @@ fn forward_links(
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Latest {
     joint_state: watch::Sender<Option<JointState>>,
+    /// joint states seen on the bus, for forward_links' every-Nth count
+    joint_states: Arc<AtomicU64>,
     joint_command: watch::Sender<Option<JointState>>,
     battery: watch::Sender<Option<BatteryState>>,
     left: watch::Sender<Option<BatteryState>>,
@@ -357,7 +360,10 @@ impl Latest {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn see(&self, timestamp_ns: u64, direction: Direction, frame: &[u8]) {
         match self.handler.handle(timestamp_ns, direction, frame) {
-            Ok(Some(Published::JointState(m))) => drop(self.joint_state.send_replace(Some(m))),
+            Ok(Some(Published::JointState(m))) => {
+                self.joint_states.fetch_add(1, Ordering::Relaxed);
+                drop(self.joint_state.send_replace(Some(m)))
+            }
             Ok(Some(Published::JointCommand(m))) => drop(self.joint_command.send_replace(Some(m))),
             Ok(Some(Published::Battery(b))) => {
                 let Batteries {
@@ -402,6 +408,7 @@ impl M20Controller {
             .await;
         self.shared.operator.set_start_gait(config.gait);
         let (joint_state, joint_state_rx) = watch::channel(None);
+        let joint_states = Arc::new(AtomicU64::new(0));
         let (joint_command, joint_command_rx) = watch::channel(None);
         let (battery, battery_rx) = watch::channel(None);
         let (left, left_rx) = watch::channel(None);
@@ -425,6 +432,7 @@ impl M20Controller {
             Ok(links) => forward_links(
                 links,
                 joint_state.subscribe(),
+                joint_states.clone(),
                 self.tf.clone(),
                 config.links_tf_every_states,
             ),
@@ -477,6 +485,7 @@ impl M20Controller {
         }
         let latest = Latest {
             joint_state,
+            joint_states,
             joint_command,
             battery,
             left,
