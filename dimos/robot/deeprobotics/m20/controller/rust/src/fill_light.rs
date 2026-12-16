@@ -45,7 +45,9 @@ type Sink = Box<dyn Fn(i32) + Send + Sync>;
 /// The held /LED/FILL value (0 at start, as DeviceControl's) and where a set one is sent.
 #[derive(Default)]
 pub struct FillLight {
+    /// a copy of the held value for readers that must not wait (the 1 kHz loop)
     held: AtomicI32,
+    /// the sink; held through each read, change and send so concurrent changes land in order
     sink: Mutex<Option<Sink>>,
 }
 
@@ -55,11 +57,19 @@ impl FillLight {
         *self.sink.lock().unwrap_or_else(|p| p.into_inner()) = Some(Box::new(sink));
     }
 
-    /// SetLED_FILL: held first, then sent (basic_server reports the requested value, not the MCU's answer).
+    /// SetLED_FILL: held, then sent (basic_server reports the requested value, not the MCU's answer).
     pub fn set(&self, value: i32) {
+        self.update(|_| Sides::from_vendor(value));
+    }
+
+    /// The held sides changed by `change` and sent, as one step against other changes.
+    pub fn update(&self, change: impl FnOnce(Sides) -> Sides) {
+        let sink = self.sink.lock().unwrap_or_else(|p| p.into_inner());
+        let sides = change(self.held());
+        let value = sides.to_vendor();
         self.held.store(value, Ordering::Relaxed);
-        info!(fill_light = ?Sides::from_vendor(value), "fill lights");
-        if let Some(sink) = self.sink.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        info!(fill_light = ?sides, "fill lights");
+        if let Some(sink) = sink.as_ref() {
             sink(value);
         }
     }
@@ -99,5 +109,47 @@ mod tests {
         light.set(0x0001_0000);
         assert_eq!(light.held(), Sides { front: 1, back: 0 });
         assert_eq!(*sent.lock().unwrap(), [0x0001_0000]);
+    }
+
+    #[test]
+    fn one_side_changes_from_many_threads_all_land_and_the_last_send_is_the_held_value() {
+        let light = Arc::new(FillLight::default());
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let into = sent.clone();
+        light.connect(move |value| into.lock().unwrap().push(value));
+        let threads: Vec<_> = [true, false]
+            .into_iter()
+            .map(|front| {
+                let light = light.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..1000 {
+                        light.update(|held| {
+                            if front {
+                                Sides {
+                                    front: held.front + 1,
+                                    ..held
+                                }
+                            } else {
+                                Sides {
+                                    back: held.back + 1,
+                                    ..held
+                                }
+                            }
+                        });
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(
+            light.held(),
+            Sides {
+                front: 1000,
+                back: 1000
+            }
+        );
+        assert_eq!(sent.lock().unwrap().last(), Some(&light.held().to_vendor()));
     }
 }

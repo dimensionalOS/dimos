@@ -1062,7 +1062,6 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             // the bridge's command_ready also needs the hard stop clear (main.cpp robot_ready)
             let hard_stop_clear = imu_seen.hard_stop.clear();
             full.hard_stop = imu_seen.hard_stop.get();
-            full.fill_light = shared.fill_light.held();
             full.ready &= hard_stop_clear;
             if let Some((asker, joints)) = zero_requests.take() {
                 let c = tick.controller;

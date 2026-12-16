@@ -371,22 +371,22 @@ impl App {
 
     /// cmdHandle_LED (v1.2.75 0xd3cb0): Front / Back over the held value into SetLED_FILL; always answered 0.
     fn led(&self, items: &Value) -> Answer {
-        let held = self.links.fill_light.held();
         // an int's low 16 bits, a string through std::stoi (one it throws on is kept here); anything else keeps the side
         let side = |key: &str, current: u16| match items.get(key) {
-            Some(Value::Number(n)) => n
+            Some(Value::Number(number)) => number
                 .as_i64()
-                .filter(|n| i32::try_from(*n).is_ok())
-                .map_or(current, |n| n as u16),
-            Some(Value::String(t)) => stoi(t).map_or(current, |n| n as u16),
+                .filter(|whole| i32::try_from(*whole).is_ok())
+                .map_or(current, |whole| whole as u16),
+            Some(Value::String(text)) => stoi(text).map_or(current, |whole| whole as u16),
             _ => current,
         };
-        let sides = crate::fill_light::Sides {
-            front: side("Front", held.front),
-            back: side("Back", held.back),
-        };
-        info!(?sides, "app fill lights");
-        self.links.fill_light.set(sides.to_vendor());
+        info!(items = %items, "app fill lights");
+        self.links
+            .fill_light
+            .update(|held| crate::fill_light::Sides {
+                front: side("Front", held.front),
+                back: side("Back", held.back),
+            });
         Answer::Code(error::OK)
     }
 

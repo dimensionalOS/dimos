@@ -33,6 +33,7 @@ from dimos.hosted.protocol import HostDescriptor
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.embodiment.m20 import M20
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
@@ -195,6 +196,13 @@ def test_the_controllers_status_leds_reach_the_ctrlmcu() -> None:
 
 def test_the_controllers_fill_lights_reach_the_ctrlmcu() -> None:
     blueprint = _solid()
+    ports = {
+        (atom.name, stream.name): (stream.direction, stream.type)
+        for atom in blueprint.active_blueprints
+        for stream in atom.streams
+    }
+    assert ports[("m20controller", "fill_light")] == ("out", Int32)
+    assert ports[("m20ctrlmcu", "fill_light")] == ("in", Int32)
     assert (
         _topic(blueprint, "m20controller", "fill_light")
         == _topic(blueprint, "m20ctrlmcu", "fill_light")

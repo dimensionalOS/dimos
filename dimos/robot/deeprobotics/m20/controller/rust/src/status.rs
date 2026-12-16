@@ -71,8 +71,6 @@ pub struct ControllerStatus {
     pub battery: Option<crate::battery::BatteryLevel>,
     /// the app's joint zeroing (ResetJointsZero): running, how many ended, the last one's code
     pub joint_zero: crate::joint_zero::Report,
-    /// the fill lights (headlights) as last set, basic_server's Led report (the request, not the MCU's answer)
-    pub fill_light: crate::fill_light::Sides,
 }
 
 /// Each leg's hip-to-axle depth from its joints, as obstacle::body_height averages it.
@@ -130,7 +128,6 @@ impl ControllerStatus {
             charging: dock.is_some_and(|d| d.charging),
             battery: tick.state.battery,
             joint_zero: Default::default(),
-            fill_light: Default::default(),
         }
     }
 
@@ -153,7 +150,6 @@ impl ControllerStatus {
             self.hard_stop,
             self.battery,
             self.joint_zero,
-            self.fill_light,
         )
     }
 }
@@ -297,7 +293,6 @@ mod tests {
             charging: false,
             battery: None,
             joint_zero: Default::default(),
-            fill_light: Default::default(),
         };
         let mut log = StatusLog::new(0.01);
         assert!(log.changed(&base));

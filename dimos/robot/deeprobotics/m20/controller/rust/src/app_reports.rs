@@ -409,10 +409,10 @@ struct Led {
 }
 
 impl From<crate::fill_light::Sides> for Sides {
-    fn from(s: crate::fill_light::Sides) -> Sides {
+    fn from(sides: crate::fill_light::Sides) -> Sides {
         Sides {
-            front: i32::from(s.front),
-            back: i32::from(s.back),
+            front: i32::from(sides.front),
+            back: i32::from(sides.back),
         }
     }
 }

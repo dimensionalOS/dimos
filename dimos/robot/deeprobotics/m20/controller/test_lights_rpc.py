@@ -12,21 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""set_lights() sends basic_server's packed /LED/FILL value and returns once controller_report shows it."""
+"""set_lights() sends basic_server's packed /LED/FILL value and returns once the controller sends it on to the MCU."""
 
 from collections.abc import Callable
-import json
 from typing import Any
 
 from dimos.core.core import rpc
 from dimos.core.module import Module
-from dimos.msgs.std_msgs.String import String
+from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.robot.deeprobotics.m20.controller.module import M20ControllerApi
 from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClientConfig
 
 
 class FakeController(M20ControllerApi, Module):
-    """The ports in memory; a fill_light_cmd is reported back unless `reports` is off."""
+    """The ports in memory; a fill_light_cmd comes back on fill_light unless `reports` is off."""
 
     config: M20ControllerClientConfig
 
@@ -40,25 +39,23 @@ class FakeController(M20ControllerApi, Module):
     def _send(self, port: str, msg: Any) -> None:
         self.sent.append((port, msg.data))
         if port == "fill_light_cmd" and self.reports:
-            lights = {"front": msg.data >> 16, "back": msg.data & 0xFFFF}
-            for callback in self.watchers.get("controller_report", []):
-                callback(String(json.dumps({"state": "RlControl", "fill_light": lights})))
+            for callback in self.watchers.get("fill_light", []):
+                callback(Int32(msg.data))
 
     def _watch(self, port: str, callback: Callable[[Any], None]) -> Callable[[], None]:
         self.watchers.setdefault(port, []).append(callback)
         return lambda: None
 
 
-def test_set_lights_packs_back_low_front_high_and_waits_for_the_report() -> None:
+def test_set_lights_packs_back_low_front_high_and_waits_for_the_controller() -> None:
     with FakeController(lights_timeout_s=0) as fake:
         fake.start()
         assert fake.set_lights(True, False)
         assert fake.set_lights(False, True)
-        assert fake.status()["fill_light"] == {"front": 0, "back": 1}
         fake.reports = False
-        assert not fake.set_lights(True, True)
+        assert not fake.set_lights(False, True), "an earlier echo of the same value doesn't count"
         assert fake.sent == [
             ("fill_light_cmd", 0x0001_0000),
             ("fill_light_cmd", 0x0000_0001),
-            ("fill_light_cmd", 0x0001_0001),
+            ("fill_light_cmd", 0x0000_0001),
         ]
