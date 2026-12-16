@@ -88,10 +88,11 @@ def test_known_object_roundtrip():
     assert len(body) == KNOWN_SIZE
 
 
-def test_rust_and_python_read_the_same_usd_fixtures():
-    """The Rust workspace, the Rust test helpers and the Python golden test each name the fixture archive.
+def test_the_rust_tests_read_the_same_usd_fixtures():
+    """The Rust workspace and the Rust test helpers each name the fixture archive.
 
-    packages/dimos-core/crates/usd-fixtures.nix holds all 64 digits of its SHA-256, the others the first 32.
+    packages/dimos-core/crates/usd-fixtures.nix holds all 64 digits of its SHA-256, the helpers the first 32.
+    The Python golden test of the hardware package is compared in dimos/codebase_checks/test_usd_fixtures.py.
     """
     root = DIMOS_PROJECT_ROOT
     fixtures = (root / "packages/dimos-core/crates/usd-fixtures.nix").read_text()
@@ -100,5 +101,3 @@ def test_rust_and_python_read_the_same_usd_fixtures():
     assert len(helpers) == 3
     for helper in helpers:
         assert f'const HASH: &str = "{reference_hash}";' in helper.read_text()
-    golden = (root / "dimos/hardware/test_usd_hardware_golden.py").read_text()
-    assert f'"{reference_hash}/dimos_module_usd_fixtures/' in golden

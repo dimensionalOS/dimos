@@ -13,10 +13,41 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import numpy as np
+from pathlib import Path
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+import numpy as np
+import pytest
+
 from dimos.msgs.sensor_msgs.CameraInfo import CalibrationProvider, CameraInfo
+
+CALIBRATION = """\
+image_width: 640
+image_height: 376
+camera_name: zed_webcam_single
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [379.45267, 0., 302.43516, 0., 380.67871, 228.00954, 0., 0., 1.]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.309435, 0.092185, -0.009059, 0.003708, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1., 0., 0., 0., 1., 0., 0., 0., 1.]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [291.12888, 0., 304.94086, 0., 0., 347.95022, 231.8885, 0., 0., 0., 1., 0.]
+"""
+
+
+@pytest.fixture
+def calibration_dir(tmp_path: Path) -> Path:
+    (tmp_path / "single_webcam.yaml").write_text(CALIBRATION)
+    return tmp_path
 
 
 def test_lcm_encode_decode() -> None:
@@ -212,22 +243,11 @@ def test_equality() -> None:
     print("✓ Equality comparison works correctly")
 
 
-def test_camera_info_from_yaml() -> None:
+def test_camera_info_from_yaml(calibration_dir: Path) -> None:
     """Test loading CameraInfo from YAML file."""
 
-    # Get path to the single webcam YAML file
-    yaml_path = (
-        DIMOS_PROJECT_ROOT
-        / "dimos"
-        / "hardware"
-        / "sensors"
-        / "camera"
-        / "zed"
-        / "single_webcam.yaml"
-    )
-
     # Load CameraInfo from YAML
-    camera_info = CameraInfo.from_yaml(str(yaml_path))
+    camera_info = CameraInfo.from_yaml(str(calibration_dir / "single_webcam.yaml"))
 
     # Verify loaded values
     assert camera_info.width == 640
@@ -256,11 +276,8 @@ def test_camera_info_from_yaml() -> None:
     print("✓ CameraInfo loaded successfully from YAML file")
 
 
-def test_calibration_provider() -> None:
+def test_calibration_provider(calibration_dir: Path) -> None:
     """Test CalibrationProvider lazy loading of YAML files."""
-    # Get the directory containing calibration files (not the file itself)
-    calibration_dir = DIMOS_PROJECT_ROOT / "dimos" / "hardware" / "sensors" / "camera" / "zed"
-
     # Create CalibrationProvider instance
     Calibrations = CalibrationProvider(calibration_dir)
 
