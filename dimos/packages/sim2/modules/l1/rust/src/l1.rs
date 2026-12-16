@@ -211,18 +211,9 @@ impl Run {
         let mut ticks = Ticks::new(1.0 / config.period);
         while !self.stopping.load(Ordering::Relaxed) {
             ticks.wait();
-            let center = {
-                let mirror = locked(&self.world);
-                view.update(&mirror);
-                rider
-                    .as_deref()
-                    .and_then(|robot| mirror.entity(robot))
-                    .and_then(|entity| entity.motion.as_ref())
-                    .map(|motion| {
-                        let t = motion.pose.translation.vector;
-                        [t.x, t.y, t.z]
-                    })
-            };
+            view.update(&locked(&self.world));
+            // The map stays centred on the body that carries the L1 about.
+            let center = view.xpos[view.moving_body(site)];
             let stamp = view.time;
             let (origin, orientation) = view.pose(site);
             let points = self.scan(
@@ -231,7 +222,7 @@ impl Run {
                 &view,
                 (origin, scipy_matrix(orientation)),
                 from_world,
-                center.unwrap_or(origin),
+                center,
             );
             if !on_time.check(stamp, config.stamp_tolerance) {
                 continue;

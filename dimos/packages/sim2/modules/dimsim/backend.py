@@ -20,7 +20,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
-from threading import Lock
+from threading import Lock, Thread
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -130,6 +130,10 @@ class DimSimBackend:
         )
         self._announce()
         self._started = time.monotonic()
+        self._usd = usd
+        self._shapes: tuple[Path, bool] | None = None
+        # The world's shapes for its native sensors, compiled (or read from the cache) off the world's own clock.
+        Thread(target=self._write_shapes, name="dimsim shapes", daemon=True).start()
 
     @property
     def timestep(self) -> float:
@@ -171,7 +175,19 @@ class DimSimBackend:
         with self._lock:
             self._pending.extend(actions)
 
+    def _write_shapes(self) -> None:
+        """Name the world's shapes file on its world entity, as the MuJoCo world compiles it from the same scene and robots."""
+        from dimos.packages.sim2.modules.mujoco.world_model import scene_shapes
+        from dimos.packages.sim2.modules.mujoco.world_shapes import SHAPES
+
+        shapes = scene_shapes(self._usd, self._robots)
+        with self._frame_lock:
+            self._shapes = shapes
+            self.world.set("world", SHAPES, str(shapes[0]))
+
     def close(self) -> None:
+        if self._shapes is not None and self._shapes[1]:
+            self._shapes[0].unlink(missing_ok=True)
         if not hasattr(self, "_world"):
             return
         if self._world.poll() is None:

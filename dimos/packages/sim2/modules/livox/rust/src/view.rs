@@ -221,6 +221,19 @@ impl View {
         }
     }
 
+    /// The body that moves a frame: its own, or the first above it with a joint (or a mocap body), else the one just under the world.
+    pub fn moving_body(&self, frame: Frame) -> usize {
+        let shapes = &self.shapes;
+        let mut body = self.body_of(frame);
+        while shapes.body_jntadr[body] < 0
+            && shapes.body_mocap[body] < 0
+            && shapes.body_parent[body] != 0
+        {
+            body = shapes.body_parent[body];
+        }
+        body
+    }
+
     /// A frame's world position and its rotation (a site's quaternion from its matrix, mju_mat2Quat).
     pub fn pose(&self, frame: Frame) -> (Vec3, Quat) {
         match frame {

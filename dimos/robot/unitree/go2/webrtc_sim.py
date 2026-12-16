@@ -12,14 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A simulated Go2 as GO2Connection presents one over WebRTC: cmd_vel in; odometry, its L1's voxel map and its front camera's JPEGs out, from one view of the world."""
+"""A simulated Go2 as GO2Connection presents one over WebRTC: cmd_vel in; odometry and its front camera's JPEGs out, and a mount for its L1 (SimL1, beside it in a blueprint)."""
 
 import asyncio
 from collections.abc import Coroutine, Mapping
 from functools import cached_property
 import math
 import time
-from typing import Any, ClassVar, cast
+from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -27,7 +27,7 @@ from pydantic import Field
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
-from dimos.hardware.hardware_module import HardwareModuleConfig, hardware_usd
+from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts, hardware_usd
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -37,13 +37,10 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.packages.sim2.messages.world_msgs.WorldAction import WorldAction
-from dimos.packages.sim2.modules.l1.module import L1Voxels, SimL1Config
 from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
 from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
-from dimos.packages.sim2.modules.view_sensor.sensor_world import WorldView, rotation_matrix
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.sim import (
     JointCommand,
@@ -55,7 +52,6 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.go2.body_sim import GO2_BODY as BODY
 from dimos.robot.unitree.go2.connection import _camera_info_static
 from dimos.robot.unitree.go2.constants import CMD_VEL_TIMEOUT
-from dimos.simulation.sensors.lidar import Raycaster
 from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
@@ -93,20 +89,17 @@ class Go2WebRtcSimConfig(SimSensorConfig):
     camera_views: int = 4
     # Shadows are off so the camera holds 60 fps next to a Controller on the same Mac.
     render: RenderQuality = RenderQuality(shadows=False)
-    # Its L1 map goes out at 10 Hz.
-    l1: SimL1Config = Field(default_factory=lambda: SimL1Config(period=0.1, stamp_tolerance=None))
 
 
 class Go2WebRtcSim(ViewSensor):
     """A Go2 the world moves: cmd_vel sets the velocity its body slides and turns at (until it times out), and walls stop it."""
 
     config: Go2WebRtcSimConfig
-    # Its L1 casts through the ray scene's Rust extension, built with the run's native code.
-    casts_rays: ClassVar[bool] = True
+    # Its L1's frame, where an L1 (SimL1) mounts as on the real one.
+    mounts = Mounts(f"{BODY}/l1")
     cmd_vel: In[Twist]
     world_actions: Out[WorldAction]
     odom: Out[Odometry]
-    lidar: Out[PointCloud2]
     color_image: Out[CompressedImage]
     camera_info: Out[CameraInfo]
 
@@ -253,20 +246,14 @@ class Go2WebRtcSim(ViewSensor):
 
     async def _sense(self) -> None:
         config = self.config
-        camera, l1 = self._site(f"{BODY}/camera_link/camera_optical"), self._site(f"{BODY}/l1")
+        camera = self._site(f"{BODY}/camera_link/camera_optical")
         info = self._camera_info()
         fovy = math.degrees(2 * math.atan(info.height / 2 / info.K[4]))
         mount = SensorMount("camera", camera, "go2_front_camera", fovy)
         # The world it views is composed once the sim runs, which its first frame says.
         await self._world.ready()
         view = await asyncio.to_thread(self.open_view, mount, config.render)
-        raycaster = view.raycaster(
-            config.l1.geom_groups, mounted_at=l1, blind_to_robots=(self.namespace,)
-        )
-        # Its odometry starts on its mount, which holds its anchor.
-        anchor = _matrix(*view.pose(self._site(self.config.usd.root_link)))
-        from_world = np.asarray(np.linalg.inv(anchor), dtype=np.float64)
-        # Each sensor on its own clock, and the camera on views of its own, so a frame being drawn never holds up the L1.
+        # The camera on views of its own, so one draws while another is tone mapped.
         drawers = [view.twin() for _ in range(config.camera_views)]
         try:
             filming = self.film(
@@ -278,22 +265,10 @@ class Go2WebRtcSim(ViewSensor):
                 config.stamp_tolerance,
                 lambda rgb, stamp: self._publish_frame(info, rgb, stamp),
             )
-            await asyncio.gather(filming, self._map(view, raycaster, from_world))
+            await filming
         finally:
             for drawer in drawers:
                 drawer.close()
-
-    async def _map(
-        self, view: WorldView, raycaster: Raycaster, from_world: NDArray[np.float64]
-    ) -> None:
-        """Its L1's voxel map, a scan each period."""
-        config = self.config
-        voxels = L1Voxels(config.l1)
-        async for _ in self._world.ticks(1 / config.l1.period):
-            # Read off the event loop, so a scan never holds up cmd_vel and odometry.
-            points, stamp = await asyncio.to_thread(self._scan, view, raycaster, voxels, from_world)
-            if self.on_time("lidar", stamp, config.l1.period, config.l1.stamp_tolerance):
-                self.lidar.publish(PointCloud2.from_numpy(points, self.odom_frame_id, stamp))
 
     def _publish_frame(self, info: CameraInfo, rgb: NDArray[np.uint8], stamp: float) -> None:
         """Its camera's frame as a JPEG, with its lens."""
@@ -304,19 +279,6 @@ class Go2WebRtcSim(ViewSensor):
             )
         )
         self.camera_info.publish(info.with_ts(stamp))
-
-    def _scan(
-        self,
-        view: WorldView,
-        raycaster: Raycaster,
-        voxels: L1Voxels,
-        from_world: NDArray[np.float64],
-    ) -> tuple[NDArray[np.float64], float]:
-        """Its L1's map off the world as it is now, and when that was."""
-        view.update(self._world)
-        origin, orientation = view.pose(self._site(f"{BODY}/l1"))
-        body, _ = view.pose(self._site(BODY))
-        return voxels.scan(raycaster, origin, orientation, from_world, body), view.time
 
     def _camera_info(self) -> CameraInfo:
         """The lens it renders with: the real front camera's vertical field of view at its scaled size, centered with square pixels, no distortion."""
@@ -335,10 +297,3 @@ class Go2WebRtcSim(ViewSensor):
             P=[focal, 0.0, cx, 0.0, 0.0, focal, cy, 0.0, 0.0, 0.0, 1.0, 0.0],
             frame_id=self.tf_frames[f"{BODY}/camera_link/camera_optical"],
         )
-
-
-def _matrix(position: NDArray[np.float64], orientation: NDArray[np.float64]) -> NDArray[np.float64]:
-    pose = np.eye(4)
-    pose[:3, :3] = rotation_matrix(orientation)
-    pose[:3, 3] = position
-    return pose

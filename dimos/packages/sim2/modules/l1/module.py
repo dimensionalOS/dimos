@@ -14,19 +14,15 @@
 
 """A simulated Unitree L1: the real one's voxel map in the odometry of the robot it rides, read from the simulated world by the native sim2_l1 (./rust), which poses the world's shapes from its observations and casts its rays itself."""
 
-import math
 from threading import Thread
 from typing import Any
 
 import numpy as np
-from numpy.typing import NDArray
 from pydantic import Field
-from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import Out
-from dimos.mapping.voxels.keys import KEY_OFFSET, pack_indices, unpack_keys
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.packages.sim2.protocols.sim import (
     ODOM_FRAME,
@@ -36,7 +32,6 @@ from dimos.packages.sim2.protocols.sim import (
     SimSensorConfig,
 )
 from dimos.robot.assets.model import UsdModel
-from dimos.simulation.sensors.lidar import Raycaster
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose, world_frame_prims
 from dimos.utils.usd_utils.pxr import open_stage
@@ -88,49 +83,6 @@ def Xform "sim_l1" {
         }
 
 
-class L1Voxels:
-    """The L1's voxel map as it grows, in the odometry frame of the robot it rides: what the real one sends; the Go2 WebRTC twin maps with it in Python, as SimL1 does in Rust."""
-
-    def __init__(self, config: SimL1Config) -> None:
-        self.config = config
-        self.rays = int(config.points_per_second * config.period)
-        self._rng = np.random.default_rng(config.seed)
-        self._cells = np.zeros(0, dtype=np.int64)
-
-    def scan(
-        self,
-        raycaster: Raycaster,
-        origin: NDArray[np.float64],
-        orientation: NDArray[np.float64],
-        from_world: NDArray[np.float64],
-        center: NDArray[np.float64],
-    ) -> NDArray[np.float64]:
-        """Cast one period's rays from ``origin``, add their hits, and return the map's points around ``center`` (both in world)."""
-        config = self.config
-        directions = (
-            _hemisphere(self._rng, self.rays)
-            @ Rotation.from_quat(orientation, scalar_first=True).as_matrix().T
-        )
-        distance, _ = raycaster.cast(origin, directions, config.max_range)
-        hit = distance > 0
-        hits = _moved(from_world, origin + directions[hit] * distance[hit, None])
-        keys = np.unique(pack_indices(np.floor(hits / config.cell).astype(np.int64) + KEY_OFFSET))
-        self._cells = np.union1d(self._cells, keys)
-        self._cells = self._crop(self._cells, _moved(from_world, center))
-        return np.asarray((unpack_keys(self._cells) + 0.5) * config.cell, dtype=np.float64)
-
-    def _crop(self, keys: NDArray[np.int64], center: NDArray[np.float64]) -> NDArray[np.int64]:
-        config = self.config
-        index = unpack_keys(keys)
-        low = np.floor(center[:2] / config.cell).astype(np.int64) - config.half_width_cells
-        inside = np.all(
-            (index[:, :2] >= low) & (index[:, :2] < low + 2 * config.half_width_cells), axis=1
-        )
-        z = (index[:, 2] + 0.5) * config.cell
-        inside &= (z >= config.z_range[0]) & (z <= config.z_range[1])
-        return keys[inside]
-
-
 class SimL1(NativeModule, SimSensor):
     config: SimL1Config
     lidar: Out[PointCloud2]
@@ -172,14 +124,3 @@ def rider_odometry(
         )
     mount = usd_frame_pose(world_usd, world_frame_prims(open_stage(world_usd))[rider[PATH]])
     return str(rider[ODOM_FRAME]), [float(x) for x in np.linalg.inv(mount).ravel()]
-
-
-def _moved(transform: NDArray[np.float64], points: NDArray[np.float64]) -> NDArray[np.float64]:
-    return points @ transform[:3, :3].T + transform[:3, 3]
-
-
-def _hemisphere(rng: np.random.Generator, count: int) -> NDArray[np.float64]:
-    z = rng.uniform(0.0, 1.0, count)
-    azimuth = rng.uniform(0.0, 2 * math.pi, count)
-    ring = np.sqrt(1 - z**2)
-    return np.stack([ring * np.cos(azimuth), ring * np.sin(azimuth), z], axis=1)

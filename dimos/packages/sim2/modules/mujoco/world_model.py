@@ -18,6 +18,7 @@ from collections.abc import Sequence
 import hashlib
 from pathlib import Path
 import tempfile
+from typing import TYPE_CHECKING
 
 import mujoco
 
@@ -29,6 +30,9 @@ from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES, compile_
 from dimos.packages.sim2.protocols import names as names_source
 from dimos.packages.sim2.protocols.sim import SimulatedRobot
 from dimos.utils.logging_config import setup_logger
+
+if TYPE_CHECKING:
+    from dimos.robot.assets.model import UsdModel
 
 logger = setup_logger()
 
@@ -63,6 +67,25 @@ def world_model(
         if stale not in (path, shapes):
             stale.unlink(missing_ok=True)
     return model, shapes
+
+
+def temporary_shapes(model: mujoco.MjModel) -> Path:
+    """``model``'s shapes in a file of their own, for a world not cached; its user removes it."""
+    with tempfile.NamedTemporaryFile(prefix="sim2-world-", suffix=".shapes", delete=False) as file:
+        path = Path(file.name)
+    write_world_shapes(model, path)
+    return path
+
+
+def scene_shapes(usd: "UsdModel", simulated: Sequence[SimulatedRobot]) -> tuple[Path, bool]:
+    """The shapes file of a composed world as the MuJoCo world compiles it (from its cache when it has one), for a world run on another engine; and whether it is a temporary file its user removes."""
+    from dimos.packages.sim2.protocols.drives import usd_with_mjc_servos
+    from dimos.packages.sim2.protocols.scene import usd_layer
+
+    model, cached = world_model(
+        usd_layer(usd, transform=usd_with_mjc_servos), simulated, fuse_static=True, cache=True
+    )
+    return (cached, False) if cached is not None else (temporary_shapes(model), True)
 
 
 def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) -> mujoco.MjModel:

@@ -3,6 +3,27 @@
     "dimos-sim2-messages": {
       "inputs": {
         "lib": [
+          "dimos-sim2-mujoco",
+          "dimos-sim2-protocols",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../messages",
+        "type": "path"
+      },
+      "original": {
+        "path": "../messages",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2-mujoco",
+        "dimos-sim2-protocols"
+      ]
+    },
+    "dimos-sim2-messages_2": {
+      "inputs": {
+        "lib": [
           "dimos-sim2-protocols",
           "lib"
         ]
@@ -19,9 +40,47 @@
         "dimos-sim2-protocols"
       ]
     },
+    "dimos-sim2-mujoco": {
+      "inputs": {
+        "dimos-sim2-protocols": "dimos-sim2-protocols",
+        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor",
+        "lib": [
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../mujoco",
+        "type": "path"
+      },
+      "original": {
+        "path": "../mujoco",
+        "type": "path"
+      },
+      "parent": []
+    },
     "dimos-sim2-protocols": {
       "inputs": {
         "dimos-sim2-messages": "dimos-sim2-messages",
+        "lib": [
+          "dimos-sim2-mujoco",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2-mujoco"
+      ]
+    },
+    "dimos-sim2-protocols_2": {
+      "inputs": {
+        "dimos-sim2-messages": "dimos-sim2-messages_2",
         "lib": [
           "lib"
         ]
@@ -35,6 +94,29 @@
         "type": "path"
       },
       "parent": []
+    },
+    "dimos-sim2-view-sensor": {
+      "inputs": {
+        "dimos-sim2-protocols": [
+          "dimos-sim2-mujoco",
+          "dimos-sim2-protocols"
+        ],
+        "lib": [
+          "dimos-sim2-mujoco",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../view_sensor",
+        "type": "path"
+      },
+      "original": {
+        "path": "../view_sensor",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2-mujoco"
+      ]
     },
     "flake-utils": {
       "inputs": {
@@ -131,7 +213,8 @@
     },
     "root": {
       "inputs": {
-        "dimos-sim2-protocols": "dimos-sim2-protocols",
+        "dimos-sim2-mujoco": "dimos-sim2-mujoco",
+        "dimos-sim2-protocols": "dimos-sim2-protocols_2",
         "lib": "lib"
       }
     },

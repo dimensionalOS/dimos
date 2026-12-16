@@ -12,19 +12,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A simulated Go2 in office 555 on MuJoCo, on the streams a real Go2's GO2Connection has: drive it from Controller."""
+"""A simulated Go2 in office 555 on MuJoCo (or DimSim: --choice sim=dimsim), on the streams a real Go2's GO2Connection has: drive it from Controller."""
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.packages.sim2.environments.office_555.module import Office555
+from dimos.packages.sim2.modules.dimsim.module import DimSimSim
+from dimos.packages.sim2.modules.l1.module import SimL1
 from dimos.packages.sim2.modules.mujoco.module import MujocoSim
 from dimos.packages.sim2.protocols.sim import on_mount, sim
 from dimos.robot.unitree.go2.webrtc_sim import Go2WebRtcSim
 
 unitree_go2_sim_office = autoconnect(
-    sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
+    sim({"mujoco": MujocoSim.blueprint(), "dimsim": DimSimSim.blueprint()}, default="mujoco"),
     Office555.blueprint(),
     on_mount(
-        Go2WebRtcSim.blueprint(attached_to=Office555.mounts.main.name),
+        autoconnect(
+            Go2WebRtcSim.blueprint(attached_to=Office555.mounts.main.name),
+            # Its L1's voxel map at 10 Hz, as a real Go2's GO2Connection sends it.
+            on_mount(
+                SimL1.blueprint(attached_to=Go2WebRtcSim.mounts.l1.name, period=0.1),
+                Go2WebRtcSim.mounts.l1,
+                shared={"lidar"},
+            ),
+        ),
         Office555.mounts.main,
         # Where a real Go2's GO2Connection has them, so what drives or draws one drives or draws this.
         shared={"cmd_vel", "odom", "lidar", "color_image", "camera_info"},
