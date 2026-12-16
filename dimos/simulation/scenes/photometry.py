@@ -144,7 +144,8 @@ def photo_camera(scene: UsdModel, lens: CameraView) -> Iterator[PhotoCamera]:
     camera = CameraConfig(
         frame_id=name, width=lens.width, height=lens.height, fx=f, fy=f, cx=x, cy=y
     )
-    renderer = MujocoRenderer()
+    # Offline views can take longer than a live frame, especially on software Vulkan.
+    renderer = MujocoRenderer(frame_timeout=None)
 
     def pose(view: CameraView) -> WorldState:
         if (lens.width, lens.height, lens.intrinsics) != (view.width, view.height, view.intrinsics):

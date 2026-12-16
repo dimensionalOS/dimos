@@ -85,14 +85,15 @@ class MujocoRenderer:
     their existing workers and the camera module keeps its latest-pose mailbox.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, frame_timeout: float | None = 5.0) -> None:
+        self._frame_timeout = frame_timeout
         self._process: subprocess.Popen[bytes] | None = None
         self._connection: Connection | None = None
         self._memory: mmap.mmap | None = None
         self._images: dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]] = {}
         self._cancelled = threading.Event()
 
-    def _receive(self, timeout: float) -> Any:
+    def _receive(self, timeout: float | None) -> Any:
         if self._connection is None or not self._connection.poll(timeout):
             self.cancel()
             raise TimeoutError("Filament renderer did not answer within its deadline")
@@ -170,7 +171,7 @@ class MujocoRenderer:
         if self._cancelled.is_set() or self._connection is None:
             raise RuntimeError("Filament renderer is closed")
         self._connection.send((sample.lcm_encode(), camera_ids, segmentation))
-        self._receive(5.0)
+        self._receive(self._frame_timeout)
 
     @property
     def pid(self) -> int | None:

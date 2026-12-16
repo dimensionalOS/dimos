@@ -13,6 +13,8 @@
 # limitations under the License.
 
 
+from multiprocessing.connection import Connection
+
 import numpy as np
 import pytest
 
@@ -123,6 +125,40 @@ def test_joint_light_solve_can_dim_one_group_and_brighten_a_second_with_a_glare_
     assert report["rank"] == 2
     _, ambiguous = solve_powers(fixed, np.stack([bases[0], bases[0]]), source, 2)
     assert ambiguous["rank"] == 1
+
+
+@pytest.mark.self_hosted
+def test_offline_photos_and_surface_ids_wait_for_slow_renderer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = CameraView(
+        width=64,
+        height=64,
+        intrinsics=(50, 32, 32, 0),
+        center=(0, 0, 2),
+        camera_from_world=((1, 0, 0), (0, -1, 0), (0, 0, -1)),
+    )
+    scene = UsdModel.from_layer("""#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world" {
+    def Cube "block" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+        double size = 1
+    }
+}""")
+    # Emulate a software renderer whose first frame takes longer than a live frame.
+    poll = Connection.poll
+
+    def slow_reply(pipe: Connection, timeout: float | None = 0.0) -> bool:
+        return timeout is None and poll(pipe, timeout)
+
+    with photo_camera(scene, view) as render:
+        monkeypatch.setattr(Connection, "poll", slow_reply)
+        rgb, depth = render(view)
+        paths = np.asarray(render.paths)[render.geom_ids(view)]
+
+    assert rgb.shape == (64, 64, 3)
+    assert depth[32, 32] == pytest.approx(1.5, abs=1e-4)
+    assert paths[32, 32] == "/world/block"
 
 
 @pytest.mark.self_hosted
