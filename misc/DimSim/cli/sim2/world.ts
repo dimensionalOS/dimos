@@ -15,6 +15,15 @@
 
 import RAPIER from "@dimforge/rapier3d-compat"
 
+import {
+    AUTOSTEP_MIN_WIDTH,
+    CONTROLLER_OFFSET,
+    DEFAULT_GRAVITY as GRAVITY,
+    DEFAULT_GROUND_SNAP as GROUND_SNAP,
+    DEFAULT_MAX_SLOPE_DEG as MAX_SLOPE_DEG,
+    DEFAULT_MAX_STEP_HEIGHT as MAX_STEP_HEIGHT,
+} from "../bridge/character.ts"
+
 type V3 = [number, number, number]
 type Q = [number, number, number, number]
 interface Geom {
@@ -46,12 +55,6 @@ interface Robot {
     planar: boolean // its height is no servo's, so it keeps the one it starts at
 }
 
-// The character controller's settings, as DimSim's ServerPhysics has them.
-const CONTROLLER_OFFSET = 0.05
-const MAX_STEP_HEIGHT = 0.25
-const GROUND_SNAP = 0.5
-const MAX_SLOPE_DEG = 45
-const GRAVITY = -9.81
 // MuJoCo's cylinders and capsules run along z; Rapier's along y.
 const Y_TO_Z = { x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 }
 
@@ -87,8 +90,8 @@ function shape(geom: Geom, meshes: Record<string, Mesh>): any | null {
     const [a, b, c] = geom.size
     switch (geom.type) {
         case "plane":
-            // A slab under the plane (MuJoCo's size 0 means infinite); this Rapier has no half-space shape.
-            return RAPIER.ColliderDesc.cuboid(a > 0 ? a : 1000, b > 0 ? b : 1000, 0.5)
+            // Everything below the plane is solid, as in MuJoCo.
+            return new RAPIER.ColliderDesc(new RAPIER.HalfSpace({ x: 0, y: 0, z: 1 }))
         case "box":
             return RAPIER.ColliderDesc.cuboid(a, b, c)
         case "sphere":
@@ -119,7 +122,7 @@ function addBody(body: Body, meshes: Record<string, Mesh>): void {
             rotation = multiply(rotation, Y_TO_Z)
         }
         const [x, y, z] = geom.pos
-        desc.setTranslation(x, y, geom.type === "plane" ? z - 0.5 : z).setRotation(rotation)
+        desc.setTranslation(x, y, z).setRotation(rotation)
         if (dynamic) {
             desc.setMass(body.mass! / colliders.length)
         }
@@ -141,7 +144,7 @@ function addRobot(robot: Robot): void {
     const controller = world.createCharacterController(CONTROLLER_OFFSET)
     controller.setUp({ x: 0, y: 0, z: 1 })
     if (!robot.planar) {
-        controller.enableAutostep(MAX_STEP_HEIGHT, 0.15, true)
+        controller.enableAutostep(MAX_STEP_HEIGHT, AUTOSTEP_MIN_WIDTH, true)
         controller.enableSnapToGround(GROUND_SNAP)
     }
     controller.setSlideEnabled(true)
