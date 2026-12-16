@@ -21,8 +21,12 @@ building instead of rewriting 73 documents:
   the form `bin/doclinks` maintains and github renders natively
 - code fences carry md-babel parameters (```python skip session=rx)
 
+The pages of a package sit in packages/<package>/docs/. The site is docs/ with
+every one of those folders laid over it: the path of a file below its docs/
+folder is its path on the site.
+
 The site also serves the markdown it was built from, for agents: every page
-at its docs/ path, indexed by llms.txt (overrides/llms.txt).
+at its site path, indexed by llms.txt (overrides/llms.txt).
 """
 
 import hashlib
@@ -33,7 +37,9 @@ from urllib.parse import unquote, urlsplit
 
 from markupsafe import escape
 from mkdocs.config.defaults import MkDocsConfig
-from mkdocs.structure.files import Files
+from mkdocs.exceptions import PluginError
+from mkdocs.plugins import event_priority
+from mkdocs.structure.files import File, Files, set_exclusions
 from mkdocs.structure.pages import Page
 from mkdocs.utils import write_file
 from selectolax.lexbor import LexborHTMLParser
@@ -49,6 +55,13 @@ GITHUB_TREE = "https://github.com/dimensionalOS/dimos/tree/main"
 
 _FENCE = re.compile(r"^(?P<indent>[ \t]*)(?P<ticks>```+|~~~+)(?P<info>[^\n]*)$")
 _LINK = re.compile(r"\]\((?P<target>/[^)\s]+)(?P<title>\s+\"[^\"]*\")?\)")
+# What a path from the repository root starts with when the site serves the file.
+_DOCS = r"(?:docs|packages/[^/\s\"]+/docs)/"
+
+
+def _package_docs() -> list[Path]:
+    """The docs/ folder of every package."""
+    return sorted(folder for folder in REPO_ROOT.glob("packages/*/docs") if folder.is_dir())
 
 
 def _normalize_fences(markdown: str) -> str:
@@ -133,8 +146,9 @@ def _source_url(target: str) -> str:
 def _rewrite_link(match: re.Match[str], src_uri: str) -> str:
     target = match.group("target")
     title = match.group("title") or ""
-    if target.startswith("/docs/"):
-        page, separator, fragment = target[len("/docs/") :].partition("#")
+    docs = re.match("/" + _DOCS, target)
+    if docs:
+        page, separator, fragment = target[docs.end() :].partition("#")
         # A link to a directory means its index page; relpath would otherwise
         # collapse a link to the page's own directory down to ".".
         if page.endswith("/"):
@@ -186,17 +200,17 @@ def _readme_as_home() -> str:
 
     # Resolve source links before stripping docs/ from documentation links.
     text = re.sub(
-        r'(href="|(?<!!)\[[^\[\]\n]*\]\()((?!docs/)[^"\s)]+)',
+        rf'(href="|(?<!!)\[[^\[\]\n]*\]\()((?!{_DOCS})[^"\s)]+)',
         lambda m: m[1] + _source_url(m[2]),
         text,
     )
     # Raw html links into the docs tree, which mkdocs leaves alone.
     text = re.sub(
-        r'(href=")docs/([^"]+\.md)"', lambda m: f'{m.group(1)}{_page_url(m.group(2))}"', text
+        rf'(href="){_DOCS}([^"]+\.md)"', lambda m: f'{m.group(1)}{_page_url(m.group(2))}"', text
     )
 
     # docs/usage/modules.md -> usage/modules.md, since the site root is docs/.
-    text = re.sub(r"\]\(docs/", "](", text)
+    text = re.sub(rf"\]\({_DOCS}", "](", text)
     # The readme opens with a centred banner rather than a heading, so give the
     # page a title for the nav and the browser tab.
     return f'---\ntitle: "Welcome to dimOS"\n---\n\n{text}'
@@ -209,10 +223,10 @@ def on_config(config):
     return config
 
 
+# Early: the redirects plugin reads the list of pages in its own on_files.
+@event_priority(50)
 def on_files(files, config):
-    """Ship the theme and the readme-as-home without adding files to docs/."""
-    from mkdocs.structure.files import File
-
+    """Ship the theme, the readme-as-home and the packages' pages without adding files to docs/."""
     files.append(File.generated(config, config.extra_css[0], content=THEME_CSS.read_text()))
     files.append(File.generated(config, "index.md", content=_readme_as_home()))
 
@@ -223,7 +237,38 @@ def on_files(files, config):
             files.append(
                 File.generated(config, f"assets/readme/{asset.name}", abs_src_path=str(asset))
             )
+
+    # A file of a package is on the site at its path below the package's docs/ folder.
+    taken = {file.dest_uri: file for file in files}
+    for folder in _package_docs():
+        for source in sorted(folder.rglob("*")):
+            if not source.is_file():
+                continue
+            file = File.generated(
+                config, source.relative_to(folder).as_posix(), abs_src_path=str(source)
+            )
+            # exclude_docs applies by the site path, as it does for a file in docs/.
+            set_exclusions([file], config)
+            other = taken.setdefault(file.dest_uri, file)
+            if other is not file:
+                # Such as a .DS_Store in both folders. Neither is on the site.
+                if file.inclusion.is_excluded():
+                    continue
+                raise PluginError(
+                    f"{file.dest_uri} is built from both {other.abs_src_path or other.src_uri}"
+                    f" and {source}. Rename one of them."
+                )
+            # mkdocs appends this to edit_uri, which ends in docs/.
+            file.edit_uri = f"../{source.relative_to(REPO_ROOT).as_posix()}"
+            files.append(file)
     return files
+
+
+def on_serve(server, config, builder):
+    """mkdocs serve watches docs/. The pages of the packages are outside it."""
+    for folder in _package_docs():
+        server.watch(str(folder))
+    return server
 
 
 def on_page_markdown(markdown, page, config, files):
