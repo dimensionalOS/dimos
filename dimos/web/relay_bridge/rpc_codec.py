@@ -60,7 +60,7 @@ from numpy.typing import ArrayLike
 from pydantic import BaseModel, ValidationError
 
 from dimos.core.introspection.module.info import ParamInfo, RpcInfo
-from dimos.protocol.rpc.spec import WebRpcCall
+from dimos.protocol.rpc.spec import NoAnswerError, WebRpcCall
 from dimos.web.lcm_codec import LCM_PRIMITIVES, schema_class_for
 
 Converter = Callable[[Any, str], Any]
@@ -811,6 +811,11 @@ class RefusedCall:
     message: str
 
 
+@dataclasses.dataclass(frozen=True)
+class UnansweredCall:
+    """The native process that serves the method went away before it answered."""
+
+
 def invoke_web_rpc(method: Callable[..., Any], call: WebRpcCall) -> Any:
     """Use the implementation and annotations of this deployed module."""
     try:
@@ -822,4 +827,7 @@ def invoke_web_rpc(method: Callable[..., Any], call: WebRpcCall) -> Any:
         return RefusedCall("bad_argument", str(e))
     if time.monotonic() >= call.deadline:
         return RefusedCall("timeout", "the call expired before the method could start")
-    return method(*args, **kwargs)
+    try:
+        return method(*args, **kwargs)
+    except NoAnswerError:
+        return UnansweredCall()

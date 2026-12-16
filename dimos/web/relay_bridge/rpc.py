@@ -29,8 +29,7 @@ module without knowing any name.
 
 A call reaches its module at most once. The module RPC client on the Zenoh bus
 asks again when a query ends without a reply, which would run a call a second
-time in a module that died and came back, so the bridge sends that one query
-itself (`_ask_once`).
+time in a module that died and came back, so the bridge uses `ZenohRPC.call_once`.
 
 Threading: frames arrive on the module loop, which only admits a call and
 starts its timeout. Lookup and dispatch run on an executor thread. The module
@@ -48,14 +47,10 @@ import threading
 import time
 from typing import Any, Literal
 
-import zenoh
-import zenoh.handlers
-
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
-from dimos.protocol.encode.cbor import decode, encode
-from dimos.protocol.rpc.rpc_utils import RemoteError, deserialize_exception
+from dimos.protocol.rpc.rpc_utils import RemoteError
 from dimos.protocol.rpc.spec import WEB_CALL, Args, RPCClient, WebRpcCall
-from dimos.protocol.rpc.zenohrpc import EXCEPTION_ENCODING, ZenohRPC
+from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge import rpc_codec
 from dimos.web.relay_bridge.protocol import (
@@ -92,53 +87,6 @@ class RpcRefusedError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
-
-
-def _ask_once(
-    rpc: ZenohRPC,
-    name: str,
-    arguments: Args,
-    answered: Callable[[Any], None],
-    unanswered: Callable[[], None],
-) -> None:
-    """Send the one Zenoh query of a module RPC call and never send it again.
-
-    `answered` gets the result, or the exception the method raised.
-    `unanswered` runs when the query ends without either: no module took it,
-    or the one that did is gone.
-    """
-    replied = threading.Event()
-
-    def on_reply(reply: zenoh.Reply) -> None:
-        error = reply.err
-        if error is not None and error.encoding != EXCEPTION_ENCODING:
-            return
-        replied.set()
-        try:
-            if error is None:
-                result = decode(reply.ok.payload.to_bytes())  # type: ignore[union-attr]
-            else:
-                result = deserialize_exception(decode(error.payload.to_bytes()))
-        except Exception as e:
-            # A reply this process cannot decode: the method ran, so the page
-            # gets the failure instead of waiting for the timeout.
-            result = e
-        answered(result)
-
-    def on_end() -> None:
-        if not replied.is_set():
-            unanswered()
-
-    rpc.session.get(
-        rpc.call_address(name)["key"],
-        zenoh.handlers.Callback(on_reply, drop=on_end),
-        target=zenoh.QueryTarget.ALL,
-        consolidation=zenoh.ConsolidationMode.NONE,
-        congestion_control=zenoh.CongestionControl.BLOCK,
-        # Past the bridge's own timer, so a slow call ends as a timeout.
-        timeout=RPC_TIMEOUT_S + 5.0,
-        payload=encode(arguments),
-    )
 
 
 @dataclass(slots=True)
@@ -241,15 +189,13 @@ class RpcHandler:
             address = f"{module}/{WEB_CALL}"
             arguments: Args = ([name, WebRpcCall(payload, call.deadline)], {})
             answered = functools.partial(self._on_result, call)
-            gone = _error(
-                call.id, "unknown", "no_answer", "the module went away before it answered"
-            )
             cancel = None
             if not call.pending():
                 return
             if isinstance(self._rpc, ZenohRPC):
-                unanswered = functools.partial(self._settle_soon, call, gone, b"")
-                _ask_once(self._rpc, address, arguments, answered, unanswered)
+                unanswered = functools.partial(self._on_no_answer, call)
+                # Past the bridge's own timer, so a slow call ends as a timeout.
+                self._rpc.call_once(address, arguments, answered, unanswered, RPC_TIMEOUT_S + 5.0)
             else:
                 # A bus that publishes a request once, such as LCM.
                 cancel = self._rpc.call(address, arguments, answered)
@@ -313,6 +259,9 @@ class RpcHandler:
         if isinstance(result, rpc_codec.RefusedCall):
             self._settle_soon(call, _error(call.id, "rejected", result.code, result.message), b"")
             return
+        if isinstance(result, rpc_codec.UnansweredCall):
+            self._on_no_answer(call)
+            return
         if isinstance(result, BaseException):
             name = result.remote_type if isinstance(result, RemoteError) else type(result).__name__
             text = ", ".join(str(arg) for arg in result.args)
@@ -328,6 +277,10 @@ class RpcHandler:
             self._settle_soon(call, _error(call.id, "failed", "result_too_large", message), b"")
             return
         self._settle_soon(call, {"id": call.id}, payload)
+
+    def _on_no_answer(self, call: _Call) -> None:
+        message = "the module went away before it answered"
+        self._settle_soon(call, _error(call.id, "unknown", "no_answer", message), b"")
 
     def _settle_soon(self, call: _Call, meta: dict[str, Any], payload: bytes) -> None:
         if not call.done.is_set():

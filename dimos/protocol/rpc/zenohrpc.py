@@ -17,6 +17,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import count
+from queue import SimpleQueue
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -26,7 +27,13 @@ import zenoh.handlers
 from dimos.core.global_config import global_config
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.rpc_utils import deserialize_exception, serialize_exception
-from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, Args, RPCSpec
+from dimos.protocol.rpc.spec import (
+    DEFAULT_RPC_TIMEOUT,
+    DEFAULT_RPC_TIMEOUTS,
+    Args,
+    NoAnswerError,
+    RPCSpec,
+)
 from dimos.protocol.service.call_pool import CallPool
 from dimos.protocol.service.zenohservice import ZenohService, zenoh_key_prefix
 from dimos.utils.logging_config import setup_logger
@@ -163,6 +170,60 @@ class ZenohRPC(RPCSpec, ZenohService):
             timeout=max(deadline - time.monotonic(), 0.001),
             payload=payload,
         )
+
+    def call_once(
+        self,
+        name: str,
+        arguments: Args,
+        answered: Callable[[Any], None],
+        unanswered: Callable[[], None],
+        timeout: float,
+    ) -> None:
+        """Send one query and, unlike `call`, never send it again.
+
+        `answered` gets the result, or the exception the method raised.
+        `unanswered` runs when the query ends without either: nobody took it,
+        or whoever did is gone.
+        """
+        replied = False
+
+        def on_reply(reply: zenoh.Reply) -> None:
+            nonlocal replied
+            err = reply.err
+            if err is None:
+                replied = True
+                # A reply that does not decode is an answer too: the method ran.
+                answered(_decode_reply(reply.ok.payload.to_bytes(), lambda value: value))  # type: ignore[union-attr]
+            elif err.encoding == EXCEPTION_ENCODING:
+                replied = True
+                answered(_decode_reply(err.payload.to_bytes(), deserialize_exception))
+
+        def on_finalize() -> None:
+            if not replied:
+                unanswered()
+
+        self.session.get(
+            self.call_address(name)["key"],
+            zenoh.handlers.Callback(on_reply, drop=on_finalize),
+            target=zenoh.QueryTarget.ALL,
+            consolidation=zenoh.ConsolidationMode.NONE,
+            congestion_control=zenoh.CongestionControl.BLOCK,
+            timeout=timeout,
+            payload=encode(arguments),
+        )
+
+    def call_sync_once(self, name: str, arguments: Args) -> Any:
+        method = name.rsplit("/", 1)[-1]
+        timeout = self.rpc_timeouts.get(name) or self.rpc_timeouts.get(
+            method, self.default_rpc_timeout
+        )
+        answer: SimpleQueue[Any] = SimpleQueue()
+        unanswered = NoAnswerError(f"RPC call to '{name}' got no answer")
+        self.call_once(name, arguments, answer.put, lambda: answer.put(unanswered), timeout)
+        result = answer.get()
+        if isinstance(result, BaseException):
+            raise result
+        return result
 
     def call_nowait(self, name: str, arguments: Args) -> None:
         method = name.rsplit("/", 1)[-1]

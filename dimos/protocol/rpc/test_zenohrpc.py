@@ -20,9 +20,11 @@ from pathlib import Path
 import threading
 
 import pytest
+import zenoh
 
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
+from dimos.protocol.rpc.spec import NoAnswerError
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import ZenohSessionPool
 from dimos.utils.testing.domain_process import run_domain_probe
@@ -118,6 +120,30 @@ def test_domains_isolate_sync_and_nowait_rpcs(session_pool: ZenohSessionPool) ->
         beta_cli.call_nowait("Worker/notify", ([], {}))
         assert beta_nowait.wait(timeout=2.0)
         assert not alpha_nowait.is_set()
+
+
+def test_call_sync_once_sends_one_query_when_nothing_answers(
+    session_pool: ZenohSessionPool,
+) -> None:
+    with ExitStack() as cleanup:
+        client = ZenohRPC(session_pool=session_pool)
+        client.start()
+        cleanup.callback(client.stop)
+        with pytest.raises(NoAnswerError):
+            client.call_sync_once("Process/run", ([], {}))  # nobody serves it
+
+        runs: list[None] = []
+
+        def run_and_vanish(query: zenoh.Query) -> None:
+            runs.append(None)
+            query.drop()
+
+        key = client.call_address("Process/run")["key"]
+        queryable = client.session.declare_queryable(key, run_and_vanish, complete=True)
+        cleanup.callback(queryable.undeclare)
+        with pytest.raises(NoAnswerError):
+            client.call_sync_once("Process/run", ([], {}))
+        assert len(runs) == 1
 
 
 def test_domain_is_snapshotted_at_construction(tmp_path: Path) -> None:

@@ -276,6 +276,12 @@ async def test_a_result_that_cannot_be_sent_fails(bus: FakeRpc) -> None:
     assert len(rpc_codec.loads(payload)) == MAX_RPC_BODY_BYTES - 16
 
 
+async def test_a_native_process_that_went_away_leaves_the_outcome_unknown(bus: FakeRpc) -> None:
+    calls = handler(bus, allow_all=True)
+    bus.results["handle"] = rpc_codec.UnansweredCall()
+    assert await refusal(ask(calls, "Arm.handle")) == ("unknown", "no_answer")
+
+
 async def test_no_answer_in_time_is_unknown_and_final(
     bus: FakeRpc, monkeypatch: pytest.MonkeyPatch
 ) -> None:

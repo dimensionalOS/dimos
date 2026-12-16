@@ -175,7 +175,7 @@ try {
 | `failed` | The method ran. It raised (`exception`, with the exception's type and message), or its result could not be sent (`result_unsupported`, `result_too_large`, `bad_result`). | |
 | `unknown` | The method may have run. | `timeout`, `no_answer` (the module went away before it answered), `connection_lost`, `robot_disconnected`, `closed` |
 
-A call is sent once and never sent again, by the SDK, the relay or the bridge. The bridge asks the module once too: when a module dies in the middle of a call, the page gets `no_answer` at once, and the call is not repeated when the module comes back. After `unknown`, find out what happened before you repeat a command.
+A call is sent once and never sent again, by the SDK, the relay or the bridge. The bridge asks the module once too: when a module dies in the middle of a call, the page gets `no_answer` at once, and the call is not repeated when the module comes back. The same holds for a method that a native process serves (`@native_rpc`). After `unknown`, find out what happened before you repeat a command.
 
 ## Limits
 

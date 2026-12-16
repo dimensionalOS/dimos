@@ -57,6 +57,10 @@ DEFAULT_RPC_TIMEOUTS: MappingProxyType[str, float] = MappingProxyType(
 )
 
 
+class NoAnswerError(TimeoutError):
+    """The one request of a `call_sync_once` got no answer. The method may have run."""
+
+
 class RPCClient(Protocol):
     # call_sync resolves per-method overrides from rpc_timeouts,
     # falling back to default_rpc_timeout. These are set by
@@ -103,6 +107,11 @@ class RPCClient(Protocol):
             raise result
 
         return result, unsub_fn
+
+    def call_sync_once(self, name: str, arguments: Args) -> Any:
+        """Like `call_sync`, but the request is never sent again, so the method runs at most once."""
+        # A bus that publishes a request once, such as LCM.
+        return self.call_sync(name, arguments)[0]
 
     async def call_async(self, name: str, arguments: Args) -> Any:
         loop = asyncio.get_running_loop()

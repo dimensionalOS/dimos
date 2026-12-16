@@ -557,6 +557,16 @@ def test_lcm_request_from_another_wire_version_is_ignored() -> None:
             unsub()
 
 
+@pytest.mark.parametrize("rpc_context, impl_name", testdata)
+def test_call_sync_once_returns_and_raises_like_call_sync(rpc_context, impl_name: str) -> None:
+    with rpc_context() as (server, client):
+        server.serve_rpc(add_function, "add")
+        server.serve_rpc(failing_function, "failing")
+        assert client.call_sync_once("add", ([1], {"b": 2})) == 3
+        with pytest.raises(ValueError, match="Test error message"):
+            client.call_sync_once("failing", (["fail"], {}))
+
+
 class Arm:
     """Serves one RPC. Its other methods are not on the bus."""
 

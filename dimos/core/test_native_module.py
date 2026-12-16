@@ -31,6 +31,7 @@ from unittest.mock import Mock, patch
 
 from pydantic import ValidationError
 import pytest
+import zenoh
 
 from dimos.core import native_module as native_module_mod
 from dimos.core.coordination.blueprints import autoconnect
@@ -52,8 +53,11 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
+from dimos.protocol.rpc.spec import WebRpcCall
+from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
+from dimos.web.relay_bridge import rpc_codec
 
 _ECHO = str(Path(__file__).parent / "demos" / "native_echo.py")
 
@@ -504,6 +508,31 @@ def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
     finally:
         module.stop()
         plain.stop()
+
+
+def test_a_page_call_runs_once_in_a_process_that_never_answers() -> None:
+    module = StubRpcModule(
+        executable=_ECHO,
+        instance_name="gain",
+        rpc_transport=ZenohRPC,
+        rpc_timeouts={"set_gain": 2.0},
+    )
+    runs: list[None] = []
+
+    def run_and_vanish(query: zenoh.Query) -> None:
+        runs.append(None)
+        query.drop()
+
+    key = module.rpc.call_address("gain/set_gain")["key"]
+    queryable = module.rpc.session.declare_queryable(key, run_and_vanish, complete=True)
+    try:
+        call = WebRpcCall(rpc_codec.dumps({"gain": 1.0}), time.monotonic() + 30)
+        answer = rpc_codec.invoke_web_rpc(module.set_gain, call)
+        assert answer == rpc_codec.UnansweredCall()
+        assert len(runs) == 1
+    finally:
+        queryable.undeclare()
+        module.stop()
 
 
 def test_native_rpcs_need_the_stdin_line() -> None:
