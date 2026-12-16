@@ -211,6 +211,8 @@ class WorldMirror:
         self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
         self._listeners: list[Callable[[WorldMirror], None]] = []
         self._snapshot: Callable[[], dict[str, Any]] | None = None
+        # Set by its first frame: the world is built and answers its RPCs.
+        self.built = Event()
 
     def subscribe(self, stream: Any, snapshot: Callable[[], dict[str, Any]]) -> None:
         """Mirror ``stream``; ``snapshot`` is asked for every entity when a frame names one this has not seen."""
@@ -238,19 +240,6 @@ class WorldMirror:
             if _JOINT in state:
                 entity.joint = np.array(state[_JOINT])
 
-    def _pull(self) -> None:
-        """Take the world as it is now, for a mirror whose first frame went out before it was listening."""
-        assert self._snapshot is not None
-        snapshot = once_built(self._snapshot)
-        with self.lock:
-            if self.frame or not snapshot["frame"]:
-                return
-            self._load(snapshot["entities"])
-            self.frame, self.ts, self.time = snapshot["frame"], snapshot["ts"], snapshot["ts"] / 1e9
-            waiters, self._waiters = self._waiters, []
-        for loop, future in waiters:
-            loop.call_soon_threadsafe(_resolve, future)
-
     def on_frame(self, listener: Callable[["WorldMirror"], None]) -> None:
         self._listeners.append(listener)
 
@@ -264,6 +253,7 @@ class WorldMirror:
             elif self.frame == before:
                 return
             waiters, self._waiters = self._waiters, []
+        self.built.set()
         for loop, future in waiters:
             loop.call_soon_threadsafe(_resolve, future)
         for listener in self._listeners:
@@ -306,9 +296,7 @@ class WorldMirror:
         return names, np.array(rows, dtype=np.float64).reshape(-1, 3)
 
     async def ready(self) -> None:
-        """Until it has a frame of the world, taking the world as it is if its first frame went out before it listened."""
-        if not self.frame and self._snapshot is not None:
-            await asyncio.to_thread(self._pull)
+        """Until it has a frame of the world: the world publishes one every step once it is built, and the first one it takes loads every entity."""
         loop = asyncio.get_running_loop()
         future: asyncio.Future[None] = loop.create_future()
         with self.lock:
@@ -483,18 +471,6 @@ def read_actions(message: WorldAction, world: WorldWriter) -> list[Action]:
 # A simulated world is a physics backend (a ``SimWorld``, picked by the ``sim`` choice) that overlays every HardwareModule's USD onto the scene, serves that USD, steps it, publishes ``world_observations`` and applies ``world_actions``.
 
 logger = setup_logger()
-
-
-T = TypeVar("T")
-
-
-def once_built(ask: Callable[[], T]) -> T:
-    """``ask`` the world, again each time the call times out: it answers once it is built, which a big scene on a busy machine takes longer than one call waits."""
-    while True:
-        try:
-            return ask()
-        except TimeoutError:
-            logger.info("sim2: the world is still being built; asking again")
 
 
 class HardwareSpec(Spec, Protocol):
@@ -804,8 +780,9 @@ class SimSensor(SimHardware):
         world.subscribe(self.world_observations, self.world.snapshot)
         return world
 
-    def world_layer(self) -> Path:
-        """The composed world, as a layer file a view can open."""
+    def world_layer(self, world: WorldMirror) -> Path:
+        """The composed world, as a layer file a view can open, once ``world`` shows it built."""
         from dimos.packages.sim2.protocols.scene import layer_file
 
-        return layer_file(once_built(self.world.get_world_usd), "world")
+        world.built.wait()
+        return layer_file(self.world.get_world_usd(), "world")

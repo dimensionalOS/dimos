@@ -33,7 +33,6 @@ from types import SimpleNamespace
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.hardware_module import HardwareModuleConfig
 from dimos.packages.m20.modules.airy.module import (
-    PYTHON_ONLY_FIELDS,
     M20Airy,
     M20AiryConfig,
     _resolved_host_ip,
@@ -49,7 +48,6 @@ def _wire_fields() -> set[str]:
         set(M20AiryConfig.model_fields)
         - set(NativeModuleConfig.model_fields)
         - set(HardwareModuleConfig.model_fields)
-        - PYTHON_ONLY_FIELDS
     )
 
 

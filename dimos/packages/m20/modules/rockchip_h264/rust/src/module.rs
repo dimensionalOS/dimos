@@ -178,7 +178,6 @@ impl Config {
         })
     }
 
-    /// The raw camera at a capture size.
     /// A camera's CameraInfo at the configured size: the deskewed camera's when the rust encoder deskews, else the raw one's.
     fn camera_info(&self, frame_id: &str) -> CameraInfo {
         let raw = self.camera(self.width as u32, self.height as u32);
@@ -190,6 +189,7 @@ impl Config {
         }
     }
 
+    /// The raw camera at a capture size.
     fn camera(&self, width: u32, height: u32) -> rockchip_h264::deskew::Intrinsics {
         intrinsics(
             width,

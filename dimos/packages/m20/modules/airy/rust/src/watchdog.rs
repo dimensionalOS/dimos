@@ -120,6 +120,31 @@ impl Watchdog {
         }
     }
 
+    /// When the next reboot or power cycle is due, or None while it has given up (only a sweep wakes it then).
+    pub fn next_due(&self) -> Option<Instant> {
+        (self.policy.no_scan_s > 0.0 && !self.gave_up).then(|| self.due())
+    }
+
+    fn due(&self) -> Instant {
+        let secs = Duration::from_secs_f64;
+        let mut due = match self.last_scan {
+            Some(t) => t + secs(self.policy.no_scan_s),
+            None => self.started + secs(self.policy.startup_grace_s.max(self.policy.no_scan_s)),
+        };
+        if let Some(t) = self.last_reboot {
+            // doubles each attempt: 1x, 2x, 4x backoff_s (then the same for power cycles)
+            let reboots = self.policy.max_attempts;
+            let (base, nth) = if self.attempts <= reboots {
+                (self.policy.backoff_s, self.attempts)
+            } else {
+                (self.policy.power_cycle_backoff_s, self.attempts - reboots)
+            };
+            let wait = base * f64::from(1u32.checked_shl(nth - 1).unwrap_or(u32::MAX));
+            due = due.max(t + secs(wait));
+        }
+        due
+    }
+
     /// `scans` is the sensor's running count of decoded sweeps.
     pub fn poll(&mut self, now: Instant, scans: u64) -> Option<Event> {
         if self.policy.no_scan_s <= 0.0 {
@@ -133,25 +158,11 @@ impl Watchdog {
             self.gave_up = false;
             return (attempts > 0).then_some(Event::Recovered { attempts });
         }
-        let secs = Duration::from_secs_f64;
-        let mut due = match self.last_scan {
-            Some(t) => t + secs(self.policy.no_scan_s),
-            None => self.started + secs(self.policy.startup_grace_s.max(self.policy.no_scan_s)),
-        };
-        let reboots = self.policy.max_attempts;
-        if let Some(t) = self.last_reboot {
-            // doubles each attempt: 1x, 2x, 4x backoff_s (then the same for power cycles)
-            let (base, nth) = if self.attempts <= reboots {
-                (self.policy.backoff_s, self.attempts)
-            } else {
-                (self.policy.power_cycle_backoff_s, self.attempts - reboots)
-            };
-            let wait = base * f64::from(1u32.checked_shl(nth - 1).unwrap_or(u32::MAX));
-            due = due.max(t + secs(wait));
-        }
+        let due = self.due();
         if now < due || self.gave_up {
             return None;
         }
+        let reboots = self.policy.max_attempts;
         if self.attempts >= reboots.saturating_add(self.policy.power_cycle_max_attempts) {
             self.gave_up = true;
             return Some(Event::GiveUp {
@@ -177,15 +188,14 @@ impl Watchdog {
     }
 }
 
-/// Polls `scans` until `stop` disconnects, rebooting then power-cycling as the policy says; logs every step.
+/// Wakes on each sweep (a message on `sweeps`) or when a reboot is due, until `sweeps` disconnects, rebooting then power-cycling as the policy says; logs every step.
 pub fn run(
     policy: Policy,
     scans: impl Fn() -> u64,
     reboot: Box<dyn Reboot>,
     power_cycle: Box<dyn PowerCycle>,
     label: String,
-    period: Duration,
-    stop: Receiver<()>,
+    sweeps: Receiver<()>,
 ) {
     let mut watchdog = Watchdog::new(policy, Instant::now());
     loop {
@@ -213,9 +223,12 @@ pub fn run(
             }
             None => {}
         }
-        match stop.recv_timeout(period) {
-            Err(RecvTimeoutError::Timeout) => {}
-            _ => return,
+        let woke = match watchdog.next_due() {
+            Some(due) => sweeps.recv_timeout(due.saturating_duration_since(Instant::now())),
+            None => sweeps.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        if woke == Err(RecvTimeoutError::Disconnected) {
+            return;
         }
     }
 }
@@ -358,17 +371,8 @@ mod tests {
         let fake = Box::new(Fake(calls.clone()));
         let (cycled, cycle_seen) = std::sync::mpsc::channel();
         let fake_cycle = Box::new(FakeCycle(cycled));
-        let thread = std::thread::spawn(move || {
-            run(
-                policy,
-                || 0,
-                fake,
-                fake_cycle,
-                "test".into(),
-                Duration::from_millis(5),
-                rx,
-            )
-        });
+        let thread =
+            std::thread::spawn(move || run(policy, || 0, fake, fake_cycle, "test".into(), rx));
         // the power cycle comes only once both reboots are spent (a failed request still counts as an attempt)
         cycle_seen.recv().unwrap();
         assert_eq!(*calls.lock().unwrap(), 2);

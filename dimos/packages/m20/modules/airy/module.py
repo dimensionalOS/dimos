@@ -68,7 +68,7 @@ class M20AiryConfig(NativeModuleConfig, HardwareModuleConfig):
     difop_port: int = 7788
     imu_port: int = 6688
     enable_imu: bool = True
-    # Seconds reboot() waits on the lidar's web server; raise it on a slow link.
+    # Seconds reboot() and the no-scan watchdog wait on the lidar's web server; raise it on a slow link.
     reboot_request_timeout_s: float = Field(default=3.0, gt=0)
     # Range filter in metres; both 0 keeps the Airy's own 0.1..60 m.
     min_distance: float = Field(default=0.0, ge=0)
@@ -93,8 +93,6 @@ class M20AiryConfig(NativeModuleConfig, HardwareModuleConfig):
     recv_buffer_bytes: int | None = None
     # Seconds without a sweep before the lidar at lidar_ip is rebooted (0 = off); 10 s = 100 missed sweeps, past any hiccup.
     no_scan_reboot_s: float = Field(default=10.0, ge=0)
-    # Watchdog checks per no_scan_reboot_s (20: a reboot at most 5% late); one check is also the reboot request's timeout.
-    no_scan_checks: int = Field(default=20, ge=1)
     # Before the first sweep: room for a lidar still booting with the robot (Airy boot time unmeasured; ~30 s guessed).
     startup_grace_s: float = Field(default=60.0, ge=0)
     # Wait after a reboot before the next, doubling each attempt (60, 120 s): longer than the lidar's reboot.
@@ -107,8 +105,6 @@ class M20AiryConfig(NativeModuleConfig, HardwareModuleConfig):
 
     def to_config_dict(self) -> dict[str, Any]:
         config = super().to_config_dict()
-        for key in PYTHON_ONLY_FIELDS:
-            config.pop(key)
         # The rust struct has every key. None crosses as an explicit null.
         for key in (
             "group",
@@ -129,10 +125,6 @@ class M20AiryConfig(NativeModuleConfig, HardwareModuleConfig):
                 "(M20Airy.attach) or name its USD frames in tf_frames_local instead"
             )
         return value
-
-
-# the reboot() RPC's own settings, which the rust struct does not take
-PYTHON_ONLY_FIELDS = frozenset({"reboot_request_timeout_s"})
 
 
 def soft_reset(lidar_ip: str, timeout_s: float | None) -> None:

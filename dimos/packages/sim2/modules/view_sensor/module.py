@@ -46,7 +46,7 @@ class ViewSensor(SimSensor):
 
     def open_view(self, mount: SensorMount, quality: RenderQuality = RenderQuality()) -> WorldView:
         """A view of the composed world with this sensor mounted in it; it blocks, so open it in a thread."""
-        return open_view(self.world_layer(), robot_ids(self._world), mount, quality)
+        return open_view(self.world_layer(self._world), robot_ids(self._world), mount, quality)
 
     async def film(
         self,

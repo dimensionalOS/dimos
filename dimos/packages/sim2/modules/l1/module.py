@@ -145,7 +145,7 @@ class SimL1(ViewSensor):
                 f"{rider!r}, which the world announces with no {ODOM_FRAME}"
             )
         # A robot's id is its namespace, the tf frame of the mount it started on.
-        world = self.world_layer().read_text()
+        world = self.world_layer(self._world).read_text()
         mount = usd_frame_pose(world, world_frame_prims(open_stage(world))[rider])
         return str(announced.cbor[ODOM_FRAME]), np.asarray(np.linalg.inv(mount), dtype=np.float64)
 
