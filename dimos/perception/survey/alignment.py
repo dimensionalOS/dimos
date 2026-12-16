@@ -86,6 +86,14 @@ def _resolution(points: Point) -> float:
     return float(np.linalg.norm(np.diff(np.percentile(points, [1, 99], axis=0), axis=0)) * 0.002)
 
 
+def _normals(tree: cKDTree, k: int) -> Point:
+    _, indices = tree.query(tree.data, k=min(k, tree.n))
+    local = tree.data[indices]
+    local -= local.mean(axis=1, keepdims=True)
+    covariance = local.transpose(0, 2, 1) @ local
+    return np.asarray(np.linalg.eigh(covariance)[1][:, :, 0], dtype=float)
+
+
 def _levels(points: Point) -> list[Point]:
     """Find peaks along gravity, then separate disconnected patches in each slice.
 
@@ -94,10 +102,7 @@ def _levels(points: Point) -> list[Point]:
     keep only the approximately horizontal neighbours.
     """
     radius = _resolution(points)
-    _, indices = cKDTree(points).query(points, k=min(16, len(points)))
-    local = points[indices]
-    centered = local - local.mean(axis=1, keepdims=True)
-    normals = np.linalg.eigh(centered.transpose(0, 2, 1) @ centered)[1][:, :, 0]
+    normals = _normals(cKDTree(points), 16)
     flat = points[np.abs(normals[:, 2]) > np.sqrt(0.5)]
     if len(flat) < 3:
         return []
@@ -200,6 +205,57 @@ def fit_on_support(
     )
 
 
+def _refine_surfaces(
+    points: Point,
+    scan: cKDTree,
+    normals: Point,
+    transform: Alignment,
+    *,
+    radius: float,
+    fixed_scale: bool,
+) -> Alignment:
+    """Robust point-to-plane ICP. Estimate one global similarity, never per-view warps.
+
+    Horizontal surfaces only constrain height and tilt. Estimate lateral motion
+    from the other observed surfaces, retaining the seed along null directions.
+    """
+    rotation = transform.rotation
+    scale = transform.scale
+    translation = np.array(transform.translation_m)
+    for distance in np.geomspace(4 * radius, radius, 16):
+        placed = rotation.apply(points) * scale + translation
+        gaps, idx = scan.query(placed)
+        n = normals[idx]
+        offset = scan.data[idx] - placed
+        residual = np.sum(offset * n, axis=1)
+        # Cauchy weights on 3D distance, including tangential misses.
+        weight = 1 / np.hypot(1, gaps / distance)
+        center = np.average(placed, weights=weight**2, axis=0)
+        q = placed - center
+        jacobian = np.column_stack([n, np.cross(q, n)])
+        if not fixed_scale:
+            jacobian = np.column_stack([jacobian, np.sum(q * n, axis=1)])
+        system = weight[:, None] * jacobian
+        rhs = weight * residual
+        if not fixed_scale:
+            # The observed level ratio is a scale measurement too. Without it
+            # an incorrect match to one flat wall can collapse the whole scene.
+            prior = radius * np.sqrt(len(points))
+            system = np.vstack([system, [0, 0, 0, 0, 0, 0, prior]])
+            rhs = np.append(rhs, prior * np.log(transform.scale / scale))
+        delta = np.linalg.lstsq(system, rhs, rcond=None)[0]
+        turn = Rotation.from_rotvec(delta[3:6])
+        factor = 1.0 if fixed_scale else np.exp(delta[6])
+        translation = turn.apply(translation - center) * factor + center + delta[:3]
+        rotation = turn * rotation
+        scale *= factor
+    return Alignment(
+        rotation_xyzw=rotation.as_quat().tolist(),
+        translation_m=translation.tolist(),
+        scale=scale,
+    )
+
+
 def propose_alignment(
     tracks: Point, lidar: Point, up: Point, *, scale: float | None = None
 ) -> tuple[Alignment, list[dict[str, Any]]]:
@@ -230,11 +286,18 @@ def propose_alignment(
     right = _sample_levels(b, rng, 256)
     left_tree, right_tree = cKDTree(np.vstack(a)), cKDTree(np.vstack(b))
 
+    world = cKDTree(lidar[rng.choice(len(lidar), min(128000, len(lidar)), replace=False)])
+    context = level.apply(sample[:512])
+
     def score(t: Alignment) -> float:
         d1 = right_tree.query(t.apply(left))[0]
         d2 = left_tree.query(t.rotation.inv().apply(right - t.translation_m) / t.scale)[0] * t.scale
+        # Score the rest of the scene too. Two rectangular levels alone are
+        # unchanged under a half turn. The camera may only see one wall, so
+        # this part of the distance goes from measured image points to scan.
+        d3 = world.query(t.apply(context))[0]
         # A sub-linear distance limits the influence of changed furniture.
-        return float(np.sqrt(np.r_[d1, d2]).mean() ** 2)
+        return float(((np.sqrt(np.r_[d1, d2]).mean() + np.sqrt(d3).mean()) / 2) ** 2)
 
     ranked = sorted(((score(t), t) for t in seeds), key=lambda row: row[0])
     candidates: list[dict[str, Any]] = []
@@ -244,12 +307,18 @@ def propose_alignment(
     corners = np.vstack([footprint(p).corners() for p in a])
     landmarks = np.vstack([footprint(p).corners() for p in b])
     tree = cKDTree(landmarks)
+    normals = _normals(world, 12)
+    fit_points = level.apply(sample[:6144])
+    radius = _resolution(scan)
     for cost, seed in ranked[:8]:
-        correction = fit_on_support(seed.apply(corners), landmarks, noise_m=_resolution(scan))
+        correction = fit_on_support(seed.apply(corners), landmarks, noise_m=radius)
         refined = Alignment(
             rotation_xyzw=(correction.rotation * seed.rotation).as_quat().tolist(),
             translation_m=correction.apply(np.array(seed.translation_m)).tolist(),
             scale=seed.scale,
+        )
+        refined = _refine_surfaces(
+            fit_points, world, normals, refined, radius=radius, fixed_scale=scale is not None
         )
         t = Alignment(
             rotation_xyzw=(refined.rotation * level).as_quat().tolist(),

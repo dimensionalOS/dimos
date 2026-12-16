@@ -85,3 +85,22 @@ def test_supported_fit_cannot_lift_or_tilt_towards_noisy_surface():
     np.testing.assert_allclose(result.apply(points)[:, :2], shifted[:, :2], atol=1e-5)
     np.testing.assert_array_equal(result.apply(points)[:, 2], points[:, 2])
     assert result.scale == 1
+
+
+def test_wall_disambiguates_half_turn_of_symmetric_levels() -> None:
+    rng = np.random.default_rng(51)
+
+    def capture() -> np.ndarray:
+        return np.vstack(
+            [
+                rng.uniform(-0.5, 0.5, (2200, 3)) * [3.8, 2.6, 0.001],
+                rng.uniform(-0.5, 0.5, (2200, 3)) * [1.2, 0.65, 0.001] + [0, 0, 0.77],
+                rng.uniform(-0.5, 0.5, (1800, 3)) * [3.8, 0.001, 2.2] + [0, 1.3, 1.1],
+            ]
+        )
+
+    rotation = Rotation.from_euler("xyz", [0.23, -0.32, 2.93])
+    expected = capture()
+    source = rotation.inv().apply(expected - np.array([0.4, -0.2, 0.6])) / 0.24
+    recovered, _ = propose_alignment(source, capture(), rotation.inv().apply([0, 0, 1]))
+    np.testing.assert_allclose(recovered.apply(source), expected, atol=0.02)
