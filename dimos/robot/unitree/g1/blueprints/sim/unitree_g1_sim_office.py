@@ -20,9 +20,8 @@ from dimos.packages.sim2.environments.office_555.module import Office555
 from dimos.packages.sim2.modules.camera.module import SimCamera
 from dimos.packages.sim2.modules.livox.module import LivoxSim
 from dimos.packages.sim2.modules.mujoco.module import MujocoSim
-from dimos.packages.sim2.modules.odom_tf.module import OdomTf
 from dimos.packages.sim2.protocols.sim import on_mount, sim
-from dimos.robot.unitree.g1.body_sim import G1_ODOM_TF, G1BodySim
+from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
 
 unitree_g1_sim_office = autoconnect(
@@ -31,7 +30,6 @@ unitree_g1_sim_office = autoconnect(
     on_mount(
         autoconnect(
             G1BodySim.blueprint(attached_to=Office555.mounts.main.name),
-            OdomTf.blueprint(**G1_ODOM_TF),
             G1Walker.blueprint(),
             # Its lidar and camera on the topics a viewer looks for them on, as a real G1's are.
             on_mount(

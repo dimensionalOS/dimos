@@ -16,13 +16,14 @@
 """A simulated robot body: joint commands in as world_actions, joint states and its IMU out from world_observations, and mounts its sensors ride on."""
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from functools import cached_property
 import time
 from typing import Any, ClassVar, cast
 
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
@@ -47,6 +48,7 @@ from dimos.packages.sim2.protocols.sim import (
     WorldMirror,
     world_action,
 )
+from dimos.robot.assets.model import TfEdge
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
 from dimos.utils.usd_utils.lfs import pull_model_assets
@@ -90,16 +92,37 @@ class SimBodyConfig(HardwareModuleConfig):
     imu_site: str | None = None
     # How often its odometry and moving joints go out on tf.
     tf_rate_hz: float = 50.0
-    # The frame its odometry is in, under its namespace, which its mount holds; an OdomTf beside it publishes odom -> body.
+    # The frame its odometry is in, under its namespace, which its mount holds.
     odom_frame: str = "odom"
+    # None: it puts odom -> its root link on tf itself, where the world has it. A prim of its USD (its root link or one above it): a SLAM module beside it estimates odom -> that prim (as dimSLAM does the M20's top frame), and it puts the USD's edges from there down to its root link on tf.
+    slam_frame: str | None = None
+
+    @model_validator(mode="after")
+    def _slam_frame_holds_the_root_link(self) -> "SimBodyConfig":
+        root = self.usd.root_link
+        if self.slam_frame is not None and not f"{root}/".startswith(f"{self.slam_frame}/"):
+            raise ValueError(
+                f"slam_frame {self.slam_frame!r} must be its root link {root!r} or a prim above it"
+            )
+        return self
+
+
+def _slam_held_edges(edges: Iterable[TfEdge], slam_frame: str, root_link: str) -> list[TfEdge]:
+    """The static ``edges`` from ``slam_frame`` (a prim at or above ``root_link``) down to ``root_link``."""
+    return [
+        edge
+        for edge in edges
+        if f"{root_link}/".startswith(f"{edge.child}/") and edge.child.startswith(f"{slam_frame}/")
+    ]
 
 
 class SimBody(SimHardware):
     """A body the world moves; mount it on a frame of the scene, which is where it starts.
 
-    It drives each joint of a position_command to its target with its gains. Its odometry (where its
-    root link is, from the mount it started on) is an estimate, which a HardwareModule never puts on
-    tf: it publishes ``odom``, and an ``OdomTf`` beside it turns that into odom -> body.
+    It drives each joint of a position_command to its target with its gains. Its mount holds its
+    odometry frame, and its odometry (where its root link is, from the mount it started on) is the
+    world's own pose of it, not an estimate: it publishes ``odom`` and, unless a SLAM module beside it
+    estimates the body (``slam_frame``), odom -> body on tf, so its mount places it in the world's tree.
     """
 
     config: SimBodyConfig
@@ -154,19 +177,31 @@ class SimBody(SimHardware):
     def hardware_edge_ids(
         cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
     ) -> set[tuple[str, str]]:
-        """Its USD's edges but the static ones not below its root link, and its mount, which holds its odometry frame: odometry holds the root link, so nothing in its USD is its parent."""
+        """Its USD's edges but the static ones not below its root link, its mount, which holds its odometry frame, and odometry -> root link (or, with a slam_frame, the USD's edges from it down to the root link)."""
         usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
-        below = f"{config.usd.root_link}/"
+        root_link = config.usd.root_link
+        static = usd.static_transforms()
         above = {
             (frames[edge.parent], frames[edge.child])
-            for edge in usd.static_transforms()
-            if not edge.child.startswith(below)
+            for edge in static
+            if not edge.child.startswith(f"{root_link}/")
         }
         top_mount = (namespace, frames[config.usd.top_frame])
-        odom = cast("SimBodyConfig", config).odom_frame
-        return (super().hardware_edge_ids(config, frames, namespace) - above - {top_mount}) | {
-            (namespace, f"{namespace}/{odom}" if namespace else odom)
-        }
+        body_config = cast("SimBodyConfig", config)
+        odom = f"{namespace}/{body_config.odom_frame}" if namespace else body_config.odom_frame
+        held = (
+            {(odom, frames[root_link])}
+            if body_config.slam_frame is None
+            else {
+                (frames[edge.parent], frames[edge.child])
+                for edge in _slam_held_edges(static, body_config.slam_frame, root_link)
+            }
+        )
+        return (
+            (super().hardware_edge_ids(config, frames, namespace) - above - {top_mount})
+            | {(namespace, odom)}
+            | held
+        )
 
     @cached_property
     def body_frame(self) -> str:
@@ -175,9 +210,12 @@ class SimBody(SimHardware):
 
     @cached_property
     def _static_edges(self) -> list[Transform]:
-        """The USD's static edges below its body, and the mount: odometry holds the body, so the prims above it go out on no edge."""
-        below = f"{self.config.usd.root_link}/"
-        edges = [e for e in self.tf_usd.static_transforms() if e.child.startswith(below)]
+        """The USD's static edges below its body (and from its slam_frame down to it), and the mount: odometry holds the body, so the prims above it go out on no other edge."""
+        root_link = self.config.usd.root_link
+        static = self.tf_usd.static_transforms()
+        edges = [e for e in static if e.child.startswith(f"{root_link}/")]
+        if self.config.slam_frame is not None:
+            edges += _slam_held_edges(static, self.config.slam_frame, root_link)
         mount = (self.namespace, self.attach_frame)
         return [
             *self._usd_edges_as_namespaced_transforms(edges, None),
@@ -305,7 +343,7 @@ class SimBody(SimHardware):
             self._publish_pose()
 
     def _publish_pose(self) -> None:
-        """Its odometry, and its joints' edges on tf."""
+        """Its odometry, and its joints' edges (and, with no slam_frame, odom -> body) on tf."""
         world = self._world
         with world.lock:
             names, rows = world.joints(self.namespace)
@@ -314,9 +352,12 @@ class SimBody(SimHardware):
             stamp = world.time
         if state is None or state[0] is None or state[1] is None:
             return
-        self.odom.publish(self.odometry(state[0], state[1], stamp))
+        odometry = self.odometry(state[0], state[1], stamp)
+        self.odom.publish(odometry)
         positions = {joint: float(row[0]) for joint, row in zip(names, rows, strict=True)}
         transforms = self.moving_transforms(positions, ts=stamp)
+        if self.config.slam_frame is None:
+            transforms.append(Transform.from_pose(self.body_frame, odometry.to_pose_stamped()))
         if transforms:
             self.tfbuffer.publish(*transforms)
 

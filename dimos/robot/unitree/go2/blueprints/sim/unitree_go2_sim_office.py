@@ -17,7 +17,6 @@
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.packages.sim2.environments.office_555.module import Office555
 from dimos.packages.sim2.modules.mujoco.module import MujocoSim
-from dimos.packages.sim2.modules.odom_tf.module import OdomTf
 from dimos.packages.sim2.protocols.sim import on_mount, sim
 from dimos.robot.unitree.go2.webrtc_sim import Go2WebRtcSim
 
@@ -25,10 +24,7 @@ unitree_go2_sim_office = autoconnect(
     sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
     Office555.blueprint(),
     on_mount(
-        autoconnect(
-            Go2WebRtcSim.blueprint(attached_to=Office555.mounts.main.name),
-            OdomTf.blueprint(tf_frames_local={"odom": "odom", "body": "base_link"}),
-        ),
+        Go2WebRtcSim.blueprint(attached_to=Office555.mounts.main.name),
         Office555.mounts.main,
         # Where a real Go2's GO2Connection has them, so what drives or draws one drives or draws this.
         shared={"cmd_vel", "odom", "lidar", "color_image", "camera_info"},

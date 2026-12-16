@@ -457,7 +457,10 @@ _m20_sim = autoconnect(
     Office555.blueprint(),
     on_mount(
         autoconnect(
-            M20BodySim.blueprint(attached_to=_SPAWN.name, odom_frame=constants.map_frame),
+            # its map frame on the mount, SimSlam estimating map -> base_link
+            M20BodySim.blueprint(
+                attached_to=_SPAWN.name, odom_frame=constants.map_frame, slam_frame=M20_BODY
+            ),
             M20Walker.blueprint(),
             # dimSLAM's outputs, from the body's true pose
             SimSlam.blueprint().remappings([(SimSlam, "odometry", "slam_odom")]),

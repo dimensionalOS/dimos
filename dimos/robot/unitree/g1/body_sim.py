@@ -34,13 +34,8 @@ G1_CAMERA = f"{G1_TORSO}/camera"
 # The pelvis IMU, a site on its root link.
 G1_IMU = f"{G1_BODY}/imu_in_pelvis"
 
-# The frame a real G1 reports its odometry in: Point-LIO's, which it namespaces itself.
+# The frame a real G1 reports its odometry in: Point-LIO's, which it namespaces itself; a simulated one puts it -> its pelvis (base_link) on tf.
 G1_ODOM_FRAME: str = PointLioConfig.model_fields["frame_id"].default
-
-# The frames of the odometry tf a real G1 publishes (its pelvis is its base_link), for the OdomTf beside a simulated one.
-G1_ODOM_TF: dict[str, dict[str, str]] = {
-    "tf_frames_local": {"odom": G1_ODOM_FRAME, "body": "base_link"}
-}
 
 
 def _groot_task() -> ModuleType:
