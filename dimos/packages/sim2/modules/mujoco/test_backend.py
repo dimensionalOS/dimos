@@ -268,7 +268,8 @@ class _Collect:
 @contextlib.asynccontextmanager
 async def _looping(backend: MujocoBackend, published: _Collect) -> Any:
     """MujocoSim's stepping loop, on a backend built here instead of from a blueprint."""
-    sim_module = MujocoSim()
+    # It runs on the test's own thread, which stays under normal scheduling.
+    sim_module = MujocoSim(realtime_thread=False)
     sim_module._backend, sim_module._publisher = backend, cast("Any", published)
     sim_module._first_frame = backend.frame()
     sim_module._built.set()

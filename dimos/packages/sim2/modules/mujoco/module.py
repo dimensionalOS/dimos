@@ -24,6 +24,7 @@ from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
 from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
+from dimos.packages.sim2.modules.mujoco.realtime import request_realtime
 from dimos.packages.sim2.protocols.sim import Action, JointCommand, SimulatedRobot, SimWorld, merged
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
@@ -37,6 +38,10 @@ class MujocoSimConfig(ModuleConfig):
     max_burst_seconds: float = 0.1
     # Least change in a body's or joint's state that is sent again, so a body resting on contacts isn't resent every step.
     resend_tolerance: float = 1e-6
+    # Steps on a real-time thread (macOS time-constraint, Linux least timer slack and SCHED_FIFO when RLIMIT_RTPRIO allows), so its one-timestep sleeps end on time on a loaded machine; off leaves the OS's normal scheduling, e.g. to keep a long CPU-bound world from taking a core from everything else.
+    realtime_thread: bool = True
+    # The share of each timestep the macOS kernel lets the stepping thread compute before it drops it to normal priority for the rest of that timestep. A step and its frame cost 0.3-0.6 ms of a 2 ms timestep, so 0.6 leaves room for a catch-up step while capping what it takes from other threads.
+    realtime_cpu_share: float = 0.6
 
 
 class MujocoSim(SimWorld):
@@ -71,6 +76,9 @@ class MujocoSim(SimWorld):
         backend, publisher = self._backend, self._publisher
         assert isinstance(backend, MujocoBackend) and publisher is not None
         publisher.offer(self._first_frame)
+        if self.config.realtime_thread:
+            # The loop runs on this module's own event loop thread, so every task on that loop shares the priority.
+            request_realtime(backend.timestep, self.config.realtime_cpu_share)
         backend.restart_clock()
         # Held still until every held robot is commanded, with the clock running so the readings its policy waits on stay fresh.
         held = True
