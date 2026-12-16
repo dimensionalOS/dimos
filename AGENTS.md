@@ -167,6 +167,7 @@ A new file goes below a folder named after what it defines. `dimos/<name>/` is t
 
 - Most existing files are older than this rule and stay where they are. Do not take their place as the model for a new file.
 - Helpers, algorithms and types have no role folder. A test sits next to its code.
+- Do not make a role folder next to a file of its name, such as `blueprints/` next to `blueprints.py`. Python imports the file, not the folder. The check names the folder to use.
 - `pytest dimos/codebase_checks/test_role_folders.py` fails a new file that breaks the rule. Do not add the file to `role_folders_exceptions.txt`.
 - Details: [role folders](/docs/development/packages.md#role-folders).
 

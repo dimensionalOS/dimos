@@ -95,10 +95,17 @@ The folder can be anywhere on the path of the file. A package uses the folders d
 below its own folder, such as `dimos/mapping/modules/`. A package with parts of its own may
 keep them per part, as the arms do with `dimos/robot/manipulators/xarm/blueprints/`.
 
+A file with the name of a role folder, such as `blueprints.py`, hides a folder of that name
+next to it. Python imports the file, so nothing below the folder can be imported, and the
+check fails a file there. Next to such a file the role folder sits one folder up: a new
+blueprint of `dimos/teleop/webxr/` goes in `dimos/teleop/blueprints/webxr/`. A role folder
+never sits directly below `dimos/`, which no package owns. So in `dimos/memory/` the
+existing `blueprints.py` has to move into `dimos/memory/blueprints/` first.
+
 - Helpers, algorithms and types have no role folder. They sit wherever the package wants.
 - A test sits next to the code it tests. A module class or a Spec protocol in a test file
-  does not count. A blueprint at module level of a test file does, because the generator
-  lists it.
+  does not count. A test file is `test_*.py`, `*_test.py` or `conftest.py`. A blueprint at
+  module level of a test file does count, because the generator lists it.
 - A module class in a test helper or below `dimos/core/`, where the framework classes are,
   does not count. The generator does not list it.
 - `msgs/` holds generated classes, so the check has nothing to read there.
