@@ -17,8 +17,12 @@
 navigation and relocalization m20 ran on the vendor's sensors), and sim (the same navigation on the sim twins)."""
 
 import math
+import threading
+from types import SimpleNamespace
 import typing
+from typing import Any
 
+import numpy as np
 import pytest
 
 # The M20 blueprint reads its mounts' frames from its USD.
@@ -66,7 +70,9 @@ from dimos.packages.m20.modules.yesense.module import M20YesenseImu, M20YesenseI
 from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
 from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.usd import (
+    M20_BODY,
     M20_MOUNTS,
+    M20_TOP,
     airy_frame,
 )
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
@@ -388,9 +394,140 @@ def test_each_real_hardware_module_has_its_twin_in_the_sim() -> None:
 
 
 def test_sim_slam_feeds_what_dim_slam_feeds() -> None:
-    (slam,) = (a for a in _SIM.active_blueprints if a.module is SimSlam)
+    blueprint = m20.solidify(choices={"M20Mode": "sim", "M20Slam": "simslam"})
+    (slam,) = (a for a in blueprint.active_blueprints if a.module is SimSlam)
+    assert blueprint.remapping_map[(slam.name, "odometry")] == "slam_odom"
+    assert DimSlam not in [a.module for a in blueprint.active_blueprints]
+
+
+def test_the_sim_runs_dimslam_by_default_and_simslam_by_choice() -> None:
+    def slams(choices: dict[str, str]) -> list[type[ModuleBase]]:
+        modules = [a.module for a in m20.solidify(choices=choices).active_blueprints]
+        return [module for module in modules if module in (DimSlam, SimSlam)]
+
+    assert slams({"M20Mode": "sim"}) == [DimSlam]
+    assert slams({"M20Mode": "sim", "M20Slam": "dimslam"}) == [DimSlam]
+    assert slams({"M20Mode": "sim", "M20Slam": "simslam"}) == [SimSlam]
+    # the real robot has no such choice: it always runs dimSLAM
+    assert slams({"M20Mode": "real"}) == [DimSlam]
+
+
+def test_the_sims_dimslam_is_the_robots_with_its_frames_under_the_spawn_point() -> None:
+    """The real dimSLAM's config on the Airy twins' sweeps and IMU, every frame the real one's under the spawn point."""
+    spawn = _SPAWN.name
+    atoms = _atoms(_SIM)
+    (slam,) = (a for a in atoms.values() if a.module is DimSlam)
+    assert slam.name == f"{spawn}/dimslam"
+    real = _atoms(_REAL)["dimslam"].kwargs
+    # apart: its name, its frames (checked below), core pinning (no RK3588) and the body mask (the twins cast no point on the M20)
+    apart = {
+        "cpus",
+        "body_mask",
+        "odom_frame_id",
+        "output_frame_id",
+        "lidars",
+        "imus",
+        "instance_name",
+    }
+    assert {k: v for k, v in slam.kwargs.items() if k not in apart} == {
+        k: v for k, v in real.items() if k not in apart
+    }
+    assert slam.kwargs["cpus"] == [] and not slam.kwargs["body_mask"].enabled
+    assert (slam.kwargs["odom_frame_id"], slam.kwargs["output_frame_id"]) == (
+        f"{spawn}/{real['odom_frame_id']}",
+        f"{spawn}/{real['output_frame_id']}",
+    )
+    for kind in ("lidars", "imus"):
+        assert [c.model_copy(update={"frame_id": f"{spawn}/{c.frame_id}"}) for c in real[kind]] == (
+            slam.kwargs[kind]
+        )
+    # the frames its sweeps and IMU samples come in: the Airy twins' lidar_link
+    twins = {AirySim.frame_ids_of(a)["lidar_link"] for a in atoms.values() if a.module is AirySim}
+    assert {lidar.frame_id for lidar in slam.kwargs["lidars"]} == twins
+    assert {imu.frame_id for imu in slam.kwargs["imus"]} <= twins
+    # it reads the Airy twins' IMU stream, and publishes where SimSlam would
+    airys = [a for a in atoms.values() if a.module is AirySim]
+    assert {_SIM.remapping_map[(a.name, "imu")] for a in airys} == {
+        _SIM.remapping_map[(slam.name, "imu")]
+    }
     assert _SIM.remapping_map[(slam.name, "odometry")] == "slam_odom"
-    assert DimSlam not in [a.module for a in _SIM.active_blueprints]
+
+
+@pytest.mark.parametrize("slam", ["dimslam", "simslam"])
+def test_the_sims_tf_hangs_the_body_from_the_mount_through_one_slam_estimate(slam: str) -> None:
+    """The mount holds map, the SLAM estimates map -> its frame, and the body twin carries it down to base_link: each frame has one parent."""
+    blueprint = m20.solidify(choices={"M20Mode": "sim", "M20Slam": slam})
+    spawn = _SPAWN.name
+    (body,) = (a for a in blueprint.active_blueprints if a.module is M20BodySim)
+    edges = set(M20BodySim.edge_ids_of(body))
+    for atom in blueprint.active_blueprints:
+        if atom.module is DimSlam:
+            edges.add((atom.kwargs["odom_frame_id"], atom.kwargs["output_frame_id"]))
+        elif atom.module is SimSlam:
+            edges.add((f"{spawn}/map", f"{spawn}/base_link"))
+    top, base = f"{spawn}/{M20_TOP}", f"{spawn}/base_link"
+    chain = [(spawn, f"{spawn}/map")] + (
+        [(f"{spawn}/map", top), (top, base)] if slam == "dimslam" else [(f"{spawn}/map", base)]
+    )
+    assert set(chain) <= edges
+    for child in {child for _, child in edges}:
+        assert len([parent for parent, c in edges if c == child]) == 1, child
+    # the body twin publishes no estimate of its own: a SLAM module holds it
+    assert (f"{spawn}/map", base) not in M20BodySim.edge_ids_of(body)
+
+
+class _StandingWorld:
+    """A world whose M20 stands 0.4 m up, 2 m along x, turned a quarter."""
+
+    lock = threading.Lock()
+    time = 7.0
+
+    def joints(self, robot: str) -> tuple[list[str], Any]:
+        return [], np.zeros((0, 3))
+
+    def entity(self, robot: str) -> Any:
+        s = math.sin(math.pi / 4)
+        return SimpleNamespace(pose=np.array([2.0, 0.0, 0.4, 0.0, 0.0, s, s]), velocity=np.zeros(6))
+
+
+@pytest.mark.parametrize("slam_frame", [None, M20_TOP, M20_BODY])
+def test_the_body_twin_puts_odom_on_tf_only_with_no_slam_module(
+    slam_frame: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = M20BodySim(
+        attached_to="main",
+        instance_name="main/m20bodysim",
+        odom_frame="map",
+        slam_frame=slam_frame,
+    )
+    try:
+        sent: list[Any] = []
+        monkeypatch.setattr(
+            body, "_tf", SimpleNamespace(publish=lambda *t: sent.extend(t), dispose=lambda: None)
+        )
+        monkeypatch.setattr(body.odom, "publish", lambda odometry: None)
+        body._world = _StandingWorld()  # type: ignore[assignment]
+        body._publish_pose()
+        placed = [t for t in sent if t.child_frame_id == "main/base_link"]
+        if slam_frame is None:
+            (edge,) = placed
+            assert (edge.frame_id, edge.ts) == ("main/map", 7.0)
+            assert (edge.frame_id, edge.child_frame_id) in body.tf_edge_ids
+        else:
+            assert placed == []
+        static = {(t.frame_id, t.child_frame_id) for t in body.static_transforms()}
+        assert (("main/M20", "main/base_link") in static) == (slam_frame == M20_TOP)
+    finally:
+        body.stop()
+
+
+def test_a_slam_frame_below_the_root_link_is_refused() -> None:
+    with pytest.raises(ValueError, match="slam_frame"):
+        M20BodySim(
+            attached_to="main",
+            instance_name="main/m20bodysim",
+            slam_frame=f"{M20_MOUNTS.imu.frame}",
+        )
 
 
 @pytest.mark.parametrize("blueprint", [_REAL, _SIM], ids=["real", "sim"])

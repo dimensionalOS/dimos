@@ -9,7 +9,9 @@ dimos run dimos-m20.m20
 ```
 
 `--choice M20Mode=sim` runs the same navigation on the simulated M20 in office 555 (no robot needed): the sim twin of
-each hardware module on sim2's MuJoCo. The modules are in `blueprints/m20.py`.
+each hardware module on sim2's MuJoCo. The modules are in `blueprints/m20.py`. In the sim, dimSLAM runs on the Airy
+twins as on the robot; `--choice M20Slam=simslam` puts SimSlam in its place, which reads the body's true pose and saves
+dimSLAM's compute.
 
 The M20 controller (`modules/controller`) on AOS owns the motor bus in place of rl_deploy and runs its walking policy on
 `cmd_vel`, `motion_cmd` and `gait_cmd`. It refuses the bus while rl_deploy runs, and its gains stay off (`allow_gains`)
