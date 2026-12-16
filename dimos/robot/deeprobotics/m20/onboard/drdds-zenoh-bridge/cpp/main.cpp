@@ -286,11 +286,11 @@ static void on_pointcloud(const sensor_msgs::msg::PointCloud2* m, Port* p,
     const auto& fields = m->fields();
     pc.fields_length = static_cast<int32_t>(fields.size());
     pc.fields.resize(fields.size());
-    for (size_t i = 0; i < fields.size(); ++i) {
-        pc.fields[i].name = fields[i].name();
-        pc.fields[i].offset = fields[i].offset();
-        pc.fields[i].datatype = static_cast<int8_t>(fields[i].datatype());
-        pc.fields[i].count = fields[i].count();
+    for (size_t index = 0; index < fields.size(); ++index) {
+        pc.fields[index].name = fields[index].name();
+        pc.fields[index].offset = fields[index].offset();
+        pc.fields[index].datatype = static_cast<int8_t>(fields[index].datatype());
+        pc.fields[index].count = fields[index].count();
     }
 
     const auto& data = m->data();
@@ -332,9 +332,9 @@ static void on_odometry(const nav_msgs::msg::Odometry* m, Port* odometry_port,
 
     const auto& pcov = m->pose().covariance();
     const auto& tcov = m->twist().covariance();
-    for (int i = 0; i < 36; ++i) {
-        out.pose.covariance[i] = pcov[i];
-        out.twist.covariance[i] = tcov[i];
+    for (int index = 0; index < 36; ++index) {
+        out.pose.covariance[index] = pcov[index];
+        out.twist.covariance[index] = tcov[index];
     }
     // Publish the transform from the same NOS callback, before the matching
     // body cloud can reach the mapper. Generating it one process later from
@@ -672,23 +672,23 @@ int main() {
     fprintf(stderr, "[bridge] odometry: rt%s -> %s + %s\n", kOdometryTopic,
             kOdometryKey, kTfKey);
     fprintf(stderr, "[bridge] Fast-DDS SHM enabled, domain %d\n", kDomain);
-    long t = 0;
+    long elapsed_s = 0;
     while (g_running.load()) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
-        ++t;
-        std::string line = "t=" + std::to_string(t) + "s";
-        for (const Port* p : output_ports) {
-            char b[96];
-            const int m = p->matched ? p->matched() : -1;
-            snprintf(b, sizeof(b), "  %s[m=%d n=%ld %.1fMB]", p->label.c_str(), m, p->n.load(),
-                     p->bytes.load() / 1e6);
-            line += b;
+        ++elapsed_s;
+        std::string line = "t=" + std::to_string(elapsed_s) + "s";
+        for (const Port* port : output_ports) {
+            char text[96];
+            const int matched = port->matched ? port->matched() : -1;
+            snprintf(text, sizeof(text), "  %s[m=%d n=%ld %.1fMB]", port->label.c_str(), matched,
+                     port->n.load(), port->bytes.load() / 1e6);
+            line += text;
         }
-        for (const InputPort* p : input_ports) {
-            char b[96];
-            snprintf(b, sizeof(b), "  %s[in=%ld err=%ld]", p->label.c_str(), p->n.load(),
-                     p->decode_errors.load());
-            line += b;
+        for (const InputPort* port : input_ports) {
+            char text[96];
+            snprintf(text, sizeof(text), "  %s[in=%ld err=%ld]", port->label.c_str(),
+                     port->n.load(), port->decode_errors.load());
+            line += text;
         }
         fprintf(stderr, "%s\n", line.c_str());
     }

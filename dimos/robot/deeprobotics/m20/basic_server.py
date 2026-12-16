@@ -113,6 +113,7 @@ class BasicServerLink:
         self._message_ids = SequentialIds()
         self._stop = Event()
         self._udp: socket.socket | None = None
+        self._peer = (host, udp_port)
         self._threads: list[Thread] = []
         self.charge: ChargeReport | None = None
         self.battery: BatteryReport | None = None
@@ -122,6 +123,7 @@ class BasicServerLink:
 
     def start(self) -> None:
         self._stop.clear()
+        self._peer = (socket.gethostbyname(self._host), self._udp_port)
         udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp.bind(("", 0))
         udp.settimeout(_POLL_S)
@@ -228,12 +230,15 @@ class BasicServerLink:
             return
         while not self._stop.is_set():
             try:
-                frame = udp.recv(0xFFFF)
+                frame, sender = udp.recvfrom(0xFFFF)
             except TimeoutError:
                 continue
             except OSError as exc:
                 logger.warning("M20 basic_server read failed: %s", exc)
                 self._stop.wait(_POLL_S)
+                continue
+            # The port is open to the robot's whole network, and a report decides whether the robot may move.
+            if sender != self._peer:
                 continue
             self._handle_report(frame)
 
@@ -343,7 +348,7 @@ def _decode_report(frame: bytes) -> dict[str, Any] | None:
 def _device(payload: bytes) -> dict[str, Any] | None:
     try:
         decoded = json.loads(payload)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     device = decoded.get("PatrolDevice") if isinstance(decoded, dict) else None
     return device if isinstance(device, dict) else None

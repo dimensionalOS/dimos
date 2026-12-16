@@ -19,7 +19,7 @@ import json
 import math
 import socket
 import struct
-from threading import Event, Thread
+from threading import Event, Thread, current_thread
 import time
 from typing import Any
 from unittest.mock import MagicMock
@@ -165,6 +165,7 @@ class FakeBasicServer:
             for frame in (
                 b"garbage",
                 MAGIC + b"\0" * 12 + b"{not json",
+                MAGIC + b"\0" * 12 + b"[" * 20_000,
                 self._report(MOTION_STATUS_REPORT, {"MotionStatus": {"Height": 0.5}}),
                 self._report(
                     BATTERY_STATUS_REPORT,
@@ -182,7 +183,8 @@ class FakeBasicServer:
                 ),
                 self._report(ERROR_LIST_REPORT, {"ErrorList": [{"errorCode": []}]}),
                 self._report(
-                    ERROR_LIST_REPORT, {"ErrorList": [{"errorCode": c} for c in [0, *self.errors]]}
+                    ERROR_LIST_REPORT,
+                    {"ErrorList": [{"errorCode": code} for code in [0, *self.errors]]},
                 ),
             ):
                 self._socket.sendto(frame, peer)
@@ -409,7 +411,7 @@ def test_battery_state_carries_the_charge_state(
     conn = started()
     _wait_for_status(conn, charge)
     sent = _transport(conn.battery).sent
-    _wait_until(lambda: any(s.power_supply_status == power_supply_status for s in sent))
+    _wait_until(lambda: any(state.power_supply_status == power_supply_status for state in sent))
 
 
 def test_a_pack_at_zero_volts_is_left_out(
@@ -444,9 +446,9 @@ def test_set_lights_sends_the_flashlight_request_and_waits_for_the_report(
     connection: M20Connection, server: FakeBasicServer
 ) -> None:
     assert connection.set_lights(True, False)
-    assert [(r["Type"], r["Command"], r["Items"]) for r in server.requests] == [
-        (*LIGHT_MESSAGE, {"Front": 1, "Back": 0})
-    ]
+    assert [
+        (request["Type"], request["Command"], request["Items"]) for request in server.requests
+    ] == [(*LIGHT_MESSAGE, {"Front": 1, "Back": 0})]
 
 
 def test_dock_cancels_nav_then_sends_the_vendor_command_and_returns_once_charging(
@@ -479,11 +481,15 @@ def test_dock_cancels_nav_then_sends_the_vendor_command_and_returns_once_chargin
     "prepare,status,reason",
     [
         (
-            lambda m, s: setattr(s, "charge", CHARGE_CHARGING),
+            lambda module, server: setattr(server, "charge", CHARGE_CHARGING),
             CHARGE_CHARGING,
             "charge status is charging",
         ),
-        (lambda m, s: setattr(m, "_motion_state", MOTION_SIT), CHARGE_IDLE, "not standing"),
+        (
+            lambda module, server: setattr(module, "_motion_state", MOTION_SIT),
+            CHARGE_IDLE,
+            "not standing",
+        ),
     ],
 )
 def test_dock_refuses_from_a_bad_state(
@@ -521,17 +527,35 @@ def test_dock_refuses_without_status_reports(
 
 
 def test_dock_failure_names_the_vendor_error_even_after_it_clears(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
+    connection: M20Connection,
+    server: FakeBasicServer,
+    mocks: Mocks,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _wait_for_status(connection, CHARGE_IDLE)
     docked = _in_background(connection.dock)
     _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
     server.charge = CHARGE_ENTERING
     _wait_for_status(connection, CHARGE_ENTERING)
+
+    watcher_saw_the_error = Event()
+    fresh_charge_status = connection._fresh_charge_status
+
+    def flagging_charge_status() -> int | None:
+        status = fresh_charge_status()
+        if current_thread().name == "m20-dock" and connection._basic_server.charge_error == 0x8503:
+            watcher_saw_the_error.set()
+        return status
+
+    monkeypatch.setattr(connection, "_fresh_charge_status", flagging_charge_status)
     server.errors = [0x8503]
     _wait_until(lambda: connection._basic_server.charge_error == 0x8503)
+    # No report can clear the error until the dock watcher has read it.
+    server.reporting = False
+    assert watcher_saw_the_error.wait(timeout=3.0)
     server.errors = []
     server.charge = CHARGE_IDLE
+    server.reporting = True
 
     assert _failure(docked) == (
         "Docking failed: the robot stopped docking and returned to idle "
@@ -539,6 +563,34 @@ def test_dock_failure_names_the_vendor_error_even_after_it_clears(
     )
     assert server.charge_commands() == [CHARGE_COMMAND_START]
     mocks.stand.assert_called_once()
+
+
+def test_reports_from_another_sender_are_ignored(
+    connection: M20Connection, server: FakeBasicServer
+) -> None:
+    _wait_for_status(connection, CHARGE_IDLE)
+    link = connection._basic_server
+    seen: list[int] = []
+    notify = link._on_report
+
+    def record() -> None:
+        if link.charge is not None:
+            seen.append(link.charge.status)
+        notify()
+
+    link._on_report = record
+    assert link._udp is not None
+    forged = FakeBasicServer._report(
+        BASIC_STATUS_REPORT,
+        {"BasicStatus": {"MotionState": MOTION_RL_CONTROL, "Charge": CHARGE_CHARGING}},
+    )
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.sendto(forged, ("127.0.0.1", link._udp.getsockname()[1]))
+    # The robot's own reports queue behind the forged one, so it has been handled by now.
+    server.charge = CHARGE_ENTERING
+    _wait_for_status(connection, CHARGE_ENTERING)
+
+    assert CHARGE_CHARGING not in seen
 
 
 def test_dock_failure_leaves_a_sitting_robot_sitting(

@@ -64,6 +64,11 @@ tar -C "$stage_dir" -cf - . | ssh \
     sudo systemctl daemon-reload
 
     sudo systemctl stop drdds-zenoh-bridge.service localization.service
+    # A dimos Host of the Rust stack listens on the port the bridge needs.
+    if [ -n "$(ss -ltnH "sport = :7447")" ]; then
+      echo "Port 7447 on NOS is taken, so the bridge cannot listen: m20tool boot_mode vendor --now turns the dimos Hosts off" >&2
+      exit 1
+    fi
     # The vendor planner sends its own velocity commands. The traversability
     # and global planner services of release 1.2 feed only that planner and
     # run at real-time priority on the cores the LIO uses. A release that has

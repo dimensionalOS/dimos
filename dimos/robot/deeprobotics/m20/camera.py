@@ -18,8 +18,6 @@ import threading
 import time
 from typing import Any
 
-import av
-
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module
@@ -147,6 +145,8 @@ class M20CameraRelay(Module):
             self._stop_event.wait(1.0)
 
     def _relay(self, url: str, output: Out[CompressedVideo], camera_name: str) -> None:
+        import av
+
         unavailable = False
         while not self._stop_event.is_set():
             try:
