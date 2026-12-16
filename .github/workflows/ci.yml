@@ -544,6 +544,67 @@ jobs:
           uv run --no-project python bin/check-packages "$RUNNER_TEMP/packages"
           --previous "$RUNNER_TEMP/last-release/wheel-files.json"
 
+  list-packages:
+    # The public packages, the folders packages/dimos-*/, as the matrix of package-tests.
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # For checkout
+    outputs:
+      packages: ${{ steps.list.outputs.packages }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: List the public packages
+        id: list
+        run: echo "packages=$(printf '%s\n' packages/dimos-*/python | cut -d/ -f2 | jq --raw-input --null-input --compact-output '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  package-tests:
+    # The tests of one public package in an environment that holds the package, what it
+    # requires and the test tools, and nothing else of the workspace. The tests job cannot
+    # see a test that passes only because another package is installed.
+    needs: list-packages
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.list-packages.outputs.packages) }}
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    env:
+      PACKAGE: ${{ matrix.package }}
+      # Needed because runner's Python does not include sqlite extensions.
+      UV_PYTHON_PREFERENCE: only-managed
+      # As in the tests job, so a test that needs a large dataset fails in both.
+      DIMOS_DATA_MAX_DOWNLOAD_BYTES: "1048576"
+    permissions:
+      contents: read  # For checkout
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+        with:
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install system dependencies
+        # open3d links libEGL.so.1.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1
+      - name: Install the package
+        # `tests` is a default group of the workspace, so this includes the `tests` group of
+        # the package when it has one.
+        run: uv sync --frozen --package "$PACKAGE"
+      - name: Install the test tools
+        # `uv sync --package` does not see a group of the root, so they come from the lock.
+        run: uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
+        shell: bash  # For pipefail
+      - name: Run the tests
+        # From the repository root, for the root pyproject.toml and conftest.py. --no-sync:
+        # a sync would install the whole workspace.
+        run: uv run --no-sync pytest "packages/$PACKAGE/python" --numprocesses=logical --no-cov
+
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.
     name: ${{ matrix.check_name }}
@@ -1482,6 +1543,7 @@ jobs:
     - lint
     - rust
     - packages
+    - package-tests
     - pyo3
     - isolated-python-tests
     - md-babel
