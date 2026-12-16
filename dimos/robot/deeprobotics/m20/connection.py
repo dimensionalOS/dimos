@@ -125,6 +125,7 @@ class M20ConnectionConfig(ModuleConfig):
     dock_settle_s: float = Field(default=1.0, ge=0.0)
     dock_start_timeout_s: float = Field(default=5.0, gt=0.0)
     dock_timeout_s: float = Field(default=60.0, gt=0.0)
+    dock_report_gap_s: float = Field(default=15.0, gt=0.0)
     undock_timeout_s: float = Field(default=45.0, gt=0.0)
 
 
@@ -587,6 +588,7 @@ class M20Connection(Module):
         reported: int | None = None
         # The robot can clear its error as it gives up, so keep the last one seen for the verdict.
         error: int | None = None
+        silent_since: float | None = None
         while True:
             with self._state_condition:
                 self._state_condition.wait(timeout=_CHARGE_POLL_S)
@@ -598,8 +600,17 @@ class M20Connection(Module):
                 error = self._basic_server.charge_error or error
 
             if status is None:
+                now = time.monotonic()
+                if silent_since is None:
+                    silent_since = now
+                if now - silent_since < self.config.dock_report_gap_s:
+                    continue
                 self._basic_server.send_charge(CHARGE_COMMAND_STOP)
-                return "Docking failed: the robot stopped reporting its charge status."
+                return (
+                    "Docking failed: the robot stopped reporting its charge status. "
+                    f"{self._resume_navigation(job)}"
+                )
+            silent_since = None
             entered = entered or status != CHARGE_IDLE
             if status != reported and status != CHARGE_IDLE:
                 reported = status
