@@ -65,6 +65,7 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, session_config
 from dimos.native_python.process import NativeProcess, rpc_names
 from dimos.protocol.encode.cbor import TAG_TUPLE
+from dimos.protocol.rpc.pubsubrpc import RPC_WIRE_VERSION
 from dimos.protocol.service.lcmservice import LCMConfig, default_lcm_url
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
@@ -333,6 +334,8 @@ class NativeModule(Module):
     # The channel the process registers on, set just before a launch that waits for it.
     _register_channel: str | None = None
     _watchdog: threading.Thread | None = None
+    # Set by the stop rpc's reply or by the process exiting, whichever comes first.
+    _stop_settled: threading.Event | None = None
     _stopping: bool = False
     _stop_lock: threading.Lock
     _cwd: str | None = None
@@ -493,6 +496,8 @@ class NativeModule(Module):
             section["stop"] = address("stop")
             # How dimos tags a tuple in a call's arguments, for a process that can't import dimos.
             section["tuple_tag"] = TAG_TUPLE
+            # The rpc message version, for a process that can't import dimos.
+            section["wire_version"] = RPC_WIRE_VERSION
             section["register"] = {
                 "channel": self._register_channel,
                 "kind": MODULE_REGISTRATION_KIND,
@@ -593,6 +598,7 @@ class NativeModule(Module):
             pid=self._process.pid,
         )
 
+        stop_settled = threading.Event()
         watchdog = threading.Thread(
             target=self._watch_process,
             daemon=True,
@@ -601,6 +607,7 @@ class NativeModule(Module):
         with self._stop_lock:
             self._stopping = False
             self._watchdog = watchdog
+            self._stop_settled = stop_settled
         watchdog.start()
 
     def _await_registration(self, registrations: queue.Queue[dict[str, Any] | None]) -> None:
@@ -635,18 +642,22 @@ class NativeModule(Module):
             self._stopping = True
             proc = self._process
             watchdog = self._watchdog
+            stop_settled = self._stop_settled
 
         # Only a process that registered serves its stop rpc; any other gets SIGTERM at once.
-        if proc is not None and proc.poll() is None and self._registered:
+        if proc is not None and stop_settled is not None and self._registered:
             # The stop hook runs, then the process exits; SIGTERM below only if it does not.
-            try:
-                self.rpc.call_sync(
-                    f"{self._rpc_address}/stop",
-                    ((), {}),
-                    rpc_timeout=self.config.shutdown_timeout,
-                )
-            except Exception as e:
-                logger.error("Native stop hook failed", module=self._module_label, error=str(e))
+            def replied(result: Any) -> None:
+                if isinstance(result, BaseException):
+                    logger.error(
+                        "Native stop hook failed", module=self._module_label, error=str(result)
+                    )
+                stop_settled.set()
+
+            unsubscribe = self.rpc.call(f"{self._rpc_address}/stop", ((), {}), replied)
+            # A process that exits without answering ends the wait too.
+            stop_settled.wait(self.config.shutdown_timeout)
+            unsubscribe()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=self.config.shutdown_timeout)
 
@@ -691,6 +702,7 @@ class NativeModule(Module):
 
     def _watch_process(self) -> None:
         proc = self._process
+        stop_settled = self._stop_settled
         if proc is None:
             return
         pid = proc.pid
@@ -698,6 +710,8 @@ class NativeModule(Module):
         stdout_t = self._start_reader(proc.stdout, "info", pid)
         stderr_t = self._start_reader(proc.stderr, "warning", pid)
         rc = proc.wait()
+        if stop_settled is not None:
+            stop_settled.set()
         if self._registrations is not None:
             # Wakes a start() still waiting for the process to register.
             self._registrations.put(None)

@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstdint>
+#include <cerrno>
 #include <cstdlib>
 #include <deque>
 #include <functional>
@@ -27,6 +28,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include "dimos/native/config.hpp"
 #include "dimos/native/lcm_codec.hpp"
@@ -44,8 +47,6 @@ using HandlerFn = std::function<void(T)>;
 
 constexpr std::size_t INPUT_QUEUE_CAPACITY = 128;
 constexpr std::size_t PUBLISH_QUEUE_CAPACITY = 32;
-// How often a wait re-checks the shutdown flag, which a signal handler sets but cannot notify.
-constexpr auto SHUTDOWN_CHECK_INTERVAL = std::chrono::milliseconds(100);
 
 // Process-wide shutdown flag, set from an async-signal-safe handler. A native
 // module exits when the coordinator sends SIGTERM (or on Ctrl-C).
@@ -54,8 +55,19 @@ inline std::atomic<bool>& shutdown_flag() {
     return flag;
 }
 
+// Write end of the pipe a stop signal wakes waits through, or -1 when nothing listens.
+inline std::atomic<int>& signal_wake_fd() {
+    static std::atomic<int> fd{-1};
+    return fd;
+}
+
 extern "C" inline void dimos_native_handle_signal(int /*sig*/) {
     shutdown_flag().store(true, std::memory_order_relaxed);
+    const int fd = signal_wake_fd().load();
+    if (fd >= 0) {
+        const char byte = 0;
+        [[maybe_unused]] const ssize_t written = ::write(fd, &byte, 1);
+    }
 }
 
 inline void install_signal_handlers() {
@@ -89,10 +101,56 @@ public:
         cv_.wait_for(lock, timeout, [&] { return pending_ != seq || stop(); });
     }
 
+    // Wait until a notify lands after seq or stop fires.
+    void wait(std::uint64_t seq, const std::function<bool()>& stop) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait(lock, [&] { return pending_ != seq || stop(); });
+    }
+
 private:
     std::mutex mutex_;
     std::condition_variable cv_;
     std::uint64_t pending_ = 0;
+};
+
+// Turns a stop signal into a notify, so a wait on the notifier needs no timeout.
+class SignalWake {
+public:
+    explicit SignalWake(Notifier& notifier) {
+        int fds[2];
+        if (::pipe(fds) != 0) {
+            throw std::runtime_error("SignalWake: pipe failed");
+        }
+        read_fd_ = fds[0];
+        write_fd_ = fds[1];
+        thread_ = std::thread([this, &notifier] {
+            char byte;
+            while (true) {
+                const ssize_t got = ::read(read_fd_, &byte, 1);
+                if (got == 1) {
+                    notifier.notify();
+                } else if (got == 0 || errno != EINTR) {
+                    return;
+                }
+            }
+        });
+        signal_wake_fd().store(write_fd_);
+    }
+
+    ~SignalWake() {
+        signal_wake_fd().store(-1);
+        ::close(write_fd_);
+        thread_.join();
+        ::close(read_fd_);
+    }
+
+    SignalWake(const SignalWake&) = delete;
+    SignalWake& operator=(const SignalWake&) = delete;
+
+private:
+    int read_fd_ = -1;
+    int write_fd_ = -1;
+    std::thread thread_;
 };
 
 // Type-erased handle the dispatch loop uses to drain one message from an input.
@@ -371,6 +429,7 @@ protected:
     // Default main body: round-robin drain inputs (fair, one per input per round)
     // until shutdown. With no inputs, just wait for shutdown.
     void default_handle() {
+        constexpr auto POLL_INTERVAL = std::chrono::milliseconds(100);
         while (!shutdown_requested()) {
             // Snapshot before draining so a message that lands mid-round blocks
             // the wait below instead of sleeping until the poll timeout.
@@ -385,10 +444,9 @@ protected:
             }
             if (!progressed) {
                 if (notifier_ != nullptr) {
-                    notifier_->wait_for(seq, SHUTDOWN_CHECK_INTERVAL,
-                                       [this] { return shutdown_requested(); });
+                    notifier_->wait_for(seq, POLL_INTERVAL, [this] { return shutdown_requested(); });
                 } else {
-                    std::this_thread::sleep_for(SHUTDOWN_CHECK_INTERVAL);
+                    std::this_thread::sleep_for(POLL_INTERVAL);
                 }
             }
         }
@@ -411,10 +469,12 @@ public:
         }
         // Shared with the transport's callbacks, which can outlive run_fallible's own handle.
         std::shared_ptr<Lifecycle> lifecycle(new Lifecycle(rpc->at("register"), notifier));
-        transport.serve_rpc(rpc->at("start"), [lifecycle](Respond respond) {
+        // The wrapper's rpc message version, which every request and answer carries.
+        const auto wire_version = rpc->at("wire_version").get<std::uint64_t>();
+        transport.serve_rpc(rpc->at("start"), wire_version, [lifecycle](Respond respond) {
             lifecycle->on_start(std::move(respond));
         });
-        transport.serve_rpc(rpc->at("stop"), [lifecycle](Respond respond) {
+        transport.serve_rpc(rpc->at("stop"), wire_version, [lifecycle](Respond respond) {
             lifecycle->on_stop(std::move(respond));
         });
         return lifecycle;
@@ -445,8 +505,7 @@ public:
                     return false;
                 }
             }
-            notifier_.wait_for(seq, SHUTDOWN_CHECK_INTERVAL,
-                               [] { return shutdown_flag().load(std::memory_order_relaxed); });
+            notifier_.wait(seq, [] { return shutdown_flag().load(std::memory_order_relaxed); });
         }
     }
 
@@ -474,9 +533,7 @@ private:
             return;
         }
         start_ = std::move(respond);
-        if (!finished_) {
-            notifier_.notify();
-        }
+        notifier_.notify();
     }
 
     void on_stop(Respond respond) {
@@ -602,6 +659,7 @@ void run_fallible(std::unique_ptr<Transport> transport, StdinConfig parsed) {
     }
 
     install_signal_handlers();
+    SignalWake signal_wake(notifier);
     module.bind_runtime(&builder.input_ports(), &notifier);
     std::shared_ptr<Lifecycle> lifecycle = Lifecycle::from_launch(parsed.launch, *transport, notifier);
     // Answers the stop call after teardown, on every exit path.

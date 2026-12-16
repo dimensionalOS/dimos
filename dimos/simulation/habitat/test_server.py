@@ -19,6 +19,7 @@ messages and import fine here, so the wire format is testable without habitat in
 """
 
 import ast
+import os
 from pathlib import Path
 import sys
 import threading
@@ -354,8 +355,13 @@ def test_a_sim_crash_ends_the_process(tmp_path, monkeypatch):
     monkeypatch.setattr(global_config, "transport", "zenoh")
     script = tmp_path / "server_stub.py"
     script.write_text(_CRASHING_SERVER)
+    # The server's exit status arrives here once it exits.
+    exit_status = tmp_path / "exit_status"
+    os.mkfifo(exit_status)
     executable = tmp_path / "habitat-server"
-    executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    executable.write_text(
+        f'#!/bin/sh\n"{sys.executable}" "{script}" "$@"\necho $? > "{exit_status}"\n'
+    )
     executable.chmod(0o755)
     module = HabitatConnection(
         executable=str(executable),
@@ -368,9 +374,7 @@ def test_a_sim_crash_ends_the_process(tmp_path, monkeypatch):
     )
     try:
         module.build()
-        process = module._process
         module.start()
-        assert process is not None
-        assert process.wait() != 0
+        assert int(exit_status.read_text()) != 0
     finally:
         module.stop()

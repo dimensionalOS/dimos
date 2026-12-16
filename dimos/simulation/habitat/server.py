@@ -515,7 +515,7 @@ class HabitatServer(NativeProcess):
             simulate(host, self.config, self._pubs, self._cmd, self._ended)
         except Exception as exc:
             # A dead sim must end the process, or the module looks alive and publishes nothing.
-            self.fail(exc)
+            self.exit_with_error(exc)
 
 
 def simulate(

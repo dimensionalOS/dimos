@@ -26,9 +26,6 @@ using Respond = std::function<void()>;
 /// Called with each call to an rpc the module serves.
 using RpcHandler = std::function<void(Respond respond)>;
 
-/// `RPC_WIRE_VERSION` in dimos/protocol/rpc/pubsubrpc.py.
-inline constexpr std::uint64_t RPC_WIRE_VERSION = 1;
-
 /// Abstract transport supporting publishing and subscribing to topics.
 class Transport {
 public:
@@ -52,15 +49,15 @@ public:
     }
 
     /// Serve the launch-line rpc `address` in python's pubsub envelope, like the Rust SDK's `serve_over_pubsub`.
-    virtual void serve_rpc(const nlohmann::json& address, RpcHandler on_call) {
+    virtual void serve_rpc(const nlohmann::json& address, std::uint64_t wire_version, RpcHandler on_call) {
         const std::string name = address.at("name").get<std::string>();
         const std::string response = address.at("response").get<std::string>();
         subscribe(address.at("request").get<std::string>(),
-                  [this, name, response, on_call = std::move(on_call)](const uint8_t* data,
-                                                                        std::size_t len) {
+                  [this, name, response, wire_version, on_call = std::move(on_call)](
+                      const uint8_t* data, std::size_t len) {
                       const nlohmann::json request = nlohmann::json::from_cbor(
                           data, data + len, true, false, nlohmann::json::cbor_tag_handler_t::ignore);
-                      if (!request.is_object() || request.value("v", nlohmann::json()) != RPC_WIRE_VERSION ||
+                      if (!request.is_object() || request.value("v", nlohmann::json()) != wire_version ||
                           request.value("name", nlohmann::json()) != name) {
                           return;
                       }
@@ -69,9 +66,9 @@ public:
                           on_call(Respond());
                           return;
                       }
-                      on_call([this, response, id = id->get<double>()] {
+                      on_call([this, response, wire_version, id = id->get<double>()] {
                           const nlohmann::json reply = {
-                              {"v", RPC_WIRE_VERSION},
+                              {"v", wire_version},
                               {"id", id},
                               {"res", nlohmann::json::binary(nlohmann::json::to_cbor(nullptr))}};
                           publish(response, nlohmann::json::to_cbor(reply));

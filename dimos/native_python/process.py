@@ -94,7 +94,7 @@ class NativeProcess:
     def stop(self) -> None:
         """Runs on the module's stop rpc, or on SIGTERM without a wrapper; the process exits after it."""
 
-    def fail(self, error: BaseException) -> None:
+    def exit_with_error(self, error: BaseException) -> None:
         """End the process with this error, from any thread, so the wrapper sees it die."""
         self._calls.put(("", error))
 

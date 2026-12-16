@@ -53,6 +53,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.encode.cbor import TAG_TUPLE
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
+from dimos.protocol.rpc.pubsubrpc import RPC_WIRE_VERSION
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
 
@@ -460,6 +461,7 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
         "stop": address("gain/stop"),
         "register": {"channel": None, "kind": "module", "name": "gain"},
         "tuple_tag": TAG_TUPLE,
+        "wire_version": RPC_WIRE_VERSION,
     }
 
 
@@ -590,18 +592,24 @@ def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> 
     assert launch["config"] == {"some_param": 1.5}
 
 
-def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch) -> None:
+def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, tmp_path) -> None:
     _offline(monkeypatch, "lcm")
+    received = tmp_path / "launch_line"
+    # Keeps the launch line, then exits without registering.
+    executable = tmp_path / "keep_stdin"
+    executable.write_text(f'#!/bin/sh\nhead -n 1 > "{received}"\n')
+    executable.chmod(0o755)
     module = StubTfModule(
-        executable=_ECHO,
+        executable=str(executable),
         stdin_config=False,
         tf_frames_local={"body": "base_link"},
         tf_edges=[("world", "body")],
         tf_frames_global={"world": "world"},
     )
     try:
-        assert module._sends_the_launch_line
-        launch = json.loads(module._stdin_blob({}))
+        with pytest.raises(RuntimeError, match="exited before it registered"):
+            module.build()
+        launch = json.loads(received.read_text())
         assert launch["traits"] == ["tf"]
         assert launch["tf"]["edges"] == [["world", "base_link"]]
     finally:

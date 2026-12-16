@@ -415,7 +415,8 @@ public:
     }
 
     /// `ZenohRPC.serve_rpc`: a queryable on the address's key, like the Rust SDK's.
-    void serve_rpc(const nlohmann::json& address, RpcHandler on_call) override {
+    void serve_rpc(const nlohmann::json& address, std::uint64_t /*wire_version*/,
+                   RpcHandler on_call) override {
         ::zenoh::Session::QueryableOptions options = ::zenoh::Session::QueryableOptions::create_default();
         options.complete = true;
         session_.declare_background_queryable(
