@@ -50,7 +50,7 @@ class FakeController(M20ControllerApi, Module):
 
 
 def test_set_lights_packs_back_low_front_high_and_waits_for_the_report() -> None:
-    with FakeController(lights_timeout_s=0.1) as fake:
+    with FakeController(lights_timeout_s=0) as fake:
         fake.start()
         assert fake.set_lights(True, False)
         assert fake.set_lights(False, True)

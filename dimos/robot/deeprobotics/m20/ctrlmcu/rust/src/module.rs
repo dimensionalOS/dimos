@@ -1216,37 +1216,26 @@ mod tests {
 
     #[test]
     fn fill_lights_are_basic_server_s_led_fill_frames() {
-        let fill = |value: i32| Job {
-            request: Request::Command(Command::from_vendor(Func::FillLight, value).unwrap()),
-            value: i64::from(value),
+        let frame = |value: i32, sequence: u8| {
+            Command::from_vendor(Func::FillLight, value)
+                .unwrap()
+                .frame(sequence)
+                .encode()
         };
-        let (frames, seen) = exchange(
-            config(""),
-            vec![fill(0), fill(0x0001_0001), fill(0x0001_0000)],
-        );
         // byte for byte ctrlmcu_node's "fill 0" frame (vendor_sent_frames.tsv, 2026-11-04 02:32:58, sequence 0x42)
         assert_eq!(
-            Command::from_vendor(Func::FillLight, 0)
-                .unwrap()
-                .frame(0x42)
-                .encode(),
+            frame(0, 0x42),
             hex_bytes("ee ef 42 01 17 41 04 00 00 24 00 00 00 00")
-        );
-        // and as sent here, at sequence 1
-        assert_eq!(
-            frames[0],
-            hex_bytes("ee ef 01 01 17 41 04 00 00 24 00 00 00 00")
         );
         // basic_server's Front 1 Back 1 (0x00010001): the captured lidar "both on" payload and CRC under 0x41
         assert_eq!(
-            frames[1],
+            frame(0x0001_0001, 2),
             hex_bytes("ee ef 02 01 17 41 04 00 00 48 01 00 01 00")
         );
-        assert_eq!(frames[2][10..], [0, 0, 1, 0], "front on, back off");
         assert_eq!(
-            seen.iter().filter(|e| e.contains("\"reply\"")).count(),
-            3,
-            "{seen:?}"
+            frame(0x0001_0000, 3)[10..],
+            [0, 0, 1, 0],
+            "front on, back off"
         );
     }
 

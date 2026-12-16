@@ -253,8 +253,8 @@ class M20ControllerConfig(NativeModuleConfig):
     busy_goal_cancel_period_s: float = Field(default=1.0, gt=0.0)
     # reset_joint_zero(): AutoSetHome's ~12 s of frames and rl_deploy's ~5 s startup after them
     joint_zero_timeout_s: float = Field(default=30.0, gt=0.0)
-    # set_lights(): how long the controller's report may take to show the new fill lights
-    lights_timeout_s: float = Field(default=2.0, gt=0.0)
+    # set_lights(): how long the controller's report may take to show the new lights (raise on a slow link)
+    lights_timeout_s: float = Field(default=2.0, ge=0.0)
 
     def to_config_dict(self) -> dict[str, Any]:
         # the Python RPCs' fields; the native struct rejects unknown fields
