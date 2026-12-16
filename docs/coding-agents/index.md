@@ -2,7 +2,7 @@
 
 To call robot skills from a coding agent, [connect to the dimOS MCP server](/docs/capabilities/agents/index.md#mcp). The local example needs neither a robot nor an LLM.
 
-For changes to the dimOS repository:
+When changing dimOS, coding agents should follow the applicable rules below and update the relevant docs alongside the code.
 
 - [Create a worktree with `bin/worktree`](/docs/coding-agents/worktrees.md)
 - [Code style](/docs/coding-agents/style.md) and [code quality rules](/docs/coding-agents/code-quality-rules.md)
