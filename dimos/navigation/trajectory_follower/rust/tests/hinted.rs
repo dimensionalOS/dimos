@@ -176,28 +176,34 @@ const SHORT_OF_SPOT: f64 = 0.08;
 
 #[test]
 fn a_turn_starts_beside_its_spot_by_less_than_the_gait_can_walk() {
-    let c = cfg();
-    assert!(c.base.k_pos * SHORT_OF_SPOT < c.base.min_speed);
-    let (_, _, wz) = update((1.0, SHORT_OF_SPOT, 0.0), &dense_turn(1.5), None, None, &c);
+    let config = cfg();
+    assert!(config.base.k_pos * SHORT_OF_SPOT < config.base.min_speed);
+    let (_, _, wz) = update(
+        (1.0, SHORT_OF_SPOT, 0.0),
+        &dense_turn(1.5),
+        None,
+        None,
+        &config,
+    );
     assert!(wz > 0.3, "wz={wz}");
 }
 
 #[test]
 fn a_turn_starts_behind_its_spot_by_less_than_the_gait_can_walk() {
-    let p = dense_turn(1.5);
-    let (_, _, wz) = update((1.0 - SHORT_OF_SPOT, 0.0, 0.0), &p, None, None, &cfg());
+    let path = dense_turn(1.5);
+    let (_, _, wz) = update((1.0 - SHORT_OF_SPOT, 0.0, 0.0), &path, None, None, &cfg());
     assert!(wz > 0.3, "wz={wz}");
 }
 
 #[test]
 fn a_path_that_starts_with_a_turn_turns_from_a_start_beside_its_spot() {
     let (turn, steps) = (1.5_f64, 30);
-    let (s, c) = turn.sin_cos();
-    let mut p: Vec<[f64; 3]> = (0..=steps)
-        .map(|k| [0.0, 0.0, turn * k as f64 / steps as f64])
+    let (sin, cos) = turn.sin_cos();
+    let mut path: Vec<[f64; 3]> = (0..=steps)
+        .map(|step| [0.0, 0.0, turn * step as f64 / steps as f64])
         .collect();
-    p.extend((1..=10).map(|k| [0.1 * k as f64 * c, 0.1 * k as f64 * s, turn]));
-    let (_, _, wz) = update((0.0, SHORT_OF_SPOT, 0.0), &p, None, None, &cfg());
+    path.extend((1..=10).map(|step| [0.1 * step as f64 * cos, 0.1 * step as f64 * sin, turn]));
+    let (_, _, wz) = update((0.0, SHORT_OF_SPOT, 0.0), &path, None, None, &cfg());
     assert!(wz > 0.3, "wz={wz}");
 }
 
