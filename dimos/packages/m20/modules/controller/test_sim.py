@@ -13,30 +13,34 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+import time
 from typing import Any
 
 import numpy as np
 import pytest
 
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.m20.modules.controller.sim import M20ControllerSim
-from dimos.packages.m20.utils.policy import LEG_JOINTS, M20_POLICY_JOINTS
+from dimos.packages.m20.modules.controller.sim import M20ControllerSim, real_target_limits
+from dimos.packages.m20.utils.policy import LEG_JOINTS, M20_POLICY_JOINTS, M20Policy
 
-_TARGETS = np.arange(len(M20_POLICY_JOINTS), dtype=np.float64) + 1.0
+# Small leg offsets and wheel speeds, inside every joint's limits.
+_TARGETS = (np.arange(len(M20_POLICY_JOINTS), dtype=np.float64) + 1.0) / 100
 
 
 class _Policy:
-    """Gives fixed targets and keeps the command it was asked for."""
+    """Gives ``targets`` and keeps the command it was asked for."""
 
-    def __init__(self) -> None:
+    def __init__(self, targets: np.ndarray = _TARGETS) -> None:
+        self.targets = targets
         self.commands: list[Any] = []
 
     def act(self, command: Any, *_: Any) -> Any:
         self.commands.append(command)
-        return _TARGETS.copy()
+        return self.targets.copy()
 
 
 @pytest.fixture
@@ -49,28 +53,116 @@ def controller() -> Iterator[M20ControllerSim]:
     sim.stop()
 
 
-def _readings(sim: M20ControllerSim) -> None:
+def _joints(sim: M20ControllerSim, age: float = 0.0, position: float = 0.5) -> None:
     names = list(sim.config.joint_names)
     sim._on_joint_state(
-        JointState(name=names, position=[0.5] * len(names), velocity=[0.0] * len(names))
+        JointState(
+            ts=time.time() - age,
+            name=names,
+            position=[position] * len(names),
+            velocity=[0.0] * len(names),
+        )
     )
 
 
-async def test_it_commands_nothing_until_joint_states_and_an_imu_sample_have_come(
+async def _imu(
+    sim: M20ControllerSim, age: float = 0.0, orientation: Quaternion | None = None
+) -> None:
+    await sim.handle_imu(
+        Imu(
+            ts=time.time() - age,
+            angular_velocity=Vector3(0.0, 0.0, 0.0),
+            orientation=orientation or Quaternion(0.0, 0.0, 0.0, 1.0),
+        )
+    )
+
+
+async def test_it_commands_nothing_until_fresh_joint_states_and_an_imu_sample_have_come(
     controller: M20ControllerSim,
 ) -> None:
+    policy: _Policy = controller._policy  # type: ignore[assignment]
+    # a cmd_vel first, then an IMU sample, then joint states: nothing steps until both readings are there
+    await controller.handle_cmd_vel(Twist(linear=Vector3(0.4, 0.0, 0.0)))
     assert controller.act() is None
-    _readings(controller)
+    await _imu(controller)
     assert controller.act() is None
-    await controller.handle_imu(Imu(angular_velocity=Vector3(0.0, 0.0, 0.0)))
+    # joint states from before its readings timeout: still nothing, so the world stays held
+    _joints(controller, age=10 * controller.config.reading_timeout_s)
+    assert controller.act() is None
+    assert policy.commands == []
+    _joints(controller)
     assert controller.act() is not None
+    assert policy.commands[-1].tolist() == [0.4, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    ["stale imu", "stale joints", "nan joint", "zero quaternion"],
+)
+async def test_a_step_on_spoiled_readings_holds_the_last_leg_targets_with_the_wheels_stopped(
+    controller: M20ControllerSim, spoil: str
+) -> None:
+    policy: _Policy = controller._policy  # type: ignore[assignment]
+    await controller.handle_cmd_vel(Twist(linear=Vector3(0.4, 0.0, 0.0)))
+    _joints(controller)
+    await _imu(controller)
+    walking = controller.act()
+    assert walking is not None and any(walking.velocity)
+    stale = 10 * controller.config.reading_timeout_s
+    if spoil == "stale imu":
+        await _imu(controller, age=stale)
+    elif spoil == "stale joints":
+        _joints(controller, age=stale)
+    elif spoil == "nan joint":
+        _joints(controller, position=float("nan"))
+    else:
+        await _imu(controller, orientation=Quaternion(0.0, 0.0, 0.0, 0.0))
+    steps = len(policy.commands)
+    held = controller.act()
+    assert held is not None
+    assert len(policy.commands) == steps, "the policy stepped on spoiled readings"
+    assert held.position == walking.position
+    assert held.velocity == [0.0] * len(held.velocity)
+    # fresh readings again: it steps again
+    _joints(controller)
+    await _imu(controller)
+    assert controller.act() is not None and len(policy.commands) == steps + 1
+
+
+async def test_targets_never_leave_the_real_controllers_limits(
+    controller: M20ControllerSim,
+) -> None:
+    low, high = real_target_limits(controller.config.joint_names)
+    controller._policy = _Policy(np.full(len(M20_POLICY_JOINTS), 1e37))  # type: ignore[assignment]
+    await controller.handle_cmd_vel(Twist(linear=Vector3(0.4, 0.0, 0.0)))
+    _joints(controller)
+    await _imu(controller)
+    command = controller.act()
+    assert command is not None
+    assert command.position[:LEG_JOINTS] == high[:LEG_JOINTS].tolist()
+    assert command.velocity[LEG_JOINTS:] == high[LEG_JOINTS:].tolist()
+
+
+def test_the_policy_keeps_its_clipped_action_as_the_next_last_action() -> None:
+    class _Session:
+        def run(self, *_: Any) -> list[np.ndarray]:
+            return [np.full((1, len(M20_POLICY_JOINTS)), 1e37, dtype=np.float32)]
+
+    policy = object.__new__(M20Policy)
+    policy._session = _Session()  # type: ignore[assignment]
+    policy._input = "obs"
+    policy._action_clip = 100.0
+    policy._last_action = np.zeros(len(M20_POLICY_JOINTS))
+    zeros = np.zeros(len(M20_POLICY_JOINTS))
+    policy.act(np.zeros(3), np.zeros(3), np.array([0.0, 0.0, -1.0]), zeros, zeros)
+    assert policy._last_action.tolist() == [100.0] * len(M20_POLICY_JOINTS)
 
 
 async def test_legs_go_to_their_targets_and_wheels_turn_only_on_a_command(
     controller: M20ControllerSim,
 ) -> None:
-    _readings(controller)
-    await controller.handle_imu(Imu(angular_velocity=Vector3(0.0, 0.0, 0.0)))
+    _joints(controller)
+    await _imu(controller)
     standing = controller.act()
     assert standing is not None
     assert standing.position[:LEG_JOINTS] == _TARGETS[:LEG_JOINTS].tolist()
@@ -87,8 +179,8 @@ async def test_legs_go_to_their_targets_and_wheels_turn_only_on_a_command(
 
 async def test_a_cmd_vel_past_its_timeout_is_no_command(controller: M20ControllerSim) -> None:
     controller.config.command_timeout_s = 0.0
-    _readings(controller)
-    await controller.handle_imu(Imu(angular_velocity=Vector3(0.0, 0.0, 0.0)))
+    _joints(controller)
+    await _imu(controller)
     await controller.handle_cmd_vel(Twist(linear=Vector3(0.4, 0.0, 0.0)))
     controller.act()
     assert controller._policy.commands[-1].tolist() == [0.0, 0.0, 0.0]  # type: ignore[union-attr]

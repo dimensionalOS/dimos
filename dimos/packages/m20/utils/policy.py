@@ -13,6 +13,7 @@
 # limitations under the License.
 """The M20's open locomotion policy (the vendor's sdk_deploy actor): its readings and a velocity command in, leg position and wheel velocity targets out."""
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -38,7 +39,9 @@ class M20Policy:
     angular_velocity_scale = 0.25
     joint_velocity_scale = 0.05
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, action_clip: float = math.inf) -> None:
+        # Each raw action is clipped to +-action_clip before it is kept as the next step's last action (the real controller's runners clip).
+        self._action_clip = action_clip
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
@@ -77,6 +80,6 @@ class M20Policy:
             ]
         )
         (out,) = self._session.run(None, {self._input: observation.astype(np.float32)[None, :]})
-        action = out[0].astype(np.float64)
+        action = np.clip(out[0].astype(np.float64), -self._action_clip, self._action_clip)
         self._last_action = action
         return np.asarray(self.default_pose + action * self.action_scale)

@@ -16,6 +16,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from functools import cache
 import math
 from pathlib import Path
 import time
@@ -24,11 +25,13 @@ from typing import Any
 import numpy as np
 from pydantic import Field
 from scipy.spatial.transform import Rotation
+import tomllib
 
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.packages.m20.modules.controller.module import M20ControllerConfig
 from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.policy import LEG_JOINTS, M20_POLICY_JOINTS, M20Policy
 from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, m20_usd
@@ -47,6 +50,39 @@ def _policy_path() -> Path:
     return Path(M20_POLICY)
 
 
+@cache
+def _real_controller() -> dict[str, Any]:
+    """The real controller's TOML: its policy limits, action clip and IMU timeout, which the twin keeps too."""
+    return tomllib.loads((Path(__file__).parent / "rust" / "m20_controller.toml").read_text())
+
+
+def real_target_limits(joints: tuple[str, ...]) -> tuple[np.ndarray, np.ndarray]:
+    """The real controller's clamp on each policy target (rl_deploy's limit_goal_pos_vel: leg positions, wheel velocities), for ``joints`` (<hardware>/<joint>): hipx widened at each end by policy_hipx_widen of its width."""
+    robot = _real_controller()["robot"]
+    widen = robot["policy_hipx_widen"]
+    ranges = {}
+    for name, low, high in zip(
+        robot["joint_names"], robot["policy_limit_lower"], robot["policy_limit_upper"], strict=True
+    ):
+        joint = name.removesuffix("_joint")
+        if joint.endswith("_hipx"):
+            low, high = low * (1 + widen) - high * widen, high * (1 + widen) - low * widen
+        ranges[joint] = (low, high)
+    low_high = np.array([ranges[joint.partition("/")[2]] for joint in joints])
+    return low_high[:, 0], low_high[:, 1]
+
+
+def _real_action_clip() -> float:
+    """The action clip of the runner the real controller enters rl_control on (its default gait)."""
+    gait = M20ControllerConfig.model_fields["gait"].default
+    (clip,) = (
+        runner["action"]["clip"]
+        for runner in _real_controller()["runners"].values()
+        if gait in runner.get("gaits", ())
+    )
+    return float(clip)
+
+
 class M20ControllerSimConfig(SimBodyConfig):
     usd: UsdModel = Field(default_factory=m20_usd)
     joint_names: tuple[str, ...] = tuple(f"m20/{joint}" for joint in M20_POLICY_JOINTS)
@@ -62,10 +98,14 @@ class M20ControllerSimConfig(SimBodyConfig):
     command_timeout_s: float = constants.cmd_vel_timeout_s
     # The prim its imu samples come from, turned into its root link's axes for the policy.
     imu_frame: str = M20_MOUNTS.roles()["imu"]
+    # The real controller's safety.imu_timeout_s: a joint state or IMU sample older than this (s, from its stamp) is not stepped on.
+    reading_timeout_s: float = Field(
+        default_factory=lambda: _real_controller()["safety"]["imu_timeout_s"]
+    )
 
 
 class M20ControllerSim(SimBody):
-    """An M20 in a simulated world, held at its USD's pose until its policy steps: cmd_vel and the body IMU's imu in, joint_state and joint_command out, as the real controller."""
+    """An M20 in a simulated world as the real controller: cmd_vel and imu in, joint_state and joint_command out; its policy steps only on fresh, finite readings, else holds its legs."""
 
     config: M20ControllerSimConfig
     mounts = M20_MOUNTS
@@ -84,12 +124,15 @@ class M20ControllerSim(SimBody):
         self._command = np.zeros(3)
         self._command_until = -math.inf
         self._body_from_imu = Rotation.identity()
+        self._limits = real_target_limits(self.config.joint_names)
+        self._last_targets: np.ndarray | None = None
+        self._holding = False
 
     async def main(self) -> AsyncIterator[None]:
         policy = self.config.policy_path
         path = policy if policy is not None else await asyncio.to_thread(_policy_path)
         self._body_from_imu = await asyncio.to_thread(self._imu_rotation)
-        self._policy = await asyncio.to_thread(M20Policy, path)
+        self._policy = await asyncio.to_thread(M20Policy, path, _real_action_clip())
         unsubscribe = self.joint_state.subscribe(self._on_joint_state)
         async for _ in super().main():
             walking = asyncio.create_task(self._walk())
@@ -120,36 +163,66 @@ class M20ControllerSim(SimBody):
                 await self.handle_position_command(command)
                 self.joint_command.publish(command)
 
-    def act(self) -> JointState | None:
-        """One policy step on the latest joint states and IMU sample, as the joints' command; None until both have come."""
-        policy, joints, imu = self._policy, self._joints, self._imu
-        if policy is None or joints is None or imu is None:
-            return None
+    def _readings(self, now: float) -> tuple[np.ndarray, Imu] | str:
+        """Its joints' (position, velocity) in its joint order and the IMU sample to step on now, or why it cannot step."""
+        joints, imu = self._joints, self._imu
+        if self._policy is None or joints is None or imu is None:
+            return "no joint state and IMU sample yet"
+        age = now - min(joints.ts, imu.ts)
+        if age > self.config.reading_timeout_s:
+            return f"its readings are {age * 1e3:.0f} ms old"
         by_name = dict(
             zip(joints.name, zip(joints.position, joints.velocity, strict=True), strict=True)
         )
-        names = self.config.joint_names
-        missing = [name for name in names if name not in by_name]
+        missing = [name for name in self.config.joint_names if name not in by_name]
         if missing:
-            logger.warning(f"m20 controller sim: its joint_state lacks {missing}")
-            return None
-        readings = np.array([by_name[name] for name in names])
-        orientation = imu.orientation
-        world_from_body = (
-            Rotation.from_quat([orientation.x, orientation.y, orientation.z, orientation.w])
-            * self._body_from_imu.inv()
-        )
-        gyro_in_imu = [imu.angular_velocity.x, imu.angular_velocity.y, imu.angular_velocity.z]
-        gyro = self._body_from_imu.apply(gyro_in_imu)
-        gravity = world_from_body.inv().apply([0.0, 0.0, -1.0])
+            return f"its joint_state lacks {missing}"
+        readings = np.array([by_name[name] for name in self.config.joint_names], dtype=np.float64)
+        q, w = imu.orientation, imu.angular_velocity
+        if not (
+            np.isfinite(readings).all()
+            and all(map(math.isfinite, (q.x, q.y, q.z, q.w, w.x, w.y, w.z)))
+        ):
+            return "a reading is not finite"
+        if math.hypot(q.x, q.y, q.z, q.w) < 0.5:
+            return "the IMU's orientation is no rotation"
+        return readings, imu
+
+    def act(self) -> JointState | None:
+        """One policy step on the latest joint states and IMU sample, as the joints' command; None until it has stepped once, the last leg targets with the wheels stopped while it cannot step."""
+        names = list(self.config.joint_names)
         now = time.time()
+        stepped_on = self._readings(now)
+        if isinstance(stepped_on, str):
+            if self._last_targets is None:
+                return None
+            if not self._holding:
+                logger.warning(f"m20 controller sim: holding its legs, {stepped_on}")
+                self._holding = True
+            return JointState(
+                ts=now,
+                name=names,
+                position=self._last_targets.tolist(),
+                velocity=[0.0] * len(names),
+            )
+        self._holding = False
+        readings, imu = stepped_on
+        assert self._policy is not None
+        q, w = imu.orientation, imu.angular_velocity
+        world_from_body = Rotation.from_quat([q.x, q.y, q.z, q.w]) * self._body_from_imu.inv()
+        gyro = self._body_from_imu.apply([w.x, w.y, w.z])
+        gravity = world_from_body.inv().apply([0.0, 0.0, -1.0])
         command = self._command if now < self._command_until else np.zeros(3)
-        targets = policy.act(command, gyro, gravity, readings[:, 0], readings[:, 1])
+        targets = np.clip(
+            self._policy.act(command, gyro, gravity, readings[:, 0], readings[:, 1]), *self._limits
+        )
+        legs = np.arange(len(targets)) < LEG_JOINTS
         # The legs go to their targets; the wheels' targets are velocities, with their positions left free.
-        position = np.where(np.arange(len(targets)) < LEG_JOINTS, targets, readings[:, 0])
+        position = np.where(legs, targets, readings[:, 0])
         # With no command the wheels hold still, or the policy's wheel targets creep it about a centimeter a second.
         wheels = targets if command.any() else np.zeros_like(targets)
-        velocity = np.where(np.arange(len(targets)) < LEG_JOINTS, 0.0, wheels)
+        velocity = np.where(legs, 0.0, wheels)
+        self._last_targets = position
         return JointState(
-            ts=now, name=list(names), position=position.tolist(), velocity=velocity.tolist()
+            ts=now, name=names, position=position.tolist(), velocity=velocity.tolist()
         )
