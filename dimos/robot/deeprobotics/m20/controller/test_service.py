@@ -21,7 +21,6 @@ from typing import Any, get_type_hints
 import uuid
 
 import pytest
-from pytest_mock import MockerFixture
 
 from dimos.core.transport import ZenohTransport
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -164,7 +163,7 @@ def _start_client(run: dict[str, ZenohTransport[Any]]) -> M20ControllerClient:
 
 
 def test_a_run_stopping_leaves_the_controller_holding_and_the_next_run_reconnects(
-    fake_service: _FakeService, mocker: MockerFixture
+    fake_service: _FakeService,
 ) -> None:
     joints = JointState(name=["fl_hipx"], position=[0.1])
     walking = Twist(Vector3(0.3, 0.0, 0.0), Vector3(0.0, 0.0, 0.0))
@@ -181,29 +180,22 @@ def test_a_run_stopping_leaves_the_controller_holding_and_the_next_run_reconnect
 
     # run 1 stops: a zero velocity, and nothing that would lie the robot down, undock it or stop its charge
     client1.stop()
+    # the zero velocity is the client's last send on its session, so anything it sent before has arrived
     fake_service.inbox["cmd_vel"].wait_for(lambda m: m.linear.x == 0.0)
     for port in ("motion_cmd", "gait_cmd", "usage_mode", "dock_cmd"):
         assert fake_service.inbox[port].messages == []
     joint_state1.stop()
 
     # run 2: a new client on new run topics, on the same service, which is still charging
-    reported = threading.Event()
-    on_report = M20ControllerClient._on_controller_report
-
-    def heard(self: M20ControllerClient, msg: String) -> None:
-        on_report(self, msg)
-        reported.set()
-
-    mocker.patch.object(M20ControllerClient, "_on_controller_report", heard)
     run2 = _run_transports()
     client2 = _start_client(run2)
     joint_state2 = _Inbox(run2["joint_state"])
+    report2 = _Inbox(run2["controller_report"])
     fake_service.publish(
         "controller_report",
         String(json.dumps({"state": "Lying", "charger_state": CHARGE_CHARGING})),
     )
-    reported.wait()
-    assert client2.status()["charger_state"] == CHARGE_CHARGING
+    report2.wait_for(lambda m: json.loads(m.data)["charger_state"] == CHARGE_CHARGING)
     fake_service.publish("joint_state", joints)
     joint_state2.wait_for(lambda m: m.name == ["fl_hipx"])
     sent = fake_service.inbox["cmd_vel"].mark()
@@ -211,6 +203,7 @@ def test_a_run_stopping_leaves_the_controller_holding_and_the_next_run_reconnect
     run2["cmd_vel"].publish(walking)
     fake_service.inbox["cmd_vel"].wait_for(lambda m: m.linear.x == 0.3, since=sent)
     joint_state2.stop()
+    report2.stop()
     client2.stop()
     for transport in (*run1.values(), *run2.values()):
         transport.stop()
