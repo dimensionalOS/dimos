@@ -93,6 +93,7 @@ class PhotoSet(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     frame: MetricFrame | None = None
+    camera_sha256: Digest | None = None
     clip_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     views: dict[str, CameraView]
     fit: tuple[str, ...]
@@ -139,7 +140,8 @@ class PhotoSet(BaseModel):
         )
 
     def frames(self, folder: Path) -> dict[str, VideoFrame]:
-        if self.frame and sha256(folder / "cameras.json") != self.frame.camera_sha256:
+        digest = self.frame.camera_sha256 if self.frame else self.camera_sha256
+        if digest and sha256(folder / "cameras.json") != digest:
             raise ValueError("Camera revision changed since metric calibration")
         path = folder / "clip.json"
         if sha256(path) != self.clip_sha256:

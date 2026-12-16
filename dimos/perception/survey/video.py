@@ -100,7 +100,7 @@ def extract_views(
     exclude: tuple[tuple[int, int], ...] = (),
 ) -> Clip:
     """Keep the sharpest image per time interval with its original presentation time."""
-    if not 0 < hz <= 12 or not 320 <= max_size <= 4096:
+    if not 0 < hz <= 12 or (max_size != 0 and not 320 <= max_size <= 4096):
         raise ValueError("Check extraction rate and maximum image dimension")
     if any(start < 0 or end < start for start, end in exclude):
         raise ValueError("Expected inclusive nonnegative frame intervals")
@@ -137,7 +137,7 @@ def extract_views(
             if geometry != current or rotation % 90:
                 raise ValueError("Expected fixed resolution and a constant right-angle rotation")
             bgr = np.asarray(frame.to_ndarray(format="bgr24"), dtype=np.uint8)
-            scale = min(1.0, max_size / max(frame.width, frame.height))
+            scale = max_size / max(frame.width, frame.height) if max_size else 1.0
             if scale < 1:
                 bgr = np.asarray(
                     cv2.resize(bgr, (0, 0), fx=scale, fy=scale, interpolation=cv2.INTER_AREA),

@@ -16,14 +16,19 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.perception.survey.landmarks import CameraView
+from dimos.perception.survey.landmarks import CameraView, Point, Reconstruction
+from dimos.perception.survey.video import Clip, _frame_pixels
 
 
-def stereo_partner(view: CameraView, candidates: dict[str, CameraView]) -> str | None:
+def stereo_partner(
+    view: CameraView, candidates: dict[str, CameraView], *, baseline: float = 0.22
+) -> str | None:
     """Prefer a lateral baseline and similar viewing directions in a room-scale walk."""
     r = np.asarray(view.camera_from_world)
     scores = {}
@@ -31,8 +36,8 @@ def stereo_partner(view: CameraView, candidates: dict[str, CameraView]) -> str |
         x, y, z = r @ (np.array(other.center) - view.center)
         lateral = np.hypot(x, y)
         alignment = r[2] @ other.camera_from_world[2]
-        if 0.04 <= lateral <= 0.75 and abs(z) < lateral and alignment > 0.90:
-            scores[name] = abs(np.log(lateral / 0.22)) + abs(z) / lateral + 5 * (1 - alignment)
+        if 0.04 <= lateral * (0.22 / baseline) <= 0.75 and abs(z) < lateral and alignment > 0.90:
+            scores[name] = abs(np.log(lateral / baseline)) + abs(z) / lateral + 5 * (1 - alignment)
     return min(scores, key=scores.__getitem__) if scores else None
 
 
@@ -137,3 +142,48 @@ def stereo_depth(
     result = np.zeros((h, w), dtype=np.float32)
     np.divide(depth, scale, out=result, where=scale > 1e-6)
     return result
+
+
+def stereo_samples(
+    capture: Path, model: Reconstruction, tracks: Point
+) -> tuple[Point, dict[str, str]]:
+    """Sample extra matches across the walk for plane fitting in the unscaled frame.
+
+    Pick a baseline from the observed scene distance and the disparity search
+    range. Projection and matching use the original camera rasters. The result
+    constrains alignment only and never becomes a visual or collision mesh.
+    """
+    frames = {
+        f.image: f for f in Clip.model_validate_json((capture / "clip.json").read_bytes()).frames
+    }
+    names = sorted(model.views)
+    rng = np.random.default_rng(218)
+    pairs: dict[str, str] = {}
+    samples = [tracks]
+    for i in np.linspace(0, len(names) - 1, min(8, len(names)), dtype=int):
+        key = names[i]
+        view = model.views[key]
+        f, x, y, _ = view.intrinsics
+        distance = np.median(np.linalg.norm(tracks - view.center, axis=1))
+        baseline = float(min(view.width / 9, 100) * distance / f)
+        partner = stereo_partner(view, model.views, baseline=baseline)
+        if partner is None:
+            continue
+        other = model.views[partner]
+        depth = stereo_depth(
+            view,
+            other,
+            _frame_pixels(capture, frames[key], view),
+            _frame_pixels(capture, frames[partner], other),
+        )
+        pairs[key] = partner
+        v, u = np.nonzero(depth)
+        take = rng.choice(len(u), size=min(16000, len(u)), replace=False)
+        v, u = v[take], u[take]
+        rays = np.column_stack(((u + 0.5 - x) / f, (v + 0.5 - y) / f, np.ones(len(v))))
+        samples.append(
+            np.asarray(
+                (rays * depth[v, u, None]) @ view.camera_from_world + view.center, dtype=float
+            )
+        )
+    return np.vstack(samples), pairs

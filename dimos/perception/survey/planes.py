@@ -240,9 +240,8 @@ def segment(points: Point, views: list[CameraView]) -> tuple[Point, Point, dict[
     return origin, axes, patches
 
 
-def propose(folder: Path) -> Draft:
-    """Reserve inspection images before fitting patches. All images still take part in SfM."""
-    model = cameras(folder)
+def sparse_tracks(folder: Path, model: Reconstruction, exclude: tuple[str, ...] = ()) -> Point:
+    """Triangulated points with three reliable observations in the selected cameras."""
     path = folder / "sparse" / str(model.model_id)
     pc = importlib.import_module("pycolmap")
     sparse = pc.Reconstruction(path)
@@ -258,16 +257,23 @@ def propose(folder: Path) -> Draft:
             and np.allclose(view.intrinsics, img.camera.params)
         ):
             raise ValueError(f"Different camera solution for {name}")
-    ordered = sorted(model.views)
-    reserved = tuple(ordered[i] for i in (1, len(ordered) // 2, len(ordered) - 2))
-    fit = {i for i, name in names.items() if name not in reserved}
-    points = np.array(
+    fit = {i for i, name in names.items() if name not in exclude}
+    return np.array(
         [
             pt.xyz
             for pt in sparse.points3D.values()
             if pt.error < 1.5 and sum(el.image_id in fit for el in pt.track.elements) >= 3
         ]
     )
+
+
+def propose(folder: Path) -> Draft:
+    """Reserve inspection images before fitting patches. All images still take part in SfM."""
+    model = cameras(folder)
+    path = folder / "sparse" / str(model.model_id)
+    ordered = sorted(model.views)
+    reserved = tuple(ordered[i] for i in (1, len(ordered) // 2, len(ordered) - 2))
+    points = sparse_tracks(folder, model, reserved)
     origin, axes, patches = segment(points, [model.views[k] for k in ordered if k not in reserved])
     return Draft(
         camera_sha256=sha256(folder / "cameras.json"),
