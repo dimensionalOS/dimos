@@ -52,44 +52,34 @@ class CommandBatch:
     clamped: tuple[str, ...] = ()
 
 
-def recovering_toward_limit(
-    value: float,
+def recovery_limit(
     limit: Limits,
     measured: float | None,
     previous: float | None,
-) -> bool:
-    """Whether an out-of-bounds position ``value`` holds or steps back toward ``limit``.
+) -> Limits:
+    """Widen a non-clamping position limit to cover current overtravel only.
 
     When external hand-guiding or gravity carries a joint past its nominal model
     limit, commands may hold that pose or move inward toward ``[limit.lo, limit.hi]``
     without being allowed to drive further out. When ``measured`` is provided,
-    the joint must still be measured past that bound; only when ``measured`` is
-    ``None`` may a strictly inward step from an out-of-bounds ``previous``
-    command be accepted.
+    the bound widens only to ``measured``; only when ``measured`` is ``None``
+    may an out-of-bounds ``previous`` command allow strictly inward steps.
     """
-    if not math.isfinite(value):
-        return False
-    if limit.hi is not None and value > limit.hi:
-        if limit.lo is not None and value < limit.lo:
-            return False
-        if measured is not None:
-            return math.isfinite(measured) and measured > limit.hi and value <= measured
-        return (
-            previous is not None
-            and math.isfinite(previous)
-            and previous > limit.hi
-            and value < previous
-        )
-    if limit.lo is not None and value < limit.lo:
-        if measured is not None:
-            return math.isfinite(measured) and measured < limit.lo and value >= measured
-        return (
-            previous is not None
-            and math.isfinite(previous)
-            and previous < limit.lo
-            and value > previous
-        )
-    return True
+    if limit.clamp:
+        return limit
+    lo, hi = limit.lo, limit.hi
+    if measured is not None:
+        if math.isfinite(measured):
+            if lo is not None and measured < lo:
+                lo = measured
+            if hi is not None and measured > hi:
+                hi = measured
+    elif previous is not None and math.isfinite(previous):
+        if lo is not None and previous < lo:
+            lo = math.nextafter(previous, lo)
+        if hi is not None and previous > hi:
+            hi = math.nextafter(previous, hi)
+    return Limits(lo=lo, hi=hi, clamp=False)
 
 
 def validate_command(
@@ -103,10 +93,10 @@ def validate_command(
 
     Every key must be in the table, and every value finite and within its
     limit; a value past a limit that clamps is pulled back to it. Position
-    commands outside a non-clamping limit are also accepted when
-    ``recovering_toward_limit`` confirms the joint is already outside the bound
-    and the command holds or steps back toward it. One refused value refuses
-    the whole command. An empty command is accepted and sends nothing.
+    commands outside a non-clamping limit are checked against ``recovery_limit``
+    so a joint already outside a bound may hold or step back toward it. One
+    refused value refuses the whole command. An empty command is accepted and
+    sends nothing.
 
     Args:
         values: Named values in each key's unit, e.g.
@@ -125,29 +115,24 @@ def validate_command(
     for key, value in values.items():
         if not math.isfinite(value):
             return Rejected("non-finite", f"{key} = {value}")
-        limit = limits[key]
+        base_limit = limits[key]
+        limit = (
+            recovery_limit(
+                base_limit,
+                measured.get(key) if measured is not None else None,
+                previous.get(key) if previous is not None else None,
+            )
+            if key.endswith(position_suffix)
+            else base_limit
+        )
         if limit.lo is not None and value < limit.lo:
             if not limit.clamp:
-                measured_val = measured.get(key) if measured is not None else None
-                prev_val = previous.get(key) if previous is not None else None
-                if key.endswith(position_suffix) and recovering_toward_limit(
-                    value, limit, measured_val, prev_val
-                ):
-                    sent[key] = value
-                    continue
-                return Rejected("limit", f"{key} = {value} is below its limit {limit.lo}")
+                return Rejected("limit", f"{key} = {value} is below its limit {base_limit.lo}")
             sent[key] = limit.lo
             clamped.append(key)
         elif limit.hi is not None and value > limit.hi:
             if not limit.clamp:
-                measured_val = measured.get(key) if measured is not None else None
-                prev_val = previous.get(key) if previous is not None else None
-                if key.endswith(position_suffix) and recovering_toward_limit(
-                    value, limit, measured_val, prev_val
-                ):
-                    sent[key] = value
-                    continue
-                return Rejected("limit", f"{key} = {value} is above its limit {limit.hi}")
+                return Rejected("limit", f"{key} = {value} is above its limit {base_limit.hi}")
             sent[key] = limit.hi
             clamped.append(key)
         else:
