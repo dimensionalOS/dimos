@@ -94,7 +94,7 @@ def test_invalid_configuration(tmp_path):
 def test_external_executable_reaches_blueprint_without_source_build(
     tmp_path, monkeypatch, mocker, relative, scene
 ):
-    executable = tmp_path / "habitat-native"
+    executable = tmp_path / "habitat-server"
     executable.touch()
     dataset = (
         tmp_path
@@ -130,7 +130,7 @@ def test_external_executable_reaches_blueprint_without_source_build(
 
 def test_prebuilt_launcher_finds_its_default_scene(tmp_path, monkeypatch):
     monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
-    launcher = tmp_path / "habitat-native/bin/habitat-native"
+    launcher = tmp_path / "habitat-server/bin/habitat-server"
     launcher.parent.mkdir(parents=True)
     launcher.touch()
     dataset = launcher.parent / HM3D_EXAMPLE_DATASET_CONFIG.relative_to(HABITAT_ROOT)

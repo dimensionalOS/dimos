@@ -56,7 +56,7 @@ class HabitatConnectionConfig(NativeModuleConfig):
     # habitat-sim is python 3.9 conda-only, so it runs in its own env under
     # target/habitat (outside the package tree); the wrapper is the build sentinel.
     source_dir: str | None = "dimos/simulation/habitat/nix"
-    executable: str = "../../../../target/habitat/habitat-native"
+    executable: str = "../../../../target/habitat/habitat-server"
     build_command: str | None = "nix develop path:. -c ./install.sh"
     stdin_config: bool = True
     log_format: LogFormat = LogFormat.TEXT
@@ -110,12 +110,3 @@ class HabitatConnection(NativeModule):
     tf: Out[TFMessage]
     semantic_image: Out[Image]
     objects: Out[Detection3DArray]
-
-    def _maybe_build(self) -> None:
-        # An env installed before server.py needed cbor2 keeps its launcher, so the installer would never add it.
-        launcher = Path(self._executable)
-        env = launcher.parent / "env"
-        built_here = self.config.prebuilt_executable() is None and env.is_dir()
-        if built_here and not any(env.glob("lib/python*/site-packages/cbor2")):
-            launcher.unlink(missing_ok=True)
-        super()._maybe_build()

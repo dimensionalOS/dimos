@@ -320,7 +320,7 @@ def test_the_server_registers_and_serves_its_own_start_and_stop(tmp_path, monkey
     monkeypatch.setattr(global_config, "transport", "zenoh")
     script = tmp_path / "server_stub.py"
     script.write_text(_STUB_SERVER)
-    executable = tmp_path / "habitat-native"
+    executable = tmp_path / "habitat-server"
     executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
     executable.chmod(0o755)
     marker = tmp_path / "marker"
@@ -354,7 +354,7 @@ def test_a_sim_crash_ends_the_process(tmp_path, monkeypatch):
     monkeypatch.setattr(global_config, "transport", "zenoh")
     script = tmp_path / "server_stub.py"
     script.write_text(_CRASHING_SERVER)
-    executable = tmp_path / "habitat-native"
+    executable = tmp_path / "habitat-server"
     executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
     executable.chmod(0o755)
     module = HabitatConnection(

@@ -25,11 +25,11 @@ fi
 ./env/bin/python -m habitat_sim.utils.datasets_download \
     --uids hm3d_example --data-path ./data --no-replace
 
-cat > habitat-native <<WRAP
+cat > habitat-server <<WRAP
 #!/bin/sh
 # NativeModule appends CLI args after the executable, so the script path cannot
 # go in extra_args.
 exec "$OUT/env/bin/python" "$HERE/../server.py" "\$@"
 WRAP
-chmod +x habitat-native
-echo "built: $OUT/habitat-native"
+chmod +x habitat-server
+echo "built: $OUT/habitat-server"

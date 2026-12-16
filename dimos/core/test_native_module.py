@@ -964,7 +964,7 @@ def test_json_mode_malformed_falls_back_to_plain_text() -> None:
         (
             "dimos.simulation.habitat.connection",
             "HabitatConnection",
-            "target/habitat/habitat-native",
+            "target/habitat/habitat-server",
         ),
     ],
 )
