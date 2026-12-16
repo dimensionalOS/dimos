@@ -44,6 +44,9 @@ doclinks docs/guide.md
 # Process a directory recursively
 doclinks docs/
 
+# Process every folder of pages
+doclinks docs/ packages/*/docs
+
 # Relative links (from doc location)
 doclinks --link-mode relative docs/
 
