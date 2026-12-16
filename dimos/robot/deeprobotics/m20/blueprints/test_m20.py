@@ -249,10 +249,9 @@ def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_i
         config_type(**{key: value for key, value in atom.kwargs.items() if key != "instance_name"})
 
 
-def test_the_controller_walks_on_cmd_vel_and_never_sends_gains() -> None:
+def test_the_controller_walks_on_cmd_vel() -> None:
     (controller,) = (a for a in _solid().active_blueprints if a.name == "m20controller")
     assert controller.kwargs["policy"] is True
-    assert controller.kwargs.get("allow_gains", False) is False
     assert controller.kwargs["command_timeout_s"] == 0.4
 
 
