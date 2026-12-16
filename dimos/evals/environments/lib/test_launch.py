@@ -103,11 +103,46 @@ def test_wait_connectable_fails_when_dimos_exits_or_the_deadline_passes(mocker) 
         wait_connectable(time.monotonic())
 
 
-def test_a_launch_that_exits_early_reports_the_last_lines_dimos_printed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+# What `dimos run` prints for each way a launch exits early, and the line that is the reason.
+LAUNCH_FAILURES = {
+    "missing module reference": (
+        "Starting DimOS\nTraceback (most recent call last):\n"
+        '  File "module_coordinator.py", line 1302, in _resolve_single_ref\n'
+        '    raise Exception(_ref_msg(m, module_ref, s, "No module met that spec."))\n'
+        "Exception: LeRobotPolicyModule has a module reference. No module met that spec.",
+        "Exception: LeRobotPolicyModule has a module reference. No module met that spec.",
+    ),
+    "invalid module setting": (
+        "Starting DimOS\nError: Invalid blueprint configuration: xarmconnection.ip: Field required",
+        "Error: Invalid blueprint configuration: xarmconnection.ip: Field required",
+    ),
+    "missing dependency": (
+        "Starting DimOS\nError: xArm vendor SDK unavailable: No module named 'xarm'.",
+        "Error: xArm vendor SDK unavailable: No module named 'xarm'.",
+    ),
+    "unknown blueprint": (
+        "Starting DimOS\nUnknown blueprint or module: no-such-blueprint\n"
+        "Did you mean one of these?\n  go2-coordinator\n  unitree-go2-security\n  voice-input\n"
+        "  flow-base-coordinator\n  demo-pico-body-tracking",
+        "Unknown blueprint or module: no-such-blueprint",
+    ),
+    "two types on one stream": (
+        "Starting DimOS\nTraceback (most recent call last):\n"
+        "ValueError: Blueprint cannot start because there are conflicting streams.\n"
+        "    - 'color_image' has conflicting types. Image in Camera, JointState in Picky",
+        "ValueError: Blueprint cannot start because there are conflicting streams.",
+    ),
+    "reason followed by blank lines": (
+        "Error: no route to robot\n\n\n",
+        "Error: no route to robot",
+    ),
+}
+
+
+def _failed_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, printed: str) -> str:
+    (tmp_path / "printed").write_text(printed)
     fake = tmp_path / "dimos"
-    fake.write_text("#!/bin/sh\necho starting\necho 'Error: no module met that spec' >&2\nexit 1\n")
+    fake.write_text(f"#!/bin/sh\ncat {tmp_path / 'printed'} >&2\nexit 1\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     call = DimosCliCall()
@@ -117,12 +152,36 @@ def test_a_launch_that_exits_early_reports_the_last_lines_dimos_printed(
     try:
         assert call.process is not None
         call.process.wait(timeout=10)
-
         with pytest.raises(RuntimeError) as raised:
             launched_run(call.process, time.monotonic() + 5, call.last_output)
     finally:
         call.stop()
+    return str(raised.value)
 
-    assert str(raised.value) == (
-        "dimos exited with code 1 before registering its run:\nstarting\nError: no module met that spec"
+
+@pytest.mark.parametrize(("printed", "reason"), LAUNCH_FAILURES.values(), ids=LAUNCH_FAILURES)
+def test_a_launch_that_exits_early_reports_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, printed: str, reason: str
+) -> None:
+    error = _failed_launch(tmp_path, monkeypatch, printed)
+
+    assert error.startswith("dimos exited with code 1 before registering its run:\n")
+    assert reason in error.splitlines()
+
+
+def test_a_launch_that_prints_nothing_reports_only_the_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _failed_launch(tmp_path, monkeypatch, "") == (
+        "dimos exited with code 1 before registering its run"
     )
+
+
+def test_only_the_last_ten_lines_are_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    printed = "\n".join(f"line {number}" for number in range(30))
+
+    error = _failed_launch(tmp_path, monkeypatch, printed)
+
+    assert error.splitlines()[1:] == [f"line {number}" for number in range(20, 30)]
