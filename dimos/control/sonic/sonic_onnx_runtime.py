@@ -91,6 +91,10 @@ def create_sonic_session(
         # ORT 1.18.1 corrupts this model's repeated outputs with cached memory
         # patterns, on CPU and CUDA. Keep the planner's allocations unpatterned.
         options.enable_mem_pattern = False
+        if not cpu_simulation and session_options is None:
+            # CUDA runs the model. ORT's default pool pins shape workers to
+            # other cores, outside the process affinity chosen for planning.
+            options.intra_op_num_threads = 1
     if cpu_simulation:
         options.intra_op_num_threads = 4
         providers = [CPU_PROVIDER]

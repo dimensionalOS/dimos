@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import gc
 import hashlib
 from ipaddress import ip_address
@@ -26,6 +26,13 @@ from typing import Any, Generic, TypeVar, overload
 import uuid
 
 import psutil
+
+
+def pin_worker(cpu: int) -> None:
+    """Bind this dedicated Linux worker, including already running threads."""
+    for thread in psutil.Process().threads():
+        with suppress(ProcessLookupError):  # A short-lived executor thread may have exited.
+            os.sched_setaffinity(thread.id, {cpu})  # type: ignore[attr-defined]  # Linux
 
 
 @contextmanager

@@ -14,12 +14,16 @@
 
 """Planner scheduling, stop/reset epochs and reference preview continuity."""
 
+from collections.abc import Iterator
 from concurrent.futures import Future
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 import pinocchio as pin
 import pytest
+from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 
 from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS
@@ -28,15 +32,19 @@ from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import G1ControlError
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 
+Plan = NDArray[np.float64]
+Job = tuple[Future[Plan], tuple[Any, ...], dict[str, Any]]
+StreamFixture = tuple[LearnedMotionStream, list[Job]]
+
 
 @pytest.fixture
-def stream(mocker):
+def stream(mocker: MockerFixture) -> Iterator[StreamFixture]:
     mocker.patch.object(motion_stream, "SonicMotionPlanner")
     executor = mocker.patch.object(motion_stream, "ThreadPoolExecutor").return_value
-    jobs = []
+    jobs: list[Job] = []
 
-    def submit(*args, **kwargs):
-        future = Future()
+    def submit(*args: Any, **kwargs: Any) -> Future[Plan]:
+        future: Future[Plan] = Future()
         jobs.append((future, args, kwargs))
         return future
 
@@ -49,13 +57,34 @@ def stream(mocker):
         stream.close()
 
 
-def prediction():
-    poses = np.tile(DEFAULT_QPOS, (80, 1))
+def prediction() -> Plan:
+    poses: Plan = np.tile(DEFAULT_QPOS, (80, 1))
     poses[:, 0] = np.arange(80) * 0.02
     return poses
 
 
-def test_pending_planning_does_not_block_control_or_start_another_worker(stream):
+def test_remote_planning_never_loads_a_second_model_in_control(mocker: MockerFixture) -> None:
+    local = mocker.patch.object(motion_stream, "SonicMotionPlanner")
+    remote = mocker.Mock()
+    remote.plan_locomotion.return_value = prediction()
+    stream = LearnedMotionStream(Path("unused.onnx"), cpu_simulation=False, planner=remote)
+    try:
+        stream.warm_up(DEFAULT_QPOS)
+        stream.reset(DEFAULT_QPOS)
+        stream.step(np.array([0.2, 0, 0]), horizon=9, now=10.0)
+        assert stream.future is not None
+        stream.future.result(timeout=1)
+        stream.step(np.zeros(3), horizon=9, now=10.02)
+    finally:
+        stream.close()
+    local.assert_not_called()
+    assert remote.plan_locomotion.call_count >= 3
+    assert remote.plan_locomotion.call_args_list[2].kwargs["speed"] == 0.2
+
+
+def test_pending_planning_does_not_block_control_or_start_another_worker(
+    stream: StreamFixture,
+) -> None:
     reference, jobs = stream
     first = reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.0)
     second = reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.02)
@@ -64,7 +93,40 @@ def test_pending_planning_does_not_block_control_or_start_another_worker(stream)
     np.testing.assert_array_equal(first, second)
 
 
-def test_steady_drive_ignores_roundoff_but_compares_stick_changes_to_last_plan(stream):
+def test_walk_entry_preserves_the_hold_and_only_converts_planner_height(
+    stream: StreamFixture,
+) -> None:
+    reference, jobs = stream
+    measured = DEFAULT_QPOS.copy()
+    measured[2] = -0.51
+    measured[7 + 22] += 0.17
+    held = DEFAULT_QPOS.astype(np.float64)
+    held[:3] = [0.01, -0.025, -0.506]
+    command = np.array([0.3, 0, 0])
+    reference.reset(measured, held=held, floor_z=-1.25)
+    for tick in range(6):
+        window = reference.step(command, horizon=8, now=10 + tick * 0.02)
+        np.testing.assert_array_equal(window, np.tile(held, (10, 1)))
+    context = jobs[0][1][1]
+    expected = np.concatenate((measured[:7], held[7:]))
+    expected[2] = 0.74
+    np.testing.assert_allclose(context, np.tile(expected, (4, 1)))
+    generated = prediction()
+    generated[:, 2] = 0.75
+    jobs[0][0].set_result(generated)
+    window = reference.step(command, horizon=8, now=10.12)
+    np.testing.assert_allclose(window[0], held)
+    np.testing.assert_allclose(window[8, :3], [generated[12, 0], 0.0, -0.5])
+    assert np.all(np.diff(window[:, 2]) >= 0)
+    reference.step(np.zeros(3), horizon=8, now=10.14)
+    np.testing.assert_allclose(jobs[1][1][1][-1, 2], 0.75)
+    reference.reset(DEFAULT_QPOS)
+    assert reference.floor_z == 0 and reference.entry_pose is None
+
+
+def test_steady_drive_ignores_roundoff_but_compares_stick_changes_to_last_plan(
+    stream: StreamFixture,
+) -> None:
     reference, jobs = stream
     reference.step(np.array([-0.13, 0, 0]), horizon=8, now=10.0)
     jobs[0][0].set_result(prediction())
@@ -78,7 +140,9 @@ def test_steady_drive_ignores_roundoff_but_compares_stick_changes_to_last_plan(s
     assert jobs[-1][2]["speed"] == pytest.approx(0.19)
 
 
-def test_small_changes_across_walk_and_turn_boundaries_replan_after_blending(stream):
+def test_small_changes_across_walk_and_turn_boundaries_replan_after_blending(
+    stream: StreamFixture,
+) -> None:
     reference, jobs = stream
     for i, (speed, yaw, mode) in enumerate(
         [(0.049, 0, 0), (0.051, 0, 1), (0.051, 0.04, 1), (0.051, 0, 1), (0.049, 0, 0)]
@@ -92,7 +156,9 @@ def test_small_changes_across_walk_and_turn_boundaries_replan_after_blending(str
 
 
 @pytest.mark.parametrize("arrival", [1, 5])
-def test_reverse_to_turn_uses_fully_blended_context_even_with_stick_changes(stream, arrival):
+def test_reverse_to_turn_uses_fully_blended_context_even_with_stick_changes(
+    stream: StreamFixture, arrival: int
+) -> None:
     reference, jobs = stream
     reference.step(np.array([-0.2, 0, 0]), horizon=8, now=10.0)
     for tick in range(1, max(arrival, 2) + 9):
@@ -113,7 +179,9 @@ def test_reverse_to_turn_uses_fully_blended_context_even_with_stick_changes(stre
     assert context[0, 0] == pytest.approx((max(arrival, 2) + 8) * 0.02)
 
 
-def test_turn_does_not_condition_on_an_unfinished_step_and_release_bypasses_blend(stream):
+def test_turn_does_not_condition_on_an_unfinished_step_and_release_bypasses_blend(
+    stream: StreamFixture,
+) -> None:
     reference, jobs = stream
     for tick in range(16):
         reference.step(np.array([-0.2, 0, 0.25]), horizon=8, now=10 + tick * 0.02)
@@ -129,7 +197,9 @@ def test_turn_does_not_condition_on_an_unfinished_step_and_release_bypasses_blen
 
 
 @pytest.mark.parametrize("tracking", [False, True])
-def test_generated_ankle_overshoot_is_bounded_before_preview_and_replanning(stream, tracking):
+def test_generated_ankle_overshoot_is_bounded_before_preview_and_replanning(
+    stream: StreamFixture, tracking: bool
+) -> None:
     reference, jobs = stream
     if tracking:
         reference.set_wrists(np.zeros((2, 3)), np.array([[1.0, 0, 0, 0]] * 2))
@@ -160,9 +230,12 @@ def test_generated_ankle_overshoot_is_bounded_before_preview_and_replanning(stre
 @pytest.mark.parametrize(
     "angle, reason", [(np.nan, "invalid dense trajectory"), (10.0, "right_ankle_roll")]
 )
-def test_corrupt_prediction_never_replaces_the_valid_plan(stream, angle, reason):
+def test_corrupt_prediction_never_replaces_the_valid_plan(
+    stream: StreamFixture, angle: float, reason: str
+) -> None:
     reference, jobs = stream
     reference.step(np.array([-0.2, 0, 0]), horizon=8, now=10)
+    assert reference.plan is not None
     original = reference.plan.copy()
     poses = prediction()
     poses[35, 7 + G1_JOINT_NAMES.index("g1/right_ankle_roll")] = angle
@@ -173,7 +246,7 @@ def test_corrupt_prediction_never_replaces_the_valid_plan(stream, angle, reason)
     np.testing.assert_array_equal(reference.plan, original)
 
 
-def test_stop_rejects_pending_moving_prediction_and_requests_idle(stream):
+def test_stop_rejects_pending_moving_prediction_and_requests_idle(stream: StreamFixture) -> None:
     reference, jobs = stream
     reference.step(np.array([0.2, 0, 0]), horizon=1, now=10.0)
     jobs[0][0].set_result(prediction() + np.r_[10, 0, 0, np.zeros(33)])
@@ -183,7 +256,7 @@ def test_stop_rejects_pending_moving_prediction_and_requests_idle(stream):
     np.testing.assert_allclose(result[:, :7], np.tile(DEFAULT_QPOS[:7], (3, 1)), atol=1e-7)
 
 
-def test_recalibration_cannot_accept_previous_episode_result(stream):
+def test_recalibration_cannot_accept_previous_episode_result(stream: StreamFixture) -> None:
     reference, jobs = stream
     reference.step(np.array([0.2, 0, 0]), horizon=1, now=10.0)
     initial = DEFAULT_QPOS.copy()
@@ -195,7 +268,7 @@ def test_recalibration_cannot_accept_previous_episode_result(stream):
     assert len(jobs) == 2
 
 
-def test_reset_does_not_hide_timeout_of_an_existing_worker(stream):
+def test_reset_does_not_hide_timeout_of_an_existing_worker(stream: StreamFixture) -> None:
     reference, _ = stream
     reference.step(np.ones(3) * 0.1, horizon=1, now=10.0)
     reference.reset(DEFAULT_QPOS)
@@ -203,7 +276,7 @@ def test_reset_does_not_hide_timeout_of_an_existing_worker(stream):
         reference.step(np.zeros(3), horizon=1, now=11.01)
 
 
-def test_late_result_advances_by_generation_frame_not_arrival_frame(stream):
+def test_late_result_advances_by_generation_frame_not_arrival_frame(stream: StreamFixture) -> None:
     reference, jobs = stream
     for frame in range(4):
         reference.step(np.array([0.2, 0, 0]), horizon=12, now=10 + frame * 0.02)
@@ -215,7 +288,7 @@ def test_late_result_advances_by_generation_frame_not_arrival_frame(stream):
     assert result[0, 0] == 0
 
 
-def test_moving_reference_cannot_silently_repeat_an_exhausted_pose(stream):
+def test_moving_reference_cannot_silently_repeat_an_exhausted_pose(stream: StreamFixture) -> None:
     reference, jobs = stream
     reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.0)
     jobs[0][0].set_result(prediction()[:4])
@@ -223,7 +296,9 @@ def test_moving_reference_cannot_silently_repeat_an_exhausted_pose(stream):
         reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.02)
 
 
-def test_straight_drive_refreshes_reference_at_the_dense_cohort_cadence(stream):
+def test_straight_drive_refreshes_reference_at_the_dense_cohort_cadence(
+    stream: StreamFixture,
+) -> None:
     reference, jobs = stream
     reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.0)
     jobs[0][0].set_result(prediction())
@@ -236,7 +311,9 @@ def test_straight_drive_refreshes_reference_at_the_dense_cohort_cadence(stream):
 
 
 @pytest.mark.parametrize("bad_frame", [0, 1])
-def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(stream, mocker, bad_frame):
+def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(
+    stream: StreamFixture, mocker: MockerFixture, bad_frame: int
+) -> None:
     reference, _ = stream
     solver = reference.wrists
     q = pin.neutral(solver.model)
@@ -246,6 +323,7 @@ def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(stream, 
     positions = np.array([p.translation for p in poses])
     orientations = Rotation.from_matrix([p.rotation for p in poses]).as_quat(scalar_first=True)
     reference.set_wrists(positions, orientations)
+    assert reference.plan is not None
     reference.plan[:, 7] += np.arange(len(reference.plan)) * 0.001
 
     # At the exact FK target each frame needs one increment. Corrupt only
@@ -253,13 +331,13 @@ def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(stream, 
     solve = np.linalg.solve
     count = 0
 
-    def fail_once(a, b):
+    def fail_once(a: Plan, b: Plan) -> Plan:
         nonlocal count
         if a.shape == (17, 17):
             count += 1
             if count == bad_frame + 1:
                 return np.full_like(b, np.nan)
-        return solve(a, b)
+        return solve(a, b).astype(np.float64, copy=False)
 
     mocker.patch.object(np.linalg, "solve", fail_once)
     window = reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.0)
@@ -278,7 +356,9 @@ def test_bad_wrist_update_keeps_gait_and_recovers_in_current_or_preview(stream, 
     np.testing.assert_array_equal(solver.previous, next_window[0, 7:])
 
 
-def test_lookahead_does_not_advance_current_wrist_history_and_stop_keeps_goals(stream):
+def test_lookahead_does_not_advance_current_wrist_history_and_stop_keeps_goals(
+    stream: StreamFixture,
+) -> None:
     reference, _ = stream
     solver = reference.wrists
     q = pin.neutral(solver.model)
@@ -294,4 +374,5 @@ def test_lookahead_does_not_advance_current_wrist_history_and_stop_keeps_goals(s
     assert np.max(np.abs(first[-1, 19:] - first[0, 19:])) > 0.01
     second = reference.step(np.zeros(3), horizon=8, now=10.02)
     assert np.max(np.abs(second[0, 19:] - first[0, 19:])) <= 0.040000001
+    assert reference.wrist_targets is not None
     np.testing.assert_array_equal(reference.wrist_targets[0], positions)

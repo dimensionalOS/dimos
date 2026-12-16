@@ -487,7 +487,8 @@ def _yaw_from_quat(q: NDArray[Any]) -> float:
     return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
 
 
-def _calc_heading_quat(q: NDArray[Any]) -> NDArray[Any]:
+def heading_quat(q: NDArray[Any]) -> NDArray[np.float64]:
+    """Keep only world yaw from a WXYZ pelvis orientation."""
     half = _yaw_from_quat(q) / 2.0
     return np.array([math.cos(half), 0.0, 0.0, math.sin(half)], dtype=np.float64)
 
@@ -1268,7 +1269,7 @@ class SonicPipeline:
             return
         if self._trajectory.num_frames <= 0:
             return
-        init_heading = _calc_heading_quat(self._cur_quat)
+        init_heading = heading_quat(self._cur_quat)
         init_ref_inv = _calc_heading_quat_inv(self._trajectory.root_quat[0])
         self._heading_delta_quat = _quat_multiply(init_heading, init_ref_inv)
         self._heading_initialized = True
@@ -1385,7 +1386,7 @@ class SonicPipeline:
         # Encoder token
         if self._use_stream and self._streamed is not None and self._streamed.timesteps > 0:
             if not self._heading_initialized:
-                init_heading = _calc_heading_quat(self._cur_quat)
+                init_heading = heading_quat(self._cur_quat)
                 init_ref_inv = _calc_heading_quat_inv(
                     self._streamed.root_quat[0].astype(np.float64)
                 )

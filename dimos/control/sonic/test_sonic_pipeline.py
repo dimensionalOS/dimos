@@ -721,6 +721,9 @@ def test_planner_disables_corrupting_memory_patterns(mocker, cpu_simulation):
     )
 
     assert session_factory.call_args.kwargs["sess_options"].enable_mem_pattern is False
+    assert session_factory.call_args.kwargs["sess_options"].intra_op_num_threads == (
+        4 if cpu_simulation else 1
+    )
 
 
 @pytest.mark.parametrize("l4t_major", [35, 36])

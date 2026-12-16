@@ -14,7 +14,7 @@
 
 """The G1 whole-body coordinator: standard task routing and latched-stop publication."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 import hashlib
@@ -31,6 +31,7 @@ from dimos.control.contract.limits import limits
 from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
 from dimos.control.holosoma.root_pose import CaptureClock
 from dimos.control.policy_record import PolicyCommandRecord
+from dimos.control.sonic.planner_module import SonicPlannerSpec
 from dimos.control.task import ControlTask, CoordinatorState
 from dimos.core.core import rpc
 from dimos.core.introspection.module.info import ChoicesFrom
@@ -55,11 +56,23 @@ from dimos.robot.unitree.g1.policy_handover import (
 )
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
+from dimos.sim2.clock import SensorClock
+from dimos.sim2.devices import simulation_sensor_clock
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action, ActionContext, ActionProvider, ActionResult
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
-from dimos.utils.generic import high_rate_worker_gc
+from dimos.utils.generic import high_rate_worker_gc, pin_worker
+
+
+@runtime_checkable
+class SensorTimeConsumer(Protocol):
+    sensor_time: Callable[[], float]
+
+
+@runtime_checkable
+class LocomotionPlannerConsumer(Protocol):
+    locomotion_planner: SonicPlannerSpec | None
 
 
 @runtime_checkable
@@ -74,6 +87,7 @@ class WholeBodyPolicyTask(ControlTask, Protocol):
 
 
 class G1WholeBodyCoordinatorConfig(ControlCoordinatorConfig):
+    control_cpu: int | None = None
     # Opt-in simulation qualification only. No models are loaded by default.
     # Candidates are preloaded before the tick starts, never registered as tasks.
     standby_tasks: list[TaskConfig] = field(default_factory=list)
@@ -144,11 +158,28 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         self._support: G1SupportState | None = None
         self._support_received = 0.0
         self._support_clock = CaptureClock()
+        self._sensor_clock: SensorClock | None = None
         self._support_reason: str | None = (
             "No measured simulator support; enable contact_rate_hz on the body"
         )
 
+    @rpc
+    def on_system_modules(self, modules: list[Any]) -> None:
+        if not any(t.params.get("simulation") for t in self.config.tasks):
+            return
+        clock = simulation_sensor_clock(modules)
+        if clock is not None:
+            self._sensor_clock = clock
+            for task in self._tasks.values():
+                if isinstance(task, SensorTimeConsumer):
+                    task.sensor_time = clock.now
+
+    def _sensor_time(self) -> float:
+        return self._sensor_clock.now() if self._sensor_clock else time.time()
+
     async def main(self) -> AsyncIterator[None]:
+        if self.config.control_cpu is not None:
+            pin_worker(self.config.control_cpu)
         # A full collection in this dedicated worker can span a 50 Hz tick.
         with high_rate_worker_gc():
             yield
@@ -194,7 +225,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
             raise ValueError("Support/root capture is missing, stale or ahead of joint feedback")
         # This qualifier requires simulator and coordinator clocks to agree.
         # Relative encoder age alone undercounts a backlog delaying both inputs.
-        wall_age = time.time() - support.ts
+        wall_age = self._sensor_time() - support.ts
         if not 0 <= wall_age <= MAX_EVIDENCE_AGE:
             raise ValueError("Support/root host-clock age is stale or unsynchronized")
         age = max(age, wall_age)
@@ -365,7 +396,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 "support": {
                     "capture_time_s": self._support.ts if self._support else None,
                     "capture_age_ms": age * 1000 if age is not None else None,
-                    "host_capture_age_ms": (time.time() - self._support.ts) * 1000
+                    "host_capture_age_ms": (self._sensor_time() - self._support.ts) * 1000
                     if self._support
                     else None,
                     "reason": self._support_reason,
@@ -642,6 +673,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 command_port=out.port,
                 command_type=f"{type(message).__module__}.{type(message).__qualname__}",
                 command_sha256=hashlib.sha256(message.lcm_encode()).hexdigest(),
+                timing=getattr(self._whole_body_task, "last_policy_timing", None),
             )
             self.policy_command_record.publish(record)
             self._record_error = None
@@ -730,6 +762,7 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
     config: G1Dex1MotorCoordinatorConfig
     motor_preview: Out[MotorCommandArray]
     stand_body: StandBodySpec | None = None
+    locomotion_planner: SonicPlannerSpec | None = None
     left_dex1_position_command: Out[JointState]
     right_dex1_position_command: Out[JointState]
     left_dex1_joint_state: In[JointState]
@@ -748,6 +781,8 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
                 raise ValueError("Select the tote action bundle in one place")
             cfg = replace(cfg, params={**cfg.params, "tote_action_bundle": bundle})
         task = super()._create_task_from_config(cfg)
+        if isinstance(task, LocomotionPlannerConsumer):
+            task.locomotion_planner = self.locomotion_planner
         preview = getattr(task, "preview", None)
         if isinstance(preview, StandPreview):
             preview.body = self.stand_body

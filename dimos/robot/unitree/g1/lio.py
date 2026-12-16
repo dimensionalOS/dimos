@@ -44,7 +44,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.g1.body_sim import G1_IMU, G1_TORSO, G1BodySimConfig
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 from dimos.sim2.livox import LivoxSimConfig
-from dimos.utils.generic import high_rate_worker_gc
+from dimos.utils.generic import high_rate_worker_gc, pin_worker
 
 WAIST_JOINTS = ("g1/waist_yaw", "g1/waist_roll", "g1/waist_pitch")
 SENSOR = "pointlio_imu"
@@ -95,13 +95,18 @@ def simulated_pelvis_imu_offset() -> Array:
     return np.array(mount.origin()[:3, 3], dtype=np.float64)
 
 
-def simulated_lidar_imu_mount() -> Pose:
-    """Torso->IMU from the same declared USD mounts used by the simulator."""
+def simulated_lidar_mount() -> Array:
+    """Torso to the MID-360 point cloud origin, before the internal IMU offset."""
     robot = G1BodySimConfig().usd.with_named_frames([f"{G1_TORSO}/lidar"])
     lidar = next(j for j in robot.prim_edges if j.child_link == f"{G1_TORSO}/lidar")
+    return lidar.origin()
+
+
+def simulated_lidar_imu_mount() -> Pose:
+    """Torso->IMU from the same declared USD mounts used by the simulator."""
     sensor = LivoxSimConfig().usd
     imu = next(j for j in sensor.joints if j.child_link == f"{sensor.root_link}/imu_link")
-    transform = lidar.origin() @ imu.origin()
+    transform = simulated_lidar_mount() @ imu.origin()
     return Pose(
         position=transform[:3, 3], orientation=Rotation.from_matrix(transform[:3, :3]).as_quat()
     )
@@ -229,6 +234,7 @@ class G1LioConfig(ModuleConfig):
     mount_source: Literal["calibrated", "simulated_usd", "g1_usd"] = "calibrated"
     torso_from_imu_xyz: tuple[float, float, float] | None = None
     torso_from_imu_rpy: tuple[float, float, float] | None = None
+    pose_cpu: int | None = None
     maximum_joint_gap: float = Field(default=0.02, gt=0)
     alignment_source: Literal["none", "premap", "simulator_truth_once"] = "none"
     world_frame: str = ""
@@ -288,6 +294,8 @@ class G1Lio(Module):
         self._lost_alignment = False
 
     async def main(self) -> AsyncIterator[None]:
+        if self.config.pose_cpu is not None:
+            pin_worker(self.config.pose_cpu)
         with high_rate_worker_gc():
             self._kinematics()
             # handle_* coalesces bursts to a single reading. Interpolation

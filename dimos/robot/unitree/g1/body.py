@@ -17,6 +17,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Mapping
 from functools import cached_property
+import os
 import time
 
 from pydantic import Field
@@ -33,10 +34,12 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
     G1WholeBodyConnection,
     G1WholeBodyConnectionConfig,
 )
-from dimos.utils.generic import high_rate_worker_gc
+from dimos.utils.generic import high_rate_worker_gc, pin_worker
 
 
 class G1BodyConfig(HardwareModuleConfig, G1WholeBodyConnectionConfig):
+    feedback_cpu: int | None = None
+    writer_cpu: int | None = None
     usd: UsdModel = Field(default_factory=g1_dex1_usd)
     tf_frames_local: dict[str, str] = {"base_link": G1_BODY}
     tf_rate_hz: float = Field(default=50.0, gt=0.0)
@@ -71,6 +74,15 @@ class G1Body(HardwareModule, G1WholeBodyConnection):
             for edge in super()._static_edges
             if (edge.frame_id, edge.child_frame_id) in self.tf_edge_ids
         ]
+
+    def connect(self) -> None:
+        if self.config.feedback_cpu is not None:
+            pin_worker(self.config.feedback_cpu)
+        super().connect()
+        if self.config.writer_cpu is not None and self._command_thread is not None:
+            tid = self._command_thread.native_id
+            assert tid is not None
+            os.sched_setaffinity(tid, {self.config.writer_cpu})  # type: ignore[attr-defined]  # Linux
 
     def _publish_motor_state_and_imu(
         self, now: float, frame_id: str, sample: G1LowStateSnapshot

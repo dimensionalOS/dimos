@@ -27,6 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.control.sonic.motion_planner import SonicMotionPlanner, quat_lerp
+from dimos.control.sonic.planner_module import SonicPlannerSpec
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import G1ControlError
 from dimos.robot.unitree.g1.motion_reference import MotionWristRetargeter
@@ -44,8 +45,16 @@ class LearnedMotionStream:
     future lookahead never advances the current-frame retargeting history.
     """
 
-    def __init__(self, path: Path, *, cpu_simulation: bool) -> None:
-        self.planner = SonicMotionPlanner(path, cpu_simulation=cpu_simulation)
+    def __init__(
+        self, path: Path, *, cpu_simulation: bool, planner: SonicPlannerSpec | None = None
+    ) -> None:
+        # A composed tracker submits only an RPC here. Standalone replay can
+        # run the identical model locally without a module graph.
+        self._generate = (
+            planner.plan_locomotion
+            if planner is not None
+            else SonicMotionPlanner(path, cpu_simulation=cpu_simulation).generate
+        )
         self.wrists = MotionWristRetargeter()
         self.preview = MotionWristRetargeter(preview=True)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="g1-reference")
@@ -58,6 +67,8 @@ class LearnedMotionStream:
         self.plan_moving = False
         self.plan: NDArray[np.float64] | None = None
         self.plan_start = 0
+        self.entry_pose: NDArray[np.float64] | None = None
+        self.floor_z = 0.0
         self.frame = 0
         self.requested_at = -100
         self.blend_end = 0
@@ -80,7 +91,7 @@ class LearnedMotionStream:
         context = np.tile(pose, (4, 1))
         for _ in range(2):
             self.executor.submit(
-                self.planner.generate,
+                self._generate,
                 context,
                 mode=0,
                 movement=np.zeros(3),
@@ -98,16 +109,31 @@ class LearnedMotionStream:
         self.epoch += 1
         self.plan = None
 
-    def reset(self, qpos: NDArray[Any]) -> None:
+    def reset(
+        self,
+        qpos: NDArray[Any],
+        *,
+        held: NDArray[np.float64] | None = None,
+        floor_z: float = 0.0,
+    ) -> None:
+        """Start at the measured root with the joint trajectory already being tracked.
+
+        Under load measured joints differ from the reference. Feeding that
+        error back as a new target would apply it twice. The first plan blends
+        from the held pose. Only SONIC uses height relative to the floor.
+        """
         qpos = np.asarray(qpos, dtype=np.float64)
         if qpos.shape != (36,) or not np.isfinite(qpos).all():
             raise ValueError("Reference entry needs one finite G1 root/joint pose")
         if abs(np.linalg.norm(qpos[3:7]) - 1) > 1e-3:
             raise ValueError("Reference entry needs a unit WXYZ root quaternion")
-        self.wrists.reset(qpos[7:])
-        self.preview.reset(qpos[7:])
+        initial = qpos if held is None else held
+        self.wrists.reset(initial[7:])
+        self.preview.reset(initial[7:])
         self.epoch += 1
-        self.plan = np.tile(qpos, (64, 1))
+        self.entry_pose = np.concatenate((qpos[:7], held[7:])) if held is not None else None
+        self.floor_z = floor_z
+        self.plan = np.tile(initial, (64, 1))
         self.plan_start = self.frame = 0
         self.plan_moving = False
         self.requested_at = -100
@@ -206,6 +232,8 @@ class LearnedMotionStream:
         indices = np.arange(count)
         old = self.plan[np.clip(self.frame - self.plan_start + indices, 0, len(self.plan) - 1)]
         new = poses[np.maximum(0, indices - offset)]
+        new[:, 2] += self.floor_z
+        self.entry_pose = None
         # Shortest-arc interpolation as in SONIC's quat_lerp.
         opposite = np.sum(old[:, 3:7] * new[:, 3:7], axis=1) < 0
         new[opposite, 3:7] *= -1
@@ -225,7 +253,12 @@ class LearnedMotionStream:
         if self.future is not None:
             return
         self.job_start = self.frame + _LEAD_FRAMES
-        context = np.asarray([self._sample(self.job_start + i * 50 / 30) for i in range(4)])
+        context = (
+            np.tile(self.entry_pose, (4, 1))
+            if self.entry_pose is not None
+            else np.asarray([self._sample(self.job_start + i * 50 / 30) for i in range(4)])
+        )
+        context[:, 2] -= self.floor_z
         speed = float(np.linalg.norm(self.command[:2]))
         cosine, sine = math.cos(self.heading), math.sin(self.heading)
         vx, vy, _ = self.command
@@ -237,7 +270,7 @@ class LearnedMotionStream:
         self.job_epoch, self.job_time = self.epoch, now
         self.job_moving = bool(self.command.any())
         self.future = self.executor.submit(
-            self.planner.generate,
+            self._generate,
             context,
             mode=1 if speed > 0.05 else 0,
             movement=movement,
