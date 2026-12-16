@@ -23,7 +23,7 @@ from dimos.memory.vis.space.elements import Point
 
 </details>
 
-Open `go2_bigoffice.db` with [SqliteStore](/dimos/memory/store/sqlite.py) and check which streams it contains.
+Open `go2_bigoffice.db` with [SqliteStore](/packages/dimos-core/python/dimos/memory/store/sqlite.py) and check which streams it contains.
 
 ```python title="Python" session=mem
 from dimos.memory.store.sqlite import SqliteStore
@@ -44,7 +44,7 @@ Stream("odom"): 5465 items, 2025-12-26 11:09:08 to 2025-12-26 11:14:00 (292.5s, 
 
 ## Search recorded images by text
 
-The sample includes CLIP image embeddings. [Stream.search](/dimos/memory/stream.py) ranks frames by similarity to the query, not by time.
+The sample includes CLIP image embeddings. [Stream.search](/packages/dimos-core/python/dimos/memory/stream.py) ranks frames by similarity to the query, not by time.
 
 ```python title="Python" session=mem output=none
 from dimos.models.embedding.clip import CLIPModel

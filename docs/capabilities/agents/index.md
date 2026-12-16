@@ -150,7 +150,7 @@ dimos mcp call echo --arg message=hello             # Prints hello
 dimos mcp status                                    # Server status
 ```
 
-With only the demo running, call the same [`echo(self, message: str)`](/dimos/core/demos/stress_test_module.py#L33) skill from Python:
+With only the demo running, call the same [`echo(self, message: str)`](/packages/dimos-core/python/dimos/core/demos/stress_test_module.py#L33) skill from Python:
 
 ```python skip
 from dimos.agents.mcp.mcp_adapter import McpAdapter
