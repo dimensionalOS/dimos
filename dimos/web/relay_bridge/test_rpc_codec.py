@@ -131,6 +131,8 @@ class Robot:
 
     def keyword_only(self, a: int, /, b: int, *, c: int = 3) -> None: ...
 
+    def positional_only(self, a: int = 0, b: int = 1, /) -> None: ...
+
     def unannotated(self, a, b=2) -> None: ...  # type: ignore[no-untyped-def]
 
     def unresolved(self, a: int, b: "NoSuchType | None" = None) -> None: ...  # type: ignore[name-defined]
@@ -367,6 +369,8 @@ def test_positional_only_and_keyword_only_parameters() -> None:
     with pytest.raises(WireError, match="expected at most 2 values"):
         binder(Robot.keyword_only)([1, 2, 3])
     assert binder(Robot.unannotated)({"a": {"any": [1]}}) == ([], {"a": {"any": [1]}})
+    # A default holds the place of a parameter the page left out.
+    assert binder(Robot.positional_only)({"b": 2}) == ([0, 2], {})
 
 
 def test_an_unresolved_annotation_leaves_the_evaluated_ones_alone() -> None:

@@ -790,6 +790,8 @@ def binder(
             if p.name not in arguments:
                 if p.default is inspect.Parameter.empty:
                     raise WireError(f"{path}: missing")
+                if p.kind is inspect.Parameter.POSITIONAL_ONLY:
+                    args.append(p.default)  # holds the place of the values after it
                 continue
             if p.annotation is not inspect.Parameter.empty and p.name not in hints:
                 raise WireError(f"{path}: its type annotation cannot be resolved")
