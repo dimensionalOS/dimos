@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import asyncio
+from concurrent.futures import Future
 import itertools
 from queue import Empty, Queue
 import time
@@ -24,6 +25,21 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.core.transport_factory import make_transport
+
+
+def test_cancelled_spawn_is_normal_but_a_failed_spawn_is_reported(mocker, request):
+    module = Module()
+    request.addfinalizer(module.stop)
+    report = mocker.patch.object(module, "_log_async_handler_exception")
+    cancelled: Future[None] = Future()
+    cancelled.add_done_callback(module._log_async_handler_error)
+    cancelled.cancel()
+    report.assert_not_called()
+    failed: Future[None] = Future()
+    failed.add_done_callback(module._log_async_handler_error)
+    error = ValueError("invalid input")
+    failed.set_exception(error)
+    report.assert_called_once_with(error)
 
 
 class BurstModule(Module):

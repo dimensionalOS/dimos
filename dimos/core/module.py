@@ -841,6 +841,10 @@ class ModuleBase(Configurable, CompositeResource):
         )
 
     def _log_async_handler_error(self, fut: Any) -> None:
+        # run_coroutine_threadsafe returns a concurrent Future. Shutdown
+        # cancellation is a terminal state, not an exception from the handler.
+        if fut.cancelled():
+            return
         try:
             fut.result()
         except BaseException as e:
