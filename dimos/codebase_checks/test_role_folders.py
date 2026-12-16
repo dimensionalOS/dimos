@@ -146,6 +146,15 @@ CASES = [
         id="helpers and types have no role folder",
     ),
     pytest.param("dimos/mapping/test_foo.py", MODULE + SPEC, [], id="a test file"),
+    pytest.param(
+        "dimos/mapping/test_foo.py",
+        BLUEPRINT,
+        [
+            "dimos/mapping/test_foo.py defines the blueprint x outside a blueprints/ folder. "
+            "New blueprints go in dimos/mapping/blueprints/."
+        ],
+        id="a blueprint that a test file adds to the registry",
+    ),
     pytest.param("dimos/core/foo.py", MODULE, [], id="a framework class of core"),
 ]
 
