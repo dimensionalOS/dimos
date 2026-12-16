@@ -154,6 +154,24 @@ docs/
 
 ---
 
+## Where new code goes
+
+A new file goes below a folder named after what it defines. `dimos/<name>/` is the folder of its package, such as `dimos/mapping/`.
+
+| The file defines | It goes in |
+|---|---|
+| A `Module` subclass | `dimos/<name>/modules/` |
+| A blueprint | `dimos/<name>/blueprints/` |
+| A Spec protocol | `dimos/<name>/protocols/` |
+| A CLI command | `dimos/<name>/subcommands/` |
+
+- Most existing files are older than this rule and stay where they are. Do not take their place as the model for a new file.
+- Helpers, algorithms and types have no role folder. A test sits next to its code.
+- `pytest dimos/codebase_checks/test_role_folders.py` fails a new file that breaks the rule. Do not add the file to `role_folders_exceptions.txt`.
+- Details: [role folders](/docs/development/packages.md#role-folders).
+
+---
+
 ## For Coding Agents
 
 If you are a coding agent working on this dimos codebase, our coding agent focused docs are at `docs/coding-agents/index.md`
@@ -212,7 +230,7 @@ if __name__ == "__main__":
     ModuleCoordinator.build(my_blueprint).loop()
 ```
 
-For in-repo DimOS blueprints, expose a module-level variable for `dimos run` to find it and add it to the built-in registry by running `pytest dimos/robot/test_all_blueprints_generation.py`. External packages should not edit the files in `dimos/registry/`; expose runnable blueprints through installed Python package entry points in the `dimos.blueprints` group.
+For in-repo DimOS blueprints, expose a module-level variable in a file below a `blueprints/` folder for `dimos run` to find it and add it to the built-in registry by running `pytest dimos/robot/test_all_blueprints_generation.py`. External packages should not edit the files in `dimos/registry/`; expose runnable blueprints through installed Python package entry points in the `dimos.blueprints` group.
 
 ### GlobalConfig
 
@@ -320,7 +338,7 @@ my_skill_container = MySkillContainer.blueprint()
 To call methods on another module, declare a `Spec` Protocol and annotate an attribute with it. The blueprint injects the matching module at build time — fully typed, no strings, fails at build time (not runtime) if no match is found.
 
 ```python
-# my_module_spec.py
+# protocols/navigator_spec.py
 from typing import Protocol
 from dimos.spec.utils import Spec
 
@@ -328,7 +346,7 @@ class NavigatorSpec(Spec, Protocol):
     def set_goal(self, goal: PoseStamped) -> bool: ...
     def cancel_goal(self) -> bool: ...
 
-# my_skill_container.py
+# modules/my_skill_container.py
 class MySkillContainer(Module):
     _navigator: NavigatorSpec   # injected by blueprint at build time
 
@@ -343,7 +361,7 @@ If multiple modules match the spec, use `.remappings()` to resolve. Source: `pac
 
 ### Adding a New Skill
 
-1. Pick the right container (robot-specific or `dimos/agents/skills/`).
+1. Pick the right container (robot-specific or `dimos/agents/skills/`). A new container is a module, so its file goes below a `modules/` folder.
 2. `@skill` + mandatory docstring + type annotations on all params.
 3. If it needs another module's RPC, use the Spec pattern.
 4. Return a descriptive `str`, or a `SkillResult`.

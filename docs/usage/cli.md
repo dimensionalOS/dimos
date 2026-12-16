@@ -142,7 +142,9 @@ When `--daemon` is used, the process:
 #### Adding a New Blueprint
 
 For an in-repository dimOS blueprint, define a module-level `Blueprint` or
-`MetaBlueprint` variable and regenerate the built-in registry:
+`MetaBlueprint` variable in a file below a `blueprints/` folder, its
+[role folder](/docs/development/packages.md#role-folders), and regenerate the built-in
+registry:
 
 ```bash
 pytest dimos/robot/test_all_blueprints_generation.py
