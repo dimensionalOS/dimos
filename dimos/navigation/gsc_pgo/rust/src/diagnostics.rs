@@ -49,7 +49,7 @@ pub struct ClosureCandidateDiag {
     pub pressure: f64,
     /// Odometry error estimate at search start, as ratios to the reported variances (xy, z, yaw, roll/pitch).
     pub learned_odometry_error_estimate: [f64; 4],
-    /// The same as the uninformative gate measures the graph with (`GscPgo::odometry_error_estimate`, the stated odometry error estimate).
+    /// The same as the uninformative gate measures the graph with: always 1 (the stated odometry error estimate, unscaled).
     pub odometry_error_estimate_gate: [f64; 4],
     /// Source keyframe's offset from where the graph put it, vs the target, world axes (m), and its graph covariance (m²); NaN before ICP.
     pub innovation: Vec3,
@@ -420,7 +420,6 @@ impl GscPgo {
         // a search that ended before its proposal was built never saw the noise scales
         if diag.target_id < 0 {
             diag.learned_odometry_error_estimate = self.learned_odometry_error_estimate();
-            diag.odometry_error_estimate_gate = self.odometry_error_estimate();
         } else {
             let (source, target) = (diag.source_id, diag.target_id as usize);
             let proposed = if diag.scan_context_best.is_finite() {

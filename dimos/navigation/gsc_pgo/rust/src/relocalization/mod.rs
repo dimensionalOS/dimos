@@ -593,7 +593,6 @@ impl GscPgo {
         );
         let snapshot = self.overlap_snapshot();
         let inputs = snapshot.inputs();
-        let estimate = self.odometry_error_estimate();
         let step = crate::solve::edges::mean_step_variances(&self.key_poses, &self.config);
         let models = std::cell::RefCell::new(std::collections::HashMap::new());
         let drift = |a: usize, b: usize| -> (f64, Mat3) {
@@ -604,7 +603,7 @@ impl GscPgo {
                 .or_insert_with(|| inputs.overlap_model(newer))
                 .as_ref()
                 .map(|model| model.relative(older));
-            live_drift_of(newer - older, &step, &estimate, position)
+            live_drift_of(newer - older, &step, position)
         };
         let judged = std::cell::RefCell::new(std::collections::HashMap::new());
         let consistent = |a: usize, b: usize| -> bool {
@@ -925,14 +924,13 @@ impl GscPgo {
     /// The live odometry's uncertainty between keyframes `a` and `b`: (yaw variance, position covariance m²).
     pub(crate) fn live_drift(&self, a: usize, b: usize) -> (f64, Mat3) {
         let (newer, older) = (a.max(b), a.min(b));
-        let estimate = self.odometry_error_estimate();
         let step = crate::solve::edges::mean_step_variances(&self.key_poses, &self.config);
         let snapshot = self.overlap_snapshot();
         let position = snapshot
             .inputs()
             .overlap_model(newer)
             .map(|model| model.relative(older));
-        live_drift_of(newer - older, &step, &estimate, position)
+        live_drift_of(newer - older, &step, position)
     }
 
     /// ICP of live keyframe `query` onto premap keyframe `target`'s submap (in its frame), through the live search's gates.
@@ -1289,18 +1287,13 @@ pub(crate) struct PremapSolveInputs {
 }
 
 /// The live odometry's (yaw variance, position covariance) over `steps` keyframes: the overlap model's, else the mean step's.
-fn live_drift_of(
-    steps: usize,
-    step: &[f64; 4],
-    estimate: &[f64; 4],
-    position: Option<Mat3>,
-) -> (f64, Mat3) {
+fn live_drift_of(steps: usize, step: &[f64; 4], position: Option<Mat3>) -> (f64, Mat3) {
     let steps = steps as f64;
     let position = position.unwrap_or_else(|| {
-        let xy = steps * step[0] * estimate[0];
+        let xy = steps * step[0];
         [[xy, 0.0, 0.0], [0.0, xy, 0.0], [0.0, 0.0, xy]]
     });
-    (steps * step[2] * estimate[2], position)
+    (steps * step[2], position)
 }
 
 /// x, y, z, yaw of a placement.

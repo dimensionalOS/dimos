@@ -53,14 +53,21 @@ fn quadratic_inverse(m: &Mat3, v: &Vec3) -> f64 {
 }
 
 /// Prefix sums over odometry steps (translation T, rotation A, A S(q)^T, S(q) A S(q)^T) so any lever-arm sum is O(1).
+/// `scale`: each source's variances times these (xy, z, yaw, roll/pitch ratios); None = the stated estimate.
 pub(crate) fn odometry_error_estimate_sums(
     key_poses: &KeyFrames,
     config: &Config,
-    noise: [f64; 4],
+    scale: Option<[f64; 4]>,
 ) -> Vec<Sums> {
     let zero = [[0.0; 3]; 3];
     let mut sums = vec![[zero; 4]];
-    for edge in odometry_edges(key_poses, config, noise) {
+    for mut edge in odometry_edges(key_poses, config) {
+        if let Some(scale) = scale {
+            // `Edge` order: tilt, tilt, yaw, xy, xy, z
+            for (variance, source) in edge.variances.iter_mut().zip([3, 3, 2, 0, 0, 1]) {
+                *variance *= scale[source];
+            }
+        }
         let (from, to) = (&key_poses.get(edge.from), &key_poses.get(edge.to));
         let world = |rotation: &Mat3, variances: [f64; 3]| -> Mat3 {
             let scaled: Mat3 =
@@ -180,7 +187,6 @@ pub(crate) struct OverlapInputs<'a> {
     pub(crate) key_poses: &'a KeyFrames,
     pub(crate) config: &'a Config,
     pub(crate) keyframe_reach: (f64, usize),
-    pub(crate) error_estimate: [f64; 4],
     pub(crate) solved_relative_covariance: Option<(usize, &'a [Mat3])>,
 }
 
@@ -190,7 +196,6 @@ pub(crate) struct OverlapSnapshot {
     key_poses: KeyFrames,
     config: Config,
     keyframe_reach: (f64, usize),
-    error_estimate: [f64; 4],
     solved_relative_covariance: Option<(usize, std::sync::Arc<Vec<Mat3>>)>,
     committed_closures: crate::store::Closures,
 }
@@ -201,7 +206,6 @@ impl OverlapSnapshot {
             key_poses: &self.key_poses,
             config: &self.config,
             keyframe_reach: self.keyframe_reach,
-            error_estimate: self.error_estimate,
             solved_relative_covariance: self
                 .solved_relative_covariance
                 .as_ref()
@@ -221,7 +225,6 @@ impl GscPgo {
             key_poses: self.key_poses.clone(),
             config: self.config.clone(),
             keyframe_reach: self.keyframe_reach,
-            error_estimate: self.odometry_error_estimate(),
             solved_relative_covariance: self.solved_relative_covariance.clone(),
             committed_closures: self.committed_closures.clone(),
         }
@@ -241,7 +244,7 @@ impl<'a> OverlapInputs<'a> {
             return None;
         }
         let newest = self.key_poses.position(reference);
-        let sums = odometry_error_estimate_sums(self.key_poses, self.config, self.error_estimate);
+        let sums = odometry_error_estimate_sums(self.key_poses, self.config, None);
         let (solved_tip, solved) = match self.solved_relative_covariance {
             Some((tip, covariance)) if tip <= reference => (tip, covariance),
             _ => (0, &[] as &[Mat3]),

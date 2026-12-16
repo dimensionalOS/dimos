@@ -238,13 +238,11 @@ impl GscPgo {
             .copied()
             .unwrap_or(mat3::identity());
         // its error estimate as an odometry edge's
-        let stated = crate::solve::edges::motion_variances(
+        let [xy, z, yaw, tilt_variance] = crate::solve::edges::motion_variances(
             &self.config,
             mat3::norm(&translation),
             mat3::angular_distance(&keyframe_rotation, &rotation_at),
         );
-        let factor = self.odometry_error_estimate();
-        let [xy, z, yaw, tilt_variance]: [f64; 4] = std::array::from_fn(|c| stated[c] * factor[c]);
         Some(KeyframeGap {
             keyframe,
             rotation: mat3::mat_mul(&back, &rotation_at),
@@ -450,7 +448,7 @@ impl GscPgo {
                     crate::loop_overlap::odometry_error_estimate_sums(
                         &self.key_poses,
                         &self.config,
-                        self.odometry_error_estimate(),
+                        None,
                     )
                 });
                 for (a, b) in (0..seen.len()).flat_map(|a| (a + 1..seen.len()).map(move |b| (a, b)))

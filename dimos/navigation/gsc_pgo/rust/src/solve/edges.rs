@@ -178,14 +178,13 @@ pub(crate) fn mean_step_variances(key_poses: &KeyFrames, config: &Config) -> [f6
     sum.map(|s| s / (key_poses.len() - 1) as f64)
 }
 
-/// The odometry as pose-graph edges: each step's `step_variances` times `noise` (xy, z, yaw, roll/pitch ratios).
-pub(crate) fn odometry_edges(key_poses: &KeyFrames, config: &Config, noise: [f64; 4]) -> Vec<Edge> {
+/// The odometry as pose-graph edges, each at its step's `step_variances`.
+pub(crate) fn odometry_edges(key_poses: &KeyFrames, config: &Config) -> Vec<Edge> {
     (1..key_poses.len())
         .map(|k| (k - 1, [key_poses.fixed(k - 1), key_poses.fixed(k)]))
         .map(|(i, pair)| {
             let back = mat3::transpose(&pair[0].rotation_local);
-            let step = step_variances(config, pair[0], pair[1]);
-            let [xy, z, yaw, tilt]: [f64; 4] = std::array::from_fn(|c| step[c] * noise[c]);
+            let [xy, z, yaw, tilt] = step_variances(config, pair[0], pair[1]);
             Edge {
                 from: i,
                 to: i + 1,

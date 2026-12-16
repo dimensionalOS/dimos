@@ -52,10 +52,9 @@ pub struct ClosureSearch {
     pub(crate) look_alikes: crate::candidates::place_matches::LookAlikeMatches,
     /// Every closure the solve has judged: its yank_stdevs when committed, and whether the solve kept it.
     pub(crate) judged_yanks: Vec<(f64, bool)>,
-    /// Snapshots the search's setup (`prepare`) reads: committed closures, keyframe reach, odometry error estimate, solved relative covariances.
+    /// Snapshots the search's setup (`prepare`) reads: committed closures, keyframe reach, solved relative covariances.
     pub(crate) closures: crate::store::Closures,
     pub(crate) keyframe_reach: (f64, usize),
-    pub(crate) error_estimate: [f64; 4],
     pub(crate) solved_relative_covariance: Option<(usize, Arc<Vec<Mat3>>)>,
     /// The ICP cache the search's cloud computations go through (`icp_cache`), if any.
     pub(crate) icp_cache: Option<Arc<dyn crate::closure_check::alignment_memo::AlignmentCache>>,
@@ -186,7 +185,6 @@ impl ClosureSearch {
             key_poses: &self.key_poses,
             config: &self.config,
             keyframe_reach: self.keyframe_reach,
-            error_estimate: self.error_estimate,
             solved_relative_covariance: self
                 .solved_relative_covariance
                 .as_ref()
@@ -212,7 +210,6 @@ impl ClosureSearch {
             key_poses: &self.key_poses,
             config: &self.config,
             keyframe_reach: self.keyframe_reach,
-            error_estimate: self.error_estimate,
             solved_relative_covariance: self
                 .solved_relative_covariance
                 .as_ref()
@@ -527,7 +524,6 @@ impl GscPgo {
         let mut diag = diag;
         diag.pressure = self.look_alike_pressure();
         diag.learned_odometry_error_estimate = self.learned_odometry_error_estimate();
-        diag.odometry_error_estimate_gate = self.odometry_error_estimate();
         let source_position = self.key_poses.position(diag.source_id);
         let target_position = self.key_poses.position(target_idx);
         // ICP seeds the source at the target's position turned by the candidate's yaw (after long drift its own position wouldn't overlap)
@@ -569,7 +565,6 @@ impl GscPgo {
             kept_closures: Vec::new(),
             closures: self.committed_closures.clone(),
             keyframe_reach: self.keyframe_reach,
-            error_estimate: self.odometry_error_estimate(),
             solved_relative_covariance: self.solved_relative_covariance.clone(),
             diag,
             target_idx,

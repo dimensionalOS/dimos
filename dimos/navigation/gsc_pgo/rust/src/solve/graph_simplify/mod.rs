@@ -111,12 +111,9 @@ pub struct FoldedEdge {
 }
 
 impl FoldedEdge {
-    /// As a solve edge, its variances the reported odometry's over its distance and turn times `noise`.
-    pub fn edge(&self, config: &Config, noise: [f64; 4]) -> Edge {
-        let [xy, z, yaw, tilt]: [f64; 4] = {
-            let v = motion_variances(config, self.distance, self.turn);
-            std::array::from_fn(|c| v[c] * noise[c])
-        };
+    /// As a solve edge, its variances the reported odometry's over its distance and turn.
+    pub fn edge(&self, config: &Config) -> Edge {
+        let [xy, z, yaw, tilt] = motion_variances(config, self.distance, self.turn);
         let mut variances = [tilt, tilt, yaw, xy, xy, z];
         add_offset_variances(&mut variances, config, self.anchored_ends);
         Edge {

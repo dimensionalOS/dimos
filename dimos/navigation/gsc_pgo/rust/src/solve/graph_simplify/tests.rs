@@ -167,11 +167,11 @@ fn folded_edge_equals_the_chained_steps(chain_odometry: Option<f64>) {
         }
     }
     assert_eq!(simplify.edges.len(), 1);
-    let steps = odometry_edges(&key_poses, &config, [1.0; 4]);
+    let steps = odometry_edges(&key_poses, &config);
     let chained = steps[..3].iter().fold(identity(), |pose, e| {
         compose(&pose, &(e.rotation, e.translation))
     });
-    let folded = simplify.edges[0].edge(&config, [1.0; 4]);
+    let folded = simplify.edges[0].edge(&config);
     assert_eq!((folded.from, folded.to), (0, 1));
     assert!(close(&(folded.rotation, folded.translation), &chained));
     for axis in 0..6 {

@@ -671,17 +671,4 @@ mod config_tests {
             assert!(config.validate().is_err(), "{fail} {pass}");
         }
     }
-
-    /// The learned odometry error estimate is only logged: the solve and the gates use the stated one.
-    #[test]
-    fn the_solve_and_gates_use_the_stated_odometry_error_estimate() {
-        let config = Config {
-            learned_odometry_error_estimate_from_closures: true,
-            ..Config::default()
-        };
-        assert_eq!(
-            crate::state::GscPgo::new(config).odometry_error_estimate(),
-            [1.0; 4]
-        );
-    }
 }

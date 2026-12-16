@@ -67,11 +67,6 @@ impl GscPgo {
             .per_source()
     }
 
-    /// Factor on each odometry variance everything uses: always 1 (the stated estimate; the learned one is only logged).
-    pub fn odometry_error_estimate(&self) -> [f64; 4] {
-        [1.0; 4]
-    }
-
     /// The learned odometry error estimate (`learned_odometry_error_estimate_from_closures`), as factors on the stated variances; logged, never used.
     pub fn learned_odometry_error_estimate(&self) -> [f64; 4] {
         self.learned_odometry_error_estimate_ln.map(f64::exp)

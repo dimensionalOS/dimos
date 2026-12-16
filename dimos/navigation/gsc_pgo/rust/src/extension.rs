@@ -535,11 +535,8 @@ impl ClosureSearch {
         let mut ratios = vec![first_ratio];
         // consecutive alignments' agreement at the source adds up into `agreement` (nats; -inf once a cloud did not fit)
         let source_position = positions[cur_idx];
-        let sums = crate::loop_overlap::odometry_error_estimate_sums(
-            &self.key_poses,
-            &self.config,
-            self.error_estimate,
-        );
+        let sums =
+            crate::loop_overlap::odometry_error_estimate_sums(&self.key_poses, &self.config, None);
         let single_floor = quantization_floor(
             self.single_fit_target_grid(),
             self.config.submap_resolution,

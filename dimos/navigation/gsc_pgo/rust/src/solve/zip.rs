@@ -182,12 +182,11 @@ impl GscPgo {
             to: node(e.to),
             ..e
         };
-        let odometry: Vec<Edge> =
-            odometry_edges(&self.key_poses, config, self.odometry_error_estimate())
-                .into_iter()
-                .filter(|e| e.from >= start)
-                .map(shift)
-                .collect();
+        let odometry: Vec<Edge> = odometry_edges(&self.key_poses, config)
+            .into_iter()
+            .filter(|e| e.from >= start)
+            .map(shift)
+            .collect();
         let closures: Vec<Edge> =
             closure_edges(inside.iter().map(|&i| self.committed_closures.get(i)))
                 .into_iter()

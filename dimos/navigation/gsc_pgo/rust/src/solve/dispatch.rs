@@ -266,13 +266,12 @@ impl GscPgo {
             ));
         }
         // every odometry edge and closure has an end past keyframe 0, so all of them are in
-        let solve_error_estimate = self.odometry_error_estimate();
         let (odometry, priors, sightings, landmark_ids) = if simplified {
             let odometry = self
                 .simplify
                 .odometry(&self.key_poses, n)
                 .iter()
-                .map(|e| e.edge(config, solve_error_estimate))
+                .map(|e| e.edge(config))
                 .collect();
             // a prior on a removed keyframe moves to its node, its lever carried through the offset
             let priors = self
@@ -305,7 +304,7 @@ impl GscPgo {
         } else {
             let (sightings, landmark_ids) = (consistent_sightings, consistent_landmark_ids);
             (
-                odometry_edges(&self.key_poses, config, solve_error_estimate),
+                odometry_edges(&self.key_poses, config),
                 self.position_priors(),
                 sightings,
                 landmark_ids,

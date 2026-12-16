@@ -95,7 +95,7 @@ impl ClosureSearch {
             crate::loop_overlap::odometry_error_estimate_sums(
                 &self.key_poses,
                 &self.config,
-                diag.learned_odometry_error_estimate,
+                Some(diag.learned_odometry_error_estimate),
             )
         });
         let (places, checks) = self.count_places(cap, diag.source_id, sums);

@@ -72,8 +72,7 @@ impl ClosureSearch {
             };
 
         // uninformative gate: when the graph is already surer of the two ends' relative position than ICP's fitness, the closure adds nothing
-        let gate_error_estimate = diag.odometry_error_estimate_gate;
-        let odometry_step = self.mean_step_xy_variance * gate_error_estimate[0];
+        let odometry_step = self.mean_step_xy_variance;
         let step = |a: usize, b: usize| a.abs_diff(b) as f64 * odometry_step;
         let by_graph = diag
             .innovation_covariance
