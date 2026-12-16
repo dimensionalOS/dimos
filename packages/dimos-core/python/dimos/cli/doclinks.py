@@ -514,8 +514,9 @@ def process_markdown(
                 changes.append(f"  {link_text}: {raw_link} -> {new_link}")
             return result
 
-        # Target doesn't exist — try fallback search
-        resolved, candidates = _search_fallback(link_path, raw_link)
+        # Target doesn't exist — try fallback search. Compare the candidates with the path
+        # from the root: the raw link may start with ../ and end with a fragment.
+        resolved, candidates = _search_fallback(link_path, rel_to_root.as_posix())
         if resolved is not None:
             new_link = generate_link(
                 resolved, root, doc_path, link_mode, github_url, github_ref, fragment
