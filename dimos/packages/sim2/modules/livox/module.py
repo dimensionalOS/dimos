@@ -72,7 +72,7 @@ class LivoxSimConfig(NativeModuleConfig, SimSensorConfig):
         return root if self.imu_link is None else f"{root}/{self.imu_link}"
 
     def to_config_dict(self) -> dict[str, Any]:
-        """The native lidar's config: the rates and tolerances, and the lidar's pattern tables and return model as the Python lidar holds them."""
+        """The native lidar's config: the rates and tolerances, and the lidar's pattern tables, return model, first point and lens height, read from its SimLidar."""
         lidar = self.sim_lidar()
         returns = lidar.returns
         return {

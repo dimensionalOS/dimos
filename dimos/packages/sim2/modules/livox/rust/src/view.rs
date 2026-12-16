@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The compiled world posed from the world's observations, as MujocoView poses it: each robot's root and each object from its body state, each joint from its joint state, then MuJoCo's forward kinematics; and what a sensor at a frame of it sees past.
+//! The compiled world posed from the world's observations: each robot's root and each object from its body state, each joint from its joint state, then MuJoCo's forward kinematics; and what a sensor at a frame of it sees past.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -221,7 +221,7 @@ impl View {
         }
     }
 
-    /// A frame's world position and its rotation, as MujocoView.pose (a site's quaternion from its matrix).
+    /// A frame's world position and its rotation (a site's quaternion from its matrix, mju_mat2Quat).
     pub fn pose(&self, frame: Frame) -> (Vec3, Quat) {
         match frame {
             Frame::Body(body) => (self.xpos[body], self.xquat[body]),

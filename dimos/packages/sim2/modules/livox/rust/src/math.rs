@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Rotations as MuJoCo's engine computes them (mju_mulQuat, mju_quat2Mat, ...), so a pose posed here is the one MujocoView posed, and as scipy's Rotation turns a quaternion into a matrix.
+//! Rotations with MuJoCo's engine's arithmetic (mju_mulQuat, mju_quat2Mat, ...), and scipy's Rotation's quaternion-to-matrix.
 
 pub type Vec3 = [f64; 3];
 /// w, x, y, z.

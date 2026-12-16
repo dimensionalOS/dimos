@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A mirror of the world from its WorldObservations, as Python's WorldMirror keeps one (protocols/sim.py).
+//! A mirror of the world from its WorldObservations: each entity's path, CBOR values, body state and joint state.
 
 use std::collections::{BTreeMap, HashMap};
 

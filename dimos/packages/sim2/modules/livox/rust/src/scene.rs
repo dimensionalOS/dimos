@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The ray scene of a view's compiled world, as RayScene builds it from MuJoCo's: the static boxes and meshes in one BVH, each moving body's in its own frame, planes and rounded geoms apart; and where the view poses each moving part.
+//! The ray scene of a view's compiled world: the static boxes and meshes in one BVH, each moving body's in its own frame, planes and rounded geoms apart; and where the view poses each moving part.
 
 use std::collections::{BTreeMap, BTreeSet};
 

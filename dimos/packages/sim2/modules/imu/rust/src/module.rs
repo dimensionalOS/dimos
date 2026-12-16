@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn angles_are_scipy_s_extrinsic_xyz_in_degrees() {
-        // Rotation.from_euler("xyz", [30, -20, 10], degrees=True).as_quat(), what the Python twin turned back into angles.
+        // Rotation.from_euler("xyz", [30, -20, 10], degrees=True).as_quat(), which reads back as those angles.
         let q =
             UnitQuaternion::from_euler_angles(FRAC_PI_6, -20f64.to_radians(), 10f64.to_radians());
         let imu = Imu {

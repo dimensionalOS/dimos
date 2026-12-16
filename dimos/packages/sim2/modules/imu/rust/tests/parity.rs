@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The twin against the MuJoCo-view SimImu it replaced, on one scripted motion of the toy dog (fixtures/mujoco_view_imu.json, recorded from that SimImu before it was removed, with the world's frame_on_body of its IMU).
+//! The twin's readings on one scripted motion of the toy dog against fixtures/mujoco_view_imu.json: a MuJoCo view's readings of the same motion, with the world's frame_on_body of its IMU.
 
 use ciborium::Value;
 use dimos_module::serde_json::{self, Value as Json};
@@ -115,7 +115,7 @@ fn it_reads_what_the_mujoco_view_did_but_its_accelerometer_is_not_a_step_late() 
         // The same turn whichever sign its quaternion has.
         let dot = o.x * q[0] + o.y * q[1] + o.z * q[2] + o.w * q[3];
         worst_turn = worst_turn.max(1.0 - dot.abs());
-        // The view's first reading had no earlier velocity to difference, so it read gravity alone.
+        // The fixture's first reading is gravity alone: it has no earlier velocity to difference.
         if !first {
             worst_accel = (0..3).fold(worst_accel, |w, i| w.max((accel[i] - a[i]).abs()));
         }
@@ -125,6 +125,6 @@ fn it_reads_what_the_mujoco_view_did_but_its_accelerometer_is_not_a_step_late() 
     );
     assert!(worst_gyro < 1e-6, "gyro off by {worst_gyro}");
     assert!(worst_turn < 1e-9, "orientation off by {worst_turn}");
-    // The view differenced the velocity over the last 5 ms, a half step behind this instant's acceleration: the angular acceleration times it, at most ALPHA*dt*|lever|-sized terms.
+    // The fixture's accelerometer is the velocity differenced over 5 ms, centred a half step before the twin's instant: the two agree within ALPHA*dt*|lever|-sized terms.
     assert!(worst_accel < 2e-2, "accelerometer off by {worst_accel}");
 }

@@ -204,7 +204,7 @@ def test_a_world_off_wall_time_gets_nothing_sent(livox: Any) -> None:
 
 
 def test_each_noiseless_sweep_is_the_one_the_python_twin_cast() -> None:
-    """The native sweep against MujocoView and SimLidar (the Python twin it replaced) on the same frames, the neck turning so the head the lidar rides moves on a joint; noiseless, as SimLidar draws its dropout and noise from numpy."""
+    """Each noiseless native sweep is the cloud MujocoView and SimLidar cast from the same frames, the neck turning so the head the lidar rides moves on a joint; noiseless, since SimLidar draws its dropout and noise from numpy."""
     import dataclasses
 
     from dimos.packages.sim2.modules.livox.module import LivoxSim, LivoxSimConfig

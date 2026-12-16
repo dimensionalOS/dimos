@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Clouds and IMU readings as the Python sensors encode them (PointCloud2.from_numpy, Imu), stamped with world time.
+//! Clouds and IMU readings in the layout PointCloud2.lcm_encode and Imu write, stamped with world time.
 
 use dimos_module::lcm_msgs::geometry_msgs::{Quaternion, Vector3};
 use dimos_module::lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
@@ -49,7 +49,7 @@ pub fn cloud(frame_id: &str, seconds: f64, points: &[[f32; 3]], extra_u32: &[&st
         .enumerate()
         .map(|(i, name)| field(name, FIELD * i, PointField::FLOAT32 as i32))
         .collect();
-    // An empty cloud carries only the base fields, as Python's does.
+    // An empty cloud carries only the base fields.
     if !points.is_empty() {
         fields.extend(
             extra_u32
