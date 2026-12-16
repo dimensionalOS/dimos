@@ -2,7 +2,7 @@
 
 Install dimOS with the [official installer](/docs/installation/index.md). It provisions Python and system dependencies for the supported installation paths.
 
-Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3.12, 3.13 and 3.14.
+The `main` branch supports Python 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3.12, 3.13 and 3.14. For dimOS 0.0.16.post1, use 3.10 through 3.12 with the same minimum patch versions.
 
 ## Hardware
 
@@ -16,7 +16,10 @@ Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3
 
 > GPU is optional for basic robot control. Required for perception, VLMs, and AI features.
 
-For `ROSTransport`, use Ubuntu 26.04 with ROS 2 Lyrical. Its packaged `rclpy` extension targets CPython 3.14, the version the dimOS installer provisions. On Ubuntu 24.04, ROS 2 Jazzy's `rclpy` targets CPython 3.12, so create the environment with that version there (`uv venv --python 3.12`). See the [ROS 2 guidance on Python binary compatibility](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst).
+For [`ROSTransport`](/docs/usage/transports/index.md#using-transports-with-blueprints), match the dimOS interpreter to the [Python version used by ROS 2](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst). The packaged `rclpy` extension depends on it. On Ubuntu outside Nix, the [installer](/docs/installation/index.md#choose-a-mode) defaults to Python 3.12 in library mode and 3.14 in developer mode.
+
+- **Ubuntu 24.04 / Jazzy:** use CPython 3.12, including for source checkouts. For manual setup, use `uv venv --python 3.12`.
+- **Ubuntu 26.04 / Lyrical:** use CPython 3.14 with a checkout of `main`. The published dimOS 0.0.16.post1 package requires Python below 3.13.
 
 ## Tested Configurations
 
@@ -56,7 +59,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 | `cuda` | GPU inference and mesh generation | onnxruntime-gpu, warp-lang | **Yes** |
 | `cpu` | CPU inference backend | onnxruntime | No |
 | `misc` | Extra models, embeddings, hardware SDKs | edgetam, timm, xarm-sdk | Varies |
-| `base` | Standard stack (agents + web + viz) | langchain, fastapi, rerun-sdk | No |
+| `base` | Standard stack (agents + web + perception + visualization) | langchain, fastapi, rerun-sdk | Varies |
 | `dds` | DDS transport (CycloneDDS) | cyclonedds | No |
 | `yolo` | YOLO detectors. Opt-in, see below | ultralytics, lap, clip-anytorch | Optional |
 
