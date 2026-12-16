@@ -244,7 +244,7 @@ def blueprint_source(name: str) -> dict[str, Any]:
         path, _, attribute = all_modules[name].rpartition(".")
         line = re.compile(rf"class\s+{re.escape(attribute)}\b")
     else:
-        path, _, attribute = all_blueprints.get(name, "").partition(":")
+        path, _, attribute = (all_blueprints.get(name) or entry_point_target(name)).partition(":")
         line = re.compile(rf"{re.escape(attribute)}\s*(:|=(?!=))")
     try:
         spec = importlib.util.find_spec(path) if path else None
@@ -722,28 +722,54 @@ def module_config(name: str) -> dict[str, Any]:
     return {"name": registry, "class": type_name(cls), "args": module_args(cls)}
 
 
-def unregistered_external_names() -> list[str]:
-    """Installed entry-point blueprints, less those the in-repo registry already names (a dimos/packages one is both m20 and dimos-m20.m20)."""
+def entry_point_names() -> dict[str, list[str]]:
+    """Installed entry-point blueprints by the name people run, each with the registry names it also has ({dimos-m20.m20: [m20]}); a module's entry point is left out, the registry lists it."""
     from dimos.robot.all_blueprints import all_blueprints, all_modules
     from dimos.robot.external_blueprints import list_external_blueprints
 
-    registered = {
-        ref.replace(":", ".") for ref in [*all_blueprints.values(), *all_modules.values()]
-    }
-    return [
-        entry.qualified_name
+    registered: dict[str, list[str]] = {}
+    for name, ref in all_blueprints.items():
+        registered.setdefault(ref.replace(":", "."), []).append(name)
+    modules = {ref.replace(":", ".") for ref in all_modules.values()}
+    return {
+        entry.qualified_name: registered.get(entry.target.replace(":", "."), [])
         for entry in list_external_blueprints()
-        if entry.target.replace(":", ".") not in registered
-    ]
+        if entry.target.replace(":", ".") not in modules
+    }
+
+
+def entry_point_target(name: str) -> str:
+    """An installed entry-point blueprint's module:attribute ("" for any other name)."""
+    from dimos.robot.external_blueprints import list_external_blueprints
+
+    return next(
+        (entry.target for entry in list_external_blueprints() if entry.qualified_name == name), ""
+    )
+
+
+def unregistered_external_names() -> list[str]:
+    """Installed entry-point blueprints the in-repo registry doesn't also name."""
+    return [name for name, aliases in entry_point_names().items() if not aliases]
 
 
 def blueprint_list() -> dict[str, Any]:
+    """Every blueprint once: a dimos/packages one, in the registry too, by its entry-point name with its registry name as an alias."""
     from dimos.robot.all_blueprints import all_blueprints
 
-    builtin = sorted(all_blueprints)
+    external = entry_point_names()
+    aliased = {alias for aliases in external.values() for alias in aliases}
+    builtin = [{"name": name, "kind": "builtin", "aliases": []} for name in all_blueprints]
+    builtin = [entry for entry in builtin if entry["name"] not in aliased] + [
+        {"name": name, "kind": "builtin", "aliases": aliases}
+        for name, aliases in external.items()
+        if aliases
+    ]
     return {
-        "blueprints": [{"name": name, "kind": "builtin"} for name in builtin]
-        + [{"name": name, "kind": "external"} for name in unregistered_external_names()]
+        "blueprints": sorted(builtin, key=lambda entry: entry["name"])
+        + [
+            {"name": name, "kind": "external", "aliases": []}
+            for name in unregistered_external_names()
+        ]
     }
 
 
@@ -799,9 +825,11 @@ def scan(request: Any) -> dict[str, Any]:
     known = set(request.get("known") or [])
     names = request.get("blueprints")
     if names is None:
-        names = sorted(all_blueprints) + unregistered_external_names()
+        names = [entry["name"] for entry in blueprint_list()["blueprints"]]
         emit({"kind": "names", "blueprints": names, "modules": sorted(all_modules)})
     per_file = Counter(path.split(":")[0] for path in all_blueprints.values())
+    # a dimos/packages blueprint is read through its registry name (dimos-m20.m20 -> m20)
+    registry_name = {name: aliases[0] for name, aliases in entry_point_names().items() if aliases}
 
     def seen(name: str, cls: Any) -> None:
         if type_name(cls) not in known:
@@ -813,7 +841,7 @@ def scan(request: Any) -> dict[str, Any]:
 
     for name in names:
         emit({"kind": "start", "name": name})
-        ref = all_blueprints.get(name)
+        ref = all_blueprints.get(registry_name.get(name, name))
         record: dict[str, Any] = {
             "kind": "blueprint",
             "name": name,
@@ -821,7 +849,11 @@ def scan(request: Any) -> dict[str, Any]:
             "builtin": ref is not None,
         }
         try:
-            composed = load_blueprint(name) if ref is not None else get_by_name(name)
+            composed = (
+                load_blueprint(registry_name.get(name, name))
+                if ref is not None
+                else get_by_name(name)
+            )
             blueprint = solid_blueprint(composed)
             tree = choices.describe(name, composed)
             file = ref.split(":")[0] if ref else None

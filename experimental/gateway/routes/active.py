@@ -68,6 +68,7 @@ def known_names(state: State) -> set[str] | None:
     if cache.get("fingerprint") != state.scanner.current_fingerprint():
         return None
     names = {str(entry["name"]) for entry in state.listed}
+    names.update(str(alias) for entry in state.listed for alias in entry.get("aliases") or [])
     # every registered module, including one whose import failed or timed out in the scan (a launch may still run it)
     names.update(str(name) for name in (cache.get("names") or {}).get("modules") or [])
     for record in catalog.modules(cache):
@@ -85,8 +86,14 @@ def check_known(state: State, name: str) -> None:
     raise ApiError(404, f"no blueprint or module {name}{hint}")
 
 
+def listed_name(state: State, name: str) -> str:
+    """A blueprint's alias launches it by its listed name (m20 runs as dimos-m20.m20), so the run carries the catalog's name."""
+    return catalog.canonical_name(state.listed or [], name)
+
+
 async def started(state: State, name: str, config: LaunchConfig) -> dict[str, Any]:
     await asyncio.to_thread(check_known, state, name)
+    name = listed_name(state, name)
     launch = await asyncio.to_thread(launches.start, state.dimos_dir, name, config)
     # the run reads its code now, so the graph and config read it again too
     state.cache.forget_name(name)
@@ -135,13 +142,18 @@ async def exec_run(state: GatewayState, request: ExecRequest) -> dict[str, Any]:
     return await started(state, check_name(name), LaunchConfig(args=rest, exact=True))
 
 
+def prepared(state: State, request: LaunchRequest) -> tuple[str, LaunchConfig]:
+    name, config = request.prepared()
+    return listed_name(state, name), config
+
+
 @router.post("/relaunch", response_model=responses.Launch)
 async def relaunch(state: GatewayState, request: LaunchRequest | None = None) -> dict[str, Any]:
     launch = await asyncio.to_thread(
         launches.relaunch,
         state.dimos_dir,
         partial(check_known, state),
-        request.prepared() if request is not None else None,
+        prepared(state, request) if request is not None else None,
     )
     if launch.get("blueprint"):
         state.cache.forget_name(str(launch["blueprint"]))

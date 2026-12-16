@@ -24,11 +24,30 @@ from experimental.gateway import annotations as annotation_file, choices
 from experimental.gateway.errors import StatusError
 
 
-def notes_for(dimos_dir: Path, names: list[str]) -> dict[str, Any]:
-    """annotations.yaml (the checkout's own when it has one), resolved against `names`."""
+def canonical_name(listed: list[dict[str, Any]], name: str) -> str:
+    """The name the listing gives a blueprint, given that name or one of its aliases (m20 -> dimos-m20.m20)."""
+    return next((entry["name"] for entry in listed if name in (entry.get("aliases") or [])), name)
+
+
+def names_of(listed: list[dict[str, Any]], name: str) -> list[str]:
+    """A blueprint's listed name and its aliases (just `name` when the listing hasn't it)."""
+    entry = next((entry for entry in listed if entry["name"] == name), {})
+    return [name, *(entry.get("aliases") or [])]
+
+
+def notes_for(dimos_dir: Path, listed: list[dict[str, Any]]) -> dict[str, Any]:
+    """annotations.yaml (the checkout's own when it has one), each blueprint under its listed name (an alias's entry too), resolved against the listing."""
     checkout = dimos_dir / "experimental" / "gateway" / annotation_file.SOURCE_FILE.name
     source = checkout if checkout.exists() else annotation_file.SOURCE_FILE
-    notes = annotation_file.resolved(annotation_file.load(source), names)
+    loaded = annotation_file.load(source)
+    for robot in loaded.get("robots", {}).values():
+        robot["blueprints"] = {
+            canonical_name(listed, name): note
+            for name, note in (robot.get("blueprints") or {}).items()
+        }
+        if "recommended" in robot:
+            robot["recommended"] = [canonical_name(listed, name) for name in robot["recommended"]]
+    notes = annotation_file.resolved(loaded, [entry["name"] for entry in listed])
     notes["abilities"], notes["module_abilities"] = annotation_file.load_abilities(source)
     if not notes["abilities"]:
         # a checkout from before abilities: module names outlive it, so the gateway's own list still applies
@@ -82,11 +101,17 @@ def blueprints(
     found = []
     for entry in listed:
         name = entry["name"]
-        record, note = results.get(name) or {}, annotated.get(name) or {}
-        ref = record.get("ref") or all_blueprints.get(name)
+        aliases = list(entry.get("aliases") or [])
+        # a scan from before the blueprint had its listed name has it under an alias
+        record = next((results[each] for each in [name, *aliases] if each in results), {})
+        note = annotated.get(name) or {}
+        ref = record.get("ref") or next(
+            (all_blueprints[each] for each in [name, *aliases] if each in all_blueprints), None
+        )
         found.append(
             {
                 "name": name,
+                "aliases": aliases,
                 "kind": entry.get("kind", "builtin"),
                 "ref": ref,
                 "robot": note.get("robot") or record.get("robot"),
