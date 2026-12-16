@@ -52,8 +52,7 @@ fn quadratic_inverse(m: &Mat3, v: &Vec3) -> f64 {
         / d
 }
 
-/// Prefix sums over odometry steps (translation T, rotation A, A S(q)^T, S(q) A S(q)^T) so any lever-arm sum is O(1).
-/// `scale`: each source's variances times these (xy, z, yaw, roll/pitch ratios); None = the stated estimate.
+/// Prefix sums over odometry steps so any lever-arm sum is O(1); `scale` multiplies each source's variances (None = as stated).
 pub(crate) fn odometry_error_estimate_sums(
     key_poses: &KeyFrames,
     config: &Config,
