@@ -1000,7 +1000,9 @@ jobs:
           enable-cache: false
           python-version: ${{ matrix.pyver }}
       - name: Install dependencies
-        run: uv sync --group tests-self-hosted --frozen
+        # git clean deletes sim2's generated world_msgs, and a plain sync reinstalls
+        # their package from the persistent uv cache without running setup.py, which writes them.
+        run: uv sync --group tests-self-hosted --frozen --reinstall-package dimos-sim2-messages
       - name: Start a PulseAudio server for PortAudio
         # Ubuntu 26.04's PortAudio is built with the PulseAudio host API and
         # Pa_Initialize fails outright when no server answers, which breaks
