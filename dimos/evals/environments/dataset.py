@@ -23,7 +23,11 @@ from typing import TYPE_CHECKING, Any
 from dimos.agents.mcp.mcp_adapter import McpAdapter
 from dimos.e2e_tests.dimos_cli_call import DimosCliCall
 from dimos.evals.environments.base import Environment, EnvironmentConfig
-from dimos.evals.environments.lib.launch import launched_mcp_url, validate_blueprints
+from dimos.evals.environments.lib.launch import (
+    launched_mcp_url,
+    report_launch_error,
+    validate_blueprints,
+)
 from dimos.evals.types import RunningEnvironment
 from dimos.memory.cli.dataset import open_dataset, resolve_dataset
 from dimos.memory.store.base import Store
@@ -74,11 +78,12 @@ class Dataset(Environment):
             proc = DimosCliCall()
             proc.simulator = None
             proc.demo_args = ["run", *modules]
+            error_report = report_launch_error(proc, self._resources)
             self._resources.callback(proc.stop)
             proc.start()
             assert proc.process is not None
             deadline = time.monotonic() + self.config.launch_timeout_s
-            mcp_url = launched_mcp_url(proc.process, deadline)
+            mcp_url = launched_mcp_url(proc.process, deadline, error_report)
             if not McpAdapter(mcp_url).wait_for_ready(
                 timeout=max(0.0, deadline - time.monotonic()), interval=2.0
             ):

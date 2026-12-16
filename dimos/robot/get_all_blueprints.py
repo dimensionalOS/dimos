@@ -106,12 +106,12 @@ def _fail_or_exit(name: str, candidates: list[str]) -> NoReturn:
         typer.echo("Did you mean one of these?", err=True)
         for s in suggestions:
             typer.echo(f"  {s}", err=True)
-    raise typer.Exit(1)
+    raise typer.Exit(1) from ValueError(f"Unknown blueprint or module: {name}")
 
 
-def _exit_with_error(message: str) -> NoReturn:
-    typer.echo(typer.style(message, fg=typer.colors.RED), err=True)
-    raise typer.Exit(1)
+def _exit_with_error(error: Exception) -> NoReturn:
+    typer.echo(typer.style(str(error), fg=typer.colors.RED), err=True)
+    raise typer.Exit(1) from error
 
 
 def get_by_name_or_exit(name: str) -> Blueprint | MetaBlueprint:
@@ -123,7 +123,7 @@ def get_by_name_or_exit(name: str) -> Blueprint | MetaBlueprint:
         try:
             return resolve_external_blueprint_by_name(name)
         except ExternalBlueprintError as exc:
-            _exit_with_error(str(exc))
+            _exit_with_error(exc)
     else:
         _fail_or_exit(name, all_names)
 

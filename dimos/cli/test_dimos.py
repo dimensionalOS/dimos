@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+import json
 import os
 from pathlib import Path
 import re
@@ -31,6 +32,7 @@ from dimos.cli.commands.lifecycle import _with_relay_bridge
 import dimos.cli.commands.mcp as mcp
 from dimos.cli.dimos import main, normalize_argv
 import dimos.cli.spy.run_spy as run_spy
+from dimos.constants import LAUNCH_ERROR_FILE
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
 import dimos.core.coordination.module_coordinator as module_coordinator
 import dimos.core.coordination.process_lifecycle as process_lifecycle
@@ -39,7 +41,9 @@ from dimos.core.daemon import install_signal_handlers
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 import dimos.core.run_registry as run_registry
+from dimos.core.stream import In, Out
 from dimos.manipulation.manipulation_module import ManipulationModule
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.robot import external_blueprints as external
 import dimos.robot.get_all_blueprints as get_all_blueprints
 from dimos.robot.get_all_blueprints import get_by_name_or_exit
@@ -451,6 +455,73 @@ def test_foreground_logs_signal_and_requests_shutdown_once(
         "Received signal, shutting down", signal=signum, run_id="test-alpha"
     )
     shutdown.assert_called_once_with()
+
+
+class _Feed(Module):
+    frame: Out[Image]
+
+
+class _Viewer(Module):
+    frame: In[Image]
+
+
+@pytest.fixture
+def launch_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "launch-error.json"
+    monkeypatch.setenv(LAUNCH_ERROR_FILE, str(path))
+    monkeypatch.setenv("TOPIC_METADATA", "false")
+    return path
+
+
+def test_run_refuses_a_required_module_left_unwired(
+    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, launch_error: Path
+) -> None:
+    blueprints = {"feed": _Feed.blueprint(), "viewer": _Viewer.blueprint()}
+    monkeypatch.setattr(get_all_blueprints, "get_by_name_or_exit", blueprints.__getitem__)
+
+    refused = CliRunner().invoke(main, ["run", "viewer", "--require-wired", "viewer"])
+
+    assert refused.exit_code == 2, refused.output + repr(refused.exception)
+    assert "blueprint" not in stubbed_run  # refused before anything was built
+    assert json.loads(launch_error.read_text()) == {
+        "type": "ValueError",
+        "message": "Blueprint cannot start because required streams are not connected.\n"
+        "    - _Viewer.frame: 'frame' (Image) has no publisher",
+    }
+
+    launch_error.unlink()
+    started = CliRunner().invoke(main, ["run", "viewer", "feed", "--require-wired", "viewer"])
+
+    assert started.exit_code == 0, started.output + repr(started.exception)
+    assert not launch_error.exists()
+
+
+def test_run_without_require_wired_starts_an_unwired_module(
+    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, launch_error: Path
+) -> None:
+    monkeypatch.setattr(
+        get_all_blueprints, "get_by_name_or_exit", {"viewer": _Viewer.blueprint()}.__getitem__
+    )
+
+    result = CliRunner().invoke(main, ["run", "viewer"])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert not launch_error.exists()
+
+
+def test_a_hosted_blueprint_as_a_daemon_exits_saying_it_runs_in_the_foreground(
+    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, launch_error: Path
+) -> None:
+    hosted = RunModuleA.blueprint().hosted(local=True)
+    monkeypatch.setattr(get_all_blueprints, "get_by_name_or_exit", {"alpha": hosted}.__getitem__)
+
+    result = CliRunner().invoke(main, ["run", "alpha", "--daemon"])
+
+    assert result.exit_code == 2, result.output + repr(result.exception)
+    assert json.loads(launch_error.read_text()) == {
+        "type": "RuntimeError",
+        "message": "a hosted blueprint runs in the foreground",
+    }
 
 
 @pytest.fixture

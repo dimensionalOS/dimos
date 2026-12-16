@@ -47,7 +47,15 @@ from dimos.core.introspection.module.info import (
 )
 from dimos.core.introspection.module.render import render_module_io
 from dimos.core.resource import CompositeResource
-from dimos.core.stream import IO, In, Out, RemoteOut, Transport, TransportSpec
+from dimos.core.stream import (
+    IO,
+    In,
+    Out,
+    RemoteOut,
+    Transport,
+    TransportSpec,
+    unwrap_stream_hint,
+)
 from dimos.core.transport import PubSubTransport
 from dimos.core.transport_factory import rpc_backend
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, RPCSpec
@@ -862,7 +870,8 @@ class Module(ModuleBase):
         except (NameError, AttributeError, TypeError):
             hints = {}
 
-        for name, ann in hints.items():
+        for name, hint in hints.items():
+            ann, _ = unwrap_stream_hint(hint)
             origin = get_origin(ann)
             if origin in (In, Out, IO):
                 # Set class-level attribute if not already set.
@@ -877,7 +886,8 @@ class Module(ModuleBase):
         except (NameError, AttributeError, TypeError):
             hints = {}
 
-        for name, ann in hints.items():
+        for name, hint in hints.items():
+            ann, _ = unwrap_stream_hint(hint)
             origin = get_origin(ann)
             if origin is Out:
                 inner, *_ = get_args(ann) or (Any,)

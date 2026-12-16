@@ -70,7 +70,7 @@ Start one or more robot blueprints. Built-in dimOS blueprints use bare names suc
 such as `my-robot-stack.go2`.
 
 ```bash
-dimos run <blueprint> [<blueprint> ...] [--daemon] [--disable <module>]... [--choice NAME=OPTION]... [--<config-field> <value> ...]
+dimos run <blueprint> [<blueprint> ...] [--daemon] [--disable <module>]... [--require-wired <name>]... [--choice NAME=OPTION]... [--<config-field> <value> ...]
 ```
 
 | Option | Description |
@@ -78,6 +78,7 @@ dimos run <blueprint> [<blueprint> ...] [--daemon] [--disable <module>]... [--ch
 | `--config`, `-c` | Path to a JSON configuration file; dynamic flags override its values |
 | `--daemon`, `-d` | Run in background (double-fork, health check, writes run registry) |
 | `--disable` | A module to exclude, by its registry name such as `speak-skill`; repeat the flag for each module |
+| `--require-wired` | A blueprint or module whose streams must all be connected: the run is refused unless each of its inputs has a publisher and each of its outputs a consumer in another module, under the same name and type. An input declared `OptionalIn[T]` is exempt. Repeat the flag for each name |
 | `--choice` | Select a named blueprint alternative with `NAME=OPTION`; repeat for multiple choices. Choices without defaults are required. See [Choices](/docs/usage/blueprints.md#choices). |
 | `--<config-field>` | Set a blueprint configuration field using its kebab-case name, for example `--voxel-size=1`; qualify ambiguous fields as `--pgovoxelmapper.voxel-size=1` |
 | `--local-relay` | Start a relay on this machine and open the cockpit in the browser (see [Web](/docs/web/index.md)) |

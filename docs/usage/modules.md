@@ -228,6 +228,8 @@ The Spec must match the target module's `@rpc` signatures. Sync and async are in
 
 To deploy `Watchdog`, add `Watchdog.blueprint()` to an existing blueprint's `autoconnect(...)` chain. The coordinator matches `Out[T]` to `In[T]` by name across the union of modules, and resolves `_notifier: NotifierSpec` to whichever module in the blueprint implements `notify`. No manual wiring required.
 
+A stream that finds no match stays unconnected and the blueprint still starts. `dimos run --require-wired <module>` refuses to start when the named module has an input with no publisher or an output with no consumer. Declare an input the module works without as `OptionalIn[T]` (from `dimos.core.stream`); it is an ordinary `In[T]` that this check skips.
+
 ## Testing modules
 
 Mock spec dependencies (anything typed `: SomeSpec`) after construction, since the framework normally wires them at deploy time:

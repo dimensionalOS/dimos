@@ -16,7 +16,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
+import functools
+import json
 import os
 from pathlib import Path
 import signal
@@ -29,7 +32,7 @@ from pydantic import ValidationError
 import typer
 
 from dimos.cli.environment import set_domain_env
-from dimos.constants import CONFIG_DIR, LOG_DIR
+from dimos.constants import CONFIG_DIR, LAUNCH_ERROR_FILE, LOG_DIR
 from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningError
 from dimos.core.daemon import (
     DAEMON_STATUS_FD_ENV,
@@ -61,13 +64,13 @@ DEFAULT_CONFIG_PATH = CONFIG_DIR / "config"
 def _reject_legacy_config() -> None:
     """~/.config/dimos used to BE the config file; it is now a directory."""
     if CONFIG_DIR.is_file():
-        typer.echo(
+        message = (
             f"config found at old path {CONFIG_DIR}, which is now a directory; move it:\n"
             f"  mv {CONFIG_DIR} {CONFIG_DIR}.tmp && mkdir {CONFIG_DIR}"
-            f" && mv {CONFIG_DIR}.tmp {CONFIG_DIR}/config",
-            err=True,
+            f" && mv {CONFIG_DIR}.tmp {CONFIG_DIR}/config"
         )
-        raise typer.Exit(2)
+        typer.echo(message, err=True)
+        raise typer.Exit(2) from RuntimeError(message)
 
 
 def _run_registered(
@@ -135,10 +138,9 @@ def _run_hosted(
     local = local_host()
     connect = split_csv(global_config.zenoh_connect) or ([local.client_endpoint] if local else [])
     if not connect:
-        typer.echo(
-            "Error: no local Host is running: `dimos host start`, or --zenoh-connect", err=True
-        )
-        raise typer.Exit(2)
+        message = "no local Host is running: `dimos host start`, or --zenoh-connect"
+        typer.echo(f"Error: {message}", err=True)
+        raise typer.Exit(2) from RuntimeError(message)
     named = {p.host for p in blueprint.hosted_placements if isinstance(p.host, str)}
     if local is not None:
         named.add(local.host_id)
@@ -196,12 +198,47 @@ def _mcp_url(blueprint: Blueprint, coordinator: ModuleCoordinator) -> str | None
     return None
 
 
+def reports_launch_error(command: Callable[..., None]) -> Callable[..., None]:
+    """Hand the exception that ends ``command`` to whoever launched it.
+
+    A launcher that sets ``DIMOS_LAUNCH_ERROR_FILE`` gets the exception's type and message
+    written there, so it does not have to read them out of this process's output.
+    """
+
+    @functools.wraps(command)
+    def wrapper(*args: Any, **kwargs: Any) -> None:
+        try:
+            command(*args, **kwargs)
+        except (typer.Exit, SystemExit) as exit_:
+            if exit_.exit_code if isinstance(exit_, typer.Exit) else exit_.code:
+                _report_launch_error(exit_.__cause__)
+            raise
+        except Exception as error:
+            _report_launch_error(error)
+            raise
+
+    return wrapper
+
+
+def _report_launch_error(error: BaseException | None) -> None:
+    path = os.environ.get(LAUNCH_ERROR_FILE)
+    if path and error is not None:
+        Path(path).write_text(json.dumps({"type": type(error).__name__, "message": str(error)}))
+
+
 @cache_usage_locked
+@reports_launch_error
 def run(
     ctx: typer.Context,
     robot_types: list[str] | None = typer.Argument(None, help="Blueprints or modules to run"),
     daemon: bool = typer.Option(False, "--daemon", "-d", help="Run in background"),
     disable: list[str] = typer.Option([], "--disable", help="Module names to disable"),
+    require_wired: list[str] = typer.Option(
+        [],
+        "--require-wired",
+        help="Blueprints or modules whose every input must have a publisher and every output "
+        "a consumer; may be repeated",
+    ),
     choice: list[str] = typer.Option(
         [], "--choice", help="Select a blueprint alternative as NAME=OPTION; may be repeated"
     ),
@@ -249,6 +286,8 @@ def run(
     from dimos.core.coordination.module_coordinator import (
         check_module_dependencies,
         stream_name_types,
+        verify_no_name_conflicts,
+        verify_wired,
     )
     from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
     from dimos.core.run_registry import RunEntry, cleanup_stale, generate_run_id
@@ -319,6 +358,19 @@ def run(
         blueprint = blueprint.disabled_modules(*disabled_classes)
 
     blueprint = _with_relay_bridge(blueprint)
+    if require_wired:
+        wired_classes = {
+            atom.module
+            for name in require_wired
+            for atom in autoconnect(get_by_name_or_exit(name)).solidify().active_blueprints
+        }
+        try:
+            # A stream under the right name with another type is a conflict, not a missing end.
+            verify_no_name_conflicts(blueprint)
+            verify_wired(blueprint, wired_classes)
+        except ValueError as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(2) from error
     if global_config.record:
         try:
             check_topics(global_config.record_topics, {n for n, _ in stream_name_types(blueprint)})
@@ -420,8 +472,9 @@ def run(
     )
     if blueprint.hosted_placements:
         if daemon:
-            typer.echo("Error: a hosted blueprint runs in the foreground", err=True)
-            raise typer.Exit(2)
+            message = "a hosted blueprint runs in the foreground"
+            typer.echo(f"Error: {message}", err=True)
+            raise typer.Exit(2) from RuntimeError(message)
         _run_hosted(
             blueprint,
             entry,
@@ -450,7 +503,7 @@ def run(
             if not status or not status.get("ok"):
                 message = (status or {}).get("error") or "daemon exited during startup"
                 typer.echo(f"Error: {message}", err=True)
-                raise typer.Exit(1)
+                raise typer.Exit(1) from RuntimeError(message)
 
             typer.echo(f"✓ All modules started ({status['n_modules']} modules)")
             typer.echo("✓ Health check passed")

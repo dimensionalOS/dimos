@@ -91,6 +91,9 @@ class PolicySubject(EvalSubject):
                 f"{type(environment).__name__} does not launch one"
             )
 
+    def wired_modules(self) -> tuple[str, ...]:
+        return self.config.modules
+
     def module_env(self) -> Mapping[str, str]:
         settings: dict[str, object | None] = {
             "POLICY_PATH": self.config.policy_path,

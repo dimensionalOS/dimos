@@ -12,16 +12,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
+from pathlib import Path
 import time
 from types import SimpleNamespace
+from typing import Any
 import uuid
 
 import pytest
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.run_registry import RunEntry
-from dimos.evals.environments.lib.launch import launched_mcp_url, launched_run, wait_connectable
+from dimos.evals.environments.lib.launch import (
+    launch_error,
+    launched_mcp_url,
+    launched_run,
+    wait_connectable,
+)
 
 
 def _entry(run_id: str, pid: int, mcp_url: str | None) -> RunEntry:
@@ -99,3 +107,45 @@ def test_wait_connectable_fails_when_dimos_exits_or_the_deadline_passes(mocker) 
         wait_connectable(time.monotonic() + 5, exited)
     with pytest.raises(TimeoutError, match="launch deadline"):
         wait_connectable(time.monotonic())
+
+
+def _report_path(tmp_path: Path) -> Path:
+    # Not in tmp_path itself: the fixture above makes that the run registry, which clears it.
+    folder = tmp_path / "launch"
+    folder.mkdir()
+    return folder / "error.json"
+
+
+def _exited(code: int) -> Any:
+    return SimpleNamespace(pid=-1, poll=lambda: code, returncode=code)
+
+
+def test_a_launch_that_exits_early_raises_the_exception_dimos_reported(tmp_path: Path) -> None:
+    report = _report_path(tmp_path)
+    report.write_text(json.dumps({"type": "ValueError", "message": "conflicting streams"}))
+
+    with pytest.raises(RuntimeError) as raised:
+        launched_run(_exited(1), time.monotonic() + 5, report)
+
+    assert str(raised.value) == (
+        "dimos exited with code 1 before registering its run: ValueError: conflicting streams"
+    )
+
+
+@pytest.mark.parametrize("written", [None, "", "not json"], ids=["no file", "empty", "torn"])
+def test_a_launch_that_reported_nothing_raises_only_the_exit_code(
+    tmp_path: Path, written: str | None
+) -> None:
+    report = _report_path(tmp_path)
+    if written is not None:
+        report.write_text(written)
+
+    assert launch_error(report) == ""
+    with pytest.raises(RuntimeError) as raised:
+        launched_run(_exited(-9), time.monotonic() + 5, report)
+    assert str(raised.value) == "dimos exited with code -9 before registering its run"
+
+
+def test_a_launcher_that_asked_for_no_report_gets_the_exit_code() -> None:
+    with pytest.raises(RuntimeError, match="^dimos exited with code 2 before registering its run$"):
+        launched_run(_exited(2), time.monotonic() + 5)

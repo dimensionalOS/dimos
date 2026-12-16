@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.constants import LAUNCH_ERROR_FILE
+from dimos.evals.agents.agent_adapter import AgentAdapter
 from dimos.evals.agents.policy import LAUNCH_TASK, STATUS_FILE, PolicySubject
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.types import RunningEnvironment
@@ -197,6 +199,35 @@ def test_live_environment_launches_with_the_subject_module_env() -> None:
     subject.preflight(environment)
 
     assert environment._module_env == subject.module_env()
+
+
+def test_the_environment_must_wire_every_stream_of_the_policy_module(
+    mocker: MockerFixture,
+) -> None:
+    subject = PolicySubject(policy_path="ckpt", joint_names=JOINTS)
+    environment = MujocoEnvironment(blueprint=["xarm-sim-policy"])
+    proc = mocker.patch("dimos.evals.environments.live.DimosCliCall").return_value
+    proc.global_args = []
+    proc.extra_env = {}
+    launched = mocker.patch(
+        "dimos.evals.environments.live.launched_run", side_effect=RuntimeError("launch refused")
+    )
+
+    environment.preflight(subject)
+    try:
+        with pytest.raises(RuntimeError, match="launch refused"):
+            environment.start(subject.config.modules)
+        report = launched.call_args.args[2]
+        assert proc.demo_args[-2:] == ["--require-wired", "le-robot-policy-module"]
+        assert proc.extra_env[LAUNCH_ERROR_FILE] == str(report)
+        assert report.exists()
+    finally:
+        environment.stop()
+    assert not report.exists()
+
+
+def test_a_subject_holds_no_module_to_full_wiring_unless_it_says_so() -> None:
+    assert AgentAdapter(modules=("unitree-go2-agentic",)).wired_modules() == ()
 
 
 def test_run_sets_the_task_rolls_out_and_stops(tmp_path: Path) -> None:

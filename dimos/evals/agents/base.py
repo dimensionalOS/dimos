@@ -128,6 +128,14 @@ class EvalSubject(Configurable, ABC):
         after its own ``module_env``, so these win."""
         return {}
 
+    def wired_modules(self) -> tuple[str, ...]:
+        """The ``config.modules`` whose every stream the environment must connect.
+
+        A live environment refuses to launch when one of their inputs has no publisher or one
+        of their outputs has no consumer.
+        """
+        return ()
+
     def available_tools(self, environment_tools: tuple[str, ...]) -> tuple[str, ...]:
         """Tools available to this agent; direct model calls have none."""
         return ()

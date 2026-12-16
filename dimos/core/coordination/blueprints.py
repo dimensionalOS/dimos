@@ -23,7 +23,6 @@ from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
-    Literal,
     Protocol,
     Union,
     cast,
@@ -37,7 +36,15 @@ if TYPE_CHECKING:
     from dimos.protocol.service.system_configurator.base import SystemConfigurator
 
 from dimos.core.module import ModuleBase, is_module_type
-from dimos.core.stream import IO, In, Out, Transport, TransportSpec
+from dimos.core.stream import (
+    IO,
+    In,
+    Out,
+    StreamDirection,
+    Transport,
+    TransportSpec,
+    unwrap_stream_hint,
+)
 from dimos.core.transport import PubSubTransport
 from dimos.spec.utils import Spec, is_spec
 from dimos.utils.logging_config import setup_logger
@@ -82,7 +89,9 @@ class DisabledModuleProxy:
 class StreamRef:
     name: str
     type: type
-    direction: Literal["in", "out", "inout"]
+    direction: StreamDirection
+    # An ``OptionalIn``: the module works with nothing publishing it.
+    optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,7 +153,7 @@ class BlueprintAtom:
             if c.__module__ in sys.modules:
                 globalns.update(sys.modules[c.__module__].__dict__)
         try:
-            all_annotations = get_type_hints(module, globalns=globalns)
+            all_annotations = get_type_hints(module, globalns=globalns, include_extras=True)
         except Exception:
             # Fallback to raw annotations if get_type_hints fails.
             all_annotations = {}
@@ -152,14 +161,17 @@ class BlueprintAtom:
                 if hasattr(base_class, "__annotations__"):
                     all_annotations.update(base_class.__annotations__)
 
-        for name, annotation in all_annotations.items():
+        for name, hint in all_annotations.items():
+            annotation, optional = unwrap_stream_hint(hint)
             origin = get_origin(annotation)
             # Streams
             if origin in (In, Out, IO):
-                direction = "in" if origin == In else "out" if origin == Out else "inout"
+                direction: StreamDirection = (
+                    "in" if origin == In else "out" if origin == Out else "inout"
+                )
                 type_ = get_args(annotation)[0]
                 streams.append(
-                    StreamRef(name=name, type=type_, direction=direction)  # type: ignore[arg-type]
+                    StreamRef(name=name, type=type_, direction=direction, optional=optional)
                 )
             # linking to unknown module via Spec
             elif is_spec(annotation):

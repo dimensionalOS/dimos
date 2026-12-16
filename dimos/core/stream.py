@@ -18,11 +18,14 @@ from dataclasses import dataclass, field
 import enum
 from typing import (
     TYPE_CHECKING,
+    Annotated,
     Any,
     Generic,
     Literal,
     TypeAlias,
     TypeVar,
+    get_args,
+    get_origin,
 )
 
 from pydantic import BaseModel
@@ -379,6 +382,20 @@ class In(Stream[T], ObservableMixin[T]):
 
 # representation of input outside of module
 # used for configuring streams, setting a transport
+_OPTIONAL = "dimos.optional_input"
+
+# An input the module works without, so a blueprint may leave it with no publisher.
+OptionalIn: TypeAlias = Annotated[In[T], _OPTIONAL]
+
+
+def unwrap_stream_hint(hint: Any) -> tuple[Any, bool]:
+    """A stream annotation without its ``Annotated`` wrapper, and whether it is an ``OptionalIn``."""
+    if get_origin(hint) is Annotated:
+        inner, *marks = get_args(hint)
+        return inner, _OPTIONAL in marks
+    return hint, False
+
+
 class RemoteIn(RemoteStream[T]):
     def connect(self, other: RemoteOut[T]) -> None:
         return self.owner.connect_stream(self.name, other).result()  # type: ignore[no-any-return, union-attr]

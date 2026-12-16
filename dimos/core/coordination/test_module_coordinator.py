@@ -47,13 +47,14 @@ from dimos.core.coordination.module_coordinator import (
     resolve_module_refs,
     stream_name_types,
     verify_no_name_conflicts,
+    verify_wired,
 )
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module
 from dimos.core.rpc_client import RPCClient
-from dimos.core.stream import IO, In, Out, Stream
+from dimos.core.stream import IO, In, OptionalIn, Out, Stream
 from dimos.core.transport import CloudflareTransport, PubSubTransport
 from dimos.core.transport_factory import transport_topic
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -464,6 +465,149 @@ def test_that_remapping_can_resolve_conflicts() -> None:
 
     # Should not raise any exception after remapping
     verify_no_name_conflicts(blueprint_set_remapped)
+
+
+class _Camera(Module):
+    color_image: Out[Data1]
+
+
+class _Arm(Module):
+    joint_command: In[Data2]
+
+
+class _Policy(Module):
+    color_image: In[Data1]
+    joint_command: Out[Data2]
+
+
+def _unwired(*blueprints: Any, modules: tuple[type[Module], ...] = (_Policy,)) -> str:
+    with pytest.raises(ValueError, match="required streams are not connected") as refused:
+        verify_wired(autoconnect(*blueprints).solidify(), modules)
+    return str(refused.value)
+
+
+def test_a_module_whose_every_stream_is_connected_is_wired() -> None:
+    blueprint = autoconnect(_Camera.blueprint(), _Arm.blueprint(), _Policy.blueprint()).solidify()
+
+    verify_wired(blueprint, (_Policy,))
+
+
+def test_an_input_nothing_publishes_is_refused() -> None:
+    message = _unwired(_Arm.blueprint(), _Policy.blueprint())
+
+    assert message.splitlines()[1:] == [
+        "    - _Policy.color_image: 'color_image' (Data1) has no publisher"
+    ]
+
+
+def test_an_output_nothing_consumes_is_refused() -> None:
+    message = _unwired(_Camera.blueprint(), _Policy.blueprint())
+
+    assert message.splitlines()[1:] == [
+        "    - _Policy.joint_command: 'joint_command' (Data2) has no consumer"
+    ]
+
+
+def test_a_stream_offered_under_another_name_is_refused_and_named() -> None:
+    class WristCamera(Module):
+        wrist_image: Out[Data1]
+
+    class GripperArm(Module):
+        gripper_command: In[Data2]
+
+    message = _unwired(WristCamera.blueprint(), GripperArm.blueprint(), _Policy.blueprint())
+
+    assert message.splitlines()[1:] == [
+        "    - _Policy.color_image: 'color_image' (Data1) has no publisher;"
+        " Data1 has a publisher as 'wrist_image' (WristCamera)",
+        "    - _Policy.joint_command: 'joint_command' (Data2) has no consumer;"
+        " Data2 has a consumer as 'gripper_command' (GripperArm)",
+    ]
+
+
+def test_remapping_the_other_name_wires_the_stream() -> None:
+    class WristCamera(Module):
+        wrist_image: Out[Data1]
+
+    blueprint = (
+        autoconnect(WristCamera.blueprint(), _Arm.blueprint(), _Policy.blueprint())
+        .solidify()
+        .remappings([(WristCamera, "wrist_image", "color_image")])
+    )
+
+    verify_wired(blueprint, (_Policy,))
+
+
+def test_a_module_does_not_wire_its_own_stream() -> None:
+    class Alone(Module):
+        note: In[Data1]
+        same_note: Out[Data1]
+
+    alone = autoconnect(Alone.blueprint()).solidify().remappings([(Alone, "same_note", "note")])
+    with pytest.raises(ValueError, match="has no publisher") as refused:
+        verify_wired(alone, (Alone,))
+    assert "has no consumer" in str(refused.value)
+
+
+def test_a_two_way_stream_needs_another_end() -> None:
+    class Radio(Module):
+        channel: IO[Data1]
+
+    with pytest.raises(ValueError) as refused:
+        verify_wired(autoconnect(Radio.blueprint()).solidify(), (Radio,))
+    assert str(refused.value).splitlines()[1:] == [
+        "    - Radio.channel: 'channel' (Data1) has no publisher",
+        "    - Radio.channel: 'channel' (Data1) has no consumer",
+    ]
+
+    class OtherRadio(Module):
+        channel: IO[Data1]
+
+    verify_wired(autoconnect(Radio.blueprint(), OtherRadio.blueprint()).solidify(), (Radio,))
+
+
+def test_an_optional_input_may_stay_unconnected() -> None:
+    class Operated(Module):
+        color_image: In[Data1]
+        stop_button: OptionalIn[Data3]
+
+    blueprint = autoconnect(_Camera.blueprint(), Operated.blueprint()).solidify()
+
+    verify_wired(blueprint, (Operated,))
+    (stop_button,) = [
+        stream for stream in Operated.blueprint().blueprints[0].streams if stream.optional
+    ]
+    assert (stop_button.name, stop_button.type, stop_button.direction) == (
+        "stop_button",
+        Data3,
+        "in",
+    )
+
+
+def test_an_optional_input_is_still_a_stream_of_the_module() -> None:
+    class Operated(Module):
+        stop_button: OptionalIn[Data3]
+
+    operated = Operated()
+    try:
+        assert isinstance(operated.stop_button, In)
+        assert operated.stop_button.type is Data3
+    finally:
+        operated.stop()
+
+
+def test_only_the_named_modules_are_held_to_it() -> None:
+    blueprint = autoconnect(_Camera.blueprint(), _Arm.blueprint(), _Policy.blueprint()).solidify()
+
+    verify_wired(blueprint.disabled_modules(_Policy), ())
+    with pytest.raises(ValueError, match="_Arm.joint_command: 'joint_command'"):
+        verify_wired(blueprint.disabled_modules(_Policy), (_Arm,))
+
+
+def test_a_named_module_missing_from_the_blueprint_is_refused() -> None:
+    message = _unwired(_Camera.blueprint(), _Arm.blueprint())
+
+    assert message.splitlines()[1:] == ["    - _Policy is not in the blueprint"]
 
 
 def test_remapping() -> None:

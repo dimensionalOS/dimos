@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager, suppress
 import dataclasses
 import importlib
@@ -67,7 +67,7 @@ from dimos.utils.safe_thread_map import ExceptionGroup, safe_thread_map
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
-    from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
+    from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, StreamRef
     from dimos.core.rpc_client import ModuleProxy, ModuleProxyProtocol, RPCClient
 
 logger = setup_logger()
@@ -1028,6 +1028,58 @@ def verify_no_name_conflicts(blueprint: Blueprint) -> None:
     raise ValueError("\n".join(error_lines))
 
 
+def verify_wired(blueprint: Blueprint, modules: Collection[type[ModuleBase]]) -> None:
+    """Refuse a blueprint that leaves a stream of ``modules`` unconnected.
+
+    Each of their inputs needs a publisher and each output a consumer in another module, under
+    the same name and type. An ``OptionalIn`` may stay unconnected.
+    """
+    streams = [
+        (atom, stream, blueprint.remapping_map.get((atom.name, stream.name), stream.name))
+        for atom in blueprint.active_blueprints
+        for stream in atom.streams
+    ]
+    publishers: dict[tuple[Any, type], set[str]] = defaultdict(set)
+    consumers: dict[tuple[Any, type], set[str]] = defaultdict(set)
+    for atom, stream, name in streams:
+        if stream.direction != "in":
+            publishers[name, stream.type].add(atom.name)
+        if stream.direction != "out":
+            consumers[name, stream.type].add(atom.name)
+
+    def missing(atom: BlueprintAtom, stream: StreamRef, name: Any) -> Iterator[str]:
+        """One line for each end of ``stream`` that no other module provides."""
+        for role, ends, needed in (
+            ("publisher", publishers, stream.direction != "out"),
+            ("consumer", consumers, stream.direction != "in"),
+        ):
+            if not needed or ends.get((name, stream.type), set()) - {atom.name}:
+                continue
+            elsewhere = sorted(
+                f"'{other_name}' ({', '.join(sorted(class_names[owner] for owner in others))})"
+                for (other_name, other_type), owners in ends.items()
+                if other_type is stream.type and (others := owners - {atom.name})
+            )
+            type_name = stream.type.__name__
+            hint = f"; {type_name} has a {role} as {', '.join(elsewhere)}" if elsewhere else ""
+            yield f"{atom.module.__name__}.{stream.name}: '{name}' ({type_name}) has no {role}{hint}"
+
+    class_names = {atom.name: atom.module.__name__ for atom in blueprint.active_blueprints}
+    present = {atom.module for atom in blueprint.active_blueprints}
+    problems = [
+        f"{module.__name__} is not in the blueprint" for module in modules if module not in present
+    ]
+    for atom, stream, name in streams:
+        if atom.module in modules and not stream.optional:
+            problems.extend(missing(atom, stream, name))
+
+    if problems:
+        raise ValueError(
+            "Blueprint cannot start because required streams are not connected.\n"
+            + "\n".join(f"    - {problem}" for problem in problems)
+        )
+
+
 def _verify_no_conflicts_with_existing(
     blueprint: Blueprint,
     existing_registry: dict[tuple[str, type], Transport[Any]],
@@ -1066,11 +1118,9 @@ def _run_configurators(blueprint: Blueprint) -> None:
         configure_system(configurators)
     except SystemExit:
         labels = [type(c).__name__ for c in configurators]
-        print(
-            f"Required system configuration was declined: {', '.join(labels)}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        message = f"Required system configuration was declined: {', '.join(labels)}"
+        print(message, file=sys.stderr)
+        raise SystemExit(1) from RuntimeError(message)
 
 
 def check_module_dependencies(
@@ -1097,7 +1147,7 @@ def _check_requirements(blueprint: Blueprint) -> None:
     if errors:
         for error in errors:
             print(f"{red}Error: {error}{reset}", file=sys.stderr)
-        sys.exit(1)
+        raise SystemExit(1) from RuntimeError("\n".join(errors))
 
 
 def _validate_module_configs(

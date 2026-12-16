@@ -409,6 +409,15 @@ robot. `Sim` is its simulator branch: use `DimSimEnvironment` for DimSim,
 `HabitatEnvironment` for Habitat or `MujocoEnvironment` for MuJoCo.
 `HardwareEnvironment` runs a real robot (see Hardware below).
 
+When the launched dimos exits before it is up, the case ends as an error that carries the
+exception dimos ended with, for example a stream declared with two types or a module
+setting that is missing.
+
+An agent can name modules the environment must wire completely, by returning them from
+`wired_modules()`. `PolicySubject` returns its policy module, so a policy whose camera or
+joint-state input nothing in the stack publishes is refused at launch instead of waiting
+for observations. The launch passes these names to `dimos run --require-wired`.
+
 `DimSimEnvironment` sets `GO2CONNECTION__DIMSIM__SCENE` and launches `dimos --simulation dimsim --record run
 <blueprint> <modules>`, waits until dimos answers (and its `McpServer`, when it has one),
 runs the case's `setup`, and hands out the

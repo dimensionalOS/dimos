@@ -26,7 +26,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionResult,
 )
 from dimos.core.core import rpc
-from dimos.core.stream import In
+from dimos.core.stream import In, OptionalIn
 from dimos.experimental.isolated_python.module import (
     IsolatedPythonModule,
     IsolatedPythonModuleConfig,
@@ -122,8 +122,8 @@ class LeRobotPolicyModule(IsolatedPythonModule):
 
     color_image: In[Image]
     coordinator_joint_state: In[JointState]
-    button_pressed: In[Buttons]
-    teleop_buttons: In[Buttons]
+    button_pressed: OptionalIn[Buttons]
+    teleop_buttons: OptionalIn[Buttons]
 
     _control: PolicyControlSpec
 

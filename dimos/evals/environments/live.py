@@ -37,6 +37,7 @@ from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.launch import (
     attached_mcp_url,
     launched_run,
+    report_launch_error,
     validate_blueprints,
     wait_connectable,
 )
@@ -109,6 +110,7 @@ class LiveEnvironment(Environment):
         self._recording: Store | None = None
         self._raw_endpoint = RAW_ENDPOINT  # an attached dimos runs its bridge on the default
         self._module_env: dict[str, str] = {}
+        self._wired_modules: tuple[str, ...] = ()
 
     def _launch_modules(self, modules: Sequence[str], requires_mcp: bool) -> tuple[str, ...]:
         """``modules``, plus McpServer for an agent that needs one the blueprint leaves out."""
@@ -153,6 +155,7 @@ class LiveEnvironment(Environment):
         modules = self._launch_modules(agent.config.modules, agent.requires_mcp)
         validate_blueprints((*self.config.blueprint, *modules, *self.config.disable))
         self._module_env = dict(agent.module_env())
+        self._wired_modules = agent.wired_modules()
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         deadline = time.monotonic() + self.config.launch_timeout_s
@@ -172,12 +175,14 @@ class LiveEnvironment(Environment):
             if self.config.raw_bridge:
                 self._raw_endpoint = f"tcp/127.0.0.1:{_free_port()}"  # one bridge per run
                 proc.extra_env["RAWROBOTBRIDGE__ENDPOINT"] = self._raw_endpoint
-            proc.demo_args = ["run", *self.config.blueprint, *modules, *disabled]
+            wired = [arg for name in self._wired_modules for arg in ("--require-wired", name)]
+            proc.demo_args = ["run", *self.config.blueprint, *modules, *disabled, *wired]
+            error_report = report_launch_error(proc, self._resources)
             self._resources.callback(self._stop_process, proc)
             proc.start()
             assert proc.process is not None
             pid = proc.process.pid
-            entry = launched_run(proc.process, deadline)
+            entry = launched_run(proc.process, deadline, error_report)
             if MCP_SERVER in (*self.config.blueprint, *modules) and entry.mcp_url is None:
                 raise RuntimeError(f"dimos run {entry.run_id} has no McpServer in its blueprint")
             mcp_url = entry.mcp_url or ""
