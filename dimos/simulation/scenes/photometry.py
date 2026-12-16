@@ -48,7 +48,7 @@ from dimos.sim2.scene import scene_usd
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.state import BODY_WIDTH
-from dimos.simulation.scenes.diagnosis import Diagnosis, Findings
+from dimos.simulation.scenes.diagnosis import Diagnosis, Findings, surface_colors
 from dimos.simulation.scenes.inspection import inspect_view, review_index, write_rgb
 from dimos.simulation.scenes.passage import PrimPath
 from dimos.utils.usd_utils.assets import resolve_usd_assets
@@ -292,11 +292,13 @@ def compare_photos(
                 else:
                     row["depth_status"] = "no reference for this frame"
             overlay, region = inspect_view(photo, rgb, depth, valid, reference, tolerance_m)
+            ids = render.geom_ids(view)
+            row["surface_colors"] = surface_colors(ids, photo, rgb, valid)
             diagnosis.record(
                 output,
                 name,
                 view,
-                render.geom_ids(view),
+                ids,
                 photo,
                 rgb,
                 depth,

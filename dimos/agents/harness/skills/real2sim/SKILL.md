@@ -88,7 +88,9 @@ dimos real2sim probe scene.usda passage.json probe01.json
 - Fit actual materials to the geometry. `bake` projects fit pixels onto a
   measured surface and records coverage. Inspect observed masks. Tile clean
   samples at their measured repeat size. Never bake movable items into
-  supports. Use `relight` to fit grouped light powers, then inspect the raw
+  supports. Check `surface_colors` for each fitted shape. These samples
+  include shading. Assign editable Preview Surface materials to solids.
+  Use `relight` to fit grouped light powers, then inspect the raw
   full-resolution render, shadows and newly exposed surfaces.
 - `probe` sweeps the named free body and checks support after release.
   Test a known failure as well as a success. Keep contacts, uncertainty,

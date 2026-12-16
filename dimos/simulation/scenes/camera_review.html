@@ -156,6 +156,32 @@
         overflow-wrap: anywhere;
         margin: 9px 0;
       }
+      #samples {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px 16px;
+        min-height: 19px;
+        margin: 0 0 10px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        color: var(--sub);
+      }
+      #samples b {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 500;
+        color: var(--ink);
+      }
+      #samples b::before {
+        content: "";
+        display: inline-block;
+        width: 18px;
+        height: 13px;
+        border: 1px solid #fff4;
+        border-radius: 3px;
+        background: var(--color);
+      }
       .controls {
         color: var(--sub);
         font-size: 12px;
@@ -318,6 +344,7 @@
             >
           </div>
           <div id="pick">Point to a surface to see its USD path. Click to inspect it.</div>
+          <div id="samples"></div>
           <div class="legend">
             <b style="--t: #00f5f2">Simulated edge</b><b style="--t: #ff5f18">Too near</b
             ><b style="--t: #9740ff">Too far</b><b style="--t: #ffd000">Missing in Sim2</b>
@@ -393,6 +420,21 @@
         const id = runs[2 * lo + 1];
         $("pick").textContent =
           "(" + x + ", " + y + ")  " + (report.geometry_paths[id] || "No simulated surface");
+        const sample = report.views[active].surface_colors[id];
+        const swatches = $("samples");
+        swatches.replaceChildren();
+        if (sample) {
+          for (const [source, color] of [
+            ["Photo", sample.photo],
+            ["Sim2", sample.simulation],
+          ]) {
+            const chip = document.createElement("b");
+            chip.style.setProperty("--color", "rgb(" + color.join(",") + ")");
+            chip.textContent = source + " " + color.join(" ");
+            swatches.append(chip);
+          }
+          swatches.append("Median sRGB · " + sample.pixels.toLocaleString() + " interior pixels");
+        }
         if (e.type === "click" && id) {
           selected = report.objects.find((o) => o.path === report.object_paths[id]);
           queue = "objects";
@@ -453,6 +495,7 @@
         script.onload = () => script.remove();
         document.body.append(script);
         $("pick").textContent = "Point to a surface to see its USD path. Click to inspect it.";
+        $("samples").textContent = "Surface samples include illumination and shading.";
         show();
         const thumb = $("frames").querySelector("[aria-pressed=true]");
         if (thumb)

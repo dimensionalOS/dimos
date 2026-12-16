@@ -222,7 +222,13 @@ Review `pass01/index.html` locally. The source and Sim2 image are aligned
 at the original raster, with the photo rectified once. The raw RGB score
 uses valid source pixels, including missing rendered surfaces. Select a
 named item, try its complementary camera angles and click the image for
-the imported owner. Review both queues in `scores.json`.
+the imported owner. Hover over the paint, cap or label to compare their
+median sRGB values. Each `views[image].surface_colors` entry uses an index
+into `geometry_paths`. Pixels touching another shape are excluded. This
+is colour under the observed illumination. Use it to select a finish only
+after checking alignment. Judge the full image again after relighting.
+
+Review both queues in `scores.json`.
 
 - `objects` reports support gaps, penetrations, visible area, colour
   residuals, rendered edge distance to photographic edges and depth on

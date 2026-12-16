@@ -19,7 +19,7 @@ import pytest
 
 from dimos.perception.survey.landmarks import CameraView
 from dimos.robot.assets.model import UsdModel
-from dimos.simulation.scenes.diagnosis import Diagnosis, _group_views, complementary
+from dimos.simulation.scenes.diagnosis import Diagnosis, _group_views, complementary, surface_colors
 
 
 def view(x: float = 0) -> CameraView:
@@ -30,6 +30,21 @@ def view(x: float = 0) -> CameraView:
         height=80,
         intrinsics=(100, 50, 40, 0),
     )
+
+
+def test_surface_colors_keep_finishes_separate_and_exclude_edges_and_invalid_lens_pixels():
+    ids = np.zeros((8, 11), dtype=np.int32)
+    ids[1:7, 1:6], ids[1:7, 6:10] = 2, 4
+    rgb = np.zeros((*ids.shape, 3), dtype=np.uint8)
+    rgb[ids == 2], rgb[ids == 4] = (5, 6, 8), (113, 41, 12)
+    photo = rgb + 2
+    photo[:, 5] = 255
+    valid = np.ones(ids.shape, bool)
+    valid[3, 3] = False
+    values = surface_colors(ids, photo, rgb, valid)
+    assert set(values) == {2, 4}
+    assert values[2] == {"pixels": 11, "photo": [7, 8, 10], "simulation": [5, 6, 8]}
+    assert values[4] == {"pixels": 8, "photo": [115, 43, 14], "simulation": [113, 41, 12]}
 
 
 def test_second_proposal_trades_redundant_area_for_a_second_vantage():

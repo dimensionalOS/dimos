@@ -218,6 +218,39 @@ def _group_views(
     return sorted(groups, key=lambda row: row["sum_priority"], reverse=True)
 
 
+class SurfaceColor(TypedDict):
+    """Median sRGB in the interior of a projected shape, including the scene illumination."""
+
+    pixels: int
+    photo: list[float]
+    simulation: list[float]
+
+
+def surface_colors(
+    ids: Labels, photo: NDArray[np.uint8], rgb: NDArray[np.uint8], valid: NDArray[np.bool_]
+) -> dict[int, SurfaceColor]:
+    """Sample each visible shape, ignoring pixels at silhouettes or between two finishes.
+
+    Keys index geometry_paths in the comparison. A pooled colour for a body
+    would, for example, mix a bottle's cap and bands into its lacquer.
+    """
+    codes = ids.astype(np.float32)
+    kernel = np.ones((3, 3), np.uint8)
+    interior = valid & (cv2.erode(codes, kernel) == cv2.dilate(codes, kernel))
+    result: dict[int, SurfaceColor] = {}
+    for code, area in enumerate(find_objects(ids), 1):
+        if area is None:
+            continue
+        mask = interior[area] & (ids[area] == code)
+        if mask.any():
+            result[code] = SurfaceColor(
+                pixels=int(mask.sum()),
+                photo=np.median(photo[area][mask], axis=0).tolist(),
+                simulation=np.median(rgb[area][mask], axis=0).tolist(),
+            )
+    return result
+
+
 def _write_regions(path: Path, ids: Labels) -> None:
     """Run lengths support pixel inspection from file:// with no web server or image readback."""
     flat = ids.ravel()
