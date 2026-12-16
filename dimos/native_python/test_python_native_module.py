@@ -144,22 +144,36 @@ def test_a_failing_start_raises_from_start(monkeypatch, executable: str, stop_ma
 
 
 def test_the_sdk_is_standalone_and_py39() -> None:
-    """It runs in processes with their own python 3.9 and no dimos: stdlib, zenoh and cbor2 only."""
-    source = Path(native_python.__file__).read_text()
-    tree = ast.parse(source)
-    imported = {
-        alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Import)
-        for alias in node.names
-    }
-    imported |= {
-        node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module
-    }
-    third_party = {name.split(".")[0] for name in imported} - set(sys.stdlib_module_names)
+    """It runs in processes with their own python 3.9 and no dimos install: stdlib, zenoh, cbor2 and the dimos files it reads."""
+    third_party: set[str] = set()
+    pending = [Path(native_python.__file__)]
+    read: set[Path] = set()
+    while pending:
+        path = pending.pop()
+        read.add(path)
+        tree = ast.parse(path.read_text())
+        imported = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        } | {
+            node.module
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module
+        }
+        for name in imported:
+            if name.split(".")[0] == "dimos":
+                # A plain file, so importing it never runs dimos/__init__.py's dependencies.
+                dependency = DIMOS_PROJECT_ROOT / (name.replace(".", "/") + ".py")
+                assert dependency.is_file(), name
+                if dependency not in read:
+                    pending.append(dependency)
+            elif name.split(".")[0] not in sys.stdlib_module_names:
+                third_party.add(name.split(".")[0])
+        assert not any(isinstance(node, ast.Match) for node in ast.walk(tree))
     assert third_party == {"cbor2", "zenoh"}
-    assert not any(isinstance(node, ast.Match) for node in ast.walk(tree))
-    assert "from __future__ import annotations" in source
+    assert "from __future__ import annotations" in Path(native_python.__file__).read_text()
 
 
 class CounterWithItsOwnDescribe(NativeModule):

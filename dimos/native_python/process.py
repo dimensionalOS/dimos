@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A Python native module's process side (like the Rust SDK); python 3.9 with only zenoh and cbor2, no dimos imports."""
+"""A Python native module's process side (like the Rust SDK); python 3.9 with only zenoh, cbor2 and dimos's import-free zenoh_wire."""
 
 from __future__ import annotations
 
@@ -29,24 +29,11 @@ from typing import Any, TypeVar
 import cbor2
 import zenoh
 
+from dimos.protocol.service.zenoh_wire import make_zenoh_config
+
 F = TypeVar("F", bound=Callable[..., Any])
 
 logger = logging.getLogger(__name__)
-
-# Mirrors _ZENOH_KEYS in dimos/protocol/service/zenohservice.py.
-_ZENOH_KEYS = {
-    "mode": "mode",
-    "connect": "connect/endpoints",
-    "listen": "listen/endpoints",
-    "multicast": "scouting/multicast/enabled",
-    "scout_addr": "scouting/multicast/address",
-    "interface": "scouting/multicast/interface",
-    "gossip": "scouting/gossip/enabled",
-    "connect_timeout_ms": "connect/timeout_ms",
-    "shm": "transport/shared_memory/enabled",
-}
-# Empty means zenoh's own default.
-_ZENOH_DEFAULTED_WHEN_EMPTY = ("connect", "listen", "scout_addr", "connect_timeout_ms")
 
 
 def rpc(fn: F) -> F:
@@ -72,13 +59,7 @@ def zenoh_session(session: dict[str, Any]) -> Any:
         # {} is an LCM-transport launch; fail loudly rather than publish into the void.
         logger.error("no zenoh session on stdin; python native modules are zenoh-only")
         sys.exit(2)
-    cfg = zenoh.Config()
-    for name, value in session.items():
-        key = _ZENOH_KEYS.get(name)
-        if key is None or (not value and name in _ZENOH_DEFAULTED_WHEN_EMPTY):
-            continue
-        cfg.insert_json5(key, json.dumps(value))
-    return zenoh.open(cfg)
+    return zenoh.open(make_zenoh_config(session))
 
 
 def publish_once_heard(z: Any, key: str, payload: bytes) -> None:
