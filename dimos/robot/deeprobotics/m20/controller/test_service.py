@@ -15,6 +15,7 @@
 """The service's launch line and its client agree with M20Controller; a run's client comes and goes, the service stays."""
 
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 import json
 import threading
 from typing import Any, get_type_hints
@@ -23,6 +24,7 @@ import uuid
 import pytest
 
 from dimos.core.transport import ZenohTransport
+from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -34,8 +36,10 @@ from dimos.robot.deeprobotics.m20.controller.module import (
     M20ControllerConfig,
 )
 from dimos.robot.deeprobotics.m20.controller.service import (
+    IMU_PORTS,
     SERVICE_PREFIX,
     M20ControllerClient,
+    imu_config,
     launch_line,
     ports,
 )
@@ -64,9 +68,10 @@ def test_the_client_has_the_controllers_ports() -> None:
         "controller_report",
         "usage_mode",
     }
-    assert {
-        k: str(v) for k, v in streams(M20ControllerClient).items() if k in streams(M20Controller)
-    } == {k: str(v) for k, v in streams(M20Controller).items() if k in streams(M20ControllerClient)}
+    client, controller = streams(M20ControllerClient), streams(M20Controller)
+    assert {name: str(hint) for name, hint in client.items() if name in controller} == {
+        name: str(hint) for name, hint in controller.items() if name in client
+    }
 
 
 def _wait_matched(transport: ZenohTransport[Any]) -> None:
@@ -112,7 +117,7 @@ class _Inbox:
         event = threading.Event()
         with self._lock:
             self._waits.append((predicate, event))
-            if any(predicate(m) for m in self.messages[since:]):
+            if any(predicate(message) for message in self.messages[since:]):
                 event.set()
         event.wait()
 
@@ -123,8 +128,8 @@ class _FakeService:
     def __init__(self) -> None:
         inputs, outputs = ports()
         self.transports: dict[str, ZenohTransport[Any]] = {
-            name: ZenohTransport(service.SERVICE_PREFIX + name, t)
-            for name, t in {**inputs, **outputs}.items()
+            name: ZenohTransport(service.SERVICE_PREFIX + name, message_type)
+            for name, message_type in {**inputs, **outputs}.items()
         }
         self.inbox = {name: _Inbox(self.transports[name]) for name in inputs}
 
@@ -140,70 +145,103 @@ class _FakeService:
 
 
 @pytest.fixture
-def fake_service(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeService]:
+def cleanup() -> Iterator[ExitStack]:
+    """Everything a test opens, closed even when it fails partway."""
+    with ExitStack() as stack:
+        yield stack
+
+
+@pytest.fixture
+def fake_service(monkeypatch: pytest.MonkeyPatch, cleanup: ExitStack) -> _FakeService:
     monkeypatch.setattr(service, "SERVICE_PREFIX", f"test/m20_service_{uuid.uuid4().hex}/")
     fake = _FakeService()
-    yield fake
-    fake.close()
+    cleanup.callback(fake.close)
+    return fake
 
 
-def _run_transports() -> dict[str, ZenohTransport[Any]]:
+def _run_transports(cleanup: ExitStack) -> dict[str, ZenohTransport[Any]]:
     """One run's topics for the client's ports (a run's domain, its own keys)."""
     inputs, outputs = ports()
     run = f"test/m20_run_{uuid.uuid4().hex}/"
-    return {name: ZenohTransport(run + name, t) for name, t in {**inputs, **outputs}.items()}
+    transports = {
+        name: ZenohTransport(run + name, message_type)
+        for name, message_type in {**inputs, **outputs}.items()
+    }
+    for transport in transports.values():
+        cleanup.callback(transport.stop)
+    return transports
 
 
-def _start_client(run: dict[str, ZenohTransport[Any]]) -> M20ControllerClient:
+def _start_client(run: dict[str, ZenohTransport[Any]], cleanup: ExitStack) -> M20ControllerClient:
     client = M20ControllerClient()
+    cleanup.callback(client.stop)
     for name, transport in run.items():
         client.set_transport(name, transport)
     client.start()
     return client
 
 
+def _inbox(transport: ZenohTransport[Any], cleanup: ExitStack) -> _Inbox:
+    inbox = _Inbox(transport)
+    cleanup.callback(inbox.stop)
+    return inbox
+
+
 def test_a_run_stopping_leaves_the_controller_holding_and_the_next_run_reconnects(
-    fake_service: _FakeService,
+    fake_service: _FakeService, cleanup: ExitStack
 ) -> None:
     joints = JointState(name=["fl_hipx"], position=[0.1])
     walking = Twist(Vector3(0.3, 0.0, 0.0), Vector3(0.0, 0.0, 0.0))
+    commands = fake_service.inbox["cmd_vel"]
 
     # run 1: its velocity reaches the service, the service's joint state reaches it
-    run1 = _run_transports()
-    client1 = _start_client(run1)
-    joint_state1 = _Inbox(run1["joint_state"])
+    run1 = _run_transports(cleanup)
+    client1 = _start_client(run1, cleanup)
+    joint_state1 = _inbox(run1["joint_state"], cleanup)
     _wait_matched(run1["cmd_vel"])
     run1["cmd_vel"].publish(walking)
-    fake_service.inbox["cmd_vel"].wait_for(lambda m: m.linear.x == 0.3)
+    commands.wait_for(lambda twist: twist.linear.x == 0.3)
     fake_service.publish("joint_state", joints)
-    joint_state1.wait_for(lambda m: m.name == ["fl_hipx"])
+    joint_state1.wait_for(lambda state: state.name == ["fl_hipx"])
 
     # run 1 stops: a zero velocity, and nothing that would lie the robot down, undock it or stop its charge
     client1.stop()
     # the zero velocity is the client's last send on its session, so anything it sent before has arrived
-    fake_service.inbox["cmd_vel"].wait_for(lambda m: m.linear.x == 0.0)
+    commands.wait_for(lambda twist: twist.linear.x == 0.0)
     for port in ("motion_cmd", "gait_cmd", "usage_mode", "dock_cmd"):
         assert fake_service.inbox[port].messages == []
-    joint_state1.stop()
 
     # run 2: a new client on new run topics, on the same service, which is still charging
-    run2 = _run_transports()
-    client2 = _start_client(run2)
-    joint_state2 = _Inbox(run2["joint_state"])
-    report2 = _Inbox(run2["controller_report"])
+    run2 = _run_transports(cleanup)
+    _start_client(run2, cleanup)
+    joint_state2 = _inbox(run2["joint_state"], cleanup)
+    report2 = _inbox(run2["controller_report"], cleanup)
     fake_service.publish(
         "controller_report",
         String(json.dumps({"state": "Lying", "charger_state": CHARGE_CHARGING})),
     )
-    report2.wait_for(lambda m: json.loads(m.data)["charger_state"] == CHARGE_CHARGING)
+    report2.wait_for(lambda report: json.loads(report.data)["charger_state"] == CHARGE_CHARGING)
     fake_service.publish("joint_state", joints)
-    joint_state2.wait_for(lambda m: m.name == ["fl_hipx"])
-    sent = fake_service.inbox["cmd_vel"].mark()
+    joint_state2.wait_for(lambda state: state.name == ["fl_hipx"])
+    sent = commands.mark()
     _wait_matched(run2["cmd_vel"])
     run2["cmd_vel"].publish(walking)
-    fake_service.inbox["cmd_vel"].wait_for(lambda m: m.linear.x == 0.3, since=sent)
-    joint_state2.stop()
-    report2.stop()
-    client2.stop()
-    for transport in (*run1.values(), *run2.values()):
-        transport.stop()
+    commands.wait_for(lambda twist: twist.linear.x == 0.3, since=sent)
+
+
+def test_the_imu_service_feeds_the_controller_and_a_run_never_does(
+    fake_service: _FakeService, cleanup: ExitStack
+) -> None:
+    """The controller's imu / imu_rpy keys are the m20-imu service's outputs: a client bridges no run IMU onto them."""
+    imu_inputs, imu_outputs = ports(YesenseImu)
+    blob = json.loads(launch_line(imu_config(), YesenseImu))
+    assert blob["topics"]["imu"] == json.loads(launch_line(M20ControllerConfig()))["topics"]["imu"]
+    assert {"imu", "imu_rpy"} <= imu_outputs.keys() and not imu_inputs
+    run = _run_transports(cleanup)
+    _start_client(run, cleanup)
+    for port in IMU_PORTS:
+        run[port].start()
+        # the stubs type matching_status as a bool; it is a MatchingStatus
+        probe: Any = run[port].zenoh.session.declare_publisher(run[port].channel)
+        cleanup.callback(probe.undeclare)
+        assert not probe.matching_status.matching

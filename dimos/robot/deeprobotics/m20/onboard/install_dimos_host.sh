@@ -143,16 +143,17 @@ as_root systemctl enable "$wanted" >/dev/null 2>&1
 # A Host reads its revision once at start, so a re-sync restarts it.
 as_root systemctl restart "$wanted"
 echo "$wanted: $(systemctl is-active "$wanted")"
-# AOS: the M20 controller as a service in rl_deploy's place, so a run stopping leaves the robot held and charging; off in vendor mode
+# AOS: the M20 controller and its body IMU as services in rl_deploy's and yesense_node's place, so a run stopping leaves the robot held and charging; off in vendor mode
 if [ "$name" = aos ]; then
     if systemctl is-active -q rl_deploy.service; then
-        as_root systemctl disable m20-controller.service >/dev/null 2>&1 || true
+        as_root systemctl disable m20-controller.service m20-imu.service >/dev/null 2>&1 || true
     else
+        # with no arguments it keeps the controller settings it was last installed with
         as_root bash dimos/robot/deeprobotics/m20/controller/rust/service/install.sh
-        as_root systemctl enable m20-controller.service >/dev/null 2>&1
-        # this revision's controller (a standing robot lies down first, as a Host restart did to an in-run controller)
-        as_root systemctl restart m20-controller.service
-        echo "m20-controller.service: $(systemctl is-active m20-controller.service)"
+        as_root systemctl enable m20-imu.service m20-controller.service >/dev/null 2>&1
+        # this revision's services (a standing robot lies down first, as a Host restart did to an in-run controller)
+        as_root systemctl restart m20-imu.service m20-controller.service
+        echo "m20-imu.service: $(systemctl is-active m20-imu.service), m20-controller.service: $(systemctl is-active m20-controller.service)"
     fi
 fi
 REMOTE

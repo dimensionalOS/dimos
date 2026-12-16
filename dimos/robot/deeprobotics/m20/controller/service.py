@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The controller as an AOS service that outlives runs (rust/service), its launch.json writer, and a run's client."""
+"""The controller and the body IMU it walks on as AOS services that outlive runs (rust/service), their launch lines, and a run's client."""
 
 from __future__ import annotations
 
@@ -28,10 +28,13 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.core.transport import ZenohTransport
 from dimos.core.transport_factory import session_config
+from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.controller.module import (
     M20Controller,
     M20ControllerApi,
@@ -42,17 +45,19 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# the service's streams, outside every run's domain
+# the services' streams, outside every run's domain (the IMU's imu / imu_rpy are the controller's inputs)
 SERVICE_PREFIX = "dimos/m20_controller/"
 # ports the Python side serves itself (the nav goal cancel)
 PYTHON_PORTS = frozenset({"goal"})
+# the controller's inputs the m20-imu service publishes on the services' keys itself (a run never feeds them)
+IMU_PORTS = frozenset({"imu", "imu_rpy"})
 
 
-def ports() -> tuple[dict[str, type], dict[str, type]]:
-    """M20Controller's inputs and outputs: name -> message type."""
+def ports(module: type[NativeModule] = M20Controller) -> tuple[dict[str, type], dict[str, type]]:
+    """A service's inputs and outputs: name -> message type."""
     inputs: dict[str, type] = {}
     outputs: dict[str, type] = {}
-    for name, hint in get_type_hints(M20Controller).items():
+    for name, hint in get_type_hints(module).items():
         origin = getattr(hint, "__origin__", None)
         if name in PYTHON_PORTS:
             continue
@@ -63,12 +68,12 @@ def ports() -> tuple[dict[str, type], dict[str, type]]:
     return inputs, outputs
 
 
-def launch_line(config: M20ControllerConfig) -> str:
-    """The JSON line the service's native process reads on stdin (NativeModule's, with the service's topics)."""
-    inputs, outputs = ports()
+def launch_line(config: NativeModuleConfig, module: type[NativeModule] = M20Controller) -> str:
+    """The JSON line a service's native process reads on stdin (NativeModule's, with the services' topics)."""
+    inputs, outputs = ports(module)
     topics = {
-        name: ZenohTransport(SERVICE_PREFIX + name, t).channel
-        for name, t in {**inputs, **outputs}.items()
+        name: ZenohTransport(SERVICE_PREFIX + name, message_type).channel
+        for name, message_type in {**inputs, **outputs}.items()
     }
     blob = {
         "topics": topics,
@@ -76,6 +81,19 @@ def launch_line(config: M20ControllerConfig) -> str:
         "session": session_config().to_wire(),
     }
     return json.dumps(blob)
+
+
+def imu_config() -> YesenseImuConfig:
+    """The Yesense body IMU on AOS's 16550 UART, at its mount on the M20."""
+    return YesenseImuConfig(
+        device="/dev/ttyS9",
+        read_syscall=constants.YESENSE_READ_SYSCALL,
+        # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
+        frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
+        frame_id=constants.IMU_FRAME,
+        imu_xyz=constants.IMU_XYZ_M,
+        mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
+    )
 
 
 class M20ControllerClientConfig(ModuleConfig):
@@ -106,12 +124,12 @@ class M20ControllerClient(M20ControllerApi, Module):
     def start(self) -> None:
         inputs, outputs = ports()
         self._service: dict[str, ZenohTransport[Any]] = {
-            name: ZenohTransport(SERVICE_PREFIX + name, t)
-            for name, t in {**inputs, **outputs}.items()
+            name: ZenohTransport(SERVICE_PREFIX + name, message_type)
+            for name, message_type in {**inputs, **outputs}.items()
         }
         super().start()
         # the run's inputs go to the service, the service's outputs come into the run
-        for name in inputs:
+        for name in inputs.keys() - IMU_PORTS:
             self._bridge(self._run_transport(name), self._service[name])
         for name in outputs:
             self._bridge(self._service[name], self._run_transport(name))
@@ -158,7 +176,7 @@ class M20ControllerClient(M20ControllerApi, Module):
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Write the m20-controller service's launch line (launch.json)."
+        description="Write the m20-controller (or m20-imu) service's launch line."
     )
     parser.add_argument(
         "--allow-gains", action="store_true", help="let commands with kp / kd reach the motors"
@@ -177,11 +195,17 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--zenoh-connect", default="tcp/127.0.0.1:7447", help="the board's zenoh router"
     )
+    parser.add_argument(
+        "--imu", action="store_true", help="the body IMU service's line instead of the controller's"
+    )
+    parser.add_argument(
+        "--build", action="store_true", help="only build the service's binary, if it is missing"
+    )
     return parser
 
 
 def launch_config(argv: list[str] | None = None) -> M20ControllerConfig:
-    """The service's controller config from install.sh's arguments."""
+    """The controller service's config from install.sh's arguments."""
     args = _parser().parse_args(argv)
     return M20ControllerConfig(
         policy=True,
@@ -195,7 +219,16 @@ def launch_config(argv: list[str] | None = None) -> M20ControllerConfig:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     global_config.update(zenoh_mode="client", zenoh_connect=args.zenoh_connect, zenoh_domain="")
-    sys.stdout.write(launch_line(launch_config(argv)) + "\n")
+    service: tuple[NativeModuleConfig, type[NativeModule]] = (
+        (imu_config(), YesenseImu) if args.imu else (launch_config(argv), M20Controller)
+    )
+    config, module = service
+    if args.build:
+        # the module's own build (its build_command, when the binary is missing), as a run's deploy does
+        with module(**config.model_dump(exclude_unset=True)) as native:
+            native.build()
+        return 0
+    sys.stdout.write(launch_line(config, module) + "\n")
     return 0
 
 

@@ -38,11 +38,11 @@ joint_damping) and `gait_cmd`. It refuses the bus while rl_deploy runs (a vendor
 (`allow_gains`) until an operator turns them on, so out of the box it runs the state machine without moving anything.
 It also serves the joint state and batteries, with the charge-enable request while docked.
 
-Like rl_deploy, it is a service (`m20-controller.service`, which `install_dimos_host.sh` installs and restarts on AOS
-in rust mode), not part of a run: stopping `dimos run m20` leaves the robot standing or lying as it was and charging
-on the dock, and each run reaches the same controller through `M20ControllerClient`. Its settings are
-`controller/rust/service/install.sh`'s arguments (`--allow-gains`, `--policy-dir`, ...); `systemctl stop
-m20-controller` lies a standing robot down.
+Like rl_deploy, it is a service (`m20-controller.service`, with its body IMU as `m20-imu.service`; `install_dimos_host.sh`
+installs and restarts both on AOS in rust mode), not part of a run: stopping `dimos run m20` leaves the robot standing
+or lying as it was and charging on the dock, and each run reaches the same controller through `M20ControllerClient`.
+Its settings are `controller/rust/service/install.sh`'s arguments (`--allow-gains`, `--policy-dir`, ...), kept for the
+next install that gives none; `systemctl stop m20-controller` lies a standing robot down.
 
 Offline: `controller/rust` has the MuJoCo backend and its tests (`cargo test`), and the dry-run shadow beside
 rl_deploy (`controller/deploy/shadow`, a dev tool, not in the blueprint).

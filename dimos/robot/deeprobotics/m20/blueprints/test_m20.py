@@ -27,7 +27,7 @@ from dimos.core.coordination.module_coordinator import stream_name_types, verify
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
-from dimos.hardware.sensors.imu.yesense.module import YesenseImuConfig
+from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -48,7 +48,11 @@ from dimos.robot.deeprobotics.m20.blueprints.m20 import (
 )
 from dimos.robot.deeprobotics.m20.constants import MAP_FRAME, NOS_SLAM_CPUS
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller
-from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClient, launch_config
+from dimos.robot.deeprobotics.m20.controller.service import (
+    M20ControllerClient,
+    imu_config,
+    launch_config,
+)
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
 from dimos.simulation.m20_sim.world import SIM_M20, STEP_LIMIT
 from dimos.spec.utils import Spec
@@ -64,7 +68,7 @@ _HOSTS = (
         host_id="nos", name="nos", tags={"board": "nos"}, revision=_REVISION, active_run_ids=()
     ),
 )
-_AOS_DRIVERS = {"m20controllerclient", "yesenseimu", "rockchiph264cameras", "m20ctrlmcu"}
+_AOS_DRIVERS = {"m20controllerclient", "rockchiph264cameras", "m20ctrlmcu"}
 # one driver per Airy reads the multicast on NOS, dimSLAM and the dock detector beside them on the same raw sweeps
 _NOS_LIDARS = {"front_lidar/airy", "rear_lidar/airy"}
 _NOS_DRIVERS = _NOS_LIDARS | {"dimslam", "m20dockdetector"}
@@ -263,6 +267,8 @@ def test_the_run_starts_no_controller_of_its_own() -> None:
     modules = [atom.module for atom in _solid().active_blueprints]
     assert M20ControllerClient in modules
     assert M20Controller not in modules
+    # nor its IMU, which stopping would take from the controller (a standing robot lies down on a stale IMU)
+    assert YesenseImu not in modules
 
 
 def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars() -> None:
@@ -305,8 +311,7 @@ def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:
 
 
 def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
-    (atom,) = (a for a in _solid().active_blueprints if a.name == "yesenseimu")
-    config = YesenseImuConfig(**{k: v for k, v in atom.kwargs.items() if k != "instance_name"})
+    config = imu_config()
     assert (config.device, config.frame_id, config.imu_xyz) == (
         "/dev/ttyS9",
         "imu_link",

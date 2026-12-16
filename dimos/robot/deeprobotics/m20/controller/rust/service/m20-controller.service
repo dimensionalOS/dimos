@@ -2,7 +2,9 @@
 [Unit]
 Description=M20 controller (dimos pure-Rust rl_deploy replacement)
 # the zenoh router it connects to: AOS's Host
-After=network-online.target dimos-host.service dimos-host-router.service
+After=network-online.target dimos-host.service dimos-host-router.service m20-imu.service
+# its IMU: without one a standing robot faults and lies down
+Wants=m20-imu.service
 Conflicts=rl_deploy.service
 
 [Service]

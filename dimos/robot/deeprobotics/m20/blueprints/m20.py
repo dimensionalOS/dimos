@@ -23,8 +23,9 @@ M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` w
 it (``dimos nav-bench`` runs it).
 
 AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller's client (the controller itself, the motor bus,
-batteries and the walking policy that takes ``cmd_vel``, is the m20-controller service there and outlives the run; it
-refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs one driver per
+batteries and the walking policy that takes ``cmd_vel``, and the Yesense body IMU it walks on are the m20-controller
+and m20-imu services there and outlive the run; it refuses the bus while the vendor's rl_deploy runs), the cameras and
+the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs one driver per
 Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the
 ray tracer, planners, relocalization and the orchestrator.
 
@@ -44,7 +45,6 @@ from typing import Any
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
-from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.mapping.dim_slam.dim_slam import (
     BodyMaskConfig,
@@ -328,17 +328,6 @@ _m20_real = autoconnect(
         # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
         fused_multiply_add=True,
     ).hosted(tags=NOS),
-    # the Yesense body IMU on AOS's 16550 UART, at its mount on the M20
-    YesenseImu.blueprint(
-        device="/dev/ttyS9",
-        # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls), never read(2)
-        read_syscall=0x1CB,
-        # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
-        frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
-        frame_id=constants.IMU_FRAME,
-        imu_xyz=constants.IMU_XYZ_M,
-        mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
-    ).hosted(tags=AOS),
     # AOS's two cameras at full 1080p30, centers from the Deep Robotics docs; bitrate is the 720p 4 Mb/s times the pixel ratio
     RockchipH264Cameras.blueprint(
         width=1920,
