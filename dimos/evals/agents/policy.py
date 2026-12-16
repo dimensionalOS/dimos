@@ -102,6 +102,7 @@ class PolicySubject(EvalSubject):
                 Channel(name=WRIST_CAMERA, msg_type=Image, shape=(height, width)),
             ),
             emits=ActionSpace.JOINT_POSITION,
+            joint_names=tuple(self.config.joint_names),
         )
 
     def preflight(self, environment: Environment) -> None:

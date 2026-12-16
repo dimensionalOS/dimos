@@ -75,14 +75,14 @@ def summarize(results: Sequence[EvalResult]) -> RunSummary:
     A run of only errors scores 0.
     """
     n = len(results)
-    judged = [r for r in results if not r.error and not r.skipped]
+    judged = [result for result in results if not result.error and not result.skipped]
     k = len(judged)
     return RunSummary(
         n=n,
         mean_score=sum(r.score for r in judged) / k if k else 0.0,
         pass_rate=sum(r.passed for r in judged) / k if k else 0.0,
-        errors=sum(bool(r.error) for r in results),
-        skipped=sum(bool(r.skipped) for r in results),
+        errors=sum(bool(result.error) for result in results),
+        skipped=sum(bool(result.skipped) for result in results),
         duration_s=sum(r.duration_s for r in results),
         cost_usd=total_cost(r.cost_usd for r in results),
     )

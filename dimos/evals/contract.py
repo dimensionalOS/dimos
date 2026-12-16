@@ -104,6 +104,8 @@ class SubjectContract:
     emits: ActionSpace
     embodiments: tuple[str, ...] = ()
     """Embodiment names it was trained for. Empty is any."""
+    joint_names: tuple[str, ...] = ()
+    """Joints it reads and commands, in any order. Empty is unchecked."""
 
 
 TEXT_ENVIRONMENT = EnvironmentContract(
@@ -164,6 +166,14 @@ def mismatches(environment: EnvironmentContract, subject: SubjectContract) -> tu
     if subject.emits not in environment.accepts:
         accepted = ", ".join(environment.accepts) or "nothing"
         found.append(f"emits {subject.emits.value}, environment accepts {accepted}")
+    if environment.embodiment:
+        unknown = [
+            name for name in subject.joint_names if name not in environment.embodiment.joint_names
+        ]
+        if unknown:
+            found.append(
+                f"needs joints {', '.join(unknown)}, {environment.embodiment.name} has no such joints"
+            )
     embodiment = environment.embodiment.name if environment.embodiment else None
     if subject.embodiments and embodiment not in subject.embodiments:
         trained = ", ".join(subject.embodiments)

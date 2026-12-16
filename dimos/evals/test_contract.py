@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import importlib
 from pathlib import Path
 import subprocess
 from typing import Any
@@ -43,6 +44,7 @@ from dimos.evals.contract import (
 from dimos.evals.embodiments import WRIST_CAMERA, XARM7
 from dimos.evals.environments.base import Environment
 from dimos.evals.runner import EvalRunner, summarize
+from dimos.evals.suites import xarm_policy
 from dimos.evals.suites.xarm_policy import SUITE as XARM_POLICY_SUITE
 from dimos.evals.types import EvalCase, RunningEnvironment, Trajectory
 from dimos.msgs.sensor_msgs.Image import Image
@@ -55,7 +57,8 @@ BARE_HOST = Host(simulators=frozenset(), gpu_vram_gb=0.0, gpu_rtx=False)
 
 
 def _policy(**config: Any) -> SubjectContract:
-    return PolicySubject(policy_path="ckpt", joint_names=XARM7.joint_names, **config).contract()
+    config.setdefault("joint_names", XARM7.joint_names)
+    return PolicySubject(policy_path="ckpt", **config).contract()
 
 
 def _needs(channel: Channel) -> SubjectContract:
@@ -65,6 +68,33 @@ def _needs(channel: Channel) -> SubjectContract:
 def test_a_policy_fits_the_robot_it_was_configured_for() -> None:
     assert mismatches(XARM7_SIM, _policy()) == ()
     check(XARM7_SIM, _policy())
+
+
+def test_a_joint_the_robot_does_not_have_is_named() -> None:
+    names = (*XARM7.joint_names[:-1], "arm/grippper")
+
+    assert mismatches(XARM7_SIM, _policy(joint_names=names)) == (
+        "needs joints arm/grippper, xarm7 has no such joints",
+    )
+
+
+def test_joint_order_is_not_checked() -> None:
+    assert mismatches(XARM7_SIM, _policy(joint_names=XARM7.joint_names[::-1])) == ()
+
+
+def test_the_real_camera_size_follows_its_environment_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("REALSENSECAMERA__WIDTH", "848")
+    suite = importlib.reload(xarm_policy).SUITE
+    hardware = next(case for case in suite if "hardware" in case.tags)
+
+    assert mismatches(hardware.environment.contract(), _policy(image_width=848)) == ()
+    assert mismatches(hardware.environment.contract(), _policy()) == (
+        "needs camera/wrist of shape (480, 640), environment provides (480, 848)",
+    )
+    monkeypatch.undo()
+    importlib.reload(xarm_policy)
 
 
 def test_a_policy_on_a_question_suite_lists_everything_it_lacks() -> None:
