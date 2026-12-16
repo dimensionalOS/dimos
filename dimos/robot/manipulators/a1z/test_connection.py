@@ -39,8 +39,6 @@ from dimos.utils.testing.waiting import wait_until
 PORT = "can9"
 # Long enough that the deadman never halts mid-test.
 DEADMAN_S = 5.0
-# Long enough that no joint reading is too old mid-test, however long a busy
-# machine keeps the reading thread from running.
 READING_MAX_AGE_S = 5.0
 KP = [80.0, 80.0, 80.0, 50.0, 20.0, 20.0]
 KD = [3.0, 3.0, 3.0, 0.7, 0.4, 0.4]
