@@ -67,12 +67,13 @@ def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) 
 def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> None:
     """Fuse every jointless body into its parent (MuJoCo's fusestatic), except each robot's bodies and the bodies they hang off, which the world reports by name."""
     prefixes = tuple(f"{robot_id}/" for robot_id in robot_ids)
-    kept: dict[str, mujoco.MjsBody] = {}
+    world = spec.worldbody.name
+    kept: set[str] = set()
     for body in spec.bodies:
         if not (body.name or "").startswith(prefixes):
             continue
-        while body is not None and body.name != "world" and body.name not in kept:
-            kept[body.name] = body
+        while body is not None and body.name != world and body.name not in kept:
+            kept.add(body.name)
             body = body.parent
     # MuJoCo leaves a body some element names unfused, so each kept body is named by a sensor for this compile only.
     marks = [
