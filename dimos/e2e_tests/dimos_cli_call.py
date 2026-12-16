@@ -156,3 +156,9 @@ class DimosCliCall:
                     pass
                 process.wait()
             raise
+        finally:
+            if self._echo is not None:
+                # The group is gone, so the pipe is at its end and the reader finishes.
+                self._echo.join(timeout=2.0)
+                assert process.stdout is not None
+                process.stdout.close()

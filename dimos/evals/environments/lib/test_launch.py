@@ -114,11 +114,14 @@ def test_a_launch_that_exits_early_reports_what_dimos_last_printed(
     call.keep_output = True
     call.demo_args = ["run", "anything"]
     call.start()
-    assert call.process is not None
-    call.process.wait(timeout=10)
+    try:
+        assert call.process is not None
+        call.process.wait(timeout=10)
 
-    with pytest.raises(RuntimeError) as raised:
-        launched_run(call.process, time.monotonic() + 5, call.last_output)
+        with pytest.raises(RuntimeError) as raised:
+            launched_run(call.process, time.monotonic() + 5, call.last_output)
+    finally:
+        call.stop()
 
     assert str(raised.value) == (
         "dimos exited with code 1 before registering its run: Error: no module met that spec"
