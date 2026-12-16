@@ -347,17 +347,21 @@ class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
         if not isinstance(data, dict):
             return data
 
-        def field(name: str) -> Any:
-            return data.get(name, cls.model_fields[name].default)
-
+        odom, body, publish = (
+            data.get(name, cls.model_fields[name].default)
+            for name in ("odom_frame_id", "output_frame_id", "publish_tf")
+        )
         derived = {
             "tf_frames_local": {},
-            "tf_frames_global": {"odom": field("odom_frame_id"), "body": field("output_frame_id")},
-            "tf_edges": [("odom", "body")] if field("publish_tf") else [],
+            "tf_frames_global": {"odom": odom, "body": body},
+            "tf_edges": [("odom", "body")] if publish else [],
         }
         for name, value in derived.items():
             given = data.get(name)
-            if given is not None and _as_tuples(given) != _as_tuples(value):
+            # edges come back as lists after a round trip
+            if name == "tf_edges" and given is not None:
+                given = [tuple(edge) for edge in given]
+            if given is not None and given != value:
                 raise ValueError(
                     f"DimSlam's {name} comes from odom_frame_id, output_frame_id and publish_tf; set those instead"
                 )
@@ -452,11 +456,6 @@ class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
         default = type(self).model_fields["build_command"].default
         if self.build_command == default and self.prebuilt_executable() is None:
             self.build_command = f"{default}.{sdk_variant()}"
-
-
-def _as_tuples(value: Any) -> Any:
-    """A tf section compared as given or after a round trip (edges as lists)."""
-    return [tuple(edge) for edge in value] if isinstance(value, list) else value
 
 
 @native_tf_module

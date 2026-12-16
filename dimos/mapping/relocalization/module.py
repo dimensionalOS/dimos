@@ -138,10 +138,8 @@ class Config(TfModuleConfig):
         if not isinstance(data, dict):
             return data
 
-        def field(name: str) -> Any:
-            return data.get(name, cls.model_fields[name].default)
-
-        world, premap = field("world_frame"), field("map_frame") or DEFAULT_MAP_FRAME
+        world = data.get("world_frame", cls.model_fields["world_frame"].default)
+        premap = data.get("map_frame") or DEFAULT_MAP_FRAME
         # split (odometry in map, apart from world and the premap): world -> map and world -> premap
         split = DEFAULT_MAP_FRAME not in (world, premap)
         derived: dict[str, Any] = {
@@ -151,7 +149,10 @@ class Config(TfModuleConfig):
         }
         for name, value in derived.items():
             given = data.get(name)
-            if given is not None and _as_tuples(given) != _as_tuples(value):
+            # edges come back as lists after a round trip
+            if name == "tf_edges" and given is not None:
+                given = [tuple(edge) for edge in given]
+            if given is not None and given != value:
                 raise ValueError(
                     f"PremapModule's {name} comes from world_frame and map_frame; set those instead"
                 )
@@ -159,11 +160,6 @@ class Config(TfModuleConfig):
         if data.get("map_file") and not data.get("map_frame") and "skip_tf_checks" not in data:
             derived["skip_tf_checks"] = True
         return {**data, **derived}
-
-
-def _as_tuples(value: Any) -> Any:
-    """A tf section compared as given or after a round trip (edges as lists)."""
-    return [tuple(edge) for edge in value] if isinstance(value, list) else value
 
 
 class PremapModule(TfModule):
