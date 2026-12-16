@@ -57,7 +57,6 @@ emit({{"kind": "end"}})
 """
 
 
-# on a busy CI runner a scan, which starts python children under coverage, took over 10 s
 def until(check: Callable[[], bool], seconds: float = 60.0) -> None:
     deadline = time.monotonic() + seconds
     while not check():
