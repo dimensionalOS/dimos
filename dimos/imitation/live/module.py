@@ -204,6 +204,7 @@ class _SavedEpisodeRecord:
     remote_file: str | None = None
     pending: _PendingUpload | None = None
     local_path: Path | None = None
+    upload_id: str | None = None
 
 
 class LiveImitationModule(Module):
@@ -372,6 +373,7 @@ class LiveImitationModule(Module):
                     remote_file=None,
                     pending=pending,
                     local_path=spool_path,
+                    upload_id=pending.upload_id,
                 )
             )
         if self._pending_uploads:
@@ -549,16 +551,22 @@ class LiveImitationModule(Module):
                     out[joint_idx] = float(hi)
         return out
 
+    def _target_bounds(self) -> NDArray[np.float64] | None:
+        if self.config.bounds is None or len(self.config.bounds) != self._dim:
+            return None
+        bounds = np.asarray(self.config.bounds, dtype=np.float64)
+        spans = bounds[:, 1] - bounds[:, 0]
+        margin = np.minimum(0.06, 0.025 * spans)
+        for idx, joint_name in enumerate(self.config.joint_names):
+            if "gripper" in joint_name.lower() or float(spans[idx]) < 0.2:
+                margin[idx] = 0.0
+        return np.column_stack((bounds[:, 0] + margin, bounds[:, 1] - margin))
+
     def _clamp_qpos(self, qpos: NDArray[np.float32]) -> list[float]:
         arr = np.asarray(self._sanitize_start_qpos(qpos), dtype=np.float64)
-        if self.config.bounds is not None and len(self.config.bounds) == self._dim:
-            bounds = np.asarray(self.config.bounds, dtype=np.float64)
-            spans = bounds[:, 1] - bounds[:, 0]
-            margin = np.minimum(0.06, 0.025 * spans)
-            for idx, joint_name in enumerate(self.config.joint_names):
-                if "gripper" in joint_name.lower() or float(spans[idx]) < 0.2:
-                    margin[idx] = 0.0
-            arr = np.clip(arr, bounds[:, 0] + margin, bounds[:, 1] - margin)
+        target_bounds = self._target_bounds()
+        if target_bounds is not None:
+            arr = np.clip(arr, target_bounds[:, 0], target_bounds[:, 1])
         return [float(val) for val in arr]
 
     def _sync_coordinator_hold(self) -> None:
@@ -879,6 +887,7 @@ class LiveImitationModule(Module):
                     for record in reversed(self._saved_history):
                         if record.pending is item:
                             record.remote_file = saved_file
+                            record.upload_id = item.upload_id
                             record.pending = None
                             record.local_path = None
                             break
@@ -896,7 +905,9 @@ class LiveImitationModule(Module):
             if was_cancelled and saved_file is not None:
                 err_msg: str | None = None
                 try:
-                    rep = self._client.discard_last(expected_file=saved_file)
+                    rep = self._client.discard_last(
+                        expected_file=saved_file, expected_upload_id=item.upload_id
+                    )
                     if rep.get("discarded") is None and "error" in rep:
                         err_msg = str(rep["error"])
                 except Exception as exc:
@@ -907,7 +918,12 @@ class LiveImitationModule(Module):
                     )
                     with self._state_lock:
                         self._saved_history.append(
-                            _SavedEpisodeRecord(item.episode_number, item.is_full_demo, saved_file)
+                            _SavedEpisodeRecord(
+                                item.episode_number,
+                                item.is_full_demo,
+                                saved_file,
+                                upload_id=item.upload_id,
+                            )
                         )
                         if self._phase == "READY":
                             self._message = f"Remote discard failed for {saved_file} ({err_msg})"
@@ -1006,6 +1022,7 @@ class LiveImitationModule(Module):
                     remote_file=None,
                     pending=pending,
                     local_path=spool_path,
+                    upload_id=upload_id,
                 )
             )
             self._phase = "READY"
@@ -1064,6 +1081,7 @@ class LiveImitationModule(Module):
                 return self._status_unlocked()
             expected_file: str | None = None
             expected_upload_id: str | None = None
+            pending_discard = False
             if self._saved_history:
                 latest = self._saved_history[-1]
                 if latest.remote_file is None:
@@ -1072,8 +1090,10 @@ class LiveImitationModule(Module):
                         self._message = f"Discarded local episode #{latest.episode_number}"
                         return self._status_unlocked()
                     expected_upload_id = latest.pending.upload_id
+                    pending_discard = True
                 else:
                     expected_file = latest.remote_file
+                    expected_upload_id = latest.upload_id
 
         self._maybe_reconnect_learner(force=True)
         if not self._client.connected:
@@ -1096,12 +1116,15 @@ class LiveImitationModule(Module):
         with self._state_lock:
             if discard_error is not None and discarded_file is None:
                 self._message = f"Undo refused: {discard_error}"
-            elif expected_upload_id is not None or discarded_file is not None:
+            elif pending_discard or discarded_file is not None:
                 top = self._saved_history[-1] if self._saved_history else None
                 matches = top is not None and (
                     (top.pending is not None and top.pending.upload_id == expected_upload_id)
-                    if expected_upload_id is not None
-                    else top.remote_file == discarded_file
+                    if pending_discard
+                    else (
+                        top.remote_file == discarded_file
+                        and (expected_upload_id is None or top.upload_id == expected_upload_id)
+                    )
                 )
                 if matches:
                     popped = self._saved_history.pop()
@@ -1415,6 +1438,8 @@ class LiveImitationModule(Module):
         cand = np.asarray(actions, dtype=np.float64)
         spec = self._build_hello()
         bounds = np.asarray(spec["bounds"], dtype=np.float64)
+        target_bounds = self._target_bounds()
+        cmd_bounds = target_bounds if target_bounds is not None else bounds
         step = np.asarray(spec["step"], dtype=np.float64)
         accel_limits = np.asarray(spec["accel_limits"], dtype=np.float64)
         if far_outside(cand, bounds).any():
@@ -1424,8 +1449,22 @@ class LiveImitationModule(Module):
             )
             return False
         if start is not None and vel is not None:
-            constrained = constrain_chunk(cand, start, bounds, step)
-            ratio = acceleration_ratio(constrained, start, vel, self.config.rate, accel_limits)
+            constrained = constrain_chunk(cand, start, cmd_bounds, step)
+            final = np.asarray(
+                [self._clamp_qpos(np.asarray(row, dtype=np.float32)) for row in constrained],
+                dtype=np.float64,
+            ).reshape(-1, self._dim)
+            deltas = np.abs(np.diff(np.vstack([start[None, :], final]), axis=0))
+            if np.any(deltas > step + 1e-6):
+                logger.warning(
+                    "policy chunk rejected (step limit); falling back to human",
+                    max_step_ratio=round(float(np.max(deltas / np.maximum(step, 1e-6))), 3),
+                )
+                self._fallback_to_human_unlocked(
+                    snap, "Chunk rejected (step limit); switched to HUMAN"
+                )
+                return False
+            ratio = acceleration_ratio(final, start, vel, self.config.rate, accel_limits)
             if ratio > 1.0 + 1e-6:
                 logger.warning(
                     "policy chunk rejected (acceleration limit); falling back to human",
@@ -1435,7 +1474,12 @@ class LiveImitationModule(Module):
                     snap, f"Chunk rejected (accel {ratio:.2f}x); switched to HUMAN"
                 )
                 return False
-            cand = constrained
+            cand = final
+        else:
+            cand = np.asarray(
+                [self._clamp_qpos(np.asarray(row, dtype=np.float32)) for row in cand],
+                dtype=np.float64,
+            ).reshape(-1, self._dim)
         for row in cand:
             self._committed.append(np.asarray(row, dtype=np.float32))
         return True

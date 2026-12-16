@@ -756,10 +756,9 @@ class LiveLearnerServer:
                     "error": f"last saved episode is {last_file!r}, not {expected_file!r}",
                 }
             if expected_upload_id is not None and last_entry.get("upload_id") != expected_upload_id:
-                present_earlier = any(
+                if expected_file is not None or any(
                     item.get("upload_id") == expected_upload_id for item in self.ledger[:-1]
-                )
-                if present_earlier:
+                ):
                     return {
                         **self._state(),
                         "discarded": None,

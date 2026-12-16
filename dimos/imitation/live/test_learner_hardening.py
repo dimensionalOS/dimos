@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 from pathlib import Path
 import shutil
 import socket
@@ -627,3 +628,143 @@ def test_send_target_keeps_measured_boundary_start_and_clamps_only_target(
         assert sent == pytest.approx(np.array([1.94, 0.0], dtype=np.float32))
     finally:
         actor.stop()
+
+
+def test_poll_inflight_checks_clamped_targets_against_step_and_accel_limits(
+    tmp_path: Path,
+) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    stationary = np.array([[2.0, 0.0], [2.0, 0.0]], dtype=np.float32)
+
+    def _run_case(
+        max_step: list[float], accel_limits: list[float], name: str
+    ) -> tuple[bool, str, str, list[np.ndarray]]:
+        actor = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address="127.0.0.1:9",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=max_step,
+            accel_limits=accel_limits,
+            rate=20.0,
+            image_size=32,
+            task_config_path=str(tmp_path / f"{name}.json"),
+        )
+        actor._control = _RecordingControl()
+        try:
+            _feed_obs(actor, joint_names, [2.0, 0.0])
+            snap = actor._snapshot()
+            assert snap is not None
+            actor._phase = "PRIMING"
+            fut: Future[tuple[np.ndarray, dict[str, Any]]] = Future()
+            fut.set_result((stationary.copy(), {"id": 1}))
+            actor._inflight = fut
+            actor._inflight_id = 1
+            actor._inflight_sent = time.perf_counter()
+            actor._inflight_start = np.array([2.0, 0.0], dtype=np.float64)
+            actor._inflight_vel = np.array([0.0, 0.0], dtype=np.float64)
+            ok = actor._poll_inflight(snap)
+            return ok, actor._phase, actor._message, list(actor._committed)
+        finally:
+            actor.stop()
+
+    # Clamping 2.0 -> 1.94 is a 0.06 rad jump, 6x above max_step=0.01 -> must reject.
+    ok_step, phase_step, msg_step, committed_step = _run_case([0.01, 0.01], [300.0, 300.0], "step")
+    assert ok_step is False
+    assert phase_step == "HUMAN"
+    assert "step limit" in msg_step.lower()
+    assert committed_step == []
+
+    # Clamping 2.0 -> 1.94 at 20 Hz creates 24 rad/s^2 accel, above accel_limits=5 -> must reject.
+    ok_acc, phase_acc, msg_acc, committed_acc = _run_case([0.15, 0.15], [5.0, 5.0], "accel")
+    assert ok_acc is False
+    assert phase_acc == "HUMAN"
+    assert "accel" in msg_acc.lower()
+    assert committed_acc == []
+
+    # Within both limits, _poll_inflight accepts and stores the exact inward-clamped target.
+    ok_good, phase_good, _msg_good, committed_good = _run_case([0.15, 0.15], [300.0, 300.0], "ok")
+    assert ok_good is True
+    assert phase_good == "PRIMING"
+    assert len(committed_good) == 2
+    assert committed_good[0] == pytest.approx(np.array([1.94, 0.0], dtype=np.float32))
+
+
+def test_remote_undo_refuses_reused_filename_from_other_actor(tmp_path: Path) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "undo_reuse_run",
+            host="127.0.0.1",
+            port=0,
+            autonorm=10,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    port = server.bind()
+    srv_thread = threading.Thread(target=server.serve, daemon=True)
+    srv_thread.start()
+
+    def _make_actor(name: str) -> LiveImitationModule:
+        actor = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            rate=20.0,
+            image_size=32,
+            task_config_path=str(tmp_path / f"{name}.json"),
+        )
+        actor._control = _RecordingControl()
+        actor.connect_learner()
+        return actor
+
+    def _record_and_upload(actor: LiveImitationModule, offset: float) -> None:
+        _feed_obs(actor, joint_names, [offset, 0.0])
+        actor.start_episode("human")
+        for step in range(3):
+            _feed_obs(actor, joint_names, [offset + step * 0.05, 0.0])
+            actor._tick()
+            time.sleep(0.055)
+        actor.mark_success()
+        assert actor._upload_future is not None
+        actor._upload_future.result(timeout=15.0)
+
+    actor1 = _make_actor("actor1")
+    actor2 = _make_actor("actor2")
+    try:
+        # Actor 1 uploads 000000.hdf5 and retains its upload_id after pending clears.
+        _record_and_upload(actor1, 0.0)
+        assert len(server.ledger) == 1
+        assert len(actor1._saved_history) == 1
+        rec1 = actor1._saved_history[-1]
+        assert rec1.remote_file == "000000.hdf5"
+        assert rec1.pending is None
+        assert rec1.upload_id is not None
+
+        # Actor 2 deletes 000000.hdf5 and uploads a replacement that reuses filename 000000.hdf5.
+        actor2.discard_last_saved()
+        assert len(server.ledger) == 0
+        _record_and_upload(actor2, 0.5)
+        assert len(server.ledger) == 1
+        replacement_id = server.ledger[-1]["upload_id"]
+        assert server.ledger[-1]["file"] == "000000.hdf5"
+        assert replacement_id != rec1.upload_id
+
+        # Actor 1's undo must be refused rather than deleting Actor 2's replacement demo.
+        refused = actor1.discard_last_saved()
+        assert "undo refused" in refused["message"].lower()
+        assert len(server.ledger) == 1
+        assert server.ledger[-1]["upload_id"] == replacement_id
+
+        # Actor 2 can still undo its own replacement episode and pops its local history.
+        undone = actor2.discard_last_saved()
+        assert "discarded saved 000000.hdf5" in undone["message"].lower()
+        assert len(server.ledger) == 0
+        assert actor2._saved_history == []
+    finally:
+        actor1.stop()
+        actor2.stop()
+        server.stop()
+        srv_thread.join(timeout=5.0)
