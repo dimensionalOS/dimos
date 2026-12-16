@@ -571,6 +571,26 @@ def test_gait_is_resent_when_the_robot_drops_it(connection: M20Connection, mocks
     assert sends == [GAIT_STAIR_AGILE, GAIT_STAIR_AGILE]
 
 
+def test_dock_rides_through_a_gap_in_the_reports(
+    connection: M20Connection, server: FakeBasicServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wait_for_status(connection, CHARGE_IDLE)
+    docked = _in_background(connection.dock)
+    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
+    server.charge = CHARGE_ENTERING
+    _wait_for_status(connection, CHARGE_ENTERING)
+
+    monkeypatch.setattr("dimos.robot.deeprobotics.m20.connection._REPORT_MAX_AGE_S", 0.05)
+    server.reporting = False
+    _wait_until(lambda: connection.charge_status() == "unknown")
+    assert not docked.done()
+    server.charge = CHARGE_CHARGING
+    server.reporting = True
+
+    assert docked.result(timeout=3.0) is None
+    assert server.charge_commands() == [CHARGE_COMMAND_START]
+
+
 def test_dock_timeout_sends_stop(connection: M20Connection, server: FakeBasicServer) -> None:
     _wait_for_status(connection, CHARGE_IDLE)
     docked = _in_background(connection.dock)
