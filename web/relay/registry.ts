@@ -194,6 +194,8 @@ interface RobotEntry {
   pubBuckets: Map<string, TokenBucket>;
   /** The declared RPC methods of hello.rpc. */
   rpcMethods: Set<string>;
+  /** How many forwarded calls of each viewer this robot has yet to answer. */
+  rpcCalls: Map<ViewerPeer, number>;
 }
 
 export class Registry {
@@ -285,6 +287,7 @@ export class Registry {
     disposePolicies(viewer);
     this.#rpcResults.get(viewer)?.dispose();
     this.#rpcResults.delete(viewer);
+    for (const entry of this.#robots.values()) entry.rpcCalls.delete(viewer);
     // Release the viewer's pending publishes silently (there is nobody left
     // to route the ack to); the robot-side entries go with them.
     const state = this.#pubViewers.get(viewer);
@@ -331,6 +334,7 @@ export class Registry {
       pubPendingBytes: 0,
       pubBuckets: new Map(),
       rpcMethods: new Set(peer.rpc?.methods),
+      rpcCalls: new Map(),
     });
     this.#pushRobots();
     // Forced: gives a fresh bridge its baseline and reattaches surviving
@@ -716,8 +720,8 @@ export class Registry {
     }
   }
 
-  /** One call frame from a viewer's RPC stream. The relay keeps no state for
-   * a call: the id it forwards names the viewer, and the robot's result
+  /** One call frame from a viewer's RPC stream. The relay only counts the
+   * calls it forwards: the id names the viewer, and the robot's result
    * comes back with it. A call the relay refuses gets its result here. */
   onViewerRpc(viewer: ViewerPeer, header: FrameHeader, payload: Uint8Array): void {
     if (!this.#viewers.has(viewer)) return;
@@ -751,19 +755,26 @@ export class Registry {
     );
     if (!entry.peer.sendRpc(frame)) {
       reject("busy", `too many calls are waiting for robot ${viewer.watched}`);
+      return;
     }
+    entry.rpcCalls.set(viewer, (entry.rpcCalls.get(viewer) ?? 0) + 1);
   }
 
   /** One result frame from a robot's RPC stream, routed to the viewer its id
-   * names and stamped with the robot it came from. */
+   * names and stamped with the robot it came from. Dropped unless that viewer
+   * waits for this robot: results nobody asked for could overflow its queue,
+   * which ends its session. */
   onRobotRpc(peer: RobotPeer, header: FrameHeader, payload: Uint8Array): void {
     const robot = peer.info?.id;
+    const entry = robot === undefined ? undefined : this.#robots.get(robot);
     const meta = rpcResultMeta(header.meta);
-    if (robot === undefined || this.#robots.get(robot)?.peer !== peer || meta === null) return;
+    if (robot === undefined || entry?.peer !== peer || meta === null) return;
     const slash = meta.id.indexOf("/");
     const viewerId = Number(meta.id.slice(0, slash));
-    for (const viewer of this.#viewers) {
+    for (const [viewer, calls] of entry.rpcCalls) {
       if (viewer.id !== viewerId) continue;
+      if (calls === 1) entry.rpcCalls.delete(viewer);
+      else entry.rpcCalls.set(viewer, calls - 1);
       this.#sendRpcResult(viewer, { ...meta, id: meta.id.slice(slash + 1), robot }, payload);
       return;
     }

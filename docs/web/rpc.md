@@ -196,7 +196,7 @@ What a call costs depends on the calls in flight, never on the calls made before
 |---|---|---|
 | Streams | nothing | four between a page and its robot, opened once per connection |
 | Page | one entry and its timeout | removed when the call ends, at most 120 s later |
-| Relay | nothing. The id it forwards names the page the result goes to | 64 MiB of calls waiting for a robot, then `busy`. 1024 results or 64 MiB waiting for a page, then that page is disconnected |
+| Relay | a place in the page's count of calls to that robot. The id it forwards names the page the result goes to, and a result the page does not wait for is dropped | 64 MiB of calls waiting for a robot, then `busy`. 1024 results or 64 MiB waiting for a page, then that page is disconnected |
 | Bridge | one entry and its timeout, plus results awaiting relay acknowledgement | 256 calls in flight. If another result would put unacknowledged bytes over 64 MiB, the bridge closes its relay connection and outstanding calls end as `unknown` |
 
 So the millionth call costs what the first did.

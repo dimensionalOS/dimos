@@ -216,10 +216,31 @@ Deno.test("results for nobody are dropped, and a malformed call ends the viewer"
   assertEquals(next.viewer.kicked, "invalid rpc frame");
 });
 
+Deno.test("a robot sends a page one result per call the page made to it", async () => {
+  const { registry, robot, viewer, call } = setup(DECLARED);
+  const other = new Robot("other", DECLARED);
+  assert(registry.registerRobot(other));
+  const result = (from: Robot) =>
+    registry.onRobotRpc(from, header(`${viewer.id}/c-1`), new Uint8Array(0));
+  result(robot); // before any call
+  call("Navigator.plan_to");
+  result(other); // the call went to go2
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assertEquals(viewer.results, []);
+  // The page may watch another robot by the time its call is answered.
+  registry.onViewerMsg(viewer, { t: "watch", robotId: "other" }, () => {});
+  result(robot);
+  result(robot); // answered already
+  assertEquals(await viewer.result(), { id: "c-1", robot: "go2" });
+});
+
 Deno.test("a page that stops reading its results is disconnected, not queued for without end", () => {
-  const { registry, robot, viewer } = setup(DECLARED);
+  const { registry, robot, viewer, call } = setup(DECLARED);
   viewer.stalled = true;
-  const result = () => registry.onRobotRpc(robot, header(`${viewer.id}/c-1`), new Uint8Array(0));
+  const result = () => {
+    call("Navigator.plan_to");
+    registry.onRobotRpc(robot, header(`${viewer.id}/c-1`), new Uint8Array(0));
+  };
   for (let i = 0; i < 1024; i++) result();
   assertEquals(viewer.kicked, null);
   for (let i = 0; i < 8; i++) result();
