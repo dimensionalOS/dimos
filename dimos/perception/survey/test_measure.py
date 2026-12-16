@@ -15,7 +15,7 @@
 import numpy as np
 import pytest
 
-from dimos.perception.survey.measure import crop, fit_arc, fit_plane, footprint
+from dimos.perception.survey.measure import crop, fit_arc, fit_plane, footprint, parallel_faces
 
 
 def test_crop_recovers_rotated_worktop_and_measured_plane():
@@ -44,3 +44,18 @@ def test_partial_arc_straddling_negative_axis_does_not_assume_a_diameter():
     assert arc.rms_m == pytest.approx(0)
     with pytest.raises(ValueError, match="non-collinear"):
         fit_arc(np.array([[1, 0, 1], [1, 1, 2], [1, 2, 3]], float))
+
+
+def test_opening_and_outside_walls_are_distinct() -> None:
+    rng = np.random.default_rng(13)
+    normal = (0.8, 0.6, 0.0)
+    offsets = np.repeat([-0.222, -0.210, 0.210, 0.222], 500)
+    points = rng.normal(size=(len(offsets), 3))
+    points += ((offsets + rng.normal(scale=0.0005, size=len(offsets))) - points @ normal)[
+        :, None
+    ] * np.array(normal)
+    faces = parallel_faces(points, normal, resolution_m=0.002)
+    assert len(faces) == 4
+    assert sorted(np.array(f.center_m) @ normal for f in faces) == pytest.approx(
+        [-0.222, -0.210, 0.210, 0.222], abs=0.0002
+    )

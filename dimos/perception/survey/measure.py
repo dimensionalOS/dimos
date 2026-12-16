@@ -21,7 +21,9 @@ from typing import Literal
 import cv2
 import numpy as np
 from pydantic import BaseModel, ConfigDict
+from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import least_squares
+from scipy.signal import find_peaks
 
 from dimos.perception.survey.landmarks import Point, Vec3
 from dimos.perception.survey.lidar import Returns
@@ -91,6 +93,43 @@ def footprint(points: Returns | Point) -> Patch:
         tracks=len(points),
         rms=float(np.sqrt(np.mean((points[:, 2] - z) ** 2))),
     )
+
+
+def parallel_faces(points: Returns | Point, normal: Vec3, *, resolution_m: float) -> list[Plane]:
+    """Rank parallel faces by support along a specified direction.
+
+    A single bounding box cannot measure the inside of a bin. Project returns
+    onto a unit normal and find separate modes at the scanner's resolution.
+    Each centre and RMS uses only returns within one resolution of its peak.
+    """
+    axis = np.asarray(normal, dtype=float)
+    if resolution_m <= 0 or not np.linalg.norm(axis) or not len(points):
+        raise ValueError("Specify points, a nonzero normal and a positive resolution")
+    axis /= np.linalg.norm(axis)
+    axis *= np.sign(axis[np.argmax(np.abs(axis))])
+    heights = points @ axis
+    step = resolution_m / 2
+    edges = np.arange(heights.min() - 2 * resolution_m, heights.max() + 3 * resolution_m, step)
+    counts, _ = np.histogram(heights, edges)
+    peaks = find_peaks(gaussian_filter1d(counts.astype(float), sigma=resolution_m / step))[0]
+    order = np.argsort(heights)
+    sorted_heights = heights[order]
+    faces = []
+    for peak in peaks:
+        height = edges[peak] + step / 2
+        i, j = np.searchsorted(sorted_heights, [height - resolution_m, height + resolution_m])
+        if j - i < 3:
+            continue
+        group = points[order[i:j]]
+        faces.append(
+            Plane(
+                center_m=group.mean(axis=0, dtype=float).tolist(),
+                normal=axis.tolist(),
+                samples=len(group),
+                rms_m=float(np.std(sorted_heights[i:j])),
+            )
+        )
+    return sorted(faces, key=lambda face: face.samples, reverse=True)
 
 
 def fit_arc(points: Returns | Point) -> Arc:
