@@ -160,18 +160,23 @@ def _build_module_class_set(paths: list[Path]) -> set[str]:
     return known
 
 
+def is_test_file(file_path: Path) -> bool:
+    """A file that pytest reads: `test_*.py`, `*_test.py` or `conftest.py`."""
+    stem = file_path.stem
+    return stem.startswith("test_") or stem.endswith("_test") or stem == "conftest"
+
+
 def _is_production_module_file(file_path: Path, root: Path) -> bool:
     """Return True if this file should contribute to the all_modules registry.
 
-    Excludes test helpers, deprecated code, and framework base classes in core/.
+    Excludes tests, test helpers, deprecated code, and framework base classes in core/.
     """
     relative_path = file_path.relative_to(root)
     rel = str(relative_path)
     stem = file_path.stem
     return not (
-        stem.startswith("test_")
+        is_test_file(file_path)
         or "_test_" in stem
-        or stem.endswith("_test")
         or stem.startswith("tool_")
         or stem.startswith("fake_")
         or stem.startswith("mock_")
