@@ -61,27 +61,10 @@ impl GscPgo {
     pub fn config_odometry_error_estimate(
         &self,
     ) -> crate::odometry_error_estimate::lidar_range::OdometryErrorEstimate {
-        let c = &self.config;
-        [
-            [
-                c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
-                c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
-            ],
-            [
-                c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
-                c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
-            ],
-            [
-                c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
-                c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
-            ],
-            [
-                c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-                c.robot_calibration
-                    .odometry_error_estimate
-                    .tilt_per_sqrt_rad,
-            ],
-        ]
+        self.config
+            .robot_calibration
+            .odometry_error_estimate
+            .per_source()
     }
 
     /// Factor on each odometry variance everything uses: always 1 (the stated estimate; the learned one is only logged).

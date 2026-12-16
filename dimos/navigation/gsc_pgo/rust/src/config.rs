@@ -59,6 +59,18 @@ impl Default for OdometryErrorEstimateTable {
     }
 }
 
+impl OdometryErrorEstimateTable {
+    /// Per source (xy, z, yaw, tilt): [per sqrt m, per sqrt rad].
+    pub fn per_source(&self) -> crate::odometry_error_estimate::lidar_range::OdometryErrorEstimate {
+        [
+            [self.xy_per_sqrt_m, self.xy_per_sqrt_rad],
+            [self.z_per_sqrt_m, self.z_per_sqrt_rad],
+            [self.yaw_per_sqrt_m, self.yaw_per_sqrt_rad],
+            [self.tilt_per_sqrt_m, self.tilt_per_sqrt_rad],
+        ]
+    }
+}
+
 /// `Config::mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(

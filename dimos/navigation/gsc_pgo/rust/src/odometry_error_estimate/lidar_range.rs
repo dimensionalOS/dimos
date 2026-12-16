@@ -54,12 +54,9 @@ impl Default for LidarRangeConfig {
                 [3.837937416144e-4, 1.8328789396925035e-3],
             ],
             mid360_range_m: 27.0,
-            mid360_odometry_error_estimate: [
-                [3.91e-4, 6.35e-3],
-                [6.42e-4, 3.86e-3],
-                [1e-6, 8.66e-3],
-                [6.91e-4, 3.3e-3],
-            ],
+            // the stated estimate's defaults are the Mid-360's
+            mid360_odometry_error_estimate: crate::gsc_pgo::OdometryErrorEstimateTable::default()
+                .per_source(),
         }
     }
 }

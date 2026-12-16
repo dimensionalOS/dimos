@@ -42,19 +42,6 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-# Mid-360 + FAST-LIO/Point-LIO odometry error estimate fitted to ground truth; default for fields robot_calibration omits
-MID360_ODOMETRY_ERROR_ESTIMATE = {
-    "xy_per_sqrt_m": 3.91e-4,
-    "xy_per_sqrt_rad": 6.35e-3,
-    "z_per_sqrt_m": 6.42e-4,
-    "z_per_sqrt_rad": 3.86e-3,
-    "yaw_per_sqrt_m": 1e-6,
-    "yaw_per_sqrt_rad": 8.66e-3,
-    "tilt_per_sqrt_m": 6.91e-4,
-    "tilt_per_sqrt_rad": 3.3e-3,
-}
-
-
 class PGOConfig(NativeModuleConfig):
     # "deterministic": jobs held to deterministic_config estimates (same graph on any machine); "fast": land on finish
     mode: str = "deterministic"
@@ -233,13 +220,10 @@ class PGOConfig(NativeModuleConfig):
 
     @model_validator(mode="after")
     def _odometry_error_estimate(self) -> PGOConfig:
-        stated = dict(self.robot_calibration.get("odometry_error_estimate") or {})
+        # fields robot_calibration omits take the Rust defaults (OdometryErrorEstimateTable, the Mid-360's)
+        stated = self.robot_calibration.get("odometry_error_estimate")
         if self.odometry_error_estimate_from_lidar_range is None:
             self.odometry_error_estimate_from_lidar_range = not stated
-        self.robot_calibration = {
-            **self.robot_calibration,
-            "odometry_error_estimate": {**MID360_ODOMETRY_ERROR_ESTIMATE, **stated},
-        }
         return self
 
 
