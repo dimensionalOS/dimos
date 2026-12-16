@@ -45,6 +45,8 @@ const GRIPPER_POSITION: u16 = 0x0702;
 
 /// The controller always carries seven joints; a six-joint arm's seventh is 0.
 pub(crate) const JOINT_SLOTS: usize = 7;
+/// get_joint_states' request for every kind it has: positions, speeds and torques, in that order.
+const JOINT_STATE_KINDS: u8 = 3;
 
 /// The controller's modes and states this driver uses.
 pub const MODE_SERVO: u8 = 1;
@@ -258,15 +260,16 @@ impl Arm {
         let reply = self.call(
             "get_joint_states",
             reg::GET_JOINT_POS,
-            &[3],
+            &[JOINT_STATE_KINDS],
             self.timeouts.reply,
         )?;
         let values = protocol::read_f32s(&reply.data);
-        if values.len() < 3 * JOINT_SLOTS {
+        let expected = usize::from(JOINT_STATE_KINDS) * JOINT_SLOTS;
+        if values.len() < expected {
             return Err(ArmError::Refused(format!(
                 "get_joint_states: {} values, expected {}",
                 values.len(),
-                3 * JOINT_SLOTS
+                expected
             )));
         }
         Ok(values[..JOINT_SLOTS].to_vec())
