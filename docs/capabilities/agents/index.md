@@ -50,7 +50,7 @@ arrow from Agent.n up 0.5in then left until even with Input.n then to Input.n \
 - `agent: Out[BaseMessage]`: publishes the transcript: human input, agent responses (text, tool calls), tool results, and the turns fed to the model on a tool's behalf (`[tool:<name>]` stream updates, image artefacts tagged with the tool name in `additional_kwargs`), which chat UIs render as tool output
 - `agent_idle: Out[bool]`: signals when the agent is waiting for input
 
-The agent uses LangGraph with a configurable LLM. The default is `gpt-5.6-luna` and you need to provide an `OPENAI_API_KEY` environment variable. On startup, it discovers all `@skill`-annotated methods across deployed modules via RPC and exposes them as LangChain tools. A blueprint with no `McpServer` and no `mcp_server_url` gives the agent no tools.
+The agent uses LangGraph with a configurable LLM. The default is `gpt-5.6-luna` and you need to provide an `OPENAI_API_KEY` environment variable. On startup, `McpServer` discovers `@skill` methods on deployed modules via RPC. `Agent` fetches the tools from the server over MCP and exposes them to the LLM as LangChain tools. A blueprint with no `McpServer` and no `mcp_server_url` gives the agent no tools.
 
 When an MCP skill reports failure, its LangChain tool message has status `error`. A failed continuation sends the diagnostic to the agent’s message queue.
 
@@ -86,7 +86,7 @@ A subclass that names no types raises `TypeError` when it is defined.
 
 ## Skills
 
-Skills are methods decorated with `@skill` on any `Module`. The agent discovers them automatically at startup.
+To expose a Python method as an MCP tool, decorate it with `@skill` and include its `Module` alongside `McpServer` in your blueprint.
 
 ```python
 from dimos.agents.annotation import skill
@@ -133,14 +133,31 @@ External clients and the built-in agent can share one MCP server.
 
 The [v0.0.16 example](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/demos/stress_test_blueprint.py#L20-L27) pairs `StressTestModule` with `McpServer`. It uses no robot hardware or LLM. Its [integration test](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/test_mcp_integration.py#L149-L153) calls `ping` and checks that it returns `"pong"`.
 
-Run `dimos run demo-mcp-stress-test` in one terminal and use the CLI from a second terminal.
+Use the `agents` and `web` extras (both included in `base`). No API key is needed. `dimos list` hides demos, so run this one by name:
+
+```bash
+dimos run demo-mcp-stress-test
+```
+
+In a second terminal in the same environment, check that `ping` and `echo` appear in the tool list:
 
 ```bash
 dimos mcp list-tools                                # List available skills
-dimos mcp call ping                                 # Call a skill with no arguments
-dimos mcp call echo --arg message=hello             # Pass arguments as --arg key=value
+dimos mcp call ping                                 # Prints pong
+dimos mcp call echo --arg message=hello             # Prints hello
 dimos mcp status                                    # Server status
 ```
+
+With only the demo running, call the same [`echo(self, message: str)`](/dimos/core/demos/stress_test_module.py#L33) skill from Python:
+
+```python skip
+from dimos.agents.mcp.mcp_adapter import McpAdapter
+
+client = McpAdapter.from_run_entry()
+print(client.call_tool_text("echo", {"message": "hello"}))
+```
+
+This prints `hello`. To expose your own `@skill` methods, replace `StressTestModule.blueprint()` in the [example blueprint](/docs/usage/cli.md#dimos-mcp) with your module's blueprint. You can [build it in Python](/docs/usage/blueprints.md#building) or [register it for `dimos run`](/docs/usage/blueprints.md#publishing-external-blueprints).
 
 Connect an external coding agent (Claude Code, Codex, Cursor, and more):
 
@@ -149,7 +166,9 @@ npx add-mcp http://localhost:9990/mcp --name dimos
 npx add-mcp list
 ```
 
-To try this without a robot or an API key, start `dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill` (or `dimos run mcp-server` to run just the server). See the [MCP server README](/dimos/agents/mcp/README.md) for global setup and MCP Inspector.
+Stop the demo with Ctrl+C before switching blueprints. To expose Go2 skills on recorded data without the built-in agent, start `dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill`.
+
+`dimos run mcp-server` alone exposes the server's own tools but no Go2 skills. Even if `agent_send` is listed, it only publishes a message; it does not start an agent. See the [MCP server README](/dimos/agents/mcp/README.md) for global setup and MCP Inspector.
 
 ## Input Methods
 
