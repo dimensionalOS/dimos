@@ -60,30 +60,8 @@ class PGOConfig(NativeModuleConfig):
     mode: str = "deterministic"
     # overshoot warnings are logged at most once per this many seconds of data
     overshoot_warning_interval_s: float = 10.0
-    # per-job cost estimates in scans (a job holds ceil(estimate) scans, at least one; *_power are unitless exponents)
-    deterministic_config: dict[str, float] = Field(
-        default_factory=lambda: {
-            "fast_match_scans_fixed_overhead": 1.3885433563125162,
-            "fast_match_scans_per_point": 7.970467536600849e-05,
-            "fast_match_scans_per_source_point": 0.00019838511484150277,
-            "parallel_fit_width": 1.0,
-            "look_alike_count_scans_per_place_check": 0.0,
-            "verification_scans_fixed_overhead": 5.036066465159226,
-            "verification_scans_per_round": 0.7489339387672495,
-            "verification_scans_per_round_point": 6.563647896724165e-05,
-            "solve_scans_scale": 9.097483642429608e-05,
-            "solve_keyframe_power": 2.017,
-            "solve_closure_power": -0.215,
-            "solve_rejected_power": 0.558,
-            "solve_rounds_power": 1.0,
-            "solve_closure_free_scans_scale": 6.606e-4,
-            "solve_closure_free_keyframe_power": 1.651,
-            "merge_scans_per_keyframe": 3.0032671115943386e-07,
-            "pressure_scans_fixed_overhead": 0.0007777038336858567,
-            "pressure_scans_per_keyframe": 8.708997476399469e-06,
-            "pressure_scans_per_closure": 1.2578234731596874e-05,
-        }
-    )
+    # per-job cost estimates in scans, overriding the Rust defaults (DeterministicConfig in config.rs, the R1 Jetson fit)
+    deterministic_config: dict[str, float] = Field(default_factory=dict)
     source_dir: str | None = "dimos/navigation/gsc_pgo/rust"
     executable: str = "result/bin/gsc-pgo"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-gsc-pgo"
