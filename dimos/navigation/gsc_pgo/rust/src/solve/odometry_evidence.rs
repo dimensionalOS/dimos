@@ -29,7 +29,7 @@ use crate::solve::residuals::{linearize, ClosureLinearized, Linearized, State};
 /// The noise source (xy, z, yaw, roll/pitch) of each odometry residual component [rotation x, y, z, translation x, y, z].
 const RESIDUAL_SOURCE: [usize; 6] = [3, 3, 2, 0, 0, 1];
 /// How many odometry sources `RESIDUAL_SOURCE` maps onto (the closure groups follow them).
-const ODOMETRY_SOURCES: usize = 4;
+const ODOMETRY_SOURCES: usize = crate::odometry_error_estimate::COMPONENTS;
 /// Seeds of the deterministic ±1 hash (primes, and the classic sin-fract hash's scale and multiplier).
 const SIGN_HASH: (usize, usize, f64, f64) = (7919, 104729, 12.9898, 43758.5453);
 
