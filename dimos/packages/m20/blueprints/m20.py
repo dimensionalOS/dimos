@@ -28,8 +28,10 @@ cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its 
 Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the
 ray tracer, planners, relocalization and the orchestrator.
 
-M20BodyTf hangs the controller's USD under the base_link dimSLAM estimates. Each device driver publishes its own frame
-on base_link, where its mount of that USD (``M20_MOUNTS``) puts it, named as its sim twin on that mount names it. Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto
+dimSLAM estimates the M20 USD's top frame, under which the controller publishes its USD; its body link (M20/base_link)
+is the frame the nav stack and the controller's messages use.
+The Airy and Yesense drivers publish their frames on the controller's mounts (``M20_MOUNTS``), named as their sim twins
+on those mounts name them; the camera driver places its cameras on base_link. Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto
 ``lidar_imu``), each in its own frame (front_lidar/lidar_link, rear_lidar/lidar_link). dimSLAM tells the lidars apart by frame_id, deskews each sweep, cuts the robot's body out
 of it and publishes it on ``deskewed_cloud`` in that lidar's frame: the ray tracer traces each from its own lidar's
 origin and relocalization places each by tf at its stamp. dimSLAM runs on the rear lidar's IMU alone (two IMUs ran
@@ -68,7 +70,6 @@ from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.packages.m20.modules.airy.sim import AirySim
-from dimos.packages.m20.modules.body_tf.module import M20BodyTf
 from dimos.packages.m20.modules.controller.dock_detector import M20DockDetector
 from dimos.packages.m20.modules.controller.module import M20Controller
 from dimos.packages.m20.modules.controller.sim_body import M20BodySim
@@ -90,7 +91,9 @@ from dimos.packages.m20.utils.constants import (
 )
 from dimos.packages.m20.utils.embodiment import M20
 from dimos.packages.m20.utils.usd import (
+    M20_BODY,
     M20_MOUNTS,
+    M20_TOP,
     airy_frame,
     airy_pose,
     camera_pose,
@@ -231,7 +234,8 @@ def m20_dim_slam(
         # no cameras: lidar-inertial only
         camera_mode=None,
         odom_frame_id=MAP_FRAME,
-        output_frame_id=constants.BASE_FRAME,
+        # the M20 USD's top frame: the controller's tree hangs under it
+        output_frame_id=M20_TOP,
         # m^2: Point-LIO's 0.01 jittered 4 mm per scan at rest on the Airys; 0.05 steadied it to 1.1 mm
         lidars=[LidarConfig(frame_id=frame, point_variance=0.05) for frame in lidar_frames],
         # an Airy IMU at rest (90 s, 200 Hz): gyro variance ~5e-7 rad^2/s^2, accel ~1e-4 m^2/s^4 per axis
@@ -282,7 +286,7 @@ NOS = {"board": "nos"}
 def _airy(
     mount: Mount, group: str, lidar_ip: str, ports: tuple[int, int, int], **settings: Any
 ) -> Blueprint:
-    """One of the M20's Airys onto the shared `lidar` and `lidar_imu`, in its mount's namespace, its frame on base_link where m20.usda's mount puts it."""
+    """One of the M20's Airys onto the shared `lidar` and `lidar_imu`, in its mount's namespace, its frame on the controller's mount frame."""
     msop_port, difop_port, imu_port = ports
     frame = airy_frame(mount)
     mount_xyz, mount_rpy = airy_pose(mount)
@@ -296,7 +300,7 @@ def _airy(
             msop_port=msop_port,
             difop_port=difop_port,
             imu_port=imu_port,
-            mount_parent_frame_id=constants.BASE_FRAME,
+            mount_parent_frame_id=mount.name,
             mount_xyz=mount_xyz,
             mount_rpy=mount_rpy,
             # the vendor driver's config.yaml: 0.1 to 60 m, PTP-synced lidar clock (settings may narrow the range)
@@ -348,17 +352,19 @@ _m20_real = autoconnect(
     # the motor bus, batteries and walking policy on AOS; gains reach the motors only once an operator allows them
     # its USD is the M20, the mounts every device below sits on, its links on tf at each joint state
     M20Controller.blueprint(
+        # its messages in its USD's body link, as dimSLAM's estimate and the nav stack name the body
+        header_frame_id=M20_BODY,
         policy=True,
         # the vendor bridge's cmd_vel timeout (it resends at 10 Hz, so rl_deploy's 0.15 s never fires)
         command_timeout_s=0.4,
     )
     .remappings([(M20Controller, "joint_state", "coordinator_joint_state")])
     .hosted(tags=AOS),
-    # the controller's USD tree under dimSLAM's base_link, at each of its odometry readings
-    M20BodyTf.blueprint().remappings([(M20BodyTf, "odometry", "slam_odom")]),
     # dock(): the reflector posts' pose, beside the Airy drivers on NOS so their sweeps never leave it
     M20DockDetector.blueprint(
-        lidar_frame_id=_LIDAR_FRAMES["front"], rear_lidar_frame_id=_LIDAR_FRAMES["rear"]
+        lidar_frame_id=_LIDAR_FRAMES["front"],
+        rear_lidar_frame_id=_LIDAR_FRAMES["rear"],
+        frame_id=M20_BODY,
     ).hosted(tags=NOS),
     # both Airys' raw sweeps on NOS (its own lidar NIC takes their multicast)
     _airys(
@@ -375,9 +381,9 @@ _m20_real = autoconnect(
         # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
         frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
         frame_id=imu_frame(),
-        parent_frame_id=constants.BASE_FRAME,
+        parent_frame_id=M20_MOUNTS.imu.name,
         imu_xyz=imu_position(),
-        # samples rotated into base_link's axes, as yesense_node does: the imu mount holds it unturned
+        # samples rotated into the imu mount's axes (base_link's), as yesense_node does: the mount holds it unturned
         mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
     )
     .namespace(M20_MOUNTS.imu.name, shared={"imu", "imu_rpy"})
@@ -407,7 +413,7 @@ _m20_real = autoconnect(
     # dimSLAM beside the lidar drivers on NOS (their NIC, its free A76 cores), reading the raw sweeps on lidar / lidar_imu
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
-    m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME),
+    m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME, base_frame=M20_BODY),
     # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
     m20_relocalization(
         lidar="deskewed_cloud",

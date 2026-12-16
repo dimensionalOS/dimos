@@ -31,6 +31,8 @@ from dimos.utils.usd_utils.frames import usd_frame_pose
 M20_USD_PATH = Path(__file__).parents[1] / "assets" / "m20.usda"
 # Its root link; named here so building a blueprint needs no USD read.
 M20_BODY = "M20/base_link"
+# Its top frame, which the body link hangs under.
+M20_TOP = M20_BODY.partition("/")[0]
 # Where its two Airys (placed and turned as the vendor URDF and driver config put them), its camera pair and Yesense IMU sit (each x forward), as prims of its USD.
 M20_MOUNTS = Mounts(
     f"{M20_BODY}/front_lidar",
@@ -102,14 +104,17 @@ def mount_pose(
 def airy_pose(
     mount: Mount,
 ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """Where the frame of the Airy on ``mount`` sits in base_link: x, y, z (m) and roll, pitch, yaw (rad, applied z then y then x)."""
-    return _xyz_rpy(_device_matrix(mount, AIRY_USD_PATH))
+    """Where the frame of the Airy on ``mount`` sits in that mount's frame: x, y, z (m) and roll, pitch, yaw (rad, applied z then y then x)."""
+    return _xyz_rpy(np.linalg.inv(_mount_matrix(mount)) @ _device_matrix(mount, AIRY_USD_PATH))
 
 
 @cache
 def imu_position() -> tuple[float, float, float]:
-    """Where the Yesense's frame sits in base_link (m); its mount holds it unturned."""
-    return _xyz_rpy(_device_matrix(M20_MOUNTS.imu, YESENSE_USD_PATH))[0]
+    """Where the Yesense's frame sits in its mount's frame (m); its mount holds it unturned."""
+    mount = M20_MOUNTS.imu
+    return _xyz_rpy(np.linalg.inv(_mount_matrix(mount)) @ _device_matrix(mount, YESENSE_USD_PATH))[
+        0
+    ]
 
 
 @cache

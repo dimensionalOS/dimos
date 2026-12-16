@@ -248,9 +248,15 @@ def test_navigation_and_relocalization_match_m20() -> None:
     shared = {atom.name for atom in m20_nav_stack().solidify().active_blueprints} | {
         atom.name for atom in m20_relocalization().active_blueprints
     }
-    # only the per-sweep pacing of two lidars differs (checked in its own test), and the real robot matches scans
-    # against the map frame alone (checked in the test below)
-    thinning = {"emit_every", "attempt_after_frames", "attempt_every_sweeps", "odom_frame"}
+    # only the per-sweep pacing of two lidars differs (checked in its own test), the real robot matches scans
+    # against the map frame alone (checked in the test below), and its body is its USD's body link
+    thinning = {
+        "emit_every",
+        "attempt_after_frames",
+        "attempt_every_sweeps",
+        "odom_frame",
+        "base_frame",
+    }
     for name in shared:
         rust_kwargs = {k: v for k, v in rust[name].kwargs.items() if k not in thinning}
         vendor_kwargs = {k: v for k, v in vendor[name].kwargs.items() if k not in thinning}
@@ -321,8 +327,8 @@ def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
     config = YesenseImuConfig(**{**atom.kwargs, "instance_name": atom.name})
     assert config.device == "/dev/ttyS9"
     # on base_link where m20.usda's imu mount puts it, in the frame its twin on that mount has
-    assert (config.frame_id, config.parent_frame_id) == ("imu/imu_link", "base_link")
-    assert np.allclose(config.imu_xyz, (0.0632, -0.0268, -0.0435))
+    assert (config.frame_id, config.parent_frame_id) == ("imu/imu_link", "imu")
+    assert np.allclose(config.imu_xyz, 0.0)
     assert config.mount_rpy_rad == (math.pi / 2, 0.0, 0.0)
     # yesense_node's read: one 49-byte frame per 'Y' 'S' sync through syscall 0x1cb, not 256-byte chunks
     assert (config.read_syscall, config.frame_sync_bytes) == (0x1CB, 0x31)

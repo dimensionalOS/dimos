@@ -337,7 +337,6 @@ all_modules = {
     "local-planner-native": "dimos.navigation.local_planner.native.LocalPlannerNative",
     "logistics": "dimos.packages.sim2.environments.logistics.module.Logistics",
     "m20-body-sim": "dimos.packages.m20.modules.controller.sim_body.M20BodySim",
-    "m20-body-tf": "dimos.packages.m20.modules.body_tf.module.M20BodyTf",
     "m20-controller": "dimos.packages.m20.modules.controller.module.M20Controller",
     "m20-controller-client": "dimos.packages.m20.modules.controller.service.M20ControllerClient",
     "m20-ctrl-mcu": "dimos.packages.m20.modules.ctrlmcu.module.M20CtrlMcu",

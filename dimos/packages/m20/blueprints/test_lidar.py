@@ -106,10 +106,10 @@ def test_the_lidars_send_raw_full_sweeps_on_their_mounts() -> None:
         # rounded as the vendor driver's build rounds, for the dock detector
         assert wire["fused_multiply_add"] is True
         assert wire["enable_imu"] is True
-        # each on base_link where its mount of m20.usda puts it
-        assert wire["mount_parent_frame_id"] == "base_link"
-        assert np.allclose(wire["mount_xyz"], _in_base(mount.frame)[:3, 3], atol=1e-6)
-        assert np.allclose(_matrix(wire["mount_rpy"]), _in_base(mount.frame)[:3, :3], atol=1e-6)
+        # each on the controller's mount frame, its lidar_link right at the mount as airy.usda puts it
+        assert wire["mount_parent_frame_id"] == mount.name
+        assert np.allclose(wire["mount_xyz"], 0.0)
+        assert np.allclose(_matrix(wire["mount_rpy"]), np.eye(3))
 
 
 def test_frames_are_the_airy_twins_under_its_mount() -> None:
