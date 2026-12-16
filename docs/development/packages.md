@@ -264,11 +264,48 @@ file, add its file type to `include` of the wheel target.
 The smoke test of core replays a recording twice and stops a run that takes longer than
 5 minutes. Each recording it makes must hold messages of every stream.
 
+## The tests of one package
+
+The `package-tests` job of CI runs the tests of each public package in an environment that
+holds only the package, what it requires and the test tools. A test that needs another
+package fails there, also when no import shows it. The job runs once for every folder
+`packages/dimos-*/`.
+
+To do the same for core, in an environment of its own:
+
+```bash
+alone=/tmp/dimos-core-alone
+UV_PROJECT_ENVIRONMENT=$alone uv sync --frozen --package dimos-core
+uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install --python $alone -r -
+UV_PROJECT_ENVIRONMENT=$alone uv run --no-sync pytest packages/dimos-core/python --numprocesses=auto --no-cov
+```
+
+Without `UV_PROJECT_ENVIRONMENT` the sync removes every other package from your `.venv`.
+
+- The test tools are the root group `test-tools`: pytest, its plug-ins and what the root
+  `conftest.py` imports. `uv sync --package` does not see a group of the root, so the second
+  command installs them from the lock. The root `conftest.py` imports only core and these
+  tools.
+- What only the tests of one package need is in the `tests` group of that package. `tests`
+  is a default group of the workspace, so the sync includes it. Core's group holds its
+  extras that have wheels on every platform.
+- A test of a backend that is not installed there skips, as for `cyclonedds` and ROS.
+- pytest runs from the repository root, so the root `pyproject.toml` and `conftest.py`
+  apply, with the markers of the default suite. `--no-sync` keeps `uv run` from installing
+  the whole workspace.
+- The job has the dataset download limit of the `tests` job. A test that needs a large
+  dataset fails in both.
+- The root tree `dimos/` is on disk, but not installed, so a test cannot import it. A
+  subprocess that a test starts in the repository root with `python -c` or `python -m` can,
+  because Python puts the current folder on its path. A test can also read a file of
+  another package by its path. The job sees neither while the root tree exists.
+
 ## Tests
 
 A test belongs to the highest package it needs (rule 2). The check reads the imports of
 test files too. It cannot see a blueprint started by name, a pickle that names a class or a
-fixture from the `conftest.py` of another package.
+fixture from the `conftest.py` of another package. The
+[`package-tests` job](#the-tests-of-one-package) fails such a test.
 
 - A test of core starts modules and blueprints of core. `memory-module` is a registered
   module of core that runs without settings, and `replay` is a blueprint of core.
