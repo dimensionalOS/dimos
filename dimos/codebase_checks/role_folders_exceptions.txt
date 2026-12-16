@@ -73,9 +73,6 @@ dimos/imitation/collection/blueprint.py
 dimos/imitation/collection/episode_monitor.py
 dimos/imitation/collection/preset_buttons.py
 dimos/imitation/policy/lerobot/module.py
-dimos/manipulation/control/arm_driver_spec.py
-dimos/manipulation/control/servo_control/cartesian_motion_controller.py
-dimos/manipulation/control/trajectory_controller/joint_trajectory_controller.py
 dimos/manipulation/grasping/grasp_gen_spec.py
 dimos/manipulation/grasping/grasp_gen_x/module.py
 dimos/manipulation/grasping/grasp_generator_module.py
