@@ -23,4 +23,4 @@ include = ["dimos.packages.m20.modules.airy*"]
 
 [project.entry-points."dimos.blueprints"]
 m20-airy = "dimos.packages.m20.modules.airy.module:M20Airy"
-airy-sim = "dimos.packages.m20.modules.airy.sim:AirySim"
+m20-airy-sim = "dimos.packages.m20.modules.airy.sim:M20AirySim"

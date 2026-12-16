@@ -38,7 +38,7 @@ from dimos.robot.assets.model import UsdModel
 _REAL = M20RockchipH264CamerasConfig.model_fields
 
 
-class RockchipH264CamerasSimConfig(SimSensorConfig):
+class M20RockchipH264CamerasSimConfig(SimSensorConfig):
     # The camera pair's housings and optical frames, where the M20 holds them.
     usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(CAMERAS_USD_PATH))
     # Each camera's optical frame (z forward, x right, y down), which its stream and camera_info are in: named as the real module names them.
@@ -56,10 +56,10 @@ class RockchipH264CamerasSimConfig(SimSensorConfig):
     render: RenderQuality = RenderQuality()
 
 
-class RockchipH264CamerasSim(ViewSensor):
+class M20RockchipH264CamerasSim(ViewSensor):
     """The front and rear camera on their mount, each frame encoded to H.264 (Annex-B) and sent with its camera_info, as the real pair sends them."""
 
-    config: RockchipH264CamerasSimConfig
+    config: M20RockchipH264CamerasSimConfig
     front_camera: Out[CompressedVideo]
     rear_camera: Out[CompressedVideo]
     front_camera_info: Out[CameraInfo]

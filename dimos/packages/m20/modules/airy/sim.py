@@ -23,16 +23,16 @@ from dimos.simulation.sensors.airy.pattern import POINT_RATE
 from dimos.simulation.sensors.lidar import Raycaster, SimLidar
 
 
-class AirySimConfig(LivoxSimConfig):
+class M20AirySimConfig(LivoxSimConfig):
     # The Airy's frames and housing; its lidar_link is the frame the real Airy's sweeps are stamped with.
     usd: UsdModel = UsdModel.from_file(AIRY_USD_PATH)
     tf_frames_local: dict[str, str] = AIRY_FRAMES
 
 
-class AirySim(LivoxSim):
+class M20AirySim(LivoxSim):
     """An Airy on its mount, sending what the real Airy module sends: a cloud each sweep and its IMU, both in its lidar_link."""
 
-    config: AirySimConfig
+    config: M20AirySimConfig
     point_rate: ClassVar[float] = POINT_RATE
 
     def make_lidar(self, raycaster: Raycaster) -> SimLidar:

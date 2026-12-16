@@ -23,4 +23,4 @@ include = ["dimos.packages.m20.modules.rockchip_h264*"]
 
 [project.entry-points."dimos.blueprints"]
 m20-rockchip-h264-cameras = "dimos.packages.m20.modules.rockchip_h264.module:M20RockchipH264Cameras"
-rockchip-h264-cameras-sim = "dimos.packages.m20.modules.rockchip_h264.sim:RockchipH264CamerasSim"
+m20-rockchip-h264-cameras-sim = "dimos.packages.m20.modules.rockchip_h264.sim:M20RockchipH264CamerasSim"

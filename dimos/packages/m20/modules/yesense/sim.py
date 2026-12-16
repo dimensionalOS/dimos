@@ -23,16 +23,16 @@ from dimos.packages.sim2.modules.imu.module import SimImu, SimImuConfig
 from dimos.robot.assets.model import UsdModel
 
 
-class YesenseImuSimConfig(SimImuConfig):
+class M20YesenseImuSimConfig(SimImuConfig):
     # The Yesense's housing; its imu_link is the frame the real YesenseImu is given (imu/imu_link on the M20).
     usd: UsdModel = UsdModel.from_file(YESENSE_USD_PATH)
     tf_frames_local: dict[str, str] = YESENSE_FRAMES
 
 
-class YesenseImuSim(SimImu):
+class M20YesenseImuSim(SimImu):
     """A Yesense on its mount: each reading as Imu, and its orientation as the roll, pitch, yaw (deg) the real one writes."""
 
-    config: YesenseImuSimConfig
+    config: M20YesenseImuSimConfig
     imu_rpy: Out[Vector3]
 
     def publish_reading(self, imu: Imu) -> None:

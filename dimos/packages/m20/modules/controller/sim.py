@@ -11,28 +11,30 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The M20's policy walking a simulated M20: one step every period of wall time, on its latest joint states and IMU, as its controller steps it on the robot."""
+
+"""A simulated M20 controller: its 16 motors in a simulated world, walked by its policy on cmd_vel as the real controller walks the robot, and the mounts its Airys, cameras and Yesense IMU ride on."""
 
 import asyncio
 from collections.abc import AsyncIterator
 import math
 from pathlib import Path
 import time
-from typing import Any, ClassVar
+from typing import Any
 
 import numpy as np
+from pydantic import Field
 from scipy.spatial.transform import Rotation
 
-from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.m20.modules.controller.sim_body import M20BodySimConfig
 from dimos.packages.m20.utils.constants import constants
-from dimos.packages.m20.utils.policy import LEG_JOINTS, M20Policy
+from dimos.packages.m20.utils.policy import LEG_JOINTS, M20_POLICY_JOINTS, M20Policy
 from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, m20_usd
+from dimos.packages.sim2.modules.body.module import SimBody, SimBodyConfig
 from dimos.packages.sim2.protocols.sim import wall_ticks
+from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
@@ -45,30 +47,34 @@ def _policy_path() -> Path:
     return Path(M20_POLICY)
 
 
-class M20WalkerConfig(ModuleConfig):
-    # None is the vendor's policy, fetched on start.
-    policy: Path | None = None
+class M20ControllerSimConfig(SimBodyConfig):
+    usd: UsdModel = Field(default_factory=m20_usd)
+    joint_names: tuple[str, ...] = tuple(f"m20/{joint}" for joint in M20_POLICY_JOINTS)
+    # The policy's gains, as its motors run them: the legs held to a position, the wheels to a velocity.
+    kp: tuple[float, ...] | None = tuple(M20Policy.kp)
+    kd: tuple[float, ...] | None = tuple(M20Policy.kd)
+    tf_frames_local: dict[str, str] = {"base_link": M20_BODY}
+    # The walking policy (ONNX); None is the vendor's, fetched on start.
+    policy_path: Path | None = None
     # The policy was trained stepping at 50 Hz.
     rate_hz: float = 50.0
     # Seconds a cmd_vel is followed for, as on the real M20.
-    cmd_vel_timeout: float = constants.cmd_vel_timeout_s
-    # Its body's joints, in the policy's order.
-    joint_names: tuple[str, ...] = M20BodySimConfig.model_fields["joint_names"].default
-    # The prim its IMU readings come from, turned into its root link's axes for the policy.
+    command_timeout_s: float = constants.cmd_vel_timeout_s
+    # The prim its imu samples come from, turned into its root link's axes for the policy.
     imu_frame: str = M20_MOUNTS.roles()["imu"]
 
 
-class M20Walker(Module):
-    """Walks an M20 under its policy: joint_state, imu and cmd_vel in, position_command (leg positions, wheel velocities) out."""
+class M20ControllerSim(SimBody):
+    """An M20 in a simulated world, held at its USD's pose until its policy steps: cmd_vel and the body IMU's imu in, joint_state and joint_command out, as the real controller."""
 
-    config: M20WalkerConfig
-    # Its policy step shares no GIL with another module, which would make it late.
-    dedicated_worker: ClassVar[bool] = True
+    config: M20ControllerSimConfig
+    mounts = M20_MOUNTS
 
-    joint_state: In[JointState]
-    imu: In[Imu]
+    # The body IMU's samples, as the real controller reads the Yesense's: the policy's gyro and gravity.
+    imu: In[Imu]  # type: ignore[assignment]
     cmd_vel: In[Twist]
-    position_command: Out[JointState]
+    # What its policy commands the joints each step (leg positions, wheel velocities).
+    joint_command: Out[JointState]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -80,21 +86,24 @@ class M20Walker(Module):
         self._body_from_imu = Rotation.identity()
 
     async def main(self) -> AsyncIterator[None]:
-        policy = self.config.policy
+        policy = self.config.policy_path
         path = policy if policy is not None else await asyncio.to_thread(_policy_path)
         self._body_from_imu = await asyncio.to_thread(self._imu_rotation)
         self._policy = await asyncio.to_thread(M20Policy, path)
-        walking = asyncio.create_task(self._walk())
-        yield
-        walking.cancel()
+        unsubscribe = self.joint_state.subscribe(self._on_joint_state)
+        async for _ in super().main():
+            walking = asyncio.create_task(self._walk())
+            yield
+            walking.cancel()
+        unsubscribe()
 
     def _imu_rotation(self) -> Rotation:
-        usd = m20_usd()
+        usd = self.config.usd
         world_from_body = usd_frame_pose(usd.usd, M20_BODY, usd.asset_root)
         world_from_imu = usd_frame_pose(usd.usd, self.config.imu_frame, usd.asset_root)
         return Rotation.from_matrix((np.linalg.inv(world_from_body) @ world_from_imu)[:3, :3])
 
-    async def handle_joint_state(self, joints: JointState) -> None:
+    def _on_joint_state(self, joints: JointState) -> None:
         self._joints = joints
 
     async def handle_imu(self, imu: Imu) -> None:
@@ -102,25 +111,28 @@ class M20Walker(Module):
 
     async def handle_cmd_vel(self, twist: Twist) -> None:
         self._command = np.array([twist.linear.x, twist.linear.y, twist.angular.z])
-        self._command_until = time.time() + self.config.cmd_vel_timeout
+        self._command_until = time.time() + self.config.command_timeout_s
 
     async def _walk(self) -> None:
         async for _ in wall_ticks(self.config.rate_hz):
-            self.act()
+            command = self.act()
+            if command is not None:
+                await self.handle_position_command(command)
+                self.joint_command.publish(command)
 
-    def act(self) -> None:
-        """One policy step on the latest readings, sent as a position_command; nothing until both have come."""
+    def act(self) -> JointState | None:
+        """One policy step on the latest joint states and IMU sample, as the joints' command; None until both have come."""
         policy, joints, imu = self._policy, self._joints, self._imu
         if policy is None or joints is None or imu is None:
-            return
+            return None
         by_name = dict(
             zip(joints.name, zip(joints.position, joints.velocity, strict=True), strict=True)
         )
         names = self.config.joint_names
         missing = [name for name in names if name not in by_name]
         if missing:
-            logger.warning(f"m20 walker: its joint_state lacks {missing}")
-            return
+            logger.warning(f"m20 controller sim: its joint_state lacks {missing}")
+            return None
         readings = np.array([by_name[name] for name in names])
         orientation = imu.orientation
         world_from_body = (
@@ -138,8 +150,6 @@ class M20Walker(Module):
         # With no command the wheels hold still, or the policy's wheel targets creep it about a centimeter a second.
         wheels = targets if command.any() else np.zeros_like(targets)
         velocity = np.where(np.arange(len(targets)) < LEG_JOINTS, 0.0, wheels)
-        self.position_command.publish(
-            JointState(
-                ts=now, name=list(names), position=position.tolist(), velocity=velocity.tolist()
-            )
+        return JointState(
+            ts=now, name=list(names), position=position.tolist(), velocity=velocity.tolist()
         )

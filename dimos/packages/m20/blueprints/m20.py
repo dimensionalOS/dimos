@@ -68,17 +68,16 @@ from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.packages.m20.modules.airy.module import M20Airy
-from dimos.packages.m20.modules.airy.sim import AirySim
+from dimos.packages.m20.modules.airy.sim import M20AirySim
 from dimos.packages.m20.modules.controller.dock_detector import M20DockDetector
 from dimos.packages.m20.modules.controller.module import M20Controller
-from dimos.packages.m20.modules.controller.sim_body import M20BodySim
-from dimos.packages.m20.modules.controller.sim_walker import M20Walker
+from dimos.packages.m20.modules.controller.sim import M20ControllerSim
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
 from dimos.packages.m20.modules.rockchip_h264.module import M20RockchipH264Cameras
-from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
+from dimos.packages.m20.modules.rockchip_h264.sim import M20RockchipH264CamerasSim
 from dimos.packages.m20.modules.yesense.module import M20YesenseImu
-from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
+from dimos.packages.m20.modules.yesense.sim import M20YesenseImuSim
 from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.embodiment import M20
 from dimos.packages.m20.utils.usd import (
@@ -446,30 +445,24 @@ def _airy_sim(mount: Mount) -> Blueprint:
     """One Airy's twin onto the shared `lidar` and `lidar_imu`, as _airy puts the real one."""
     return on_mount(
         # casts only the points the ray tracer keeps; a cloud as late as it still matches, its IMU a sweep
-        AirySim.blueprint(
+        M20AirySim.blueprint(
             attached_to=mount.name,
             keep_every=constants.pre_trace_subsample,
             # the M20's own legs are left out here, as dimSLAM's body mask cuts them on the robot
             sees_own_robot=False,
             stamp_tolerance=2 * constants.airy_sweep_s,
             imu_stamp_tolerance=constants.airy_sweep_s,
-        ).remappings([(AirySim, "imu", "lidar_imu")]),
+        ).remappings([(M20AirySim, "imu", "lidar_imu")]),
         mount,
         shared={"lidar", "lidar_imu"},
     )
 
 
-def _body_sim(slam_frame: str) -> Blueprint:
-    """The M20's body twin on the spawn point, its map frame on the mount and a SLAM module estimating map -> ``slam_frame``."""
-    return M20BodySim.blueprint(
+def _controller_sim(slam_frame: str) -> Blueprint:
+    """The controller's twin on the spawn point (the M20's body and its walking policy on the Yesense twin's imu), its map frame on the mount and a SLAM module estimating map -> ``slam_frame``."""
+    return M20ControllerSim.blueprint(
         attached_to=_SPAWN.name, odom_frame=constants.map_frame, slam_frame=slam_frame
-    ).remappings(
-        [
-            (M20BodySim, "joint_state", "coordinator_joint_state"),
-            # with no IMU site it reads none: the Yesense twin is its IMU
-            (M20BodySim, "imu", "_body_imu"),
-        ]
-    )
+    ).remappings([(M20ControllerSim, "joint_state", "coordinator_joint_state")])
 
 
 # What estimates where the simulated M20 is (map -> body): dimSLAM as on the robot, or SimSlam, which saves dimSLAM's compute.
@@ -479,7 +472,7 @@ _SIM_SLAM = ChoiceAtom(
     choices={
         # the real dimSLAM on the Airy twins' sweeps and the rear one's IMU, in their frames under the spawn point, estimating the M20's top frame
         "dimslam": autoconnect(
-            _body_sim(M20_TOP),
+            _controller_sim(M20_TOP),
             m20_dim_slam(
                 # no core to pin to on whatever runs a sim
                 cpus=(),
@@ -490,7 +483,7 @@ _SIM_SLAM = ChoiceAtom(
         ),
         # dimSLAM's outputs from the body's true pose
         "simslam": autoconnect(
-            _body_sim(M20_BODY),
+            _controller_sim(M20_BODY),
             SimSlam.blueprint().remappings([(SimSlam, "odometry", "slam_odom")]),
         ),
     },
@@ -504,12 +497,11 @@ _m20_sim = autoconnect(
     on_mount(
         autoconnect(
             _SIM_SLAM,
-            M20Walker.blueprint(),
             _airy_sim(M20_MOUNTS.front_lidar),
             _airy_sim(M20_MOUNTS.rear_lidar),
             on_mount(
-                # on the world clock with the joint states the walker balances on: a lagging world drops none
-                YesenseImuSim.blueprint(
+                # on the world clock with the joint states the controller's policy balances on: a lagging world drops none
+                M20YesenseImuSim.blueprint(
                     attached_to=M20_MOUNTS.imu.name, stamp_tolerance=2 * constants.airy_sweep_s
                 ),
                 M20_MOUNTS.imu,
@@ -517,14 +509,14 @@ _m20_sim = autoconnect(
             ),
             # the camera pair's twin at a sim's pace: two rendered 1080p30 streams would starve the physics of a laptop
             on_mount(
-                RockchipH264CamerasSim.blueprint(
+                M20RockchipH264CamerasSim.blueprint(
                     attached_to=M20_MOUNTS.cameras.name, width=640, height=360, fps=10
                 ),
                 M20_MOUNTS.cameras,
                 shared={"front_camera", "rear_camera", "front_camera_info", "rear_camera_info"},
             ),
             M20CtrlMcuSim.blueprint(),
-        ).remappings([(M20Walker, "joint_state", "coordinator_joint_state")]),
+        ),
         _SPAWN,
         shared={"cmd_vel", "slam_odom", "deskewed_cloud", "coordinator_joint_state", "lidar"},
     ),

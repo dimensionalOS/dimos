@@ -55,19 +55,18 @@ from dimos.packages.m20.blueprints.m20 import (
     m20_relocalization,
 )
 from dimos.packages.m20.modules.airy.module import M20Airy
-from dimos.packages.m20.modules.airy.sim import AirySim
+from dimos.packages.m20.modules.airy.sim import M20AirySim
 from dimos.packages.m20.modules.controller.module import M20Controller
-from dimos.packages.m20.modules.controller.sim_body import M20BodySim
-from dimos.packages.m20.modules.controller.sim_walker import M20Walker
+from dimos.packages.m20.modules.controller.sim import M20ControllerSim
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
 from dimos.packages.m20.modules.rockchip_h264.module import (
     M20RockchipH264Cameras,
     M20RockchipH264CamerasConfig,
 )
-from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
+from dimos.packages.m20.modules.rockchip_h264.sim import M20RockchipH264CamerasSim
 from dimos.packages.m20.modules.yesense.module import M20YesenseImu, M20YesenseImuConfig
-from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
+from dimos.packages.m20.modules.yesense.sim import M20YesenseImuSim
 from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.usd import (
     M20_BODY,
@@ -377,20 +376,40 @@ def test_sim_composes_the_navigation_the_robot_runs() -> None:
         assert _remappings(_SIM, name) == _remappings(stack, name)
 
 
-def test_each_real_hardware_module_has_its_twin_in_the_sim() -> None:
-    twins: dict[type[ModuleBase], list[type[ModuleBase]]] = {
-        M20Controller: [M20BodySim, M20Walker],
-        M20Airy: [AirySim, AirySim],
-        M20YesenseImu: [YesenseImuSim],
-        M20CtrlMcu: [M20CtrlMcuSim],
-        M20RockchipH264Cameras: [RockchipH264CamerasSim],
+def test_each_real_hardware_module_has_one_twin_named_after_it() -> None:
+    twins: dict[type[ModuleBase], type[ModuleBase]] = {
+        M20Controller: M20ControllerSim,
+        M20Airy: M20AirySim,
+        M20YesenseImu: M20YesenseImuSim,
+        M20CtrlMcu: M20CtrlMcuSim,
+        M20RockchipH264Cameras: M20RockchipH264CamerasSim,
     }
     real = [a.module for a in _REAL.active_blueprints]
     sim = [a.module for a in _SIM.active_blueprints]
     for hardware, twin in twins.items():
-        # each real instance has one of each of its twins
-        assert real.count(hardware) * len(set(twin)) == sum(map(sim.count, set(twin)))
+        assert twin.__name__ == f"{hardware.__name__}Sim"
+        # one twin for each real instance
+        assert real.count(hardware) == sim.count(twin) > 0
         assert hardware not in sim
+
+
+def test_the_controllers_twin_takes_and_gives_what_the_controller_does_on_the_same_topics() -> None:
+    def topics(blueprint: Blueprint, module: type[ModuleBase]) -> dict[str, tuple[str, type]]:
+        (atom,) = (a for a in blueprint.active_blueprints if a.module is module)
+        # the sim's topics are the robot's under the spawn point, but for those it shares
+        return {
+            s.name: (
+                str(blueprint.remapping_map.get((atom.name, s.name), s.name)).removeprefix(
+                    f"{_SPAWN.name}/"
+                ),
+                s.type,
+            )
+            for s in atom.streams
+            if s.name in ("cmd_vel", "imu", "joint_state", "joint_command")
+        }
+
+    real = topics(_REAL, M20Controller)
+    assert len(real) == 4 and topics(_SIM, M20ControllerSim) == real
 
 
 def test_sim_slam_feeds_what_dim_slam_feeds() -> None:
@@ -442,11 +461,13 @@ def test_the_sims_dimslam_is_the_robots_with_its_frames_under_the_spawn_point() 
             slam.kwargs[kind]
         )
     # the frames its sweeps and IMU samples come in: the Airy twins' lidar_link
-    twins = {AirySim.frame_ids_of(a)["lidar_link"] for a in atoms.values() if a.module is AirySim}
+    twins = {
+        M20AirySim.frame_ids_of(a)["lidar_link"] for a in atoms.values() if a.module is M20AirySim
+    }
     assert {lidar.frame_id for lidar in slam.kwargs["lidars"]} == twins
     assert {imu.frame_id for imu in slam.kwargs["imus"]} <= twins
     # it reads the Airy twins' IMU stream, and publishes where SimSlam would
-    airys = [a for a in atoms.values() if a.module is AirySim]
+    airys = [a for a in atoms.values() if a.module is M20AirySim]
     assert {_SIM.remapping_map[(a.name, "imu")] for a in airys} == {
         _SIM.remapping_map[(slam.name, "imu")]
     }
@@ -455,11 +476,11 @@ def test_the_sims_dimslam_is_the_robots_with_its_frames_under_the_spawn_point() 
 
 @pytest.mark.parametrize("slam", ["dimslam", "simslam"])
 def test_the_sims_tf_hangs_the_body_from_the_mount_through_one_slam_estimate(slam: str) -> None:
-    """The mount holds map, the SLAM estimates map -> its frame, and the body twin carries it down to base_link: each frame has one parent."""
+    """The mount holds map, the SLAM estimates map -> its frame, and the controller's twin carries it down to base_link: each frame has one parent."""
     blueprint = m20.solidify(choices={"M20Mode": "sim", "M20Slam": slam})
     spawn = _SPAWN.name
-    (body,) = (a for a in blueprint.active_blueprints if a.module is M20BodySim)
-    edges = set(M20BodySim.edge_ids_of(body))
+    (body,) = (a for a in blueprint.active_blueprints if a.module is M20ControllerSim)
+    edges = set(M20ControllerSim.edge_ids_of(body))
     for atom in blueprint.active_blueprints:
         if atom.module is DimSlam:
             edges.add((atom.kwargs["odom_frame_id"], atom.kwargs["output_frame_id"]))
@@ -472,8 +493,8 @@ def test_the_sims_tf_hangs_the_body_from_the_mount_through_one_slam_estimate(sla
     assert set(chain) <= edges
     for child in {child for _, child in edges}:
         assert len([parent for parent, c in edges if c == child]) == 1, child
-    # the body twin publishes no estimate of its own: a SLAM module holds it
-    assert (f"{spawn}/map", base) not in M20BodySim.edge_ids_of(body)
+    # the controller's twin publishes no estimate of its own: a SLAM module holds it
+    assert (f"{spawn}/map", base) not in M20ControllerSim.edge_ids_of(body)
 
 
 class _StandingWorld:
@@ -494,9 +515,9 @@ class _StandingWorld:
 def test_the_body_twin_puts_odom_on_tf_only_with_no_slam_module(
     slam_frame: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    body = M20BodySim(
+    body = M20ControllerSim(
         attached_to="main",
-        instance_name="main/m20bodysim",
+        instance_name="main/m20controllersim",
         odom_frame="map",
         slam_frame=slam_frame,
     )
@@ -523,9 +544,9 @@ def test_the_body_twin_puts_odom_on_tf_only_with_no_slam_module(
 
 def test_a_slam_frame_below_the_root_link_is_refused() -> None:
     with pytest.raises(ValueError, match="slam_frame"):
-        M20BodySim(
+        M20ControllerSim(
             attached_to="main",
-            instance_name="main/m20bodysim",
+            instance_name="main/m20controllersim",
             slam_frame=f"{M20_MOUNTS.imu.frame}",
         )
 
@@ -614,10 +635,10 @@ def test_the_patrol_is_a_choice_on_by_default() -> None:
 
 # Each real sensor and its sim twin, by the controller mount both attach to.
 _SENSOR_TWINS = (
-    (M20Airy, AirySim, M20_MOUNTS.front_lidar),
-    (M20Airy, AirySim, M20_MOUNTS.rear_lidar),
-    (M20YesenseImu, YesenseImuSim, M20_MOUNTS.imu),
-    (M20RockchipH264Cameras, RockchipH264CamerasSim, M20_MOUNTS.cameras),
+    (M20Airy, M20AirySim, M20_MOUNTS.front_lidar),
+    (M20Airy, M20AirySim, M20_MOUNTS.rear_lidar),
+    (M20YesenseImu, M20YesenseImuSim, M20_MOUNTS.imu),
+    (M20RockchipH264Cameras, M20RockchipH264CamerasSim, M20_MOUNTS.cameras),
 )
 
 

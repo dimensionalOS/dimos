@@ -23,4 +23,4 @@ include = ["dimos.packages.m20.modules.yesense*"]
 
 [project.entry-points."dimos.blueprints"]
 m20-yesense-imu = "dimos.packages.m20.modules.yesense.module:M20YesenseImu"
-yesense-imu-sim = "dimos.packages.m20.modules.yesense.sim:YesenseImuSim"
+m20-yesense-imu-sim = "dimos.packages.m20.modules.yesense.sim:M20YesenseImuSim"
