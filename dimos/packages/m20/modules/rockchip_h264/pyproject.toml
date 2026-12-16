@@ -18,5 +18,8 @@ include-package-data = false
 where = ["../../../../.."]
 include = ["dimos.packages.m20.modules.rockchip_h264*"]
 
+[tool.setuptools.package-data]
+"dimos.packages.m20.modules.rockchip_h264" = ["assets/*.usda"]
+
 [project.entry-points."dimos.blueprints"]
 rockchip-h264-cameras-sim = "dimos.packages.m20.modules.rockchip_h264.sim:RockchipH264CamerasSim"

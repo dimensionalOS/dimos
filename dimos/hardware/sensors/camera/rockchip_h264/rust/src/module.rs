@@ -19,12 +19,12 @@ use std::time::Duration;
 
 use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
 use dimos_module::lcm_msgs::sensor_msgs::CameraInfo;
-use dimos_module::{native_config, Frames, Module, Output};
+use dimos_module::{native_config, Module, Output, Tf};
 use tracing::warn;
 
 use rockchip_h264::deskew::{new_camera, Interpolation, Model, Options, Projection};
 
-use crate::geometry::{camera_info, intrinsics, rectified_camera_info};
+use crate::geometry::{camera_info, camera_transforms, intrinsics, rectified_camera_info};
 use crate::relay::{relay, wall_s, Camera, Encode, Encoder};
 
 fn valid_model(name: &str) -> Result<(), validator::ValidationError> {
@@ -84,6 +84,11 @@ pub struct Config {
     /// `rust` (in-process, the rockchip-h264 crate) or `gstreamer` (a gst-launch child per camera)
     #[validate(custom(function = "valid_encoder"))]
     encoder: String,
+    /// Camera centers in base_link, and their turn about z.
+    front_camera_xyz: [f64; 3],
+    front_camera_yaw_rad: f64,
+    rear_camera_xyz: [f64; 3],
+    rear_camera_yaw_rad: f64,
     /// Focal length calibrated at `focal_length_width_px` wide, scaled to each stream's width.
     #[validate(range(exclusive_min = 0.0))]
     focal_length_px: f64,
@@ -115,7 +120,7 @@ pub struct Config {
     /// Seconds without an answer or a frame before the stream is dropped and reopened.
     #[validate(range(min = 0.1, max = 60.0))]
     stall_timeout_s: f64,
-    /// Seconds between publishes of the CameraInfo.
+    /// Seconds between publishes of the transforms and CameraInfo.
     #[validate(range(min = 0.01, max = 60.0))]
     metadata_period_s: f64,
     /// Seconds between the per-camera fps / keyframe / bitrate log lines.
@@ -136,7 +141,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE), setup = start)]
+#[module(setup = start)]
 pub struct RockchipH264Cameras {
     #[output(encode = CompressedVideo::encode)]
     front_camera: Output<CompressedVideo>,
@@ -146,9 +151,8 @@ pub struct RockchipH264Cameras {
     front_camera_info: Output<CameraInfo>,
     #[output(encode = CameraInfo::encode)]
     rear_camera_info: Output<CameraInfo>,
-    // Its USD's frame ids by role: front_optical and rear_optical.
-    #[frames]
-    frames: Frames,
+    #[tf]
+    tf: Tf,
 
     #[config]
     config: Config,
@@ -210,19 +214,12 @@ impl RockchipH264Cameras {
                 )
             }),
         };
-        let (Some(front_frame), Some(rear_frame)) = (
-            self.frames.get("front_optical"),
-            self.frames.get("rear_optical"),
-        ) else {
-            tracing::error!(
-                "the cameras' USD names no front_optical or rear_optical frame; not streaming"
-            );
-            return;
-        };
         let front = Arc::new(Camera {
             name: "front_camera".into(),
             device: config.front_device.clone(),
-            frame_id: front_frame.to_string(),
+            frame_id: "front_camera_optical".into(),
+            xyz: config.front_camera_xyz,
+            yaw_rad: config.front_camera_yaw_rad,
             video: self.front_camera.clone(),
             info: self.front_camera_info.clone(),
             size: Mutex::new(None),
@@ -230,7 +227,9 @@ impl RockchipH264Cameras {
         let rear = Arc::new(Camera {
             name: "rear_camera".into(),
             device: config.rear_device.clone(),
-            frame_id: rear_frame.to_string(),
+            frame_id: "rear_camera_optical".into(),
+            xyz: config.rear_camera_xyz,
+            yaw_rad: config.rear_camera_yaw_rad,
             video: self.rear_camera.clone(),
             info: self.rear_camera_info.clone(),
             size: Mutex::new(None),
@@ -240,7 +239,7 @@ impl RockchipH264Cameras {
         let stats = Duration::from_secs_f64(config.stats_period_s);
         tokio::spawn(relay(front.clone(), encode.clone(), retry, stall, stats));
         tokio::spawn(relay(rear.clone(), encode.clone(), retry, stall, stats));
-        tokio::spawn(publish_metadata(config, [front, rear]));
+        tokio::spawn(publish_metadata(config, [front, rear], self.tf.clone()));
     }
 }
 
@@ -251,12 +250,19 @@ fn encoder_is_rust(config: &Config) -> bool {
         .map_or(true, |e| e == Encoder::Rust)
 }
 
-/// Each camera's CameraInfo every period, once its size is known.
-async fn publish_metadata(config: Config, cameras: [Arc<Camera>; 2]) {
+/// The static transforms every period, and each camera's CameraInfo once its size is known.
+async fn publish_metadata(config: Config, cameras: [Arc<Camera>; 2], tf: Tf) {
     let mut ticks = tokio::time::interval(Duration::from_secs_f64(config.metadata_period_s));
     loop {
         ticks.tick().await;
         let ts = wall_s();
+        let transforms: Vec<_> = cameras
+            .iter()
+            .flat_map(|camera| camera_transforms(&camera.name, camera.xyz, camera.yaw_rad, ts))
+            .collect();
+        if let Err(error) = tf.publish(&transforms).await {
+            warn!(%error, "cannot publish the camera transforms");
+        }
         for camera in &cameras {
             let Some((width, height)) = *camera.size.lock().unwrap_or_else(|e| e.into_inner())
             else {

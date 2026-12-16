@@ -18,5 +18,8 @@ include-package-data = false
 where = ["../../../../.."]
 include = ["dimos.packages.m20.modules.airy*"]
 
+[tool.setuptools.package-data]
+"dimos.packages.m20.modules.airy" = ["assets/*.usda"]
+
 [project.entry-points."dimos.blueprints"]
 airy-sim = "dimos.packages.m20.modules.airy.sim:AirySim"

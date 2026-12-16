@@ -15,7 +15,7 @@
 
 from typing import ClassVar
 
-from dimos.hardware.sensors.lidar.robosense.module import AiryConfig
+from dimos.packages.m20.modules.airy.frames import AIRY_FRAMES, AIRY_USD_PATH
 from dimos.packages.sim2.modules.livox.module import LivoxSim, LivoxSimConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.sensors.airy.lidar import sim_airy
@@ -24,8 +24,9 @@ from dimos.simulation.sensors.lidar import Raycaster, SimLidar
 
 
 class AirySimConfig(LivoxSimConfig):
-    # The real Airy's USD, so the twin has its frames and housing.
-    usd: UsdModel = AiryConfig.model_fields["usd"].default
+    # The Airy's frames and housing; its lidar_link is the frame the real Airy's sweeps are stamped with.
+    usd: UsdModel = UsdModel.from_file(AIRY_USD_PATH)
+    tf_frames_local: dict[str, str] = AIRY_FRAMES
 
 
 class AirySim(LivoxSim):

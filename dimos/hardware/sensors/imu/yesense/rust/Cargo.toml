@@ -17,12 +17,14 @@ path = "src/bin/yesense_imu.rs"
 path = "dimos_yesense_imu::module::YesenseImu"
 python = "dimos.hardware.sensors.imu.yesense.module:YesenseImu"
 
+[package.metadata.dimos.module.yesense_imu.inputs]
+tf = "tf2_msgs.TFMessage"
+
 [package.metadata.dimos.module.yesense_imu.outputs]
 imu = "sensor_msgs.Imu"
 imu_rpy = "geometry_msgs.Vector3"
 
 [dependencies]
-dimos-hardware-loader = { workspace = true }
 dimos-module = { workspace = true }
 yesense-imu = "0.2.1"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

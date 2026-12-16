@@ -28,12 +28,13 @@ from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autocon
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
+from dimos.hardware.hardware_module import hardware_frame_ids
 from dimos.hardware.sensors.camera.rockchip_h264.module import (
     RockchipH264Cameras,
     RockchipH264CamerasConfig,
 )
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
-from dimos.hardware.sensors.lidar.robosense.module import Airy
+from dimos.hardware.sensors.lidar.robosense.module import Airy, AiryConfig
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
 from dimos.mapping.dim_slam.dim_slam import DimSlam
@@ -52,16 +53,25 @@ from dimos.packages.m20.blueprints.m20 import (
     m20_nav_stack,
     m20_relocalization,
 )
-from dimos.packages.m20.modules.airy.sim import AirySim
+from dimos.packages.m20.modules.airy.sim import AirySim, AirySimConfig
 from dimos.packages.m20.modules.controller.module import M20Controller
 from dimos.packages.m20.modules.controller.sim_body import M20BodySim
 from dimos.packages.m20.modules.controller.sim_walker import M20Walker
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
-from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
-from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
+from dimos.packages.m20.modules.rockchip_h264.sim import (
+    RockchipH264CamerasSim,
+    RockchipH264CamerasSimConfig,
+)
+from dimos.packages.m20.modules.yesense.sim import YesenseImuSim, YesenseImuSimConfig
 from dimos.packages.m20.utils.constants import MAP_FRAME, NOS_SLAM_CPUS
-from dimos.packages.m20.utils.usd import M20_MOUNTS
+from dimos.packages.m20.utils.usd import (
+    M20_MOUNTS,
+    airy_frame,
+    camera_pose,
+    imu_frame,
+    imu_position,
+)
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
 from dimos.spec.utils import Spec
 
@@ -136,14 +146,14 @@ def test_exactly_two_airys_each_on_its_mount() -> None:
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
     assert {name for name in atoms if name.endswith("/airy")} == _NOS_LIDARS
     for name in _NOS_LIDARS:
-        assert atoms[name].kwargs["attached_to"] == name.partition("/")[0]
+        assert atoms[name].kwargs["frame_id"].partition("/")[0] == name.partition("/")[0]
     assert {getattr(M20_MOUNTS, f"{side}_lidar").name for side in ("front", "rear")} == {
         name.partition("/")[0] for name in _NOS_LIDARS
     }
 
 
-def _lidar_frames(atoms: dict[str, BlueprintAtom], role: str = "lidar_link") -> set[str]:
-    return {Airy.frame_ids_of(atoms[name])[role] for name in _NOS_LIDARS}
+def _lidar_frames(atoms: dict[str, BlueprintAtom], field: str = "frame_id") -> set[str]:
+    return {getattr(AiryConfig(**atoms[name].kwargs), field) for name in _NOS_LIDARS}
 
 
 def _topic(blueprint: Blueprint, module: str, stream: str) -> object:
@@ -174,13 +184,8 @@ def test_both_lidars_publish_raw_sweeps_onto_one_stream() -> None:
     assert "urdfmanagerpointclearing" not in atoms
     streams = stream_name_types(blueprint)
     assert {("lidar", PointCloud2), ("lidar_imu", Imu), ("tf", TFMessage)} <= streams
-    # only what a HardwareModule answers in its own namespace stays in the lidar's
-    own = {"hardware_file_request", "hardware_file_response", "tf_static"}
-    assert {
-        name.partition("/")[2]
-        for name, _ in streams
-        if name.startswith(("front_lidar/", "rear_lidar/"))
-    } == own
+    # every stream of a lidar is shared, so nothing is left in its namespace
+    assert not any(name.startswith(("front_lidar/", "rear_lidar/")) for name, _ in streams)
 
 
 def test_the_controller_serves_viewers_the_usd_with_no_urdf() -> None:
@@ -233,7 +238,7 @@ def test_dimslam_keeps_its_own_lidar_and_imu_frames() -> None:
     slam = atoms["dimslam"].kwargs
     expected = m20_dim_slam().blueprints[0].kwargs
     assert (slam["lidars"], slam["imus"]) == (expected["lidars"], expected["imus"])
-    assert {imu.frame_id for imu in slam["imus"]} <= _lidar_frames(atoms, "imu_link")
+    assert {imu.frame_id for imu in slam["imus"]} <= _lidar_frames(atoms, "imu_frame_id")
     assert {lidar.frame_id for lidar in slam["lidars"]} == _lidar_frames(atoms)
 
 
@@ -295,7 +300,12 @@ def test_the_cameras_get_the_m20s_devices_mount_and_focal_length() -> None:
     (atom,) = (a for a in _solid().active_blueprints if a.name == "cameras/rockchiph264cameras")
     config = RockchipH264CamerasConfig(**{**atom.kwargs, "instance_name": atom.name})
     assert (config.front_device, config.rear_device) == ("/dev/video0", "/dev/video2")
-    assert config.attached_to == M20_MOUNTS.cameras.name
+    # each camera where the camera pair's USD puts it on its mount
+    assert (config.front_camera_xyz, config.front_camera_yaw_rad) == camera_pose("front")
+    assert (config.rear_camera_xyz, config.rear_camera_yaw_rad) == camera_pose("rear")
+    assert config.front_camera_xyz == (0.37646, 0.0, 0.03738)
+    assert config.rear_camera_xyz == (-0.37646, 0.0, 0.03738)
+    assert math.isclose(config.rear_camera_yaw_rad, math.pi)
     assert config.focal_length_px == 607.0
     assert (config.width, config.height, config.fps, config.bitrate_bps, config.deskew) == (
         1920,
@@ -311,7 +321,11 @@ def test_the_cameras_get_the_m20s_devices_mount_and_focal_length() -> None:
 def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
     (atom,) = (a for a in _solid().active_blueprints if a.name == "imu/yesenseimu")
     config = YesenseImuConfig(**{**atom.kwargs, "instance_name": atom.name})
-    assert (config.device, config.attached_to) == ("/dev/ttyS9", M20_MOUNTS.imu.name)
+    assert config.device == "/dev/ttyS9"
+    # on base_link where m20.usda's imu mount puts it, in the frame its twin on that mount has
+    assert (config.frame_id, config.parent_frame_id) == ("imu/imu_link", "base_link")
+    assert config.frame_id == imu_frame()
+    assert config.imu_xyz == imu_position()
     assert config.mount_rpy_rad == (math.pi / 2, 0.0, 0.0)
     # yesense_node's read: one 49-byte frame per 'Y' 'S' sync through syscall 0x1cb, not 256-byte chunks
     assert (config.read_syscall, config.frame_sync_bytes) == (0x1CB, 0x31)
@@ -343,7 +357,7 @@ def test_sim_composes_the_navigation_the_robot_runs() -> None:
 
 
 def test_each_real_hardware_module_has_its_twin_in_the_sim() -> None:
-    twins = {
+    twins: dict[type[ModuleBase], list[type[ModuleBase]]] = {
         M20Controller: [M20BodySim, M20Walker],
         Airy: [AirySim, AirySim],
         YesenseImu: [YesenseImuSim],
@@ -424,7 +438,9 @@ def test_the_patrol_waits_idle_for_a_patrol_request() -> None:
     """Launching m20 starts no activity: the orchestrator sits in Idle until "patrol" arrives."""
     (orchestrator,) = (atom for atom in _solid().active_blueprints if atom.module is Orchestrator)
     nodes = {node.name: node for node in load_and_check(orchestrator.kwargs["file"]).nodes}
-    idle = nodes[nodes["Robot"].initial]
+    initial = nodes["Robot"].initial
+    assert initial is not None
+    idle = nodes[initial]
     assert idle.name == "Idle" and idle.activity is None and not idle.children
     assert [(t.on, t.if_, t.goto) for t in idle.transitions] == [
         ("Orchestrator.orchestrator_request", "request == 'patrol'", "Mission")
@@ -442,3 +458,25 @@ def test_the_patrol_is_a_choice_on_by_default() -> None:
     assert has_orchestrator({"M20Mode": "real"})
     assert has_orchestrator({"M20Mode": "real", "M20Orchestrator": "on"})
     assert not has_orchestrator({"M20Mode": "real", "M20Orchestrator": "off"})
+
+
+def test_each_twin_stamps_the_frames_its_real_driver_does() -> None:
+    """dimSLAM, the dock detector and the ctrlmcu tell the devices apart by frame, so a twin's frames are its real driver's."""
+    real = _atoms(_REAL)
+    for mount, name in (
+        (M20_MOUNTS.front_lidar, "front_lidar/airy"),
+        (M20_MOUNTS.rear_lidar, "rear_lidar/airy"),
+    ):
+        twin = AirySimConfig()
+        frames = hardware_frame_ids(twin.usd, twin.tf_frames_local, mount.name)
+        assert frames[twin.usd.root_link] == airy_frame(mount) == real[name].kwargs["frame_id"]
+    yesense = YesenseImuSimConfig()
+    frames = hardware_frame_ids(yesense.usd, yesense.tf_frames_local, M20_MOUNTS.imu.name)
+    assert frames[yesense.usd.root_link] == real["imu/yesenseimu"].kwargs["frame_id"]
+    # the real camera driver names its optical frames itself, unnamespaced: the twin's are those names on its mount
+    cameras = RockchipH264CamerasSimConfig()
+    frames = hardware_frame_ids(cameras.usd, cameras.tf_frames_local, M20_MOUNTS.cameras.name)
+    assert (frames["front_camera_optical"], frames["rear_camera_optical"]) == (
+        "cameras/front_camera_optical",
+        "cameras/rear_camera_optical",
+    )

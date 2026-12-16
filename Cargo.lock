@@ -1418,7 +1418,6 @@ dependencies = [
 name = "dimos-robosense"
 version = "0.1.0"
 dependencies = [
- "dimos-hardware-loader",
  "dimos-module",
  "libc",
  "robosense-airy",
@@ -1434,7 +1433,6 @@ name = "dimos-rockchip-h264-cameras"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dimos-hardware-loader",
  "dimos-module",
  "rockchip-h264",
  "serde",
@@ -1521,7 +1519,6 @@ dependencies = [
 name = "dimos-yesense-imu"
 version = "0.1.0"
 dependencies = [
- "dimos-hardware-loader",
  "dimos-module",
  "serde",
  "tokio",

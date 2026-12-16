@@ -16,6 +16,7 @@
 M20's USD, whose mount frames are where the vendor puts each device."""
 
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -24,12 +25,20 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.core.coordination.blueprints import Blueprint
-from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.hardware.sensors.lidar.robosense.module import Airy, AiryConfig
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.packages.m20.blueprints.m20 import m20
-from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, airy_frame, m20_usd, mount_pose
+from dimos.packages.m20.modules.rockchip_h264.frames import CAMERAS_FRAMES, CAMERAS_USD_PATH
+from dimos.packages.m20.utils.usd import (
+    M20_BODY,
+    M20_MOUNTS,
+    airy_frame,
+    airy_pose,
+    m20_usd,
+    mount_pose,
+)
+from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
 FRONT, REAR = "front_lidar/airy", "rear_lidar/airy"
@@ -39,7 +48,7 @@ def _real(**choices: str) -> Blueprint:
     return m20.solidify(choices={"M20Mode": "real", **choices})
 
 
-def _wire(name: str, **choices: str) -> dict:
+def _wire(name: str, **choices: str) -> dict[str, Any]:
     atom = {atom.name: atom for atom in _real(**choices).active_blueprints}[name]
     return AiryConfig(**{**atom.kwargs, "instance_name": atom.name}).to_config_dict()
 
@@ -93,23 +102,24 @@ def test_both_namespaced_lidars_land_on_lidar_and_the_global_tf() -> None:
 
 
 def test_the_lidars_send_raw_full_sweeps_on_their_mounts() -> None:
-    atoms = {atom.name: atom for atom in _real().active_blueprints}
-    for name in (FRONT, REAR):
+    for name, mount in ((FRONT, M20_MOUNTS.front_lidar), (REAR, M20_MOUNTS.rear_lidar)):
         wire = _wire(name)
         assert not any(key.startswith("body_filter") for key in wire)
         # rounded as the vendor driver's build rounds, for the dock detector
         assert wire["fused_multiply_add"] is True
         assert wire["enable_imu"] is True
-        assert atoms[name].kwargs["attached_to"] == name.partition("/")[0]
+        # each on base_link where its mount of m20.usda puts it
+        assert wire["mount_parent_frame_id"] == "base_link"
+        assert (tuple(wire["mount_xyz"]), tuple(wire["mount_rpy"])) == airy_pose(mount)
+        assert np.allclose(_matrix(airy_pose(mount)[1]), _in_base(mount.frame)[:3, :3], atol=1e-6)
 
 
-def test_frames_come_from_the_airys_usd_under_its_mount() -> None:
-    atoms = {atom.name: atom for atom in _real().active_blueprints}
+def test_frames_are_the_airy_twins_under_its_mount() -> None:
     for name, mount in ((FRONT, M20_MOUNTS.front_lidar), (REAR, M20_MOUNTS.rear_lidar)):
-        frames = Airy.frame_ids_of(atoms[name])
+        wire = _wire(name)
         # the IMU samples are rotated into the lidar's axes, so they share its frame
-        assert frames["lidar_link"] == frames["imu_link"] == f"{mount.name}/lidar_link"
-        assert frames["lidar_link"] == airy_frame(mount)
+        assert wire["frame_id"] == wire["imu_frame_id"] == f"{mount.name}/lidar_link"
+        assert wire["frame_id"] == airy_frame(mount)
 
 
 def _matrix(rpy: tuple[float, float, float]) -> np.ndarray:
@@ -152,13 +162,13 @@ def test_the_imu_mount_holds_the_yesense_unturned_where_the_vendor_puts_it() -> 
 
 
 def test_the_camera_pair_sits_where_the_vendor_puts_each_camera_looking_out_its_end() -> None:
-    cameras = RockchipH264CamerasConfig().usd
+    cameras = UsdModel.from_file(CAMERAS_USD_PATH)
     assert np.allclose(_in_base(M20_MOUNTS.cameras.frame), np.eye(4), atol=1e-6)
     # each optical frame (z forward, x right, y down) turned from its camera's x-forward frame, the rear one turned to look back
     camera_from_optical = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
     for side, outward in (("front", 1), ("rear", -1)):
         optical = usd_frame_pose(
-            cameras.usd, f"{cameras.top_frame}/cameras_link/{side}_optical", cameras.asset_root
+            cameras.usd, CAMERAS_FRAMES[f"{side}_camera_optical"], cameras.asset_root
         )
         assert np.allclose(optical[:3, 3], (outward * 0.37646, 0, 0.03738), atol=1e-6)
         facing = np.diag([outward, outward, 1])

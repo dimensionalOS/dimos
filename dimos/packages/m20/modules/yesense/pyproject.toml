@@ -18,5 +18,8 @@ include-package-data = false
 where = ["../../../../.."]
 include = ["dimos.packages.m20.modules.yesense*"]
 
+[tool.setuptools.package-data]
+"dimos.packages.m20.modules.yesense" = ["assets/*.usda"]
+
 [project.entry-points."dimos.blueprints"]
 yesense-imu-sim = "dimos.packages.m20.modules.yesense.sim:YesenseImuSim"

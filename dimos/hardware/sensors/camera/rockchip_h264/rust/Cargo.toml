@@ -17,6 +17,9 @@ path = "src/bin/rockchip_h264_cameras.rs"
 path = "dimos_rockchip_h264_cameras::module::RockchipH264Cameras"
 python = "dimos.hardware.sensors.camera.rockchip_h264.module:RockchipH264Cameras"
 
+[package.metadata.dimos.module.rockchip_h264_cameras.inputs]
+tf = "tf2_msgs.TFMessage"
+
 [package.metadata.dimos.module.rockchip_h264_cameras.outputs]
 front_camera = "foxglove_msgs.CompressedVideo"
 rear_camera = "foxglove_msgs.CompressedVideo"
@@ -24,7 +27,6 @@ front_camera_info = "sensor_msgs.CameraInfo"
 rear_camera_info = "sensor_msgs.CameraInfo"
 
 [dependencies]
-dimos-hardware-loader = { workspace = true }
 dimos-module = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util"] }
 serde = { workspace = true, features = ["derive"] }

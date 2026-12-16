@@ -28,6 +28,7 @@ from dimos.core.stream import Out
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.packages.m20.modules.rockchip_h264.frames import CAMERAS_FRAMES, CAMERAS_USD_PATH
 from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
 from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
@@ -38,13 +39,10 @@ _REAL = RockchipH264CamerasConfig.model_fields
 
 
 class RockchipH264CamerasSimConfig(SimSensorConfig):
-    # The real camera pair's USD, so the twin has its frames.
-    usd: UsdModel = Field(default_factory=lambda: _REAL["usd"].default)
-    # Each camera's optical frame (z forward, x right, y down), which its stream and camera_info are in.
-    tf_frames_local: dict[str, str] = {
-        "front_optical": "rockchip_h264_cameras/cameras_link/front_optical",
-        "rear_optical": "rockchip_h264_cameras/cameras_link/rear_optical",
-    }
+    # The camera pair's housings and optical frames, where the M20 holds them.
+    usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(CAMERAS_USD_PATH))
+    # Each camera's optical frame (z forward, x right, y down), which its stream and camera_info are in: named as the real module names them.
+    tf_frames_local: dict[str, str] = CAMERAS_FRAMES
     # The real module's stream settings, by the same names and defaults.
     width: int = _REAL["width"].default
     height: int = _REAL["height"].default
@@ -69,8 +67,8 @@ class RockchipH264CamerasSim(ViewSensor):
 
     def loops(self) -> list[Coroutine[Any, Any, None]]:
         return [
-            self._capture("front_optical", self.front_camera, self.front_camera_info),
-            self._capture("rear_optical", self.rear_camera, self.rear_camera_info),
+            self._capture("front_camera_optical", self.front_camera, self.front_camera_info),
+            self._capture("rear_camera_optical", self.rear_camera, self.rear_camera_info),
         ]
 
     @property
