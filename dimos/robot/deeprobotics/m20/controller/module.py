@@ -282,8 +282,6 @@ class M20ControllerApi(CompositeResource):
     hardware_file_request: In[String]
     # a viewer's (UrdfManager's protocol): "*.usd" gets hardware.usda, a file it references that file, on file_info
     render_file_request: In[String]
-    # a client joining (a new run) asks for dock_state and body_height, which are sent only on change
-    state_request: In[String]
     joint_state: Out[JointState]
     joint_command: Out[JointState]
     battery: Out[BatteryState]
@@ -774,10 +772,12 @@ class M20Controller(M20ControllerApi, NativeModule):
 
     config: M20ControllerConfig
 
-    # the body IMU (the m20-imu service feeds the service's directly, so the client has neither)
+    # ports only the native has: the m20-imu service and the client write them on the service keys, not in a run
     imu: In[Imu]
     # rt/IMU_DATA's roll, pitch, yaw (deg) from the body IMU module: rl_deploy's gravity and tilt
     imu_rpy: In[Vector3]
+    # a client joining (a new run, through the service's keys) asks for dock_state and body_height, sent only on change
+    state_request: In[String]
 
     def _send(self, port: str, msg: Any) -> None:
         getattr(self, port).transport.publish(msg)
