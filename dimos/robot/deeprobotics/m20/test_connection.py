@@ -538,24 +538,26 @@ def test_dock_failure_names_the_vendor_error_even_after_it_clears(
     server.charge = CHARGE_ENTERING
     _wait_for_status(connection, CHARGE_ENTERING)
 
-    watcher_saw_the_error = Event()
+    # The watcher reads the error right after its status. Once it has started a second round with
+    # the error up, the first round's read is done, and only then may the robot clear the error.
+    watcher_kept_the_error = Event()
+    rounds_with_the_error = 0
     fresh_charge_status = connection._fresh_charge_status
 
-    def flagging_charge_status() -> int | None:
+    def counting_charge_status() -> int | None:
+        nonlocal rounds_with_the_error
         status = fresh_charge_status()
         if current_thread().name == "m20-dock" and connection._basic_server.charge_error == 0x8503:
-            watcher_saw_the_error.set()
+            rounds_with_the_error += 1
+            if rounds_with_the_error == 2:
+                watcher_kept_the_error.set()
         return status
 
-    monkeypatch.setattr(connection, "_fresh_charge_status", flagging_charge_status)
+    monkeypatch.setattr(connection, "_fresh_charge_status", counting_charge_status)
     server.errors = [0x8503]
-    _wait_until(lambda: connection._basic_server.charge_error == 0x8503)
-    # No report can clear the error until the dock watcher has read it.
-    server.reporting = False
-    assert watcher_saw_the_error.wait(timeout=3.0)
+    assert watcher_kept_the_error.wait(timeout=3.0)
     server.errors = []
     server.charge = CHARGE_IDLE
-    server.reporting = True
 
     assert _failure(docked) == (
         "Docking failed: the robot stopped docking and returned to idle "
