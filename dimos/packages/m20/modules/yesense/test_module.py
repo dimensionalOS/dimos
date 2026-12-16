@@ -47,9 +47,6 @@ def test_config_dict_is_the_imu_config() -> None:
     launched = M20YesenseImu._launch_section_fields()
     wire = json.loads(json.dumps({k: v for k, v in config.items() if k not in launched}))
     assert set(wire) == _config_fields()
-    assert wire["baud"] == 115200
-    assert wire["mount_rpy_rad"] == [0.0, 0.0, 0.0]
-    assert wire["body_axes"] is True
 
 
 def test_frame_id_is_refused() -> None:

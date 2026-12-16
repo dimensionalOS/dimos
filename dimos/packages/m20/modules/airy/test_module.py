@@ -139,7 +139,7 @@ def _fake_lidar(status: int) -> tuple[HTTPServer, list[str]]:
 
 def test_soft_reset_posts_to_the_lidar() -> None:
     server, seen = _fake_lidar(200)
-    soft_reset(f"127.0.0.1:{server.server_address[1]}", timeout_s=3.0)
+    soft_reset(f"127.0.0.1:{server.server_address[1]}", timeout_s=None)
     server.server_close()
     assert seen == ["POST /soft_reset 0"]
 
@@ -147,7 +147,7 @@ def test_soft_reset_posts_to_the_lidar() -> None:
 def test_soft_reset_raises_on_an_error_status() -> None:
     server, _ = _fake_lidar(404)
     with pytest.raises(OSError):
-        soft_reset(f"127.0.0.1:{server.server_address[1]}", timeout_s=3.0)
+        soft_reset(f"127.0.0.1:{server.server_address[1]}", timeout_s=None)
     server.server_close()
 
 

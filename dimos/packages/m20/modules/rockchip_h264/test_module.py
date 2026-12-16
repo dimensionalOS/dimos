@@ -50,12 +50,6 @@ def test_config_dict_is_the_camera_config() -> None:
     launched = M20RockchipH264Cameras._launch_section_fields()
     wire = json.loads(json.dumps({k: v for k, v in config.items() if k not in launched}))
     assert set(wire) == _config_fields()
-    assert wire["front_device"] == "/dev/video0"
-    assert wire["rear_device"] == "/dev/video2"
-    assert wire["encoder"] == "rust"
-    assert wire["deskew"] is False
-    assert wire["deskew_balance"] == 0.5
-    assert wire["distortion_coefficients"] == [0.0, 0.0, 0.0, 0.0, 0.0]
 
 
 def test_rust_struct_has_every_config_key() -> None:

@@ -37,18 +37,22 @@ pub struct HttpReboot {
 
 impl Reboot for HttpReboot {
     fn reboot(&self) -> Result<(), String> {
-        post_soft_reset(SocketAddr::from((self.lidar_ip, 80)), self.timeout)
+        post_soft_reset(SocketAddr::from((self.lidar_ip, 80)), Some(self.timeout))
     }
 }
 
-fn post_soft_reset(addr: SocketAddr, timeout: Duration) -> Result<(), String> {
-    let mut stream =
-        TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("connect {addr}: {e}"))?;
+/// POSTs the reset to `addr`; `timeout` None waits as long as it takes.
+fn post_soft_reset(addr: SocketAddr, timeout: Option<Duration>) -> Result<(), String> {
+    let connected = match timeout {
+        Some(limit) => TcpStream::connect_timeout(&addr, limit),
+        None => TcpStream::connect(addr),
+    };
+    let mut stream = connected.map_err(|e| format!("connect {addr}: {e}"))?;
     stream
-        .set_read_timeout(Some(timeout))
+        .set_read_timeout(timeout)
         .map_err(|e| e.to_string())?;
     stream
-        .set_write_timeout(Some(timeout))
+        .set_write_timeout(timeout)
         .map_err(|e| e.to_string())?;
     let request = format!(
         "POST /soft_reset HTTP/1.1\r\nHost: {}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -458,11 +462,7 @@ mod tests {
             String::from_utf8_lossy(&buf[..n]).to_string()
         });
         // HttpReboot always uses port 80, so exercise the same request against the test port
-        let reboot = HttpReboot {
-            lidar_ip: Ipv4Addr::LOCALHOST,
-            timeout: Duration::from_secs(2),
-        };
-        let result = reboot_at(&reboot, port);
+        let result = super::post_soft_reset(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), None);
         assert_eq!(result, Ok(()));
         let request = server.join().unwrap();
         assert!(
@@ -470,9 +470,5 @@ mod tests {
             "{request}"
         );
         assert!(request.contains("Content-Length: 0\r\n"));
-    }
-
-    fn reboot_at(reboot: &HttpReboot, port: u16) -> Result<(), String> {
-        super::post_soft_reset(SocketAddr::from((reboot.lidar_ip, port)), reboot.timeout)
     }
 }

@@ -134,8 +134,8 @@ class M20AiryConfig(NativeModuleConfig, HardwareModuleConfig):
 PYTHON_ONLY_FIELDS = frozenset({"reboot_request_timeout_s"})
 
 
-def soft_reset(lidar_ip: str, timeout_s: float) -> None:
-    """Reboot one Airy through its web server: the POST its Firmware_Update page sends (no power rail is touched)."""
+def soft_reset(lidar_ip: str, timeout_s: float | None) -> None:
+    """Reboot one Airy through its web server: the POST its Firmware_Update page sends (no power rail is touched); None waits as long as it takes."""
     try:
         response = requests.post(
             f"http://{lidar_ip}/soft_reset",
