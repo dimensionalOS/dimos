@@ -703,9 +703,11 @@ def test_remote_weight_sync_rejects_plaintext_non_loopback(monkeypatch: pytest.M
     import socket
 
     def _forbid_connect(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("socket.create_connection must not be called for refused remote TCP")
+        raise AssertionError("network connect must not be called for refused remote TCP")
 
     monkeypatch.setattr(socket, "create_connection", _forbid_connect)
+    monkeypatch.setattr(socket, "getaddrinfo", _forbid_connect)
+    monkeypatch.setattr(socket, "socket", _forbid_connect)
 
     spec = _tiny_spec()
     norm = _tiny_norm()
@@ -1016,9 +1018,11 @@ def test_remote_weight_sync_rejects_unauthenticated_non_loopback(
     import socket
 
     def _forbid_connect(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("socket.create_connection must not be called without a token")
+        raise AssertionError("network connect must not be called without a token")
 
     monkeypatch.setattr(socket, "create_connection", _forbid_connect)
+    monkeypatch.setattr(socket, "getaddrinfo", _forbid_connect)
+    monkeypatch.setattr(socket, "socket", _forbid_connect)
 
     spec = _tiny_spec()
     norm = _tiny_norm()
@@ -1748,3 +1752,143 @@ def test_remote_weight_sync_stop_interrupts_stalled_tls_handshake() -> None:
         local_runtime.close()
         server_sock.close()
         server_thread.join(timeout=2.0)
+
+
+def test_remote_weight_sync_stop_interrupts_stalled_tcp_connect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import errno
+    import select as select_mod
+    import socket as socket_mod
+    import threading
+    import time
+
+    connect_started = threading.Event()
+    registered_before_connect = False
+    observed_select_timeouts: list[float | None] = []
+    created_socks: list[_StalledConnectSocket] = []
+    active_client: RemoteWeightSyncClient | None = None
+
+    class _StalledConnectSocket:
+        def __init__(self, family: int, sock_type: int, proto: int) -> None:
+            self.family = family
+            self.type = sock_type
+            self.proto = proto
+            self.blocking = True
+            self.timeout: float | None = None
+            self.closed = False
+            self._closed_evt = threading.Event()
+            created_socks.append(self)
+
+        def setblocking(self, flag: bool) -> None:
+            self.blocking = flag
+
+        def settimeout(self, value: float | None) -> None:
+            self.timeout = value
+
+        def connect_ex(self, _addr: Any) -> int:
+            nonlocal registered_before_connect
+            if active_client is not None:
+                connecting: object = active_client._connecting_sock
+                registered_before_connect = connecting is self
+            connect_started.set()
+            return errno.EINPROGRESS
+
+        def shutdown(self, _how: int) -> None:
+            if self.closed:
+                raise OSError(errno.EBADF, "closed")
+
+        def close(self) -> None:
+            self.closed = True
+            self._closed_evt.set()
+
+    def _fake_getaddrinfo(
+        _host: Any, _port: Any, _family: int = 0, _type: int = 0
+    ) -> list[tuple[Any, ...]]:
+        return [
+            (
+                socket_mod.AF_INET,
+                socket_mod.SOCK_STREAM,
+                socket_mod.IPPROTO_TCP,
+                "",
+                ("127.0.0.1", 8299),
+            )
+        ]
+
+    real_select = select_mod.select
+
+    def _fake_select(
+        rlist: list[Any],
+        wlist: list[Any],
+        xlist: list[Any],
+        timeout: float | None = None,
+    ) -> tuple[list[Any], list[Any], list[Any]]:
+        for sock in (*rlist, *wlist, *xlist):
+            if isinstance(sock, _StalledConnectSocket):
+                observed_select_timeouts.append(timeout)
+                if sock.closed:
+                    raise ValueError("file descriptor cannot be a negative integer (-1)")
+                sock._closed_evt.wait(timeout=timeout)
+                if sock.closed:
+                    raise ValueError("file descriptor cannot be a negative integer (-1)")
+                return [], [], []
+        return real_select(rlist, wlist, xlist, timeout)
+
+    monkeypatch.setattr(socket_mod, "getaddrinfo", _fake_getaddrinfo)
+    monkeypatch.setattr(socket_mod, "socket", _StalledConnectSocket)
+    monkeypatch.setattr(select_mod, "select", _fake_select)
+
+    spec = _tiny_spec()
+    norm = _tiny_norm()
+    local_cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=1, device="cpu", precision="fp32")
+    local_runtime = build_learner("residual", spec, norm, local_cfg)
+    assert isinstance(local_runtime, OnlineChunkRuntime)
+    sync_client = RemoteWeightSyncClient(
+        "127.0.0.1:8299",
+        "tok",
+        spec,
+        local_runtime,
+        timeout_s=10.0,
+    )
+    active_client = sync_client
+    try:
+        sync_client.start(interval_s=0.1)
+        assert connect_started.wait(timeout=5.0), "client never started TCP connect"
+        assert registered_before_connect is True
+
+        started = time.monotonic()
+        sync_client.stop()
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"stop() blocked for {elapsed:.2f}s during stalled TCP connect"
+        assert sync_client._thread is None or not sync_client._thread.is_alive()
+        assert sync_client._sock is None
+        assert sync_client._connecting_sock is None
+        assert created_socks and all(s.closed for s in created_socks)
+        assert observed_select_timeouts
+        assert all(t is not None and t <= 0.15 for t in observed_select_timeouts)
+        leaked_sync = [
+            thr.name
+            for thr in threading.enumerate()
+            if thr.is_alive() and thr.name == "OnlineWeightSync"
+        ]
+        assert leaked_sync == [], f"leaked weight sync threads: {leaked_sync}"
+
+        # Without stop(), stalled connect still honors timeout_s and closes the socket cleanly.
+        timeout_client = RemoteWeightSyncClient(
+            "127.0.0.1:8299",
+            "tok",
+            spec,
+            local_runtime,
+            timeout_s=0.15,
+        )
+        active_client = timeout_client
+        t0 = time.monotonic()
+        with pytest.raises(TimeoutError, match="connect timed out"):
+            timeout_client.pull_once()
+        assert time.monotonic() - t0 < 1.0
+        assert timeout_client._connecting_sock is None
+        assert created_socks[-1].closed is True
+    finally:
+        sync_client.stop()
+        local_runtime.close()

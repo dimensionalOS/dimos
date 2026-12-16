@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+import errno
 import io
 import ipaddress
 import os
@@ -787,6 +788,71 @@ class RemoteWeightSyncClient:
                 return
         raise ConnectionError("weight sync stopped")
 
+    def _connect_tcp(self, deadline: float) -> socket.socket:
+        if self._stop.is_set():
+            raise ConnectionError("weight sync stopped")
+        infos = socket.getaddrinfo(self._host, self._port, 0, socket.SOCK_STREAM)
+        if not infos:
+            raise OSError(f"getaddrinfo returned no addresses for {self._host}:{self._port}")
+        last_exc: OSError | None = None
+        for af, socktype, proto, _canonname, sa in infos:
+            if self._stop.is_set():
+                raise ConnectionError("weight sync stopped")
+            if deadline - time.monotonic() <= 0.0:
+                raise (
+                    last_exc
+                    if last_exc is not None
+                    else TimeoutError("weight sync connect timed out")
+                )
+            sock = socket.socket(af, socktype, proto)
+            try:
+                self._set_connecting_sock(sock)
+                sock.setblocking(False)
+                err = sock.connect_ex(sa)
+                if err in (errno.EINPROGRESS, errno.EALREADY, errno.EWOULDBLOCK, errno.EINTR):
+                    while not self._stop.is_set():
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0.0:
+                            raise TimeoutError("weight sync connect timed out")
+                        try:
+                            _, writable, exceptional = select.select(
+                                [], [sock], [sock], min(0.1, remaining)
+                            )
+                        except (OSError, ValueError) as exc:
+                            if self._stop.is_set():
+                                raise ConnectionError("weight sync stopped") from exc
+                            raise ConnectionError("weight sync socket closed") from exc
+                        if self._stop.is_set():
+                            raise ConnectionError("weight sync stopped")
+                        if writable or exceptional:
+                            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                            break
+                    else:
+                        raise ConnectionError("weight sync stopped")
+                if self._stop.is_set():
+                    raise ConnectionError("weight sync stopped")
+                if err != 0:
+                    raise OSError(err, os.strerror(err))
+                sock.settimeout(self._timeout_s)
+                return sock
+            except Exception as exc:
+                with self._sock_lock:
+                    if self._connecting_sock is sock:
+                        self._connecting_sock = None
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                if self._stop.is_set():
+                    raise ConnectionError("weight sync stopped") from exc
+                if isinstance(exc, OSError):
+                    last_exc = exc
+                    continue
+                raise
+        if last_exc is not None:
+            raise last_exc
+        raise OSError(f"failed to connect to {self._host}:{self._port}")
+
     def _ensure_connected(self) -> socket.socket:
         with self._sock_lock:
             if self._stop.is_set():
@@ -804,12 +870,8 @@ class RemoteWeightSyncClient:
             )
         if not is_loopback and not effective_token:
             raise ValueError("Refusing unauthenticated remote TCP weight sync; set LI_TOKEN")
-        sock: socket.socket = socket.create_connection(
-            (self._host, self._port), timeout=self._timeout_s
-        )
+        sock = self._connect_tcp(time.monotonic() + self._timeout_s)
         try:
-            self._set_connecting_sock(sock)
-            sock.settimeout(self._timeout_s)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             if self._tls:
                 ctx = ssl.create_default_context(
