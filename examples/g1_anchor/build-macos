@@ -36,6 +36,6 @@ ort=$PWD/onnxruntime-osx-arm64-1.16.3
 flags=(-std=c++20 -O2 -Wno-c++11-narrowing -fno-fast-math
        -I"$core/include" -I"$PWD/src/deploy/src" -I"$ort/include"
        -I"$PWD/include" -I"$(brew --prefix eigen)/include/eigen3"
-       -L"$ort/lib" -Wl,-rpath,"$ort/lib" -lonnxruntime)
+       -L"$ort/lib" -Wl,-rpath,@loader_path/onnxruntime-osx-arm64-1.16.3/lib -lonnxruntime)
 clang++ "${flags[@]}" src/deploy/offline/offline_policy.cpp "$core/src"/{fk,sparse_observation,state_logger,file_sink}.cpp -o anchor-offline-policy
 clang++ "${flags[@]}" -DANCHOR_PLANNER_CPU_ONLY "$here/planner.cpp" "$core/src"/{fk,sparse_motion,cnpy}.cpp -lz -o anchor-planner
