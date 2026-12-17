@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from av import Packet, VideoCodecContext
     from reactivex import Observable
 
-    from dimos.visualization.rerun.bridge import RerunData
+    from dimos.visualization.rerun.renderer import RerunData
 
 
 VIDEO_DECODERS: Mapping[str, str] = MappingProxyType(

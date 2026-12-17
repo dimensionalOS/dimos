@@ -35,7 +35,7 @@ from dimos.robot.unitree.go2.nav_3d_config import ray_tracing_config, voxel_size
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype
 
-    from dimos.visualization.rerun.bridge import VisualOverride
+    from dimos.visualization.rerun.renderer import VisualOverride
 
 # Raise above 0 to draw what the planner searched over: surface, nodes and cost-colored
 # edges. Drives both its publishing and the rerun overrides.

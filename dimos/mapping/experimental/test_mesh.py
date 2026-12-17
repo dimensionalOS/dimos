@@ -15,8 +15,6 @@
 import numpy as np
 import pytest
 
-pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
-
 from dimos.mapping.experimental.mesh import ChunkQueue, _code
 
 
@@ -54,6 +52,9 @@ def test_most_recently_changed_chunk_goes_first() -> None:
 
 
 def test_colours_recolour_every_chunk_once_the_range_moves() -> None:
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
     from dimos.mapping.experimental.mesh import MeshColours
     from dimos.msgs.shape_msgs.TriangleMesh import TriangleMesh
 

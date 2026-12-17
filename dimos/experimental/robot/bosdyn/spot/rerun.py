@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
     from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-    from dimos.visualization.rerun.bridge import RerunData
+    from dimos.visualization.rerun.renderer import RerunData
 
 # Optical tf frame_id (SpotHighLevelConfig defaults) -> stream-name suffix.
 _OPTICAL_FRAME_TO_SUFFIX = {

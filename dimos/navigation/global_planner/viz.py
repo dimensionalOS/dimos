@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.nav_msgs.Path import Path
-    from dimos.visualization.rerun.bridge import VisualOverride
+    from dimos.visualization.rerun.renderer import VisualOverride
 
 # rerun is imported inside the renderers: it is heavy and only viewers load it.
 

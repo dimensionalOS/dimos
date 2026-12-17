@@ -27,7 +27,7 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.shape_msgs.TriangleMesh import TriangleMesh
 from dimos.perception.stereo.rgbd_mesh import RgbdMesh
-from dimos.visualization.rerun.bridge import RerunEntry, is_keyed_by_seq
+from dimos.visualization.rerun.renderer import RerunEntry, is_keyed_by_seq
 
 if TYPE_CHECKING:
     from collections.abc import Generator
