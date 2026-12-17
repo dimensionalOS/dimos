@@ -196,6 +196,9 @@ with name_missing_package("an SVG of a PointCloud2"):
 MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping
 ```
 
+Import the sibling before a library that comes with it, such as torch with `dimos-models`.
+Otherwise the missing library fails first, and the error does not name the package.
+
 ## The workspace
 
 The root `pyproject.toml` lists the members, `packages/*/python`, and is itself the `dimos`
@@ -320,6 +323,8 @@ fixture from the `conftest.py` of another package. The
 - A test that checks a file of core together with another package stays next to that file.
   The [package map](/packages/dimos-core/python/dimos/core/packages.py) names the test file with the package that owns
   it, such as `dimos.memory.cli.test_render_store`.
+- A demo or a test that joins packages can keep its path too. The map then names the package
+  that owns it, such as the application for `dimos.mapping.osm.demo_osm`.
 - The map also names the test of a file that core owns inside the folder of another
   package, such as `dimos.agents.test_annotation`. Without that line the test belongs to the
   package of the folder.
@@ -356,6 +361,7 @@ A package keeps its commands in a folder called `subcommands/`, one file per com
 | `dimos/mapping/subcommands/map.py` | `dimos map` |
 | `dimos/agents/subcommands/agent_send.py` | `dimos agent-send` |
 | `dimos/robot/unitree/subcommands/hardware/g1.py` | `dimos hardware g1` |
+| `dimos/robot/unitree/subcommands/map/global_.py` | `dimos map global` |
 
 To add a command, add the file and run the generator. It lists the file in `all_commands`
 of the package's registry file. No other file changes.
@@ -368,7 +374,7 @@ of the package's registry file. No other file changes.
 - The file is wiring. It imports the code of the command and exposes it. Code that is more
   than that sits elsewhere in the package.
 - A folder nests the command below a group that exists. `hardware/g1.py` goes below the
-  `hardware` group of core.
+  `hardware` group of core, and `map/global_.py` below the `map` group of mapping.
 - If a group already has a command or subgroup with that name, the CLI keeps it and
   prints a warning naming the skipped plugin.
 - A folder cannot sit next to a file of the same name, such as `map.py` and `map/`.
