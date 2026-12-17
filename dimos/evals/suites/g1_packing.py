@@ -150,6 +150,9 @@ class PackingDiagnostics:
     slip_m_s: float = 0.0
     clear_steps: int = 0
     missed_steps: int = 0
+    # A stable set-down can supply a landing residual even when the
+    # independent position check rejects it. A drop cannot.
+    stable_release: bool = False
 
     @classmethod
     def read(cls, trial: TrialRecord) -> PackingDiagnostics | ApproachFailure | None:
@@ -207,6 +210,14 @@ class PackingDiagnostics:
             max(
                 0,
                 int(np.ceil(0.8 * sum(result["gait"]["landings"]))) - sum(result["gait"]["steps"]),
+            ),
+            stable_release=(
+                result["final_window_s"] >= 5 - 1e-7
+                and result["height_error_m"] <= 0.005
+                and result["bottle_count"] == 6
+                and result["drift_m"] <= 0.005
+                and result["speed_m_s"] <= 0.02
+                and result["final_robot_contact_n"] <= 0.5
             ),
         )
 
@@ -286,7 +297,7 @@ def revise(
             "and compensate the lateral drift of the compact posture."
         )
     else:
-        errors = [row.miss_m for row in rows if row.placed]
+        errors = [row.miss_m for row in rows if row.placed or row.stable_release]
         if len(errors) < 2:
             return None
         delta = np.clip(np.median(errors, axis=0), -0.010, 0.010)
@@ -350,6 +361,7 @@ def _incumbent(history: Sequence[_Probe]) -> _Probe:
             -sum(r.placed for r in measured),
             -len(measured),
             *reversed(stops),
+            -sum(r.stable_release for r in measured),
             # Among incomplete starts prefer the one reaching set-down.
             # Score the worst miss in the batch, including dropped loads.
             max((max(0.0, float(np.linalg.norm(r.miss_m)) - 0.025) for r in measured), default=0.0),
@@ -431,6 +443,10 @@ def _next_probe(history: Sequence[_Probe]) -> PackingCandidate | None:
     directions: list[tuple[str, float, str]] = []
     worst = max(float(np.linalg.norm(row.miss_m)) for row in observed)
     if worst > 0.025:
+        # Adjust the loaded gait independently of the already acquired
+        # empty-handed approach. The velocity gain affects both.
+        if parent.drive_feedforward:
+            directions.append(("drive_feedforward", 0.1, "Loaded route velocity"))
         directions.extend(
             [
                 ("drive_gain", 0.2, f"Worst endpoint error {1000 * worst:.1f} mm"),
@@ -440,6 +456,7 @@ def _next_probe(history: Sequence[_Probe]) -> PackingCandidate | None:
     if any(max(r.outside_pad_n, r.base_up_n) > 0.5 or r.pad_min_n < 1 for r in observed):
         directions.extend(
             [
+                ("pinch_along_m", 0.005, "Move inner fingers between the bottle rows"),
                 ("pinch_height_m", 0.003, "Contact outside pads or loss of pad force"),
                 ("pinch_roll_deg", 2.0, "Contact outside pads or loss of pad force"),
             ]
@@ -455,7 +472,7 @@ def _next_probe(history: Sequence[_Probe]) -> PackingCandidate | None:
         for sign in (-1, 1):
             gait = key == "step_seconds"
             value = getattr(parent.walk if gait else parent, key) + sign * step
-            if value <= 0:
+            if value <= 0 and key != "pinch_along_m":
                 continue
             inputs = parent.model_dump()
             target = inputs["walk"] if gait else inputs

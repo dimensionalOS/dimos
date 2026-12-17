@@ -667,26 +667,6 @@ def test_scan_registration_uses_emitter_fix_and_sensor_axes_once() -> None:
         reading.registered_points(points, np.eye(3))
 
 
-@pytest.mark.parametrize(
-    ("phase", "requested", "station"),
-    [
-        ("align", True, False),
-        ("hold", True, False),
-        ("carry", False, False),
-        ("carry", True, True),
-        ("center", False, True),
-        ("place", True, True),
-        ("rest", True, True),
-    ],
-)
-def test_receiving_registration_starts_at_the_arrival_view(
-    phase: str, requested: bool, station: bool
-) -> None:
-    assert not _at_receiver(None)
-    program = Mock(spec=PackingProgram, phase=phase, needs_camera=requested)
-    assert _at_receiver(program) is station
-
-
 def test_height_check_compares_both_windows_to_physical_site() -> None:
     config = example().model_copy(update={"register_heights": True, "source_height_error_m": 0.012})
     x, y = config.site.source.height, config.site.destination.height
@@ -775,3 +755,48 @@ def test_keep_the_weakest_approach_when_no_start_has_finished() -> None:
     assert _incumbent([(first, early), (second, [None, later[0]])])[0] == first
     grasp = _next_probe([(first, [later[0]])])
     assert grasp and grasp.drive_brake_s > first.drive_brake_s
+
+
+def test_stable_off_target_landings_inform_a_paired_proposal_without_passing() -> None:
+    start = baseline()
+    left = PackingDiagnostics(False, 0, 9.0, False, (0.011, 0.074), stable_release=True)
+    right = replace(left, miss_m=(0.047, 0.012))
+    incomplete = replace(left, miss_m=(0.004, 0.003), stable_release=False)
+    assert revise(start, [left, incomplete], 2) is None
+    changed = revise(start, [left, right], 2)
+    assert changed
+    np.testing.assert_allclose(
+        np.subtract(changed.landing_bias_m, start.landing_bias_m), [-0.01, -0.01]
+    )
+    assert _incumbent([(start, [left, right]), (changed, [left, incomplete])])[0] == start
+    assert not left.passed and not left.placed
+
+
+def test_loaded_anticipation_probe_leaves_approach_unchanged() -> None:
+    start = baseline().model_copy(update={"drive_feedforward": 0.32})
+    carry = PackingDiagnostics(False, 0.0, 4.0, False, (0.11, 0))
+    updated = _next_probe([(start, [carry])])
+    assert updated and updated.drive_feedforward < start.drive_feedforward
+    assert updated.drive_gain == start.drive_gain
+    assert updated.drive_brake_s == start.drive_brake_s
+    assert updated.approach_integral_gain == start.approach_integral_gain
+
+
+@pytest.mark.parametrize(
+    ("phase", "requested", "station"),
+    [
+        ("align", True, False),
+        ("hold", True, False),
+        ("carry", False, False),
+        ("carry", True, True),
+        ("center", False, True),
+        ("place", True, True),
+        ("rest", True, True),
+    ],
+)
+def test_receiving_registration_starts_at_the_arrival_view(
+    phase: str, requested: bool, station: bool
+) -> None:
+    assert not _at_receiver(None)
+    program = Mock(spec=PackingProgram, phase=phase, needs_camera=requested)
+    assert _at_receiver(program) is station
