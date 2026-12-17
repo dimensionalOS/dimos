@@ -115,7 +115,7 @@ Expected result: `state` goes from `not ready` to `ready`, and `localize` prints
 
 ## 7.7 Camera calibration and AprilTag markers
 
-Needs a webcam, a printed chessboard with 8 by 6 inner corners, and the tag from the first command printed at 100% scale. See [Camera calibration](../../docs/usage/camera_calibration.md).
+Needs a webcam, a printed chessboard with 8 by 6 inner corners, and the tag from the first command printed at 100% scale. See [Camera calibration](../../packages/dimos-perception/docs/usage/camera_calibration.md).
 
 ```bash
 uv run dimos apriltag --ids 0 --size-mm 100 --out apriltags.pdf

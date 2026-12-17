@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 
 class FiducialDetectorConfig(NativeModuleConfig, TfModuleConfig):
-    source_dir: str | None = "dimos/perception/fiducial/rust"
+    source_dir: str | None = "packages/dimos-perception/crates/dimos-fiducial-detector"
     executable: str = "result/bin/fiducial_detector"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-fiducial-detector"
     stdin_config: bool = True

@@ -68,7 +68,7 @@ lidar_stream = lidar_replay.stream(from_timestamp=seek_ts, duration=2.0).pipe(
 
 </details>
 
-Streams would normally come from an actual robot into your module via `In` inputs. [`detection/module3D.py`](/dimos/perception/detection/module3D.py#L11) is a good example of this.
+Streams would normally come from an actual robot into your module via `In` inputs. [`detection/module3D.py`](/packages/dimos-perception/python/dimos/perception/detection/module3D.py#L11) is a good example of this.
 
 Assume we have them. Let's align them.
 
@@ -281,7 +281,7 @@ text "waiting..." at (Buffer.w.x - 0.4in, Buffer.w.y - 0.15in)
 
 Every module `In` port exposes an `.observable()` method that returns a backpressured stream of incoming messages. This makes it easy to align inputs from multiple sensors.
 
-From [`detection/module3D.py`](/dimos/perception/detection/module3D.py), projecting 2D detections into 3D pointclouds:
+From [`detection/module3D.py`](/packages/dimos-perception/python/dimos/perception/detection/module3D.py), projecting 2D detections into 3D pointclouds:
 
 ```python skip
 class Detection3DModule(Detection2DModule):

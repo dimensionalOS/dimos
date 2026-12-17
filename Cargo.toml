@@ -9,8 +9,6 @@ members = [
     "dimos/navigation/global_planner/mls_planner/rust/py",
     "dimos/navigation/local_planner/rust",
     "dimos/navigation/trajectory_follower/rust",
-    "dimos/perception/depth2depth_cloud/rust",
-    "dimos/perception/fiducial/rust",
     "dimos/robot/deeprobotics/m20/controller/rust",
     "dimos/robot/deeprobotics/m20/ctrlmcu/rust",
     "dimos/robot/galaxea/r1pro/floor_prior/rust",
@@ -35,6 +33,8 @@ members = [
     "packages/dimos-mapping/crates/dim-slam-module",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py",
+    "packages/dimos-perception/crates/dimos-depth2depth-cloud",
+    "packages/dimos-perception/crates/dimos-fiducial-detector",
 ]
 
 # A dependency two or more crates share has its version here.
