@@ -637,3 +637,26 @@ def test_route_velocity_is_rotated_into_planner_heading_only_on_the_carry(
     np.testing.assert_allclose(packing_task.drive, [0.09, -0.21, 0.0], atol=1e-10)
     packing_task._steer(POLICY, pose, np.zeros(2), facing, True)
     np.testing.assert_allclose(packing_task.drive, 0, atol=1e-10)
+
+
+def test_planted_feet_do_not_freeze_a_last_stride_localization_error() -> None:
+    def replay(rate: int) -> float:
+        survey = Mock(spec=PositionICP)
+        tracking = SurveyOdometry(survey, SITE.frame, np.eye(4), "floor", registered=True)
+
+        def read(stamp: float) -> float:
+            joints = JointState(ts=stamp, name=list(G1_JOINT_NAMES), position=[0.0] * 29)
+            imu = Imu(ts=stamp, frame_id="pelvis", orientation=Quaternion(0, 0, 0, 1))
+            odom = tracking.observe(stamp, np.zeros((128, 3)), joints, imu).root
+            return float(odom.position.x)
+
+        survey.locate.side_effect = lambda points, seed: PositionFix(seed, 100.0, 0.001)
+        initial = read(10.0)
+        target = survey.locate.call_args.args[1] + np.array([0.08, 0.0, 0.0])
+        survey.locate.side_effect = lambda points, seed: PositionFix(target, 100.0, 0.001)
+        for step in range(1, rate + 1):
+            final = read(10.0 + step / rate)
+        return abs(final - initial)
+
+    assert replay(25) == pytest.approx(replay(50))
+    assert replay(25) == pytest.approx(0.08 * (1.0 - np.exp(-2)))

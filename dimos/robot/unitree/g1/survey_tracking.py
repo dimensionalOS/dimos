@@ -170,12 +170,15 @@ class SurveyOdometry:
         # The four beams arrive interleaved. At 25 Hz keep half the 8000 rays.
         fix = self._survey.locate(sensor.apply(cloud[::2]), seed)
         if self._previous is not None:
-            # With planted feet a changing arm silhouette can move an ICP
-            # solution more than the robot. Weight absolute XY corrections
-            # by distance travelled in units of one stance width. This is
-            # independent of scan rate. Use the floor fit for height.
+            # Foot travel alone gives zero gain once the robot plants
+            # both feet. A biased last stride would then survive the
+            # complete manipulation. Continue fitting the stationary
+            # scans with a half-second time constant and give additional
+            # weight to new geometry as the stance changes.
             stride = (feet[1] - feet[0]) - (previous_feet[1] - previous_feet[0])
-            gain = -np.expm1(-np.linalg.norm(stride) / np.linalg.norm(feet[1] - feet[0]))
+            travel = np.linalg.norm(stride) / np.linalg.norm(feet[1] - feet[0])
+            dt = stamp - self._previous[0]
+            gain = -np.expm1(-travel - dt / 0.5)
             position = fix.position.copy()
             position[:2] = seed[:2] + gain * (position[:2] - seed[:2])
             fix = replace(fix, position=position)
