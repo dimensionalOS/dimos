@@ -640,14 +640,16 @@ def test_route_velocity_is_rotated_into_planner_heading_only_on_the_carry(
 
 
 def test_planted_feet_do_not_freeze_a_last_stride_localization_error() -> None:
-    def replay(rate: int) -> float:
+    def replay(rate: int, *, register: bool = True) -> float:
         survey = Mock(spec=PositionICP)
         tracking = SurveyOdometry(survey, SITE.frame, np.eye(4), "floor", registered=True)
 
         def read(stamp: float) -> float:
             joints = JointState(ts=stamp, name=list(G1_JOINT_NAMES), position=[0.0] * 29)
             imu = Imu(ts=stamp, frame_id="pelvis", orientation=Quaternion(0, 0, 0, 1))
-            odom = tracking.observe(stamp, np.zeros((128, 3)), joints, imu).root
+            odom = tracking.observe(
+                stamp, np.zeros((128, 3)), joints, imu, register_station=register
+            ).root
             return float(odom.position.x)
 
         survey.locate.side_effect = lambda points, seed: PositionFix(seed, 100.0, 0.001)
@@ -658,5 +660,6 @@ def test_planted_feet_do_not_freeze_a_last_stride_localization_error() -> None:
             final = read(10.0 + step / rate)
         return abs(final - initial)
 
+    assert replay(25, register=False) == pytest.approx(0.0)
     assert replay(25) == pytest.approx(replay(50))
     assert replay(25) == pytest.approx(0.08 * (1.0 - np.exp(-2)))

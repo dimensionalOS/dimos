@@ -241,6 +241,7 @@ class G1PackingSensors(TfModule):
                 points,
                 _joints(self._encoders, stamp),
                 _imu(self._inertial, stamp),
+                register_station=PackingFeedback.receiving_view(self._phase),
             )
             self.odom.publish(reading.root)
             # The surveyed room is authored in survey coordinates. The policy

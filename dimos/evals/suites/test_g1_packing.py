@@ -18,6 +18,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -27,7 +28,7 @@ pytest.importorskip("pxr")
 
 from dimos.autoresearch.artifact import digest
 from dimos.autoresearch.session import TrialRecord
-from dimos.evals.agents.g1_packing import _Delivery, _restore_clock
+from dimos.evals.agents.g1_packing import _at_receiver, _Delivery, _restore_clock
 from dimos.evals.environments.g1_packing import (
     MountError,
     PackingConfig,
@@ -64,7 +65,7 @@ from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.motion_reference import JOINT_NAMES
-from dimos.robot.unitree.g1.packing import PackingFeedback, PackingSite
+from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingSite
 from dimos.robot.unitree.g1.survey_tracking import SurveyReading
 
 
@@ -663,6 +664,26 @@ def test_scan_registration_uses_emitter_fix_and_sensor_axes_once() -> None:
     assert np.allclose(points, [[1.0, 1.0, 3.0], [2.0, 2.0, 4.0]])
     with pytest.raises(ValueError):
         reading.registered_points(points, np.eye(3))
+
+
+@pytest.mark.parametrize(
+    ("phase", "requested", "station"),
+    [
+        ("align", True, False),
+        ("hold", True, False),
+        ("carry", False, False),
+        ("carry", True, True),
+        ("center", False, True),
+        ("place", True, True),
+        ("rest", True, True),
+    ],
+)
+def test_receiving_registration_starts_at_the_arrival_view(
+    phase: str, requested: bool, station: bool
+) -> None:
+    assert not _at_receiver(None)
+    program = Mock(spec=PackingProgram, phase=phase, needs_camera=requested)
+    assert _at_receiver(program) is station
 
 
 def test_height_check_compares_both_windows_to_physical_site() -> None:

@@ -299,6 +299,11 @@ class PackingFeedback:
     No successful receipt can be issued from reference completion alone.
     """
 
+    @staticmethod
+    def receiving_view(phase: str | None) -> bool:
+        """A receiving-bench capture ties the tote to the second surveyed table."""
+        return phase in ("carry", "center", "place", "rest")
+
     def __init__(self, site: PackingSite, *, register_heights: bool = False) -> None:
         self.site = site
         self.survey = PackingSurvey(site) if register_heights else None

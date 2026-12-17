@@ -104,7 +104,13 @@ class SurveyOdometry:
         return self._yaw
 
     def observe(
-        self, stamp: float, cloud: FloatArray, joints: JointState, imu: Imu
+        self,
+        stamp: float,
+        cloud: FloatArray,
+        joints: JointState,
+        imu: Imu,
+        *,
+        register_station: bool = False,
     ) -> SurveyReading:
         """Estimate pelvis in floor coordinates and torso in survey coordinates."""
         if (
@@ -172,13 +178,14 @@ class SurveyOdometry:
         if self._previous is not None:
             # Foot travel alone gives zero gain once the robot plants
             # both feet. A biased last stride would then survive the
-            # complete manipulation. Continue fitting the stationary
-            # scans with a half-second time constant and give additional
-            # weight to new geometry as the stance changes.
+            # complete set-down. At a new surveyed station let the
+            # absolute fit converge even after the last stride. During a
+            # reach the arms change the scan silhouette, so trust the
+            # planted feet and weight new geometry by foot travel.
             stride = (feet[1] - feet[0]) - (previous_feet[1] - previous_feet[0])
             travel = np.linalg.norm(stride) / np.linalg.norm(feet[1] - feet[0])
             dt = stamp - self._previous[0]
-            gain = -np.expm1(-travel - dt / 0.5)
+            gain = -np.expm1(-travel - (dt / 0.5 if register_station else 0.0))
             position = fix.position.copy()
             position[:2] = seed[:2] + gain * (position[:2] - seed[:2])
             fix = replace(fix, position=position)

@@ -148,6 +148,16 @@ class _Delivery:
         return observation
 
 
+def _at_receiver(program: PackingProgram | None) -> bool:
+    # The live request for a carry view begins once the last step has
+    # finished. Its registration stays active during the descent.
+    return bool(
+        program
+        and PackingFeedback.receiving_view(program.phase)
+        and (program.phase != "carry" or program.needs_camera)
+    )
+
+
 class _Sensors:
     """Only sensor drivers see the scene. The coordinator receives immutable observations."""
 
@@ -229,7 +239,9 @@ class _Sensors:
         self.rejected = 0
         self.fixes = 0
 
-    def _scan(self, stamp: float, joints: JointState, imu: Imu) -> SurveyReading | None:
+    def _scan(
+        self, stamp: float, joints: JointState, imu: Imu, *, register_station: bool
+    ) -> SurveyReading | None:
         # Ray acquisition is the only access to simulator coordinates. The
         # sensor returns points in its own optical frame to the tracker.
         data = self.backend.data
@@ -242,7 +254,9 @@ class _Sensors:
             self.scans.append(PointCloud2.from_numpy(points, "main/lidar", stamp), ts=stamp)
         try:
             xyz = points.astype(float, copy=False)
-            reading = self.odometry.observe(stamp, xyz, joints, imu)
+            reading = self.odometry.observe(
+                stamp, xyz, joints, imu, register_station=register_station
+            )
         except ValueError as exc:
             self.views.append({"sensor": "lidar", "error": str(exc)}, ts=stamp)
             return None
@@ -282,7 +296,7 @@ class _Sensors:
         fault = self.settings.interrupt
         reading = None
         if tick % 2 == 0 and not (fault == "lidar" and tick > _SETTLE + 50):
-            reading = self._scan(stamp, joints, imu)
+            reading = self._scan(stamp, joints, imu, register_station=_at_receiver(program))
         io.publish_sensors(joints, imu, self.delivery.odom(tick, reading))
         motors = io.hands(frame, measured=True)
         for side, motor in motors.items():
@@ -807,7 +821,9 @@ def replay_sensors(
                 scans += 1
                 try:
                     points = cloud.points_f32().astype(float)
-                    reading = tracking.observe(stamp, points, joints, imu)
+                    reading = tracking.observe(
+                        stamp, points, joints, imu, register_station=_at_receiver(pilot.program)
+                    )
                 except ValueError:
                     # An invalid registration withholds odometry here just as in the trial.
                     reading = None
