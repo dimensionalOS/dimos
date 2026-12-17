@@ -35,6 +35,7 @@ FIXTURE_FOLDERS = (
     "dimos/agents/fixtures/",
     "dimos/agents/mcp/fixtures/",
     "dimos/mapping/google_maps/fixtures/",
+    "dimos/robot/unitree/fixtures/",
 )
 # What an install of core alone does not bring: the models, the viewer and the robot SDKs.
 NOT_WITH_CORE = {
