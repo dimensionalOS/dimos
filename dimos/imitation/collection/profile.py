@@ -25,6 +25,7 @@ from dimos.imitation.dataprep.schema import (
     DataPrepConfig,
     FeatureSpec,
     OutputConfig,
+    QualityConfig,
     RecordingSchema,
     SyncConfig,
     validate_source_kinds,
@@ -87,6 +88,7 @@ class CollectionProfile(BaseConfig):
                 key: FeatureSpec(**feature.model_dump()) for key, feature in self.actions.items()
             },
             sync=SyncConfig(anchor=anchor, rate_hz=DEFAULT_FPS, tolerance_ms=20),
+            quality=QualityConfig(mode="fill"),
         )
 
     def dataprep_config(self, *, source: str = "", output: OutputConfig) -> DataPrepConfig:

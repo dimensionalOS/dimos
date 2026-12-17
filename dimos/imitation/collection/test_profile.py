@@ -142,6 +142,7 @@ def test_profile_persists_fixed_alignment_for_offline_preparation(profile):
         "rate_hz": 30.0,
         "tolerance_ms": 20.0,
     }
+    assert schema.quality.mode == "fill"
 
 
 @pytest.mark.parametrize("field", ["sync", "quality", "robot_type", "name"])
