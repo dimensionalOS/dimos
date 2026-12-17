@@ -612,6 +612,23 @@ def test_upgrade_clones_the_new_tag_and_leaves_older_clones_alone(
     run.assert_not_called()  # an existing clone needs no network
 
 
+def test_the_clone_of_another_release_is_not_the_project_root(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(data, "IS_CHECKOUT", False)
+    mocker.patch.object(data.subprocess, "run", side_effect=_git({"v1.2.3"}))
+    _install(tmp_path, mocker, "1.2.3")
+    data.get_project_root.__wrapped__()
+    assert data.has_project_root()
+
+    # The next version looks up its tag and clones it, so its repository is not there yet.
+    _install(tmp_path, mocker, "1.2.4")
+    assert not data.has_project_root()
+    # It has no tag, so it runs from the clone of main.
+    assert data.get_project_root.__wrapped__() == tmp_path / "data" / "repo-main"
+    assert data.has_project_root()
+
+
 def test_version_without_a_tag_uses_the_clone_of_main_until_its_tag_exists(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:

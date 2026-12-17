@@ -169,8 +169,15 @@ def _clone_of_installed_version(data_dir: Path) -> Path:
 
 
 def has_project_root() -> bool:
-    """Whether get_project_root() finds the repository without cloning it first."""
-    return IS_CHECKOUT or any(map(_is_clone, _get_user_data_dir().glob("repo-*")))
+    """Whether get_project_root() finds the repository without cloning it first.
+
+    The clone of another release does not count, because the installed one clones its own
+    tag. The clone of main does: a version without a tag runs from it.
+    """
+    if IS_CHECKOUT:
+        return True
+    names = {f"repo-{_installed_version() or 'main'}", "repo-main"}
+    return any(_is_clone(_get_user_data_dir() / name) for name in names)
 
 
 @cache
