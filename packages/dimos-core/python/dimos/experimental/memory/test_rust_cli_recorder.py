@@ -296,6 +296,17 @@ def test_prepare_uses_the_prebuilt_recorder_and_never_builds(
     build.assert_not_called()
 
 
+def test_prepare_without_nix_says_where_binaries_come_from_and_clones_nothing(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch("dimos.core.native_module.shutil.which", return_value=None)
+    mocker.patch("dimos.core.native_module.has_project_root", return_value=False)
+    root = mocker.patch("dimos.core.native_module.get_project_root")
+    with pytest.raises(FileNotFoundError, match="'dimos-transport-recorder' has no binary here"):
+        rust_cli_recorder.prepare_rust_recorder()
+    root.assert_not_called()
+
+
 def test_prepare_builds_a_missing_recorder(
     tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
