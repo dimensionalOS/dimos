@@ -491,6 +491,7 @@ lint = [
     "ipython",
     "openai-whisper",
     "pytest==8.3.5",
+    "pytest-mock==3.15.0",
     "python-can>=4",
     "python-socketio>=5.16.1",
     "roboplan==0.8.0",
