@@ -31,7 +31,7 @@ from typing import Any, Literal, cast
 import uuid
 
 import numpy as np
-from pydantic import Field, model_validator
+from pydantic import Field
 import reactivex as rx
 from reactivex import Observable, Subject, operators as ops
 
@@ -44,7 +44,6 @@ from dimos.mapping.relocalization.cloud_relocalizer import (
     RelocalizeConfig,
 )
 from dimos.mapping.relocalization.utils import (
-    DEFAULT_MAP_FRAME,
     LiveMap,
     blend,
     load_locations,
@@ -91,10 +90,10 @@ class Config(TfModuleConfig):
     map_file: str | None = None
     # Cloud to load, overriding the recording's own `map/<name>/cloud`
     cloud_stream: str | None = None
-    # Live fixed frame
-    world_frame: str = "world"
-    # Frame for the loaded premap; None: the frame its stream names
-    map_frame: str | None = None
+    # tf roles: world, the live fixed frame the ray tracer maps in; map, the odometry's frame; premap, the loaded premap's (its recording's own frame name is replaced); and each frame scans, local_map clouds and named locations arrive in
+    tf_frames_global: dict[str, str] = {"world": "world", "map": "map", "premap": "map"}
+    # world -> premap, and world -> map too when map is apart from world and the premap
+    tf_edges: list[tuple[str, str]] = [("world", "premap")]
     # Stop attempting once a fix is accepted; otherwise every later attempt refines the current
     # fix by ICP alone, and with local_map matches only its non-premap voxels (needs the premap bit)
     relocalize_once: bool = True
@@ -114,7 +113,7 @@ class Config(TfModuleConfig):
     live_voxel_m: float = 0.1
     # ... match kept live points within this xy distance (m) of the robot; 0 matches them all
     match_radius_m: float = 30.0
-    # ... lidar_live_map: attempt once each of these frames added a scan (one attempt per rig sweep); empty: every scan
+    # ... lidar_live_map: attempt once each of these tf roles' frames added a scan (one attempt per rig sweep); empty: every scan
     attempt_after_frames: list[str] = []
     # ... and only on every Nth such sweep (a count, not a timer); 1 attempts on every one
     attempt_every_sweeps: int = Field(default=1, ge=1)
@@ -128,55 +127,6 @@ class Config(TfModuleConfig):
     match_interval_s: float = 1.0
     # relocalize_once off: time constant (s) for easing refinements into the fix, 0 applies them at once
     fix_smoothing_s: float = 2.0
-    # frames the lidar scans, local_map clouds and named locations arrive in, besides world_frame, map and the premap's
-    cloud_frames: list[str] = []
-
-    @model_validator(mode="before")
-    @classmethod
-    def _tf_from_frames(cls, data: Any) -> Any:
-        """Its tf comes from its frames as given (never namespaced): the edges it publishes, and every frame it looks up."""
-        if not isinstance(data, dict):
-            return data
-        map_frame = data.get("map_frame")
-        # no map_frame: the premap's own, read from map_file now so its edge can be declared
-        if map_frame is None and data.get("map_file"):
-            map_frame = resolve_premap(data["map_file"], data.get("cloud_stream"))[1]
-        world = data.get("world_frame", cls.model_fields["world_frame"].default)
-        premap = map_frame or DEFAULT_MAP_FRAME
-        # split (odometry in map, apart from world and the premap): world -> map and world -> premap
-        split = DEFAULT_MAP_FRAME not in (world, premap)
-        clouds = data.get("cloud_frames", [])
-        derived: dict[str, Any] = {
-            "map_frame": map_frame,
-            "tf_frames_local": {},
-            "tf_frames_global": {
-                "world": world,
-                "map": DEFAULT_MAP_FRAME,
-                "premap": premap,
-                **{f"cloud_{i}": frame for i, frame in enumerate(clouds)},
-            },
-            "tf_edges": [("world", "map"), ("world", "premap")] if split else [("world", "premap")],
-        }
-        for name in ("tf_frames_local", "tf_frames_global", "tf_edges"):
-            given = data.get(name)
-            # edges come back as lists after a round trip
-            if name == "tf_edges" and given is not None:
-                given = [tuple(edge) for edge in given]
-            if given is not None and given != derived[name]:
-                raise ValueError(
-                    f"PremapModule's {name} comes from world_frame, map_frame (or map_file) and cloud_frames; set those instead"
-                )
-        return {**data, **derived}
-
-
-def resolve_premap(map_file: str, cloud_stream: str | None) -> tuple[str, str, str]:
-    """(cloud stream, map frame, locations stream) of the premap recording *map_file*."""
-    from dimos.memory.cli.dataset import open_store
-
-    path = resolve_named_path(map_file, Path(map_file).suffix)
-    with open_store(path, decode_metadata=True) as store:
-        streams = store.list_streams()
-    return resolve_map(streams, cloud_stream)
 
 
 class PremapModule(TfModule):
@@ -187,7 +137,7 @@ class PremapModule(TfModule):
     ``live_cloud="lidar"`` the preset's window of scans (or, with ``lidar_live_map``, its own map of
     the scans, attempted once per sweep of ``attempt_after_frames``). The first fix
     searches the whole premap and places it in the ray tracer; every later one refines the
-    current fix by ICP and only moves ``world -> map``. world_frame must be the frame the
+    current fix by ICP and only moves ``world -> map``. The world role must be the frame the
     ray tracer maps in.
     """
 
@@ -207,7 +157,7 @@ class PremapModule(TfModule):
         super().__init__(**kwargs)
         self.fixes: Subject[Transform] = Subject()
         self.premap: PointCloud2 | None = None
-        # The last accepted world_frame -> map fix; split, where the first one placed the premap for good
+        # The last accepted world -> premap fix; split, where the first one placed the premap for good
         self.fix: Transform | None = None
         # Split: the latest map -> premap fix, which world -> map follows
         self._map_fix: Transform | None = None
@@ -216,7 +166,6 @@ class PremapModule(TfModule):
         self._server_id = uuid.uuid4().hex
         self._revision = 0
         self._cloud_stream: str | None = None
-        self._map_frame: str | None = None
         self._locations_stream: str | None = None
         self._relocalizer: CloudRelocalizer | None = None
         # When live clouds went under min_local_points, None while they have enough
@@ -345,13 +294,11 @@ class PremapModule(TfModule):
             now = time.monotonic()
             silent = {
                 frame
-                for frame in self.config.attempt_after_frames
+                for frame in self._attempt_after_frames
                 if now - self._frame_seen_s.get(frame, self._started_s)
                 > self.config.silent_frame_after_s
             }
-            complete = set(self.config.attempt_after_frames) <= (
-                self._frames_since_attempt | silent
-            )
+            complete = set(self._attempt_after_frames) <= (self._frames_since_attempt | silent)
             if complete:
                 self._frames_since_attempt = set()
                 self._sweeps_since_attempt += 1
@@ -414,7 +361,7 @@ class PremapModule(TfModule):
         assert self._relocalizer is not None
         t0 = time.monotonic()
         # The cloud is in the frame its mapper works in: world, or the map frame the fixes move
-        world_to_cloud = self.frame_to(self.config.world_frame, msg.frame_id)
+        world_to_cloud = self.frame_to(self.frame.world, msg.frame_id)
         if world_to_cloud is None:
             logger.warning(
                 f"relocalize skipped: no transform to the cloud's frame {msg.frame_id!r}"
@@ -473,29 +420,39 @@ class PremapModule(TfModule):
     @property
     def _split(self) -> bool:
         """Odometry is in map, a frame apart from world and the premap: world -> map and world -> premap."""
-        return DEFAULT_MAP_FRAME not in (self.config.world_frame, self.map_frame)
+        return self.frame.map not in (self.frame.world, self.map_frame)
 
     @property
     def _live_frame(self) -> str:
         """Split: live voxels are kept in map, the odometry frame no fix moves, so they never go stale."""
-        return DEFAULT_MAP_FRAME if self._split else self.config.world_frame
+        return self.frame.map if self._split else self.frame.world
 
     def _world_to_map(self) -> Transform:
         """world -> map: identity until the first fix, then whatever puts the latest map -> premap fix on the placed premap."""
         if self.fix is None or self._map_fix is None:
-            return Transform(frame_id=self.config.world_frame, child_frame_id=DEFAULT_MAP_FRAME)
+            return Transform(frame_id=self.frame.world, child_frame_id=self.frame.map)
         return self.fix + self._map_fix.inverse()
 
     @property
     def map_frame(self) -> str:
-        return self.config.map_frame or self._map_frame or DEFAULT_MAP_FRAME
+        """The loaded premap's frame: the premap role's."""
+        return str(self.frame.premap)
+
+    @property
+    def _attempt_after_frames(self) -> list[str]:
+        return [self.tf_frames[role] for role in self.config.attempt_after_frames]
 
     def _identity(self) -> Transform:
-        return Transform(frame_id=self.config.world_frame, child_frame_id=self.map_frame)
+        return Transform(frame_id=self.frame.world, child_frame_id=self.map_frame)
 
     def _resolve_map(self, map_file: str) -> None:
-        self._cloud_stream, self._map_frame, self._locations_stream = resolve_premap(
-            map_file, self.config.cloud_stream
+        from dimos.memory.cli.dataset import open_store
+
+        path = resolve_named_path(map_file, Path(map_file).suffix)
+        with open_store(path, decode_metadata=True) as store:
+            streams = store.list_streams()
+        self._cloud_stream, _, self._locations_stream = resolve_map(
+            streams, self.config.cloud_stream
         )
         logger.info(
             "map chosen",
@@ -531,8 +488,8 @@ class PremapModule(TfModule):
         return self._placed
 
     def submit(self, tf: Transform, source: str = "") -> None:
-        """Publish a ``world_frame -> map`` fix the implementation already decided to believe."""
-        world, map_frame = self.config.world_frame, self.map_frame
+        """Publish a ``world -> premap`` fix the implementation already decided to believe."""
+        world, map_frame = self.frame.world, self.map_frame
         assert (tf.frame_id, tf.child_frame_id) == (world, map_frame), (
             f"relocalize {source}: expected {world!r} -> {map_frame!r}, "
             f"got {tf.frame_id!r} -> {tf.child_frame_id!r}"
@@ -598,16 +555,16 @@ class PremapModule(TfModule):
 
     def frame_to(self, frame: str, child: str) -> Transform | None:
         """``frame -> child``, preferring our own fix over tf for world/map."""
-        world, map_frame = self.config.world_frame, self.map_frame
+        world, map_frame = self.frame.world, self.map_frame
         if frame == child:
             return Transform(frame_id=frame, child_frame_id=child)
         if self.fix is not None and (frame, child) == (world, map_frame):
             return self.fix
         if self.fix is not None and (frame, child) == (map_frame, world):
             return self.fix.inverse()
-        if self._split and (frame, child) == (world, DEFAULT_MAP_FRAME):
+        if self._split and (frame, child) == (world, self.frame.map):
             return self._world_to_map()
-        if self._split and (frame, child) == (DEFAULT_MAP_FRAME, world):
+        if self._split and (frame, child) == (self.frame.map, world):
             return self._world_to_map().inverse()
         return self.tfbuffer.get(frame, child)
 

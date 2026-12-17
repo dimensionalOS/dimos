@@ -13,8 +13,6 @@
 # limitations under the License.
 """SLAM for a simulated robot: its true pose from the world, on tf and as odometry where a real SLAM module puts them, and its lidar clouds passed on as deskewed (a cast cloud has no motion skew)."""
 
-from pydantic import model_validator
-
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -23,19 +21,10 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 
 class SimSlamConfig(TfModuleConfig):
-    """DimSlam's frame settings, its tf derived from them as DimSlam's is: odom_frame_id -> output_frame_id (never namespaced) unless publish_tf is off."""
+    """DimSlam's tf roles: odom (the true odometry's frame) and body (the body it places), odom -> body published when declared."""
 
-    odom_frame_id: str = "odom"
-    # The body the true odometry on odom places.
-    output_frame_id: str = "base_link"
-    publish_tf: bool = True
-
-    @model_validator(mode="after")
-    def _tf_from_frame_ids(self) -> "SimSlamConfig":
-        self.tf_frames_local = {}
-        self.tf_frames_global = {"odom": self.odom_frame_id, "body": self.output_frame_id}
-        self.tf_edges = [("odom", "body")] if self.publish_tf else []
-        return self
+    tf_frames_global: dict[str, str] = {"odom": "odom", "body": "base_link"}
+    tf_edges: list[tuple[str, str]] = [("odom", "body")]
 
 
 class SimSlam(TfModule):
@@ -50,7 +39,7 @@ class SimSlam(TfModule):
     deskewed_cloud: Out[PointCloud2]
 
     async def handle_odom(self, odom: Odometry) -> None:
-        if self.config.publish_tf:
+        if ("odom", "body") in {tuple(edge) for edge in self.config.tf_edges}:
             self.tfbuffer.publish(Transform.from_pose(self.frame.body, odom.to_pose_stamped()))
         self.odometry.publish(odom)
 

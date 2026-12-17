@@ -69,11 +69,19 @@ demo_dim_slam_realsense = (
             enable_depth=False,
         ),
         DimSlam.blueprint(
+            # the RealSense's IR pair under its default camera_link, each role its frame's name
+            tf_frames_global={
+                "odom": "odom",
+                "body": "base_link",
+                "camera_infra1_optical_frame": "camera_infra1_optical_frame",
+                "camera_infra2_optical_frame": "camera_infra2_optical_frame",
+            },
+            tf_edges=[("odom", "body")],
             camera_mode="stereo",
-            # the RealSense's IR pair under its default camera_link, left first
+            # left first
             cameras=[
-                CameraConfig(frame_id="camera_infra1_optical_frame"),
-                CameraConfig(frame_id="camera_infra2_optical_frame"),
+                CameraConfig(frame="camera_infra1_optical_frame"),
+                CameraConfig(frame="camera_infra2_optical_frame"),
             ],
         ),
         OdometryHist.blueprint(),

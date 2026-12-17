@@ -18,14 +18,16 @@ from typing import Any
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
 
+_FRAMES = {"odom": "main/map", "body": "main/base_link"}
 
-def test_its_tf_is_dimslams_from_the_same_frame_ids() -> None:
-    slam = SimSlam(odom_frame_id="main/map", output_frame_id="main/base_link")
+
+def test_its_tf_is_dimslams_from_the_same_roles() -> None:
+    slam = SimSlam(tf_frames_global=_FRAMES)
     try:
         assert slam.tf_edge_ids == {("main/map", "main/base_link")}
     finally:
         slam.stop()
-    quiet = SimSlam(odom_frame_id="main/map", output_frame_id="main/base_link", publish_tf=False)
+    quiet = SimSlam(tf_frames_global=_FRAMES, tf_edges=[])
     try:
         assert quiet.tf_edge_ids == set()
     finally:
@@ -33,7 +35,7 @@ def test_its_tf_is_dimslams_from_the_same_frame_ids() -> None:
 
 
 async def test_the_true_odom_passes_through_unchanged_onto_odometry() -> None:
-    slam = SimSlam(odom_frame_id="main/map", output_frame_id="main/base_link")
+    slam = SimSlam(tf_frames_global=_FRAMES)
     try:
         sent: list[Odometry] = []
         slam.odometry.publish = sent.append  # type: ignore[method-assign]

@@ -256,8 +256,9 @@ def test_dimslam_keeps_its_own_lidar_and_imu_frames() -> None:
     slam = atoms["dimslam"].kwargs
     expected = m20_dim_slam().blueprints[0].kwargs
     assert (slam["lidars"], slam["imus"]) == (expected["lidars"], expected["imus"])
-    assert {imu.frame_id for imu in slam["imus"]} <= _lidar_frames(atoms, "imu_link")
-    assert {lidar.frame_id for lidar in slam["lidars"]} == _lidar_frames(atoms)
+    frames = slam["tf_frames_global"]
+    assert {frames[imu.frame] for imu in slam["imus"]} <= _lidar_frames(atoms, "imu_link")
+    assert {frames[lidar.frame] for lidar in slam["lidars"]} == _lidar_frames(atoms)
 
 
 def test_navigation_and_relocalization_match_m20() -> None:
@@ -270,7 +271,6 @@ def test_navigation_and_relocalization_match_m20() -> None:
     thinning = {
         "emit_every",
         "attempt_after_frames",
-        "cloud_frames",
         "tf_frames_global",
         "attempt_every_sweeps",
         "odom_frame",
@@ -456,35 +456,30 @@ def test_the_sims_dimslam_is_the_robots_with_its_frames_under_the_spawn_point() 
     assert slam.name == f"{spawn}/dimslam"
     real = _atoms(_REAL)["dimslam"].kwargs
     # apart: its name, its frames (checked below), core pinning (no RK3588) and the body mask (the twins cast no point on the M20)
-    apart = {
-        "cpus",
-        "body_mask",
-        "odom_frame_id",
-        "output_frame_id",
-        "lidars",
-        "imus",
-        "instance_name",
-    }
+    apart = {"cpus", "body_mask", "tf_frames_global", "instance_name"}
     assert {k: v for k, v in slam.kwargs.items() if k not in apart} == {
         k: v for k, v in real.items() if k not in apart
     }
     assert slam.kwargs["cpus"] == [] and not slam.kwargs["body_mask"].enabled
     # each estimates its controller's body link: the real one's M20/base_link, the twin's base_link under the spawn point
-    assert (slam.kwargs["odom_frame_id"], slam.kwargs["output_frame_id"]) == (
-        f"{spawn}/{real['odom_frame_id']}",
+    frames, real_frames = slam.kwargs["tf_frames_global"], real["tf_frames_global"]
+    assert (frames["odom"], frames["body"]) == (
+        f"{spawn}/{real_frames['odom']}",
         f"{spawn}/base_link",
     )
-    assert real["output_frame_id"] == M20_BODY
-    for kind in ("lidars", "imus"):
-        assert [c.model_copy(update={"frame_id": f"{spawn}/{c.frame_id}"}) for c in real[kind]] == (
-            slam.kwargs[kind]
-        )
+    assert real_frames["body"] == M20_BODY
+    # the same sensor roles, each frame under the spawn point
+    assert {role: frame for role, frame in frames.items() if role not in ("odom", "body")} == {
+        role: f"{spawn}/{frame}"
+        for role, frame in real_frames.items()
+        if role not in ("odom", "body")
+    }
     # the frames its sweeps and IMU samples come in: the Airy twins' lidar_link
     twins = {
         M20AirySim.frame_ids_of(a)["lidar_link"] for a in atoms.values() if a.module is M20AirySim
     }
-    assert {lidar.frame_id for lidar in slam.kwargs["lidars"]} == twins
-    assert {imu.frame_id for imu in slam.kwargs["imus"]} <= twins
+    assert {frames[lidar.frame] for lidar in slam.kwargs["lidars"]} == twins
+    assert {frames[imu.frame] for imu in slam.kwargs["imus"]} <= twins
     # it reads the Airy twins' IMU stream, and publishes where SimSlam would
     airys = [a for a in atoms.values() if a.module is M20AirySim]
     assert {_SIM.remapping_map[(a.name, "imu")] for a in airys} == {
@@ -505,7 +500,7 @@ def _tf(blueprint: Blueprint) -> dict[tuple[str, str], str]:
         if issubclass(atom.module, HardwareModule):
             declared = atom.module.edge_ids_of(atom)
         elif issubclass(atom.module, TfModule):
-            # validated, so frames a config derives from its other fields (DimSlam's, SimSlam's) are there
+            # validated, so a config's default frames and edges are there
             config = typing.get_type_hints(atom.module)["config"].model_validate(atom.kwargs)
             namespace = atom.name.rpartition("/")[0]
             frames = {
@@ -558,7 +553,8 @@ def test_simslam_changes_no_tf_dimslam_declares() -> None:
 def test_the_real_tree_hangs_the_body_link_from_dimslams_map() -> None:
     edges = set(_tf(_REAL))
     assert (constants.map_frame, M20_BODY) in edges
-    assert not any(_TOP in edge for edge in edges), "the USD's top prim is on tf"
+    # the controller's tree starts at the USD's top prim, so the body link has two parents and one path between any two frames
+    assert (_TOP, M20_BODY) in edges
     _one_path_between_any_two(edges)
 
 

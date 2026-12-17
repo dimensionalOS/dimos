@@ -109,29 +109,15 @@ class HardwareModuleConfig(TfModuleConfig):
     static_tf_rate_hz: float = 10.0
     # The moving frames (USD prim paths, "*" matching any run, so "hand/*" is all under hand) whose joints it owns on tf, with the joints that mimic them, posing them from its own joint_state when it has one; publishes of its other moving joints are left out for another module to own; [] owns none.
     publish_dynamic_tf: list[str] = ["*"]
-    # True: its tf starts at its USD's root link, the prims above it (a container) left off tf, for hardware mounted on nothing whose root link another module places (a SLAM module's estimate of a robot's body).
-    tf_from_root_link: bool = False
 
     @model_validator(mode="after")
     def _check_roles(self) -> "HardwareModuleConfig":
-        if self.tf_from_root_link and self.attached_to is not None:
-            raise ValueError(
-                "tf_from_root_link is for hardware mounted on nothing; a mount holds its top prim"
-            )
         check_declared_tf_against_usd(vars(self))
         check_dynamic_tf_joints(self.usd, self.publish_dynamic_tf)
         check_attached_namespace(self.attached_to, (self.instance_name or "").rpartition("/")[0])
         # The parent's validator is a plain function at runtime; mypy sees pydantic's decorator proxy.
         cast("Callable[[TfModuleConfig], TfModuleConfig]", TfModuleConfig._check_roles)(self)
         return self
-
-
-def _edges_above_root_link(usd: UsdModel, config: HardwareModuleConfig) -> set[tuple[str, str]]:
-    """With tf_from_root_link, its USD's edges to its root link and to prims not below it (the container above), as prim pairs; else none."""
-    if not config.tf_from_root_link:
-        return set()
-    below = f"{config.usd.root_link}/"
-    return {(parent, child) for parent, child in usd.tf_edges if not child.startswith(below)}
 
 
 def check_declared_tf_against_usd(
@@ -374,11 +360,10 @@ class HardwareModule(TfModule):
 
     @cached_property
     def tf_dropped_edge_ids(self) -> frozenset[tuple[str, str]]:
-        """Its moving joints publish_dynamic_tf does not name, and with tf_from_root_link the edges above its root link: publishing them is silently skipped."""
+        """Its moving joints publish_dynamic_tf does not name: publishing them is silently skipped."""
         frames = self.tf_frames
         _, others = dynamic_tf_edges(self.tf_usd, self.dynamic_tf_joint_names(self.config))
-        above = _edges_above_root_link(self.tf_usd, self.config)
-        return frozenset((frames[parent], frames[child]) for parent, child in {*others, *above})
+        return frozenset((frames[parent], frames[child]) for parent, child in others)
 
     @classmethod
     def dynamic_tf_joint_names(cls, config: HardwareModuleConfig) -> list[str]:
@@ -402,10 +387,9 @@ class HardwareModule(TfModule):
         # The moving joints it does not publish belong to whatever does, not to it.
         _, others = dynamic_tf_edges(usd, cls.dynamic_tf_joint_names(config))
         # Compared as frame ids, so a declared role edge naming an unpublished joint is dropped too.
-        left_out = {*others, *_edges_above_root_link(usd, config)}
         edges = {
             (frames[parent], frames[child]) for parent, child in {*config.tf_edges, *usd.tf_edges}
-        } - {(frames[parent], frames[child]) for parent, child in left_out}
+        } - {(frames[parent], frames[child]) for parent, child in others}
         if config.attached_to is not None:
             edges.add((namespace, frames[config.usd.top_frame]))
         return edges
@@ -634,10 +618,7 @@ class HardwareModule(TfModule):
     @cached_property
     def _static_edges(self) -> list[Transform]:
         """The USD's static edges and the mount, worked out once and only restamped; a subclass may narrow them."""
-        above = _edges_above_root_link(self.tf_usd, self.config)
-        transforms = self._usd_edges_as_namespaced_transforms(
-            [e for e in self.tf_usd.static_transforms() if (e.parent, e.child) not in above], None
-        )
+        transforms = self._usd_edges_as_namespaced_transforms(self.tf_usd.static_transforms(), None)
         if self.config.attached_to is not None:
             from dimos.utils.usd_utils.frames import usd_frame_pose
 

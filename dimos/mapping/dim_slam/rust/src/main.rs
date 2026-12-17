@@ -18,12 +18,12 @@ mod msg_convert;
 use body_usd::{BodyUsds, SessionSettings};
 use dim_slam::usd_point_mask::{Body, BodyMask, Mode as MaskMode, Options, Transform};
 use dim_slam::{
-    CameraConfig, DeskewConfig, DimSlamCore, DimSlamCoreConfig, ImuConfig, InitialStds,
-    LidarConfig, ProcessNoise, SourceConfig, SourceKind,
+    DeskewConfig, DimSlamCore, DimSlamCoreConfig, InitialStds, ProcessNoise, SourceConfig,
+    SourceKind,
 };
 use dimos_module::lcm_msgs::nav_msgs::Odometry;
 use dimos_module::lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, JointState, PointCloud2};
-use dimos_module::{native_config, run_with_transport, Input, Module, Output, Tf};
+use dimos_module::{native_config, run_with_transport, Frames, Input, Module, Output, Tf};
 use msg_convert::{
     tf_lookup, to_camera_model, to_deskewed_cloud_msg, to_estimate, to_image_frame, to_imu_sample,
     to_lidar_scan, to_odometry_msg, to_point_cloud2, to_transform, with_label_field,
@@ -49,12 +49,32 @@ impl Covariance {
     }
 }
 
+/// A camera's, IMU's or lidar's settings, its frame named by tf role.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Sensor {
+    /// tf role of the frame its messages carry.
+    frame: String,
+    #[serde(flatten)]
+    settings: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Sensor {
+    /// The core's settings for it, with its role's frame id.
+    fn resolve<T: serde::de::DeserializeOwned>(&self, frames: &Frames) -> T {
+        let mut settings = self.settings.clone();
+        settings.insert("frame_id".into(), frames[self.frame.as_str()].into());
+        serde_json::from_value(settings.into())
+            .unwrap_or_else(|error| panic!("sensor in tf role {:?} refused: {error}", self.frame))
+    }
+}
+
 /// One external odometry source, identified by the transform its estimates carry.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct OdomSourceConfig {
-    parent_frame_id: String,
-    child_frame_id: String,
+    /// tf roles of its header.frame_id and child_frame_id.
+    parent: String,
+    child: String,
     kind: SourceKind,
     pose_variances: Covariance,
     twist_variances: Covariance,
@@ -115,8 +135,6 @@ struct BodyMaskConfig {
     links: Vec<String>,
     /// s of joint states kept to interpolate between.
     keep_s: f64,
-    /// tf frame of the robot USD's root link; empty is output_frame_id.
-    root_frame: String,
 }
 
 #[native_config]
@@ -126,9 +144,8 @@ struct DimSlamConfig {
     /// In cuVSLAM's index order: the rig cameras first (two for stereo, the whole list for
     /// multisensor, one otherwise), then any settings-only streams such as an rgbd depth
     /// camera. Python requires the list, so every frame looked up is declared.
-    cameras: Vec<CameraConfig>,
+    cameras: Vec<Sensor>,
     use_gpu: bool,
-    rig_frame_id: String,
     map_frame_id: String,
     covariance_gate_translation_std: f64,
     speed_gate_max_linear: f64,
@@ -139,12 +156,11 @@ struct DimSlamConfig {
     /// Trust in the in-process visual odometry source.
     visual_odom_pose_variances: Covariance,
 
-    odom_frame_id: String,
-    output_frame_id: String,
+    /// Whether tf_edges declares odom -> body, the edge it publishes.
     publish_tf: bool,
     /// Each an equal measurement with its own biases; all of them level the filter.
-    imus: Vec<ImuConfig>,
-    lidars: Vec<LidarConfig>,
+    imus: Vec<Sensor>,
+    lidars: Vec<Sensor>,
     /// External sources, each identified by the transform its estimates carry.
     odom_sources: Vec<OdomSourceConfig>,
     process_noise: ProcessNoise,
@@ -158,7 +174,7 @@ struct DimSlamConfig {
     /// Publish every this many poses the filter makes (1 = all), for lidars split into short slices.
     #[validate(range(min = 1))]
     publish_every: u32,
-    /// Publish the estimate at the stamp of each input message with this frame_id ("": the frame with the most of the last recent_window messages).
+    /// Publish the estimate at the stamp of each input message in this tf role's frame ("": the frame with the most of the last recent_window messages).
     publish_with: String,
     /// Input messages that pick the busiest frame, and sweeps that set a lidar's usual latency.
     #[validate(range(min = 1))]
@@ -176,7 +192,8 @@ struct DimSlamConfig {
 }
 
 impl DimSlamConfig {
-    fn core(&self) -> DimSlamCoreConfig {
+    /// The core's config, every tf role resolved to its frame id.
+    fn core(&self, frames: &Frames) -> DimSlamCoreConfig {
         let defaults = DimSlamCoreConfig::default();
         DimSlamCoreConfig {
             camera_mode: if self.camera_mode.is_empty() {
@@ -184,9 +201,9 @@ impl DimSlamConfig {
             } else {
                 self.camera_mode.clone()
             },
-            cameras: self.cameras.clone(),
+            cameras: self.cameras.iter().map(|c| c.resolve(frames)).collect(),
             use_gpu: self.use_gpu,
-            rig_frame_id: self.rig_frame_id.clone(),
+            rig_frame_id: frames.get("rig").unwrap_or_default().to_string(),
             map_frame_id: self.map_frame_id.clone(),
             covariance_gate_translation_std: self.covariance_gate_translation_std,
             speed_gate_max_linear: self.speed_gate_max_linear,
@@ -194,16 +211,16 @@ impl DimSlamConfig {
             max_skew_ms: self.max_skew_ms,
             max_wait_s: self.max_wait_s,
             visual_odom_pose_variances: self.visual_odom_pose_variances.to_array(),
-            odom_frame_id: self.odom_frame_id.clone(),
-            output_frame_id: self.output_frame_id.clone(),
-            imus: self.imus.clone(),
-            lidars: self.lidars.clone(),
+            odom_frame_id: frames["odom"].to_string(),
+            output_frame_id: frames["body"].to_string(),
+            imus: self.imus.iter().map(|i| i.resolve(frames)).collect(),
+            lidars: self.lidars.iter().map(|l| l.resolve(frames)).collect(),
             odom_sources: self
                 .odom_sources
                 .iter()
                 .map(|source| SourceConfig {
-                    parent_frame_id: source.parent_frame_id.clone(),
-                    child_frame_id: source.child_frame_id.clone(),
+                    parent_frame_id: frames[source.parent.as_str()].to_string(),
+                    child_frame_id: frames[source.child.as_str()].to_string(),
                     kind: source.kind,
                     pose_variances: source.pose_variances.to_array(),
                     twist_variances: source.twist_variances.to_array(),
@@ -283,16 +300,18 @@ struct DimSlam {
     depth_cloud: Output<PointCloud2>,
     #[output(encode = PointCloud2::encode)]
     deskewed_cloud: Output<PointCloud2>,
-    /// Publishes only odom_frame_id -> output_frame_id, the edge the Python side declares.
+    /// Publishes only odom -> body, when the Python side declares it.
     #[tf]
     tf: Tf,
+    #[frames]
+    frames: Frames,
     #[config]
     config: DimSlamConfig,
 
     /// Shared with the timed publisher (publish_freq_sec).
     slam: SharedSlam,
     stats: Stats,
-    /// The body, until tf places output_frame_id in its root link, and the joint states that came meanwhile.
+    /// The body, until tf places the body frame in its root link, and the joint states that came meanwhile.
     unplaced_body: Option<Body>,
     early_joint_states: Vec<(i64, Vec<(String, f64)>)>,
     /// The robot's composed USD as it is fetched, the generation the body was built from, and its label names.
@@ -316,7 +335,7 @@ struct DimSlam {
 impl DimSlam {
     async fn init(&mut self) {
         pin_to(&self.config.cpus);
-        let slam = DimSlamCore::new(self.config.core());
+        let slam = DimSlamCore::new(self.config.core(&self.frames));
         match slam {
             Ok(slam) => {
                 *lock(&self.slam) = Some(slam);
@@ -394,18 +413,15 @@ impl DimSlam {
         }
     }
 
-    /// Hands the body to the filter once tf places output_frame_id in body_mask.root_frame (at once when they match).
+    /// Hands the body to the filter once tf places the body in the body_root role's frame (at once when there is none or they match).
     fn place_body(&mut self) {
         let shared = self.slam.clone();
         let mut guard = lock(&shared);
         let Some(slam) = guard.as_mut().filter(|_| self.unplaced_body.is_some()) else {
             return;
         };
-        let output = &self.config.output_frame_id;
-        let root = match self.config.body_mask.root_frame.as_str() {
-            "" => output,
-            root => root,
-        };
+        let output = &self.frames["body"];
+        let root = self.frames.get("body_root").unwrap_or(output);
         let root_from_output = if root == output {
             Transform::IDENTITY
         } else {
@@ -595,7 +611,7 @@ impl DimSlam {
         } else if self.config.publish_with.is_empty() {
             self.frame_rates.record(frame_id, self.config.recent_window)
         } else {
-            self.config.publish_with == frame_id
+            self.frames[self.config.publish_with.as_str()] == *frame_id
         };
         let (deskewed_clouds, pose) = {
             let mut guard = lock(&self.slam);

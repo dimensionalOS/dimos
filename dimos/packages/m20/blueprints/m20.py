@@ -29,8 +29,8 @@ cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its 
 Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the
 ray tracer, planners, relocalization and the orchestrator.
 
-dimSLAM estimates the M20's body link (M20/base_link), where the controller's tree starts (the USD's top prim is left off
-tf); the nav stack and the controller's messages use it too.
+dimSLAM estimates the M20's body link (M20/base_link), which the controller's tree also holds under the USD's top prim
+(M20), so the body link has two parents, map and M20; the nav stack and the controller's messages use it too.
 Every sensor is a HardwareModule attached to one of the controller's mounts (``M20_MOUNTS``), its USD's frames under
 that mount named as its sim twin there names them. Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto
 ``lidar_imu``), each in its own frame (front_lidar/lidar_link, rear_lidar/lidar_link). dimSLAM tells the lidars apart by frame_id, deskews each sweep, cuts the robot's body out
@@ -164,10 +164,17 @@ def m20_relocalization(
     attempt_after_frames: list[str] | None = None,
     attempt_every_sweeps: int = 1,
 ) -> Blueprint:
-    """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
+    """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp, each frame's role its name)."""
+    attempt_after_frames = attempt_after_frames or []
     return PremapModule.blueprint(
-        world_frame=constants.world_frame,
-        map_frame="premap",
+        # world -> map and world -> premap, the scans arriving in the frames attempts wait on
+        tf_frames_global={
+            "world": constants.world_frame,
+            "map": constants.map_frame,
+            "premap": "premap",
+            **{frame: frame for frame in attempt_after_frames},
+        },
+        tf_edges=[("world", "map"), ("world", "premap")],
         # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
@@ -187,9 +194,7 @@ def m20_relocalization(
         scan_tf_tolerance_s=2 * constants.airy_sweep_s,
         # a lost fix keeps refining by ICP and never falls back to a whole-premap search: that search pegged 4 GOS cores
         global_after_refusals=0,
-        attempt_after_frames=attempt_after_frames or [],
-        # the scans on `lidar` arrive in these frames
-        cloud_frames=attempt_after_frames or [],
+        attempt_after_frames=attempt_after_frames,
         attempt_every_sweeps=attempt_every_sweeps,
     ).remappings([(PremapModule, "lidar", lidar)])
 
@@ -225,18 +230,22 @@ def m20_dim_slam(
         return f"{namespace}/{frame}" if namespace else frame
 
     return DimSlam.blueprint(
+        # map -> the controller's body link; each sensor's role is its frame outside the namespace
+        tf_frames_global={
+            "odom": framed(constants.map_frame),
+            "body": body_frame,
+            **{frame: framed(frame) for frame in (*lidar_frames, *imu_frames)},
+        },
+        tf_edges=[("odom", "body")],
         # no cameras: lidar-inertial only
         camera_mode=None,
-        odom_frame_id=framed(constants.map_frame),
-        # the controller's body link, where its tree starts
-        output_frame_id=body_frame,
         # m^2: Point-LIO's 0.01 jittered 4 mm per scan at rest on the Airys; 0.05 steadied it to 1.1 mm
-        lidars=[LidarConfig(frame_id=framed(frame), point_variance=0.05) for frame in lidar_frames],
+        lidars=[LidarConfig(frame=frame, point_variance=0.05) for frame in lidar_frames],
         # an Airy IMU at rest (90 s, 200 Hz): gyro variance ~5e-7 rad^2/s^2, accel ~1e-4 m^2/s^4 per axis
         imus=[
             # Point-LIO's leveling: 100 samples, no gyro gate
             ImuConfig(
-                frame_id=framed(frame),
+                frame=frame,
                 gyro_variance=1e-6,
                 accel_variance=1e-4,
                 init_samples=100,
@@ -352,8 +361,6 @@ _m20_real = autoconnect(
     M20Controller.blueprint(
         # its messages in its USD's body link, as dimSLAM's estimate and the nav stack name the body
         header_frame_id=M20_BODY,
-        # dimSLAM places its body link: its tree starts there, the USD's top prim (a container) left off tf
-        tf_from_root_link=True,
         policy=True,
         # the vendor bridge's cmd_vel timeout (it resends at 10 Hz, so rl_deploy's 0.15 s never fires)
         command_timeout_s=0.4,
@@ -515,8 +522,8 @@ _SIM_SLAM = ChoiceAtom(
             body_frame=_SIM_BODY,
         ).remappings([(DimSlam, "imu", "lidar_imu")]),
         "simslam": SimSlam.blueprint(
-            odom_frame_id=f"{_SPAWN.name}/{constants.map_frame}",
-            output_frame_id=_SIM_BODY,
+            tf_frames_global={"odom": f"{_SPAWN.name}/{constants.map_frame}", "body": _SIM_BODY},
+            tf_edges=[("odom", "body")],
         ).remappings([(SimSlam, "odometry", "slam_odom")]),
     },
 )
