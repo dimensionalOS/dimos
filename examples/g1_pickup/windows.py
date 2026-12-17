@@ -23,8 +23,9 @@ from typing import Any
 
 import mujoco as mj
 import numpy as np
-from observation import PITCH, STRIDE, Head, observe, pinch
 from scipy.spatial.transform import Rotation
+
+from dimos.robot.unitree.g1.pickup_observation import PITCH, STRIDE, Head, observe, pinch
 
 
 def read_head(info: dict[str, Any]) -> Head:

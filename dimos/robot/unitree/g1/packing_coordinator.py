@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 from pydantic import Field
+from reactivex.disposable import Disposable
 
 from dimos.autoresearch.artifact import digest
 from dimos.control.connection_source import PortMessage
@@ -28,9 +29,11 @@ from dimos.control.task import ControlTask
 from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.String import String
 from dimos.perception.localize.pump_bottles import PumpInventory
+from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import (
     PackingFeedback,
     PackingProgram,
@@ -39,7 +42,8 @@ from dimos.robot.unitree.g1.packing import (
 )
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.packing_artifact import open_packing_candidate
-from dimos.robot.unitree.g1.packing_sensors import PackingView
+from dimos.robot.unitree.g1.packing_sensors import HEAD_RGBD, PackingView
+from dimos.robot.unitree.g1.pickup_policy import PickupPolicy
 from dimos.robot.unitree.g1.whole_body_coordinator import (
     G1Dex1MotorCoordinator,
     G1Dex1MotorCoordinatorConfig,
@@ -88,6 +92,7 @@ class G1PackingCoordinatorConfig(G1Dex1MotorCoordinatorConfig):
     packing_bundle: Path
     packing_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     site_file: Path
+    pickup_onnx: Path | None = None
 
 
 class G1PackingCoordinator(G1Dex1MotorCoordinator):
@@ -96,6 +101,7 @@ class G1PackingCoordinator(G1Dex1MotorCoordinator):
     config: G1PackingCoordinatorConfig
     left_motor_state: In[JointState]
     right_motor_state: In[JointState]
+    depth_image: In[Image]
     packing_view: In[PackingView]
     packing_capture: Out[String]
 
@@ -118,6 +124,8 @@ class G1PackingCoordinator(G1Dex1MotorCoordinator):
         self._last_efforts: tuple[float, float] | None = None
         self._latest_count: tuple[int, int, float] | None = None
         self._views = 0
+        self._pickup_sha256: str | None = None
+        self._pickup_frames = 0
         self._rejection: str | None = None
         # This initial wall-clock offset is for diagnostics only.
         self._origin = time.time() - time.perf_counter()
@@ -131,8 +139,31 @@ class G1PackingCoordinator(G1Dex1MotorCoordinator):
             if not isinstance(task, SonicPackingTask):
                 raise TypeError("Packing requires SONIC with both Dex1 hands")
             task.bind_packing(PackingActions(program, selected, self._feedback))
+            if self.config.pickup_onnx is not None:
+                self._bind_pickup(task, self.config.pickup_onnx)
             self._policy = task
         return task
+
+    def _bind_pickup(self, task: SonicPackingTask, path: Path) -> None:
+        """Share the simulated head camera with the existing packing worker."""
+        lens = HEAD_RGBD
+        mount = simulated_head_mount(lens.frame_id)
+        actor = PickupPolicy(
+            path,
+            mount.origin_m,
+            mount.rotation_xyzw,
+            (lens.fx, lens.fy, lens.cx, lens.cy),
+        )
+        task.pickup_policy = actor
+        self._pickup_sha256 = digest(path)
+
+        def observe(image: Image) -> None:
+            # SimCameraModule publishes float32 metres. Keep the acquisition
+            # time in the same control clock as the measured hand and body.
+            actor.depth(image.data, _capture_time(image.ts, self._sensor_clock))
+            self._pickup_frames += 1
+
+        self.register_disposable(Disposable(self.depth_image.subscribe(observe)))
 
     def _command_published(self, robot: str, out: PortMessage) -> None:
         super()._command_published(robot, out)
@@ -265,6 +296,8 @@ class G1PackingCoordinator(G1Dex1MotorCoordinator):
             "shaft_effort_nm": self._last_efforts,
             "pumps_packed_loose_height": self._latest_count,
             "candidate_sha256": self.config.packing_sha256,
+            "pickup_sha256": self._pickup_sha256,
+            "pickup_depth_frames": self._pickup_frames,
             "paired_shafts": self._paired,
             "views": self._views,
             "last_rejection": self._rejection,

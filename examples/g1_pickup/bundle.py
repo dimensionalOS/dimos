@@ -24,7 +24,7 @@ import tempfile
 
 from dimos.autoresearch.artifact import RuntimeRequirements, digest, open_candidate, pack_candidate
 
-RUNTIME = "examples.g1_pickup/v1"
+RUNTIME = "examples.g1_pickup/v2"
 CONTRACT = b"""Left Dex1. SONIC packing in Sim2 at 50 Hz. Source table in calibrated odometry.
 During lower every tenth tick after computing the nominal reference, predict the
 horizontal displacement for the next command in odometry X,Y, centimeters.
@@ -33,7 +33,12 @@ in 2.5 mm cells centered on measured 154 mm pinch, X then Y, divided by .18 m.
 history float32[1,2,9] oldest first. Reference minus measured pinch XYZ in cm,
 roll, pitch minus 33 deg, yaw in 0.1 rad, height above .093 m in dm, previous XY command cm.
 First history duplicated. Proprioception control sees zero crop.
-action float32[1,2] filtered at 50 Hz with gain .2 and held through lift.
+Original action float32[1,2] smoothed at 50 Hz with gain .2 and held through lift.
+The adaptive graph also receives grasp float32[1,5] containing segment progress,
+available aperture, measured shaft radians and effort, and close-stage flag.
+Every 200 ms during lower and close it emits command float32[1,4] in XY cm,
+signed descent time ratio and normalized jaw opening. Approach is measured.
+The learner operates only in simulated left-hand pickups. No hardware binding.
 """
 
 
@@ -45,7 +50,7 @@ def package(root: Path, fit: Path, method: str, out: Path, revision: str) -> Non
         contract.write_bytes(CONTRACT)
         base = root / "input/base.zip"
         files = {"policy.json": meta, "contract.txt": contract, "base.zip": base}
-        if method in ("vision", "proprio"):
+        if method in ("vision", "proprio", "adaptive"):
             files[method + ".onnx"] = fit / (method + ".onnx")
         if method == "fixed":
             files["fixed.json"] = root / "input/fixed.json"

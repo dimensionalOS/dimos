@@ -57,8 +57,8 @@ class Head:
         )
         local = (corners - xyz) @ attitude
         uv = local[:, :2] / local[:, 2:] * [fx, fy] + [cx, cy]
-        x0, y0 = np.maximum(0, np.floor(uv.min(0)).astype(int))
-        x1, y1 = np.minimum(depth.shape[::-1], np.ceil(uv.max(0)).astype(int) + 1)
+        x0, y0 = np.clip(np.floor(uv.min(0)).astype(int), 0, depth.shape[::-1])
+        x1, y1 = np.clip(np.ceil(uv.max(0)).astype(int) + 1, 0, depth.shape[::-1])
         v, u = np.mgrid[y0:y1, x0:x1]
         z = depth[y0:y1, x0:x1].ravel()
         xy1 = np.column_stack(((u.ravel() - cx) / fx, (v.ravel() - cy) / fy, np.ones_like(z)))

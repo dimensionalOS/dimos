@@ -46,6 +46,7 @@ from dimos.robot.unitree.g1.motion_reference import (
     MotorTargets,
 )
 from dimos.robot.unitree.g1.packing_control import PackingControl
+from dimos.robot.unitree.g1.pickup_policy import PickupPolicy
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 
 _WIRE = ONNX_TO_DDS[UPPER_BODY_ONNX_INDICES]
@@ -63,6 +64,7 @@ class SonicPackingTask(G1SonicWBCTask, PackingControl):
     ) -> None:
         super().__init__(name, config, connections[config.source], priority)
         PackingControl.__init__(self, connections, self._control_lock)
+        self.pickup_policy: PickupPolicy | None = None
         self.ik = MotionWristRetargeter()
         self.wire = self._default_29[_WIRE].copy()
         self._travel = np.column_stack((self._position_lower, self._position_upper))

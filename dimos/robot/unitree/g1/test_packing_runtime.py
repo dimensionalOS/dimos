@@ -24,8 +24,11 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 
+from dimos.autoresearch.artifact import digest
+from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import SonicControlState
 from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask, create_task
@@ -34,6 +37,7 @@ from dimos.core.transport import ZenohTransport, pZenohTransport
 from dimos.mapping.relocalization.position_icp import PositionFix, PositionICP
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1 import packing_coordinator as runtime
@@ -125,6 +129,7 @@ def test_surveyed_packing_uses_measured_inputs_and_one_policy_owner(recording: s
     assert len(atoms["main/camerarendermodule"].kwargs["cameras"]) == 3
     for port in ("color_image", "depth_image", "camera_info"):
         assert remap.get((SENSORS, port), port) == remap.get((head, port), port) == port
+    assert remap.get((CONTROL, "depth_image"), "depth_image") == "depth_image"
     assert ("main/g1sonicrecorder" in atoms) == (recording == "on")
     if recording == "on":
         assert remap["main/g1sonicrecorder", "workspace_depth"] == "depth_image"
@@ -217,6 +222,38 @@ def test_checks_selection_before_task_creation(coordinator: G1PackingCoordinator
     # The scene selection test above covers policy/backend compatibility.
     # No extra model directory is accepted by the SONIC task factory.
     assert not coordinator.packing_status()["program_bound"]
+
+
+def test_pickup_receives_metric_head_depth_at_measured_capture_time(
+    coordinator: G1PackingCoordinator,
+    tmp_path: Path,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "pickup.onnx"
+    path.write_bytes(b"selected camera model")
+    create = mocker.patch.object(runtime, "PickupPolicy")
+    mount = mocker.patch.object(runtime, "simulated_head_mount").return_value
+    clock = SimpleNamespace(perf_counter=lambda: 100.0, time=lambda: 1000.0)
+    monkeypatch.setattr(runtime, "time", clock)
+    coordinator._sensor_clock = SensorClock(0)
+    monkeypatch.setattr(SensorClock, "now", lambda self: 1000.0)
+    task = Mock(spec=SonicPackingTask)
+    depth = LocalTransport()
+    coordinator.set_transport("depth_image", depth)
+    coordinator._bind_pickup(task, path)
+
+    pixels = np.array([[0.004, 0.81]], dtype=np.float32)
+    image = Image.from_numpy(pixels, ImageFormat.DEPTH, "main/camera/camera_optical", 999.96)
+    depth.broadcast(None, image)
+
+    create.assert_called_once_with(
+        path, mount.origin_m, mount.rotation_xyzw, (415.6921938, 415.6921938, 320, 240)
+    )
+    task.pickup_policy.depth.assert_called_once_with(image.data, pytest.approx(99.96))
+    status = coordinator.packing_status()
+    assert status["pickup_depth_frames"] == 1
+    assert status["pickup_sha256"] == digest(path)
 
 
 def test_home_requires_live_owner_and_estop_always_wins(

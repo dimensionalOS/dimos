@@ -89,7 +89,7 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
 from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.onboard_workspace import OnboardWorkspace
 from dimos.robot.unitree.g1.packing_coordinator import G1PackingCoordinator
-from dimos.robot.unitree.g1.packing_sensors import G1PackingSensors, PackingView
+from dimos.robot.unitree.g1.packing_sensors import HEAD_RGBD, G1PackingSensors, PackingView
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
@@ -101,7 +101,6 @@ from dimos.sim2.module import SimModule
 from dimos.sim2.odom_tf import OdomTf
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.scene import SimScene
-from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.sim2.sensors.camera.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
@@ -333,22 +332,7 @@ def _head_rgbd(mount: str) -> Blueprint:
         attached_to=mount,
         usd=camera.usd,
         tf_frames_local=camera.tf_frames_local,
-        sensor=CameraConfig(
-            frame_id="camera_optical",
-            hz=30,
-            # A shared wrist render can miss the 33 ms frame period. Preserve
-            # that exposure if it still leaves 40 ms for detection and delivery.
-            # The consumer enforces the original 100 ms capture deadline.
-            stamp_tolerance=0.060,
-            width=640,
-            height=480,
-            fx=415.6921938,
-            fy=415.6921938,
-            cx=320,
-            cy=240,
-            min_depth_m=0.1,
-            max_depth_m=5,
-        ),
+        sensor=HEAD_RGBD,
         renderer_name="main/camerarendermodule",
     )
 

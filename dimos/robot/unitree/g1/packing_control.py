@@ -39,6 +39,7 @@ from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, FloatArray, Ke
 from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.packing import PackingCandidate, PackingProgram
 from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.pickup_policy import PickupPolicy
 from dimos.robot.unitree.g1.tote_walk import PlantedFeet
 from dimos.spec.actions import Action, ActionContext, ActionResult
 
@@ -49,6 +50,8 @@ class PackingControl(ABC):
     Derived tasks own observation encoding, planning, inference and PD gains.
     The grasp path, action receipts and both Dex1 commands stay identical.
     """
+
+    pickup_policy: PickupPolicy | None = None
 
     @property
     @abstractmethod
@@ -248,6 +251,26 @@ class PackingControl(ABC):
         assert self.packing and self.execution
         measured = self.kinematics.local(self._encoder_q)
         actual = self._world(measured)
+        program = self.execution.program
+        pickup = (
+            program
+            if isinstance(program, PackingProgram) and program.loading and program.hand == 0
+            else None
+        )
+        policy = self.pickup_policy
+        if (
+            pickup is not None
+            and policy is not None
+            and pickup.phase == "lower"
+            and pickup._refinements == 0
+            and self.execution.last_tick is not None
+            and self.execution.last_tick < pickup.reference_end
+        ):
+            # Change only progress along the active descent. Both controller
+            # time and observation ages remain on the original clock.
+            delay = policy.command.delay(now - self._start_time, now - self.execution.last_tick)
+            self._start_time += delay
+            pickup.reference_end += delay
         update = self.execution.advance(now, actual)
         if self.execution.state == "cancelled":
             self.drive.fill(0)
@@ -371,6 +394,24 @@ class PackingControl(ABC):
                 ).as_quat(scalar_first=True)
                 reference = replace(reference, positions=target_xyz, orientations=target_q)
         self.packing.tracking = (reference, actual)
+        if pickup is not None and policy is not None:
+            if update is not None and pickup.phase == "lower" and pickup._refinements == 0:
+                policy.reset(pickup._pickup_opening)
+            if pickup.phase == "move":
+                # Blend the learned lift offset out along the transfer spline.
+                fraction = min(1.0, (now - self._start_time) / self._trajectory.duration)
+                blend = fraction**3 * (10 + fraction * (-15 + 6 * fraction))
+                wrists[pickup.hand] += (1.0 - blend) * inv.apply(policy.command.offset)
+            elif pickup.phase in ("lower", "close", "lift"):
+                progress = (
+                    1.0
+                    if pickup.phase == "lower" and pickup._refinements
+                    else min(1.0, (now - self._start_time) / self._trajectory.duration)
+                )
+                policy.step(pickup, now, actual, reference, progress)
+                wrists[pickup.hand] += inv.apply(policy.command.offset)
+                if pickup.phase != "lift":
+                    self.grippers[pickup.hand].opening = policy.command.opening
         # Empty-handed approach is a base move. Keep the last arm pose
         # on the torso instead of reaching back for the starting wrist poses.
         if program.phase != "align":

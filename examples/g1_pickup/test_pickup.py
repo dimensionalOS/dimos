@@ -14,15 +14,20 @@
 
 """Sensor and physical outcome regressions free of robot assets."""
 
+from pathlib import Path
+from unittest.mock import Mock
+
 from grade import grade
 import numpy as np
-from observation import SIDE, Head
+from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 from servo import Reach
 
 from dimos.evals.environments.lib.packing_score import _Force
-from dimos.robot.unitree.g1.motion_reference import KeypointPoses
+from dimos.robot.unitree.g1.motion_reference import KeypointPoses, SparseReference
 from dimos.robot.unitree.g1.packing import WristCorrection, WristFeedback
+from dimos.robot.unitree.g1.pickup_observation import SIDE, Head
+from dimos.robot.unitree.g1.pickup_policy import PickupCommand, PickupPolicy
 
 
 def test_one_depth_return_is_relative_to_the_measured_hand() -> None:
@@ -107,3 +112,43 @@ def test_zero_residual_retains_both_wrist_errors_after_an_alignment_step() -> No
     xyz, angles = reach.apply(config, measured, reference, quats)
     np.testing.assert_array_equal(xyz, expected_xyz)
     np.testing.assert_array_equal(angles, expected_quat)
+
+
+def test_reverse_descent_only_rewinds_elapsed_path() -> None:
+    assert PickupCommand().delay(1.0, 0.02) == 0.0
+    assert PickupCommand(rate=0.5).delay(1.0, 0.02) == 0.01
+    reverse = PickupCommand(rate=-0.5)
+    assert reverse.delay(1.0, 0.02) == 0.03
+    assert reverse.delay(0.02, 0.02) == 0.02
+
+
+def test_grasp_consumes_each_camera_sample_once_and_resets_history(mocker: MockerFixture) -> None:
+    session = mocker.patch("dimos.robot.unitree.g1.pickup_policy.ort.InferenceSession").return_value
+    session.run.return_value = [np.array([[1.0, -0.5, -0.4, 0.75]])]
+    policy = PickupPolicy(
+        Path("test.onnx"), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (100.0, 100.0, 1.0, 1.0)
+    )
+    program = Mock(phase="lower", hand=0, _pickup_opening=0.9)
+    program.feedback.site.source.height = 0.8
+    program.feedback._fresh_hands.return_value = [Mock(position=[4.5], effort=[0.1])]
+    actual = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    reference = mocker.Mock(
+        spec=SparseReference,
+        positions=actual.positions[None],
+        orientations=actual.orientations[None],
+    )
+    policy.depth(np.zeros((3, 3), dtype="f"), 1.0)
+    policy.step(program, 1.0, actual, reference, 0.2)
+    policy.step(program, 1.02, actual, reference, 0.22)
+    assert session.run.call_count == 1
+    np.testing.assert_allclose(session.run.call_args.args[1]["grasp"], [[0.2, 0.9, 4.5, 0.1, 0.0]])
+    np.testing.assert_allclose(policy.command.xy, [0.01, -0.005])
+    assert policy.command.rate == -0.4 and policy.command.opening == 0.75
+    program.phase = "close"
+    policy.depth(np.zeros((3, 3), dtype="f"), 1.2)
+    policy.step(program, 1.2, actual, reference, 0.0)
+    assert session.run.call_args.args[1]["grasp"][0, -1] == 1.0
+    policy.reset(0.88)
+    assert policy.last is None and policy.decisions == 0
+    assert policy.command.opening == 0.88
+    np.testing.assert_array_equal(policy.command.offset, np.zeros(3))

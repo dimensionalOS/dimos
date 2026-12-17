@@ -18,9 +18,10 @@ from __future__ import annotations
 
 from contact import ContactField
 from dexify.core.rotations import axis_angle_to_mat
-from observation import PITCH
 import torch
 from torch import Tensor, nn
+
+from dimos.robot.unitree.g1.pickup_observation import PITCH
 
 
 def rotate(xyz: Tensor) -> Tensor:

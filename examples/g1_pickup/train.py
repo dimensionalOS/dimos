@@ -25,11 +25,12 @@ from typing import Any
 from contact import ContactField
 from dynamics import Step, rotate
 import numpy as np
-from observation import CELL, SIDE
 import torch
 from torch import Tensor
 from torch.nn import functional
 from visual_mimic import SensorPolicy, export, paired_policy, predict
+
+from dimos.robot.unitree.g1.pickup_observation import CELL, SIDE
 
 HORIZON = 3
 

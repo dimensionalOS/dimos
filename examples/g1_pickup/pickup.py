@@ -30,7 +30,6 @@ from typing import Any
 from bundle import resolve
 from grade import score
 import numpy as np
-from observation import STRIDE, Float, Head, Tensor, observe
 import onnxruntime as ort
 from scipy.spatial.transform import Rotation
 from servo import Reach
@@ -38,6 +37,8 @@ from servo import Reach
 from dimos.evals.agents.g1_packing import PackingSubject, _Pilot, _Sensors
 from dimos.evals.environments.g1_packing import PackingEnvironment
 from dimos.robot.unitree.g1.packing import PackingProgram
+from dimos.robot.unitree.g1.pickup_observation import STRIDE, Float, Head, Tensor, observe
+from dimos.robot.unitree.g1.pickup_policy import PickupPolicy
 
 
 def load(path: Path) -> ort.InferenceSession:
@@ -91,11 +92,26 @@ class Control:
 class PickupCamera(_Sensors):
     control: Control
     impulse: float = 0.0
+    policy: PickupPolicy | None = None
+    perturb_tick: int | None = None
+    started: int | None = None
 
     def publish(self, io: Any, frame: Any, tick: int, program: PackingProgram | None) -> Any:
         # Separate paired diagnostic. A one-time lateral impulse on the
         # free bottle after inventory. Only the simulator owns this disturbance.
-        if self.impulse and tick == 180:
+        if (
+            self.perturb_tick is not None
+            and self.started is None
+            and program
+            and program.phase == "lower"
+        ):
+            self.started = tick
+        due = (
+            180
+            if self.perturb_tick is None
+            else (-1 if self.started is None else self.started + self.perturb_tick)
+        )
+        if self.impulse and tick == due:
             model = self.backend.model
             idx = model.body(self.settings.bodies.loose).id
             dof = model.jnt_dofadr[model.body_jntadr[idx]]
@@ -103,7 +119,10 @@ class PickupCamera(_Sensors):
         joints = super().publish(io, frame, tick, program)
         if program and program.phase in ("over", "lower", "close", "lift") and tick % STRIDE == 0:
             _, z = self.renderer.render(frame, (self.frame_id,))[self.frame_id]
-            self.control.images.append((tick, (z.clip(0, 5) * 10000).round().astype(np.uint16)))
+            depth = (z.clip(0, 5) * 10000).round().astype(np.uint16)
+            self.control.images.append((tick, depth))
+            if self.policy is not None:
+                self.policy.depth(depth.astype(np.float32) * np.float32(0.0001), tick / 50.0)
         return joints
 
 
@@ -111,6 +130,8 @@ class PickupPilot(_Pilot):
     control: Control
     head: Head
     traces: list[dict[str, Any]]
+    guidance: list[list[float]]
+    jaws: list[tuple[float, float, float]]
 
     def reference(self) -> dict[str, Any]:
         tr = super().reference()
@@ -125,6 +146,25 @@ class PickupPilot(_Pilot):
                 self.control.reach.continue_from(program.wrist_correction)
                 program.wrist_correction = self.control.reach
         self.control.request(len(self.traces), tr, self.head, self.feedback.site.source.height)
+        policy = getattr(self.task, "pickup_policy", None)
+        if policy is not None:
+            c = policy.command
+            self.guidance.append(
+                [
+                    *c.xy,
+                    *c.offset[:2],
+                    c.rate,
+                    c.opening,
+                    policy.decisions,
+                    self.task.grippers[0].opening,
+                ]
+            )
+        hands = self.feedback._hands
+        self.jaws.append(
+            (hands[0], float(hands[1].position[0]), float(hands[1].effort[0]))
+            if hands is not None
+            else (np.nan, np.nan, np.nan)
+        )
         self.traces.append(tr)
         return tr
 
@@ -159,6 +199,7 @@ def run(
     cfg = json.loads((root / "input/office.json").read_text())
     plan = "nudge.json" if case.startswith("nudge") else "split.json"
     row = json.loads((root / "input" / plan).read_text())[case]
+    perturb_tick = row.pop("during_lower", None)
     impulse = row.pop("dv", 0.0)
     cfg.update({k: v for k, v in row.items() if k != "band"})
     path = (assets / "base.zip").resolve()
@@ -170,6 +211,9 @@ def run(
     elif method == "fixed":
         offset = np.array(json.loads((assets / "fixed.json").read_text()))
         control.schedule = lambda _: offset
+    elif method == "adaptive":
+        file = assets / "adaptive.onnx"
+        actor = hashlib.sha256(file.read_bytes()).hexdigest()
     elif method != "base":
         file = assets / f"{method}.onnx"
         control.actor = load(file)
@@ -202,6 +246,18 @@ def run(
             np.array([lens.fx, lens.fy, lens.cx, lens.cy]),
         )
         pilot.traces = []
+        pilot.guidance = []
+        pilot.jaws = []
+        sensors.perturb_tick = perturb_tick
+        if method == "adaptive":
+            model = PickupPolicy(
+                assets / "adaptive.onnx",
+                tuple(sensors.mount.origin_m),
+                tuple(sensors.mount.rotation_xyzw),
+                (lens.fx, lens.fy, lens.cx, lens.cy),
+            )
+            pilot.task.pickup_policy = model
+            sensors.policy = model
         fail = PackingSubject._trial(env, pilot, sensors, time.monotonic_ns() + 1800 * 10**9)
         poses = [row.data for row in env.store.streams["poses"]]
         arrays: dict[str, Any] = {
@@ -220,6 +276,9 @@ def run(
             loads=np.asarray(env.audit._loads, dtype="f")[:, 1],
             tote=np.asarray(env.audit._loads, dtype="f")[:, 0],
             actions=control.actions,
+            guidance=pilot.guidance,
+            jaws=pilot.jaws,
+            disturbed_at=-1 if sensors.started is None else sensors.started + (perturb_tick or 0),
             fail=fail or "",
             candidate=sha,
             actor=actor,
