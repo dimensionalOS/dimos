@@ -49,6 +49,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -66,7 +67,7 @@ from dimos.core.transport_factory import make_transport, session_config
 from dimos.protocol.service.lcmservice import LCMConfig, default_lcm_url
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
-from dimos.utils.data import get_project_root
+from dimos.utils.data import get_project_root, has_project_root
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -231,6 +232,16 @@ class NativeModuleConfig(ModuleConfig):
         executable = Path(self.executable).absolute()
         return str(executable.parent), str(executable)
 
+    def require_nix(self) -> None:
+        """Say where native binaries come from when Nix has to build this one and is missing."""
+        if (self.build_command or "").split()[:1] == ["nix"] and shutil.which("nix") is None:
+            raise FileNotFoundError(
+                f"Native module '{Path(self.executable).name}' has no binary here, and Nix, "
+                "which builds it, is not installed. The dimos packages hold no native binaries. "
+                "The DimOS AppImage has them all. With Nix (https://nixos.org/download), dimos "
+                "builds them in a clone of its repository."
+            )
+
     @model_validator(mode="after")
     def _session_needs_the_stdin_line(self) -> NativeModuleConfig:
         if self.session is not None and not self.stdin_config:
@@ -380,6 +391,9 @@ class NativeModule(Module):
         if self._prepared and not force:
             return
         if not self._executable:
+            if self.config.prebuilt_executable() is None and not has_project_root():
+                # Ahead of the clone, which takes a while and is of no use without Nix.
+                self.config.require_nix()
             self._cwd, self._executable = self.config.resolve_paths()
         self._prepared = False
         self._maybe_build()
@@ -785,6 +799,7 @@ class NativeModule(Module):
         if exe.exists() and not self.config.auto_build and not self.config.g.build_native:
             return
 
+        self.config.require_nix()
         logger.info(
             "Building native module",
             executable=str(exe),
