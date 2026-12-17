@@ -112,7 +112,7 @@ firmware behavior or confirm that every motor supplied fresh feedback.
 ```bash
 uv run pytest dimos/robot/manipulators/openarm \
     dimos/robot/manipulators/damiao/test_damiao_connection.py \
-    dimos/control/test_coordinator_connections.py
+    packages/dimos-control/python/dimos/control/test_coordinator_connections.py
 ```
 
 Focused tests exercise source-prefixed commands through an in-memory connection,
