@@ -117,10 +117,13 @@ class PackingControl(ABC):
             self.odom = msg
 
     def _pose(self) -> KeypointPoses:
+        return self._world(self.kinematics.local(self._encoder_q))
+
+    def _world(self, local: KeypointPoses) -> KeypointPoses:
         if self.odom is None:
             raise ValueError("Waiting for the survey registration")
-        return self.kinematics.world(
-            self._encoder_q,
+        return self.kinematics.to_world(
+            local,
             np.asarray(tuple(self.odom.position)),
             np.asarray(tuple(self.odom.orientation))[[3, 0, 1, 2]],
         )
@@ -238,7 +241,8 @@ class PackingControl(ABC):
 
     def _advance_program(self, now: float) -> None:
         assert self.packing and self.execution
-        actual = self._pose()
+        measured = self.kinematics.local(self._encoder_q)
+        actual = self._world(measured)
         update = self.execution.advance(now, actual)
         if self.execution.state == "cancelled":
             self.drive.fill(0)
@@ -278,6 +282,11 @@ class PackingControl(ABC):
         turns = Rotation.from_quat(reference.orientations[0], scalar_first=True)
         wrists = inv.apply(points[4:6] - position)
         wrist_quat = (inv * turns[4:6]).as_quat(scalar_first=True)
+        response = None
+        if isinstance(program, PackingProgram):
+            response = (
+                program.policy.bottle_feedback if program.loading else program.policy.rim_feedback
+            )
         pitch = float(self.default_q[14])
         if isinstance(program, PackingProgram) and program.loading:
             pitch = np.deg2rad(program.policy.bottle_lean_deg)
@@ -296,6 +305,7 @@ class PackingControl(ABC):
                 "withdraw",
                 "rest",
             ):
+                response = program.policy.carry_feedback
                 if update is not None and program.phase in (
                     "tote_lift",
                     "center",
@@ -341,6 +351,10 @@ class PackingControl(ABC):
         # Empty-handed approach is a base move. Keep the last arm pose
         # on the torso instead of reaching back for the starting wrist poses.
         if program.phase != "align":
+            if isinstance(program, PackingProgram) and response is not None:
+                wrists, wrist_quat = program.wrist_correction.apply(
+                    response, measured, wrists, wrist_quat
+                )
             self._track_wrists(wrists, wrist_quat, pitch)
         self.drive.fill(0)
         if program.phase == "carry":

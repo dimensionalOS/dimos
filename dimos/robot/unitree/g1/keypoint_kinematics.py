@@ -51,7 +51,13 @@ class KeypointKinematics:
     def world(
         self, joints: FloatArray, root_position: FloatArray, root_orientation: FloatArray
     ) -> KeypointPoses:
-        local = self.local(joints)
+        return self.to_world(self.local(joints), root_position, root_orientation)
+
+    @staticmethod
+    def to_world(
+        local: KeypointPoses, root_position: FloatArray, root_orientation: FloatArray
+    ) -> KeypointPoses:
+        """Place one FK result in the world while retaining its pelvis-relative coordinates."""
         position = finite(root_position, (3,), "world root position")
         rotation = Rotation.from_quat(
             quaternion(root_orientation, "world root orientation"), scalar_first=True

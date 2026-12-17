@@ -35,6 +35,8 @@ from dimos.robot.unitree.g1.packing import (
     PackingProgram,
     PackingRecovery,
     PackingSite,
+    WristCorrection,
+    WristFeedback,
 )
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.packing_support import PackingSupport, _project
@@ -1106,3 +1108,30 @@ def test_high_loaded_arrival_uses_fresh_rim_height_for_both_strokes(
             0.096 - 0.102 - POLICY.descent_m,
         ],
     )
+
+
+def test_wrist_feedback_rotates_about_the_measured_pad_center() -> None:
+    measured = standing()
+    target = Rotation.from_euler("y", [[10], [-10]], degrees=True)
+    orientation = target.as_quat(scalar_first=True)
+    tool = [0.154, 0.0, 0.0]
+    center = measured.positions[4:6] + tool
+    positions = center - target.apply(tool)
+    response = WristFeedback(gain=1.0, smoothing_s=0.0, point="pads")
+    xyz, wxyz = WristCorrection().apply(response, measured, positions, orientation)
+    corrected = Rotation.from_quat(wxyz, scalar_first=True)
+    np.testing.assert_allclose(xyz + corrected.apply(tool), center)
+    np.testing.assert_allclose(corrected.as_rotvec(), 2 * target.as_rotvec(), atol=1e-10)
+
+
+def test_wrist_feedback_filters_the_two_hands_independently() -> None:
+    measured = standing()
+    delta = np.array([[0.03, 0.01, 0], [0, 0, -0.02]])
+    positions = measured.positions[4:6] + delta
+    orientation = measured.orientations[4:6]
+    response = WristFeedback(gain=2.0, smoothing_s=0.02)
+    correction = WristCorrection()
+    first, _ = correction.apply(response, measured, positions, orientation)
+    second, _ = correction.apply(response, measured, positions, orientation)
+    np.testing.assert_allclose(first, positions + delta)
+    np.testing.assert_allclose(second, positions + 1.5 * delta)

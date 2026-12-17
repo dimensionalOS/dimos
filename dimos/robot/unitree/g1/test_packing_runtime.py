@@ -585,7 +585,7 @@ def test_home_preserves_jaw_targets_and_never_steers(
     feedback.hands(10.0, motor(10.0, "left", 3.34, 0), motor(10.0, "right", 3.34, 0))
     pose = standing()
     pose.positions[1, 0] += 0.052
-    monkeypatch.setattr(task, "_pose", lambda: pose)
+    monkeypatch.setattr(task, "_world", lambda local: pose)
     monkeypatch.setattr(task, "_pipeline", Mock())
     program = actions.prepare_home(10.01, pose, pose, standing(), 0.25, 1.0)
     task.execution = ProgramExecution(program, "workspace", 10.01, actions.digest)
@@ -712,7 +712,7 @@ def test_receiving_reach_times_a_new_rim_offset_from_the_landing(
     task = packing_task
     task.execution = ProgramExecution(program, "workspace", 1.0, "1" * 64)
     task.bind_packing(PackingActions(POLICY, "1" * 64, PackingFeedback(SITE)))
-    monkeypatch.setattr(task, "_pose", lambda: start)
+    monkeypatch.setattr(task, "_world", lambda local: start)
     monkeypatch.setattr(task.execution, "advance", lambda now, actual: update)
     monkeypatch.setattr(task, "_track_wrists", Mock())
     task._advance_program(2.0)

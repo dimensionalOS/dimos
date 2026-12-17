@@ -55,7 +55,7 @@ from dimos.robot.unitree.g1.manipulation import (
     PoseStage,
     ReferenceUpdate,
 )
-from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
+from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.motion_trajectory import refine_wrist_poses, refine_wrist_positions
 from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, PlantedFeet
 
@@ -214,6 +214,47 @@ class PackingSurvey:
             self._scans.clear()
 
 
+class WristFeedback(BaseModel):
+    """Proportional pose feedback at the wrist link or the center of the Dex1 pads."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    gain: float = Field(ge=0)
+    smoothing_s: float = Field(ge=0)
+    point: Literal["wrist", "pads"] = "wrist"
+
+
+class WristCorrection:
+    """Filter the error in the pelvis frame for a single two-hand action."""
+
+    def __init__(self) -> None:
+        self.translation = np.zeros((2, 3))
+        self.rotation = np.zeros((2, 3))
+
+    def apply(
+        self,
+        config: WristFeedback,
+        measured: KeypointPoses,
+        positions: FloatArray,
+        orientations: FloatArray,
+    ) -> tuple[FloatArray, FloatArray]:
+        actual = _rotation(measured.orientations[4:6])
+        target = _rotation(orientations)
+        error = positions - measured.positions[4:6]
+        tool = [_STROKE_M, 0.0, 0.0]
+        if config.point == "pads":
+            error = error + target.apply(tool) - actual.apply(tool)
+        angle = (target * actual.inv()).as_rotvec()
+        dt = 1.0 / CONTROL_RATE
+        alpha = dt / (dt + config.smoothing_s)
+        self.translation = (1 - alpha) * self.translation + alpha * error
+        self.rotation = (1 - alpha) * self.rotation + alpha * angle
+        corrected = Rotation.from_rotvec(config.gain * self.rotation) * target
+        xyz = positions + config.gain * self.translation
+        if config.point == "pads":
+            xyz = xyz + target.apply(tool) - corrected.apply(tool)
+        return xyz, corrected.as_quat(scalar_first=True)
+
+
 class PackingCandidate(BaseModel):
     """Bounded program parameters. The station, controller, observations and grader are fixed."""
 
@@ -224,6 +265,11 @@ class PackingCandidate(BaseModel):
     hypothesis: str = Field(min_length=1, max_length=512)
     walk: OpposingTables
     support: Literal["tracker", "gravity"] = "tracker"
+    bottle_feedback: WristFeedback | None = None
+    rim_feedback: WristFeedback | None = None
+    carry_feedback: WristFeedback | None = None
+    bottle_raise_m: float = 0.15
+    bottle_approach_m: float = 0.10
     insertion_bias_m: XY = (0.0, 0.0)
     bottle_lean_deg: float = 0.0
     bottle_lift_m: float = 0.19
@@ -748,7 +794,8 @@ def _stages(
         # Fold out to the sides until the tips clear the worktop. A
         # straight lift folds the elbow at the shoulder and a forward
         # sweep clips the leading edge before the hands reach the rim.
-        raised = start.positions[0] + np.array([[-0.05, -0.30, 0.15], [-0.05, 0.30, 0.15]])
+        height = policy.bottle_raise_m if stock.bottle is not None else 0.15
+        raised = start.positions[0] + np.array([[-0.05, -0.30, height], [-0.05, 0.30, height]])
         facing = Rotation.from_euler("ZY", [[225, 28], [135, 28]], degrees=True)
         add(
             "raise",
@@ -770,7 +817,7 @@ def _stages(
         # bottle. On the near side the hand can approach along the open pocket.
         height_m = 0.27 if stock.hand else policy.bottle_lift_m
         for key, base, height, duration, opened in (
-            ("over", pick, 0.100, 2.4, True),
+            ("over", pick, policy.bottle_approach_m, 2.4, True),
             ("lower", pick, 0, policy.lower_s, True),
             ("close", pick, 0, 1.95, False),
             ("lift", pick, height_m, 2, False),
@@ -852,6 +899,7 @@ class PackingProgram(PoseProgram):
         self.policy = policy
         self.feedback = feedback
         self.loading = approach.loading
+        self.wrist_correction = WristCorrection()
         self._positioned_from_inventory = approach.stock is not None
         self.hand = approach.stock.hand if approach.stock else 0
         self.home = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
