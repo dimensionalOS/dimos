@@ -15,10 +15,7 @@
 # This file is auto-generated. Do not edit manually.
 # Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
-all_blueprints: dict[str, str] = {
-    "learning-collect-webxr-piper": "dimos.imitation.collection.blueprint:learning_collect_webxr_piper",
-    "learning-collect-webxr-xarm7": "dimos.imitation.collection.blueprint:learning_collect_webxr_xarm7",
-}
+all_blueprints: dict[str, str] = {}
 
 
 all_modules: dict[str, str] = {

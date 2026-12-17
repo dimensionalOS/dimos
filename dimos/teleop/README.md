@@ -74,15 +74,13 @@ teleop/
 │   └── web/
 │       └── static/index.html    # WebXR client
 ├── hosted/                      # Hosted teleop (transport-swap, per-concern modules)
-│   ├── go2_command.py           # Go2CommandModule: command/E-STOP dispatch + drive guard
 │   ├── arm_command.py           # ArmCommandModule: tracked poses / EE-twist → coordinator tasks
 │   ├── command_executor.py      # SerializedCommandExecutor: serialized cmds + safety fence
 │   ├── camera_mux.py            # CameraMuxModule: N cameras → one composited video track
 │   ├── map_compress.py          # MapCompressModule: costmap/odom → minimap datachannel
 │   ├── hosted_stats.py          # HostedStatsModule: telemetry + acks + cmd-link stats
 │   ├── robot_type.py            # RobotType: broker config → operator view auto-select
-│   ├── README.md                # Broker session / aiortc + Cloudflare WebRTC internals
-│   └── blueprints/              # cloudflare.py (Go2 transport + multicam, xArm6/7)
+│   └── README.md                # Broker session / aiortc + Cloudflare WebRTC internals
 ├── phone/
 │   ├── phone_teleop_module.py   # Base Phone teleop module
 │   ├── phone_extensions.py      # SimplePhoneTeleop
