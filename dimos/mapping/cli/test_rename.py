@@ -27,8 +27,8 @@ from dimos.memory.blobstore.file import FileBlobStore
 from dimos.memory.blobstore.sqlite import SqliteBlobStore
 from dimos.memory.codecs.base import codec_for
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.type.embedding import Embedding
 from dimos.memory.vectorstore.sqlite import SqliteVectorStore
-from dimos.models.embedding.base import Embedding
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 

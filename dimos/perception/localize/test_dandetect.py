@@ -21,8 +21,9 @@ from typing import Any
 import numpy as np
 import pytest
 
+from dimos.core.packages import MissingPackageError
 from dimos.memory.store.memory import MemoryStore
-from dimos.models.embedding.base import Embedding
+from dimos.memory.type.embedding import Embedding
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -171,3 +172,30 @@ def test_shifted_detector_scales_gate_localization(
         )
 
     assert len(hits) == expected_hits
+
+
+@pytest.mark.parametrize(
+    ("option", "module", "what"),
+    [
+        pytest.param(
+            dandetect.EMBEDDERS["siglip"],
+            "dimos.models.embedding.siglip",
+            "the model dimos.models.embedding.siglip:SigLIPModel",
+            id="siglip",
+        ),
+        pytest.param(
+            dandetect.DETECTORS["owlv2"],
+            "dimos.perception.detection.detectors.owlv2",
+            "the OWLv2 detector",
+            id="owlv2",
+        ),
+    ],
+)
+def test_a_registered_model_names_the_package_to_install(
+    option: Option, module: str, what: str, uninstall: Any
+) -> None:
+    uninstall("dimos-models", module)
+
+    with pytest.raises(MissingPackageError) as error:
+        dandetect._build(option)
+    assert str(error.value) == f"{what} needs dimos-models: pip install dimos-models"
