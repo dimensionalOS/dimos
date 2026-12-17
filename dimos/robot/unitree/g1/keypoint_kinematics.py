@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Measured G1 keypoints for the native Global tracker; no inverse kinematics."""
+"""Measured G1 keypoints from the encoder and pelvis observations."""
 
 import numpy as np
 from scipy.spatial.transform import Rotation

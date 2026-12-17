@@ -27,7 +27,6 @@ from scipy.spatial.transform import Rotation
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import TaskConfig
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
 from dimos.control.sonic.sonic_pipeline import (
     ONNX_TO_DDS,
@@ -36,16 +35,17 @@ from dimos.control.sonic.sonic_pipeline import (
     UPPER_BODY_ONNX_INDICES,
 )
 from dimos.control.task import CoordinatorState, JointCommandOutput, ResourceClaim
-from dimos.control.tasks.g1_holosoma_task.grippers import GripperTarget
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import (
     G1SonicWBCTask,
     G1SonicWBCTaskConfig,
     SonicControlState,
 )
+from dimos.hardware.end_effectors.unitree.dex1.gripper_target import GripperTarget
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
 from dimos.robot.unitree.g1.motion_reference import (
     CONTROL_RATE,

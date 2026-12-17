@@ -34,7 +34,6 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma import models
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.policy import (
     CONTROL_RATE,
     JOINT_NAMES,
@@ -63,6 +62,7 @@ from dimos.evals.environments.g1_tracking import DENSE_LIMITS, sha256
 from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
 from dimos.evals.environments.lib.g1_plant import arm_contacts, hold_grippers
 from dimos.evals.types import RunningEnvironment, Trajectory
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.sim2.projection import JointTargets
 

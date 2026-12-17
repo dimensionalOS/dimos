@@ -18,7 +18,13 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import FloatArray, RootState, finite, quaternion
-from dimos.control.holosoma.root_pose import (
+from dimos.control.tasks.g1_holosoma_task.config import HolosomaConfig
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.robot.unitree.g1.config import G1
+from dimos.robot.unitree.g1.control_safety import FEEDBACK_TIMEOUT_SECONDS
+from dimos.robot.unitree.g1.lio import simulated_pelvis_imu_offset
+from dimos.robot.unitree.g1.root_pose import (
     CaptureClock,
     FusedAttitudeHistory,
     ImuHistory,
@@ -26,12 +32,6 @@ from dimos.control.holosoma.root_pose import (
     root_innovation,
     validate_root,
 )
-from dimos.control.tasks.g1_holosoma_task.config import HolosomaConfig
-from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.robot.unitree.g1.config import G1
-from dimos.robot.unitree.g1.control_safety import FEEDBACK_TIMEOUT_SECONDS
-from dimos.robot.unitree.g1.lio import simulated_pelvis_imu_offset
 
 
 class RootFeedback:

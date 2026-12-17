@@ -25,7 +25,6 @@ from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
 from dimos.control.calibration.contact import ContactFit
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.manipulation.grasping.tote import PICKUP_XY, TableFixture
 from dimos.manipulation.surfaces import WorkSurface
@@ -44,6 +43,7 @@ from dimos.perception.fiducial.registration import (
 from dimos.perception.fiducial.rgbd import DepthFiducials, TagMount, TagPose, rigid_pose
 from dimos.perception.localize.support_plane import refine_level_support
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.kitchen_workspace import Measurement, TaskFrame
 from dimos.robot.unitree.g1.manipulation import ObjectObservation
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses

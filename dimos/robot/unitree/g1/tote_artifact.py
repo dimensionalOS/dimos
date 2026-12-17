@@ -99,6 +99,9 @@ def tote_contract() -> bytes:
         "geometry_sources": {
             name: digest(Path(__file__).parents[3] / name)
             for name in (
+                "robot/unitree/g1/root_pose.py",
+                "robot/unitree/g1/keypoint_kinematics.py",
+                "hardware/end_effectors/unitree/dex1/gripper_target.py",
                 "manipulation/surfaces.py",
                 "manipulation/grasping/rim.py",
                 "manipulation/grasping/tote.py",
@@ -115,7 +118,6 @@ def tote_contract() -> bytes:
             for name in (
                 "holosoma/policy.py",
                 "holosoma/reference.py",
-                "holosoma/root_pose.py",
                 "tasks/g1_holosoma_task/config.py",
                 "tasks/g1_holosoma_task/g1_holosoma_task.py",
                 "tasks/g1_holosoma_task/localization.py",
@@ -187,14 +189,15 @@ def packing_contract() -> bytes:
                 "robot/unitree/g1/whole_body_coordinator.py",
                 "robot/unitree/g1/survey_tracking.py",
                 "robot/unitree/g1/lio.py",
-                "control/holosoma/kinematics.py",
+                "robot/unitree/g1/keypoint_kinematics.py",
                 "control/holosoma/reference.py",
                 "robot/unitree/g1/motion_reference.py",
+                "robot/unitree/g1/root_pose.py",
                 "control/tasks/g1_sonic_wbc_task/g1_sonic_wbc_task.py",
                 "control/tasks/g1_sonic_wbc_task/packing.py",
                 "control/tasks/g1_sonic_wbc_task/_registry.py",
                 "control/sonic/sonic_pipeline.py",
-                "control/tasks/g1_holosoma_task/grippers.py",
+                "hardware/end_effectors/unitree/dex1/gripper_target.py",
                 "hardware/end_effectors/unitree/dex1/kinematics.py",
                 "mapping/relocalization/position_icp.py",
                 "perception/localize/rim.py",

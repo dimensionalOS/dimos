@@ -16,19 +16,19 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.root_pose import (
-    CaptureClock,
-    FusedAttitudeHistory,
-    ImuHistory,
-    root_innovation,
-    validate_root,
-)
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.robot.unitree.g1.root_pose import (
+    CaptureClock,
+    FusedAttitudeHistory,
+    ImuHistory,
+    root_innovation,
+    validate_root,
+)
 
 
 def test_duplicate_or_nonfinite_encoder_capture_cannot_refresh_root_age() -> None:

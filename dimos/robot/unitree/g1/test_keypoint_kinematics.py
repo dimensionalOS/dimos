@@ -23,11 +23,11 @@ pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 pytest.importorskip("holosoma_inference")
 
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.control.holosoma.preflight import check_robot_description
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySimConfig
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.utils.usd_utils.layers import usd_under_namespace

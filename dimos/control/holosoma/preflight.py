@@ -28,7 +28,6 @@ from holosoma_inference.tracking.reference import ReferenceMotion
 import numpy as np
 from pydantic import BaseModel
 
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.models import MODEL_DIR, model_path, setup_models
 from dimos.control.holosoma.policy import (
     CONTROL_RATE,
@@ -45,6 +44,7 @@ from dimos.perception.fiducial.registration import CameraIntrinsics, Registratio
 from dimos.perception.fiducial.rgbd import DepthFiducials
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.dex1_body_sim import g1_dex1_usd
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 
 

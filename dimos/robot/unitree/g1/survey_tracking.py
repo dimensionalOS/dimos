@@ -25,7 +25,6 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.mapping.relocalization.position_icp import PositionFix, PositionICP
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -35,6 +34,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.fiducial.registration import Registration
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.kitchen_workspace import TaskFrame
 from dimos.robot.unitree.g1.motion_reference import FloatArray, finite
 

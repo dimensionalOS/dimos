@@ -27,7 +27,6 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.connection_source import ConnectionSource
-from dimos.control.holosoma.root_pose import ImuHistory
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import SonicControlState
 from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask, create_task
 from dimos.core.coordination.blueprints import ChoiceResolutionError
@@ -55,6 +54,7 @@ from dimos.robot.unitree.g1.packing_sensors import (
     _joints,
     _register_worktops,
 )
+from dimos.robot.unitree.g1.root_pose import ImuHistory
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry
 from dimos.robot.unitree.g1.test_packing import (
     DELIVER,

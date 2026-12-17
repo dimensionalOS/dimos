@@ -27,7 +27,6 @@ from reactivex.scheduler import ThreadPoolScheduler
 from scipy.spatial.transform import Rotation
 
 from dimos.control._control_test_helpers import LocalTransport
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.policy_record import PolicyCommandRecord
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.evals.environments.g1_kitchen import (
@@ -68,6 +67,7 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
     unitree_g1_sonic_wbc,
 )
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.workspace import (
     WorkspaceEstimate,
     WorkspaceFit,

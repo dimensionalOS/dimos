@@ -29,7 +29,6 @@ from reactivex.disposable import Disposable
 from dimos.control.connection_source import PortMessage
 from dimos.control.contract.limits import limits
 from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
-from dimos.control.holosoma.root_pose import CaptureClock
 from dimos.control.policy_record import PolicyCommandRecord
 from dimos.control.sonic.planner_module import SonicPlannerSpec
 from dimos.control.task import ControlTask, CoordinatorState
@@ -54,6 +53,7 @@ from dimos.robot.unitree.g1.policy_handover import (
     StationaryHandoverCandidate,
     screen_command,
 )
+from dimos.robot.unitree.g1.root_pose import CaptureClock
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
 from dimos.sim2.clock import SensorClock

@@ -27,7 +27,6 @@ from scipy.spatial.transform import Rotation
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import TaskConfig
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.models import model_path, setup_models
 from dimos.control.holosoma.policy import (
     CONTROL_RATE,
@@ -57,9 +56,9 @@ from dimos.control.task import (
 )
 from dimos.control.tasks.g1_holosoma_task import diagnostics
 from dimos.control.tasks.g1_holosoma_task.config import HolosomaConfig as HolosomaConfig
-from dimos.control.tasks.g1_holosoma_task.grippers import GripperTarget
 from dimos.control.tasks.g1_holosoma_task.localization import RootFeedback
 from dimos.core.introspection.module.info import ChoicesFrom
+from dimos.hardware.end_effectors.unitree.dex1.gripper_target import GripperTarget
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -74,6 +73,7 @@ from dimos.robot.unitree.g1.control_safety import (
     G1ControlError,
     check_joint_velocities,
 )
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions, WorkArea
 from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
 from dimos.robot.unitree.g1.kitchen_workspace import TaskFrame

@@ -31,7 +31,6 @@ from pydantic import Field
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma import models as holosoma_models
-from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.policy import (
     JOINT_NAMES,
     KEYPOINT_NAMES,
@@ -63,6 +62,7 @@ from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.robot.unitree.g1.policy_handover import HANDOVER_LIMITS
 from dimos.sim2.projection import JointTargets

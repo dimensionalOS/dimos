@@ -23,7 +23,6 @@ from typing import Any, ClassVar
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.root_pose import ImuHistory, predict_root, validate_root
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
@@ -48,6 +47,7 @@ from dimos.robot.unitree.g1.lio import (
     simulated_pelvis_imu_offset,
 )
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
+from dimos.robot.unitree.g1.root_pose import ImuHistory, predict_root, validate_root
 from dimos.robot.unitree.g1.workspace import LoadEvidence, WorkspaceEstimate
 from dimos.sim2.camera import SimCameraConfig
 from dimos.sim2.clock import SensorClock
