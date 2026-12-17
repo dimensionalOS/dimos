@@ -15,17 +15,11 @@
 # This file is auto-generated. Do not edit manually.
 # Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
-all_blueprints: dict[str, str] = {
-    "desk-marker-tf": "dimos.perception.fiducial.blueprints.desk_marker_tf:desk_marker_tf",
-    "xarm-feed": "dimos.perception.localize.demo_blueprints.xarm_feed:xarm_feed",
-    "xarm-localize-live": "dimos.perception.localize.demo_blueprints.xarm_localize_live:xarm_localize_live",
-}
+all_blueprints: dict[str, str] = {}
 
 
 all_modules: dict[str, str] = {
-    "depth-camera-feed": "dimos.perception.localize.demo_blueprints.xarm_feed.DepthCameraFeed",
     "depth2-depth-cloud": "dimos.perception.depth2depth_cloud.module.Depth2DepthCloud",
-    "desk-static-tf-module": "dimos.perception.fiducial.blueprints.desk_marker_tf.DeskStaticTfModule",
     "detection2-d-module": "dimos.perception.detection.module2D.Detection2DModule",
     "detection3-d-module": "dimos.perception.detection.module3D.Detection3DModule",
     "fiducial-detector": "dimos.perception.fiducial.detector.FiducialDetector",
