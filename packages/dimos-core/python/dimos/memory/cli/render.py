@@ -142,7 +142,7 @@ def render_store(
     (``<root>/<name>``) — except a stream whose name matches ``root``'s last
     segment, which stays at ``<root>`` itself. Returns the ``.rrd`` path.
     """
-    require_rerun()
+    require_rerun("a Rerun recording")
     import rerun as rr
 
     from dimos.core.introspection.utils import GROUP_COLORS

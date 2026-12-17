@@ -40,7 +40,6 @@ from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
-from dimos.visualization.rerun.constants import VIEWER_MISSING
 from dimos.visualization.vis_module import vis_module
 
 
@@ -79,7 +78,7 @@ def main() -> None:
         try:
             needs_viewer()
         except ImportError as error:
-            assert str(error) == VIEWER_MISSING, error
+            assert "needs dimos-visualization: pip install" in str(error), error
         else:
             raise AssertionError("expected the error of require_rerun()")
 

@@ -39,6 +39,7 @@ import typer
 from dimos.memory.utils.progress import progress
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.executable import find_executable, spawn_detached
+from dimos.visualization.rerun.constants import require_rerun
 
 if TYPE_CHECKING:
     from dimos.memory.stream import Stream
@@ -179,6 +180,7 @@ def main(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
+    require_rerun("dimos map replay")
     import rerun as rr
 
     from dimos.mapping.voxels.module import VoxelMapTransformer

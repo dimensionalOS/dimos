@@ -21,9 +21,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import typer
 
-from dimos.core.packages import name_missing_package
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.executable import find_executable, spawn_detached
+from dimos.visualization.rerun.constants import require_rerun
 
 if TYPE_CHECKING:
     from dimos.memory.stream import Stream
@@ -449,9 +449,7 @@ def main(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
-    with name_missing_package("dimos map global"):
-        from dimos.visualization.rerun.init import rerun_init
-
+    require_rerun("dimos map global")
     import rerun as rr
 
     from dimos.memory.cli.dataset import open_store, resolve_dataset
@@ -464,6 +462,7 @@ def main(
     from dimos.navigation.go2.loop_closure.pgo_map import LIVE_PGO
     from dimos.perception.fiducial.marker_transformer import DetectMarkers
     from dimos.robot.unitree.go2.connection import BASE_TO_OPTICAL, _camera_info_static
+    from dimos.visualization.rerun.init import rerun_init
 
     db_path = resolve_dataset(dataset)
     store = open_store(db_path, read_only=True)
