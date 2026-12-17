@@ -614,19 +614,22 @@ class PackingFeedback:
         self._counts.append((captured, view))
 
     def gap(self, captured: float, view: RimClearance) -> None:
-        if not np.isfinite([captured, view.ts, *view.center, view.gap_m, view.spread_m]).all() or (
+        if not np.isfinite(
+            [captured, view.ts, *view.center, *view.rim_to_base_m, view.gap_m, view.spread_m]
+        ).all() or (
             self._rims and (captured <= self._rims[-1][0] or view.ts <= self._rims[-1][1].ts)
         ):
             raise ValueError("Invalid or repeated visual clearance measurement")
         self._rims.append((captured, view))
 
-    def clearance(self, now: float) -> tuple[FloatArray, float]:
+    def clearance(self, now: float, *, at_grip: bool = False) -> tuple[FloatArray, float]:
         recent = [r for t, r in self._rims if 0 <= now - t <= 0.36 and 0 <= r.spread_m <= 0.023]
         if len(recent) < 2:
             raise ValueError("Need two fresh depths on the rim and worktop")
-        return np.median([r.center for r in recent], axis=0), float(
-            np.median([r.gap_m for r in recent])
-        )
+        # Plan the turn around the measured grip. At the receiver, center the
+        # footprint that will contact the table, even when the tote is tilted.
+        centers = [r.center if at_grip else r.base_center for r in recent]
+        return np.median(centers, axis=0), float(np.median([r.gap_m for r in recent]))
 
     def source_loaded(self, now: float) -> bool:
         """A new session may start at a bench with all six bottles already packed."""
@@ -1172,7 +1175,7 @@ class PackingProgram(PoseProgram):
                 self.feedback.stock(now, "loaded" if self.loading else "delivered")
                 self.verified = True
         elif self.phase in ("hold", "carry", "center", "place"):
-            center, gap = self.feedback.clearance(now)
+            center, gap = self.feedback.clearance(now, at_grip=self.phase == "hold")
             site = self.feedback.site
             if self.phase == "hold":
                 if not 0.08 <= gap <= 0.20:

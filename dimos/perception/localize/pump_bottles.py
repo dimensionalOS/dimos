@@ -184,12 +184,17 @@ def inventory(
 
 @dataclass(frozen=True)
 class RimClearance:
-    """Visual gap estimate including the effect of small load tilts, not a force reading."""
+    """Position of the grasped rim and the base below it, measured above a worktop."""
 
     ts: float
     center: XY
     gap_m: float
     spread_m: float
+    rim_to_base_m: XY = (0.0, 0.0)
+
+    @property
+    def base_center(self) -> XY:
+        return self.center[0] + self.rim_to_base_m[0], self.center[1] + self.rim_to_base_m[1]
 
 
 def blue_rim_clearance(
@@ -245,4 +250,10 @@ def blue_rim_clearance(
     # The reviewed blue tote has an 18 mm wide lip. Include its boundary pixels.
     base = tracker.raised_base(points, optical[..., 2], rectangle, above_bench, rim_band_m=0.020)
     gap = base[2] + support.coefficients[3]
-    return RimClearance(depth.ts, (float(base[0]), float(base[1])), float(gap), float(peak - high))
+    return RimClearance(
+        depth.ts,
+        (float(center[0]), float(center[1])),
+        float(gap),
+        float(peak - high),
+        (float(base[0] - center[0]), float(base[1] - center[1])),
+    )

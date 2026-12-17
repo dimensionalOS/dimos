@@ -774,13 +774,15 @@ def test_grip_needs_fresh_independent_shafts_and_closing_force() -> None:
 
 def test_clearance_rejects_unsynchronized_or_old_views() -> None:
     feedback = PackingFeedback(SITE)
-    feedback.gap(1.0, RimClearance(1.0, (-0.45, 0.0), 0.13, 0.002))
+    feedback.gap(1.0, RimClearance(1.0, (-0.45, 0.0), 0.13, 0.002, (0.01, -0.02)))
     with pytest.raises(ValueError, match="two fresh"):
         feedback.clearance(1.02)
     with pytest.raises(ValueError, match="repeated"):
-        feedback.gap(1.04, RimClearance(1.0, (-0.45, 0.0), 0.13, 0.002))
-    feedback.gap(1.12, RimClearance(1.12, (-0.45, 0.0), 0.11, 0.002))
+        feedback.gap(1.04, RimClearance(1.0, (-0.45, 0.0), 0.13, 0.002, (0.01, -0.02)))
+    feedback.gap(1.12, RimClearance(1.12, (-0.45, 0.0), 0.11, 0.002, (0.01, -0.02)))
     assert feedback.clearance(1.13)[1] == pytest.approx(0.12)
+    np.testing.assert_allclose(feedback.clearance(1.13)[0], (-0.44, -0.02))
+    np.testing.assert_allclose(feedback.clearance(1.13, at_grip=True)[0], (-0.45, 0.0))
     with pytest.raises(ValueError, match="two fresh"):
         feedback.clearance(1.6)
 
@@ -1090,7 +1092,12 @@ def test_high_loaded_arrival_uses_fresh_rim_height_for_both_strokes(
     readings = iter(
         [(goal + np.array([0.055, -0.032]), 0.180), (goal + np.array([0.018, 0.006]), 0.102)]
     )
-    monkeypatch.setattr(owner.feedback, "clearance", lambda now: next(readings))
+
+    def clearance(now: float, *, at_grip: bool) -> tuple[np.ndarray, float]:
+        assert not at_grip
+        return next(readings)
+
+    monkeypatch.setattr(owner.feedback, "clearance", clearance)
 
     def stroke(phase: str) -> np.ndarray:
         program.index = next(i for i, s in enumerate(program.stages) if s.name == phase)

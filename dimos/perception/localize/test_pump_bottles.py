@@ -171,7 +171,8 @@ def test_center_of_a_tilted_base_is_below_its_rim_along_the_normal(pitch: float)
     rgb.data[lip] = [25, 80, 155]
     tracker = RimTracker(LENS, SIZE, [BENCH])
     view = blue_rim_clearance(tracker, BENCH, rgb, depth, camera)
-    np.testing.assert_allclose(view.center, (0.0, 0.0), atol=0.002)
+    np.testing.assert_allclose(view.center, (SIZE[2] * s, 0.0), atol=0.002)
+    np.testing.assert_allclose(view.base_center, (0.0, 0.0), atol=0.002)
     assert view.gap_m == pytest.approx(gap, abs=0.002)
 
     # A missing patch of blue inside the lip must not reweight the height.
