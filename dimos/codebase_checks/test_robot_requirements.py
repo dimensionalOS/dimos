@@ -55,7 +55,10 @@ for module in blueprints:
     "package, names",
     [
         ("dimos-drone", ["drone-basic"]),
-        ("dimos-unitree", ["unitree-go2-basic", "unitree-go2"]),
+        (
+            "dimos-unitree",
+            ["unitree-go2-basic", "unitree-go2", "unitree-go2-joystick-record"],
+        ),
         pytest.param(
             "dimos-unitree",
             ["unitree-g1"],
