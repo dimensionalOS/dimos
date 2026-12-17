@@ -21,6 +21,7 @@ from reactivex.subject import Subject
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import IO, In, Out
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -37,7 +38,8 @@ from dimos.utils.reactive import backpressure
 
 def _default_detector() -> Detector:
     # Not at the top of the file: it imports torch, which takes seconds.
-    from dimos.perception.detection.detectors.dfine import DFineDetector
+    with name_missing_package("the default detector of Detection2DModule"):
+        from dimos.perception.detection.detectors.dfine import DFineDetector
 
     return DFineDetector(autostart=True)
 

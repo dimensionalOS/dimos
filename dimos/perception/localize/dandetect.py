@@ -28,6 +28,7 @@ from dataclasses import dataclass, field, replace
 import importlib
 from typing import TYPE_CHECKING, Any, Protocol
 
+from dimos.core.packages import name_missing_package
 from dimos.core.resource import Resource
 from dimos.memory.embed import EmbedImages
 from dimos.perception.localize.localize import index_frames, localize
@@ -78,9 +79,10 @@ class NoSegmenter:
 
 
 def _owlv2() -> Detector:
+    with name_missing_package("the OWLv2 detector"):
+        from dimos.perception.detection.detectors.owlv2 import Owlv2Detector
+    # Below the detector, so that an install without dimos-models names the package, not torch.
     import torch
-
-    from dimos.perception.detection.detectors.owlv2 import Owlv2Detector
 
     return Owlv2Detector(dtype=torch.float16)
 
@@ -129,7 +131,9 @@ def _build(option: Option) -> Any:
     if not isinstance(option.build, str):
         return option.build()
     module, _, attr = option.build.partition(":")
-    return getattr(importlib.import_module(module), attr)()
+    with name_missing_package(f"the model {option.build}"):
+        factory = getattr(importlib.import_module(module), attr)
+    return factory()
 
 
 class DanDetector(Resource):

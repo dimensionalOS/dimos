@@ -18,6 +18,7 @@ from reactivex.observable import Observable
 
 from dimos.agents.annotation import skill
 from dimos.core.core import rpc
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -105,7 +106,8 @@ class Detection3DModule(Detection2DModule):
         """asks a visual model about the view of the robot, for example
         is the bannana in the trunk?
         """
-        from dimos.models.vl.qwen import QwenVlModel
+        with name_missing_package("asking a visual model"):
+            from dimos.models.vl.qwen import QwenVlModel
 
         model = QwenVlModel()
         image = self.color_image.get_next()
@@ -122,7 +124,8 @@ class Detection3DModule(Detection2DModule):
         "laptop on the desk"
         "a person wearing a red shirt"
         """
-        from dimos.models.vl.qwen import QwenVlModel
+        with name_missing_package("asking a visual model"):
+            from dimos.models.vl.qwen import QwenVlModel
 
         model = QwenVlModel()
         image = self.color_image.get_next()
