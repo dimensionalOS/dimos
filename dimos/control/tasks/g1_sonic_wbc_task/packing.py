@@ -25,10 +25,16 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.control.connection_source import ConnectionSource
+from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import TaskConfig
 from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
-from dimos.control.sonic.sonic_pipeline import ONNX_TO_DDS, UPPER_BODY_ONNX_INDICES
+from dimos.control.sonic.sonic_pipeline import (
+    ONNX_TO_DDS,
+    SONIC_KD,
+    SONIC_KP,
+    UPPER_BODY_ONNX_INDICES,
+)
 from dimos.control.task import CoordinatorState, JointCommandOutput, ResourceClaim
 from dimos.control.tasks.g1_holosoma_task.grippers import GripperTarget
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import (
@@ -41,8 +47,16 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
-from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotionWristRetargeter
+from dimos.robot.unitree.g1.motion_reference import (
+    CONTROL_RATE,
+    FloatArray,
+    KeypointPoses,
+    MotionWristRetargeter,
+    MotorTargets,
+)
+from dimos.robot.unitree.g1.packing import PackingProgram
 from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.spec.actions import Action, ActionContext, ActionResult
 
 _WIRE = ONNX_TO_DDS[UPPER_BODY_ONNX_INDICES]
@@ -71,8 +85,22 @@ class SonicPackingTask(G1SonicWBCTask):
         self.execution: ProgramExecution | None = None
         self._trajectory: WorldTrajectory | FivePointTrajectory | None = None
         self._start_time = 0.0
+        self._lift: WorldTrajectory | None = None
+        self._route_error = np.zeros(2)
+        self._carry_height = 0.0
+        self._carry_up = np.array([0.0, 0.0, 1.0])
         self.wire = self._default_29[_WIRE].copy()
         self.drive = np.zeros(3)
+        self._travel = np.column_stack((self._position_lower, self._position_upper))
+        self._effort_limits = self._limits(Interface.EFFORT)
+        self._velocity_limits = self._limits(Interface.VELOCITY)
+        self._motor_fields: MotorTargets | None = None
+
+    def _limits(self, interface: Interface) -> FloatArray:
+        bounds = (
+            self._connection.command_limit(joint, interface) for joint in self._joint_names_list
+        )
+        return np.array([(limit.lo, limit.hi) for limit in bounds], dtype=float)
 
     @property
     def default_q(self) -> FloatArray:
@@ -101,6 +129,7 @@ class SonicPackingTask(G1SonicWBCTask):
     def _begin(self, program: PoseProgram) -> ProgramExecution:
         assert self.packing and self.odom
         self._trajectory = None
+        self._lift = None
         self.ik.reset(np.clip(self._cached_q_29, self.ik.lower, self.ik.upper))
         self.execution = ProgramExecution(
             program,
@@ -195,7 +224,10 @@ class SonicPackingTask(G1SonicWBCTask):
             self.execution.cancel(reason, time.perf_counter())
         self._trajectory = None
         self.drive.fill(0)
+        self._motor_fields = None
         if self._pipeline is not None:
+            if self.execution and self.execution.program.phase == "carry":
+                self._policy.set_base_height(-1.0)
             self._policy.set_upper_body_wire17(None, None)
 
     def stop_motion(self) -> None:
@@ -225,6 +257,11 @@ class SonicPackingTask(G1SonicWBCTask):
     def on_right_gripper(self, message: Float32, t_now: float) -> None:
         self._hand(1, message)
 
+    def can_command(self) -> bool:
+        # The first motor command releases the simulated G1 from its mount.
+        # Echoing an unarmed sensor reading would release it without balance.
+        return self._control_state != SonicControlState.UNARMED and super().can_command()
+
     def can_command_gripper(self, source: str) -> bool:
         return (
             self.can_command()
@@ -238,6 +275,13 @@ class SonicPackingTask(G1SonicWBCTask):
             if body is None:
                 return None
             assert isinstance(body, JointCommandOutput)
+            if (
+                self._motor_fields
+                and self._control_state == SonicControlState.CONTROL
+                and not self._dry_run
+            ):
+                body.efforts = self._motor_fields.tau.tolist()
+                body.velocities = self._motor_fields.dq.tolist()
             return [
                 body,
                 *(
@@ -246,6 +290,37 @@ class SonicPackingTask(G1SonicWBCTask):
                     if self.can_command_gripper(g.name)
                 ),
             ]
+
+    def _policy_positions(self, targets: FloatArray, imu: dict[str, float]) -> FloatArray:
+        self._motor_fields = None
+        if not (self.packing and self.execution and self.execution.running):
+            return super()._policy_positions(targets, imu)
+        # Keep the torque requested by the frozen decoder. Clipping a PD
+        # equilibrium alone can discard the torque supporting extended arms.
+        zero = np.zeros_like(targets, dtype=float)
+        kp, kd = np.asarray(SONIC_KP), np.asarray(SONIC_KD)
+        q, dq, tau = bounded_pd_command(
+            targets.astype(float),
+            zero,
+            kp,
+            kd,
+            zero,
+            self._travel,
+            self._velocity_limits,
+            self._effort_limits,
+        )
+        output = MotorTargets(q, dq, tau, kp, kd)
+        if self.packing.support:
+            output = self.packing.support.command(
+                output,
+                self._cached_q_29.astype(float),
+                self._cached_dq_29.astype(float),
+                np.array([imu[k] for k in ("qw", "qx", "qy", "qz")]),
+                self._travel,
+                self._effort_limits,
+            )
+        self._motor_fields = output
+        return output.q
 
     def _compute_policy(self, t_now: float, imu: dict[str, float]) -> list[float] | None:
         if self._control_state == SonicControlState.CONTROL and self.packing and self.execution:
@@ -260,6 +335,8 @@ class SonicPackingTask(G1SonicWBCTask):
         actual = self._pose()
         update = self.execution.advance(now, actual)
         if self.execution.state == "cancelled":
+            if self.execution.program.phase == "carry":
+                self._policy.set_base_height(-1.0)
             super().set_velocity_command(0, 0, 0, now)
             return
         if update is not None:
@@ -275,31 +352,161 @@ class SonicPackingTask(G1SonicWBCTask):
                 )
             )
             self._start_time = now
-        for hand, opening in zip(self.grippers, self.execution.program.openings, strict=True):
-            hand.opening = opening
+        program = self.execution.program
+        if program.controls_grippers:
+            for hand, opening in zip(self.grippers, program.openings, strict=True):
+                hand.opening = opening
         if self._trajectory is None:
             return
         reference = self._trajectory.window(now - self._start_time, [0])
-        self.packing.tracking = (reference, actual)
         position = actual.positions[0]
         inv = Rotation.from_quat(actual.orientations[0], scalar_first=True).inv()
         points = reference.positions[0]
         turns = Rotation.from_quat(reference.orientations[0], scalar_first=True)
         wrists = inv.apply(points[4:6] - position)
         wrist_quat = (inv * turns[4:6]).as_quat(scalar_first=True)
-        solved = self.ik.solve(self.default_q, wrists, wrist_quat)
+        posture = self.default_q
+        if isinstance(program, PackingProgram) and program.loading:
+            posture[14] = np.deg2rad(program.policy.bottle_lean_deg)
+        if isinstance(program, PackingProgram) and not program.loading:
+            # Honor the torso pose too. Solving both hands from an upright
+            # waist straightens the elbows at the rim, so the redundant
+            # shoulder and wrist angles can swap branches on descent.
+            posture[14] = (inv * turns[1]).as_euler("xyz")[1]
+            if program.phase in (
+                "tote_lift",
+                "hold",
+                "carry",
+                "center",
+                "place",
+                "tote_release",
+                "withdraw",
+                "rest",
+            ):
+                if update is not None and program.phase in (
+                    "tote_lift",
+                    "center",
+                    "place",
+                    "withdraw",
+                ):
+                    assert self.ik.previous is not None
+                    start = self.kinematics.local(self.ik.previous)
+                    self._lift = _grasp_segment(start, program, update.duration, inv)
+                assert self._lift is not None
+                elapsed = (
+                    now - self._start_time
+                    if program.phase in ("tote_lift", "center", "place", "withdraw")
+                    else self._lift.duration
+                )
+                local = self._lift.window(elapsed, [0])
+                wrists = local.positions[0, 4:6]
+                wrist_quat = local.orientations[0, 4:6]
+                if program.phase == "carry":
+                    # Apply the vertical component of the two-hand gait in
+                    # gravity coordinates, retaining the relative pinch.
+                    up = inv.apply([0.0, 0.0, 1.0])
+                    if update is not None:
+                        self._carry_up = up
+                        self._carry_height = float(position[2])
+                    gain = program.policy.level_gain
+                    axis = np.cross(self._carry_up, up)
+                    correction = Rotation.from_rotvec(gain * axis)
+                    rise = points[4, 2] - self._trajectory.positions[0, 4, 2]
+                    rise += gain * (self._carry_height - position[2])
+                    wrists = correction.apply(wrists) + rise * up
+                    wrist_quat = (
+                        correction * Rotation.from_quat(wrist_quat, scalar_first=True)
+                    ).as_quat(scalar_first=True)
+                chest = Rotation.from_quat(local.orientations[0, 1], scalar_first=True)
+                posture[14] = chest.as_euler("xyz")[1]
+                target_xyz, target_q = reference.positions.copy(), reference.orientations.copy()
+                target_xyz[0, 4:6] = position + inv.inv().apply(wrists)
+                target_q[0, 4:6] = (
+                    inv.inv() * Rotation.from_quat(wrist_quat, scalar_first=True)
+                ).as_quat(scalar_first=True)
+                reference = replace(reference, positions=target_xyz, orientations=target_q)
+        self.packing.tracking = (reference, actual)
+        solved = self.ik.solve(
+            posture,
+            wrists,
+            wrist_quat,
+            continuity_m_per_rad=self.packing.candidate.continuity_m_per_rad,
+        )
         self.wire = solved[_WIRE].astype(np.float32)
         self._policy.set_upper_body_wire17(self.wire, None)
         self.drive.fill(0)
-        if self.execution.program.phase in ("align", "carry"):
-            # PickupSteps names the final stance at the torso. It does
-            # not translate the pelvis slot during unloaded alignment.
-            centre = 1 if self.execution.program.phase == "align" else 0
-            error = inv.apply(points[centre] - position)
-            angle = (inv * turns[centre]).as_euler("xyz")[2]
+        if program.phase == "carry":
+            # The planner integrates its heading command. Reapplying measured
+            # yaw lag as a rate on every tick creates a second integrator.
+            assert isinstance(program, PackingProgram)
+            policy = program.policy
+            self._policy.set_base_height(policy.planner_height_m)
+            lead = round(policy.drive_preview_s * CONTROL_RATE)
+            ahead = self._trajectory.window(now - self._start_time, [lead])
+            facing = Rotation.from_quat(ahead.orientations[0, 0], scalar_first=True)
+            desired_yaw = inv.inv().as_euler("xyz")[2] + self._policy.planner_yaw_offset
+            to_planner = Rotation.from_euler("z", -desired_yaw)
+            # Track the center of the two ankles in survey coordinates. The
+            # pelvis swings laterally over the supporting foot during a turn.
+            # Feeding that oscillation back as a direction command can make
+            # the planner alternate between stopping and changing direction.
+            route = ahead.positions[0, 2:4].mean(axis=0)
+            delta = route - actual.positions[2:4].mean(axis=0)
+            if update is not None:
+                self._route_error[:] = delta[:2]
+            alpha = 1.0 / (1 + CONTROL_RATE * policy.drive_smoothing_s)
+            self._route_error += alpha * (delta[:2] - self._route_error)
+            error = to_planner.apply([*self._route_error, 0.0])
+            heading = (to_planner * facing).as_euler("xyz")[2]
+            self.drive[:2] = np.clip(policy.drive_gain * error[:2], -0.45, 0.45)
+            self.drive[2] = np.clip(2 * heading, -1.0, 1.0)
+            # Finish with the gait's double-support hold. Continuing to
+            # command the moving pelvis during the hold induces another step.
+            if now - self._start_time >= policy.walk.walking_seconds:
+                self.drive.fill(0)
+        elif program.phase == "center":
+            self._policy.set_base_height(-1.0)
+        elif (
+            isinstance(program, PackingProgram)
+            and program.phase == "align"
+            and now < program.reference_end
+        ):
+            error = inv.apply(points[1] - position)
+            angle = (inv * turns[1]).as_euler("xyz")[2]
             self.drive[:2] = np.clip(2 * error[:2], -0.45, 0.45)
             self.drive[2] = np.clip(2 * angle, -1.0, 1.0)
         super().set_velocity_command(self.drive[0], self.drive[1], self.drive[2], now)
+
+
+def _grasp_segment(
+    start: KeypointPoses, program: PackingProgram, duration: float, inv: Rotation
+) -> WorldTrajectory:
+    """Move the pair of wrists together from the last published grasp.
+
+    The walking plan describes a path for the pelvis. The hands stay in the
+    robot frame during walking and use the measured landing error at arrival.
+    """
+    goal = start.positions[[4, 5, 1]]
+    q = start.orientations[[4, 5, 1]]
+    policy = program.policy
+    if program.phase == "tote_lift":
+        goal[:2] += [-policy.lift_inset_m, 0.0, policy.lift_m]
+        wrist_turns = Rotation.from_quat(q[:2], scalar_first=True)
+        level = Rotation.from_euler("y", -policy.level_deg, degrees=True)
+        roll = Rotation.from_euler(
+            "x", [[-policy.pickup_roll_deg], [policy.pickup_roll_deg]], degrees=True
+        )
+        q[:2] = (level * wrist_turns * roll).as_quat(scalar_first=True)
+        goal[:2, 1] += [policy.pickup_spread_m, -policy.pickup_spread_m]
+        lean = policy.upright_deg
+    elif program.phase in ("center", "place"):
+        goal[:2] += inv.apply(program.placement_shift)
+        lean = policy.landing_lean_deg
+    else:
+        goal[:2] += inv.apply([0.0, 0.0, 0.179])
+        lean = policy.upright_deg
+    q[2] = Rotation.from_euler("y", lean, degrees=True).as_quat(scalar_first=True)
+    return WorldTrajectory(start, goal, q, duration)
 
 
 def create_task(cfg: TaskConfig, connections: Mapping[str, ConnectionSource]) -> SonicPackingTask:

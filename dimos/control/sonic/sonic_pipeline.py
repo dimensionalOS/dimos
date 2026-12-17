@@ -31,7 +31,7 @@ angular velocity; ``step()`` returns 29 position targets in DDS order.
 from __future__ import annotations
 
 from collections import deque
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 import math
 from pathlib import Path
 import time
@@ -644,6 +644,13 @@ class SonicPipeline:
         """Final mode after any pending staged transition."""
         return self._mode_queue[-1] if self._mode_queue else self._mode_override
 
+    @property
+    def planner_yaw_offset(self) -> float:
+        """Heading of the velocity input frame relative to the measured pelvis."""
+        if self._desired_heading is None:
+            return 0.0
+        return self._desired_heading - _yaw_from_quat(self._cur_quat)
+
     def set_velocity(self, vx: float, vy: float, wz: float) -> None:
         """Set forward/left speed about the desired heading and yaw rate in rad/s."""
         previous_speed = math.hypot(self._vx, self._vy)
@@ -1189,6 +1196,15 @@ class SonicPipeline:
         self._planner_future = self._planner_executor.submit(self._planner.run, None, inputs)
         self._last_planned_velocity = (self._vx, self._vy, self._yaw_rate)
         return True
+
+    def wait_for_planner(self) -> None:
+        """Finish a pending inference before advancing a stepped simulation.
+
+        The next step consumes it through the ordinary asynchronous result path.
+        Live control never waits on the planner.
+        """
+        if self._planner_future is not None:
+            wait((self._planner_future,))
 
     def _check_planner_result(self) -> None:
         if self._planner_future is None:

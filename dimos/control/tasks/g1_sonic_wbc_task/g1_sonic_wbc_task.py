@@ -468,10 +468,7 @@ class G1SonicWBCTask(BaseControlTask):
         self._record_policy_timing(time.perf_counter() - policy_started_at, policy_started_at)
         if targets_29.shape != (NUM_JOINTS,) or not np.isfinite(targets_29).all():
             raise G1ControlError("invalid SONIC motor targets")
-        # SONIC emits PD equilibrium targets, which can exceed joint travel.
-        # The coordinator's position interface rejects an entire batch if one
-        # target exceeds its model limit; bound targets before submitting them.
-        targets_29 = np.clip(targets_29, self._position_lower, self._position_upper)
+        targets_29 = self._policy_positions(targets_29, imu)
         self._last_targets = targets_29.tolist()
 
         if (t_now - self._last_diag_log_t) >= 5.0:
@@ -493,6 +490,11 @@ class G1SonicWBCTask(BaseControlTask):
 
         self._hold_targets = self._last_targets.copy()
         return self._last_targets
+
+    def _policy_positions(self, targets: NDArray[Any], imu: dict[str, float]) -> NDArray[Any]:
+        # SONIC emits PD equilibrium targets, which can exceed joint travel.
+        # The coordinator's position interface requires bounded positions.
+        return np.clip(targets, self._position_lower, self._position_upper)
 
     def _hold_output(self) -> list[float]:
         if self._hold_targets is None:
