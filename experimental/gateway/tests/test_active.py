@@ -898,7 +898,11 @@ def test_logs_of_the_active_run_and_past_ones(client: TestClient, home: Path) ->
     assert client.get("/history").json()["runs"][0]["running"]
 
 
-def test_active_says_the_domain_the_gateway_connects_under(client: TestClient, home: Path) -> None:
+def test_active_says_the_domain_the_run_states(
+    client: TestClient, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the run is this process: its environment is pytest's, which may name a domain
+    monkeypatch.setattr(psutil.Process, "environ", lambda self: {})
     run = home / "logs" / "20260101-120000-demo"
     run.mkdir(parents=True)
     for argv, recorded, domain in (
