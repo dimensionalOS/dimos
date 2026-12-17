@@ -38,6 +38,7 @@ from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, FloatArray, Ke
 from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.packing import PackingCandidate, PackingProgram
 from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.tote_walk import PlantedFeet
 from dimos.spec.actions import Action, ActionContext, ActionResult
 
 
@@ -247,6 +248,15 @@ class PackingControl(ABC):
             if self._trajectory is not None:
                 current = self._trajectory.window(now - self._start_time, [0])
                 start = KeypointPoses(current.positions[0], current.orientations[0])
+            if isinstance(update.walk, PlantedFeet):
+                # The landing correction comes from a new view of the rim.
+                # Time it from the actual end of the published crossing, just
+                # as for the other reaches, before building the planted path.
+                program = self.execution.program
+                stage = replace(program.stages[program.index], target=update.target)
+                move = stage.from_pose(start, 0.25, 1.0)
+                update = replace(update, duration=move.duration)
+                program.reference_end = now + move.duration
             self._trajectory = (
                 update.trajectory(start)
                 if update.walk

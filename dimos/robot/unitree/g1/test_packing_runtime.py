@@ -39,7 +39,13 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1 import packing_coordinator as runtime
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.robot.unitree.g1.manipulation import ProgramExecution
+from dimos.robot.unitree.g1.manipulation import (
+    PoseProgram,
+    PoseStage,
+    ProgramExecution,
+    ReferenceUpdate,
+)
+from dimos.robot.unitree.g1.motion_reference import KeypointPoses
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.packing_coordinator import (
@@ -67,6 +73,7 @@ from dimos.robot.unitree.g1.test_packing import (
     standing,
     worktops,
 )
+from dimos.robot.unitree.g1.tote_walk import PlantedFeet
 from dimos.sim2 import clock as sim_time
 from dimos.sim2.clock import SensorClock
 from dimos.sim2.description import scene_revision
@@ -687,3 +694,31 @@ def test_planted_feet_do_not_freeze_a_last_stride_localization_error() -> None:
     assert replay(25, register=False) == pytest.approx(0.0)
     assert replay(25) == pytest.approx(replay(50))
     assert replay(25) == pytest.approx(0.08 * (1.0 - np.exp(-2)))
+
+
+@pytest.mark.parametrize("offset, lengthens", [(0.235, True), (0.025, False)])
+def test_receiving_reach_times_a_new_rim_offset_from_the_landing(
+    packing_task: SonicPackingTask, monkeypatch: pytest.MonkeyPatch, offset: float, lengthens: bool
+) -> None:
+    start = standing()
+    indices = [4, 5, 1]
+    goal = KeypointPoses(start.positions[indices], start.orientations[indices])
+    goal.positions[:2, 0] += offset
+    stage = PoseStage("center", goal, 1.65, 0.0)
+    program = PoseProgram((stage,), settle_seconds=0.25)
+    program.index = 0
+    feet = PlantedFeet(np.zeros(2), 0.0, 0.20)
+    update = ReferenceUpdate(goal, stage.duration, walk=feet)
+    task = packing_task
+    task.execution = ProgramExecution(program, "workspace", 1.0, "1" * 64)
+    task.bind_packing(PackingActions(POLICY, "1" * 64, PackingFeedback(SITE)))
+    monkeypatch.setattr(task, "_pose", lambda: start)
+    monkeypatch.setattr(task.execution, "advance", lambda now, actual: update)
+    monkeypatch.setattr(task, "_track_wrists", Mock())
+    task._advance_program(2.0)
+    assert task._trajectory is not None
+    assert (program.reference_end > 2.0 + stage.duration) == lengthens
+    assert task._trajectory.duration == pytest.approx(program.reference_end - 2.0, abs=0.011)
+    target = task._trajectory.window(program.reference_end - 2.0, [0])
+    np.testing.assert_allclose(target.positions[0, 4:6], goal.positions[:2], atol=1e-5)
+    np.testing.assert_allclose(target.positions[0, 2:4, :2], feet.targets)
