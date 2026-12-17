@@ -94,8 +94,6 @@ dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.
 dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.realsense.camera
 dimos/imitation/collection/test_episode_monitor.py -> dimos.teleop.webxr.module
 dimos/imitation/subcommands/test_imitation.py -> dimos.robot.manipulators.openyam.blueprints.learning_collection
-dimos/manipulation/planning/backends/test_drake.py -> dimos.robot.manipulators.xarm.config
-dimos/manipulation/planning/backends/test_roboplan.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/planning/test_gripper_contact.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.dual_makermods_metal.blueprints.basic
 dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.dual_openyam.blueprints.basic
@@ -105,7 +103,6 @@ dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.o
 dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.openyam.blueprints.basic
 dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.openyam.blueprints.learning_rollout
 dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.openyam.blueprints.teleop
-dimos/manipulation/test_manipulation_module.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/test_manipulation_primitives.py -> dimos.robot.manipulators.dual_openyam.config
 dimos/manipulation/test_manipulation_primitives.py -> dimos.robot.manipulators.openyam.config
 dimos/manipulation/test_manipulation_primitives.py -> dimos.robot.manipulators.xarm.config

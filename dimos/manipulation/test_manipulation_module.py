@@ -33,18 +33,17 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionResult,
     TrajectoryExecutionStatus,
 )
+from dimos.manipulation._manipulation_test_helpers import TEST_ARM_JOINTS, plain_arm_config
 from dimos.manipulation.manipulation_module import (
     ManipulationModule,
 )
 from dimos.manipulation.manipulation_spec import ExecutionStatus, OperationStatus
 from dimos.manipulation.planning.planners.config import RRTConnectPlannerConfig
-from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState, TrajectoryStatus
-from dimos.robot.manipulators.xarm.config import make_xarm7_model_config
 
 pytestmark = pytest.mark.self_hosted
 
@@ -64,32 +63,11 @@ _STACKS = {
 }
 
 
-def _get_xarm7_config() -> RobotModelConfig:
-    return make_xarm7_model_config(add_gripper=False)
-
-
-@pytest.fixture
-def xarm7_config():
-    return _get_xarm7_config()
-
-
 @pytest.fixture
 def joint_state_zeros():
-    """Create a JointState message with zeros for XArm7."""
-    return JointState(
-        name=[
-            "joint1",
-            "joint2",
-            "joint3",
-            "joint4",
-            "joint5",
-            "joint6",
-            "joint7",
-        ],
-        position=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        velocity=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        effort=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    )
+    """Create a JointState message with zeros for the arm."""
+    zeros = [0.0] * len(TEST_ARM_JOINTS)
+    return JointState(name=TEST_ARM_JOINTS, position=zeros, velocity=zeros, effort=zeros)
 
 
 @pytest.fixture(
@@ -105,7 +83,7 @@ def joint_state_zeros():
     ],
     ids=["drake", "roboplan"],
 )
-def module(request, xarm7_config):
+def module(request):
     """Create a started ManipulationModule with ports disabled."""
     coordinator = MagicMock(spec=ControlCoordinator)
     coordinator.get_joint_positions.return_value = {}
@@ -121,7 +99,7 @@ def module(request, xarm7_config):
     coordinator.task_invoke.return_value = TrajectoryStatus(state=TrajectoryState.COMPLETED)
     coordinator.task_invoke.side_effect = invoke
     mod = ManipulationModule(
-        model=xarm7_config,
+        model=plain_arm_config(),
         planning_timeout=10.0,
         **_STACKS[request.param],
         visualization={"backend": "none"},
