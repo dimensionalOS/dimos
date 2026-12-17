@@ -37,11 +37,12 @@ from dimos.perception.fiducial.marker_detection_stream_module import MarkerDetec
 from dimos.perception.fiducial.marker_tf_module import MarkerTfModule
 from dimos.robot.unitree.go2.blueprints.basic.unitree_go2_basic import unitree_go2_basic
 from dimos.robot.unitree.go2.connection import GO2Connection
+from dimos.robot.unitree.type.lidar import repair_stale_ts
 
 # Live loop closure, on the premap graph given as `--map-file` when there is one.
 unitree_go2 = autoconnect(
     unitree_go2_basic,
-    PGOVoxelMapper.blueprint(emit_every=5),
+    PGOVoxelMapper.blueprint(emit_every=5, repair_lidar_ts=repair_stale_ts),
     CostMapper.blueprint(),
     ReplanningAStarPlanner.blueprint(),
     WavefrontFrontierExplorer.blueprint(),
@@ -52,7 +53,9 @@ unitree_go2 = autoconnect(
 # Persistent map: map_go2 (or `--map-file`) loaded, joined, saved as it changes, created if missing.
 unitree_go2_map = autoconnect(
     unitree_go2,
-    PGOVoxelMapper.blueprint(emit_every=5, save_map=True, map_file="map_go2"),
+    PGOVoxelMapper.blueprint(
+        emit_every=5, repair_lidar_ts=repair_stale_ts, save_map=True, map_file="map_go2"
+    ),
 )
 
 
