@@ -21,6 +21,8 @@ all_blueprints: dict[str, str] = {
     "alfred-mls-nav-lidar": "dimos.robot.diy.alfred.blueprints.alfred_mls_nav_lidar:alfred_mls_nav_lidar",
     "alfred-nav": "dimos.robot.diy.alfred.blueprints.alfred_nav:alfred_nav",
     "m20": "dimos.robot.deeprobotics.m20.blueprints.m20:m20",
+    "mid360-pointlio-ray-trace": "dimos.robot.assembly.blueprints.mid360_pointlio_map:mid360_pointlio_ray_trace",
+    "mid360-pointlio-voxels": "dimos.robot.assembly.blueprints.mid360_pointlio_map:mid360_pointlio_voxels",
     "mid360-realsense-record": "dimos.robot.assembly.mid360_realsense_30:mid360_realsense_record",
     "mid360-realsense-record-with-pcap": "dimos.robot.assembly.mid360_realsense_30:mid360_realsense_record_with_pcap",
     "r1pro-coordinator": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_coordinator:r1pro_coordinator",

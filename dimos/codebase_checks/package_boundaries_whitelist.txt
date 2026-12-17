@@ -27,8 +27,6 @@ dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.validation
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.kinematics.config
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.spec.config
-dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py -> dimos.mapping.ray_tracing.module
-dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py -> dimos.mapping.voxels.module
 dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsense.camera
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.blueprints
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.headset_feed
@@ -106,7 +104,6 @@ dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.kinema
 dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/test_pose_target_ik.py -> dimos.robot.manipulators.xarm.config
 dimos/control/test_frame_pose_tf.py -> dimos.robot.manipulators.common.coordinators
-dimos/hardware/sensors/lidar/pointlio/test_wiring.py -> dimos.robot.test_all_blueprints
 dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
 dimos/imitation/collection/test_blueprint.py -> dimos.teleop.webxr.extensions
 dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.module

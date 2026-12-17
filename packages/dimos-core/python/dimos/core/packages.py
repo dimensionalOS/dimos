@@ -51,6 +51,7 @@ MODULE_OWNERS = {
     "dimos.experimental.memory.test_rust_recorder_e2e": "app",
     "dimos.hardware": "dimos-hardware",
     "dimos.hardware.sensors.camera.spec": "dimos-core",
+    "dimos.hardware.sensors.lidar.pointlio.test_wiring": "app",
     "dimos.hosted": "dimos-core",
     "dimos.imitation": "dimos-imitation",
     "dimos.imitation.collection.episode": "dimos-core",
