@@ -77,6 +77,10 @@ class SonicPackingTask(G1SonicWBCTask, PackingControl):
         return np.array([(limit.lo, limit.hi) for limit in bounds], dtype=float)
 
     @property
+    def _encoder_q(self) -> FloatArray:
+        return self._cached_q_29.astype(np.float64)
+
+    @property
     def default_q(self) -> FloatArray:
         return self._default_29.astype(np.float64)
 

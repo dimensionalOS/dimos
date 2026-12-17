@@ -48,7 +48,9 @@ class PackingControl(ABC):
     The grasp path, action receipts and both Dex1 commands stay identical.
     """
 
-    _cached_q_29: FloatArray
+    @property
+    @abstractmethod
+    def _encoder_q(self) -> FloatArray: ...
 
     def __init__(self, connections: Mapping[str, ConnectionSource], lock: threading.RLock) -> None:
         self.lock = lock
@@ -117,7 +119,7 @@ class PackingControl(ABC):
         if self.odom is None:
             raise ValueError("Waiting for the survey registration")
         return self.kinematics.world(
-            self._cached_q_29.astype(np.float64),
+            self._encoder_q,
             np.asarray(tuple(self.odom.position)),
             np.asarray(tuple(self.odom.orientation))[[3, 0, 1, 2]],
         )
