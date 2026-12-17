@@ -12,7 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
+# /// script
+# dependencies = [
+#     "dimos==0.0.17",
+#     "filelock>=3.20,<4",
+#     "GitPython>=3.1.45",
+# ]
+# ///
 """The M20's vendor description, fetched as only the paths it needs (the vendor repo holds every DeepRobotics robot)."""
 
 from __future__ import annotations

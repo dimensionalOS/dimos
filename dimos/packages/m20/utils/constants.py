@@ -11,6 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+
+# /// script
+# dependencies = [
+#     "pyyaml>=6.0",
+# ]
+# ///
 """The M20's constants: m20/constants.yaml read into one object, its keys as attributes (the values and why each is what it is are there)."""
 
 from pathlib import Path

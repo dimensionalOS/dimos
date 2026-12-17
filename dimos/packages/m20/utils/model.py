@@ -12,6 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# /// script
+# dependencies = [
+#     "dimos==0.0.17",
+#     "filelock>=3.20,<4",
+#     "GitPython>=3.1.45",
+# ]
+# ///
 """The M20's walking policy, from the vendor's deploy repo."""
 
 from dimos.packages.m20.utils.description import SparseDescriptionSource

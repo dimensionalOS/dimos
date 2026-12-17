@@ -11,6 +11,17 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+
+# /// script
+# dependencies = [
+#     "dimos==0.0.17",
+#     "dimos-m20-airy",
+#     "numpy>=1.26.4",
+#     "scipy>=1.15.1",
+#     "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
+#     "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
+# ]
+# ///
 """The M20 as a USD, and the frames of it its other hardware mounts on: the real modules and their simulated twins share these."""
 
 from functools import cache

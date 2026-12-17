@@ -23,6 +23,10 @@ dependencies = [
     "dimos-sim2-sim-slam",
 ]
 
+# One extra per utils/*.py, copied from its PEP 723 header (dimos/packages/test_util_extras.py fails when they differ).
+[project.optional-dependencies]
+pytest-plugin = ["pytest>=8.3.5"]
+
 [tool.setuptools]
 include-package-data = false
 
