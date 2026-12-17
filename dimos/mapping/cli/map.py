@@ -161,7 +161,11 @@ def _accumulate(
 
 
 def _tag_map(
-    detections: Stream[Detection3DArray], tf_buf: StreamTF, world: str, graph: PoseGraph
+    detections: Stream[Detection3DArray],
+    tf_buf: StreamTF,
+    world: str,
+    body_frame: str,
+    graph: PoseGraph,
 ) -> tuple[dict[str, Transform], dict[str, float]]:
     """Each tag's pose in the PGO map from every sighting of it, and the side of every tag seen."""
     from dimos.mapping.relocalization.fiducial_relocalizer import (
@@ -178,7 +182,7 @@ def _tag_map(
         msg = obs.data
         if not msg.detections_length:
             continue
-        found = sightings_of(msg, tf_buf, world, config.tf_tolerance_s)
+        found = sightings_of(msg, tf_buf, world, body_frame, config)
         if found is None:
             continue
         correction = graph.correction_at(msg.ts)
@@ -406,6 +410,12 @@ def main(
         "first of 'world', 'map', 'odom' that resolves the cloud frame via the "
         "dataset's tf stream. Clouds whose frame_id differs from it are "
         "registered via tf; clouds already in it pass through verbatim.",
+    ),
+    body_frame: str = typer.Option(
+        "base_link",
+        "--body-frame",
+        help="The robot frame odometry places in the world frame. Tags are placed through it: "
+        "the camera's mount on it is taken as fixed.",
     ),
     tf_tolerance: float | None = typer.Option(
         None,
@@ -771,6 +781,7 @@ def main(
                 window.apply(store.stream(detections_stream, Detection3DArray)),
                 tf_buf,
                 world,
+                body_frame,
                 graph,
             )
             left_out = [tag_id for tag_id in sorted(sizes) if tag_id not in tag_map]

@@ -32,7 +32,6 @@ from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig, Fi
 from dimos.mapping.relocalization.fusion import RelocalizationEstimate, pose_message
 from dimos.mapping.relocalization.utils import (
     ask_for_map_source,
-    at_most_every,
     premap_fiducials,
     sightings_of,
 )
@@ -40,6 +39,7 @@ from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.reactive import at_most_every
 
 logger = setup_logger()
 
@@ -47,6 +47,8 @@ logger = setup_logger()
 class Config(ModuleConfig):
     # The odometry frame, which no fix moves: sightings are kept in it
     live_frame: str = "world"
+    # The robot frame odometry places in live_frame. Every frame from it to the camera is taken as fixed to it
+    body_frame: str = "base_link"
     # Least time (s) from one solve to the next, 0 solves on every detections message
     solve_interval_s: float = 1.0
     # Chance (0-1) that a solve is in the wrong place altogether: a tag id names its place
@@ -95,7 +97,7 @@ class FiducialRelocalization(Module):
             self.detections.observable()
             .pipe(
                 ops.do_action(self._on_detections),
-                *at_most_every(self.config.solve_interval_s),
+                at_most_every(self.config.solve_interval_s),
             )
             .subscribe(self._solve)
         )
@@ -107,7 +109,11 @@ class FiducialRelocalization(Module):
             return
         self._tag_frames += 1
         found = sightings_of(
-            msg, self.tfbuffer, self.config.live_frame, self.config.fiducials.tf_tolerance_s
+            msg,
+            self.tfbuffer,
+            self.config.live_frame,
+            self.config.body_frame,
+            self.config.fiducials,
         )
         if found is None:
             self._tag_frames_without_tf += 1
@@ -132,7 +138,5 @@ class FiducialRelocalization(Module):
             return
         logger.info("relocalize tags: solved", tags=solved.used)
         self.relocalization_estimate.publish(
-            RelocalizationEstimate(
-                pose_message(solved.transform, solved.covariance), self.config.wrong_place_chance
-            )
+            RelocalizationEstimate(pose_message(solved.fix), self.config.wrong_place_chance)
         )

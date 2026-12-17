@@ -42,6 +42,7 @@ from dimos.mapping.relocalization.fusion import (
     Estimate,
     EstimateFusion,
     FusionConfig,
+    MapFix,
     Outcome,
     RelocalizationEstimate,
     pose_message,
@@ -52,6 +53,7 @@ from dimos.mapping.relocalization.fusion import (
 )
 from dimos.mapping.relocalization.utils import (
     DEFAULT_MAP_FRAME,
+    ResolvedMap,
     blend,
     load_locations,
     load_premap,
@@ -149,9 +151,8 @@ class PremapModule(Module):
         self._locations: dict[str, PoseStamped] = {}
         self._server_id = uuid.uuid4().hex
         self._revision = 0
-        self._cloud_stream: str | None = None
-        self._map_frame: str | None = None
-        self._locations_stream: str | None = None
+        # The map in use and its streams, once the map file has been read
+        self._resolved: ResolvedMap | None = None
         # Stamp of the estimate the fix last moved for
         self._fix_ts: float | None = None
         self._body_frame_missing = False
@@ -205,7 +206,7 @@ class PremapModule(Module):
                 live_frame=self._live_frame,
             )
             return
-        in_live, covariance = reexpressed(*read_pose(msg, self.map_frame), live_to_frame)
+        in_live, covariance = reexpressed(read_pose(msg, self.map_frame), live_to_frame)
         estimate = Estimate(msg.ts, xyz_yaw(in_live), covariance, sent.wrong_place_chance)
         with self._lock:
             outcome = self.fusion.add(estimate, self._robot_xy())
@@ -229,7 +230,7 @@ class PremapModule(Module):
         live_to_map = self._map_fix if self._split else self.fix
         assert live_to_map is not None
         self.relocalization_fix.publish(
-            pose_message(_stamped(live_to_map, msg.ts), fused.covariance)
+            pose_message(MapFix(_stamped(live_to_map, msg.ts), fused.covariance))
         )
 
     def _live_to(self, frame: str, ts: float) -> Transform | None:
@@ -288,7 +289,11 @@ class PremapModule(Module):
 
     @property
     def map_frame(self) -> str:
-        return self.config.map_frame or self._map_frame or DEFAULT_MAP_FRAME
+        return (
+            self.config.map_frame
+            or (self._resolved and self._resolved.map_frame)
+            or DEFAULT_MAP_FRAME
+        )
 
     def _identity(self) -> Transform:
         return Transform(frame_id=self.config.world_frame, child_frame_id=self.map_frame)
@@ -299,20 +304,18 @@ class PremapModule(Module):
         path = resolve_named_path(map_file, Path(map_file).suffix)
         with open_store(path, decode_metadata=True) as store:
             streams = store.list_streams()
-        resolved = resolve_map(streams, self.config.cloud_stream)
-        self._cloud_stream, self._map_frame = resolved.cloud_stream, resolved.map_frame
-        self._locations_stream = resolved.locations_stream
-        self.source = String(str(path))
+        self._resolved = resolve_map(streams, self.config.cloud_stream)
+        self.source = String(str(path.resolve()))
         logger.info(
             "map chosen",
-            stream=self._cloud_stream,
+            stream=self._resolved.cloud_stream,
             map_frame=self.map_frame,
-            locations_stream=self._locations_stream,
+            locations_stream=self._resolved.locations_stream,
         )
 
     def _load_premap(self, map_file: str) -> None:
-        assert self._cloud_stream is not None, "_resolve_map runs before this"
-        premap = load_premap(map_file, self._cloud_stream)
+        assert self._resolved is not None, "_resolve_map runs before this"
+        premap = load_premap(map_file, self._resolved.cloud_stream)
 
         premap.frame_id = self.map_frame
         self.premap = premap
@@ -360,8 +363,8 @@ class PremapModule(Module):
             source = str(
                 resolve_named_path(self.config.map_file, Path(self.config.map_file).suffix)
             )
-            assert self._locations_stream is not None, "_resolve_map runs before this"
-            self._locations = load_locations(source, self._locations_stream)
+            assert self._resolved is not None, "_resolve_map runs before this"
+            self._locations = load_locations(source, self._resolved.locations_stream)
             # Locations are in premap coordinates whatever frame their writer named
             for pose in self._locations.values():
                 pose.frame_id = self.map_frame

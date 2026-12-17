@@ -38,7 +38,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.distance import pdist
 from scipy.spatial.transform import Rotation
 
-from dimos.mapping.relocalization.fusion import Matrix, Vector, yaw_rotation
+from dimos.mapping.relocalization.fusion import MapFix, Matrix, Vector, yaw_rotation
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -55,8 +55,10 @@ class FiducialConfig(BaseConfig):
     max_turn_rate_deg_s: float = 20.0
     # Only sightings within this range (m) count toward a tag's orientation
     orientation_range_m: float = 1.9
-    # A detection's tf must be stamped within this of the detection (s)
+    # The robot's pose in the live frame must be stamped within this of the detection (s)
     tf_tolerance_s: float = 0.05
+    # The camera's mount on the robot is fixed and may be published slowly: its tf may be this far from the detection (s)
+    mount_tf_tolerance_s: float = 5.0
     # Seconds of sightings a track keeps
     track_window_s: float = 2.0
     # Fewest sightings that make a track usable
@@ -100,11 +102,9 @@ class TagTrack(NamedTuple):
 
 
 class SolvedPose(NamedTuple):
-    """``live -> map`` from one solve, how sure it is, and the tags it came from."""
+    """The ``live -> map`` fix from one solve, and the tags it came from."""
 
-    transform: Transform
-    # Over x, y, z, yaw: a turn about the live frame's origin, then a shift
-    covariance: Matrix
+    fix: MapFix
     used: list[str]
 
 
@@ -182,7 +182,7 @@ def _fit_error(mapped: Matrix, live: Matrix) -> float:
     return float(np.linalg.norm(mapped @ yaw_rotation(yaw).T + translation - live))
 
 
-def consistent(mapped: Matrix, live: Matrix, tolerance: float) -> list[int]:
+def consistent_tags(mapped: Matrix, live: Matrix, tolerance: float) -> list[int]:
     """Indices of the tags whose distances to each other match the map. Two tags that disagree leave none."""
     keep = list(range(len(live)))
     while len(keep) > 1 and np.abs(pdist(mapped[keep]) - pdist(live[keep])).max() > tolerance:
@@ -285,7 +285,7 @@ class FiducialRelocalizer:
         tag_ids = list(tracks)
         mapped = np.array([self.tag_map[tag_id].translation.to_numpy() for tag_id in tag_ids])
         live = np.array([tracks[tag_id].position for tag_id in tag_ids])
-        keep = consistent(mapped, live, self.config.pair_tolerance_m)
+        keep = consistent_tags(mapped, live, self.config.pair_tolerance_m)
         if not keep:
             return None
         used = [tag_ids[i] for i in keep]
@@ -304,7 +304,7 @@ class FiducialRelocalizer:
             ts=newest,
         )
         covariance = solve_covariance(live[keep], spreads, ~np.isnan(yaws), self.config)
-        return SolvedPose(live_to_map, covariance, used)
+        return SolvedPose(MapFix(live_to_map, covariance), used)
 
     def _yaw(self, tag_id: str, rotation: Rotation | None) -> float:
         """The ``live -> map`` yaw a tag's orientation in the live frame gives, nan without one."""

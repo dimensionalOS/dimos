@@ -417,3 +417,10 @@ def iter_observable(observable: Observable[T]) -> Generator[T, None, None]:
             yield item  # type: ignore[misc]
     finally:
         sub.dispose()
+
+
+def at_most_every(interval_s: float) -> Callable[[Observable[T]], Observable[T]]:
+    """An operator that lets one value through per *interval_s*, every value at 0."""
+    if interval_s > 0:
+        return ops.throttle_first(interval_s)
+    return lambda source: source

@@ -40,7 +40,7 @@ from dimos.mapping.relocalization.cloud_relocalizer import (
     RelocalizeConfig,
 )
 from dimos.mapping.relocalization.fusion import (
-    Matrix,
+    MapFix,
     RelocalizationEstimate,
     pose_message,
     read_pose,
@@ -49,7 +49,6 @@ from dimos.mapping.relocalization.fusion import (
 from dimos.mapping.relocalization.utils import (
     LiveMap,
     ask_for_map_source,
-    at_most_every,
     load_premap,
     moved,
     window,
@@ -61,7 +60,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.reactive import backpressure
+from dimos.utils.reactive import at_most_every, backpressure
 
 logger = setup_logger()
 
@@ -124,6 +123,8 @@ class LidarRelocalization(Module):
         self._relocalizer: CloudRelocalizer | None = None
         # The fused fix as PremapModule last published it
         self._fix: PoseWithCovarianceStamped | None = None
+        # An estimate of this module's was accepted and published
+        self._accepted = False
         # When live clouds went under min_local_points, None while they have enough
         self._sparse_since: float | None = None
         self._sparse_warned = False
@@ -172,13 +173,18 @@ class LidarRelocalization(Module):
         self.register_disposable(
             self._clouds()
             .pipe(
-                ops.filter(lambda _: not (self._fix is not None and self.config.relocalize_once)),
+                ops.filter(lambda _: not (self.config.relocalize_once and self._has_a_fix)),
                 ops.do_action(self._log_point_count_change),
                 ops.filter(self._has_enough_points),
-                *at_most_every(self.config.match_interval_s),
+                at_most_every(self.config.match_interval_s),
             )
             .subscribe(self._relocalize)
         )
+
+    @property
+    def _has_a_fix(self) -> bool:
+        """The map is placed: PremapModule has sent a fix, or is about to for an estimate from here."""
+        return self._accepted or self._fix is not None
 
     def _clouds(self) -> Observable[PointCloud2]:
         """The live cloud to match, on one worker: each attempt takes the latest cloud the moment the last one ends, those between are dropped."""
@@ -316,20 +322,23 @@ class LidarRelocalization(Module):
         )
         return not matches_live_map or len(msg) >= self.config.min_local_points
 
-    def _icp_start(self, frame: str) -> tuple[Transform, Matrix] | None:
-        """The fused fix as ``frame -> map`` with its covariance, None without a transform to *frame*."""
+    def _icp_start(self, frame: str) -> MapFix | None:
+        """The fused fix as ``frame -> map``, None without a transform to *frame*."""
         assert self._fix is not None and self._map_frame is not None
-        live_to_map, covariance = read_pose(self._fix, self._map_frame)
-        to_live = self.tfbuffer.get(frame, live_to_map.frame_id)
+        fix = read_pose(self._fix, self._map_frame)
+        to_live = self.tfbuffer.get(frame, fix.transform.frame_id)
         if to_live is None:
             return None
-        return reexpressed(live_to_map, covariance, to_live)
+        return reexpressed(fix, to_live)
 
     def _relocalize(self, msg: PointCloud2) -> None:
         assert self._relocalizer is not None and self._map_frame is not None
         t0 = time.monotonic()
         n_global = self.config.global_after_refusals
         lost = n_global > 0 and self._refusals >= n_global
+        if self._accepted and self._fix is None:
+            # The fused fix for the estimate just published is on its way, and the next match starts from it
+            return
         start = None
         if not self.config.relocalize_once and not lost and self._fix is not None:
             start = self._icp_start(msg.frame_id)
@@ -341,7 +350,7 @@ class LidarRelocalization(Module):
                 return
         try:
             attempt = self._relocalizer.attempt(
-                msg.pointcloud, msg.frame_id, self._map_frame, *(start or (None, None))
+                msg.pointcloud, msg.frame_id, self._map_frame, start
             )
         except Exception:
             logger.exception("relocalize() failed")
@@ -365,10 +374,7 @@ class LidarRelocalization(Module):
         self._refusals = 0
         logger.info("relocalize lidar: accepted", time_cost_s=round(dt, 1), n_pts=len(msg))
         attempt.fix.transform.ts = msg.ts
-        pose = pose_message(attempt.fix.transform, attempt.fix.covariance)
-        if self._fix is None:
-            # PremapModule takes a first estimate whole, so it is the fix until the fused one comes back
-            self._fix = pose
+        self._accepted = True
         self.relocalization_estimate.publish(
-            RelocalizationEstimate(pose, self.config.wrong_place_chance)
+            RelocalizationEstimate(pose_message(attempt.fix), self.config.wrong_place_chance)
         )

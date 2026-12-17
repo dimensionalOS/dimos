@@ -32,7 +32,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 from dimos.core.stream import Out
 from dimos.mapping.relocalization.cloud_relocalizer import RelocalizeConfig
-from dimos.mapping.relocalization.fiducial_relocalizer import Sighting
+from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig, Sighting
 from dimos.memory.cli.dataset import open_store
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -192,11 +192,6 @@ def ask_for_map_source(request: Out[String], until: Callable[[], bool]) -> abc.D
     )
 
 
-def at_most_every(interval_s: float) -> list[Callable[[Observable[T]], Observable[T]]]:
-    """Operators that let one value through per *interval_s*, none at 0."""
-    return [ops.throttle_first(interval_s)] if interval_s > 0 else []
-
-
 VALID_MAP_NAMES = re.compile(rf"^{re.escape(DEFAULT_MAP_FRAME)}_(?P<name>.+)_cloud$")
 
 # A cloud_stream that is not a named map has no locations or tags of its own
@@ -327,14 +322,22 @@ def premap_fiducials(path: str) -> dict[str, Transform]:
 
 
 def sightings_of(
-    msg: Detection3DArray, tf: MultiTBuffer, frame: str, tolerance: float
+    msg: Detection3DArray, tf: MultiTBuffer, frame: str, body_frame: str, config: FiducialConfig
 ) -> list[Sighting] | None:
-    """Each detected tag placed in *frame* by the tf at the detections' stamp, None without that tf."""
-    to_frame = tf.get(frame, msg.frame_id, msg.ts, tolerance, warn=False)
-    before = tf.get(frame, msg.frame_id, msg.ts - _TURN_SPAN_S, tolerance, warn=False)
-    if to_frame is None or before is None:
+    """Each detected tag placed in *frame*, None without the tf for it.
+
+    *body_frame* is the robot frame odometry places in *frame*, taken at the detections' stamp.
+    The camera's mount on it is fixed and may be published slowly, so it is taken at its nearest.
+    """
+    # The mount first: its window holds the other two, so a recording's tf is cached once for all three
+    mount = tf.get(body_frame, msg.frame_id, msg.ts, config.mount_tf_tolerance_s, warn=False)
+    stamp_tolerance = config.tf_tolerance_s
+    before = tf.get(frame, body_frame, msg.ts - _TURN_SPAN_S, stamp_tolerance, warn=False)
+    to_body = tf.get(frame, body_frame, msg.ts, stamp_tolerance, warn=False)
+    if mount is None or before is None or to_body is None:
         return None
-    turn_rate = math.degrees(before.rotation.angle_to(to_frame.rotation)) / _TURN_SPAN_S
+    turn_rate = math.degrees(before.rotation.angle_to(to_body.rotation)) / _TURN_SPAN_S
+    to_frame = to_body + mount
     found = []
     for detection in msg.detections[: msg.detections_length]:
         to_tag = tag_pose(detection, msg.frame_id)

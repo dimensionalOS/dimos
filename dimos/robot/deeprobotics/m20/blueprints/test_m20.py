@@ -22,8 +22,13 @@ import typing
 
 import pytest
 
+from dimos.core.coordination.blueprint_config.fields import (
+    module_config_cls,
+    validate_module_config,
+)
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
+from dimos.core.global_config import GlobalConfig
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
@@ -40,6 +45,7 @@ from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.orchestration.binding import Deployed, bind, resolve
 from dimos.orchestration.loader import load_and_check
 from dimos.orchestration.orchestrator import Orchestrator
+from dimos.perception.fiducial.detector import FiducialDetector
 from dimos.robot.deeprobotics.m20.blueprints.m20 import (
     m20,
     m20_dim_slam,
@@ -451,3 +457,23 @@ def test_the_patrol_is_a_choice_on_by_default() -> None:
     assert has_orchestrator({"M20Mode": "real"})
     assert has_orchestrator({"M20Mode": "real", "M20Orchestrator": "on"})
     assert not has_orchestrator({"M20Mode": "real", "M20Orchestrator": "off"})
+
+
+def test_the_tag_detector_is_a_choice_off_by_default() -> None:
+    """M20TagDetector=on puts the front camera's tags into the tag relocalizer. The default leaves the detector out."""
+    off = m20.solidify(choices={"M20Mode": "real"})
+    assert not any(atom.module is FiducialDetector for atom in off.active_blueprints)
+
+    on = m20.solidify(choices={"M20Mode": "real", "M20TagDetector": "on"})
+    verify_no_name_conflicts(on)
+    detector = next(atom for atom in on.active_blueprints if atom.module is FiducialDetector)
+    pinned = {
+        key: value
+        for key, value in detector.kwargs.items()
+        if key in module_config_cls(detector).model_fields
+    }
+    validate_module_config(detector, pinned, GlobalConfig())
+    assert _topic(on, detector.name, "video") == "front_camera"
+    assert _readers(on, "detections") == {"fiducialrelocalization"}
+    assert detector.name in _readers(on, "map_source")
+    assert _readers(on, "relocalization_estimate") == {"premapmodule"}

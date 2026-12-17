@@ -22,6 +22,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.mapping.relocalization import cloud_relocalizer
 from dimos.mapping.relocalization.cloud_relocalizer import MID360, CloudRelocalizer
+from dimos.mapping.relocalization.fusion import MapFix
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -41,8 +42,10 @@ def _sigmas(premap, live):
         PointCloud2.from_numpy(live).pointcloud,
         "world",
         "map",
-        Transform(frame_id="world", child_frame_id="map"),
-        np.diag([0.2**2, 0.2**2, 0.05**2, math.radians(2.0) ** 2]),
+        MapFix(
+            Transform(frame_id="world", child_frame_id="map"),
+            np.diag([0.2**2, 0.2**2, 0.05**2, math.radians(2.0) ** 2]),
+        ),
     )
     assert attempt.fix is not None
     return np.sqrt(np.diag(attempt.fix.covariance))
@@ -133,7 +136,7 @@ def test_a_near_fix_is_refined_by_icp_alone():
     world_room = (truth.to_matrix() @ np.c_[room, np.ones(len(room))].T).T[:, :3]
     live = PointCloud2.from_numpy(world_room.astype(np.float32)).pointcloud
     near = Transform(frame_id="world", child_frame_id="map")
-    fix = relocalizer.attempt(live, "world", "map", near).fix.transform
+    fix = relocalizer.attempt(live, "world", "map", MapFix(near, np.eye(4) * 1e-4)).fix.transform
     assert fix is not None
     assert (fix.translation - truth.translation).length() < 0.05
 
@@ -166,8 +169,8 @@ def test_a_start_tighter_than_icp_reaches_is_not_rerun(monkeypatch):
     start = Transform(frame_id="world", child_frame_id="map")
     live = PointCloud2.from_numpy(room).pointcloud
     tight = np.diag([0.02**2, 0.02**2, 0.02**2, math.radians(0.1) ** 2])
-    assert relocalizer.attempt(live, "world", "map", start, tight).fix is not None
+    assert relocalizer.attempt(live, "world", "map", MapFix(start, tight)).fix is not None
     assert len(runs) == 1
     loose = np.diag([0.2**2, 0.2**2, 0.05**2, math.radians(2.0) ** 2])
-    relocalizer.attempt(live, "world", "map", start, loose)
+    relocalizer.attempt(live, "world", "map", MapFix(start, loose))
     assert len(runs) == 1 + 9

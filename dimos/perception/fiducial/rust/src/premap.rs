@@ -95,76 +95,71 @@ pub fn tag_sizes(path: &str) -> Result<HashMap<String, f64>, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use dimos_module::lcm_msgs::geometry_msgs::Vector3;
     use dimos_module::lcm_msgs::vision_msgs::{BoundingBox3D, Detection3D};
+    use tempfile::TempDir;
+
+    /// Appends a tag map stamped `ts`, each tag an id and its size, to the premap at `path`.
+    fn add_tag_map(path: &str, ts: f64, tags: &[(&str, f64)]) {
+        let detections = tags
+            .iter()
+            .map(|(id, size)| Detection3D {
+                id: id.to_string(),
+                bbox: BoundingBox3D {
+                    size: Vector3 {
+                        x: *size,
+                        y: *size,
+                        z: 0.0,
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .collect();
+        let tag_map = Detection3DArray {
+            detections,
+            ..Default::default()
+        };
+        let db = Connection::open(path).unwrap();
+        db.execute(r#"INSERT INTO "map_v1_fiducials" (ts) VALUES (?1)"#, [ts])
+            .unwrap();
+        db.execute(
+            r#"INSERT INTO "map_v1_fiducials_blob" VALUES (?1, ?2)"#,
+            rusqlite::params![db.last_insert_rowid(), tag_map.encode()],
+        )
+        .unwrap();
+    }
+
+    /// A premap `.db` with the tables SqliteStore makes for one map, holding `tags` as its tag map.
+    pub(crate) fn premap_with(tags: &[(&str, f64)]) -> (TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("premap.db").to_str().unwrap().to_string();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                r#"CREATE TABLE _streams (name TEXT PRIMARY KEY, config TEXT NOT NULL);
+                   CREATE TABLE "map_v1_fiducials" (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL);
+                   CREATE TABLE "map_v1_fiducials_blob" (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
+                   INSERT INTO _streams VALUES ('map_v1_cloud', '{}'), ('map_v1_fiducials', '{}');"#,
+            )
+            .unwrap();
+        add_tag_map(&path, 10.0, tags);
+        (dir, path)
+    }
 
     #[test]
     fn each_tag_of_the_premap_comes_with_its_own_size() {
-        let tag = |id: &str, size: f64| Detection3D {
-            id: id.into(),
-            bbox: BoundingBox3D {
-                size: Vector3 {
-                    x: size,
-                    y: size,
-                    z: 0.0,
-                },
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let tags = Detection3DArray {
-            detections: vec![tag("tag_25", 0.1), tag("dock", 0.16)],
-            ..Default::default()
-        };
-        let path = std::env::temp_dir().join(format!("premap_tags_{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        // The tables SqliteStore makes for a stream
-        let db = Connection::open(&path).unwrap();
-        db.execute_batch(
-            r#"CREATE TABLE _streams (name TEXT PRIMARY KEY, config TEXT NOT NULL);
-               CREATE TABLE "map_v1_fiducials" (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL);
-               CREATE TABLE "map_v1_fiducials_blob" (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
-               INSERT INTO _streams VALUES ('map_v1_cloud', '{}'), ('map_v1_fiducials', '{}');
-               INSERT INTO "map_v1_fiducials" (id, ts) VALUES (1, 10.0), (2, 20.0);"#,
-        )
-        .unwrap();
-        let older = Detection3DArray {
-            detections: vec![tag("tag_25", 0.5)],
-            ..Default::default()
-        };
-        for (id, message) in [(1, &older), (2, &tags)] {
-            db.execute(
-                r#"INSERT INTO "map_v1_fiducials_blob" VALUES (?1, ?2)"#,
-                rusqlite::params![id, message.encode()],
-            )
-            .unwrap();
-        }
-        drop(db);
-
-        let path = path.to_str().unwrap();
-        let sizes = tag_sizes(path).unwrap();
+        let (_dir, path) = premap_with(&[("tag_25", 0.5)]);
+        add_tag_map(&path, 20.0, &[("tag_25", 0.1), ("dock", 0.16)]);
         assert_eq!(
-            sizes,
+            tag_sizes(&path).unwrap(),
             HashMap::from([("tag_25".into(), 0.1), ("dock".into(), 0.16)])
         );
 
         // a newer tag map with a tag that carries no size
-        let sizeless = Detection3DArray {
-            detections: vec![tag("tag_25", 0.1), tag("tag_9", 0.0)],
-            ..Default::default()
-        };
-        let db = Connection::open(path).unwrap();
-        db.execute_batch(r#"INSERT INTO "map_v1_fiducials" (id, ts) VALUES (3, 30.0);"#)
-            .unwrap();
-        db.execute(
-            r#"INSERT INTO "map_v1_fiducials_blob" VALUES (3, ?1)"#,
-            rusqlite::params![sizeless.encode()],
-        )
-        .unwrap();
-        drop(db);
-        assert!(tag_sizes(path).unwrap_err().contains("tag_9"));
-        std::fs::remove_file(path).unwrap();
+        add_tag_map(&path, 30.0, &[("tag_25", 0.1), ("tag_9", 0.0)]);
+        assert!(tag_sizes(&path).unwrap_err().contains("tag_9"));
     }
 }

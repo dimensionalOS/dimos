@@ -15,8 +15,8 @@
 """Placing a live point cloud (lidar scans or a local map) into a prior map.
 
 Coarse FPFH+RANSAC to find the place, then point-to-plane ICP over narrowing
-distances to settle it. Pure computation; ``module.py`` is the runtime
-and ``tune.py`` measures it.
+distances to settle it. Pure computation, with ``lidar_module.py`` as the runtime
+and ``tune.py`` to measure it.
 
     relocalizer = CloudRelocalizer(premap_cloud, PRESETS["mid360"])
     tf = relocalizer.relocalize(live_cloud, "world", "map")  # world -> map, or None
@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 
 from dimos.mapping.relocalization.fusion import (
+    MapFix,
     Matrix,
     motion_between,
     seen_from,
@@ -70,14 +71,6 @@ class _Alignment(NamedTuple):
     result: RegistrationResult
     source: PointCloud
     target: PointCloud
-
-
-class MapFix(NamedTuple):
-    """A ``world -> map`` fix and how sure it is."""
-
-    transform: Transform
-    # Over x, y, z, yaw: a turn about the world frame's origin, then a shift
-    covariance: Matrix
 
 
 class RelocAttempt(NamedTuple):
@@ -341,23 +334,21 @@ class CloudRelocalizer:
         local_map: PointCloud,
         world_frame: str,
         map_frame: str,
-        initial_fix: Transform | None = None,
-        initial_covariance: Matrix | None = None,
+        initial: MapFix | None = None,
     ) -> RelocAttempt:
         """The fix if accepted, ready to publish, with its covariance and the registration it was scored on.
 
-        With ``initial_fix`` (a ``world_frame -> map_frame`` fix) it is refined from there instead of searched for,
-        and ``initial_covariance`` is how sure that start is.
+        With ``initial`` (a ``world_frame -> map_frame`` fix) it is refined from there instead of searched for.
         """
-        initial = None if initial_fix is None else np.asarray(initial_fix.inverse().to_matrix())
-        aligned = self._align(local_map, initial)
+        start = None if initial is None else np.asarray(initial.transform.inverse().to_matrix())
+        aligned = self._align(local_map, start)
         result = aligned.result
         logger.info(f"align: fitness={result.fitness:.3f} rmse={result.inlier_rmse:.3f}")
         if result.fitness < self.config.fitness_threshold:
             return RelocAttempt(None, result)
         covariance = self._match_covariance(aligned)
-        if initial is not None and initial_covariance is not None and self.config.spread_starts:
-            covariance = covariance + self._start_spread(aligned, initial, initial_covariance)
+        if initial is not None and start is not None and self.config.spread_starts:
+            covariance = covariance + self._start_spread(aligned, start, initial.covariance)
         placement = Transform.from_matrix(
             np.asarray(result.transformation), frame_id=map_frame, child_frame_id=world_frame
         )

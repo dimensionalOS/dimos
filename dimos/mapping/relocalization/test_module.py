@@ -20,12 +20,20 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import reactivex as rx
 from reactivex import Subject
+from reactivex.testing import TestScheduler
 
 from dimos.mapping.relocalization import utils
-from dimos.mapping.relocalization.fusion import RelocalizationEstimate, pose_message, read_pose
+from dimos.mapping.relocalization.fusion import (
+    MapFix,
+    RelocalizationEstimate,
+    pose_message,
+    read_pose,
+)
 from dimos.mapping.relocalization.module import PremapModule
-from dimos.mapping.relocalization.utils import ask_for_map_source
+from dimos.mapping.relocalization.utils import ask_for_map_source, load_premap
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -71,8 +79,6 @@ def test_submit_publishes_and_checks_frames(module):
 
 def test_premap_defines_the_map_frame_and_waits_for_a_fix(module, tmp_path):
     """The base loads the premap and publishes it once placed."""
-    from dimos.memory.store.sqlite import SqliteStore
-
     path = tmp_path / "somewhere.db"
     with SqliteStore(path=str(path)) as store:
         store.stream("map_v1_cloud", PointCloud2).append(
@@ -99,8 +105,6 @@ def test_premap_defines_the_map_frame_and_waits_for_a_fix(module, tmp_path):
 
 def test_saved_premap_flags_survive_loading(module, tmp_path):
     """A saved cloud's per-point flags (premap bit) reach the bus, so the raytracer seeds only those."""
-    from dimos.memory.store.sqlite import SqliteStore
-
     flags = np.array([0, 1, 0, 1, 1], dtype=np.uint32)
     path = tmp_path / "flagged.db"
     with SqliteStore(path=str(path)) as store:
@@ -118,16 +122,12 @@ def test_saved_premap_flags_survive_loading(module, tmp_path):
 
 
 def test_a_map_file_that_is_not_a_recording_is_refused():
-    from dimos.mapping.relocalization.utils import load_premap
-
     with pytest.raises(ValueError, match="recording"):
         load_premap("office.pc2.lcm")
 
 
 def test_a_premap_mcap_decodes_its_cloud_past_unrelated_name_clashes(tmp_path):
     mcap_writer = pytest.importorskip("mcap.writer", reason="mcap not installed")
-    from dimos.mapping.relocalization.utils import load_premap
-
     path = tmp_path / "premap.mcap"
     cloud = PointCloud2.from_numpy(np.eye(3, dtype=np.float32), frame_id="map/v1", timestamp=1.0)
     with path.open("wb") as output:
@@ -161,8 +161,6 @@ def test_world_to_map_waits_for_the_first_fix(module):
 
 def test_tf_goes_out_at_start_with_every_scan_at_its_stamp_and_on_every_fix(module):
     """world -> map is on tf from the start; each scan carries it stamped like the scan, for stamped lookups."""
-    from reactivex import Subject
-
     m = module(map_frame="premap", live_frame="map")
     sent, scans = [], Subject()
     m.tf = SimpleNamespace(publish=sent.append)
@@ -220,7 +218,9 @@ def _estimate(x, sigma_m, ts, frame_id="map", sigma_deg=1.0):
     covariance = np.diag([sigma_m**2] * 3 + [math.radians(sigma_deg) ** 2])
     map_in_frame = _fix(x, frame_id=frame_id)
     map_in_frame.ts = ts
-    return RelocalizationEstimate(pose_message(map_in_frame, covariance), wrong_place_chance=0.1)
+    return RelocalizationEstimate(
+        pose_message(MapFix(map_in_frame, covariance)), wrong_place_chance=0.1
+    )
 
 
 def _without_a_bus(m, tf=lambda parent, child: None):
@@ -313,9 +313,7 @@ def test_an_estimate_in_the_robot_frame_is_placed_by_tf_at_its_stamp(module):
     np.testing.assert_allclose(sideways, math.hypot(0.01, 4.0 * math.radians(1.0)))
 
 
-def test_the_map_source_is_resent_when_asked(module, tmp_path):
-    from dimos.memory.store.sqlite import SqliteStore
-
+def test_the_map_source_is_resent_when_asked(module, tmp_path, monkeypatch):
     path = tmp_path / "somewhere.db"
     with SqliteStore(path=str(path)) as store:
         store.stream("map_v1_cloud", PointCloud2).append(
@@ -327,21 +325,24 @@ def test_the_map_source_is_resent_when_asked(module, tmp_path):
     asyncio.run(m.handle_map_source_request(String("")))
     # Asked before the map file is read: no answer yet, so the askers keep asking
     assert sent == []
-    m._resolve_map(str(path))
+    # A map file named relative to the working directory goes out as a path any process can open
+    monkeypatch.chdir(tmp_path)
+    m._resolve_map(path.name)
     asyncio.run(m.handle_map_source_request(String("")))
-    assert [source.data for source in sent] == [str(path)]
+    assert [source.data for source in sent] == [str(path.resolve())]
 
 
 def test_the_map_source_is_asked_for_until_it_arrives(monkeypatch):
-    monkeypatch.setattr(utils, "MAP_SOURCE_ASK_S", 0.01)
-    asked, arrived = [], threading.Event()
-    asking = ask_for_map_source(SimpleNamespace(publish=asked.append), arrived.is_set)
-    deadline = time.monotonic() + 5.0
-    while len(asked) < 3 and time.monotonic() < deadline:
-        time.sleep(0.005)
-    arrived.set()
-    time.sleep(0.05)
-    stopped_at = len(asked)
-    time.sleep(0.1)
+    scheduler = TestScheduler()
+    timer = rx.timer
+    monkeypatch.setattr(
+        utils.rx, "timer", lambda due, period: timer(due, period, scheduler=scheduler)
+    )
+    asked, arrived = [], []
+    asking = ask_for_map_source(SimpleNamespace(publish=asked.append), lambda: bool(arrived))
+    scheduler.advance_by(2.5 * utils.MAP_SOURCE_ASK_S)
+    assert len(asked) == 3
+    arrived.append(True)
+    scheduler.advance_by(5 * utils.MAP_SOURCE_ASK_S)
     asking.dispose()
-    assert stopped_at >= 3 and len(asked) == stopped_at
+    assert len(asked) == 3

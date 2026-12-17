@@ -20,6 +20,7 @@ from dimos.mapping.relocalization.fusion import (
     Estimate,
     EstimateFusion,
     FusionConfig,
+    MapFix,
     Outcome,
     pose_message,
     read_pose,
@@ -93,7 +94,7 @@ def test_yaw_uncertainty_at_the_robot_becomes_position_uncertainty_far_from_it()
 def test_a_pose_and_its_covariance_survive_the_message():
     covariance = np.diag([0.1, 0.2, 0.3, 0.4])
     map_in_odom = transform_of(np.array([1.0, 2.0, 3.0, 0.5]), "odom", "map", ts=7.0)
-    got, got_covariance = read_pose(pose_message(map_in_odom, covariance), "map")
+    got, got_covariance = read_pose(pose_message(MapFix(map_in_odom, covariance)), "map")
     assert (got.frame_id, got.child_frame_id, got.ts) == ("odom", "map", 7.0)
     assert np.allclose(xyz_yaw(got), [1.0, 2.0, 3.0, 0.5])
     assert np.allclose(got_covariance, covariance)

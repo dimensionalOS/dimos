@@ -199,13 +199,23 @@ def test_map_export_places_the_recordings_tags_in_the_map(
         store.stream("lidar", PointCloud2).append(
             cloud, ts=100.0, pose=Transform(translation=Vector3(1.0, 0.0, 0.0))
         )
-        # A still camera sees tag 25 for half a second
+        # A still camera sees tag 25 for half a second. Its mount on the robot is on tf only once
+        mount = Transform(
+            translation=Vector3(0.0, 0.0, 0.5),
+            frame_id="base_link",
+            child_frame_id="camera",
+            ts=99.8,
+        )
+        store.stream("tf", TFMessage).append(TFMessage(mount), ts=99.8)
         for i in range(30):
             ts = 99.8 + i * 0.05
-            camera = Transform(
-                translation=Vector3(1.0, 0.0, 0.5), frame_id="world", child_frame_id="camera", ts=ts
+            robot = Transform(
+                translation=Vector3(1.0, 0.0, 0.0),
+                frame_id="world",
+                child_frame_id="base_link",
+                ts=ts,
             )
-            store.stream("tf", TFMessage).append(TFMessage(camera), ts=ts)
+            store.stream("tf", TFMessage).append(TFMessage(robot), ts=ts)
         for i in range(15):
             ts = 100.0 + i / 30.0
             header = Header(ts, "camera")

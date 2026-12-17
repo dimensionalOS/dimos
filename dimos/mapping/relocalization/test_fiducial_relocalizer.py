@@ -97,7 +97,7 @@ def test_three_tags_place_the_map_and_the_one_mapped_wrong_is_left_out():
 
     solved = wrong_map.solve()
     assert solved.used == ["25", "35"]
-    live_to_map = solved.transform
+    live_to_map = solved.fix.transform
     assert (live_to_map.frame_id, live_to_map.child_frame_id) == ("odom", "map/v1")
     assert live_to_map.ts == 100.0 + 59 / 30.0
     yaw_error, distance_error = fix_error(live_to_map, truth)

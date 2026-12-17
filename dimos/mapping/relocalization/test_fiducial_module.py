@@ -16,11 +16,13 @@ import asyncio
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from reactivex import Subject
 
 from dimos.mapping.relocalization.fiducial_module import FiducialRelocalization
+from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig
 from dimos.mapping.relocalization.fusion import read_pose
-from dimos.mapping.relocalization.utils import save_fiducials
+from dimos.mapping.relocalization.utils import save_fiducials, sightings_of
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -31,6 +33,7 @@ from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
+from dimos.protocol.tf.tf import MultiTBuffer
 
 
 def _detections(tag_id, in_camera, ts):
@@ -47,36 +50,50 @@ def _detections(tag_id, in_camera, ts):
     return Detection3DArray(header=header, detections=[tag], detections_length=1)
 
 
-def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(tmp_path):
-    tag = Transform(translation=Vector3(-0.9, 0.3, 0.4), frame_id="map/v1", child_frame_id="tag_25")
-    path = tmp_path / "tagged.db"
-    with SqliteStore(path=str(path)) as store:
-        store.stream("map_v1_cloud", PointCloud2).append(
-            PointCloud2.from_numpy(np.zeros((5, 3), dtype=np.float32), timestamp=0.0), ts=0.0
+TAG = Transform(translation=Vector3(-0.9, 0.3, 0.4), frame_id="map/v1", child_frame_id="tag_25")
+BODY = Transform(translation=Vector3(0.3, 0.0, 0.0), frame_id="odom", child_frame_id="base_link")
+MOUNT = Transform(translation=Vector3(0.2, 0.0, 0.0), frame_id="base_link", child_frame_id="camera")
+# The premap sits 2 m along the odometry frame, and the camera sees the tag from there
+ODOM_TO_MAP = Transform(
+    translation=Vector3(2.0, 0.0, 0.0), frame_id="odom", child_frame_id="map/v1"
+)
+SEEN = (BODY + MOUNT).inverse() + ODOM_TO_MAP + TAG
+
+
+@pytest.fixture
+def started(tmp_path):
+    """Start the module on a premap with *tags*: what it publishes, its detections input and its tf edges."""
+    built = []
+
+    def start(tags):
+        path = tmp_path / "tagged.db"
+        with SqliteStore(path=str(path)) as store:
+            store.stream("map_v1_cloud", PointCloud2).append(
+                PointCloud2.from_numpy(np.zeros((5, 3), dtype=np.float32), timestamp=0.0), ts=0.0
+            )
+        if tags:
+            save_fiducials(str(path), "map/v1/fiducials", tags, dict.fromkeys(tags, 0.1))
+        m = FiducialRelocalization(live_frame="odom", solve_interval_s=0.0)
+        built.append(m)
+        published, detections = [], Subject()
+        edges = {("odom", "base_link"): BODY, ("base_link", "camera"): MOUNT}
+        m.relocalization_estimate = SimpleNamespace(publish=published.append)
+        m.detections = SimpleNamespace(observable=lambda: detections)
+        m._tf = SimpleNamespace(
+            get=lambda parent, child, *_, **__: edges.get((parent, child)), dispose=lambda: None
         )
-    save_fiducials(str(path), "map/v1/fiducials", {"25": tag}, {"25": 0.1})
+        asyncio.run(m.handle_map_source(String(str(path))))
+        return published, detections, edges
 
-    m = FiducialRelocalization(live_frame="odom", solve_interval_s=0.0)
-    published, detections = [], Subject()
-    m.relocalization_estimate = SimpleNamespace(publish=published.append)
-    m.detections = SimpleNamespace(observable=lambda: detections)
-    camera = Transform(translation=Vector3(0.5, 0.0, 0.0), frame_id="odom", child_frame_id="camera")
-    m._tf = SimpleNamespace(
-        get=lambda parent, child, *_, **__: camera
-        if (parent, child) == ("odom", "camera")
-        else None,
-        dispose=lambda: None,
-    )
-    asyncio.run(m.handle_map_source(String(str(path))))
+    yield start
+    for m in built:
+        m.dispose()
 
-    # The premap sits 2 m along the odometry frame, and the camera sees the tag from there
-    odom_to_map = Transform(
-        translation=Vector3(2.0, 0.0, 0.0), frame_id="odom", child_frame_id="map/v1"
-    )
-    seen = camera.inverse() + odom_to_map + tag
+
+def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(started):
+    published, detections, _ = started({"25": TAG})
     for frame in range(20):
-        detections.on_next(_detections("25", seen, 100.0 + frame / 30.0))
-    m.dispose()
+        detections.on_next(_detections("25", SEEN, 100.0 + frame / 30.0))
 
     # Nothing until the tag has been seen 15 times, then an estimate with every frame
     assert len(published) == 6
@@ -86,3 +103,52 @@ def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(tmp_p
     assert odom_to_premap.frame_id == "odom"
     np.testing.assert_allclose(odom_to_premap.translation.to_numpy(), [2.0, 0.0, 0.0], atol=1e-6)
     assert 0.03 <= np.sqrt(covariance[0, 0]) < 0.06
+
+
+def test_detections_with_no_tf_for_the_robot_at_their_stamp_give_no_estimate(started):
+    published, detections, edges = started({"25": TAG})
+    del edges["odom", "base_link"]
+    for frame in range(20):
+        detections.on_next(_detections("25", SEEN, 100.0 + frame / 30.0))
+    assert published == []
+
+
+def test_a_premap_with_no_tags_leaves_the_module_idle(started):
+    published, detections, _ = started({})
+    for frame in range(20):
+        detections.on_next(_detections("25", SEEN, 100.0 + frame / 30.0))
+    assert published == []
+
+
+def _at(edge, ts):
+    return Transform(
+        translation=edge.translation,
+        rotation=edge.rotation,
+        frame_id=edge.frame_id,
+        child_frame_id=edge.child_frame_id,
+        ts=ts,
+    )
+
+
+def test_a_tag_is_placed_when_the_cameras_mount_is_published_once_a_second():
+    tf = MultiTBuffer()
+    for i in range(5 * 60):
+        tf.receive_transform(_at(BODY, 1000.0 + i / 60.0))
+    for second in range(5):
+        tf.receive_transform(_at(MOUNT, 1000.0 + second))
+    placed = [
+        sightings_of(
+            _detections("25", SEEN, 1001.0 + frame / 30.0),
+            tf,
+            "odom",
+            "base_link",
+            FiducialConfig(),
+        )
+        for frame in range(90)
+    ]
+    assert all(found is not None for found in placed)
+    np.testing.assert_allclose(
+        placed[0][0].live_to_tag.translation.to_numpy(),
+        (ODOM_TO_MAP + TAG).translation.to_numpy(),
+        atol=1e-9,
+    )

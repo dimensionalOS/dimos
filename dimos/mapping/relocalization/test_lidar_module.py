@@ -23,8 +23,8 @@ from reactivex import Subject
 from reactivex.scheduler import ImmediateScheduler
 
 from dimos.mapping.relocalization import lidar_module
-from dimos.mapping.relocalization.cloud_relocalizer import MID360, MapFix, RelocAttempt
-from dimos.mapping.relocalization.fusion import pose_message, read_pose
+from dimos.mapping.relocalization.cloud_relocalizer import MID360, RelocAttempt
+from dimos.mapping.relocalization.fusion import MapFix, pose_message, read_pose
 from dimos.mapping.relocalization.lidar_module import LidarRelocalization
 from dimos.mapping.relocalization.utils import LiveMap, window
 from dimos.memory.store.sqlite import SqliteStore
@@ -83,7 +83,8 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch, tmp_path
         def __init__(self, *_):
             pass
 
-        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None, initial_covariance=None):
+        def attempt(self, cloud, cloud_frame, map_frame, initial=None):
+            initial_fix = None if initial is None else initial.transform
             attempts.append(initial_fix)
             return RelocAttempt(None, SimpleNamespace(fitness=0.5))
 
@@ -103,7 +104,7 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch, tmp_path
         clouds = Subject()
         m._clouds = lambda clouds=clouds: clouds
         asyncio.run(m.handle_map_source(String(str(path))))
-        asyncio.run(m.handle_relocalization_fix(pose_message(tf, np.eye(4))))
+        asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(tf, np.eye(4)))))
         clouds.on_next(cloud)
     assert attempts == [tf]
     # Refused or not, every attempt's fitness goes out
@@ -116,14 +117,18 @@ def test_with_no_map_in_use_nothing_is_matched_and_the_asking_stops(module):
     assert m._has_map_source and m._relocalizer is None
 
 
-def test_relocalize_once_does_not_search_again_before_the_fused_fix_comes_back(module):
-    m = module(live_cloud="lidar", relocalize_once=True, match_interval_s=0.0)
+@pytest.mark.parametrize("once", [True, False])
+def test_nothing_is_matched_between_an_accepted_estimate_and_the_fused_fix_coming_back(
+    module, once
+):
+    m = module(live_cloud="lidar", relocalize_once=once, match_interval_s=0.0)
     published = estimates(m)
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     attempts = []
 
     class FakeRelocalizer:
-        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None, initial_covariance=None):
+        def attempt(self, cloud, cloud_frame, map_frame, initial=None):
+            initial_fix = None if initial is None else initial.transform
             attempts.append(initial_fix)
             return RelocAttempt(MapFix(_fix(2.0), np.eye(4)), SimpleNamespace(fitness=0.9))
 
@@ -202,7 +207,7 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     seen, busy, release = [], threading.Event(), threading.Event()
 
     class FakeRelocalizer:
-        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None, initial_covariance=None):
+        def attempt(self, cloud, cloud_frame, map_frame, initial=None):
             seen.append(len(cloud.points))
             busy.set()
             release.wait()
@@ -238,7 +243,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(module, imme
     seen, busy, release = [], threading.Event(), threading.Event()
 
     class FakeRelocalizer:
-        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None, initial_covariance=None):
+        def attempt(self, cloud, cloud_frame, map_frame, initial=None):
             seen.append(sorted(np.asarray(cloud.points)[:, 0].round(2).tolist()))
             busy.set()
             release.wait()
@@ -348,12 +353,13 @@ def test_a_cloud_in_the_map_frame_is_refined_into_an_estimate_in_that_frame(modu
     m = module(live_frame="map", relocalize_once=False)
     published = estimates(m)
     answer_tf(m, {("map", "world"): _fix(0.5, "map", "world")})
-    asyncio.run(m.handle_relocalization_fix(pose_message(_fix(2.0), np.eye(4))))
+    asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(_fix(2.0), np.eye(4)))))
     seen = []
     covariance = np.diag([0.1, 0.2, 0.3, 0.4])
 
     class FakeRelocalizer:
-        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None, initial_covariance=None):
+        def attempt(self, cloud, cloud_frame, map_frame, initial=None):
+            initial_fix = None if initial is None else initial.transform
             seen.append((cloud_frame, initial_fix))
             found = Transform(
                 translation=Vector3(2.4, 0.0, 0.0), frame_id=cloud_frame, child_frame_id=map_frame
@@ -379,12 +385,13 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
     m = module(live_frame="map", relocalize_once=False, global_after_refusals=2)
     published = estimates(m)
     answer_tf(m, {})
-    asyncio.run(m.handle_relocalization_fix(pose_message(_fix(2.0, "map"), np.eye(4))))
+    asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(_fix(2.0, "map"), np.eye(4)))))
     seen = []
     right = _fix(5.0, "map")
 
     class FakeRelocalizer:
-        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None, initial_covariance=None):
+        def attempt(self, cloud, cloud_frame, map_frame, initial=None):
+            initial_fix = None if initial is None else initial.transform
             seen.append(initial_fix is None)
             found = MapFix(right, np.eye(4)) if initial_fix is None else None
             return RelocAttempt(found, SimpleNamespace(fitness=0.1))
@@ -430,7 +437,7 @@ def test_clouds_without_a_transform_are_skipped(module):
     attempts = []
     m._relocalizer = SimpleNamespace(attempt=lambda *args: attempts.append(args))
     m._map_frame = "premap"
-    m._fix = pose_message(Transform(frame_id="map", child_frame_id="premap"), np.eye(4))
+    m._fix = pose_message(MapFix(Transform(frame_id="map", child_frame_id="premap"), np.eye(4)))
     m._relocalize(PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="nowhere"))
     assert attempts == []
     assert m._refusals == 0

@@ -84,6 +84,15 @@ class Estimate(NamedTuple):
     wrong_place_chance: float
 
 
+class MapFix(NamedTuple):
+    """Where the map is in a frame, and how sure that is."""
+
+    # frame -> map
+    transform: Transform
+    # Over x, y, z, yaw: a turn about the frame's origin, then a shift
+    covariance: Matrix
+
+
 class Outcome(Enum):
     FIRST = "first"
     FUSED = "fused"
@@ -136,27 +145,25 @@ def seen_from(covariance: Matrix, frame_in_other: Vector) -> Matrix:
     return moved
 
 
-def reexpressed(
-    map_in_frame: Transform, covariance: Matrix, to_frame: Transform
-) -> tuple[Transform, Matrix]:
-    """A map pose and its covariance given in one frame, in the frame *to_frame* leads from."""
-    return to_frame + map_in_frame, seen_from(covariance, xyz_yaw(to_frame))
+def reexpressed(fix: MapFix, to_frame: Transform) -> MapFix:
+    """A fix given in one frame, in the frame *to_frame* leads from."""
+    return MapFix(to_frame + fix.transform, seen_from(fix.covariance, xyz_yaw(to_frame)))
 
 
-def pose_message(map_in_frame: Transform, covariance: Matrix) -> PoseWithCovarianceStamped:
-    """The map's pose in ``map_in_frame.frame_id`` with its x, y, z, yaw covariance, as a message."""
+def pose_message(fix: MapFix) -> PoseWithCovarianceStamped:
+    """A fix as a message: the map's pose in the fix's frame with its x, y, z, yaw covariance."""
     full = np.zeros((6, 6))
-    full[np.ix_(_POSE_AXES, _POSE_AXES)] = covariance
+    full[np.ix_(_POSE_AXES, _POSE_AXES)] = fix.covariance
     return PoseWithCovarianceStamped(
-        ts=map_in_frame.ts,
-        frame_id=map_in_frame.frame_id,
-        pose=map_in_frame.to_pose(),
+        ts=fix.transform.ts,
+        frame_id=fix.transform.frame_id,
+        pose=fix.transform.to_pose(),
         covariance=full,
     )
 
 
-def read_pose(msg: PoseWithCovarianceStamped, map_frame: str) -> tuple[Transform, Matrix]:
-    """The map's pose in the message's frame, and its x, y, z, yaw covariance."""
+def read_pose(msg: PoseWithCovarianceStamped, map_frame: str) -> MapFix:
+    """The fix a message holds: the map's pose in the message's frame, and its x, y, z, yaw covariance."""
     map_in_frame = Transform(
         translation=msg.position,
         rotation=msg.orientation,
@@ -165,7 +172,7 @@ def read_pose(msg: PoseWithCovarianceStamped, map_frame: str) -> tuple[Transform
         ts=msg.ts,
     )
     covariance = np.asarray(msg.covariance_matrix, dtype=np.float64)
-    return map_in_frame, covariance[np.ix_(_POSE_AXES, _POSE_AXES)]
+    return MapFix(map_in_frame, covariance[np.ix_(_POSE_AXES, _POSE_AXES)])
 
 
 def _distance_squared(a: Estimate, b: Estimate, b_covariance: Matrix) -> float:
