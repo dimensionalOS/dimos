@@ -20,15 +20,14 @@ import torch
 
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.detection.detectors.dfine import DFineDetector
-from dimos.perception.detection.module2D import _default_detector
 
 
-def test_default_detector_reports_missing_processor_at_startup(mocker: Any) -> None:
+def test_autostart_reports_a_missing_processor(mocker: Any) -> None:
     mocker.patch("transformers.DFineForObjectDetection.from_pretrained")
     mocker.patch("transformers.AutoImageProcessor.from_pretrained", side_effect=OSError("offline"))
 
     with pytest.raises(OSError, match="offline"):
-        _default_detector()
+        DFineDetector(autostart=True)
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])

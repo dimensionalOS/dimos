@@ -21,7 +21,7 @@ from reactivex.disposable import Disposable
 
 from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.models.embedding.base import Embedding
+from dimos.memory.type.embedding import Embedding
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo

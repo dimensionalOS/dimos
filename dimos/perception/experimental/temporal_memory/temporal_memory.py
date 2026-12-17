@@ -36,6 +36,7 @@ from dimos.agents.annotation import skill
 from dimos.constants import STATE_DIR
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import In, Out
 from dimos.models.vl.base import VlModel
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -207,7 +208,8 @@ class TemporalMemory(Module):
     @property
     def vlm(self) -> VlModel:
         if self._vlm_raw is None:
-            from dimos.models.vl.openai import OpenAIVlModel
+            with name_missing_package("the default model of TemporalMemory"):
+                from dimos.models.vl.openai import OpenAIVlModel
 
             api_key = os.getenv("OPENAI_API_KEY")
             if not api_key:

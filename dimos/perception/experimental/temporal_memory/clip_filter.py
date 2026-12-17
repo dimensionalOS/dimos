@@ -18,15 +18,17 @@ from typing import Any
 
 import numpy as np
 
+from dimos.core.packages import name_missing_package
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 try:
+    with name_missing_package("CLIP frame filtering"):
+        from dimos.models.embedding.clip import CLIPModel
+    # Below the model, so that an install without dimos-models names the package, not torch.
     import torch
-
-    from dimos.models.embedding.clip import CLIPModel
 
     CLIP_AVAILABLE = True
 except ImportError as e:
