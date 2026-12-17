@@ -15,6 +15,9 @@
 import pytest
 from pytest_mock import MockerFixture
 
+pytest.importorskip("dimos.registry.agents", reason="dimos-agents is not installed")
+pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
+
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.porcelain.dimos import Dimos
 

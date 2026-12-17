@@ -31,6 +31,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.core.module import Module
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.robot.unitree.go2.modules.go2_command import ALLOWED_SPORT_CMDS, Go2CommandModule

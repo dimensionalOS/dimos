@@ -17,6 +17,8 @@ from typing import Any, get_origin, get_type_hints
 import numpy as np
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.contract.limits import movable_joints
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.mit.arm import PhysicalModel

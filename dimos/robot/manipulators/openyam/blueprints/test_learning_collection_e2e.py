@@ -25,6 +25,10 @@ import uuid
 import numpy as np
 import pytest
 
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+pytest.importorskip("dimos.registry.imitation", reason="dimos-imitation is not installed")
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.global_config import global_config
 from dimos.core.transport import ZenohTransport

@@ -18,6 +18,9 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import HumanMessage, ToolMessage
+import pytest
+
+pytest.importorskip("dimos.registry.agents", reason="dimos-agents is not installed")
 
 from dimos.agents._agent_test_helpers import agent_runner
 from dimos.core.core import rpc

@@ -17,6 +17,8 @@ import sys
 
 import pytest
 
+pytest.importorskip("dimos.registry.manipulation", reason="dimos-manipulation is not installed")
+
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.global_config import global_config

@@ -17,6 +17,9 @@ from __future__ import annotations
 import xml.etree.ElementTree as ElementTree
 
 import pytest
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
 import rerun as rr
 
 from dimos.protocol.tf.tf import MultiTBuffer

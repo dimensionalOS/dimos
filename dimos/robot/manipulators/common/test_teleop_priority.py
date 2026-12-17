@@ -14,6 +14,8 @@
 
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.robot.manipulators.dual_openyam.blueprints.teleop import teleop_webxr_dual_openyam
 from dimos.robot.manipulators.openarm.blueprints.teleop import teleop_webxr_openarm
 from dimos.robot.manipulators.openyam.blueprints.teleop import (

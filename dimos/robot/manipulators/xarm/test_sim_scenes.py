@@ -14,9 +14,12 @@
 
 """xArm MuJoCo scenes: arm weight cancelled within actuator limits, shapes rest on the table."""
 
-import mujoco
 import numpy as np
 import pytest
+
+pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
+
+import mujoco
 
 from dimos.utils.data import LfsPath
 

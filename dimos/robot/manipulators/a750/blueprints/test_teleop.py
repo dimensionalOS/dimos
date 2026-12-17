@@ -14,6 +14,10 @@
 
 from typing import Any, cast
 
+import pytest
+
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.coordinator import ControlCoordinator, TaskConfig
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.robot.manipulators.a750.blueprints.teleop import keyboard_teleop_a750

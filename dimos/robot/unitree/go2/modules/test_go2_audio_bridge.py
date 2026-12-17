@@ -26,6 +26,8 @@ import numpy as np
 from numpy.typing import NDArray
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.module import Module
 from dimos.robot.unitree.go2.blueprints.teleop_hosted import teleop_hosted_go2_transport

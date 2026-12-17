@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("dimos.registry.orchestration", reason="dimos-orchestration is not installed")
+
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus

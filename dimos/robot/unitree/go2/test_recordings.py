@@ -17,12 +17,17 @@
 from pathlib import Path
 import pickle
 
+import pytest
+
 from dimos.memory.replay_module import recorded_rerun_config
 from dimos.robot.unitree.type.vector import Vector
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 
 
 def test_recorded_rerun_config_from_run_dir(tmp_path: Path) -> None:
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
     db = tmp_path / "20260910-135235-unitree-go2" / "memory.db"
     cfg = recorded_rerun_config(str(db))
     assert "world/robot_body" in cfg["static"]

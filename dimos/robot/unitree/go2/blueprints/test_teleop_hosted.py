@@ -14,6 +14,8 @@
 
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.core.coordination.blueprints import MetaBlueprint
 from dimos.core.coordination.module_coordinator import resolve_module_refs
 from dimos.robot.unitree.go2.blueprints.teleop_hosted import (
