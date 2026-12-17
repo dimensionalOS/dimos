@@ -2,6 +2,8 @@
 
 Expose dimOS robot skills to coding agents (Claude Code, Codex, Cursor, and more) via Model Context Protocol.
 
+Try the [standalone MCP demo](https://docs.dimensional.org/capabilities/agents/#mcp) to check that `ping` returns `pong`. It runs locally without a robot, a model API key, or the Go2 dataset.
+
 ## Setup
 
 ```bash
@@ -36,6 +38,8 @@ To start just the MCP server without downloading replay data, run `uv run dimos 
 ```bash
 uv run dimos mcp list-tools
 ```
+
+With `--replay`, the recorded path is fixed. The movement prompts below cannot change it.
 
 **Your coding agent** - Use robot skills:
 ```
