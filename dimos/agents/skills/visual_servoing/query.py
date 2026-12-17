@@ -12,15 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos.models.qwen.bbox import BBox
 from dimos.models.vl.base import VlModel
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.perception.detection.type.detection2d.bbox import Bbox
 from dimos.utils.generic import extract_json_from_llm_response
 
 
 def get_object_bbox_from_image(
     vl_model: VlModel, image: Image, object_description: str
-) -> BBox | None:
+) -> Bbox | None:
     prompt = (
         f"Look at this image and find the '{object_description}'. "
         "Return ONLY a JSON object with format: {'name': 'object_name', 'bbox': [x1, y1, x2, y2]} "
