@@ -1072,18 +1072,20 @@ def test_known_names_are_the_listing_plus_the_registry_of_a_fresh_scan(
 def test_a_starting_launch_knows_its_log_folder_from_the_file_it_has_open(tmp_path: Path) -> None:
     run_dir = tmp_path / "20260101-120000-abcd-demo"
     run_dir.mkdir()
+    # it says when the log is open, then holds it until its stdin closes
     holder = subprocess.Popen(
         [
             sys.executable,
             "-c",
-            f"f = open({str(run_dir / 'main.jsonl')!r}, 'a'); import time; time.sleep(30)",
-        ]
+            f"import sys; log_file = open({str(run_dir / 'main.jsonl')!r}, 'a'); print('open', flush=True); sys.stdin.read()",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
     )
     try:
-        while not (run_dir / "main.jsonl").exists():
-            time.sleep(0.01)
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "open"
         found = launches.open_run_log_dir(holder.pid)
         assert found is not None and found.resolve() == run_dir.resolve()
     finally:
-        holder.kill()
-        holder.wait()
+        holder.communicate()

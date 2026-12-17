@@ -80,6 +80,12 @@ class Bus:
             return
         self.put(f"{self.namespace}/dimos/events/{event['type']}", json.dumps(event).encode())
 
+    @property
+    def launch_wants_run_id(self) -> bool:
+        """The last launch sent is starting and hasn't found its run's log yet."""
+        launch_part = self.launch_key[0] if self.launch_key else None
+        return bool(launch_part) and launch_part[1] == "starting" and launch_part[2] is None
+
     def launch(self, launch: dict[str, Any] | None) -> None:
         launch_part = (launch["blueprint"], launch["phase"], launch["runId"]) if launch else None
         key = (launch_part, self.live_run_id)
@@ -202,8 +208,12 @@ async def watch_logs(
             watch_filter=lambda _change, path: subject(path) is not None,
             debounce=debounce_ms,
         ):
-            for name in sorted({run for _, path in changes if (run := subject(path)) is not None}):
+            names = sorted({run for _, path in changes if (run := subject(path)) is not None})
+            for name in names:
                 bus.send({"type": "log", "run": name})
+            if bus.launch_wants_run_id and any(name != "launch" for name in names):
+                # a run's first lines: a starting launch learns its run id now, not at the next launch check
+                bus.active(await asyncio.to_thread(launches.active))
     except Exception:
         logger.exception("watching the logs failed")
 

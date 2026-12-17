@@ -601,7 +601,7 @@ def current_launch() -> dict[str, Any] | None:
         return None
     pid = int(record["pid"])
     entry = next((run for run in registry_runs() if int(run["pid"]) == pid), None)
-    if entry and not record.get("run_id"):
+    if entry and not record.get("ever_ran"):
         # where the run logs is its own dimos's to say: the served checkout's logs/, not this gateway's
         record.update(run_id=str(entry["run_id"]), log_dir=entry.get("log_dir"), ever_ran=True)
         _save(record)
@@ -853,17 +853,19 @@ def stop() -> str:
     """Exactly `dimos stop`: SIGTERM the newest run, SIGKILL after 5 s. A launch that hasn't registered yet is killed."""
     with _lock:
         entry = get_most_recent(alive_only=True)
-        record = _record()
         if entry is None:
             launch = current_launch()
             if launch is None or launch["phase"] != "starting":
                 raise ApiError(409, "nothing running")
+            # read after current_launch(), which may have just saved the run id it found
+            record = _record()
             assert record is not None
             # asked for, so its exit is a stop: without this the dead launch reads as failed
             _save({**record, "stopping": True})
             message = kill_starting(launch)
             _wait_reaped(int(launch["pid"]))
             return message
+        record = _record()
         if record is not None and int(record["pid"]) == entry.pid:
             _save({**record, "stopping": True})
         message, _ = stop_entry(entry)
