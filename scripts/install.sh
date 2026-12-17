@@ -44,6 +44,8 @@ INSTALL_DIR=""
 INSTALL_PYTHON="3.14"
 # TODO: Increase to 3.14 after release.
 LIBRARY_PYTHON="3.12"
+# Where the installed dimos, python and tools are; empty when the Nix dev shell puts them on PATH.
+ENV_BIN=".venv/bin/"
 GUM=""
 INSTALL_DEPS=1
 DEV_TOOLS=0
@@ -804,7 +806,14 @@ do_install_dev() {
     else
         run_cmd /usr/bin/env GIT_LFS_SKIP_SMUDGE=1 git clone -b "$GIT_BRANCH" https://github.com/dimensionalOS/dimos.git "$dir"
     fi
-    if [[ "$USE_NIX" == 1 ]]; then verify_nix_develop; fi
+    if [[ "$USE_NIX" == 1 ]]; then
+        # The flake's dev shell is the environment: dimos from this checkout, every extra on CPU, tests and lint.
+        verify_nix_develop
+        ENV_BIN=""
+        EXTRAS="${EXTRAS//cuda/cpu}"
+        ok "developer environment ready in $dir (built by Nix)"
+        return
+    fi
     local -a sync_args=(--locked --python "$INSTALL_PYTHON" --group tests --group lint)
     local -a extras=()
     local extra
@@ -813,8 +822,7 @@ do_install_dev() {
     info "Developer installs use locked PyTorch builds; Linux x86_64 includes CUDA libraries even for CPU use."
     dim "will run: uv sync ${sync_args[*]}"
     if ! prompt_confirm "Install dependencies now?" yes; then INSTALL_DEPS=0; return; fi
-    # The flake's shell points uv at the read-only environment Nix built; this one goes in .venv.
-    project_cmd /usr/bin/env UV_PROJECT_ENVIRONMENT=.venv uv sync "${sync_args[@]}"
+    project_cmd uv sync "${sync_args[@]}"
     ok "developer environment ready in $dir"
 }
 
@@ -902,7 +910,7 @@ configure_memlock() {
 # timeout and interruption also stop workers started by a blueprint.
 run_bounded() {
     info "checking (timeout ${1}s): ${*:2}"
-    project_cmd .venv/bin/python - "$@" <<'PYTHON' &
+    project_cmd "${ENV_BIN}python" - "$@" <<'PYTHON' &
 import os
 import signal
 import subprocess
@@ -947,15 +955,15 @@ PYTHON
 verify_install() {
     if [[ "$INSTALL_DEPS" != 1 || "$DRY_RUN" == 1 ]]; then return; fi
     info "verifying installation..."
-    run_bounded 60 .venv/bin/dimos --help
-    run_bounded 60 .venv/bin/dimos list
+    run_bounded 60 "${ENV_BIN}dimos" --help
+    run_bounded 60 "${ENV_BIN}dimos" list
     # Encode through dimos, so the check uses whichever JPEG binding the installed version has.
     # -I: the installed dimos, not a module in the project directory, and no PYTHON* variables.
-    run_bounded 60 .venv/bin/python -I -c 'import sqlite3, cv2, open3d, numpy; from dimos.msgs.sensor_msgs.Image import Image; assert Image.from_numpy(numpy.zeros((8, 8, 3), numpy.uint8)).to_jpeg_bytes().startswith(bytes.fromhex("ffd8"))'
+    run_bounded 60 "${ENV_BIN}python" -I -c 'import sqlite3, cv2, open3d, numpy; from dimos.msgs.sensor_msgs.Image import Image; assert Image.from_numpy(numpy.zeros((8, 8, 3), numpy.uint8)).to_jpeg_bytes().startswith(bytes.fromhex("ffd8"))'
     if [[ ",$EXTRAS," == *,cuda,* ]]; then
-        run_bounded 60 .venv/bin/python -c 'import torch; assert torch.cuda.is_available(); assert (torch.ones(1, device="cuda") + 1).item() == 2'
-    elif [[ "$NO_CUDA" == 1 ]] && project_cmd .venv/bin/python -c 'import importlib.util; raise SystemExit(importlib.util.find_spec("torch") is None)'; then
-        run_bounded 60 .venv/bin/python -c 'import torch; assert (torch.ones(1, device="cpu") + 1).item() == 2'
+        run_bounded 60 "${ENV_BIN}python" -c 'import torch; assert torch.cuda.is_available(); assert (torch.ones(1, device="cuda") + 1).item() == 2'
+    elif [[ "$NO_CUDA" == 1 ]] && project_cmd "${ENV_BIN}python" -c 'import importlib.util; raise SystemExit(importlib.util.find_spec("torch") is None)'; then
+        run_bounded 60 "${ENV_BIN}python" -c 'import torch; assert (torch.ones(1, device="cpu") + 1).item() == 2'
     fi
     ok "installation verified"
 }
@@ -965,7 +973,7 @@ run_post_install_tests() {
     [[ ",$EXTRAS," == *,unitree,* ]] || return 0
     prompt_confirm "Run a quick smoke test? (starts unitree-go2 replay for 60s)" yes || return 0
     local exit_code=0
-    run_bounded 60 .venv/bin/dimos --viewer none --replay run unitree-go2 || exit_code=$?
+    run_bounded 60 "${ENV_BIN}dimos" --viewer none --replay run unitree-go2 || exit_code=$?
     case "$exit_code" in
         0|124) ok "smoke test passed" ;;
         *) die "smoke test failed (exit $exit_code)" ;;
@@ -978,7 +986,9 @@ print_quickstart() {
     if [[ "$DRY_RUN" == 1 ]]; then info "dry-run complete; no installation performed"; return; fi
     printf "\n  %s%s🎉 installation complete!%s\n\n  %sget started:%s\n\n" "$BOLD" "$GREEN" "$RESET" "$BOLD" "$RESET"
 
-    if [[ "$USE_NIX" == "1" ]]; then
+    if [[ "$USE_NIX" == "1" && -z "$ENV_BIN" ]]; then
+        printf "    %s# enter the nix shell (dimos, python and the dev tools are on its PATH)%s\n    cd %s && nix develop\n\n" "$DIM" "$RESET" "$dir"
+    elif [[ "$USE_NIX" == "1" ]]; then
         printf "    %s# enter nix shell + activate python%s\n    cd %s && nix develop --command bash -c 'source .venv/bin/activate && exec bash'\n\n" "$DIM" "$RESET" "$dir"
         printf "    %s# or in two steps:%s\n    cd %s && nix develop\n    %s# then inside nix shell:%s\n    source .venv/bin/activate\n\n" "$DIM" "$RESET" "$dir" "$DIM" "$RESET"
     else
@@ -993,7 +1003,7 @@ print_quickstart() {
         printf "    %s# MuJoCo simulation%s\n    dimos --simulation run unitree-go2\n\n" "$DIM" "$RESET"
     fi
     if [[ "$INSTALL_MODE" == "dev" ]]; then
-        printf "    %s# tests%s\n    uv run --active --no-sync pytest dimos\n\n    %s# type check%s\n    uv run --active --no-sync mypy dimos\n\n" "$DIM" "$RESET" "$DIM" "$RESET"
+        printf "    %s# tests%s\n    uv run --no-sync pytest dimos\n\n    %s# type check%s\n    uv run --no-sync mypy dimos\n\n" "$DIM" "$RESET" "$DIM" "$RESET"
     fi
     if [[ "$USE_NIX" == "1" ]]; then
         printf "  %s⚠%s open a %snew terminal%s first, then run 'nix develop' before working with DimOS\n" "$YELLOW" "$RESET" "$BOLD" "$RESET"

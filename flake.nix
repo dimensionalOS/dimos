@@ -178,9 +178,9 @@
           # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
           devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
         };
-        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests
+        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests + lint
         devEnvs = {
-          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" ]; };
+          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" "lint" ]; };
           core = py.devEnv "core" { dimos = [ ]; };
           sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;
@@ -436,6 +436,8 @@
           export UV_NO_SYNC=1
           # `uv run` uses the nix env instead of making an empty .venv
           export UV_PROJECT_ENVIRONMENT="${env}"
+          # dimos.msgs.raw is generated from dimos/messages, which setup.py does only when uv builds dimos
+          ${py.python}/bin/python "$PROJECT_ROOT/dimos/messages/generate_python.py" "$PROJECT_ROOT/dimos/msgs/raw" || echo "warning: could not generate dimos/msgs/raw" >&2
         '';
         shellHook = env: (pythonHook env) + ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error

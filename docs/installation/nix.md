@@ -1,12 +1,11 @@
 # Nix installation
 
-Use the official installer with `--use-nix` to provision a Nix development shell and a virtual environment using the Nix-provided Python:
+Use the official installer with `--use-nix` to set up a Nix development shell. In a source checkout, that shell is the whole environment: Nix builds every Python package from `uv.lock`, and dimos is imported from the checkout, so edits apply without a rebuild.
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --use-nix --mode dev --project-dir ./dimos
 cd dimos
 nix develop
-source .venv/bin/activate
 ```
 
 The installer offers to install Nix if needed and enables flakes for a new installation. It also works with an existing Nix installation that has flakes disabled, but running `nix develop` yourself afterwards needs `nix-command` and `flakes` enabled. Choose library mode to install the published package instead; the installer downloads the flake files into that project and writes a `.python-version` file that selects the shell's Python.
@@ -25,11 +24,10 @@ Install Nix and enable `nix-command` and `flakes` first. From a source checkout:
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/dimensionalOS/dimos.git
 cd dimos
 nix develop
-export UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=.venv
-uv sync --locked --python "$(command -v python3)" --extra manipulation --extra unitree --extra cpu --group tests --group lint
-source .venv/bin/activate
-uv run --no-sync dimos --help
+dimos --help
 ```
+
+The shell has every extra on CPU, plus the `tests` and `lint` groups. Other Nix shells: `nix develop .#core` (dimos with no extras) and `nix develop .#sim` (MuJoCo simulation).
 
 For a library environment, download the shell definition instead of cloning. The shell provides the Python version named in `.python-version`; use the one the published package supports:
 
@@ -50,6 +48,6 @@ uv pip install --torch-backend cpu 'dimos[base,unitree,sim,drone]'
 uv run dimos --help
 ```
 
-If uv is missing, install it with `curl -LsSf https://astral.sh/uv/install.sh | sh` and add `$HOME/.local/bin` to PATH. Always enter `nix develop` before activating these environments. Nix supplies Python and native libraries; uv manages Python packages.
+If uv is missing, install it with `curl -LsSf https://astral.sh/uv/install.sh | sh` and add `$HOME/.local/bin` to PATH. Always enter `nix develop` before activating the library environment. Nix supplies Python and native libraries; uv manages the library project's Python packages.
 
-Developer installs use the locked PyTorch build. On Linux x86_64 it includes CUDA libraries and also supports CPU execution without an NVIDIA GPU. Selecting `cpu` skips optional CUDA extras; it does not select a CPU-only PyTorch wheel. A later `nix develop` shell points uv at the environment Nix built, so after `source .venv/bin/activate` add `--active`: `uv run --active --no-sync` uses the installed environment, and `uv sync --active` needs your selected extras again.
+The developer shell uses the locked PyTorch build. On Linux x86_64 it includes CUDA libraries and also supports CPU execution without an NVIDIA GPU.
