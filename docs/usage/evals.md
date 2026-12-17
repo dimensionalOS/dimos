@@ -39,6 +39,40 @@ Every runner invocation writes one `~/.local/state/dimos/evals/run-*/` directory
 To generate deterministic image questions from recordings, see
 [Visual Question Answering](/docs/usage/vqa.md).
 
+## Evaluating autoresearch candidates
+
+[`dimos/evals/autoresearch.py`](/dimos/evals/autoresearch.py) adapts an existing eval
+suite to the autoresearch command protocol. It does not implement a search loop:
+autoresearch owns candidate snapshots, budgets, freezing and reserved evaluation;
+`EvalRunner` owns environment lifecycle, trajectories, provenance and grading.
+The adapter has no import dependency on autoresearch, so an evaluator can use its
+own Python environment. The current producer is the team's
+[autoresearch feature](https://github.com/dimensionalOS/dimos/pull/5513).
+
+Configure the command as the evaluator environment's Python executable followed
+by `-m dimos.evals.autoresearch --suite <suite-module> --agent <subject-module>`.
+The subject's config must accept a `candidate: Path`; use `--artifact-field` for
+a differently named field. It receives the immutable candidate file, not the
+session directory. Cases must declare either the `dev` or `heldout` tag. The
+zero-based trial index selects within that split in suite order; an out-of-range
+index or a case tagged with both splits is an error. Declare the suite and trial
+counts before searching, and keep evaluator sources outside candidate edits.
+
+Each stdin request is one JSON object with `task`, absolute `artifact` and
+`directory` paths, `split` and `index`. The trial directory must already exist.
+Stdout contains one JSON evaluation with `score`, `note` and `evidence`.
+The score is the case's own grade; a physical failure remains a measured result.
+An infrastructure error exits unsuccessfully so the session can retry the same
+index with a new output directory. It must not be converted into a poor candidate
+score.
+
+Inside the trial directory, `eval-request.json` preserves the input and
+`eval-result.json` preserves the result. `eval.log` captures Python and native
+output from the isolated evaluation process. `evals/run-*/` contains the normal
+runner manifest, results and trajectory; its path is also returned as evidence.
+The command evaluator's timeout owns the complete subprocess group. This adapter
+does not authorize hardware deployment or establish transfer readiness.
+
 ## Baseline without dimOS versus dimcode + dimOS
 
 For the product comparison, run `PiAdapter` with `no_dimos=true` against `DimcodeAdapter`
