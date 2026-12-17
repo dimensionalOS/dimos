@@ -146,7 +146,8 @@ known_first_party = ["dimos"]
 # what is installed cannot change the result.
 # - From the system: GLib and ROS. Core works without them.
 # - The test tools of the root project, which the tests run with.
-# - Optional: imported inside the function that needs it. Core works without them.
+# - Optional: imported inside the function that needs it, or by a module that
+#   optional_modules.txt lists. Core works without them.
 DEP001 = [
     "ament_index_python",
     "geometry_msgs",
@@ -163,6 +164,7 @@ DEP001 = [
     "pinocchio",
     "pydrake",
     "rerun",
+    "sounddevice",
     "torch",
     "watchdog",
 ]
@@ -182,6 +184,7 @@ DEP003 = [
     "pinocchio",
     "pydrake",
     "rerun",
+    "sounddevice",
     "torch",
     "watchdog",
 ]
