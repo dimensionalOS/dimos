@@ -28,7 +28,7 @@ pytest.importorskip("pxr")
 pytest.importorskip("pinocchio")
 
 from dimos.control.tasks.g1_anchor_task.native import AnchorPolicy, MotionBricks, SparseMotion
-from dimos.control.tasks.g1_anchor_task.packing import create_task, wrist_window
+from dimos.control.tasks.g1_anchor_task.packing import AnchorPackingTask, create_task, wrist_window
 from dimos.control.tasks.g1_anchor_task.profile import anchor_packing_task
 from dimos.evals.agents.lib.g1_coordinator import SteppedG1
 from dimos.evals.environments.lib.g1_plant import surveyed_assembly
@@ -39,6 +39,9 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.packing import PackingFeedback
+from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.test_packing import POLICY, SITE
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 
 
@@ -144,6 +147,26 @@ def test_anchor_pair_respects_activation_drive_release_grippers_and_shared_stop(
         feedback()
         assert io.tick() is not None
         planner.step.assert_called_with((0.0, 0.0, 0.0))
+        task = controller.get_task("anchor")
+        assert isinstance(task, AnchorPackingTask)
+        candidate = POLICY.model_copy(
+            update={"support": "gravity", "variant": "anchor_1_release_v0"}
+        )
+        task.bind_packing(PackingActions(candidate, "1" * 64, PackingFeedback(SITE)))
+        with (
+            patch.object(task, "_advance_program"),
+            patch.object(task, "execution", MagicMock(running=True)),
+        ):
+            feedback()
+            projected = io.tick()
+            assert projected and np.linalg.norm(projected.tau) > 0.0
+            # At q=dq=0 the projected equilibrium and support must deliver
+            # exactly the native spring torque, with the original gains.
+            np.testing.assert_allclose(
+                np.array(projected.q) * policy.kp + projected.tau,
+                np.array(policy.step.return_value) * policy.kp,
+                atol=1e-5,
+            )
         controller.set_estop(True)
         feedback()
         assert io.tick() is None

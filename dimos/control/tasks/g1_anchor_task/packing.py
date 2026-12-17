@@ -30,7 +30,7 @@ from dimos.control.tasks.g1_anchor_task.native import AnchorPolicy, MotionBricks
 from dimos.control.tasks.g1_anchor_task.task import AnchorTask
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
+from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotorTargets
 from dimos.robot.unitree.g1.packing_control import PackingControl
 
 
@@ -145,6 +145,24 @@ class AnchorPackingTask(AnchorTask, PackingControl):
             if body is None:
                 return None
             assert isinstance(body, JointCommandOutput)
+            if self.packing and self.packing.support and self.execution and self.execution.running:
+                imu = state.sensors.readings["g1/imu"]
+                output = self.packing.support.command(
+                    MotorTargets(
+                        np.asarray(body.positions),
+                        np.asarray(body.velocities),
+                        np.asarray(body.efforts),
+                        np.asarray(self.policy.kp),
+                        np.asarray(self.policy.kd),
+                    ),
+                    self._cached_q_29,
+                    np.array([state.joints.joint_velocities[j] for j in G1_JOINT_NAMES]),
+                    np.array([imu[k] for k in ("qw", "qx", "qy", "qz")]),
+                    self.bounds[0],
+                    self.bounds[2],
+                )
+                body.positions = output.q.tolist()
+                body.efforts = output.tau.tolist()
             return self._with_hands(body)
 
 
