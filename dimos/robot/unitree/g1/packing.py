@@ -223,12 +223,65 @@ class WristFeedback(BaseModel):
     point: Literal["wrist", "pads"] = "wrist"
 
 
+class CarryAttitude(BaseModel):
+    """Preserve the grasp during walking and compensate for wrist tracking bias.
+
+    The pitch is a command in the sagittal plane, not a desired tote angle.
+    The grasp pivots around a point on the fingers so that correcting the
+    wrist angle does not translate that point.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    reference: Literal["pelvis", "gravity"] = "pelvis"
+    lift_pitch_deg: float = 0.0
+    landing_pitch_deg: float = 0.0
+    pivot_m: float = Field(default=_STROKE_M, ge=0)
+
+    def trim(
+        self, phase: str, progress: float, positions: FloatArray, orientations: FloatArray
+    ) -> tuple[FloatArray, FloatArray]:
+        t = float(np.clip(progress, 0.0, 1.0))
+        smooth = t * t * (3 - 2 * t)
+        if phase == "tote_lift":
+            pitch = self.lift_pitch_deg * smooth
+        elif phase in ("hold", "carry"):
+            pitch = self.lift_pitch_deg
+        elif phase == "center":
+            pitch = self.lift_pitch_deg + (self.landing_pitch_deg - self.lift_pitch_deg) * smooth
+        else:
+            pitch = self.landing_pitch_deg
+        if pitch == 0:
+            return positions, orientations
+        turn = _rotation(orientations)
+        corrected = Rotation.from_euler("y", pitch, degrees=True) * turn
+        pivot = [self.pivot_m, 0.0, 0.0]
+        xyz = positions + turn.apply(pivot) - corrected.apply(pivot)
+        return xyz, corrected.as_quat(scalar_first=True)
+
+
 class WristCorrection:
     """Filter the error in the pelvis frame for a single two-hand action."""
 
     def __init__(self) -> None:
         self.translation = np.zeros((2, 3))
         self.rotation = np.zeros((2, 3))
+        self._level: Rotation | None = None
+
+    def level(
+        self,
+        measured: KeypointPoses,
+        pelvis: Rotation,
+        positions: FloatArray,
+        orientations: FloatArray,
+    ) -> tuple[FloatArray, FloatArray]:
+        """Hold the measured pinch relative to gravity while yaw follows the pelvis."""
+        tilt = Rotation.from_euler("z", -pelvis.as_euler("xyz")[2]) * pelvis
+        if self._level is None:
+            self._level = tilt * _rotation(measured.orientations[4:6])
+        target = tilt.inv() * self._level
+        tool = [_STROKE_M, 0.0, 0.0]
+        xyz = positions + _rotation(orientations).apply(tool) - target.apply(tool)
+        return xyz, target.as_quat(scalar_first=True)
 
     def apply(
         self,
@@ -280,6 +333,7 @@ class PackingCandidate(BaseModel):
     bottle_feedback: WristFeedback | None = None
     rim_feedback: WristFeedback | None = None
     carry_feedback: WristFeedback | None = None
+    carry_attitude: CarryAttitude | None = None
     bottle_raise_m: float = 0.15
     bottle_approach_m: float = 0.10
     insertion_bias_m: XY = (0.0, 0.0)

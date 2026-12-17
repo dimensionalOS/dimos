@@ -285,6 +285,8 @@ class PackingControl(ABC):
         wrists = inv.apply(points[4:6] - position)
         wrist_quat = (inv * turns[4:6]).as_quat(scalar_first=True)
         response = None
+        attitude = None
+        progress = 0.0
         if isinstance(program, PackingProgram):
             response = (
                 program.policy.bottle_feedback if program.loading else program.policy.rim_feedback
@@ -307,7 +309,10 @@ class PackingControl(ABC):
                 "withdraw",
                 "rest",
             ):
-                response = program.policy.carry_feedback
+                response = None
+                if program.phase not in ("withdraw", "rest"):
+                    response = program.policy.carry_feedback
+                    attitude = program.policy.carry_attitude
                 if update is not None and program.phase in (
                     "tote_lift",
                     "center",
@@ -322,6 +327,7 @@ class PackingControl(ABC):
                     if program.phase in ("tote_lift", "center", "place", "withdraw")
                     else self._lift.duration
                 )
+                progress = elapsed / self._lift.duration
                 local = self._lift.window(elapsed, [0])
                 wrists = local.positions[0, 4:6]
                 wrist_quat = local.orientations[0, 4:6]
@@ -353,10 +359,17 @@ class PackingControl(ABC):
         # Empty-handed approach is a base move. Keep the last arm pose
         # on the torso instead of reaching back for the starting wrist poses.
         if program.phase != "align":
-            if isinstance(program, PackingProgram) and response is not None:
-                wrists, wrist_quat = program.wrist_correction.apply(
-                    response, measured, wrists, wrist_quat
-                )
+            if isinstance(program, PackingProgram):
+                if attitude is not None and attitude.reference == "gravity":
+                    wrists, wrist_quat = program.wrist_correction.level(
+                        measured, inv.inv(), wrists, wrist_quat
+                    )
+                if response is not None:
+                    wrists, wrist_quat = program.wrist_correction.apply(
+                        response, measured, wrists, wrist_quat
+                    )
+                if attitude is not None:
+                    wrists, wrist_quat = attitude.trim(program.phase, progress, wrists, wrist_quat)
             self._track_wrists(wrists, wrist_quat, pitch)
         self.drive.fill(0)
         if program.phase == "carry":

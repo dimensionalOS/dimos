@@ -29,6 +29,7 @@ from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotorTargets
 from dimos.robot.unitree.g1.packing import (
     ArmHome,
+    CarryAttitude,
     PackingApproach,
     PackingCandidate,
     PackingFeedback,
@@ -1135,3 +1136,43 @@ def test_wrist_feedback_filters_the_two_hands_independently() -> None:
     second, _ = correction.apply(response, measured, positions, orientation)
     np.testing.assert_allclose(first, positions + delta)
     np.testing.assert_allclose(second, positions + 1.5 * delta)
+
+
+def test_level_preserves_the_pinch_under_imu_tilt_and_follows_a_turn() -> None:
+    grasp = standing()
+    pitch = Rotation.from_euler("y", 12, degrees=True)
+    orientation = Rotation.from_euler("ZY", [[5, 37], [-8, 24]], degrees=True)
+    xyz = grasp.positions[4:6]
+    wrist = orientation.as_quat(scalar_first=True)
+    servo = WristCorrection()
+    servo.level(grasp, pitch, xyz, wrist)
+    pelvis = Rotation.from_euler("ZYX", [135, -4, 10], degrees=True)
+    shift, wxyz = servo.level(grasp, pelvis, xyz, wrist)
+    turn = Rotation.from_quat(wxyz, scalar_first=True)
+    expected = Rotation.from_euler("z", 135, degrees=True) * pitch
+    np.testing.assert_allclose((pelvis * turn * expected.inv()).as_rotvec(), 0, atol=1e-12)
+    tool = [0.154, 0, 0]
+    np.testing.assert_allclose(shift + turn.apply(tool), xyz + orientation.apply(tool))
+
+
+def test_pitch_trim_continuous_across_grasp_and_landing() -> None:
+    trim = CarryAttitude(lift_pitch_deg=30, landing_pitch_deg=10, pivot_m=0.125)
+    grasp = standing()
+    xyz, quat = grasp.positions[4:6], grasp.orientations[4:6]
+    tool = [trim.pivot_m, 0, 0]
+    for phase, t, expected in (
+        ("tote_lift", 0.0, 0),
+        ("tote_lift", 0.5, 15),
+        ("tote_lift", 1.0, 30),
+        ("hold", 0.0, 30),
+        ("carry", 0.3, 30),
+        ("center", 0.0, 30),
+        ("center", 0.5, 20),
+        ("center", 1.0, 10),
+        ("place", 0.0, 10),
+        ("tote_release", 1.0, 10),
+    ):
+        shift, wxyz = trim.trim(phase, t, xyz, quat)
+        turn = Rotation.from_quat(wxyz, scalar_first=True)
+        np.testing.assert_allclose(turn.as_euler("xyz", degrees=True)[:, 1], expected)
+        np.testing.assert_allclose(shift + turn.apply(tool), xyz + tool, atol=1e-12)
