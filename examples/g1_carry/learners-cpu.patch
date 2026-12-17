@@ -1,0 +1,42 @@
+diff --git a/src/supermimic/learners/learner_utils.py b/src/supermimic/learners/learner_utils.py
+index 5069a6a..b12bc41 100644
+--- a/src/supermimic/learners/learner_utils.py
++++ b/src/supermimic/learners/learner_utils.py
+@@ -19,6 +19,8 @@ def build_optimizers(
+   """Muon on the Linear weights between the first and the last Linear of each
+   ``nn.Sequential`` in ``modules``, fused capturable Adam on the rest, both at
+   ``lr``. Muon's ``lr`` is a float, fixed once an update is captured."""
++  if torch.device(device).type == "cpu":
++    return [torch.optim.Adam([p for m in modules for p in m.parameters()], lr=lr, betas=betas)]
+   hidden = [
+     linear.weight
+     for module in modules
+diff --git a/src/supermimic/learners/policy_learner.py b/src/supermimic/learners/policy_learner.py
+index ecdd2b0..2755daa 100644
+--- a/src/supermimic/learners/policy_learner.py
++++ b/src/supermimic/learners/policy_learner.py
+@@ -4,12 +4,12 @@ from __future__ import annotations
+
+ from collections.abc import Iterable
+ from dataclasses import dataclass
++from typing import TYPE_CHECKING
+
+ import torch
+ import torch.nn as nn
+ from tensordict import TensorDict
+
+-from supermimic.envs.world_model_env import WorldModelEnv
+ from supermimic.learners.learner_utils import (
+   CapturedUpdate,
+   _optimize_step,
+@@ -18,6 +18,10 @@ from supermimic.learners.learner_utils import (
+ )
+
+
++if TYPE_CHECKING:
++  from supermimic.envs.world_model_env import WorldModelEnv
++
++
+ @dataclass
+ class BpttPolicyLearnerCfg:
+   lr: float = 2e-4
