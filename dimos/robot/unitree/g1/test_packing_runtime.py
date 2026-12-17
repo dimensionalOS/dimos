@@ -599,3 +599,28 @@ def test_home_after_a_failed_rim_grasp_uses_new_views_for_delivery() -> None:
         menu.resolve(DELIVER, previous.revision)
     menu.resolve(DELIVER, menu.revision)
     assert actions.prepare(DELIVER, 10.36, standing()) is not original
+
+
+def test_approach_accumulates_a_stalled_stride_and_resets_at_the_next_target(
+    packing_task: SonicPackingTask,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = packing_task
+    monkeypatch.setattr(task, "_pipeline", Mock(planner_yaw_offset=np.pi / 2))
+    policy = POLICY.model_copy(update={"drive_brake_s": 0.2, "drive_smoothing_s": 0.1})
+    delta = np.array([0.075, 0.0])
+    heading = Rotation.from_euler("z", np.pi / 2)
+    pose = standing()
+    task._steer(policy, pose, delta, heading, True, integral_gain=1.3)
+    initial = task.drive.copy()
+    for _ in range(10):
+        task._steer(policy, pose, delta, heading, False, integral_gain=1.3)
+    assert task.drive[1] < initial[1] < 0
+    np.testing.assert_allclose(task.drive[[0, 2]], 0, atol=1e-10)
+    stalled = task.drive.copy()
+    pose.positions[2:4, 0] += 0.03
+    task._steer(policy, pose, delta, heading, False, integral_gain=1.3)
+    # Filtered ankle progress brakes the next command immediately.
+    assert task.drive[1] > stalled[1]
+    task._steer(policy, pose, delta, heading, True, integral_gain=1.3)
+    np.testing.assert_allclose(task.drive, initial)

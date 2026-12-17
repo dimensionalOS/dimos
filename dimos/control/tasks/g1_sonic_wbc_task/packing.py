@@ -54,7 +54,7 @@ from dimos.robot.unitree.g1.motion_reference import (
     MotionWristRetargeter,
     MotorTargets,
 )
-from dimos.robot.unitree.g1.packing import PackingProgram
+from dimos.robot.unitree.g1.packing import PackingCandidate, PackingProgram
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.spec.actions import Action, ActionContext, ActionResult
@@ -87,6 +87,9 @@ class SonicPackingTask(G1SonicWBCTask):
         self._start_time = 0.0
         self._lift: WorldTrajectory | None = None
         self._route_error = np.zeros(2)
+        self._stance = np.zeros(2)
+        self._velocity = np.zeros(2)
+        self._integral = np.zeros(2)
         self._carry_height = 0.0
         self._carry_up = np.array([0.0, 0.0, 1.0])
         self.wire = self._default_29[_WIRE].copy()
@@ -426,13 +429,16 @@ class SonicPackingTask(G1SonicWBCTask):
                 ).as_quat(scalar_first=True)
                 reference = replace(reference, positions=target_xyz, orientations=target_q)
         self.packing.tracking = (reference, actual)
-        solved = self.ik.solve(
-            posture,
-            wrists,
-            wrist_quat,
-            continuity_m_per_rad=self.packing.candidate.continuity_m_per_rad,
-        )
-        self.wire = solved[_WIRE].astype(np.float32)
+        # Empty-handed approach is a base move. Keep the last arm pose
+        # on the torso instead of reaching back for the starting wrist poses.
+        if program.phase != "align":
+            solved = self.ik.solve(
+                posture,
+                wrists,
+                wrist_quat,
+                continuity_m_per_rad=self.packing.candidate.continuity_m_per_rad,
+            )
+            self.wire = solved[_WIRE].astype(np.float32)
         self._policy.set_upper_body_wire17(self.wire, None)
         self.drive.fill(0)
         if program.phase == "carry":
@@ -444,22 +450,11 @@ class SonicPackingTask(G1SonicWBCTask):
             lead = round(policy.drive_preview_s * CONTROL_RATE)
             ahead = self._trajectory.window(now - self._start_time, [lead])
             facing = Rotation.from_quat(ahead.orientations[0, 0], scalar_first=True)
-            desired_yaw = inv.inv().as_euler("xyz")[2] + self._policy.planner_yaw_offset
-            to_planner = Rotation.from_euler("z", -desired_yaw)
-            # Track the center of the two ankles in survey coordinates. The
-            # pelvis swings laterally over the supporting foot during a turn.
-            # Feeding that oscillation back as a direction command can make
-            # the planner alternate between stopping and changing direction.
-            route = ahead.positions[0, 2:4].mean(axis=0)
-            delta = route - actual.positions[2:4].mean(axis=0)
-            if update is not None:
-                self._route_error[:] = delta[:2]
-            alpha = 1.0 / (1 + CONTROL_RATE * policy.drive_smoothing_s)
-            self._route_error += alpha * (delta[:2] - self._route_error)
-            error = to_planner.apply([*self._route_error, 0.0])
-            heading = (to_planner * facing).as_euler("xyz")[2]
-            self.drive[:2] = np.clip(policy.drive_gain * error[:2], -0.45, 0.45)
-            self.drive[2] = np.clip(2 * heading, -1.0, 1.0)
+            # The planner already generates the foot swings. Follow the
+            # route of the stance centre without adding a second pelvis sway.
+            goal = ahead.positions[0, 2:4, :2].mean(axis=0)
+            feet = actual.positions[2:4, :2].mean(axis=0)
+            self._steer(policy, actual, goal - feet, facing, update is not None)
             # Finish with the gait's double-support hold. Continuing to
             # command the moving pelvis during the hold induces another step.
             if now - self._start_time >= policy.walk.walking_seconds:
@@ -471,11 +466,53 @@ class SonicPackingTask(G1SonicWBCTask):
             and program.phase == "align"
             and now < program.reference_end
         ):
-            error = inv.apply(points[1] - position)
-            angle = (inv * turns[1]).as_euler("xyz")[2]
-            self.drive[:2] = np.clip(2 * error[:2], -0.45, 0.45)
-            self.drive[2] = np.clip(2 * angle, -1.0, 1.0)
+            # The sparse pickup reference contains synthetic foot swings
+            # and lateral weight shifts. SONIC supplies its own. Track the
+            # final stance in the planner frame, not the swaying torso.
+            end = program.stages[program.index].target
+            target = end.positions[2, :2]
+            facing = Rotation.from_quat(end.orientations[2], scalar_first=True)
+            self._steer(
+                program.policy,
+                actual,
+                target - position[:2],
+                facing,
+                update is not None,
+                integral_gain=program.policy.approach_integral_gain,
+            )
         super().set_velocity_command(self.drive[0], self.drive[1], self.drive[2], now)
+
+    def _steer(
+        self,
+        policy: PackingCandidate,
+        actual: KeypointPoses,
+        delta: FloatArray,
+        facing: Rotation,
+        reset: bool,
+        *,
+        integral_gain: float = 0.0,
+    ) -> None:
+        """Follow one survey-frame route in the planner's integrated heading frame."""
+        feet = actual.positions[2:4, :2].mean(axis=0)
+        if reset:
+            self._stance[:] = feet
+            self._velocity.fill(0)
+            self._integral.fill(0)
+            self._route_error[:] = delta
+        # The ankle midpoint measures progress without the pelvis sway.
+        # Estimate how far the current stride will travel before the next.
+        alpha = 1.0 / (1 + CONTROL_RATE * policy.drive_smoothing_s)
+        change = alpha * (feet - self._stance)
+        self._stance += change
+        self._velocity += alpha * (CONTROL_RATE * change - self._velocity)
+        self._route_error += alpha * (delta - self._route_error)
+        correction = self._route_error - policy.drive_brake_s * self._velocity
+        self._integral += integral_gain * correction / CONTROL_RATE
+        yaw = Rotation.from_quat(actual.orientations[0], scalar_first=True).as_euler("xyz")[2]
+        to_planner = Rotation.from_euler("z", -(yaw + self._policy.planner_yaw_offset))
+        velocity = to_planner.apply([*(policy.drive_gain * correction + self._integral), 0.0])
+        self.drive[:2] = np.clip(velocity[:2], -0.45, 0.45)
+        self.drive[2] = np.clip(2 * (to_planner * facing).as_euler("xyz")[2], -1.0, 1.0)
 
 
 def _grasp_segment(
