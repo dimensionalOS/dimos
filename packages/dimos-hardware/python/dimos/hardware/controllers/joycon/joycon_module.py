@@ -83,7 +83,7 @@ _HELD_KEYS_BYTES = 96
 _EVIOCGKEY = (2 << 30) | (_HELD_KEYS_BYTES << 16) | (ord("E") << 8) | 0x18
 _RESCAN_PERIOD_S = 1.0
 _DEVICES_FILE = Path("/proc/bus/input/devices")
-_PAIR_SCRIPT = "dimos/hardware/controllers/joycon/pair_joycon.sh"
+_PAIR_SCRIPT = "packages/dimos-hardware/python/dimos/hardware/controllers/joycon/pair_joycon.sh"
 
 # The keys held on each Joy-Con, or None for one that is not connected.
 Pressed = Mapping[JoyConSide, frozenset[int] | None]

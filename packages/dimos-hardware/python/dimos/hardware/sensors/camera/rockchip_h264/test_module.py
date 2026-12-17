@@ -16,7 +16,6 @@
 
 import json
 import math
-from pathlib import Path
 import sys
 
 if sys.version_info >= (3, 11):
@@ -24,13 +23,14 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.sensors.camera.rockchip_h264.module import (
     RockchipH264Cameras,
     RockchipH264CamerasConfig,
 )
 
-_RUST = Path(__file__).parent / "rust"
+_RUST = DIMOS_PROJECT_ROOT / "packages/dimos-hardware/crates/dimos-rockchip-h264-cameras"
 
 
 def _config_fields() -> set[str]:

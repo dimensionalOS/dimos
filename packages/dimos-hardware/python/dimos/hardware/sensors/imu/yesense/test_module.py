@@ -15,7 +15,6 @@
 """The python config and ports agree with the rust struct and registry."""
 
 import json
-from pathlib import Path
 import sys
 
 if sys.version_info >= (3, 11):
@@ -23,10 +22,11 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
 
-_RUST = Path(__file__).parent / "rust"
+_RUST = DIMOS_PROJECT_ROOT / "packages/dimos-hardware/crates/dimos-yesense-imu"
 
 
 def _config_fields() -> set[str]:

@@ -15,15 +15,15 @@
 """The python config and the rust struct agree field for field."""
 
 import json
-from pathlib import Path
 
 from pydantic import ValidationError
 import pytest
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.sensors.lidar.livox.module import Mid360Config
 
-_RUST_SRC = Path(__file__).parent / "rust" / "src"
+_RUST_SRC = DIMOS_PROJECT_ROOT / "packages/dimos-hardware/crates/dimos-livox/src"
 
 
 def _wire_fields() -> set[str]:

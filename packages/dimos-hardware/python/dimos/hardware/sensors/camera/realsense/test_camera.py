@@ -15,12 +15,12 @@
 """The python config and the rust struct agree field for field."""
 
 import json
-from pathlib import Path
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCameraConfig
 
-_RUST_SRC = Path(__file__).parent / "rust" / "src"
+_RUST_SRC = DIMOS_PROJECT_ROOT / "packages/dimos-hardware/crates/dimos-realsense/src"
 
 
 def _camera_fields() -> set[str]:

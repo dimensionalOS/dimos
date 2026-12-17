@@ -82,7 +82,10 @@ _CLOSE_WAIT_S = 8.0
 # device is closed anyway; with the device's few seconds that still fits in `_CLOSE_WAIT_S`.
 _PIPELINE_STOP_WAIT_S = 3.0
 _POINTCLOUD_VOXEL_M = 0.005
-_UDEV_HINT = "Linux needs the Luxonis udev rule (dimos/hardware/sensors/camera/oak/README.md)"
+_UDEV_HINT = (
+    "Linux needs the Luxonis udev rule (https://github.com/dimensionalOS/dimos/blob/main/"
+    "packages/dimos-hardware/python/dimos/hardware/sensors/camera/oak/README.md)"
+)
 # What DepthAI says when this user may not open the OAK it was asked for.
 _PERMISSION_ERROR = "Insufficient permissions"
 # A cloud pairs a depth frame with the colour picture closest in capture time, up to half a
@@ -418,7 +421,8 @@ class OakCamera(Module, perception.DepthCamera):
         except ImportError as exc:
             raise ImportError(
                 f"Luxonis DepthAI SDK unavailable: {exc}. "
-                "Install it with the oak extra: `uv sync --extra oak`."
+                "Install it with: pip install 'dimos-hardware[oak]', or "
+                "uv sync --extra oak --inexact in a checkout."
             ) from exc
 
     def __init__(self, **kwargs: Any) -> None:

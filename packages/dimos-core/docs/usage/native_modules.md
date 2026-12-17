@@ -306,7 +306,7 @@ A runnable example is [rpc_counter.rs](/packages/dimos-core/crates/dimos-module/
 
 ### Livox Mid-360 Module
 
-The Livox Mid-360 LiDAR driver is a complete example at [`dimos/hardware/sensors/lidar/livox/module.py`](/dimos/hardware/sensors/lidar/livox/module.py), wrapping a Rust binary:
+The Livox Mid-360 LiDAR driver is a complete example at [`dimos/hardware/sensors/lidar/livox/module.py`](/packages/dimos-hardware/python/dimos/hardware/sensors/lidar/livox/module.py), wrapping a Rust binary:
 
 ```python skip
 from dimos.core.stream import Out
@@ -316,9 +316,9 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.spec import perception
 
 class Mid360Config(NativeModuleConfig):
-    source_dir: str | None = "dimos/hardware/sensors/lidar/livox/rust"
+    source_dir: str | None = "packages/dimos-hardware/crates/dimos-livox"
     executable: str = "result/bin/mid360_native"
-    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-livox"
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-livox"
     stdin_config: bool = True
     host_ip: str | None = None  # auto-detected on the lidar's subnet
     lidar_ip: str | None = None  # required for a live sensor
@@ -461,10 +461,10 @@ of them share, and the root `Cargo.lock` is the only lock. One nix file,
 `build_command` names that file relative to its `source_dir`:
 
 ```sh skip
-cd dimos/hardware/sensors/lidar/livox/rust
-nix build -L -f ../../../../../../native/rust dimos-livox          # result/bin/mid360_native
-nix build -L -f ../../../../../../native/rust lint.dimos-livox     # clippy
-nix build -L -f ../../../../../../native/rust tests.dimos-livox    # its tests, run
+cd packages/dimos-hardware/crates/dimos-livox
+nix build -L -f ../../../../native/rust dimos-livox          # result/bin/mid360_native
+nix build -L -f ../../../../native/rust lint.dimos-livox     # clippy
+nix build -L -f ../../../../native/rust tests.dimos-livox    # its tests, run
 ```
 
 A crate that depends on `dimos-module` builds against the checkout's copy, so a change to the
