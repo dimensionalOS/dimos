@@ -33,3 +33,12 @@ TASK_EXPOSES = {
 TASK_CONSUMES = {
     "g1_anchor": {"twist_command": ("on_twist_command", "broadcast")},
 }
+
+TASK_FACTORIES["g1_anchor_dex1"] = "dimos.control.tasks.g1_anchor_task.packing:create_task"
+TASK_CONSUMES["g1_anchor_dex1"] = {
+    **TASK_CONSUMES["g1_anchor"],
+    "g1_odom": ("on_odometry", "broadcast"),
+    "left_gripper_command": ("on_left_gripper", "broadcast"),
+    "right_gripper_command": ("on_right_gripper", "broadcast"),
+}
+TASK_EXPOSES["g1_anchor_dex1"] = TASK_EXPOSES["g1_anchor"]

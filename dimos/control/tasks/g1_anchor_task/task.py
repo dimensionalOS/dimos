@@ -169,7 +169,21 @@ class AnchorTask(BaseControlTask):
             "fault_reason": self.fault_reason,
         }
 
-    def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
+    def _plan(self, quat: list[float], joints: list[float]) -> SparseMotion:
+        if self.motion is None:
+            self._planning.enter_context(self.planner)
+            self.planner.initialize(quat, joints)
+        return self.planner.step(self._twist)
+
+    def _reference(self, quat: list[float], joints: list[float]) -> SparseMotion | None:
+        # Keep planning through release until the swinging foot lands.
+        if self.motion is not None or any(self._twist):
+            return self._plan(quat, joints)
+        return None
+
+    def compute(
+        self, state: CoordinatorState
+    ) -> JointCommandOutput | list[JointCommandOutput] | None:
         with self._lock:
             if not self.can_command() or not self.connection.ready_for_control():
                 return None
@@ -178,12 +192,7 @@ class AnchorTask(BaseControlTask):
             quat = [imu[k] for k in ("qw", "qx", "qy", "qz")]
             if state.t_now - self._last_command > self.timeout:
                 self.stop_motion()
-            # Continue planning through release so the last swinging foot can land.
-            if self.motion is not None or any(self._twist):
-                if self.motion is None:
-                    self._planning.enter_context(self.planner)
-                    self.planner.initialize(quat, joints)
-                self.motion = self.planner.step(self._twist)
+            self.motion = self._reference(quat, joints)
             goal = self.policy.step(
                 joints,
                 [state.joints.joint_velocities[j] for j in G1_JOINT_NAMES],
