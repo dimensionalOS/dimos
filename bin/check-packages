@@ -61,10 +61,12 @@ IMPORT_MODULE = """
 import importlib, os, sys
 try:
     importlib.import_module(sys.argv[1])
-except ModuleNotFoundError as error:
+except ImportError as error:
     if error.name is None:
         raise
-    print(f"misses {error.name}", file=sys.stderr, flush=True)
+    # The system can have a library for its own Python alone, such as gi. It is missing here.
+    why = "" if isinstance(error, ModuleNotFoundError) else f" ({error})"
+    print(f"misses {error.name}{why}", file=sys.stderr, flush=True)
     os._exit(1)
 """
 INSTALLED = """
@@ -193,7 +195,7 @@ def import_errors(
     errors = [
         f"{module}: {reason}"
         for module, reason in sorted(failures.items())
-        if module not in optional or reason != f"misses {optional[module]}"
+        if module not in optional or reason.split(" (")[0] != f"misses {optional[module]}"
     ]
     for module in sorted(optional.keys() - failures.keys()):
         problem = "it imports" if module in modules else "it is not in the wheel"
