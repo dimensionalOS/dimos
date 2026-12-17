@@ -199,7 +199,7 @@
           sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;
         };
-        # the `unitree` extra minus its `base` (agents, web, perception), small enough for the browser
+        # the `unitree` extra minus its `base` (agents, perception, rerun), small enough for the browser
         go2Spec = { dimos = [ "sim" "cpu" "mapping" ]; unitree-webrtc-connect = [ ]; };
 
         # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each data archive is its own store path
@@ -585,7 +585,7 @@
         };
         ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
         packages.sim = simApp { env = py.env; archives = { go2_sim = "f4a154d8be7ba9855c8292fde5e051dda591a35d58a1d74b63484b8ef679575c"; }; };
-        ## the go2 sim with the `.#go2` shell's packages: `SIMULATION=mujoco nix run .#go2 -- unitree-go2 --viewer none`
+        ## the go2 sim with the `.#go2` shell's packages (no rerun): `SIMULATION=mujoco nix run .#go2 -- unitree-go2`
         packages.go2 = simApp {
           env = py.pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec;
           archives = {

@@ -37,6 +37,7 @@ from dimos.robot.unitree.go2.dds.blueprints import (
     host_router,
     needs_viewer,
 )
+from dimos.visualization.rerun import constants
 
 
 def _rerun_kwargs(blueprint: Any) -> dict[str, Any]:
@@ -72,8 +73,11 @@ def test_the_viewer_blueprints_ask_for_a_viewer(blueprint: MetaBlueprint) -> Non
     assert isinstance(check, partial) and check.func is needs_viewer
 
 
-def test_a_missing_viewer_is_named(uninstall: Callable[..., None]) -> None:
+def test_a_missing_viewer_is_named(
+    uninstall: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
     uninstall("dimos-visualization", "dimos.visualization.rerun.bridge")
+    monkeypatch.setattr(constants, "IS_CHECKOUT", False)
 
     assert needs_viewer("none") == (
         "this blueprint only shows the robot. "

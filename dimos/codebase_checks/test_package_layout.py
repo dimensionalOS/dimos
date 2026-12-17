@@ -222,6 +222,13 @@ def test_only_the_root_configures_pytest() -> None:
     assert [path for path in members if "pytest" in read_toml(path).get("tool", {})] == []
 
 
+def test_the_root_brings_the_viewer_only_with_an_extra() -> None:
+    """Without the extra a robot runs headless, and Rerun opens no port."""
+    project = read_toml(DIMOS_PROJECT_ROOT / "pyproject.toml")["project"]
+    required = {canonicalize_name(Requirement(line).name) for line in project["dependencies"]}
+    assert not required & {"dimos-visualization", "rerun-sdk", "dimos-viewer"}
+
+
 def test_members_share_the_root_version() -> None:
     root, *members = pyprojects(DIMOS_PROJECT_ROOT)
     version = read_toml(root)["project"]["version"]
