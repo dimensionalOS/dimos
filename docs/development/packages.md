@@ -271,6 +271,10 @@ project, which holds everything that has not moved yet. It carries the classifie
 
 - uv installs every member in editable mode. Run `uv sync` after pulling a change that adds
   a member.
+- The root requires every member but `dimos-visualization`, which is optional for every
+  package (rule 9). It comes with the extra `visualization` of the root, which the extra
+  `base` and the `tests` group include. Without it a robot runs headless, and Rerun opens
+  no port.
 - Every member has the version of the root, and a member that requires another pins it
   exactly, as in `dimos-core==0.1.0`. A test checks both.
 - Only the root `pyproject.toml` configures pytest, mypy, ruff and coverage.

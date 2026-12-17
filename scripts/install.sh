@@ -756,7 +756,7 @@ resolve_extras() {
     IFS=',' read -r -a inputs <<< "$requested"
     for extra in "${inputs[@]}"; do
         if [[ "$extra" == all ]]; then
-            selected+=(agents apriltag base drone manipulation misc perception sim unitree web webrtc)
+            selected+=(agents apriltag base drone manipulation misc perception sim unitree visualization web webrtc)
             if [[ "$DETECTED_OS" != macos && "$DETECTED_ARCH" == aarch64 ]]; then
                 info "scene is unavailable on Linux ARM64; excluding it from all"
             else

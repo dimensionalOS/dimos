@@ -115,7 +115,6 @@ dependencies = [
     "dimos-mapping==0.1.0",
     "dimos-orchestration==0.1.0",
     "dimos-perception==0.1.0",
-    "dimos-visualization==0.1.0",
     # A member sets the range of a library that it imports too. Such a library is named here
     # without one.
     # Transport Protocols
@@ -155,7 +154,6 @@ dependencies = [
     "keyring>=25,<26",
     "ipython",
     "rich",
-    "rerun-sdk", # what the robots and their tools draw in the viewer
     "protobuf>=6.33.5,<7",
     "psutil",
     "bleak>=3.0.2",
@@ -190,6 +188,12 @@ spot = [
     "bosdyn-client>=4.0.0",
     "bosdyn-api>=4.0.0",
     "bosdyn-core>=4.0.0",
+]
+
+# The viewer. Without it a robot runs headless, and Rerun opens no port.
+visualization = [
+    "dimos-visualization==0.1.0",
+    "rerun-sdk", # what the robots and their tools draw in the viewer
 ]
 
 learning = [
@@ -364,7 +368,7 @@ webrtc = [
 ]
 
 base = [
-    "dimos[agents,web,perception]",
+    "dimos[agents,web,perception,visualization]",
 ]
 
 # All extras except dds and unitree-dds (which require special system setup).
@@ -392,7 +396,7 @@ autofix = ["ruff==0.14.3"]
 
 # Project deps shared by `tests` and `lint`.
 project-deps = [
-    "dimos[web,webrtc]",
+    "dimos[web,visualization,webrtc]",
     # Blackwell (sm_120) needs the pytorch-cu128 index. 2.11 is the last one published for cu128.
     "torch>=2.9,<2.12",
     "torchvision>=0.24,<0.27",
