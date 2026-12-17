@@ -58,12 +58,15 @@ def load_cases(data: bytes) -> list[EvalCase]:
     if set(profiles) != {"dev", "heldout"} or not all(profiles.values()):
         raise ValueError("Provide separate development and heldout packing profiles")
     first = profiles["dev"][0]
+    # A different marked approach changes the initial localization prior.
+    # Work surfaces, goal, capture, object geometry and grader stay fixed.
+    station = first.site.model_dump(exclude={"mark_xy_m"})
     seen = set()
     cases = []
     for split in ("dev", "heldout"):
         for i, config in enumerate(profiles[split]):
             if (
-                config.site != first.site
+                config.site.model_dump(exclude={"mark_xy_m"}) != station
                 or config.bodies != first.bodies
                 or config.profile != first.profile
                 or config.require_drive_margin != first.require_drive_margin
@@ -180,8 +183,12 @@ class PackingDiagnostics:
             if trial.score != 0:
                 raise ValueError("A passing trial must have usable carry measurements")
             actions = result.get("execution", {}).get("results", ())
-            if actions and actions[-1]["phase"] in _APPROACH_PROBES:
-                return ApproachFailure(actions[-1]["phase"])
+            if actions:
+                phase = actions[-1]["phase"]
+                if phase == "align" and actions[0]["phase"] == "done":
+                    phase = "tote_align"
+                if phase in _APPROACH_PROBES:
+                    return ApproachFailure(phase)
             return None
         drive = result["body_drive"] if profile.require_drive_margin else None
         x, y = result["placement_xy_m"]
@@ -299,6 +306,7 @@ def revise(
 # Sensitivity probes in physical units. Vary one input at a time and
 # compare the entire paired batch, including previously failed starts.
 _APPROACH_PROBES = {
+    "align": ("approach_integral_gain", 0.4),
     "over": ("bottle_pitch_deg", 2.0),
     "lower": ("bottle_pitch_deg", 2.0),
     "close": ("bottle_offset_m", 0.004),
@@ -308,6 +316,7 @@ _APPROACH_PROBES = {
     "release": ("insertion_bias_m", 0.006),
     "clear": ("insertion_bias_m", 0.006),
     "retract": ("insertion_bias_m", 0.006),
+    "tote_align": ("drive_brake_s", 0.20),
     "tote_over": ("approach_clearance_m", 0.01),
     "tote_lower": ("pinch_pitch_deg", 2.0),
     "tote_close": ("rim_opening", 0.04),
@@ -327,10 +336,20 @@ def _incumbent(history: Sequence[_Probe]) -> _Probe:
 
     def rank(rows: Sequence[_Measurement]) -> tuple[float, ...]:
         measured = [r for r in rows if isinstance(r, PackingDiagnostics)]
+        # For a batch with no complete carries, keep progress through each
+        # operation. Compare the earliest interrupted start first. An unknown
+        # stop supplies less information than any measured approach.
+        stages = tuple(_APPROACH_PROBES)
+        stops = sorted(
+            -stages.index(row.phase) if isinstance(row, ApproachFailure) else 1
+            for row in rows
+            if not isinstance(row, PackingDiagnostics)
+        )
         return (
             -sum(r.passed for r in measured),
             -sum(r.placed for r in measured),
             -len(measured),
+            *reversed(stops),
             # Among incomplete starts prefer the one reaching set-down.
             # Score the worst miss in the batch, including dropped loads.
             max((max(0.0, float(np.linalg.norm(r.miss_m)) - 0.025) for r in measured), default=0.0),
@@ -458,7 +477,12 @@ def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> 
     candidate = baseline()
     seen = set()
     measurements = []
+    batch: list[tuple[Any, Any]] | None = None
     for item in history:
+        identity = [(t.evidence["plan_sha256"], t.evidence["grader_sha256"]) for t in item.trials]
+        if batch is not None and batch != identity:
+            raise ValueError("Development plan or grader changed between probes")
+        batch = identity
         with open_packing_candidate(item.artifact) as (previous, _):
             seen.add(_settings(previous))
         rows = []

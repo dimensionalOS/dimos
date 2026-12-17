@@ -753,3 +753,25 @@ def test_stance_slip_and_step_coverage_inform_the_next_probe() -> None:
     complete = replace(clear, missed_steps=0)
     assert _incumbent([(start, [clear]), (first, [complete])])[0] == first
     assert _next_probe([(first, [replace(complete, passed=True)])]) is None
+
+
+def test_plan_varies_mark_but_keeps_benches_and_landing_fixed() -> None:
+    station = example().site.model_dump(mode="json")
+    left = {**station, "mark_xy_m": [0.11, 0.08]}
+    right = {**station, "mark_xy_m": [0.11, -0.08]}
+    assert load_cases(plan(site=left))[1].id != load_cases(plan(site=right))[1].id
+    with pytest.raises(ValueError, match="one reviewed station"):
+        load_cases(plan(site={**right, "goal_xy_m": [1.50, 0.0]}))
+
+
+def test_keep_the_weakest_approach_when_no_start_has_finished() -> None:
+    early = [ApproachFailure("align"), ApproachFailure("tote_lift")]
+    first = baseline()
+    second = _next_probe([(first, early)])
+    assert second and second.approach_integral_gain > first.approach_integral_gain
+    later = [ApproachFailure("tote_align"), ApproachFailure("close")]
+    assert _incumbent([(first, early), (second, later)])[0] == second
+    assert _incumbent([(second, later), (first, early)])[0] == second
+    assert _incumbent([(first, early), (second, [None, later[0]])])[0] == first
+    grasp = _next_probe([(first, [later[0]])])
+    assert grasp and grasp.drive_brake_s > first.drive_brake_s
