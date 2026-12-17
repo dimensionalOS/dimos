@@ -14,13 +14,12 @@
 
 """RoboPlanBackend plans what the RoboPlan pieces plan when called one by one."""
 
-from pathlib import Path
-
 import pytest
 
 pytest.importorskip("roboplan.toppra")
 pytest.importorskip("roboplan.rrt")
 
+from dimos.manipulation._manipulation_test_helpers import plain_arm_config
 from dimos.manipulation.planning.backends.roboplan import RoboPlanBackend
 from dimos.manipulation.planning.factory import (
     create_kinematics,
@@ -38,18 +37,15 @@ from dimos.manipulation.planning.trajectory_generator.config import (
     RoboPlanTOPPRAParametrizationConfig,
 )
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.xarm.config import make_xarm6_model_config
 
 pytestmark = pytest.mark.self_hosted
 
 
 def test_pose_plan_matches_the_pieces_called_in_turn() -> None:
-    config = make_xarm6_model_config()
-    if not Path(config.model.source_path).exists():
-        pytest.skip(f"xArm model is unavailable: {config.model.source_path}")
+    config = plain_arm_config()
     joints = list(config.joint_names)
     home = JointState(name=joints, position=[0.0] * len(joints))
-    reach = JointState(name=joints, position=[0.3, -0.2, -0.5, 0.0, 0.7, 0.0])
+    reach = JointState(name=joints, position=[0.3, -0.2, 0.1, 0.5, 0.0, -0.7, 0.2])
     backend = RoboPlanBackend("world")
     backend.load_model(prepare_robot_model(config))
     backend.set_joint_state(home)
