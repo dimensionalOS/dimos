@@ -33,7 +33,7 @@ import pytest
 
 from dimos.core.module import Module
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
-from dimos.teleop.hosted.go2_command import ALLOWED_SPORT_CMDS, Go2CommandModule
+from dimos.robot.unitree.go2.modules.go2_command import ALLOWED_SPORT_CMDS, Go2CommandModule
 from dimos.utils.testing.waiting import wait_until
 
 

@@ -35,7 +35,7 @@ def module(monkeypatch: pytest.MonkeyPatch) -> Iterator[HostedStatsModule]:
     framework Module.__init__ is skipped) and its ports / driver ref / config mocked."""
     monkeypatch.setattr(Module, "__init__", lambda self, **kwargs: None)
     module = HostedStatsModule()
-    module.go2 = MagicMock()
+    module.robot = MagicMock()
     module.config = SimpleNamespace(telemetry_hz=3.0)
     for port in ("cmd_vel_stamped", "video_stats", "telemetry_out"):
         setattr(module, port, MagicMock())
@@ -46,7 +46,7 @@ def _cmd(vx: float = 0.3, ts: float = 123.0) -> bytes:
     return TwistStamped(ts=ts, linear=Vector3(vx, 0, 0), angular=Vector3(0, 0, 0)).lcm_encode()
 
 
-def test_telemetry_without_go2(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_telemetry_without_a_battery(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Module, "__init__", lambda self, **kwargs: None)
     module = HostedStatsModule()
     module._on_robot_state(b'{"robot_type": "arm"}')
@@ -56,6 +56,12 @@ def test_telemetry_without_go2(monkeypatch: pytest.MonkeyPatch) -> None:
     assert payload["soc"] is None
     assert payload["state"] == {"robot_type": "arm"}
     assert payload["type"] == "robot_telemetry"
+
+
+def test_telemetry_reports_the_battery_of_the_robot(module: HostedStatsModule) -> None:
+    module.robot.battery_soc.return_value = 80
+
+    assert module._telemetry_payload()["soc"] == 80
 
 
 def test_cmd_raw_republishes_stamped_for_recorder(module: HostedStatsModule) -> None:

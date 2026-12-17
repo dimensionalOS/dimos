@@ -14,8 +14,6 @@ per-process `BrokerProvider`
 that all run in one worker so everything shares that single session (the
 `GO2Connection` driver runs in a second worker — `n_workers=2`):
 
-- **`go2_command.py`** — `Go2CommandModule`: operator command / E-STOP dispatch
-  and the manual-drive guard. Reaches the driver over `@rpc` (`GO2Connection`).
 - **`arm_command.py`** — `ArmCommandModule`: WebXR controller poses and browser
   EE-twist → ControlCoordinator tasks (stale/reorder/future-stamp guarded).
 - **`camera_mux.py`** — `CameraMuxModule`: N cameras → one composited, capped
@@ -25,15 +23,24 @@ that all run in one worker so everything shares that single session (the
   messages above ~64 KB).
 - **`hosted_stats.py`** — `HostedStatsModule`: telemetry frame, command acks,
   and command-link latency/rate stats.
-- **`go2_audio_bridge.py`** — operator microphone PCM → the Go2 Pro speaker
-  through the existing Unitree WebRTC audio-hub/megaphone APIs.
 - **`command_executor.py`** — `SerializedCommandExecutor`: serializes blocking
   driver commands with nonce dedup and a safety-epoch fence (E-STOP aborts).
 - **`robot_type.py`** — `RobotType`: carried in the broker session config so
   the operator page auto-selects the right view (drive vs arm).
-- **`blueprints/cloudflare.py`** — wires the above into the four hosted
-  blueprints: `teleop-hosted-go2-transport` / `-multicam` (`n_workers=2`) and
-  `teleop-hosted-xarm6` / `-xarm7` (`n_workers=1`, coordinator + dual cams).
+
+The files of the Go2 are in `dimos/robot/unitree/go2/`:
+
+- **`modules/go2_command.py`** — `Go2CommandModule`: operator command / E-STOP dispatch
+  and the manual-drive guard. Reaches the driver over `@rpc` (`GO2Connection`).
+- **`modules/go2_audio_bridge.py`** — operator microphone PCM → the Go2 Pro speaker
+  through the existing Unitree WebRTC audio-hub/megaphone APIs.
+
+Each robot wires them into blueprints of its own:
+
+- **`dimos/robot/unitree/go2/blueprints/teleop_hosted.py`** — `teleop-hosted-go2-transport`
+  and `-multicam` (`n_workers=2`).
+- **`dimos/robot/manipulators/xarm/blueprints/teleop_hosted.py`** — `teleop-hosted-xarm6`
+  and `-xarm7` (`n_workers=1`, coordinator + dual cams).
 
 The operator HTML lives in the dimensional-teleop broker repo (`web/`).
 
