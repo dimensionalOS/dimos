@@ -24,7 +24,6 @@ dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.xarm.blueprints.tel
 dimos/teleop/webxr/extensions.py -> dimos.manipulation.manipulation_spec
 
 # To fix, test files
-dimos/agents/skills/test_unitree_skill_container.py -> dimos.robot.unitree.unitree_skill_container
 dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
 dimos/imitation/collection/test_blueprint.py -> dimos.teleop.webxr.extensions
 dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.module
