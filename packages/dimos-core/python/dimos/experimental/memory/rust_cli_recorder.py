@@ -148,6 +148,7 @@ def stream_name(topic: str) -> str:
 def prepare_rust_recorder() -> Path:
     """Build the recorder when it is unavailable or explicitly requested."""
     config = RecorderBinaryConfig()
+    config.require_nix_for_clone()
     rust_dir, executable_path = config.resolve_paths()
     executable = Path(executable_path)
     # An install runs the binary it ships and never builds.

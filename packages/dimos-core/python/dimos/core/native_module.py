@@ -245,6 +245,11 @@ class NativeModuleConfig(ModuleConfig):
                 "builds them in a clone of its repository."
             )
 
+    def require_nix_for_clone(self) -> None:
+        """Ahead of resolve_paths(): a clone takes a while and is of no use without Nix."""
+        if self.prebuilt_executable() is None and not has_project_root():
+            self.require_nix()
+
     @model_validator(mode="after")
     def _session_needs_the_stdin_line(self) -> NativeModuleConfig:
         if self.session is not None and not self.stdin_config:
@@ -394,9 +399,7 @@ class NativeModule(Module):
         if self._prepared and not force:
             return
         if not self._executable:
-            if self.config.prebuilt_executable() is None and not has_project_root():
-                # Ahead of the clone, which takes a while and is of no use without Nix.
-                self.config.require_nix()
+            self.config.require_nix_for_clone()
             self._cwd, self._executable = self.config.resolve_paths()
         self._prepared = False
         self._maybe_build()
