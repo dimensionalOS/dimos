@@ -18,12 +18,14 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.control.routing import Routing, StreamBinding
 from dimos.control.task import CoordinatorState, JointStateSnapshot
 from dimos.control.tasks.eef_twist_task.eef_twist_task import (
     EEFTwistTask,
     EEFTwistTaskConfig,
 )
 from dimos.control.tasks.pose_target_ik import PinkPoseTargetSolver
+from dimos.control.tasks.registry import control_task_registry
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
@@ -238,3 +240,10 @@ def test_invalid_twist_is_rejected(mocker: MockerFixture) -> None:
     invalid.linear.x = np.nan
 
     assert not task.on_ee_twist_command(invalid, t_now=1.0)
+
+
+def test_the_registry_has_the_tasks_card() -> None:
+    card = control_task_registry.bindings_for("eef_twist")
+    assert card.consumes == (
+        StreamBinding("ee_twist_command", "on_ee_twist_command", Routing.DIRECT),
+    )
