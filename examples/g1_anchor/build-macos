@@ -1,0 +1,41 @@
+#!/bin/zsh
+# Copyright 2026 Dimensional Inc.
+# SPDX-License-Identifier: Apache-2.0
+# Build the optional reference executables without changing checkouts or the DimOS wheel.
+set -euo pipefail
+here=${0:A:h}
+out=${1:A}
+archon=6a0bb0baa58d48ae598df4993d323c11f5a8c5a1
+assets=b63cbc26d96be4726896afafa8b116852252eca0
+mkdir -p "$out"/{src,artifacts,include/nlohmann}
+cd "$out"
+fetch() {
+    local uri=$1 file=$2 digest=$3
+    if [[ ! -f $file ]]; then
+        curl --fail --location --retry 3 "$uri" --output "$file.part"
+        mv "$file.part" "$file"
+    fi
+    echo "$digest  $file" | shasum -c -a 256
+}
+if [[ ! -d upstream/.git ]]; then
+    git clone --no-checkout https://github.com/ArchonRobotics/anchor.git upstream
+fi
+git -C upstream archive "$archon" deploy | tar xf - -C src
+(cd src && git apply --unidiff-zero "$here/archon-cpu.patch")
+fetch https://github.com/microsoft/onnxruntime/releases/download/v1.16.3/onnxruntime-osx-arm64-1.16.3.tgz ort.tgz 30f3acaa17c51ccd7ae1f6c3d7ac3154031abb9f91a0eb834aeb804f097ce795
+tar xzf ort.tgz
+fetch https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp include/nlohmann/json.hpp 9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6
+hf=https://huggingface.co/ArchonRobotics/anchor/resolve/$assets
+fetch "$hf/anchor_1_release_v0_policy.tar.gz" anchor_1_release_v0_policy.tar.gz c748503517cc7835870d6bcd411ddd3ba2cf09ebf7b3d9dee41a12242376498a
+fetch "$hf/anchor_planner.tar.gz" anchor_planner.tar.gz 8f806a2925adb222bb15d52aa1e9cdb937a66d4e13448049dd4b4d171f5cee0e
+tar xzf anchor_1_release_v0_policy.tar.gz -C artifacts
+tar xzf anchor_planner.tar.gz -C artifacts
+core=$PWD/src/deploy/src/g1/g1_deploy_onnx_ref
+ort=$PWD/onnxruntime-osx-arm64-1.16.3
+# The upstream policy parameters narrow constants from double to float.
+flags=(-std=c++20 -O2 -Wno-c++11-narrowing -fno-fast-math
+       -I"$core/include" -I"$PWD/src/deploy/src" -I"$ort/include"
+       -I"$PWD/include" -I"$(brew --prefix eigen)/include/eigen3"
+       -L"$ort/lib" -Wl,-rpath,"$ort/lib" -lonnxruntime)
+clang++ "${flags[@]}" src/deploy/offline/offline_policy.cpp "$core/src"/{fk,sparse_observation,state_logger,file_sink}.cpp -o anchor-offline-policy
+clang++ "${flags[@]}" -DANCHOR_PLANNER_CPU_ONLY "$here/planner.cpp" "$core/src"/{fk,sparse_motion,cnpy}.cpp -lz -o anchor-planner

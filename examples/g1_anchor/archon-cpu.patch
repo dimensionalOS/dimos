@@ -1,0 +1,46 @@
+diff --git a/deploy/src/g1/g1_deploy_onnx_ref/include/locomotion_planner_motionbricks.hpp b/deploy/src/g1/g1_deploy_onnx_ref/include/locomotion_planner_motionbricks.hpp
+index 9fc3383..aaee113 100644
+--- a/deploy/src/g1/g1_deploy_onnx_ref/include/locomotion_planner_motionbricks.hpp
++++ b/deploy/src/g1/g1_deploy_onnx_ref/include/locomotion_planner_motionbricks.hpp
+@@ -16 +15,0 @@
+-#include "runtime_version.hpp"
+@@ -22,0 +22,2 @@
++#ifndef ANCHOR_PLANNER_CPU_ONLY
++#include "runtime_version.hpp"
+@@ -24,0 +26,2 @@
++#endif
++
+@@ -29,0 +33 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
++#ifndef ANCHOR_PLANNER_CPU_ONLY
+@@ -34,0 +39 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
++#endif
+@@ -140,0 +146 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
++#ifndef ANCHOR_PLANNER_CPU_ONLY
+@@ -180,0 +187 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
++#endif
+@@ -204,0 +212,3 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
++#ifdef ANCHOR_PLANNER_CPU_ONLY
++      if (use_tensorrt) throw std::invalid_argument("Built for CPU only");
++#else
+@@ -206 +216,3 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
+-      else {
++      else
++#endif
++      {
+@@ -279 +291 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
+-      std::cout << "[MotionBricks] G1 FP32, " << (trt_ ? "TensorRT GPU (TF32 off)" : "ONNX Runtime CPU")
++      std::cout << "[MotionBricks] G1 FP32, " << (use_tensorrt ? "TensorRT GPU (TF32 off)" : "ONNX Runtime CPU")
+@@ -446,0 +459 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
++#ifndef ANCHOR_PLANNER_CPU_ONLY
+@@ -459 +472,3 @@ class LocomotionPlannerMotionBricks : public LocomotionPlannerBase {
+-      } else {
++      } else
++#endif
++      {
+diff --git a/deploy/src/g1/g1_deploy_onnx_ref/include/xml.h b/deploy/src/g1/g1_deploy_onnx_ref/include/xml.h
+index 94c6bca..b749475 100644
+--- a/deploy/src/g1/g1_deploy_onnx_ref/include/xml.h
++++ b/deploy/src/g1/g1_deploy_onnx_ref/include/xml.h
+@@ -414 +414 @@ XMLNode *xml_parse_string(const char *xml) {
+-    skip_whitespace(xml, &idx);
++    // Outside a tag, the loop already advances one character at a time.
