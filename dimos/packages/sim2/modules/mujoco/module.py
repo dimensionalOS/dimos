@@ -55,13 +55,13 @@ class MujocoSim(SimWorld):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._publisher: _LatestPublisher | None = None
+        self._publisher: LatestPublisher | None = None
         self._commanded: set[str] = set()
         self._held: set[str] = set()
         self._all_commanded = Event()
 
     async def main(self) -> AsyncIterator[None]:
-        self._publisher = _LatestPublisher(self.world_observations.publish)
+        self._publisher = LatestPublisher(self.world_observations.publish)
         async for _ in super().main():
             yield
 
@@ -110,7 +110,7 @@ class MujocoSim(SimWorld):
             self._publisher = None
 
 
-class _LatestPublisher:
+class LatestPublisher:
     """Publishes on its own thread; frames offered while one is in flight merge into the next."""
 
     def __init__(self, publish: Any) -> None:

@@ -22,6 +22,8 @@ def Xform "bot"
             prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
         )
         {
+            # A 1 kg, 10 cm cube's (m * (a^2 + b^2) / 12 about each axis): a slide's link has no shape to take one from.
+            float3 physics:diagonalInertia = (0.0016667, 0.0016667, 0.0016667)
             float physics:mass = 1
 
             def PhysicsPrismaticJoint "x" (
@@ -40,6 +42,8 @@ def Xform "bot"
             prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
         )
         {
+            # A 1 kg, 10 cm cube's (m * (a^2 + b^2) / 12 about each axis): a slide's link has no shape to take one from.
+            float3 physics:diagonalInertia = (0.0016667, 0.0016667, 0.0016667)
             float physics:mass = 1
 
             def PhysicsPrismaticJoint "y" (

@@ -29,6 +29,7 @@ from dimos.packages.sim2.modules.dimsim.backend import WORLD_DIR, DimSimBackend
 from dimos.packages.sim2.modules.dimsim.module import DimSimSim, DimSimSimConfig
 from dimos.packages.sim2.protocols.scene import scene_usd
 from dimos.packages.sim2.protocols.sim import (
+    GRAVITY,
     ODOM_FRAME,
     REFUSED,
     JointCommand,
@@ -42,7 +43,11 @@ from dimos.utils.usd_utils.layers import usd_under_namespace
 
 TIMESTEP = DimSimSimConfig.model_fields["timestep"].default
 # The module's defaults, as a backend is built with them.
-PACING = {name: DimSimSimConfig.model_fields[name].default for name in ("speed", "max_burst_steps")}
+PACING = {
+    name: DimSimSimConfig.model_fields[name].default for name in ("speed", "max_burst_seconds")
+}
+# The most steps one step() takes.
+BURST = int(PACING["max_burst_seconds"] / TIMESTEP)
 # The room's spawn point the bot mounts on, and so the bot's namespace and robot id.
 BOT = "dimsim_room/spawns/go2"
 SERVOS = ("x", "y", "yaw")
@@ -80,7 +85,7 @@ class _Stepped:
     def step(self, steps: int = 1) -> WorldMirror:
         if not steps:
             self.world.apply(self.backend.frame())
-        burst = PACING["max_burst_steps"]
+        burst = BURST
         for start in range(0, steps, burst):
             taken = min(burst, steps - start)
             # half a step past the due time, so the backend's floor of the elapsed steps is exactly `taken`
@@ -217,3 +222,48 @@ def test_a_robot_without_planar_servos_is_refused_and_a_stop_before_it_is_built_
     composed = compose_usds([(room, None), (usd_under_namespace(toy.usd, BOT), BOT)])
     with pytest.raises(ValueError, match="three servos"):
         DimSimBackend(composed, [SimulatedRobot(BOT, toy)], timestep=TIMESTEP, **PACING)
+
+
+def test_a_frame_rides_the_turned_body_which_is_then_reported_and_the_world_names_its_gravity(
+    backend: _Stepped,
+) -> None:
+    engine = backend.backend
+    # The anchor is the robot's still root; the box rides the body its turn moves.
+    assert engine.frame_on_body(f"{BOT}/anchor") == (BOT, pytest.approx([0, 0, 0, 0, 0, 0, 1]))
+    link, on_body = engine.frame_on_body(f"{BOT}/box")
+    assert link == f"{BOT}/base"
+    assert on_body == pytest.approx([0, 0, 0, 0, 0, 0, 1])
+    with pytest.raises(ValueError, match="slide"):
+        engine.frame_on_body(f"{BOT}/x_link")
+    with pytest.raises(KeyError):
+        engine.frame_on_body(f"{BOT}/nowhere")
+
+    backend.drive(1.0, 0.0, 0.5)
+    backend.step(25)
+    pose = backend.pose(link)
+    servos = backend.servos()
+    assert pose[:2] == pytest.approx([servos["x"][0], servos["y"][0]], abs=1e-3)
+    assert 2 * math.atan2(pose[5], pose[6]) == pytest.approx(servos["yaw"][0], abs=1e-3)
+    velocity = backend.world.entity(link).velocity  # type: ignore[union-attr]
+    assert velocity is not None and velocity[5] == pytest.approx(0.5, abs=1e-3)
+    gravity = backend.world.entity("world").cbor[GRAVITY]  # type: ignore[union-attr]
+    assert gravity == pytest.approx([0.0, 0.0, -9.81])
+
+
+def test_each_step_falls_due_a_timestep_apart_and_a_stall_past_a_burst_is_dropped(
+    backend: _Stepped,
+) -> None:
+    engine, clock = backend.backend, backend.clock
+    engine.restart_clock()
+    due = engine.next_step_at
+    assert due == pytest.approx(clock.now + TIMESTEP)
+    clock.now = due
+    before = engine._time
+    engine.step()
+    assert engine._time == pytest.approx(before + TIMESTEP)
+    assert engine.next_step_at == pytest.approx(due + TIMESTEP)
+    # Stalled for a second: one burst is taken and the rest dropped, the next step a timestep from now.
+    clock.now += 1.0
+    engine.step()
+    assert engine._time == pytest.approx(before + (1 + BURST) * TIMESTEP)
+    assert engine.next_step_at == pytest.approx(clock.now + TIMESTEP)

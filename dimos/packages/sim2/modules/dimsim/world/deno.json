@@ -1,5 +1,5 @@
 {
   "imports": {
-    "@dimforge/rapier3d-compat": "npm:@dimforge/rapier3d-compat@^0.14.0"
+    "@dimforge/rapier3d-compat": "npm:@dimforge/rapier3d-compat@^0.21.0"
   }
 }

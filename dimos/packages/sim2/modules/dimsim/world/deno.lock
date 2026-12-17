@@ -1,16 +1,16 @@
 {
   "version": "5",
   "specifiers": {
-    "npm:@dimforge/rapier3d-compat@0.14": "0.14.0"
+    "npm:@dimforge/rapier3d-compat@0.21": "0.21.0"
   },
   "npm": {
-    "@dimforge/rapier3d-compat@0.14.0": {
-      "integrity": "sha512-/uHrUzS+CRQ+NQrrJCEDUkhwHlNsAAexbNXgbN9sHY+GwR+SFFAFrxRr8Llf5/AJZzqiLANdQIfJ63Cw4gJVqw=="
+    "@dimforge/rapier3d-compat@0.21.0": {
+      "integrity": "sha512-tCl1HPGwOhn5aCQbgqWbOH+Nx/5fnr3IPAnzQuR7zIhC/raqi2yxC6LhvZqjdI2El5hQgY5RDAwDrAjAi2FdPA=="
     }
   },
   "workspace": {
     "dependencies": [
-      "npm:@dimforge/rapier3d-compat@0.14"
+      "npm:@dimforge/rapier3d-compat@0.21"
     ]
   }
 }

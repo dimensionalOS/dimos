@@ -56,6 +56,50 @@ const motions = new Map<string, { velocity: number[]; acceleration: number[] }>(
 const awake = new Set<string>() // the entities the last reply held awake
 const STILL = [0, 0, 0, 0, 0, 0]
 
+// The OS headers' values: macOS <mach/thread_policy.h>, Linux <linux/prctl.h> and <sched.h>.
+const THREAD_TIME_CONSTRAINT_POLICY = 2
+const PR_SET_TIMERSLACK = 29
+const SCHED_FIFO = 1
+
+// Puts this (the stepping) thread under real-time scheduling for a step every `period` seconds using `cpuShare` of it, as realtime.py does Python's; returns what it got.
+function requestRealtime(period: number, cpuShare: number): string {
+    try {
+        if (Deno.build.os === "darwin") {
+            const system = Deno.dlopen("/usr/lib/libSystem.B.dylib", {
+                mach_timebase_info: { parameters: ["buffer"], result: "i32" },
+                mach_thread_self: { parameters: [], result: "u32" },
+                thread_policy_set: { parameters: ["u32", "i32", "buffer", "u32"], result: "i32" },
+            })
+            const timebase = new Uint32Array(2)
+            system.symbols.mach_timebase_info(timebase)
+            // Mach absolute time counts ticks of numer/denom nanoseconds.
+            const ticks = Math.round((period * 1e9 * timebase[1]) / timebase[0])
+            // period, computation, constraint, preemptible (in integer_t words, its count): past its computation the kernel only drops it to normal priority.
+            const policy = new Uint32Array([ticks, Math.round(ticks * cpuShare), ticks, 1])
+            const result = system.symbols.thread_policy_set(system.symbols.mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY, policy, policy.length)
+            return result === 0
+                ? `time-constraint (period ${period * 1e3} ms, computation ${period * cpuShare * 1e3} ms)`
+                : `none (thread_policy_set returned ${result})`
+        }
+        if (Deno.build.os === "linux") {
+            const libc = Deno.dlopen("libc.so.6", {
+                prctl: { parameters: ["i32", "u64", "u64", "u64", "u64"], result: "i32" },
+                sched_setscheduler: { parameters: ["i32", "i32", "buffer"], result: "i32" },
+                sched_get_priority_min: { parameters: ["i32"], result: "i32" },
+            })
+            // The lowest SCHED_FIFO priority: above every normal thread, below anything the system made real-time on purpose.
+            const priority = libc.symbols.sched_get_priority_min(SCHED_FIFO)
+            const slack = libc.symbols.prctl(PR_SET_TIMERSLACK, 1n, 0n, 0n, 0n) === 0 ? "timer slack 1 ns" : "default timer slack"
+            // pid 0 is the calling thread on Linux, not the whole process.
+            const fifo = libc.symbols.sched_setscheduler(0, SCHED_FIFO, new Int32Array([priority])) === 0
+            return fifo ? `SCHED_FIFO ${priority}, ${slack}` : `SCHED_OTHER, ${slack} (SCHED_FIFO refused)`
+        }
+        return "none (unsupported OS)"
+    } catch (error) {
+        return `none (${error})`
+    }
+}
+
 const floats = (b64: string) => {
     const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
     return new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4)
@@ -254,7 +298,13 @@ function handle(request: any): unknown {
             for (const robot of request.robots) {
                 addRobot(robot)
             }
-            return state(false)
+            // A step of no time builds the broad phase, which costs a big scene hundreds of ms, before the clock runs.
+            world.timestep = 0
+            world.step()
+            world.timestep = request.timestep
+            const g = world.gravity
+            const scheduling = request.realtime ? requestRealtime(...(request.realtime as [number, number])) : "normal"
+            return { ...(state(false) as object), gravity: [g.x, g.y, g.z], scheduling }
         }
         case "velocity": {
             const robot = robots.get(request.entity)
@@ -279,10 +329,13 @@ function handle(request: any): unknown {
     }
 }
 
+// Read and written synchronously, so a request wakes the stepping thread itself rather than a pool thread that then wakes it.
 const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+const chunk = new Uint8Array(1 << 16)
 let buffered = ""
-for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream())) {
-    buffered += chunk
+for (let read; (read = Deno.stdin.readSync(chunk)) !== null; ) {
+    buffered += decoder.decode(chunk.subarray(0, read), { stream: true })
     let newline
     while ((newline = buffered.indexOf("\n")) >= 0) {
         const line = buffered.slice(0, newline)
@@ -296,6 +349,10 @@ for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream(
         } catch (error) {
             reply = { error: String(error) }
         }
-        await Deno.stdout.write(encoder.encode(JSON.stringify(reply) + "\n"))
+        // A write may take only part of a long reply, so it goes on until all of it is out.
+        const bytes = encoder.encode(JSON.stringify(reply) + "\n")
+        for (let written = 0; written < bytes.length; ) {
+            written += Deno.stdout.writeSync(bytes.subarray(written))
+        }
     }
 }

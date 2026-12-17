@@ -38,7 +38,7 @@ from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
 from dimos.packages.sim2.environments.logistics.module import LOGISTICS
 from dimos.packages.sim2.modules.mujoco import module as mujoco_sim
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
-from dimos.packages.sim2.modules.mujoco.module import MujocoSim, MujocoSimConfig, _LatestPublisher
+from dimos.packages.sim2.modules.mujoco.module import LatestPublisher, MujocoSim, MujocoSimConfig
 from dimos.packages.sim2.modules.view_sensor.world import compile_world
 from dimos.packages.sim2.protocols import sim as sim_protocol
 from dimos.packages.sim2.protocols.scene import layer_file, scene_usd, usd_layer
@@ -452,7 +452,7 @@ def test_closing_the_publisher_while_a_frame_is_in_flight_does_not_wedge_it() ->
         started.set()
         release.wait()
 
-    publisher = _LatestPublisher(publish)
+    publisher = LatestPublisher(publish)
     publisher.offer(cast("Any", object()))
     started.wait()
     closer = threading.Thread(target=publisher.close)
@@ -475,7 +475,7 @@ def test_frames_offered_while_one_is_in_flight_are_merged_not_lost() -> None:
         else:
             followed.set()
 
-    publisher = _LatestPublisher(publish)
+    publisher = LatestPublisher(publish)
     publisher.offer(writer.end_frame(0.0))
     in_flight.wait()
     writer.set("crate", "note", {"a": 1})

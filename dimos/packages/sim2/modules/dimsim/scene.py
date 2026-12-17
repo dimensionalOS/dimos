@@ -45,7 +45,7 @@ def stage_bodies(
             or is_guide(pxr, prim)
         ):
             continue
-        rigid = _rigid_body(pxr, prim)
+        rigid = rigid_body(pxr, prim)
         owner = rigid if rigid is not None else prim
         if rigid is not None and rigid.GetPath().pathString in fixed:
             rigid = None
@@ -85,7 +85,7 @@ def _fixed_to_world(pxr: Any, stage: Any, owners: Sequence[str]) -> set[str]:
         joint = pxr.UsdPhysics.Joint(prim)
         held = [str(path) for path in joint.GetBody1Rel().GetTargets()]
         holders = [stage.GetPrimAtPath(path) for path in joint.GetBody0Rel().GetTargets()]
-        to_world = not any(holder and _rigid_body(pxr, holder) is not None for holder in holders)
+        to_world = not any(holder and rigid_body(pxr, holder) is not None for holder in holders)
         if prim.IsA(pxr.UsdPhysics.FixedJoint) and to_world:
             fixed.update(held)
         elif not all(_owned(path, owners) for path in held):
@@ -96,7 +96,8 @@ def _fixed_to_world(pxr: Any, stage: Any, owners: Sequence[str]) -> set[str]:
     return fixed
 
 
-def _rigid_body(pxr: Any, prim: Any) -> Any:
+def rigid_body(pxr: Any, prim: Any) -> Any:
+    """The rigid body a prim moves with: itself or its nearest ancestor with RigidBodyAPI, else None."""
     while prim and not prim.IsPseudoRoot():
         if prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
             return prim

@@ -28,7 +28,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
-from dimos.packages.sim2.modules.dimsim.scene import PURPOSES, is_guide, stage_bodies
+from dimos.packages.sim2.modules.dimsim.scene import PURPOSES, is_guide, rigid_body, stage_bodies
 from dimos.packages.sim2.protocols.names import resolve
 from dimos.packages.sim2.protocols.sim import (
     GRAVITY,
@@ -42,15 +42,16 @@ from dimos.packages.sim2.protocols.sim import (
     WorldWriter,
 )
 from dimos.utils.deno import ensure_deno
+from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
     from dimos.robot.assets.model import UsdModel
 
+logger = setup_logger()
+
 # The Deno world dimsim steps, shipped with this package.
 WORLD_DIR = Path(__file__).parent / "world"
 STILL = (0.0,) * 6
-# world.ts's GRAVITY, which pulls along -z.
-WORLD_GRAVITY = (0.0, 0.0, -9.81)
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,12 @@ class PlanarServos:
     # Whether the robot's root body is the one the servos move (else it is the still anchor they move off).
     root_moves: bool
     root_pose: tuple[float, ...]
+    # The body the turn moves (its prim path), and its rotation (x, y, z, w) from the box's, which the world turns about z alone.
+    moving: str
+    tilt: tuple[float, float, float, float]
+    # Its root body's and the slides' bodies (prim paths).
+    root: str
+    slides: tuple[str, str]
 
 
 class DimSimBackend:
@@ -75,14 +82,16 @@ class DimSimBackend:
         *,
         timestep: float,
         speed: float,
-        max_burst_steps: int,
+        max_burst_seconds: float,
+        realtime_cpu_share: float | None = None,
     ) -> None:
         from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
         self._pxr = pxr = load_pxr()
+        self._shapes: tuple[Path, bool] | None = None
         self._timestep = timestep
         self._speed = speed
-        self._max_burst_steps = max_burst_steps
+        self._max_burst_steps = max(1, int(max_burst_seconds / timestep))
         self._stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "a scene", usd.asset_root))
         self._robots = list(simulated)
         robot_ids = [robot.robot_id for robot in self._robots]
@@ -109,6 +118,8 @@ class DimSimBackend:
                 "--quiet",
                 "--allow-read",
                 "--allow-env",
+                # For the real-time scheduling it asks its stepping thread for (libSystem, libc).
+                "--allow-ffi",
                 "--config",
                 str(WORLD_DIR / "deno.json"),
                 str(WORLD_DIR / "world.ts"),
@@ -117,21 +128,27 @@ class DimSimBackend:
             stdout=subprocess.PIPE,
             text=True,
         )
-        self._publish(
-            self._call(
-                {
-                    "op": "init",
-                    "timestep": timestep,
-                    "bodies": bodies,
-                    "meshes": meshes,
-                    "robots": [box for _, box in robots.values()],
-                }
-            )
+        # The links (bodies the turn moves) a sensor rides, which the world reports as entities: each robot's that was asked for.
+        self._links: dict[str, str] = {}
+        built = self._call(
+            {
+                "op": "init",
+                "timestep": timestep,
+                "bodies": bodies,
+                "meshes": meshes,
+                "robots": [box for _, box in robots.values()],
+                # The wall period and share of it the world's thread computes under real-time scheduling; None leaves it normal.
+                "realtime": None
+                if realtime_cpu_share is None
+                else [timestep / speed, realtime_cpu_share],
+            }
         )
-        self._announce()
-        self._started = time.monotonic()
+        logger.info(f"sim2: the dimsim world's stepping thread's scheduling: {built['scheduling']}")
+        self._publish(built)
+        self._announce([float(g) for g in built["gravity"]])
+        # The wall (monotonic) time the next step's world time falls due at.
+        self._next_step_at = time.monotonic() + self.timestep
         self._usd = usd
-        self._shapes: tuple[Path, bool] | None = None
         # The world's shapes for its native sensors, compiled (or read from the cache) off the world's own clock.
         Thread(target=self._write_shapes, name="dimsim shapes", daemon=True).start()
 
@@ -145,22 +162,59 @@ class DimSimBackend:
             return self.world.snapshot()
 
     def frame_on_body(self, frame: str) -> tuple[str, list[float]]:
-        """None: a robot here moves by servos off a still root, so no body state it sends holds a frame on the robot fixed."""
-        raise ValueError(
-            f"dimsim holds no frame fixed on a body it reports, {frame!r} included: its robots move by "
-            "servos off their root; run a sensor that needs one on the mujoco world"
+        """The entity whose body holds tf frame ``frame`` (a prim of a robot) fixed, and where the frame sits on that body (x, y, z, qx, qy, qz, qw): the robot's still root, or the body its turn moves, which the world then reports as an entity of its own. The world moves only the servos' bodies, so every other body of the robot rides the turned one where its USD places it."""
+        pxr = self._pxr
+        robot_id, prim = self._frame_prim(frame)
+        servos = self._servos[robot_id]
+        body = rigid_body(pxr, prim)
+        path = body.GetPath().pathString if body is not None else servos.moving
+        if path in servos.slides:
+            raise ValueError(
+                f"{frame!r} rides a slide of {robot_id!r}'s servos, which no entity reports"
+            )
+        carrier = servos.root if path == servos.root else servos.moving
+        at = pxr.Usd.TimeCode.Default()
+        placed = pxr.UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(at)
+        held = self._stage.GetPrimAtPath(carrier)
+        on_body = _matrix_pose(
+            pxr, placed * pxr.UsdGeom.Xformable(held).ComputeLocalToWorldTransform(at).GetInverse()
         )
+        if carrier == servos.root or servos.root_moves:
+            return robot_id, on_body
+        link = f"{robot_id}/{held.GetName()}"
+        if link in self.world.ids and self._links.get(link) != robot_id:
+            raise ValueError(f"{frame!r} rides {link!r}, which already names another entity")
+        with self._lock:
+            self._links[link] = robot_id
+        return link, on_body
+
+    def _frame_prim(self, frame: str) -> tuple[str, Any]:
+        """The robot and prim a tf frame names: its frames are its prims under its namespace."""
+        owned = {
+            p.GetPath().pathString.lstrip("/"): (robot.robot_id, p)
+            for robot in self._robots
+            for p in self._stage.Traverse()
+            if f"/{robot.robot_id}/" in f"{p.GetPath().pathString}/"
+            and p.IsA(self._pxr.UsdGeom.Xformable)
+        }
+        return owned[resolve(owned, frame)]
+
+    @property
+    def next_step_at(self) -> float:
+        """The monotonic time the next step falls due at, which the stepping loop sleeps until."""
+        return self._next_step_at
 
     def step(self) -> WorldObservations:
-        """Catch the world up to real time (times ``speed``), at most ``max_burst_steps`` at once."""
+        """Take every step that has fallen due (at ``speed``), at most ``max_burst_seconds`` of them at once."""
         self._apply_pending()
-        steps = int(
-            ((time.monotonic() - self._started) * self._speed - self._time) / self._timestep
-        )
-        if steps > self._max_burst_steps:
-            self._started += (steps - self._max_burst_steps) * self._timestep / self._speed
-            steps = self._max_burst_steps
-            # A world that fell behind stamps its frames on wall time again.
+        now = time.monotonic()
+        steps = 0
+        while self._next_step_at <= now and steps < self._max_burst_steps:
+            steps += 1
+            self._next_step_at += self.timestep
+        if self._next_step_at <= now:
+            # Behind by more than a burst: the rest is dropped and the world's time is now again.
+            self._next_step_at = now + self.timestep
             self.world.rebase(self._time + steps * self._timestep)
         if steps < 1:
             return self.frame()
@@ -168,7 +222,7 @@ class DimSimBackend:
 
     def restart_clock(self) -> None:
         """Count real time from now, so the wait before the first step costs no world time."""
-        self._started = time.monotonic() - self._time / self._speed
+        self._next_step_at = time.monotonic() + self.timestep
         self.world.rebase(self._time)
 
     def apply(self, actions: Sequence[Action]) -> None:
@@ -180,7 +234,13 @@ class DimSimBackend:
         from dimos.packages.sim2.modules.mujoco.world_model import scene_shapes
         from dimos.packages.sim2.modules.mujoco.world_shapes import SHAPES
 
-        shapes = scene_shapes(self._usd, self._robots)
+        try:
+            shapes = scene_shapes(self._usd, self._robots)
+        except Exception:
+            logger.exception(
+                "sim2: compiling the dimsim world's shapes failed, so no native sensor reads this world"
+            )
+            return
         with self._frame_lock:
             self._shapes = shapes
             self.world.set("world", SHAPES, str(shapes[0]))
@@ -266,10 +326,10 @@ class DimSimBackend:
         with self._lock:
             self._moved.update(state["entities"])
 
-    def _announce(self) -> None:
+    def _announce(self, gravity: list[float]) -> None:
         """Name every entity once; a listener that missed it asks the world for its ``snapshot()``."""
         world = self.world
-        world.add("world", backend="dimsim", **{GRAVITY: list(WORLD_GRAVITY)})
+        world.add("world", backend="dimsim", **{GRAVITY: gravity})
         for robot in self._robots:
             announced = {} if robot.odom_frame is None else {ODOM_FRAME: robot.odom_frame}
             world.add(robot.robot_id, **{ROBOT: True}, **announced)
@@ -303,11 +363,19 @@ class DimSimBackend:
 
     def _send_robot(self, robot_id: str, servos: PlanarServos, entity: dict[str, Any]) -> None:
         """A robot as the world has it: its root body, and its servos read off where its moving body has got to."""
+        # The moving body is where the box is, turned from it by its tilt.
+        pose = [*entity["pos"], *_multiply(entity["quat"], servos.tilt)]
         if servos.root_moves:
-            pose = [*entity["pos"], *entity["quat"]]
             self._send(robot_id, pose, entity["velocity"], entity["acceleration"])
         else:
             self._send(robot_id, servos.root_pose, STILL, STILL)
+        with self._lock:
+            links = [link for link, owner in self._links.items() if owner == robot_id]
+        for link in links:
+            if link not in self._known:
+                self.world.add(link)
+                self._known.add(link)
+            self._send(link, pose, entity["velocity"], entity["acceleration"])
         cos, sin = math.cos(servos.mount_yaw), math.sin(servos.mount_yaw)
         dx, dy = (entity["pos"][i] - servos.start[i] for i in range(2))
         vx, vy, _vz, _wx, _wy, wz = entity["velocity"]
@@ -380,6 +448,10 @@ class DimSimBackend:
             start_yaw=start_yaw,
             root_moves=root == moving,
             root_pose=_pose(pxr, root),
+            moving=moving.GetPath().pathString,
+            tilt=_matrix_pose(pxr, placed * _yaw_matrix(pxr, start, start_yaw).GetInverse())[3:],  # type: ignore[arg-type]
+            root=root.GetPath().pathString,
+            slides=tuple(_joint_body1(x, y)),  # type: ignore[arg-type]
         )
         box = {
             "id": robot.robot_id,
@@ -392,6 +464,40 @@ class DimSimBackend:
             "planar": root != moving,
         }
         return servos, box
+
+
+def _joint_body1(*joints: Any) -> list[str]:
+    """The bodies the joints move (prim paths)."""
+    return [str(next(iter(j.GetRelationship("physics:body1").GetTargets()), "")) for j in joints]
+
+
+def _yaw_matrix(pxr: Any, position: Sequence[float], yaw: float) -> Any:
+    """A pose turned ``yaw`` about z at ``position``, as the world places a robot's box."""
+    turned = pxr.Gf.Matrix4d().SetRotate(pxr.Gf.Rotation(pxr.Gf.Vec3d(0, 0, 1), math.degrees(yaw)))
+    return turned * pxr.Gf.Matrix4d().SetTranslate(pxr.Gf.Vec3d(*position))
+
+
+def _matrix_pose(pxr: Any, matrix: Any) -> list[float]:
+    """A rigid transform's x, y, z, qx, qy, qz, qw."""
+    placed = pxr.Gf.Transform(matrix)
+    quat = placed.GetRotation().GetQuat()
+    return [
+        *(float(v) for v in placed.GetTranslation()),
+        *(float(v) for v in quat.GetImaginary()),
+        float(quat.GetReal()),
+    ]
+
+
+def _multiply(a: Sequence[float], b: Sequence[float]) -> list[float]:
+    """The rotation ``a`` then ``b`` in ``a``'s frame, both x, y, z, w."""
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ]
 
 
 def _planar_joints(pxr: Any, robot_id: str, prims: Sequence[Any]) -> tuple[Any, Any, Any, Any]:
@@ -442,15 +548,11 @@ def _yaw(pxr: Any, placed: Any) -> float:
 
 
 def _pose(pxr: Any, prim: Any) -> tuple[float, ...]:
-    placed = pxr.Gf.Transform(
-        pxr.UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(pxr.Usd.TimeCode.Default())
-    )
-    quat = placed.GetRotation().GetQuat()
-    imaginary = quat.GetImaginary()
-    return (
-        *(float(v) for v in placed.GetTranslation()),
-        *(float(v) for v in imaginary),
-        float(quat.GetReal()),
+    return tuple(
+        _matrix_pose(
+            pxr,
+            pxr.UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(pxr.Usd.TimeCode.Default()),
+        )
     )
 
 
