@@ -19,7 +19,7 @@ Walks a recorded SQLite dataset and writes an rrd containing:
 - per-lidar:  base_link pose (a moving axis)
 - per detection: marker box in world frame, at the detection timestamp
 
-Throwaway script next to ``map.py``; remove once the apriltag reliability work
+Throwaway script next to ``map_global.py``; remove once the apriltag reliability work
 lands.
 """
 

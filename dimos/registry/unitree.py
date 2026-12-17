@@ -92,4 +92,7 @@ all_modules: dict[str, str] = {
 all_commands: dict[str, str] = {
     "go2tool": "dimos.robot.unitree.subcommands.go2tool",
     "hardware g1": "dimos.robot.unitree.subcommands.hardware.g1",
+    "map global": "dimos.robot.unitree.subcommands.map.global_",
+    "map replay": "dimos.robot.unitree.subcommands.map.replay",
+    "map replay-marker": "dimos.robot.unitree.subcommands.map.replay_marker",
 }

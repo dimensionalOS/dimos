@@ -18,9 +18,9 @@ import rerun as rr
 import typer
 from typer.testing import CliRunner
 
-from dimos.mapping.cli.replay import main
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.robot.unitree.go2.cli.map_replay import main
 
 
 def test_replay_does_not_add_lidar_or_camera_streams(tmp_path: Path) -> None:
