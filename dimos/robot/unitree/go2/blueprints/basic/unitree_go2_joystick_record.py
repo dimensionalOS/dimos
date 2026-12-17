@@ -34,7 +34,6 @@ from dimos.core.global_config import global_config
 from dimos.robot.unitree.go2.blueprints.basic.unitree_go2_basic import rerun_config
 from dimos.robot.unitree.go2.connection import GO2Connection
 from dimos.robot.unitree.keyboard_teleop import JOY_BUTTONS, KeyboardTeleop
-from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
 from dimos.visualization.vis_module import vis_module
 
 _VELOCITY_AXES = ("linear_x", "linear_y", "angular_z")
@@ -117,12 +116,13 @@ record_rerun_config: dict[str, Any] = {
     "memory_limit": _VIEWER_MEMORY_LIMIT,
 }
 
-unitree_go2_joystick_record = (
-    autoconnect(
-        GO2Connection.blueprint(),
-        KeyboardTeleop.blueprint(),
-        vis_module(viewer_backend=global_config.viewer, rerun_config=record_rerun_config),
-    )
-    .disabled_modules(RerunWebSocketServer)
-    .global_config(n_workers=4, robot_model="unitree_go2")
-)
+_viewer = vis_module(viewer_backend=global_config.viewer, rerun_config=record_rerun_config)
+if global_config.viewer == "rerun":
+    # Only the viewer, an optional package, has it. Here the keyboard drives.
+    from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
+
+    _viewer = _viewer.disabled_modules(RerunWebSocketServer)
+
+unitree_go2_joystick_record = autoconnect(
+    GO2Connection.blueprint(), KeyboardTeleop.blueprint(), _viewer
+).global_config(n_workers=4, robot_model="unitree_go2")
