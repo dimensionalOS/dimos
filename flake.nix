@@ -426,9 +426,9 @@
           export UV_PYTHON_DOWNLOADS=never
           # nix's glibc can't find the system's zoneinfo, so a named TZ would fall back to UTC
           export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
-        '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-          # gcc drops an -I of a system dir, so pyaudio's -I/usr/include no longer puts the host's glibc headers before nix's (Ubuntu 26.04: bits/types/once_flag.h)
-          export NIX_CFLAGS_COMPILE="''${NIX_CFLAGS_COMPILE:-} -idirafter /usr/include"
+        '' + pkgs.lib.optionalString (!isCheckout && pkgs.stdenv.hostPlatform.isLinux) ''
+          # uv installs nixpkgs' pyaudio wheel instead of building the sdist, whose setup.py puts the host's /usr/include before nix's glibc headers
+          export UV_FIND_LINKS="${py.python.pkgs.pyaudio.dist}"
         '' + pkgs.lib.optionalString isCheckout ''
           # the editable env imports dimos from this checkout
           export DIMOS_REPO_ROOT="$PROJECT_ROOT"
