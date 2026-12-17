@@ -30,7 +30,6 @@ all_modules: dict[str, str] = {
     "control-coordinator": "dimos.control.coordinator.ControlCoordinator",
     "flow-base-coordinator": "dimos.control.blueprints.mobile.FlowBaseCoordinator",
     "path-following-coordinator": "dimos.control.path_following_coordinator.PathFollowingCoordinator",
-    "teleop-control-coordinator": "dimos.control.teleop_coordinator.TeleopControlCoordinator",
 }
 
 

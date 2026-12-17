@@ -26,6 +26,7 @@ all_modules: dict[str, str] = {
     "manipulation-module": "dimos.manipulation.manipulation_module.ManipulationModule",
     "manipulation-skills": "dimos.manipulation.manipulation_skills.ManipulationSkills",
     "pick-and-place-module": "dimos.manipulation.pick_and_place_module.PickAndPlaceModule",
+    "teleop-control-coordinator": "dimos.control.teleop_coordinator.TeleopControlCoordinator",
     "urdf-manager-point-clearing": "dimos.robot.urdf_manager_point_clearing.UrdfManagerPointClearing",
 }
 
