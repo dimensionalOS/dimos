@@ -19,12 +19,14 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.control.routing import Routing, StreamBinding
 from dimos.control.task import CoordinatorState, JointStateSnapshot
 from dimos.control.tasks.cartesian_ik_task.cartesian_ik_task import (
     CartesianIKTask,
     CartesianIKTaskConfig,
 )
 from dimos.control.tasks.pose_target_ik import PinkPoseTargetSolver
+from dimos.control.tasks.registry import control_task_registry
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -108,3 +110,11 @@ def test_cartesian_clear_reseeds_command_from_feedback(mocker: MockerFixture) ->
     assert task.compute(state) is not None
 
     assert solver.reset.call_count == 1
+
+
+def test_the_registry_has_the_tasks_card() -> None:
+    card = control_task_registry.bindings_for("cartesian_ik")
+    assert card.consumes == (
+        StreamBinding("cartesian_command", "on_cartesian_command", Routing.DIRECT),
+    )
+    assert card.exposes == frozenset({"start"})

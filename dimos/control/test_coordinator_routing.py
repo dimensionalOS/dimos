@@ -40,7 +40,6 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     JointTrajectoryTask,
     JointTrajectoryTaskConfig,
 )
-from dimos.control.teleop_coordinator import TeleopControlCoordinator
 from dimos.core.stream import In
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -68,15 +67,15 @@ class VelocityCapableTask(RecordingTask):
         self.velocity_commands.append((vx, vy, wz, t_now))
 
 
-class G1ShapedVelocityTask(VelocityCapableTask):
-    """Stub carrying g1_groot_wbc's twist surface, registered under its type."""
+class PolicyVelocityTask(VelocityCapableTask):
+    """Stub carrying the twist surface of a walking policy, registered as ``stub_policy``."""
 
     def __init__(self, name: str) -> None:
         super().__init__(name)
         self.twist_msgs: list[Any] = []
 
     def on_twist_command(self, msg: Any, t_now: float) -> None:
-        # Mirrors G1GrootWBCTask: the uniform handler delegates to
+        # As a policy task does: the uniform handler delegates to
         # set_velocity_command.
         self.twist_msgs.append(msg)
         self.set_velocity_command(msg.linear.x, msg.linear.y, msg.angular.z, t_now)
@@ -110,6 +109,7 @@ class PortTap:
 @pytest.fixture
 def make_coordinator(
     mocker,
+    stub_cards,
 ) -> Iterator[Callable[..., tuple[ControlCoordinator, dict[str, PortTap]]]]:
     """Build a coordinator with all input ports tapped; stop all on teardown."""
     mocker.patch("dimos.control.coordinator.TickLoop")
@@ -226,6 +226,10 @@ class DualArmControlCoordinator(ControlCoordinator):
     right_cartesian: In[PoseStamped]
 
 
+class ButtonsCoordinator(ControlCoordinator):
+    teleop_buttons: In[Buttons]
+
+
 class TestPerInstanceCommandRouting:
     """Cartesian/EEF-twist commands address tasks by port, not payload."""
 
@@ -236,13 +240,13 @@ class TestPerInstanceCommandRouting:
             tasks=[
                 TaskConfig(
                     name="cartesian_left",
-                    type="cartesian_ik",
+                    type="stub_pose",
                     joint_names=ARM_JOINTS,
                     stream_bind={"cartesian_command": "left_cartesian"},
                 ),
                 TaskConfig(
                     name="cartesian_right",
-                    type="cartesian_ik",
+                    type="stub_pose",
                     joint_names=ARM_JOINTS,
                     stream_bind={"cartesian_command": "right_cartesian"},
                 ),
@@ -266,7 +270,7 @@ class TestPerInstanceCommandRouting:
         coordinator, taps = make_coordinator(
             coordinator_cls=SingleArmControlCoordinator,
             stub_task_types=True,
-            tasks=[TaskConfig(name="cart", type="cartesian_ik", joint_names=ARM_JOINTS)],
+            tasks=[TaskConfig(name="cart", type="stub_pose", joint_names=ARM_JOINTS)],
         )
         coordinator.start()
 
@@ -283,7 +287,7 @@ class TestPerInstanceCommandRouting:
         coordinator, taps = make_coordinator(
             coordinator_cls=SingleArmControlCoordinator,
             stub_task_types=True,
-            tasks=[TaskConfig(name="cart", type="cartesian_ik", joint_names=ARM_JOINTS)],
+            tasks=[TaskConfig(name="cart", type="stub_pose", joint_names=ARM_JOINTS)],
         )
         coordinator.start()
         warn = mocker.patch.object(coord_mod.logger, "warning")
@@ -300,9 +304,9 @@ class TestPerInstanceCommandRouting:
 class TestButtonsRouting:
     def test_buttons_reach_teleop_task(self, make_coordinator):
         coordinator, taps = make_coordinator(
-            coordinator_cls=TeleopControlCoordinator,
+            coordinator_cls=ButtonsCoordinator,
             stub_task_types=True,
-            tasks=[TaskConfig(name="teleop1", type="teleop_ik", joint_names=ARM_JOINTS)],
+            tasks=[TaskConfig(name="teleop1", type="stub_buttons", joint_names=ARM_JOINTS)],
         )
         coordinator.start()
 
@@ -340,8 +344,8 @@ class TestTwistRouting:
                 )
             ]
         )
-        capable = G1ShapedVelocityTask("capable")
-        coordinator.add_task(capable, task_type="g1_groot_wbc")
+        capable = PolicyVelocityTask("capable")
+        coordinator.add_task(capable, task_type="stub_policy")
         coordinator.start()
         taps["twist_command"].emit(Twist(linear=[1.0, 2.0, 3.0], angular=[4.0, 5.0, 6.0]))
         out = coordinator.get_task("input").compute(
@@ -365,8 +369,8 @@ class TestTwistRouting:
 
     def test_twist_reaches_declaring_task_without_base(self, make_coordinator):
         coordinator, taps = make_coordinator()
-        task = G1ShapedVelocityTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = PolicyVelocityTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
         coordinator.start()
         taps["twist_command"].emit(Twist(linear=[1.0, 2.0, 0.0], angular=[0.0, 0.0, 3.0]))
         assert len(task.velocity_commands) == 1
@@ -377,8 +381,8 @@ class TestTwistCardContract:
 
     def test_card_routed_twist_delivers_raw_msg_to_on_twist_command(self, make_coordinator):
         coordinator, taps = make_coordinator()
-        task = G1ShapedVelocityTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = PolicyVelocityTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
         coordinator.start()
 
         msg = Twist(linear=[1.0, 2.0, 0.0], angular=[0.0, 0.0, 3.0])
@@ -512,9 +516,9 @@ class TestCardRoutingContract:
 
     def test_buttons_skip_card_less_tasks(self, make_coordinator):
         coordinator, taps = make_coordinator(
-            coordinator_cls=TeleopControlCoordinator,
+            coordinator_cls=ButtonsCoordinator,
             stub_task_types=True,
-            tasks=[TaskConfig(name="teleop1", type="teleop_ik", joint_names=ARM_JOINTS)],
+            tasks=[TaskConfig(name="teleop1", type="stub_buttons", joint_names=ARM_JOINTS)],
         )
         cardless = RecordingTask("cardless")
         coordinator.add_task(cardless)

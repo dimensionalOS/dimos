@@ -21,8 +21,10 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.control.coordinator import TaskConfig
+from dimos.control.routing import Routing, StreamBinding
 from dimos.control.task import ControlMode, CoordinatorState, JointStateSnapshot
 from dimos.control.tasks.pose_target_ik import PinkPoseTargetSolver, PoseTargetIKTaskConfig
+from dimos.control.tasks.registry import control_task_registry
 from dimos.control.tasks.teleop_ik_task.teleop_ik_task import (
     OperatorHand,
     TeleopHandBinding,
@@ -491,3 +493,12 @@ def test_direct_pose_uses_standard_coordinator_port_and_shared_deadman(
         assert len(emitted) == 2
     finally:
         coordinator.stop()
+
+
+def test_the_registry_has_the_tasks_card() -> None:
+    card = control_task_registry.bindings_for("teleop_ik")
+    assert card.consumes == (
+        StreamBinding("left_cartesian_command", "on_left_cartesian_command", Routing.DIRECT),
+        StreamBinding("right_cartesian_command", "on_right_cartesian_command", Routing.DIRECT),
+        StreamBinding("teleop_buttons", "on_teleop_buttons", Routing.BROADCAST),
+    )

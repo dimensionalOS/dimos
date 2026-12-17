@@ -30,12 +30,14 @@ import numpy as np
 import pytest
 
 from dimos.control.components import make_humanoid_joints
+from dimos.control.routing import Routing, StreamBinding
 from dimos.control.task import CoordinatorState, JointStateSnapshot, SensorStateSnapshot
 from dimos.control.tasks.g1_groot_wbc_task import g1_groot_wbc_task
 from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
     G1GrootWBCTask,
     G1GrootWBCTaskConfig,
 )
+from dimos.control.tasks.registry import control_task_registry
 from dimos.msgs.geometry_msgs.Twist import Twist
 
 
@@ -327,7 +329,6 @@ def test_factory_resolves_canonical_connection_and_reads_only_its_robots_imu(
 ):
     from dimos.control.connection_source import ConnectionSource
     from dimos.control.coordinator import TaskConfig
-    from dimos.control.tasks.registry import control_task_registry
     from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
         G1WholeBodyConnectionConfig,
     )
@@ -376,4 +377,12 @@ def test_projected_gravity_matches_reference_quaternion_order() -> None:
         G1GrootWBCTask._projected_gravity((c, s, 0.0, 0.0)),
         np.array([0.0, -1.0, 0.0]),
         atol=1e-6,
+    )
+
+
+def test_the_registry_has_the_tasks_card() -> None:
+    card = control_task_registry.bindings_for("g1_groot_wbc")
+    assert card.consumes == (StreamBinding("twist_command", "on_twist_command", Routing.BROADCAST),)
+    assert card.exposes == frozenset(
+        {"arm", "disarm", "set_dry_run", "reset_runtime_state", "start", "state_snapshot"}
     )

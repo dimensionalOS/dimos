@@ -58,6 +58,19 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
 
+#: Task types with a card and no factory, for the stubs of the tests. Poses, arm twists, buttons
+#: and arming belong to tasks of packages above control. ``stub_cards`` in ``conftest.py``
+#: registers them.
+STUB_CARDS: dict[str, dict[str, Any]] = {
+    "stub_pose": {"consumes": {"cartesian_command": ("on_cartesian_command", "direct")}},
+    "stub_ee_twist": {"consumes": {"ee_twist_command": ("on_ee_twist_command", "direct")}},
+    "stub_buttons": {"consumes": {"teleop_buttons": ("on_teleop_buttons", "broadcast")}},
+    "stub_policy": {
+        "consumes": {"twist_command": ("on_twist_command", "broadcast")},
+        "exposes": ["arm", "disarm", "set_dry_run", "reset_runtime_state"],
+    },
+}
+
 
 class RecordingTask(BaseControlTask):
     """Stub task that records every stream handler invocation."""
