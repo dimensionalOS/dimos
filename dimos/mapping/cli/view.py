@@ -21,6 +21,7 @@ from pathlib import Path
 import typer
 
 from dimos.utils.executable import find_executable
+from dimos.visualization.rerun.constants import require_rerun
 
 
 def main(
@@ -43,6 +44,7 @@ def main(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
+    require_rerun("dimos map view")
     import rerun as rr
 
     from dimos.mapping.relocalization.utils import load_premap

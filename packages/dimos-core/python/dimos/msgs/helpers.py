@@ -19,7 +19,7 @@ from functools import lru_cache, wraps
 import importlib
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
-from dimos.visualization.rerun.constants import VIEWER_MISSING
+from dimos.visualization.rerun.constants import missing_viewer
 
 if TYPE_CHECKING:
     from dimos.msgs.protocol import DimosMsg
@@ -41,7 +41,7 @@ def needs_rerun(function: Callable[P, R]) -> Callable[P, R]:
         except ModuleNotFoundError as error:
             if error.name != "rerun":
                 raise
-            raise ImportError(VIEWER_MISSING) from error
+            raise ImportError(f"{function.__qualname__}() needs {missing_viewer()}") from error
 
     return wrapper
 

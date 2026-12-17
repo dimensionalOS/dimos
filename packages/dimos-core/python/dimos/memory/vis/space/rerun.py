@@ -57,7 +57,7 @@ _BASE_TO_OPTICAL = Transform(
 
 def render(space: Space, app_id: str = "space", spawn: bool = True) -> None:
     """Render a Space to a Rerun viewer."""
-    require_rerun()
+    require_rerun("drawing a Space in Rerun")
     import rerun as rr
     import rerun.blueprint as rrb
 

@@ -52,7 +52,7 @@ def vis_module(
 
     match viewer_backend:
         case "rerun":
-            require_rerun()
+            require_rerun("viewer=rerun")
             from dimos.protocol.pubsub.impl.lcmpubsub import LCM
 
             # The viewer is an optional package: core imports it only on this branch.
