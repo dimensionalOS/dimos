@@ -114,6 +114,7 @@ dependencies = [
     "dimos-hardware==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-orchestration==0.1.0",
+    "dimos-perception==0.1.0",
     "dimos-visualization==0.1.0",
     # A member sets the range of a library that it imports too. Such a library is named here
     # without one.
@@ -244,8 +245,9 @@ perception = [
     "moondream",
     "omegaconf>=2.3.0",
     "hydra-core>=1.3.0",
-    "chromadb>=1.0.0",  # spatial-memory vector store (dimos/perception/spatial_*)
-    "tokenizers>=0.21",  # CLIP text tokenizer for the spatial-memory ONNX model
+    # The spatial memory (dimos-perception[spatial-memory])
+    "chromadb",
+    "tokenizers",
     # SigLIP tokenizer (SiglipProcessor) requires SentencePiece; not captured by
     # transformers package metadata for google/siglip-base-patch16-224.
     "sentencepiece>=0.2.0",
@@ -367,11 +369,10 @@ base = [
 
 # All extras except dds and unitree-dds (which require special system setup).
 apriltag = [
-    "reportlab>=4.5.0",
-    # 3D-printable tag plates (--3d). manifold3d is trimesh's boolean engine; it only
-    # arrives transitively via trimesh[easy], which is excluded on linux-aarch64.
-    "trimesh>=4.0.0",
-    "manifold3d>=2.5.0",
+    # dimos apriltag (dimos-perception[apriltag])
+    "reportlab",
+    "trimesh",
+    "manifold3d",
 ]
 
 # USD support for loading robot and scene assets.
@@ -403,8 +404,8 @@ project-deps = [
     "hydra-core>=1.3.0",
     "openai",
     "moondream",
-    "chromadb>=1.0.0",       # spatial-memory tests
-    "tokenizers>=0.21",      # spatial-memory tests
+    "chromadb",              # spatial-memory tests
+    "tokenizers",            # spatial-memory tests
     "xacro",
     "langchain-openai>=1,<2",
     "ollama>=0.6.0",
@@ -575,6 +576,7 @@ dimos-core = { workspace = true }
 dimos-hardware = { workspace = true }
 dimos-mapping = { workspace = true }
 dimos-orchestration = { workspace = true }
+dimos-perception = { workspace = true }
 dimos-visualization = { workspace = true }
 # CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
 # back to PyPI. Linux arm64 takes the CPU builds: PyPI's aarch64 torch wheels are
@@ -756,6 +758,7 @@ mypy_path = [
     "packages/dimos-hardware/python",
     "packages/dimos-mapping/python",
     "packages/dimos-orchestration/python",
+    "packages/dimos-perception/python",
     "packages/dimos-visualization/python",
 ]
 python_version = "3.12"

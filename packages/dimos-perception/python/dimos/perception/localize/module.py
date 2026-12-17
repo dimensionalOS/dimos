@@ -324,7 +324,7 @@ class PerceptionLocalize(Module):
         When set, the window is read from that file instead: ``start`` counts
         from its first or last frame, and only the window is embedded.
 
-        Usage guide: dimos/perception/localize/SKILL.md.
+        Usage guide: packages/dimos-perception/python/dimos/perception/localize/SKILL.md.
         """
         # a recording needs only the models, not the live feed
         if not (self._loaded if recording else self._ready).is_set():

@@ -39,7 +39,7 @@ def supports_tensorrt_build() -> bool:
 
 
 class Depth2DepthCloudConfig(NativeModuleConfig):
-    source_dir: str | None = "dimos/perception/depth2depth_cloud/rust"
+    source_dir: str | None = "packages/dimos-perception/crates/dimos-depth2depth-cloud"
     executable: str = "result/bin/depth2depth_cloud"
     # The default uses the CPU (Metal on a Mac). Supported NVIDIA hosts select TensorRT.
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-depth2depth-cloud"

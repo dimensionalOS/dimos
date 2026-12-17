@@ -134,5 +134,5 @@ disabling distance estimation (`enable_distance_estimation=False`).
 
 ```bash
 # Unit tests (mocked VLMs, no API key needed)
-DISPLAY=:99 python -m pytest dimos/perception/experimental/temporal_memory/test_temporal_memory_module.py -v -c /dev/null
+DISPLAY=:99 python -m pytest packages/dimos-perception/python/dimos/perception/experimental/temporal_memory/test_temporal_memory_module.py -v -c /dev/null
 ```
