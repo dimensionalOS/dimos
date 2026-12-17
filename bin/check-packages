@@ -60,15 +60,28 @@ BRINGS = {"dimos-visualization": {"rerun-sdk", "dimos-viewer"}}
 IMPORT_TIMEOUT = 120
 # os._exit: nothing that runs at exit may print after the reason.
 IMPORT_MODULE = """
-import importlib, os, sys
+import importlib, os, sys, sysconfig
+
+# A module can put the packages of the system on sys.path, as the GStreamer camera does to
+# find gi. This environment does not hold them, so every import drops such a folder again.
+PATH = list(sys.path)
+INSIDE = tuple(
+    os.path.join(sysconfig.get_path(name), "")
+    for name in ("stdlib", "platstdlib", "purelib", "platlib")
+)
+
+class OnlyThisEnvironment:
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        sys.path[:] = [entry for entry in sys.path if entry in PATH or entry.startswith(INSIDE)]
+
+sys.meta_path.insert(0, OnlyThisEnvironment)
 try:
     importlib.import_module(sys.argv[1])
-except ImportError as error:
+except ModuleNotFoundError as error:
     if error.name is None:
         raise
-    # The system can have a library for its own Python alone, such as gi. It is missing here.
-    why = "" if isinstance(error, ModuleNotFoundError) else f" ({error})"
-    print(f"misses {error.name}{why}", file=sys.stderr, flush=True)
+    print(f"misses {error.name}", file=sys.stderr, flush=True)
     os._exit(1)
 """
 INSTALLED = """
@@ -197,7 +210,7 @@ def import_errors(
     errors = [
         f"{module}: {reason}"
         for module, reason in sorted(failures.items())
-        if module not in optional or reason.split(" (")[0] != f"misses {optional[module]}"
+        if module not in optional or reason != f"misses {optional[module]}"
     ]
     for module in sorted(optional.keys() - failures.keys()):
         problem = "it imports" if module in modules else "it is not in the wheel"
