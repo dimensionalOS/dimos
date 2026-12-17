@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
-from threading import Event, RLock, Thread
+from threading import Event, Lock, RLock, Thread
 import time
 from typing import Any, Protocol, TypeVar, cast
 
@@ -821,3 +821,42 @@ class SimSensor(SimHardware):
         if not world.frame:
             raise RuntimeError(f"{self.frame_id} stopped before the world sent a frame")
         return layer_file(self.world.get_world_usd(), "world")
+
+
+class LatestPublisher:
+    """Publishes on its own thread; frames offered while one is in flight merge into the next."""
+
+    def __init__(self, publish: Any) -> None:
+        self._publish = publish
+        self._pending: WorldObservations | None = None
+        self._lock = Lock()
+        self._wake = Event()
+        self._closed = False
+        self._thread = Thread(target=self._loop, name="world_observations", daemon=True)
+        self._thread.start()
+
+    def offer(self, frame: WorldObservations) -> None:
+        # A frame carries only what changed, so a later one cannot stand in for it.
+        with self._lock:
+            self._pending = frame if self._pending is None else merged(self._pending, frame)
+            self._wake.set()
+
+    def close(self) -> None:
+        self._closed = True
+        self._wake.set()
+        self._thread.join()
+
+    def _loop(self) -> None:
+        while True:
+            self._wake.wait()
+            with self._lock:
+                self._wake.clear()
+                frame, self._pending = self._pending, None
+            if self._closed:
+                return
+            if frame is None:
+                continue
+            try:
+                self._publish(frame)
+            except Exception:
+                logger.exception("sim2: publishing a frame failed")

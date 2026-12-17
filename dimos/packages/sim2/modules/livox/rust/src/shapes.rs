@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The world's shapes file (dimos.packages.sim2.modules.mujoco.world_shapes): the compiled world's bodies, joints, sites, geoms and meshes, read once.
+//! The world's shapes file (dimos.packages.sim2.modules.view_sensor.world_shapes): the compiled world's bodies, joints, sites, geoms and meshes, read once.
 
 use std::collections::BTreeMap;
 use std::path::Path;

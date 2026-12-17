@@ -11,26 +11,19 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""A simulated Rockchip H.264 camera: the real RockchipH264Camera module's H.264 stream and camera_info, drawn from the simulated world by the native sim2_h264_camera (sim2's camera crate) and encoded as a hardware encoder streams."""
+"""A simulated Rockchip H.264 camera: the real RockchipH264Camera module's H.264 stream and camera_info, drawn from the simulated world by sim2's H264CameraSim with the real camera's settings."""
 
-import math
-from typing import Any
+from pydantic import Field, model_validator
 
-from pydantic import Field
-
-from dimos.core.stream import Out
-from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
-from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.packages.m20.modules.rockchip_h264.frames import CAMERA_FRAMES, CAMERA_USD_PATH
 from dimos.packages.m20.modules.rockchip_h264.module import RockchipH264CameraConfig
-from dimos.packages.sim2.modules.camera.native import NativeCamera, NativeCameraConfig
+from dimos.packages.sim2.modules.camera.h264 import H264CameraSim, H264CameraSimConfig
 from dimos.robot.assets.model import UsdModel
 
 _REAL = RockchipH264CameraConfig.model_fields
 
 
-class RockchipH264CameraSimConfig(NativeCameraConfig):
-    executable: str = "result/bin/sim2_h264_camera"
+class RockchipH264CameraSimConfig(H264CameraSimConfig):
     # The camera's housing and optical frame, centered on its mount.
     usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(CAMERA_USD_PATH))
     # The optical frame (z forward, x right, y down), which the stream and camera_info are in: named as the real module names it.
@@ -43,24 +36,16 @@ class RockchipH264CameraSimConfig(NativeCameraConfig):
     gop: int = _REAL["gop"].default
     focal_length_px: float = _REAL["focal_length_px"].default
     focal_length_width_px: int = _REAL["focal_length_width_px"].default
+    focal_px: float = 0.0
 
-    @property
-    def focal_px(self) -> float:
-        """The lens's focal length at this stream's width, as the real module scales it."""
-        return self.focal_length_px * self.width / self.focal_length_width_px
-
-    def to_config_dict(self) -> dict[str, Any]:
-        fovy = math.degrees(2 * math.atan(self.height / 2 / self.focal_px))
-        return {
-            "camera": self.camera(self.width, self.height, fovy, self.fps),
-            "bitrate_bps": self.bitrate_bps,
-            "gop": self.gop,
-        }
+    @model_validator(mode="after")
+    def _focal_at_this_width(self) -> "RockchipH264CameraSimConfig":
+        # The lens's focal length at this stream's width, as the real module scales it.
+        self.focal_px = self.focal_length_px * self.width / self.focal_length_width_px
+        return self
 
 
-class RockchipH264CameraSim(NativeCamera):
+class RockchipH264CameraSim(H264CameraSim):
     """The camera on its mount, each frame encoded to H.264 (Annex-B) and sent with its camera_info, as the real camera sends them."""
 
     config: RockchipH264CameraSimConfig
-    video: Out[CompressedVideo]
-    camera_info: Out[CameraInfo]

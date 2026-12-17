@@ -16,7 +16,7 @@
 
 use dimos_module::lcm_msgs::sensor_msgs::{CameraInfo, Image};
 use dimos_module::{native_config, rpc_methods, Frames, Input, Module, Output, RpcInbox};
-use sim2_world_mirror::lcm_msgs::world_msgs::WorldObservations;
+use dimos_sim2::lcm_msgs::world_msgs::WorldObservations;
 use tokio::runtime::Handle;
 
 use crate::camera::{film, header, lens, locked, Camera, Shared};

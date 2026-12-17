@@ -21,11 +21,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use dimos_module::lcm_msgs::sensor_msgs::{Imu, PointCloud2};
 use dimos_module::nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use dimos_module::{native_config, rpc_methods, Frames, Input, Module, Output, RpcInbox};
+use dimos_sim2::lcm_msgs::world_msgs::WorldObservations;
+use dimos_sim2::WorldMirror;
 use serde::{Deserialize, Serialize};
 use sim2_ray_scene::lidar::{Lidar, Returns};
 use sim2_ray_scene::pattern::Pattern;
-use sim2_world_mirror::lcm_msgs::world_msgs::WorldObservations;
-use sim2_world_mirror::WorldMirror;
 use tokio::runtime::Handle;
 
 use crate::clock::{OnTime, Ticks};

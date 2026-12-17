@@ -1,17 +1,17 @@
 {
   "nodes": {
-    "dimos-sim2-protocols": {
+    "dimos-sim2": {
       "inputs": {
         "lib": [
           "lib"
         ]
       },
       "locked": {
-        "path": "../../protocols",
+        "path": "../..",
         "type": "path"
       },
       "original": {
-        "path": "../../protocols",
+        "path": "../..",
         "type": "path"
       },
       "parent": []
@@ -111,7 +111,7 @@
     },
     "root": {
       "inputs": {
-        "dimos-sim2-protocols": "dimos-sim2-protocols",
+        "dimos-sim2": "dimos-sim2",
         "lib": "lib"
       }
     },

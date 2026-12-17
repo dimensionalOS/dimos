@@ -12,18 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! RockchipH264CameraSim's native twin: the camera on its mount, each frame encoded to H.264 (Annex-B, no B-frames, each packet the frame just drawn) and sent with its camera_info, as the real camera sends them.
+//! H264CameraSim's native twin: the camera on its mount, each frame encoded to H.264 (Annex-B, no B-frames, each packet the frame just drawn) and sent with its camera_info, as the real camera sends them.
 
 use dimos_module::lcm_msgs::builtin_interfaces::Time;
 use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
 use dimos_module::lcm_msgs::sensor_msgs::CameraInfo;
 use dimos_module::{native_config, rpc_methods, Frames, Input, Module, Output, RpcInbox};
+use dimos_sim2::lcm_msgs::world_msgs::WorldObservations;
 use openh264::encoder::{
     BitRate, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, RateControlMode,
 };
 use openh264::formats::{RgbSliceU8, YUVBuffer};
 use openh264::OpenH264API;
-use sim2_world_mirror::lcm_msgs::world_msgs::WorldObservations;
 use tokio::runtime::Handle;
 
 use crate::camera::{film, header, lens, locked, Camera, Shared};

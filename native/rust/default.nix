@@ -48,8 +48,9 @@ let
       name = (builtins.fromTOML (builtins.readFile (dir + "/Cargo.toml"))).package.name;
       # A crate under a vendor folder is third-party code: built, never linted or tested.
       vendored = builtins.elem "vendor" (lib.splitString "/" path);
-      # The PyO3 bindings are maturin builds for the interpreter uv resolves, so none is built here.
-      python = builtins.pathExists (dir + "/pyproject.toml");
+      # The PyO3 bindings are maturin builds for the interpreter uv resolves, so none is built here (a package's own crate sits beside its setuptools pyproject.toml).
+      python = builtins.pathExists (dir + "/pyproject.toml")
+        && ((builtins.fromTOML (builtins.readFile (dir + "/pyproject.toml"))).build-system.build-backend or null) == "maturin";
       specifics =
         if builtins.pathExists (dir + "/crate.nix") then
           import (dir + "/crate.nix") {

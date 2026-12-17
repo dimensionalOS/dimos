@@ -29,7 +29,7 @@ imu = "sensor_msgs.Imu"
 
 [package.metadata.dimos.module.sim2_imu_angles]
 path = "sim2_imu::module::SimImuAngles"
-python = "dimos.packages.m20.modules.yesense.sim:M20YesenseImuSim"
+python = "dimos.packages.sim2.modules.imu.module:SimImuAngles"
 
 [package.metadata.dimos.module.sim2_imu_angles.inputs]
 world_observations = "world_msgs.WorldObservations"
@@ -42,7 +42,7 @@ imu_rpy = "geometry_msgs.Vector3"
 ciborium = "0.2"
 dimos-hardware-loader = { workspace = true }
 dimos-module = { workspace = true }
-dimos-sim2-world-mirror = { version = "=0.1.0", path = "../../world_mirror/rust" }
+dimos-sim2 = { version = "=0.1.0", path = "../../.." }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 tracing = { workspace = true }

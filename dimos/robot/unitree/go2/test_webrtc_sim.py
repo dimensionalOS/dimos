@@ -30,12 +30,12 @@ pytest.importorskip("mujoco._usd")
 pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
-from dimos.packages.sim2.modules.mujoco.module import MujocoSimConfig
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.scene import scene_usd
 from dimos.packages.sim2.protocols.scenes import LOGISTICS
 from dimos.packages.sim2.protocols.sim import JointCommand, SimulatedRobot, compose_usds
+from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
+from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSimConfig
 from dimos.robot.unitree.go2 import webrtc_sim
 from dimos.robot.unitree.go2.body_sim import GO2_BODY as BODY
 from dimos.robot.unitree.go2.webrtc_sim import SERVOS, Go2WebRtcSim, Go2WebRtcSimConfig

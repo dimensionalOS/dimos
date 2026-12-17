@@ -17,7 +17,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use sim2_world_mirror::{Entity, WorldMirror, WORLD};
+use dimos_sim2::{Entity, WorldMirror, WORLD};
 
 use crate::math::{
     add, axis_angle2quat, conjugate, mat2quat, mul_mat_vec, mul_quat, normalize4, quat2mat,

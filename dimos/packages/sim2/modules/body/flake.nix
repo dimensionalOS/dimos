@@ -3,13 +3,13 @@
 
   inputs = {
     lib.url = "path:../../../nix";
-    dimos-sim2-protocols.url = "path:../../protocols";
-    dimos-sim2-protocols.inputs.lib.follows = "lib";
+    dimos-sim2.url = "path:../..";
+    dimos-sim2.inputs.lib.follows = "lib";
   };
 
-  outputs = { lib, dimos-sim2-protocols, ... }: lib.lib.package {
+  outputs = { lib, dimos-sim2, ... }: lib.lib.package {
     src = ./.;
     path = "sim2/modules/body";
-    siblings = [ dimos-sim2-protocols ];
+    siblings = [ dimos-sim2 ];
   };
 }

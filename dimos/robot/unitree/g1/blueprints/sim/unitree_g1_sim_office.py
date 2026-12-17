@@ -18,9 +18,9 @@
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.packages.sim2.modules.camera.module import SimCamera
 from dimos.packages.sim2.modules.livox.module import LivoxSim
-from dimos.packages.sim2.modules.mujoco.module import MujocoSim
 from dimos.packages.sim2.protocols.scenes import Office555
 from dimos.packages.sim2.protocols.sim import on_mount, sim
+from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
 

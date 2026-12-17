@@ -1289,6 +1289,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-m20"
+version = "0.1.0"
+
+[[package]]
 name = "dimos-m20-airy"
 version = "0.1.0"
 dependencies = [
@@ -1525,6 +1529,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-sim2"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "dimos-module",
+ "tracing",
+]
+
+[[package]]
 name = "dimos-sim2-camera"
 version = "0.1.0"
 dependencies = [
@@ -1532,8 +1545,8 @@ dependencies = [
  "ciborium",
  "dimos-hardware-loader",
  "dimos-module",
+ "dimos-sim2",
  "dimos-sim2-livox",
- "dimos-sim2-world-mirror",
  "glam 0.30.10",
  "image",
  "openh264",
@@ -1556,7 +1569,7 @@ dependencies = [
  "ciborium",
  "dimos-hardware-loader",
  "dimos-module",
- "dimos-sim2-world-mirror",
+ "dimos-sim2",
  "serde",
  "tokio",
  "tracing",
@@ -1570,8 +1583,8 @@ dependencies = [
  "ciborium",
  "dimos-hardware-loader",
  "dimos-module",
+ "dimos-sim2",
  "dimos-sim2-livox",
- "dimos-sim2-world-mirror",
  "serde",
  "tokio",
  "tracing",
@@ -1585,8 +1598,8 @@ dependencies = [
  "ciborium",
  "dimos-hardware-loader",
  "dimos-module",
+ "dimos-sim2",
  "dimos-sim2-ray-scene",
- "dimos-sim2-world-mirror",
  "serde",
  "serde_json",
  "tokio",
@@ -1603,15 +1616,6 @@ dependencies = [
  "pyo3-build-config",
  "rand 0.9.5",
  "rand_distr 0.5.1",
-]
-
-[[package]]
-name = "dimos-sim2-world-mirror"
-version = "0.1.0"
-dependencies = [
- "ciborium",
- "dimos-module",
- "tracing",
 ]
 
 [[package]]

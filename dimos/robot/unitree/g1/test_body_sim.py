@@ -31,8 +31,6 @@ from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
 )
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
-from dimos.packages.sim2.modules.mujoco.module import MujocoSimConfig
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.sim import (
     JointCommand,
@@ -41,6 +39,8 @@ from dimos.packages.sim2.protocols.sim import (
     fetched_usd,
     read_actions,
 )
+from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
+from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSimConfig
 from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_FRAME, G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.utils.usd_utils.frames import applies_api

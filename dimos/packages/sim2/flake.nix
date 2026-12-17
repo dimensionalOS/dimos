@@ -3,41 +3,14 @@
 
   inputs = {
     lib.url = "path:../nix";
-    dimos-sim2-protocols.url = "path:./protocols";
-    dimos-sim2-view-sensor.url = "path:./modules/view_sensor";
-    dimos-sim2-mujoco.url = "path:./modules/mujoco";
-    dimos-sim2-dimsim.url = "path:./modules/dimsim";
-    dimos-sim2-body.url = "path:./modules/body";
-    dimos-sim2-camera.url = "path:./modules/camera";
-    dimos-sim2-imu.url = "path:./modules/imu";
-    dimos-sim2-livox.url = "path:./modules/livox";
-    dimos-sim2-l1.url = "path:./modules/l1";
-    dimos-sim2-sim-slam.url = "path:./modules/sim_slam";
-    dimos-sim2-protocols.inputs.lib.follows = "lib";
-    dimos-sim2-view-sensor.inputs.lib.follows = "lib";
-    dimos-sim2-view-sensor.inputs.dimos-sim2-protocols.follows = "dimos-sim2-protocols";
-    dimos-sim2-mujoco.inputs.lib.follows = "lib";
-    dimos-sim2-mujoco.inputs.dimos-sim2-protocols.follows = "dimos-sim2-protocols";
-    dimos-sim2-mujoco.inputs.dimos-sim2-view-sensor.follows = "dimos-sim2-view-sensor";
-    dimos-sim2-dimsim.inputs.lib.follows = "lib";
-    dimos-sim2-dimsim.inputs.dimos-sim2-protocols.follows = "dimos-sim2-protocols";
-    dimos-sim2-body.inputs.lib.follows = "lib";
-    dimos-sim2-body.inputs.dimos-sim2-protocols.follows = "dimos-sim2-protocols";
-    dimos-sim2-camera.inputs.lib.follows = "lib";
-    dimos-sim2-camera.inputs.dimos-sim2-view-sensor.follows = "dimos-sim2-view-sensor";
-    dimos-sim2-imu.inputs.lib.follows = "lib";
-    dimos-sim2-imu.inputs.dimos-sim2-protocols.follows = "dimos-sim2-protocols";
-    dimos-sim2-livox.inputs.lib.follows = "lib";
-    dimos-sim2-livox.inputs.dimos-sim2-view-sensor.follows = "dimos-sim2-view-sensor";
-    dimos-sim2-l1.inputs.lib.follows = "lib";
-    dimos-sim2-l1.inputs.dimos-sim2-view-sensor.follows = "dimos-sim2-view-sensor";
-    dimos-sim2-sim-slam.inputs.lib.follows = "lib";
   };
 
-  outputs = { lib, dimos-sim2-protocols, dimos-sim2-view-sensor, dimos-sim2-mujoco, dimos-sim2-dimsim, dimos-sim2-body, dimos-sim2-camera, dimos-sim2-imu, dimos-sim2-livox, dimos-sim2-l1, dimos-sim2-sim-slam, ... }: lib.lib.package {
+  outputs = { lib, ... }: lib.lib.package {
     src = ./.;
     path = "sim2";
-    siblings = [ dimos-sim2-protocols dimos-sim2-view-sensor dimos-sim2-mujoco dimos-sim2-dimsim dimos-sim2-body dimos-sim2-camera dimos-sim2-imu dimos-sim2-livox dimos-sim2-l1 dimos-sim2-sim-slam ];
-    children = [ dimos-sim2-body dimos-sim2-camera dimos-sim2-dimsim dimos-sim2-imu dimos-sim2-l1 dimos-sim2-livox dimos-sim2-mujoco dimos-sim2-sim-slam dimos-sim2-view-sensor dimos-sim2-protocols ];
+    # its world_msgs, which lcm-loader loads
+    messages = [ "messages/world_msgs" ];
+    # its scene files, which its scenes load
+    data = [ "environments" ];
   };
 }

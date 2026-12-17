@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use ciborium::Value;
 use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
 use dimos_module::{native_config, rpc_methods, Frames, Input, Module, Output, RpcInbox};
-use sim2_world_mirror::lcm_msgs::world_msgs::WorldObservations;
-use sim2_world_mirror::WorldMirror;
+use dimos_sim2::lcm_msgs::world_msgs::WorldObservations;
+use dimos_sim2::WorldMirror;
 use tokio::runtime::Handle;
 
 use crate::numpy_random::NumpyRandom;

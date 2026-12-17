@@ -23,6 +23,7 @@ from pydantic import model_validator
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import Out
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.packages.sim2.protocols.sim import SimSensor, SimSensorConfig
 from dimos.robot.assets.model import UsdModel
@@ -78,3 +79,15 @@ class SimImu(NativeModule, SimSensor):
             self.ride(self.world.snapshot(), entity, frame_on_body, self.frame_id)
         except Exception:
             logger.exception(f"{self.frame_id}: the IMU could not be mounted on the world")
+
+
+class SimImuAnglesConfig(SimImuConfig):
+    # The twin that also writes its orientation as roll, pitch, yaw.
+    executable: str = "result/bin/sim2_imu_angles"
+
+
+class SimImuAngles(SimImu):
+    """An IMU that also writes its orientation as the roll, pitch, yaw (deg, extrinsic x, y, z) some real IMUs write."""
+
+    config: SimImuAnglesConfig
+    imu_rpy: Out[Vector3]

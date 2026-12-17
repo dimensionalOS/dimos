@@ -23,8 +23,8 @@ use dimos_module::lcm_msgs::geometry_msgs;
 use dimos_module::lcm_msgs::sensor_msgs::Imu;
 use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion, Vector3};
-use sim2_world_mirror::lcm_msgs::world_msgs::WorldObservations;
-use sim2_world_mirror::WorldMirror;
+use dimos_sim2::lcm_msgs::world_msgs::WorldObservations;
+use dimos_sim2::WorldMirror;
 use tokio::time::{interval, MissedTickBehavior};
 use tracing::warn;
 
@@ -152,8 +152,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim2_world_mirror::lcm_msgs::world_msgs::{BodyState, CborKeyValue};
-    use sim2_world_mirror::{GRAVITY, WORLD};
+    use dimos_sim2::lcm_msgs::world_msgs::{BodyState, CborKeyValue};
+    use dimos_sim2::{GRAVITY, WORLD};
 
     fn text(s: &str) -> Value {
         Value::Text(s.into())

@@ -455,7 +455,9 @@ tests = [
     # The M20's and the simulator's own distributions, their blueprints found through their entry points.
     "dimos-m20",
     "dimos-sim2",
-    # sim2's world_msgs import it (dimos-sim2-protocols depends on it); declared here for deptry.
+    "dimos-sim2-dimsim",
+    "dimos-sim2-l1",
+    # sim2's world_msgs import it (dimos-sim2 depends on it); declared here for deptry.
     "lcm-loader>=0.2.0",
     "dimos-cdrgen==0.1.0",
     "build>=1.2.2",
@@ -612,7 +614,7 @@ override-dependencies = [
 ]
 
 [tool.uv.workspace]
-# Distributions of their own that live in this tree: each package, and each module and protocol folder in it, has its own pyproject.toml.
+# Distributions of their own that live in this tree: each package has one pyproject.toml, and a module folder in it may have its own.
 # uv workspaces do not nest, so every one is listed here, at any depth.
 members = [
     "dimos/packages/m20",
@@ -620,11 +622,10 @@ members = [
     "dimos/packages/m20/modules/yesense",
     "dimos/packages/m20/modules/rockchip_h264",
     "dimos/packages/sim2",
-    "dimos/packages/sim2/protocols",
     "dimos/packages/sim2/modules/*",
+    "dimos/packages/sim2_mujoco",
+    "dimos/packages/sim2_dimsim",
 ]
-# A rust crate only, no Python distribution.
-exclude = ["dimos/packages/sim2/modules/world_mirror"]
 
 [tool.uv.sources]
 # Workspace members name no sources of their own (uv reads one nested in another package as standalone), so every one is here, dimos too.
@@ -642,7 +643,6 @@ dimos-sim2-livox = { workspace = true }
 dimos-sim2-mujoco = { workspace = true }
 dimos-sim2-sim-slam = { workspace = true }
 dimos-sim2-view-sensor = { workspace = true }
-dimos-sim2-protocols = { workspace = true }
 dimos-sim2 = { workspace = true }
 # CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
 # back to PyPI. Linux arm64 takes the CPU builds: PyPI's aarch64 torch wheels are
