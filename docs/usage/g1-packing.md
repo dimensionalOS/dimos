@@ -2,18 +2,17 @@
 
 The G1 starts at a floor mark. A thin blue tote on the first worktop contains five upright pumps. A square pump is beside it. One hand inserts the loose pump. Both hands pinch the rim and carry the six bottles across the aisle, turn, set down and retract. The public example creates the station from primitives. It needs no phone video or private map.
 
-There are two **simulation** workflows. Practice steps a local plant on a virtual clock. [Running a frozen program](#run-a-frozen-program-in-the-g1-blueprint) uses the normal G1 blueprint with independent Sim2, camera, tracking and control workers. Both use the same packing actions, Holosoma tracker and Dex1 grippers. Packing refuses a physical controller.
+Practice runs a local Sim2 plant on a virtual clock. SONIC and Anchor receive the same measured observations, program stages and Dex1 grasp commands. Each controller owns its planner, reference format, inference and gains. The [live simulation blueprint](#run-a-frozen-program-in-the-g1-blueprint) uses SONIC with independent Sim2, camera, tracking and control workers. Both workflows are simulation only.
 
 ## Run the public example
 
-Use a clean checkout of this revision and the locked [Holosoma](holosoma.md) dependencies. The example uses the released GlobalMocap checkpoint. Follow the asset and license instructions there. The first setup needs model downloads. CPU inference, software RGB-D and a local MuJoCo OpenGL context are sufficient on the tested Apple Silicon configuration.
+Use the locked environment from the same revision as the installed DimOS wheel. The initial setup downloads models. The example uses CPU inference, software RGB-D and a local MuJoCo OpenGL context.
 
 ```bash
-uv sync --locked --extra g1-holosoma --extra real2sim --no-default-groups
+uv sync --locked --no-editable --python 3.12 --extra real2sim --extra control --extra unitree --extra unitree-dds --extra cpu
 source .venv/bin/activate
-dimos-holosoma-models --variant global_mocap
-dimos-sonic-models --planner-only
-python -m dimos.control.holosoma.preflight
+dimos-sonic-models --skip-motions
+dimos-sonic-models --check --skip-motions
 
 root="$(mktemp -d)"
 python examples/demo_g1_packing.py "$root/fixture"
@@ -29,9 +28,25 @@ Run each practice session in a dedicated process. The stepped evaluator supplies
 
 The fixture directory holds `room.usda`, `map.npy` and `plan.json`. The plan uses local absolute paths. Retain all three files. The body model and recordings referenced by each result live in the DimOS state directory. Keep several GB of local disk available. A closed run can be archived with `archive_evidence`. The binary model, recording and textures can reveal the layout of a private station.
 
+### Compare controllers
+
+Build the optional [Anchor CPU runtime](../../examples/g1_anchor/README.md) on Apple Silicon after reviewing the upstream license terms. Keep the models and executables outside the wheel. Use the same plan, plant and budget in two independent sessions.
+
+```bash
+export DIMOS_ANCHOR_RUNTIME="$HOME/.cache/dimos/anchor1"
+dimos autoresearch practice "$root/anchor" \
+  --suite dimos.evals.suites.g1_anchor_packing --plan "$root/fixture/plan.json" \
+  --revision "$(git rev-parse HEAD)" --lockfile "$PWD/uv.lock" \
+  --candidates 3 --seconds 1500 --cpu-seconds 3000 --minimum-gain 0.1
+```
+
+The Anchor suite binds that runtime to both the proposer and the evaluator. Each artifact identifies its controller, model digests and command contract. Pass the same directory as `anchor_runtime=Path(...)` when reopening an Anchor candidate or replaying raw observations. The physics replay uses recorded motor commands and the plant.
+
+Compare corresponding case IDs. Report bottle insertion, two-hand lift, loaded walking and set-down separately. Count an interrupted or failed grasp in the whole-task denominator. The loaded walking metrics only describe intervals with the tote airborne. Two practice sessions measure the effect of the complete controllers including any learned program differences. To isolate a controller change, freeze the same numerical program for both and change only its variant and matching runtime.
+
 ### Interpret the comparison
 
-Two development layouts and one reserved pair exercise the workflow. One pair cannot establish a population gain. In the initial installed test on macOS, the centered grip scored 0/2 in development, including a delivery with support from a hand housing. The revised grip scored 2/2. It won the one reserved pair. DimOS reported **inconclusive** and refused skill export. The session recorded six attempts. A different checkpoint, machine or package version requires a fresh measurement.
+The public plan uses two development layouts and one reserved pair. One pair cannot establish a population gain. Read the actual paired result and the independent contact report before drawing conclusions. A different checkpoint, machine or package version requires a fresh measurement.
 
 Read `candidates/NN/results.json` and `candidates/NN/trials/*/attempt.json`. An exception, a blocked action, failed contact and failed verification have different meanings. See [workspace practice](g1-workspace.md) for controlled recovery, regrading and export. Repeating the same practice command first checks recorded evidence. Use a new sealed session after changing the implementation, metric, physical setup or sampling distribution.
 
@@ -50,7 +65,8 @@ Use a fresh plan and session for a different objective. For example, run the pre
 | `dimos.evals.suites.g1_packing` | Validate a fixed plan. Propose a constrained program change from verified development evidence. Keep already solved cases. |
 | `dimos.robot.unitree.g1.tote_artifact` | Bind the typed program, model, contract, software revision and lock to a portable candidate. Loading a bundle cannot execute submitted Python. |
 | `PackingSubject`, `ContextualSkills` and the orchestrator | Discover the available actions, run `load` then `deliver`, and retain separate receipts. The subject can use only an isolated `PackingEnvironment`. |
-| `PackingActions`, `PackingProgram` and `G1HolosomaTask` | Authorize one action at a time, convert feedback into 50 Hz wrist, torso and ankle references, and run the existing tracker and motor coordinator. |
+| `PackingActions`, `PackingProgram` and `PackingControl` | Authorize one action at a time and convert feedback into 50 Hz hand targets and a base velocity. |
+| `SonicPackingTask` or `AnchorPackingTask` | Encode the targets as SONIC upper-body joint references or Anchor five-point windows and run the selected whole-body controller. |
 | `PackingEnvironment` and `PackingAudit` | Reset the physical world once, gather independent contact and pose measurements, check the issued drives and replay the recorded plant. |
 
 The recipe starts at a centered pinch. Evidence of non-pad support or inadequate pad load selects a small change in pinch offset, yaw and roll. A previously observed coupling adds 10 mm of lateral placement correction to the first such proposal. With the drive requirement enabled, evidence of high tracking demand can select a compact 18-step gait with a measured-state gravity term. This is a second hand-authored prior. For supported deliveries with a systematic landing error, the recipe estimates the coordinate-wise median signed error from development trials and subtracts it from the placement bias. A single update is limited to 10 mm per axis and the resulting bias to 16 mm. The independent physical audit uses simulator truth. The policy sees measured inputs only. It can stop without proposing. The checkpoint, sensed inputs, environment and score stay fixed. This is feedback-driven program improvement with a hand-authored search prior. It makes no claim of neural training.
@@ -193,7 +209,7 @@ config = {
 
 ```bash
 dimos --simulation mujoco --transport zenoh --viewer none run unitree-g1-sonic-wbc \
-  --choice backend=mujoco --choice scene=packing --choice policy=holosoma_global_mocap \
+  --choice backend=mujoco --choice scene=packing --choice policy=sonic \
   --choice recording=off --config "$PWD/sim.json"
 ```
 

@@ -48,7 +48,7 @@ def case(name: str, config: PackingConfig) -> EvalCase:
         "set it down on the receiving bench and withdraw.",
         environment=PackingEnvironment(**config.model_dump()),
         grade=grade_packing,
-        tags=frozenset({"g1", "packing", "sonic_v1_1", name}),
+        tags=frozenset({"g1", "packing", name}),
         timeout_s=250,
     )
 
@@ -490,8 +490,16 @@ def _next_probe(history: Sequence[_Probe]) -> PackingCandidate | None:
     return None
 
 
-def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> Proposal | None:
+def propose(
+    history: tuple[Development, ...],
+    revision: str,
+    lockfile: Path,
+    *,
+    anchor_runtime: Path | None = None,
+) -> Proposal | None:
     candidate = baseline()
+    if anchor_runtime is not None:
+        candidate = candidate.model_copy(update={"variant": "anchor_1_release_v0"})
     seen = set()
     measurements = []
     batch: list[tuple[Any, Any]] | None = None
@@ -500,7 +508,7 @@ def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> 
         if batch is not None and batch != identity:
             raise ValueError("Development plan or grader changed between probes")
         batch = identity
-        with open_packing_candidate(item.artifact) as (previous, _):
+        with open_packing_candidate(item.artifact, anchor_runtime=anchor_runtime) as (previous, _):
             seen.add(_settings(previous))
         rows = []
         for index, trial in enumerate(item.trials):
@@ -517,7 +525,13 @@ def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> 
         candidate = updated
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "candidate.zip"
-        pack_packing_candidate(candidate, path, source_revision=revision, lockfile=lockfile)
+        pack_packing_candidate(
+            candidate,
+            path,
+            source_revision=revision,
+            lockfile=lockfile,
+            anchor_runtime=anchor_runtime,
+        )
         return Proposal(candidate.hypothesis, path.read_bytes())
 
 

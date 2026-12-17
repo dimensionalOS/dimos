@@ -17,7 +17,6 @@
 from contextlib import ExitStack
 import json
 from pathlib import Path
-import sys
 import tempfile
 import time
 from typing import Any
@@ -614,7 +613,6 @@ class PackingSubject(EvalSubject):
             evidence["controller"] = {
                 "task": type(pilot.task).__qualname__,
                 "module": type(pilot.task).__module__,
-                "native_holosoma": "holosoma_inference" in sys.modules,
                 "models": {str(path): digest(path) for path in paths},
                 **{
                     name: state.get(name)

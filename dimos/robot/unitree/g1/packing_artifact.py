@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Bind a SONIC packing program to its pinned runtime and model digests."""
+"""Bind a G1 packing program to its pinned runtime and model digests."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager

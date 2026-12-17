@@ -16,6 +16,7 @@
 
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -46,6 +47,7 @@ from dimos.evals.environments.lib.packing_score import (
     _pickup_forces,
     finger_actuators,
 )
+from dimos.evals.suites import g1_anchor_packing, g1_packing
 from dimos.evals.suites.g1_packing import (
     ApproachFailure,
     PackingDiagnostics,
@@ -67,6 +69,7 @@ from dimos.perception.fiducial.registration import CameraIntrinsics, Registratio
 from dimos.robot.unitree.g1.config import G1_JOINT_MODEL, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.motion_reference import JOINT_NAMES
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingSite
+from dimos.robot.unitree.g1.packing_artifact import open_packing_candidate
 from dimos.robot.unitree.g1.survey_tracking import SurveyReading
 from dimos.robot.unitree.sim_assets import g1_usd
 
@@ -814,3 +817,30 @@ def test_receiving_registration_starts_at_the_arrival_view(
     assert not _at_receiver(None)
     program = Mock(spec=PackingProgram, phase=phase, needs_camera=requested)
     assert _at_receiver(program) is station
+
+
+def test_both_packing_recipes_share_cases_and_grade() -> None:
+    assert g1_anchor_packing.load_cases is g1_packing.load_cases
+    assert g1_anchor_packing.PRACTICE.agent == g1_packing.PRACTICE.agent
+    assert not g1_packing.PRACTICE.overrides
+    assert "sonic_v1_1" not in load_cases(plan(tote_mass_scale=0.93))[0].tags
+
+
+@pytest.mark.skipif("DIMOS_ANCHOR_RUNTIME" not in os.environ, reason="Needs Archon CPU release")
+def test_anchor_practice_binds_release_to_candidate_and_evaluator(tmp_path: Path) -> None:
+    runtime = Path(os.environ["DIMOS_ANCHOR_RUNTIME"]).resolve()
+    recipe = g1_anchor_packing.PRACTICE
+    assert recipe.overrides == (f"anchor_runtime={runtime}",)
+    lock = tmp_path / "test.lock"
+    lock.write_text("test dependencies")
+    proposed = recipe.propose((), "test-anchor", lock)
+    assert proposed
+    bundle = tmp_path / "anchor.zip"
+    bundle.write_bytes(proposed.bundle)
+    with open_packing_candidate(bundle, anchor_runtime=runtime) as (program, installed):
+        assert installed == runtime
+        assert program.variant == "anchor_1_release_v0"
+        assert program.walk == baseline().walk
+    with pytest.raises(ValueError, match="contract"):
+        with open_packing_candidate(bundle):
+            pytest.fail("A SONIC run must not accept an Anchor artifact")
