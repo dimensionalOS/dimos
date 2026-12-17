@@ -2604,7 +2604,7 @@ all = [
     { name = "fastapi" },
     { name = "faster-whisper" },
     { name = "googlemaps" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
+    { name = "gtsam-extended", marker = "python_full_version >= '3.11' or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "hydra-core" },
@@ -2802,7 +2802,7 @@ manipulation = [
     { name = "yourdfpy" },
 ]
 mapping = [
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
+    { name = "gtsam-extended", marker = "python_full_version >= '3.11' or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
 ]
 misc = [
     { name = "googlemaps" },
@@ -2870,7 +2870,7 @@ unitree = [
     { name = "einops" },
     { name = "fastapi" },
     { name = "faster-whisper" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
+    { name = "gtsam-extended", marker = "python_full_version >= '3.11' or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "hydra-core" },
@@ -2913,7 +2913,7 @@ unitree-dds = [
     { name = "einops" },
     { name = "fastapi" },
     { name = "faster-whisper" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
+    { name = "gtsam-extended", marker = "python_full_version >= '3.11' or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "hydra-core" },
@@ -3235,7 +3235,7 @@ requires-dist = [
     { name = "ftservo-python-sdk", marker = "extra == 'leader-teleop'" },
     { name = "gitpython", specifier = ">=3.1.45" },
     { name = "googlemaps", marker = "extra == 'misc'", specifier = ">=4.10.0" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'mapping') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')", specifier = ">=4.3a1.post1" },
+    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')", specifier = ">=4.3a1.post1" },
     { name = "h5py", marker = "extra == 'learning'" },
     { name = "httpx", marker = "extra == 'agents'", specifier = ">=0.28" },
     { name = "huggingface-hub", marker = "extra == 'perception'", specifier = ">=0.36" },
@@ -3594,71 +3594,17 @@ dependencies = [
     { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
 ]
 
-[package.optional-dependencies]
-constants = [
-    { name = "pyyaml" },
-]
-description = [
-    { name = "dimos" },
-    { name = "filelock" },
-    { name = "gitpython" },
-]
-embodiment = [
-    { name = "dimos" },
-    { name = "pyyaml" },
-]
-model = [
-    { name = "dimos" },
-    { name = "filelock" },
-    { name = "gitpython" },
-]
-policy = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-usd = [
-    { name = "dimos" },
-    { name = "dimos-m20-airy" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "dimos", editable = "." },
-    { name = "dimos", marker = "extra == 'description'", editable = "." },
-    { name = "dimos", marker = "extra == 'embodiment'", editable = "." },
-    { name = "dimos", marker = "extra == 'model'", editable = "." },
-    { name = "dimos", marker = "extra == 'usd'", editable = "." },
     { name = "dimos-m20-airy", editable = "dimos/packages/m20/modules/airy" },
-    { name = "dimos-m20-airy", marker = "extra == 'usd'", editable = "dimos/packages/m20/modules/airy" },
     { name = "dimos-m20-rockchip-h264", editable = "dimos/packages/m20/modules/rockchip_h264" },
     { name = "dimos-m20-yesense", editable = "dimos/packages/m20/modules/yesense" },
     { name = "dimos-sim2", editable = "dimos/packages/sim2" },
-    { name = "filelock", marker = "extra == 'description'", specifier = ">=3.20,<4" },
-    { name = "filelock", marker = "extra == 'model'", specifier = ">=3.20,<4" },
-    { name = "gitpython", marker = "extra == 'description'", specifier = ">=3.1.45" },
-    { name = "gitpython", marker = "extra == 'model'", specifier = ">=3.1.45" },
-    { name = "numpy", marker = "extra == 'policy'", specifier = ">=1.26.4" },
-    { name = "numpy", marker = "extra == 'usd'", specifier = ">=1.26.4" },
     { name = "onnxruntime", specifier = ">=1.21" },
-    { name = "onnxruntime", marker = "extra == 'policy'", specifier = ">=1.21" },
-    { name = "pyyaml", marker = "extra == 'constants'", specifier = ">=6.0" },
-    { name = "pyyaml", marker = "extra == 'embodiment'", specifier = ">=6.0" },
-    { name = "scipy", marker = "extra == 'usd'", specifier = ">=1.15.1" },
     { name = "usd-core", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=23.11" },
     { name = "usd-core", marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=26.11" },
-    { name = "usd-core", marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'usd'", specifier = ">=26.11" },
-    { name = "usd-core", marker = "(platform_machine != 'aarch64' and extra == 'usd') or (sys_platform != 'linux' and extra == 'usd')", specifier = ">=23.11" },
 ]
-provides-extras = ["constants", "description", "embodiment", "model", "policy", "usd"]
 
 [[package]]
 name = "dimos-m20-airy"
@@ -3723,11 +3669,6 @@ dependencies = [
     { name = "dimos-sim2-view-sensor" },
 ]
 
-[package.optional-dependencies]
-pytest-plugin = [
-    { name = "pytest" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "dimos", editable = "." },
@@ -3741,9 +3682,7 @@ requires-dist = [
     { name = "dimos-sim2-protocols", editable = "dimos/packages/sim2/protocols" },
     { name = "dimos-sim2-sim-slam", editable = "dimos/packages/sim2/modules/sim_slam" },
     { name = "dimos-sim2-view-sensor", editable = "dimos/packages/sim2/modules/view_sensor" },
-    { name = "pytest", marker = "extra == 'pytest-plugin'", specifier = ">=8.3.5" },
 ]
-provides-extras = ["pytest-plugin"]
 
 [[package]]
 name = "dimos-sim2-body"
@@ -5513,7 +5452,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "comm" },
     { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux')" },
-    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and sys_platform != 'linux') or (platform_machine == 'aarch64' and sys_platform == 'linux')" },
+    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (platform_machine == 'aarch64' and sys_platform == 'linux')" },
     { name = "jupyterlab-widgets" },
     { name = "traitlets" },
     { name = "widgetsnbextension" },
@@ -9009,7 +8948,7 @@ dependencies = [
     { name = "ipywidgets" },
     { name = "nbformat" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux')" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and sys_platform != 'linux') or (platform_machine == 'aarch64' and sys_platform == 'linux')" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (platform_machine == 'aarch64' and sys_platform == 'linux')" },
     { name = "werkzeug" },
 ]
 wheels = [

@@ -21,15 +21,6 @@ dependencies = [
     "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 
-# One extra per utils/*.py, copied from its PEP 723 header (dimos/packages/test_util_extras.py fails when they differ).
-[project.optional-dependencies]
-constants = ["pyyaml>=6.0"]
-description = ["dimos==0.0.17", "filelock>=3.20,<4", "GitPython>=3.1.45"]
-embodiment = ["dimos==0.0.17", "pyyaml>=6.0"]
-model = ["dimos==0.0.17", "filelock>=3.20,<4", "GitPython>=3.1.45"]
-policy = ["numpy>=1.26.4", "onnxruntime>=1.21"]
-usd = ["dimos==0.0.17", "dimos-m20-airy", "numpy>=1.26.4", "scipy>=1.15.1", "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'", "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'"]
-
 [tool.setuptools]
 include-package-data = false
 

@@ -12,12 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# /// script
-# dependencies = [
-#     "dimos==0.0.17",
-#     "pyyaml>=6.0",
-# ]
-# ///
+
 """The Deep Robotics Lynx M20, provisional: nothing below is measured on the robot yet."""
 
 from __future__ import annotations

@@ -18,9 +18,3 @@ dimSLAM's compute.
 The M20 controller (`modules/controller`) on AOS owns the motor bus in place of rl_deploy and runs its walking policy on
 `cmd_vel`, `motion_cmd` and `gait_cmd`. It refuses the bus while rl_deploy runs, and its gains stay off (`allow_gains`)
 until an operator turns them on.
-
-Each file in `utils/` lists its own dependencies in a PEP 723 header (`# /// script`), and the package has an extra of
-the same name with the same list, so one util can be used without the rest: `pip install "dimos-m20[usd]"`. An extra
-still brings the package's own dependencies; the header is what the util itself needs. `dimos/packages/test_util_extras.py`
-fails when a header and its extra differ, or a header misses an import, and imports each util in a fresh venv holding
-only its header's dependencies.

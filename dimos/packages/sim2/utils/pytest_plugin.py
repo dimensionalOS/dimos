@@ -12,11 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# /// script
-# dependencies = [
-#     "pytest>=8.3.5",
-# ]
-# ///
 """Loaded by pytest for every test (``-p`` in pyproject): process-wide settings a MuJoCo test needs before anything imports it, and the fixtures sim tests share."""
 
 from contextlib import suppress

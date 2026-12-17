@@ -11,13 +11,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-
-# /// script
-# dependencies = [
-#     "numpy>=1.26.4",
-#     "onnxruntime>=1.21",
-# ]
-# ///
 """The M20's open locomotion policy (the vendor's sdk_deploy actor): its readings and a velocity command in, leg position and wheel velocity targets out."""
 
 import math
