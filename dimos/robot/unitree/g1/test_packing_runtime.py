@@ -46,7 +46,12 @@ from dimos.robot.unitree.g1.manipulation import (
     ReferenceUpdate,
 )
 from dimos.robot.unitree.g1.motion_reference import KeypointPoses
-from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PivotApproach
+from dimos.robot.unitree.g1.packing import (
+    InspectionPose,
+    PackingFeedback,
+    PackingProgram,
+    PivotApproach,
+)
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.packing_coordinator import (
     G1PackingCoordinator,
@@ -778,3 +783,20 @@ def test_moving_turn_translates_during_rotation_and_releases_at_arrival(
     pipeline.planner_yaw_offset = -np.pi
     packing_task._carry_drive(policy, pose, route, 8.0, False)
     np.testing.assert_allclose(packing_task.drive, 0, atol=1e-10)
+
+
+@pytest.mark.parametrize("heading", [-0.42, 0.27])
+def test_final_view_keeps_both_hands_clear_of_the_landing(heading: float) -> None:
+    start = standing()
+    view = InspectionPose(left_wrist_m=(0.16, 0.32, 0.215), pitch_deg=6)
+    turn = Rotation.from_euler("z", heading)
+    path = view.trajectory(start, turn.apply([0.75, 0, 0]), view.duration_s)
+    near = path.window(0.0, [0])
+    far = path.window(view.duration_s, [0])
+    np.testing.assert_allclose(near.positions[0, 4:6], start.positions[4:6], atol=1e-6)
+    target = turn.inv().apply(far.positions[0, 4:6])
+    np.testing.assert_allclose(target, [[0.16, 0.32, 0.215], [0.16, -0.32, 0.215]], atol=1e-6)
+    chest = Rotation.from_quat(far.orientations[0, 1], scalar_first=True)
+    np.testing.assert_allclose(
+        (turn.inv() * chest).as_euler("xyz", degrees=True), [0, 6, 0], atol=1e-5
+    )

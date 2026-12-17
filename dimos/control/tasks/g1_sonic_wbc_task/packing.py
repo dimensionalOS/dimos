@@ -193,10 +193,14 @@ class SonicPackingTask(G1SonicWBCTask, PackingControl):
         assert self.ik.previous is not None
         return self.kinematics.local(self.ik.previous)
 
-    def _track_wrists(self, wrists: FloatArray, wrist_quat: FloatArray, pitch: float) -> None:
+    def _track_wrists(
+        self, wrists: FloatArray, wrist_quat: FloatArray, pitch: float, yaw: float | None = None
+    ) -> None:
         assert self.packing
         posture = self.default_q
         # The world-frame chest request is a soft IK prior.
+        if yaw is not None:
+            posture[12] = yaw
         posture[14] = np.clip(pitch, self.ik.lower[14], self.ik.upper[14])
         solved = self.ik.solve(
             posture,

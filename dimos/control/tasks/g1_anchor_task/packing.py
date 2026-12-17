@@ -116,7 +116,9 @@ class AnchorPackingTask(AnchorTask, PackingControl):
     def _grasp_origin(self) -> KeypointPoses:
         return self.kinematics.local(self._cached_q_29)
 
-    def _track_wrists(self, wrists: FloatArray, wrist_quat: FloatArray, pitch: float) -> None:
+    def _track_wrists(
+        self, wrists: FloatArray, wrist_quat: FloatArray, pitch: float, yaw: float | None = None
+    ) -> None:
         # The release takes wrist poses directly. There is no torso or joint slot.
         self._wrists = wrists, wrist_quat
 

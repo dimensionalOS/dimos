@@ -96,7 +96,9 @@ class PackingControl(ABC):
     def _planner_heading(self, actual: KeypointPoses) -> float: ...
 
     @abstractmethod
-    def _track_wrists(self, wrists: FloatArray, wrist_quat: FloatArray, pitch: float) -> None: ...
+    def _track_wrists(
+        self, wrists: FloatArray, wrist_quat: FloatArray, pitch: float, yaw: float | None = None
+    ) -> None: ...
 
     def _claim_hands(self, body: ResourceClaim) -> ResourceClaim:
         return replace(body, joints=body.joints.union(g.joint for g in self.grippers))
@@ -291,6 +293,7 @@ class PackingControl(ABC):
             response = (
                 program.policy.bottle_feedback if program.loading else program.policy.rim_feedback
             )
+        yaw = None
         pitch = float(self.default_q[14])
         if isinstance(program, PackingProgram) and program.loading:
             pitch = np.deg2rad(program.policy.bottle_lean_deg)
@@ -313,19 +316,28 @@ class PackingControl(ABC):
                 if program.phase not in ("withdraw", "rest"):
                     response = program.policy.carry_feedback
                     attitude = program.policy.carry_attitude
-                if update is not None and program.phase in (
-                    "tote_lift",
-                    "center",
-                    "place",
-                    "withdraw",
-                ):
-                    start = self._grasp_origin()
-                    self._lift = _grasp_segment(start, program, update.duration, inv)
+                moving = program.phase in ("tote_lift", "center", "place", "withdraw")
+                view = program.policy.inspection if program.phase == "rest" else None
+                if update is not None:
+                    if view is not None:
+                        site = program.feedback.site
+                        pose = site.frame.task(actual)
+                        direction = np.array(site.goal_xy_m) - pose.positions[0, :2]
+                        relative = (
+                            Rotation.from_quat(pose.orientations[0], scalar_first=True)
+                            .inv()
+                            .apply([*direction, 0.0])
+                        )
+                        self._lift = view.trajectory(
+                            self._grasp_origin(), relative, update.duration
+                        )
+                    elif moving:
+                        self._lift = _grasp_segment(
+                            self._grasp_origin(), program, update.duration, inv
+                        )
                 assert self._lift is not None
                 elapsed = (
-                    now - self._start_time
-                    if program.phase in ("tote_lift", "center", "place", "withdraw")
-                    else self._lift.duration
+                    now - self._start_time if moving or view is not None else self._lift.duration
                 )
                 progress = elapsed / self._lift.duration
                 local = self._lift.window(elapsed, [0])
@@ -348,7 +360,9 @@ class PackingControl(ABC):
                         correction * Rotation.from_quat(wrist_quat, scalar_first=True)
                     ).as_quat(scalar_first=True)
                 chest = Rotation.from_quat(local.orientations[0, 1], scalar_first=True)
-                pitch = chest.as_euler("xyz")[1]
+                _, pitch, chest_yaw = chest.as_euler("xyz")
+                if view is not None:
+                    yaw = float(chest_yaw)
                 target_xyz, target_q = reference.positions.copy(), reference.orientations.copy()
                 target_xyz[0, 4:6] = position + inv.inv().apply(wrists)
                 target_q[0, 4:6] = (
@@ -370,7 +384,7 @@ class PackingControl(ABC):
                     )
                 if attitude is not None:
                     wrists, wrist_quat = attitude.trim(program.phase, progress, wrists, wrist_quat)
-            self._track_wrists(wrists, wrist_quat, pitch)
+            self._track_wrists(wrists, wrist_quat, pitch, yaw)
         self.drive.fill(0)
         if program.phase == "carry":
             assert isinstance(program, PackingProgram)

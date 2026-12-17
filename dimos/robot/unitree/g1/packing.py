@@ -56,7 +56,11 @@ from dimos.robot.unitree.g1.manipulation import (
     ReferenceUpdate,
 )
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, FloatArray, KeypointPoses
-from dimos.robot.unitree.g1.motion_trajectory import refine_wrist_poses, refine_wrist_positions
+from dimos.robot.unitree.g1.motion_trajectory import (
+    WorldTrajectory,
+    refine_wrist_poses,
+    refine_wrist_positions,
+)
 from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, PlantedFeet
 
 # The insertion point, relative to the measured tote base, leaves room for
@@ -343,6 +347,30 @@ class PivotApproach(BaseModel):
         return goal, velocity
 
 
+class InspectionPose(BaseModel):
+    """Where to look after releasing and withdrawing both hands.
+
+    The goal direction is measured in the pelvis frame at the end of the withdrawal.
+    Mirror one wrist across the viewing axis so the camera can see into the tote.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    left_wrist_m: tuple[float, float, float]
+    pitch_deg: float
+    turn_fraction: float = 1.0
+    duration_s: float = Field(default=2.8, gt=0)
+
+    def trajectory(
+        self, start: KeypointPoses, direction: FloatArray, duration: float
+    ) -> WorldTrajectory:
+        yaw = np.arctan2(direction[1], direction[0]) * self.turn_fraction
+        aim = Rotation.from_euler("z", yaw)
+        x, y, z = self.left_wrist_m
+        target = np.vstack([aim.apply([[x, y, z], [x, -y, z]]), start.positions[1]])
+        turn = aim * Rotation.from_euler("y", [[20], [20], [self.pitch_deg]], degrees=True)
+        return WorldTrajectory(start, target, turn.as_quat(scalar_first=True), duration)
+
+
 class PackingCandidate(BaseModel):
     """Bounded program parameters. The station, controller, observations and grader are fixed."""
 
@@ -353,6 +381,7 @@ class PackingCandidate(BaseModel):
     hypothesis: str = Field(min_length=1, max_length=512)
     walk: OpposingTables
     pivot: PivotApproach | None = None
+    inspection: InspectionPose | None = None
     support: Literal["tracker", "gravity"] = "tracker"
     bottle_feedback: WristFeedback | None = None
     rim_feedback: WristFeedback | None = None
@@ -964,7 +993,7 @@ def _stages(
             ("place", 2.2, False),
             ("tote_release", 1.8, True),
             ("withdraw", 1.9, True),
-            ("rest", 1.1, True),
+            ("rest", policy.inspection.duration_s if policy.inspection else 1.1, True),
         ):
             add(name, high, level, seconds, opened)
     return tuple(stages)
