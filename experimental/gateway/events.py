@@ -168,6 +168,8 @@ async def watch_launch(
     try:
         while True:
             try:
+                # a launch whose log is outside the watched folders (a copied outside run) finds its run id here
+                await asyncio.to_thread(launches.find_launch_run_id)
                 bus.active(await asyncio.to_thread(launches.active))
                 if stats is not None:
                     await asyncio.to_thread(stats.stop_if_nothing_runs)
