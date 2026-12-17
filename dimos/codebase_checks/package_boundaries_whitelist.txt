@@ -1,16 +1,4 @@
 # To fix, source files
-dimos/agents/demo_agent.py -> dimos.hardware.sensors.camera.module
-dimos/agents/demo_agent.py -> dimos.hardware.sensors.camera.webcam
-dimos/agents/demo_agent.py -> dimos.hardware.sensors.camera.zed.compat
-dimos/agents/skills/google_maps_skill_container.py -> dimos.mapping.google_maps.google_maps
-dimos/agents/skills/navigation.py -> dimos.models.vl.qwen
-dimos/agents/skills/navigation.py -> dimos.navigation.go2.replanning_a_star.spec
-dimos/agents/skills/osm.py -> dimos.mapping.osm.current_location_map
-dimos/agents/skills/osm.py -> dimos.models.vl.qwen
-dimos/agents/skills/person_follow.py -> dimos.models.segmentation.edge_tam
-dimos/agents/skills/person_follow.py -> dimos.models.vl.create
-dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_spec
-dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_task
 dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsense.camera
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.blueprints
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.headset_feed
@@ -36,13 +24,6 @@ dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.xarm.blueprints.tel
 dimos/teleop/webxr/extensions.py -> dimos.manipulation.manipulation_spec
 
 # To fix, test files
-dimos/agents/skills/test_google_maps_skill_container.py -> dimos.mapping.google_maps.models
-dimos/agents/skills/test_navigation.py -> dimos.navigation.go2.replanning_a_star.spec
-dimos/agents/skills/test_teleop_skills.py -> dimos.control.coordinator
-dimos/agents/skills/test_teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_spec
-dimos/agents/skills/test_teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_task
-dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_skills
-dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_spec
 dimos/agents/skills/test_unitree_skill_container.py -> dimos.robot.unitree.unitree_skill_container
 dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
 dimos/imitation/collection/test_blueprint.py -> dimos.teleop.webxr.extensions
@@ -55,6 +36,17 @@ dimos/web/relay_bridge/test_relay_bridge_module.py -> dimos.simulation.mujoco.co
 dimos/web/websocket_vis/test_websocket_vis_module.py -> dimos.visualization.rerun.bridge
 
 # Optional, by design (rule 9)
+dimos/agents/skills/google_maps_skill_container.py -> dimos.mapping.google_maps.google_maps
+dimos/agents/skills/navigation.py -> dimos.models.vl.qwen
+dimos/agents/skills/navigation.py -> dimos.navigation.go2.replanning_a_star.spec
+dimos/agents/skills/osm.py -> dimos.mapping.osm.current_location_map
+dimos/agents/skills/osm.py -> dimos.models.vl.qwen
+dimos/agents/skills/person_follow.py -> dimos.models.segmentation.edge_tam
+dimos/agents/skills/person_follow.py -> dimos.models.vl.create
+dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_spec
+dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_task
+dimos/agents/skills/test_google_maps_skill_container.py -> dimos.mapping.google_maps.models
+dimos/agents/skills/test_navigation.py -> dimos.navigation.go2.replanning_a_star.spec
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.relay_bridge_module
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.topic_descriptors
 dimos/hardware/sensors/lidar/pointlio/scripts/pcap_to_db.py -> dimos.visualization.rerun.init

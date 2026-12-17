@@ -18,6 +18,8 @@ from typing import Any
 from langchain_core.messages import HumanMessage
 import pytest
 
+pytest.importorskip("dimos.registry.mapping", reason="dimos-mapping is not installed")
+
 from dimos.agents.skills.google_maps_skill_container import GoogleMapsSkillContainer
 from dimos.core.module import Module
 from dimos.core.stream import Out
