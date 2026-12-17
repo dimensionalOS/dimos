@@ -19,8 +19,8 @@
   marker positions sharing a marker_id, over all markers and recordings
 
 Usage:
-    uv run python -m dimos.navigation.go2.loop_closure.eval
-    uv run python -m dimos.navigation.go2.loop_closure.eval b22392beae1b055743a00090317dc419/hk_village1
+    uv run python -m dimos.robot.unitree.go2.loop_closure.eval
+    uv run python -m dimos.robot.unitree.go2.loop_closure.eval b22392beae1b055743a00090317dc419/hk_village1
 """
 
 from __future__ import annotations

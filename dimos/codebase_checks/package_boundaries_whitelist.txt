@@ -52,11 +52,7 @@ dimos/navigation/bench/snapshot.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/snapshot.py -> dimos.simulation.sim_world.world
 dimos/navigation/bench/suite.py -> dimos.simulation.scenes.procedural
 dimos/navigation/global_planner/mls_planner/utils/plan_rrd.py -> dimos.robot.unitree.go2.constants
-dimos/navigation/go2/loop_closure/eval.py -> dimos.perception.fiducial.marker_transformer
-dimos/navigation/go2/loop_closure/eval.py -> dimos.robot.unitree.go2.connection
 dimos/navigation/go2/loop_closure/module.py -> dimos.robot.unitree.type.lidar
-dimos/navigation/go2/loop_closure/utils/markers_rrd.py -> dimos.perception.fiducial.marker_transformer
-dimos/navigation/go2/loop_closure/utils/markers_rrd.py -> dimos.robot.unitree.go2.connection
 dimos/perception/detection/module2D.py -> dimos.perception.detection.detectors.dfine
 dimos/perception/detection/module3D.py -> dimos.models.vl.qwen
 dimos/perception/experimental/perceive_loop_skill.py -> dimos.models.vl.create
