@@ -14,7 +14,7 @@
 
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from reactivex.disposable import Disposable
 
@@ -38,7 +38,18 @@ from dimos.perception.experimental.spatial_memory_spec import SpatialMemorySpec
 from dimos.types.robot_location import RobotLocation
 from dimos.utils.logging_config import setup_logger
 
+if TYPE_CHECKING:
+    from dimos.models.vl.qwen import QwenVlModel
+
 logger = setup_logger()
+
+
+def _qwen_model() -> type["QwenVlModel"]:
+    # Here to prevent unwanted imports in the file.
+    with name_missing_package("NavigationSkillContainer"):
+        from dimos.models.vl.qwen import QwenVlModel
+
+    return QwenVlModel
 
 
 class NavigationSkillContainer(Module):
@@ -66,11 +77,12 @@ class NavigationSkillContainer(Module):
         self._skill_started = False
         self._active_lock = threading.Lock()
 
-        # Here to prevent unwanted imports in the file.
-        with name_missing_package("NavigationSkillContainer"):
-            from dimos.models.vl.qwen import QwenVlModel
+        self._vl_model = _qwen_model()()
 
-        self._vl_model = QwenVlModel()
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        # A constructor that fails in a worker stops the whole coordinator.
+        _qwen_model()
 
     @rpc
     def start(self) -> None:

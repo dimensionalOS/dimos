@@ -26,6 +26,7 @@ from dimos.agents.skills import navigation
 from dimos.agents.skills.navigation import NavigationSkillContainer
 from dimos.core.core import rpc
 from dimos.core.module import Module
+from dimos.core.packages import MissingPackageError
 from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -36,6 +37,7 @@ from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 from dimos.perception.experimental.object_tracking_spec import ObjectTrackingSpec
 from dimos.perception.experimental.spatial_memory_spec import SpatialMemorySpec
+from dimos.porcelain.dimos import Dimos
 from dimos.types.robot_location import RobotLocation
 
 
@@ -426,3 +428,26 @@ def test_object_tracking_timeout_reports_cancel_source(container, mocker):
     container._navigation.cancel_goal.assert_called_once_with(
         reason="NavigationSkillContainer: object tracking timed out"
     )
+
+
+class Bystander(Module):
+    @rpc
+    def ping(self) -> str:
+        return "pong"
+
+
+def test_a_missing_model_does_not_stop_the_running_modules(uninstall) -> None:
+    app = Dimos(viewer="none", n_workers=1)
+    try:
+        app.run(Bystander)
+        uninstall("dimos-models", "dimos.models.vl.qwen")
+
+        with pytest.raises(MissingPackageError) as error:
+            app.run(NavigationSkillContainer)
+
+        assert str(error.value) == (
+            "NavigationSkillContainer needs dimos-models: pip install dimos-models"
+        )
+        assert app.Bystander.ping() == "pong"
+    finally:
+        app.stop()
