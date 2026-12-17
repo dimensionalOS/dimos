@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 
 import pytest
@@ -157,6 +158,18 @@ def test_start_fails_when_the_recorder_exits_before_it_is_ready(
 
     with pytest.raises(RecorderStartError, match="exited with status 3"):
         start()
+
+
+def test_an_interrupted_start_leaves_no_recorder_running(
+    start: Callable[[], RecorderEntry], mocker: MockerFixture
+) -> None:
+    launched = mocker.spy(subprocess, "Popen")
+    mocker.patch.object(rust_cli_recorder, "_logged", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        start()
+
+    assert launched.spy_return.returncode == -signal.SIGKILL
 
 
 def test_start_never_overwrites_a_recording(

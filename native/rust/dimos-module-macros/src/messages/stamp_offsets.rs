@@ -58,7 +58,7 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
             "stamp_offsets! takes no arguments",
         ));
     }
-    let structs = embedded_structs().map_err(|e| syn::Error::new(Span::call_site(), e))?;
+    let structs = embedded_structs().map_err(|error| syn::Error::new(Span::call_site(), error))?;
     let stamped = structs.keys().filter_map(|name| {
         let stamp = first_stamp(&structs, name)?.after(FINGERPRINT_BYTES);
         let fingerprint = lcm_fingerprint(&structs, name);
@@ -99,8 +99,9 @@ fn option_tokens(value: Option<usize>) -> TokenStream2 {
 fn embedded_structs() -> Result<Structs, String> {
     let mut structs = Structs::new();
     for (file, source) in ALL_FILES {
-        for s in parse_source(source).map_err(|e| format!("{file}.lcm: {e}"))? {
-            structs.insert(s.full_name(), s);
+        let parsed = parse_source(source).map_err(|error| format!("{file}.lcm: {error}"))?;
+        for lcm_struct in parsed {
+            structs.insert(lcm_struct.full_name(), lcm_struct);
         }
     }
     Ok(structs)
@@ -118,19 +119,19 @@ fn fixed_size(structs: &Structs, ty: &str) -> Option<usize> {
         // A string, alone among the primitives, has no size of its own.
         return Some(primitive_size(ty)).filter(|size| *size > 0);
     }
-    let s = definition(structs, ty);
+    let owner = definition(structs, ty);
     let mut size = 0;
-    for member in &s.members {
-        size += constant_count(member)? * fixed_size(structs, &member_type(s, member))?;
+    for member in &owner.members {
+        size += constant_count(member)? * fixed_size(structs, &member_type(owner, member))?;
     }
     Some(size)
 }
 
-fn member_type(s: &LcmStruct, member: &super::LcmMember) -> String {
+fn member_type(owner: &LcmStruct, member: &super::LcmMember) -> String {
     if is_primitive(&member.ty) {
         member.ty.clone()
     } else {
-        qualified(&member.ty, &s.package)
+        qualified(&member.ty, &owner.package)
     }
 }
 
@@ -155,13 +156,13 @@ fn first_stamp(structs: &Structs, ty: &str) -> Option<Stamp> {
     if is_primitive(ty) {
         return None;
     }
-    let s = definition(structs, ty);
+    let owner = definition(structs, ty);
     let mut offset = 0;
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for member in &s.members {
-        let ty = member_type(s, member);
+    for member in &owner.members {
+        let ty = member_type(owner, member);
         let in_member = if TIME_TYPES.contains(&ty.as_str()) {
-            is_stamp(s, &member.name).then_some(Stamp {
+            is_stamp(owner, &member.name).then_some(Stamp {
                 seconds: 0,
                 count: None,
             })
@@ -200,8 +201,8 @@ mod tests {
         let loaded = "package p;
             struct Loaded { std_msgs.Time load_time; std_msgs.Header header; }
             struct Goal { std_msgs.Time stamp; double tolerance; }";
-        for s in parse_source(loaded).unwrap() {
-            structs.insert(s.full_name(), s);
+        for lcm_struct in parse_source(loaded).unwrap() {
+            structs.insert(lcm_struct.full_name(), lcm_struct);
         }
         let stamp = |name| first_stamp(&structs, name).map(|stamp| (stamp.seconds, stamp.count));
 

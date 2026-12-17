@@ -47,7 +47,7 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# The most payload bytes the recorder holds between zenoh and the file. Past it, it drops.
+# The most bytes of messages the recorder holds between zenoh and the file. Past it, it drops.
 BYTE_BUDGET = 512 * 1024 * 1024
 _READY_TIMEOUT = 10.0
 # The recorder logs these three lines at info, and its state is read from them.
@@ -183,32 +183,35 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
             start_new_session=True,
         )
     assert process.stdin is not None
-    try:
-        process.stdin.write(json.dumps(config).encode() + b"\n")
-        process.stdin.close()
-    except BrokenPipeError:
-        # It exited before it read its config. The wait below reports that.
-        pass
     recorder = RecorderEntry(pid=process.pid, path=str(path), log=str(log))
-
     # It is ready once its session links, which can take as long as the run's connect timeout.
     connect_ms = entry.zenoh.session.get("connect_timeout_ms", 0)
     ready_timeout = _READY_TIMEOUT + (
         connect_ms / 1000 if isinstance(connect_ms, (int, float)) else 0
     )
     deadline = time.monotonic() + ready_timeout
-    while not _logged(recorder, READY_MESSAGE):
-        if process.poll() is not None:
-            raise RecorderStartError(
-                f"Rust recorder exited with status {process.returncode} before it was ready, see {log}"
-            )
-        if time.monotonic() > deadline:
-            process.kill()
-            process.wait()
-            raise RecorderStartError(
-                f"Rust recorder did not report ready within {ready_timeout:g}s, see {log}"
-            )
-        time.sleep(0.02)
+    try:
+        try:
+            process.stdin.write(json.dumps(config).encode() + b"\n")
+            process.stdin.close()
+        except BrokenPipeError:
+            # It exited before it read its config. The wait below reports that.
+            pass
+        while not _logged(recorder, READY_MESSAGE):
+            if process.poll() is not None:
+                raise RecorderStartError(
+                    f"Rust recorder exited with status {process.returncode} before it was ready, see {log}"
+                )
+            if time.monotonic() > deadline:
+                raise RecorderStartError(
+                    f"Rust recorder did not report ready within {ready_timeout:g}s, see {log}"
+                )
+            time.sleep(0.02)
+    except BaseException:
+        # Nothing else knows of the recorder yet, so an interrupted start stops it here.
+        process.kill()
+        process.wait()
+        raise
     threading.Thread(
         target=_watch, args=(process, recorder), daemon=True, name="rust-recorder"
     ).start()

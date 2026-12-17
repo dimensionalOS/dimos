@@ -19,9 +19,9 @@
 //!
 //! # Memory
 //!
-//! `record` never waits for the disk. A message is queued while the payload bytes in flight
-//! (queued and not yet written) fit `Options::byte_budget`, and is dropped and counted otherwise.
-//! So the recorder holds at most:
+//! `record` never waits for the disk. A message is queued while the bytes in flight (the payload
+//! and the queue entry of every message queued and not yet written) fit `Options::byte_budget`,
+//! and is dropped and counted otherwise. So the recorder holds at most:
 //!
 //! - the byte budget, or one message when a single message is larger than it
 //! - one open chunk, 8 MiB plus the message that filled it
@@ -52,13 +52,13 @@ const TOPIC_PREFIX: &str = "dimos/";
 pub struct Options {
     /// The prefix of the run's keys, `dimos/` or `dimos-domains/<domain>/`.
     pub key_prefix: String,
-    /// The most payload bytes held between `record` and the file.
+    /// The most bytes of messages held between `record` and the file.
     pub byte_budget: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
-    /// Payload bytes queued and not yet written.
+    /// Bytes of the messages queued and not yet written, each with its queue entry.
     pub bytes_in_flight: usize,
     /// When the newest written message was received, in Unix nanoseconds. Zero before the first.
     pub newest_written_ns: u64,
@@ -182,6 +182,11 @@ struct Sample {
     reception_ns: u64,
 }
 
+/// What a queued message of `payload_bytes` holds, so one with no payload still takes room.
+fn held_bytes(payload_bytes: usize) -> usize {
+    payload_bytes + std::mem::size_of::<Sample>()
+}
+
 struct Channel {
     id: u16,
     sequence: u32,
@@ -276,7 +281,7 @@ impl Recorder {
         self.shared
             .received_bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
-        if !self.shared.admit(bytes) {
+        if !self.shared.admit(held_bytes(bytes)) {
             key.dropped.fetch_add(1, Ordering::Relaxed);
             return Ok(false);
         }
@@ -369,7 +374,7 @@ fn write_samples(
             .fetch_add(sample.payload.len() as u64, Ordering::Relaxed);
         shared
             .bytes_in_flight
-            .fetch_sub(sample.payload.len(), Ordering::Relaxed);
+            .fetch_sub(held_bytes(sample.payload.len()), Ordering::Relaxed);
     }
     Ok(())
 }
@@ -605,7 +610,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let options = Options {
             key_prefix: "dimos/".into(),
-            byte_budget: 25,
+            // Room for two of the messages below, and not for a third.
+            byte_budget: 2 * held_bytes(10) + 5,
         };
         // The writer waits for a release before each message.
         let (release, released) = mpsc::channel::<()>();
@@ -621,10 +627,10 @@ mod tests {
         assert!(!recorder.record(odom, whole(&[0; 10]), 3).unwrap());
         assert!(!recorder.record(scan, whole(&[0; 10]), 4).unwrap());
         assert!(!recorder.record(scan, whole(&[0; 10]), 5).unwrap());
-        assert_eq!(recorder.stats().bytes_in_flight, 20);
+        assert_eq!(recorder.stats().bytes_in_flight, 2 * held_bytes(10));
 
         release.send(()).unwrap();
-        while recorder.stats().bytes_in_flight != 10 {
+        while recorder.stats().bytes_in_flight != held_bytes(10) {
             thread::yield_now();
         }
         assert!(recorder.record(odom, whole(&[0; 10]), 6).unwrap());
@@ -642,6 +648,30 @@ mod tests {
         assert_eq!(finished.bytes_in_flight, 0);
         assert_eq!(finished.keys[odom], counts(2, 1));
         assert_eq!(finished.keys[scan], counts(1, 2));
+    }
+
+    #[test]
+    fn a_message_with_no_payload_takes_room_in_the_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            key_prefix: "dimos/".into(),
+            byte_budget: 2 * held_bytes(0),
+        };
+        // The writer never gets to a message.
+        let (release, released) = mpsc::channel::<()>();
+        let file = File::create(dir.path().join("memory.mcap")).unwrap();
+        let recorder = Recorder::start(file, options, move || {
+            let _ = released.recv();
+        })
+        .unwrap();
+
+        let state = "dimos/agent_state";
+        assert!(recorder.record(state, whole(&[]), 1).unwrap());
+        assert!(recorder.record(state, whole(&[]), 2).unwrap());
+        assert!(!recorder.record(state, whole(&[]), 3).unwrap());
+
+        drop(release);
+        recorder.finish().unwrap();
     }
 
     #[cfg(target_os = "linux")]
