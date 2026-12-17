@@ -21,8 +21,10 @@ try:
         SeededRegion,
         VoxelRayMapper,
     )
-except ImportError as e:
-    raise ImportError(
-        "dimos_voxel_ray_tracing is not built. Run: "
-        "uv run maturin develop --release --uv -m dimos/mapping/ray_tracing/rust/py/Cargo.toml"
+except ModuleNotFoundError as e:
+    raise ModuleNotFoundError(
+        "dimos_voxel_ray_tracing is not built, and it is not on PyPI. In a checkout run: "
+        "uv run maturin develop --release --uv "
+        "-m packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py/Cargo.toml",
+        name=e.name,
     ) from e

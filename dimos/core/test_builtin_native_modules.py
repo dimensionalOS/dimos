@@ -83,7 +83,7 @@ def test_install_runs_the_shipped_variant_of_a_module(
         (
             "dimos.mapping.ray_tracing.module",
             "RayTracingVoxelMap",
-            "dimos/mapping/ray_tracing/rust/result/bin/voxel_ray_tracing",
+            "packages/dimos-mapping/crates/dimos-voxel-ray-tracing/result/bin/voxel_ray_tracing",
         ),
         (
             "dimos.navigation.global_planner.mls_planner.mls_planner_native",

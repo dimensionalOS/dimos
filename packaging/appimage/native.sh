@@ -25,7 +25,7 @@ rm -rf "$APPDIR/opt/native"
 while read -r module; do
   bindir="$REPO/$module/result/bin"
   case "$ARCH:$module" in
-    aarch64:dimos/mapping/dim_slam/rust) bindir="$REPO/$module/result-thor/bin" ;;
+    aarch64:packages/dimos-mapping/crates/dim-slam-module) bindir="$REPO/$module/result-thor/bin" ;;
     aarch64:dimos/hardware/sensors/camera/v4l2/rust) bindir="$REPO/$module/result-l4t-r39/libexec" ;;
   esac
   for binary in "$bindir"/*; do
