@@ -12,15 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from importlib.machinery import ModuleSpec
 from pathlib import Path
 import runpy
 import subprocess
 import sys
-from types import ModuleType
 
 import pytest
 
+from dimos.visualization.rerun import constants
 from dimos.visualization.vis_module import vis_module
 
 
@@ -39,6 +38,7 @@ def test_sdk_without_bridge_defaults_to_no_viewer(tmp_path, monkeypatch) -> None
     monkeypatch.syspath_prepend(tmp_path)
     monkeypatch.delitem(sys.modules, "rerun", raising=False)
     monkeypatch.setitem(sys.modules, "dimos.visualization.rerun.bridge", None)
+    monkeypatch.setattr(constants, "IS_CHECKOUT", False)
 
     # The viewer default is chosen when GlobalConfig is defined.
     config = runpy.run_path(str(Path(__file__).with_name("global_config.py")))["GlobalConfig"]
@@ -48,11 +48,9 @@ def test_sdk_without_bridge_defaults_to_no_viewer(tmp_path, monkeypatch) -> None
         vis_module("rerun")
 
 
-def test_a_checkout_without_the_sdk_asks_for_a_sync(monkeypatch) -> None:
-    bridge = ModuleType("dimos.visualization.rerun.bridge")
-    bridge.__spec__ = ModuleSpec(bridge.__name__, None)
-    monkeypatch.setitem(sys.modules, bridge.__name__, bridge)
-    monkeypatch.setitem(sys.modules, "rerun", None)
+def test_a_checkout_without_the_viewer_names_the_extra(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "dimos.visualization.rerun.bridge", None)
+    monkeypatch.setattr(constants, "IS_CHECKOUT", True)
 
-    with pytest.raises(ImportError, match="viewer=rerun needs the Rerun SDK: uv sync"):
+    with pytest.raises(ImportError, match="viewer=rerun needs the visualization extra: uv sync"):
         vis_module("rerun")
