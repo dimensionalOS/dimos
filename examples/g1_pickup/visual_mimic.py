@@ -1,0 +1,118 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""SuperVisualMimic's paired encoders, latent training and sensor-only ONNX export.
+
+The upstream terrain task imports mjlab. Only its tensor model is needed for
+other skills. Inputs, actuation units, demonstrations and rewards belong to the task.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import onnxruntime as ort
+from supervisualmimic.models import DepthEncoder, MultiEncoderAE
+from tensordict import TensorDict
+import torch
+from torch import Tensor, nn
+
+
+@dataclass(frozen=True)
+class Goal:
+    """Model-facing fields of upstream TaskSpec, without a terrain simulator."""
+
+    name: str
+    goal_dim: int
+    build_encoder: Callable[..., nn.Module] | None = None
+    normalize_goal: bool = False
+
+
+def paired_policy(
+    shape: tuple[int, int], inputs: int, privileged: int, outputs: int, history: int
+) -> MultiEncoderAE:
+    def camera(obs: int, length: int, hidden: tuple[int, ...], latent: int) -> DepthEncoder:
+        return DepthEncoder(shape, 0, obs, length, hidden, latent, feature_dim=64)
+
+    return MultiEncoderAE(
+        obs_dim=inputs,
+        action_dim=outputs,
+        task_specs=[Goal("reference", privileged), Goal("camera", shape[0] * shape[1], camera)],
+        slot_mix={"reference": 0.5, "camera": 0.5},
+        latent_dim=24,
+        hidden_dims=(128, 96),
+        latent_bc_weight=1.0,
+        history_length=history,
+    )
+
+
+def predict(
+    model: MultiEncoderAE, reference: Tensor, view: Tensor, history: Tensor
+) -> tuple[Tensor, Tensor]:
+    """Route the first half to the privileged encoder and second half to vision."""
+    obs = TensorDict(
+        dict(history=history, goal_reference=reference, goal_camera=view.flatten(1)),
+        batch_size=[len(view)],
+        device=view.device,
+    )
+    action = model(obs)
+    return action, model.auxiliary_loss().mean()
+
+
+class SensorPolicy(nn.Module):
+    """Just the observable branch and shared decoder. No reference or world inputs."""
+
+    def __init__(self, model: MultiEncoderAE) -> None:
+        super().__init__()
+        self.norm = model.obs_normalizer
+        self.camera = model.encoders["camera"]
+        self.decoder = model.decoder
+
+    def forward(self, depth: Tensor, history: Tensor) -> Tensor:
+        h = self.norm(history)
+        z = self.camera(depth.flatten(1), h).tanh()
+        result: Tensor = self.decoder(torch.cat([z, h.flatten(1)], dim=1))
+        return result
+
+
+def export(model: MultiEncoderAE, path: Path, view: Tensor, history: Tensor) -> float:
+    """Check that the sensor actor survives export on actual replay samples."""
+    actor = SensorPolicy(model).eval()
+    with torch.no_grad():
+        target = actor(view, history).numpy()
+    torch.onnx.export(
+        actor,
+        (view[:1], history[:1]),
+        str(path),
+        input_names=["depth", "history"],
+        output_names=["action"],
+        dynamo=False,
+        opset_version=18,
+    )
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    runtime = ort.InferenceSession(
+        str(path), sess_options=options, providers=["CPUExecutionProvider"]
+    )
+    measured = np.concatenate(
+        [
+            runtime.run(None, {"depth": v[None].numpy(), "history": h[None].numpy()})[0]
+            for v, h in zip(view, history, strict=True)
+        ]
+    )
+    np.testing.assert_allclose(measured, target, atol=2e-5, rtol=2e-5)
+    return float(np.abs(measured - target).max())
