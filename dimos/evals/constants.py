@@ -46,21 +46,12 @@ NO_DIMOS_GUIDANCE = (
     "tool calls that mention it are denied."
 )
 
-# Raw robot bridge: default endpoint (an attached dimos runs its bridge here) and limits.
-RAW_ENDPOINT = "tcp/127.0.0.1:7448"
-
 # The blueprint whose McpServer offers agents MCP tools. Matched by name: a blueprint that
 # bundles an McpServer under another name is not recognized.
 MCP_SERVER = "mcp-server"
-RAW_TOPIC_PREFIX = "robot"
-RAW_MAX_CMD_S = 2.0
-RAW_MAX_LINEAR_MPS = 1.0
-RAW_MAX_ANGULAR_RPS = 1.5
-RAW_MAX_EE_LINEAR_MPS = 0.1
-RAW_MAX_EE_ANGULAR_RPS = 0.5
-RAW_DRIVE_HZ = 10.0
-RAW_JPEG_QUALITY = 90
 
+# What the agent reads about the raw robot bridge. Its limits are in
+# dimos/robot/raw_robot_bridge_constants.py.
 RAW_README = """\
 Robot interface: a Zenoh peer at {endpoint}. Connect to it directly (multicast scouting is off);
 any Zenoh client works, e.g. `pip install eclipse-zenoh`.
