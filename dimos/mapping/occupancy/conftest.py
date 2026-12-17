@@ -16,8 +16,17 @@ import numpy as np
 import pytest
 
 from dimos.mapping.occupancy.gradient import gradient
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.msgs.nav_msgs.Path import Path
 from dimos.utils.data import get_data
+
+# The way A* takes through `occupancy` from (4.0, 2.0) to (6.15, 10.0). Each step goes one
+# cell up, and one to the left (<), one to the right (>) or straight (|).
+PATH_STEPS = (
+    "||<||||>>>>>>>|||>>|>|>>>>|>>||>|||>||||>|||><<<<<<<<|<|<|<<|||<||||||||||>|>>|>"
+    "|>>||||||<|||>||>|>>>>>>>>|>|>||>|>|||||>>>|>>||>|>>>|>|>|>|>||>|||||||<||>>|>>>"
+)
 
 
 @pytest.fixture
@@ -28,3 +37,16 @@ def occupancy() -> OccupancyGrid:
 @pytest.fixture
 def occupancy_gradient(occupancy) -> OccupancyGrid:
     return gradient(occupancy, max_distance=1.5)
+
+
+@pytest.fixture
+def planned_path(occupancy) -> Path:
+    start = occupancy.world_to_grid((4.0, 2.0))
+    columns = np.cumsum([start.x, *("<|>".index(step) - 1 for step in PATH_STEPS)])
+    cells = [(column, start.y + row) for row, column in enumerate(columns)]
+    return Path(
+        frame_id="world",
+        poses=[
+            PoseStamped(frame_id="world", position=occupancy.grid_to_world(cell)) for cell in cells
+        ],
+    )

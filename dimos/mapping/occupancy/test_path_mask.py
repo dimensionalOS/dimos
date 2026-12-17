@@ -20,9 +20,7 @@ from dimos.mapping.occupancy.path_mask import make_path_mask
 from dimos.mapping.occupancy.path_resampling import smooth_resample_path
 from dimos.mapping.occupancy.visualizations import visualize_occupancy_grid
 from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.navigation.go2.replanning_a_star.min_cost_astar import min_cost_astar
 from dimos.utils.data import get_data
 
 
@@ -33,12 +31,12 @@ from dimos.utils.data import get_data
         (50, 2, "da608d410f4a1afee0965abfac814bc0/make_path_mask_two_meters.png"),
     ],
 )
-def test_make_path_mask(occupancy_gradient, pose_index, max_length, expected_image) -> None:
-    start = Vector3(4.0, 2.0, 0)
+def test_make_path_mask(
+    occupancy_gradient, planned_path, pose_index, max_length, expected_image
+) -> None:
     goal_pose = Pose(6.15, 10.0, 0, 0, 0, 0, 1)
     expected = Image.from_file(get_data(expected_image))
-    path = min_cost_astar(occupancy_gradient, goal_pose.position, start, use_cpp=False)
-    path = smooth_resample_path(path, goal_pose, 0.1)
+    path = smooth_resample_path(planned_path, goal_pose, 0.1)
     robot_width = 0.4
     path_mask = make_path_mask(occupancy_gradient, path, robot_width, pose_index, max_length)
     actual = visualize_occupancy_grid(occupancy_gradient, "rainbow")
