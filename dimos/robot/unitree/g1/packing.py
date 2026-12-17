@@ -856,10 +856,15 @@ class PackingApproach:
             raise ValueError("Stand upright before approaching the bench")
         goal = site.frame.rotation.inv().apply(torso - site.frame.origin)
         station = Station(goal, 0.0)
-        # A step can settle off the preferred centre while both reaches
-        # are still feasible. Avoid taking a second, opposing footstep.
+        # Decide the bottle reach from the same measured stance before
+        # and after stepping. Aiming at the mark can trigger a needless
+        # stride even when both the bottle and pocket are already in reach.
         aligned = not station.alignment(pelvis, q)
-        if require_inventory and stock is not None and _within_reach(site, stock, actual):
+        if (
+            (loading or require_inventory)
+            and stock is not None
+            and _within_reach(site, stock, actual)
+        ):
             aligned = not Station(np.array([*pelvis[:2], goal[2]]), 0.0).alignment(pelvis, q)
         if aligned:
             if occlusion is not None:

@@ -1074,17 +1074,18 @@ def test_home_during_raise_uses_current_stance_after_planner_resumes() -> None:
     context.resolve(LOAD, context.revision)
 
 
-def test_post_step_reach_depends_on_bottle_and_slot_not_distance_to_mark() -> None:
+@pytest.mark.parametrize("after_step", [False, True])
+def test_bottle_reach_depends_on_bottle_and_slot_not_distance_to_mark(after_step: bool) -> None:
     inputs = PackingFeedback(SITE)
     for t in (10.0, 10.12):
         inputs.count(t, observed(t))
     # Offset laterally by more than the nominal station tolerance. Both
-    # targets are still inside the arm's arc after the step.
+    # targets are still inside the arm's arc.
     actual = _approaching(0.0, 0.0, 0.081)
-    ready = PackingApproach.plan(inputs, 10.13, True, actual, require_inventory=True)
+    ready = PackingApproach.plan(inputs, 10.13, True, actual, require_inventory=after_step)
     assert ready.stock is not None and not ready.stages
     farther = _approaching(0.0, -0.15, 0.081)
-    move = PackingApproach.plan(inputs, 10.13, True, farther, require_inventory=True)
+    move = PackingApproach.plan(inputs, 10.13, True, farther, require_inventory=after_step)
     assert [s.name for s in move.stages] == ["steady", "align"]
 
 
