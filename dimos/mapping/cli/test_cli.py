@@ -140,6 +140,9 @@ def test_pose_fill_snippet(dataset: str, tmp_path: Path) -> None:
 
 
 def test_view_map_cloud(tmp_path: Path) -> None:
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
     import numpy as np
 
     from dimos.memory.store.sqlite import SqliteStore
