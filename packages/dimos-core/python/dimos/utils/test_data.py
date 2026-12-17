@@ -575,9 +575,12 @@ def test_installed_release_clones_its_tag_into_the_folder_of_its_version(
 ) -> None:
     repo_dir = tmp_path / "data" / "repo-1.2.3"
     _install(tmp_path, mocker, "1.2.3")
+    mocker.patch.object(data, "IS_CHECKOUT", False)
     run = mocker.patch.object(data.subprocess, "run", side_effect=_git({"v1.2.3"}))
 
+    assert not data.has_project_root()
     assert data.get_project_root.__wrapped__() == repo_dir
+    assert data.has_project_root()
     assert [call.args[0] for call in run.call_args_list] == [
         ["git", "ls-remote", "--exit-code", "--tags", data._REPO_URL, "refs/tags/v1.2.3"],
         ["git", "clone", "--depth", "1", "--branch", "v1.2.3", data._REPO_URL, str(repo_dir)],

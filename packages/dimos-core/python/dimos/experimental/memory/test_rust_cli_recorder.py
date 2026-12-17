@@ -303,6 +303,7 @@ def test_prepare_builds_a_missing_recorder(
     source = tmp_path / "dimos/experimental/memory/transport_recorder"
     executable = source / "result/bin/dimos-transport-recorder"
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
+    mocker.patch("dimos.core.native_module.shutil.which", return_value="/usr/bin/nix")
     process = mocker.Mock()
     process.stdout = []
     process.returncode = 0
