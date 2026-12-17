@@ -725,3 +725,31 @@ def test_a_missed_start_does_not_count_as_a_zero_contact_carry() -> None:
     carry = PackingDiagnostics(False, 0.2, 2.0, False, (0.18, 0.01))
     assert _incumbent([(initial, [failed]), (next_grip, [carry])])[0] == next_grip
     assert _incumbent([(initial, [carry]), (next_grip, [failed])])[0] == initial
+
+
+def test_rejected_carry_probes_do_not_end_the_paired_search() -> None:
+    start = baseline()
+    misses = [
+        PackingDiagnostics(False, 0.2, 4.0, False, (0.18, 0.01)),
+        PackingDiagnostics(False, 0.2, 4.0, False, (-0.05, 0.01)),
+    ]
+    first = _next_probe([(start, misses)])
+    assert first and first.drive_gain < start.drive_gain
+    second = _next_probe([(start, misses), (first, misses)])
+    assert second and second.drive_gain > start.drive_gain
+    better = [replace(row, miss_m=(0.04, 0.01)) for row in misses]
+    assert _incumbent([(start, misses), (first, better)])[0] == first
+
+
+def test_stance_slip_and_step_coverage_inform_the_next_probe() -> None:
+    start = baseline()
+    slipping = PackingDiagnostics(
+        False, 0.2, 4, True, (0, 0), slip_m_s=0.04, clear_steps=2, missed_steps=1
+    )
+    first = _next_probe([(start, [slipping])])
+    assert first and first.drive_smoothing_s != start.drive_smoothing_s
+    clear = replace(slipping, slip_m_s=0.021)
+    assert _incumbent([(start, [slipping]), (first, [clear])])[0] == first
+    complete = replace(clear, missed_steps=0)
+    assert _incumbent([(start, [clear]), (first, [complete])])[0] == first
+    assert _next_probe([(first, [replace(complete, passed=True)])]) is None

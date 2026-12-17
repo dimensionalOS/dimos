@@ -146,6 +146,7 @@ class PackingDiagnostics:
     outside_pad_n: float = 0.0
     slip_m_s: float = 0.0
     clear_steps: int = 0
+    missed_steps: int = 0
 
     @classmethod
     def read(cls, trial: TrialRecord) -> PackingDiagnostics | ApproachFailure | None:
@@ -196,6 +197,10 @@ class PackingDiagnostics:
             result["extra_robot_load_n"],
             result["gait"]["slip_m_s"],
             min(result["gait"]["steps"]),
+            max(
+                0,
+                int(np.ceil(0.8 * sum(result["gait"]["landings"]))) - sum(result["gait"]["steps"]),
+            ),
         )
 
 
@@ -320,12 +325,15 @@ def _incumbent(history: Sequence[_Probe]) -> _Probe:
     def passed(row: _Measurement) -> bool:
         return isinstance(row, PackingDiagnostics) and row.passed
 
-    def rank(rows: Sequence[_Measurement]) -> tuple[int, int, int, float, int, int, float]:
+    def rank(rows: Sequence[_Measurement]) -> tuple[float, ...]:
         measured = [r for r in rows if isinstance(r, PackingDiagnostics)]
         return (
             -sum(r.passed for r in measured),
             -sum(r.placed for r in measured),
             -len(measured),
+            # Among incomplete starts prefer the one reaching set-down.
+            # Score the worst miss in the batch, including dropped loads.
+            max((max(0.0, float(np.linalg.norm(r.miss_m)) - 0.025) for r in measured), default=0.0),
             max(
                 (
                     max(0.0, r.base_up_n - 0.5, r.outside_pad_n - 0.5, 1.0 - r.pad_min_n)
@@ -333,6 +341,8 @@ def _incumbent(history: Sequence[_Probe]) -> _Probe:
                 ),
                 default=0.0,
             ),
+            max((max(0.0, r.slip_m_s - 0.025) for r in measured), default=0.0),
+            sum(max(r.missed_steps, 2 - r.clear_steps) for r in measured),
             sum(r.outside_preview for r in measured),
             sum(r.limited_solves for r in measured),
             max((float(np.linalg.norm(r.miss_m)) for r in measured), default=0.0),
@@ -391,7 +401,57 @@ def _next_probe(history: Sequence[_Probe]) -> PackingCandidate | None:
                 )
             }
         )
-    return updated
+    if updated is not None and _settings(updated) not in seen:
+        return updated
+    if not observed or all(r.passed for r in observed):
+        return None
+
+    # A rejected revision cannot be proposed again. Explore symmetric
+    # changes around the retained program, using only physical measurements
+    # from this development batch. Never tune a separate program per case.
+    directions: list[tuple[str, float, str]] = []
+    worst = max(float(np.linalg.norm(row.miss_m)) for row in observed)
+    if worst > 0.025:
+        directions.extend(
+            [
+                ("drive_gain", 0.2, f"Worst endpoint error {1000 * worst:.1f} mm"),
+                ("drive_preview_s", 0.10, f"Worst endpoint error {1000 * worst:.1f} mm"),
+            ]
+        )
+    if any(max(r.outside_pad_n, r.base_up_n) > 0.5 or r.pad_min_n < 1 for r in observed):
+        directions.extend(
+            [
+                ("pinch_height_m", 0.003, "Contact outside pads or loss of pad force"),
+                ("pinch_roll_deg", 2.0, "Contact outside pads or loss of pad force"),
+            ]
+        )
+    if any(r.clear_steps < 2 or r.missed_steps or r.slip_m_s > 0.025 for r in observed):
+        directions.extend(
+            [
+                ("drive_smoothing_s", 0.05, "Stance slip or incomplete steps"),
+                ("step_seconds", 0.04, "Stance slip or incomplete steps"),
+            ]
+        )
+    for key, step, reason in directions:
+        for sign in (-1, 1):
+            gait = key == "step_seconds"
+            value = getattr(parent.walk if gait else parent, key) + sign * step
+            if value <= 0:
+                continue
+            inputs = parent.model_dump()
+            target = inputs["walk"] if gait else inputs
+            target[key] = value
+            inputs["name"] = f"Carry {number}"
+            inputs["hypothesis"] = (
+                f"{reason}. Test {key} = {value:.4g} on the same {len(rows)} starts."
+            )
+            try:
+                proposal = PackingCandidate.model_validate(inputs)
+            except ValidationError:
+                continue
+            if _settings(proposal) not in seen:
+                return proposal
+    return None
 
 
 def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> Proposal | None:
