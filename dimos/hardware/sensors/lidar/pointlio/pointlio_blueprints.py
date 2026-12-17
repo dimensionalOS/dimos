@@ -20,11 +20,7 @@ from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.sensors.lidar.livox.module import Mid360
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio, PointLioConfig
-from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
-from dimos.mapping.voxels.module import VoxelGridMapper
 from dimos.visualization.vis_module import vis_module
-
-voxel_size = 0.05
 
 
 def mid360_for_pointlio(**kwargs: Any) -> Blueprint:
@@ -44,36 +40,6 @@ mid360_pointlio = autoconnect(
     PointLio.blueprint(),
     vis_module(global_config.viewer),
 ).global_config(n_workers=3, robot_model="mid360_pointlio")
-
-mid360_pointlio_voxels = autoconnect(
-    mid360_for_pointlio(),
-    PointLio.blueprint(),
-    VoxelGridMapper.blueprint(voxel_size=voxel_size, carve_columns=False),
-    vis_module(
-        global_config.viewer,
-        rerun_config={
-            "visual_override": {
-                "world/lidar": None,
-                "world/lidar_raw": None,
-            },
-        },
-    ),
-).global_config(n_workers=4, robot_model="mid360_pointlio_voxels")
-
-mid360_pointlio_ray_trace = autoconnect(
-    mid360_for_pointlio(),
-    PointLio.blueprint(),
-    RayTracingVoxelMap.blueprint(voxel_size=voxel_size),
-    vis_module(
-        global_config.viewer,
-        rerun_config={
-            "visual_override": {
-                "world/lidar": None,
-                "world/lidar_raw": None,
-            },
-        },
-    ),
-).global_config(n_workers=4, robot_model="mid360_pointlio_ray_trace")
 
 # Replays the capture named by DIMOS_MID360_PCAP (required) at capture speed.
 mid360_pointlio_replay = autoconnect(

@@ -2,7 +2,7 @@
 
 Build a 3D map from a Livox Mid-360 without ROS. Point-LIO estimates motion from LiDAR and IMU data. Ray tracing lets the map clear voxels when an object moves.
 
-The ray tracer registers each scan using the sensor transform, then traces a ray from the sensor to each point. It can clear previously occupied voxels along that ray as objects move. The [mapping blueprint](/dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py) accumulates scans in the odometry frame. It does not perform loop closure.
+The ray tracer registers each scan using the sensor transform, then traces a ray from the sensor to each point. It can clear previously occupied voxels along that ray as objects move. The [mapping blueprint](/dimos/robot/assembly/blueprints/mid360_pointlio_map.py) accumulates scans in the odometry frame. It does not perform loop closure.
 
 ## How to run
 
