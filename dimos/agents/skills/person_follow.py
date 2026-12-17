@@ -47,7 +47,6 @@ logger = setup_logger()
 
 
 class Config(ModuleConfig):
-    camera_info: CameraInfo
     use_3d_navigation: bool = False
 
 
@@ -58,12 +57,14 @@ class PersonFollowSkillContainer(Module):
     - A VL model (QwenVlModel) to initially detect a person from a text description.
     - EdgeTAM for continuous tracking across frames.
     - Visual servoing OR 3D navigation to control robot movement towards the person.
+    - The calibration that the camera publishes on camera_info.
     - Does not do obstacle avoidance; assumes a clear path.
     """
 
     config: Config
 
     color_image: In[Image]
+    camera_info: In[CameraInfo]
     global_map: In[PointCloud2]
     cmd_vel: Out[Twist]
     tf: In[TFMessage]
@@ -74,6 +75,7 @@ class PersonFollowSkillContainer(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._latest_image: Image | None = None
+        self._latest_camera_info: CameraInfo | None = None
         self._latest_pointcloud: PointCloud2 | None = None
         self._vl_model: VlModel = create("qwen")
         self._tracker: EdgeTAMProcessor | None = None
@@ -81,15 +83,13 @@ class PersonFollowSkillContainer(Module):
         self._should_stop: Event = Event()
         self._lock = RLock()
 
-        self._visual_servo = VisualServoing2D(
-            self.config.camera_info, bool(self.config.g.simulation)
-        )
-
     @rpc
     def start(self) -> None:
         super().start()
-        self._detection_navigation = DetectionNavigation(self.tfbuffer, self.config.camera_info)
+        # The buffer collects from its first use on. The first follow needs past transforms.
+        self._transforms = self.tfbuffer
         self.register_disposable(Disposable(self.color_image.subscribe(self._on_color_image)))
+        self.register_disposable(Disposable(self.camera_info.subscribe(self._on_camera_info)))
         if self.config.use_3d_navigation:
             self.register_disposable(Disposable(self.global_map.subscribe(self._on_pointcloud)))
 
@@ -156,9 +156,12 @@ class PersonFollowSkillContainer(Module):
         try:
             with self._lock:
                 latest_image = self._latest_image
+                camera_info = self._latest_camera_info
 
             if latest_image is None:
                 return "No image available to detect person."
+            if camera_info is None:
+                return "No camera calibration available to follow a person."
 
             detection_image: Image | None = None
             if initial_bbox is not None:
@@ -180,7 +183,7 @@ class PersonFollowSkillContainer(Module):
                     return f"Could not find '{query}' in the current view."
                 bbox = detected
 
-            result = self._follow_person(query, bbox, detection_image)
+            result = self._follow_person(query, bbox, camera_info, detection_image)
             background_launched = self._thread is not None
             return result
         finally:
@@ -208,12 +211,20 @@ class PersonFollowSkillContainer(Module):
         with self._lock:
             self._latest_image = image
 
+    def _on_camera_info(self, camera_info: CameraInfo) -> None:
+        with self._lock:
+            self._latest_camera_info = camera_info
+
     def _on_pointcloud(self, pointcloud: PointCloud2) -> None:
         with self._lock:
             self._latest_pointcloud = pointcloud
 
     def _follow_person(
-        self, query: str, initial_bbox: Bbox, detection_image: Image | None = None
+        self,
+        query: str,
+        initial_bbox: Bbox,
+        camera_info: CameraInfo,
+        detection_image: Image | None = None,
     ) -> str:
         x1, y1, x2, y2 = initial_bbox
         box = np.array([x1, y1, x2, y2], dtype=np.float32)
@@ -247,7 +258,9 @@ class PersonFollowSkillContainer(Module):
         # The tool-stream was opened in the parent `follow_person` skill;
         # leaving `self._thread` set is the signal the parent uses to keep it
         # open for the background loop instead of closing on early return.
-        self._thread = Thread(target=self._follow_loop, args=(tracker, query), daemon=True)
+        self._thread = Thread(
+            target=self._follow_loop, args=(tracker, query, camera_info), daemon=True
+        )
         self._thread.start()
 
         message = (
@@ -256,7 +269,11 @@ class PersonFollowSkillContainer(Module):
         )
         return message
 
-    def _follow_loop(self, tracker: "EdgeTAMProcessor", query: str) -> None:
+    def _follow_loop(
+        self, tracker: "EdgeTAMProcessor", query: str, camera_info: CameraInfo
+    ) -> None:
+        visual_servo = VisualServoing2D(camera_info, bool(self.config.g.simulation))
+        detection_navigation = DetectionNavigation(self._transforms, camera_info)
         lost_count = 0
         period = 1.0 / self._frequency
         next_time = time.monotonic()
@@ -287,7 +304,7 @@ class PersonFollowSkillContainer(Module):
                     if pointcloud is None:
                         self._send_stop_reason(query, "no pointcloud available for 3D navigation")
                         return
-                    twist = self._detection_navigation.compute_twist_for_detection_3d(
+                    twist = detection_navigation.compute_twist_for_detection_3d(
                         pointcloud,
                         best_detection,
                         latest_image,
@@ -296,7 +313,7 @@ class PersonFollowSkillContainer(Module):
                         self._send_stop_reason(query, "3D navigation failed")
                         return
                 else:
-                    twist = self._visual_servo.compute_twist(
+                    twist = visual_servo.compute_twist(
                         best_detection.bbox,
                         latest_image.width,
                     )

@@ -13,25 +13,29 @@
 # limitations under the License.
 
 import pytest
+from pytest_mock import MockerFixture
 
-from dimos.core.global_config import global_config
-from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.robot.unitree.dimsim_connection import DimSimConnection
-from dimos.robot.unitree.go2.blueprints.agentic import _common_agentic
-from dimos.robot.unitree.go2.connection import GO2Connection
-from dimos.robot.unitree.mujoco_connection import MujocoConnection
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.porcelain.dimos import Dimos
 
 
-@pytest.mark.parametrize(
-    "simulation, camera_info",
-    [
-        ("", GO2Connection.camera_info_static),
-        ("mujoco", MujocoConnection.camera_info_static),
-        ("dimsim", DimSimConnection.camera_info_static),
-    ],
-)
-def test_person_following_gets_the_camera_of_the_simulator(
-    simulation: str, camera_info: CameraInfo, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("simulation", ["", "mujoco", "dimsim"])
+def test_person_following_reads_the_calibration_that_the_go2_publishes(
+    simulation: str, mocker: MockerFixture
 ) -> None:
-    monkeypatch.setattr(global_config, "simulation", simulation)
-    assert _common_agentic._camera_info() is camera_info
+    """The Go2 knows its camera only when it runs: Dimos applies its settings after the import."""
+    build = mocker.patch.object(ModuleCoordinator, "build")
+    app = Dimos(simulation=simulation)
+    try:
+        app.run("unitree-go2-agentic")
+    finally:
+        app.stop()
+
+    blueprint = build.call_args.args[0]
+    ends = {
+        (atom.name, stream.direction)
+        for atom in blueprint.active_blueprints
+        for stream in atom.streams
+        if blueprint.remapping_map.get((atom.name, stream.name), stream.name) == "camera_info"
+    }
+    assert ends == {("go2connection", "out"), ("personfollowskillcontainer", "in")}
