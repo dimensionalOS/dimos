@@ -69,6 +69,7 @@ mjcf-to-urdf = false
 members = [
     "dimos",
     "dimos-core",
+    "dimos-orchestration",
 ]
 constraints = [
     { name = "onnxruntime", marker = "python_full_version < '3.11'", specifier = "<1.24" },
@@ -2498,10 +2499,10 @@ dependencies = [
     { name = "annotation-protocol" },
     { name = "attrs" },
     { name = "bleak" },
-    { name = "cel-expr-python" },
     { name = "cmeel-tinyxml2" },
     { name = "cryptography" },
     { name = "dimos-core" },
+    { name = "dimos-orchestration" },
     { name = "eclipse-zenoh" },
     { name = "filelock" },
     { name = "gitpython" },
@@ -2525,7 +2526,6 @@ dependencies = [
     { name = "protobuf" },
     { name = "psutil" },
     { name = "pydantic" },
-    { name = "pydantic-core" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
     { name = "qpsolvers", extra = ["proxqp"] },
@@ -3179,7 +3179,6 @@ requires-dist = [
     { name = "bosdyn-client", marker = "extra == 'spot'", specifier = ">=4.0.0" },
     { name = "bosdyn-core", marker = "extra == 'spot'", specifier = ">=4.0.0" },
     { name = "can-motor-control", marker = "extra == 'control'", specifier = "==0.0.12" },
-    { name = "cel-expr-python", specifier = "==0.1.4" },
     { name = "chromadb", marker = "extra == 'perception'", specifier = ">=1.0.0" },
     { name = "clip-anytorch", marker = "extra == 'yolo'", specifier = ">=2.6" },
     { name = "cmeel-tinyxml2", specifier = ">=11,<12" },
@@ -3194,6 +3193,7 @@ requires-dist = [
     { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
     { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
     { name = "dimos-viewer", marker = "extra == 'visualization'", specifier = "==0.32.0a3" },
     { name = "drake", marker = "python_full_version >= '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = ">=1.47.0" },
     { name = "drake", marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = "==1.45.0" },
@@ -3257,7 +3257,6 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'learning'" },
     { name = "pycollada", marker = "extra == 'planning'" },
     { name = "pydantic" },
-    { name = "pydantic-core" },
     { name = "pydantic-settings" },
     { name = "pygame-ce", marker = "extra == 'control'", specifier = ">=2.5.5" },
     { name = "pygame-ce", marker = "extra == 'sim'", specifier = ">=2.5.5" },
@@ -3287,7 +3286,7 @@ requires-dist = [
     { name = "textual-serve", specifier = ">=1.1.1,<2" },
     { name = "timm", marker = "extra == 'perception'", specifier = ">=1.0.15" },
     { name = "tokenizers", marker = "extra == 'perception'", specifier = ">=0.21" },
-    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "toolz", specifier = ">=1.1.0" },
     { name = "transformers", extras = ["torch"], marker = "extra == 'perception'", specifier = ">=4.53.0,<4.54" },
     { name = "trimesh", marker = "extra == 'apriltag'", specifier = ">=4.0.0" },
@@ -3672,6 +3671,29 @@ provides-extras = ["dds", "webrtc", "xacro", "usd"]
 tests = [
     { name = "dimos-core", extras = ["webrtc", "usd", "xacro"], editable = "packages/dimos-core/python" },
     { name = "huggingface-hub" },
+]
+
+[[package]]
+name = "dimos-orchestration"
+version = "0.1.0"
+source = { editable = "packages/dimos-orchestration/python" }
+dependencies = [
+    { name = "cel-expr-python" },
+    { name = "dimos-core" },
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+    { name = "reactivex" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cel-expr-python", specifier = "==0.1.4" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+    { name = "reactivex" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
 ]
 
 [[package]]
