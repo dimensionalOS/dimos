@@ -51,7 +51,6 @@ from dimos.robot.manipulators.piper.config import (
 )
 from dimos.robot.manipulators.piper.connection import PiperConnection
 from dimos.robot.urdf_manager import UrdfManager
-from dimos.teleop.keyboard.keyboard_teleop_module import KeyboardTeleopModule
 
 # The Piper named "arm", for planning and IK: joints arm/joint1 ... arm/joint6.
 _piper_model = make_piper_model_config(robot="arm")
@@ -90,44 +89,6 @@ class PiperWebXRCoordinator(TeleopControlCoordinator):
 
     arm_position_command: Out[JointState]
     arm_joint_state: In[JointState]
-
-
-# The blueprint registry finds a blueprint only by a line ending in a call like `.remappings`.
-# With --simulation the Piper runs in MuJoCo; otherwise the CAN port is given at
-# run time (--piperconnection.can-port can0), or --choice arm=mock runs without one.
-keyboard_teleop_piper = autoconnect(
-    KeyboardTeleopModule.blueprint(),
-    PiperKeyboardCoordinator.blueprint(
-        instance_name="ControlCoordinator",
-        tick_rate=100.0,
-        publish_joint_state=True,
-        joint_state_frame_id="coordinator",
-        connections=[piper_declaration()],
-        tasks=[
-            TaskConfig(
-                name=EEF_TWIST_TASK_NAME,
-                type="eef_twist",
-                joint_names=PIPER_ARM_JOINTS,
-                priority=10,
-                params={
-                    "robot_model": _piper_model,
-                    "target_frame": "gripper_base",
-                    "timeout": 0.3,
-                    "max_joint_velocity_rad_s": 5.0,
-                    "max_command_tracking_error_deg": 10.0,
-                },
-            ),
-            _gripper_task(),
-            joint_trajectory_task(PIPER_JOINTS),
-        ],
-    ),
-    ManipulationModule.blueprint(
-        gripper_tasks={"manipulator": "arm_gripper"},
-        model=_piper_model,
-        visualization={"backend": "viser"},
-    ),
-    piper_arm(simulated=SIMULATED),
-).remappings(piper_remaps(PiperKeyboardCoordinator))
 
 
 def _cartesian_ik_task() -> TaskConfig:

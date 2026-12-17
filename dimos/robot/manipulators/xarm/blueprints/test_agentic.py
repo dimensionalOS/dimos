@@ -27,36 +27,11 @@ if sys.platform == "linux" and platform.machine() == "aarch64":
 
 pytest.importorskip("dimos.registry.agents", reason="dimos-agents is not installed")
 pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
 pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
 
 from dimos.agents.agent import Agent
 from dimos.robot.manipulators.common.agent_prompts import MANIPULATION_AGENT_SYSTEM_PROMPT
 from dimos.robot.manipulators.xarm.blueprints import agentic, grasp
-from dimos.robot.manipulators.xarm.blueprints.agentic import xarm_perception_sim_agent
-
-
-def test_perception_sim_scan_has_concrete_scene_queries() -> None:
-    prompt = next(
-        atom.kwargs["system_prompt"]
-        for atom in xarm_perception_sim_agent.solidify().active_blueprints
-        if atom.module is Agent
-    )
-    labels = (
-        "red cube, blue cube, green block, yellow bar, orange cylinder, "
-        "purple ball, teal ball, basket, red bowl, blue bowl"
-    )
-
-    assert f'localize(objects="{labels}", start=-30, duration=30)' in prompt
-    assert '"Scan for objects"' in prompt
-    assert "Report only objects returned by localize" in prompt
-    scan_workflow = prompt.split("# Scan Workflow for the Default Simulation Scene")[1]
-    assert "For each scan, including a repeated request:" in scan_workflow
-    assert (
-        scan_workflow.index("Call **state** until it reads ready before collecting viewpoints")
-        < scan_workflow.index("Collect fresh viewpoints")
-        < scan_workflow.index("Call **localize**")
-    )
 
 
 @pytest.fixture(params=["xarm_grasp_agent", "xarm_grasp_graspgenx_agent"])

@@ -66,7 +66,17 @@ for module in blueprints:
         # The models of these arms are large datasets.
         pytest.param(
             "dimos-arms",
-            ["coordinator-mock", "coordinator-piper", "coordinator-xarm7"],
+            [
+                "coordinator-cartesian-ik-mock",
+                "coordinator-cartesian-ik-piper",
+                "coordinator-mock",
+                "coordinator-piper",
+                "coordinator-teleop-xarm7",
+                "coordinator-velocity-xarm6",
+                "coordinator-xarm7",
+                "piper-teleop",
+                "xarm7-teleop",
+            ],
             marks=pytest.mark.self_hosted,
         ),
         ("dimos-robots", ["alfred-nav", "m20", "r1pro-coordinator"]),

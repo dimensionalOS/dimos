@@ -54,7 +54,6 @@ from dimos.robot.manipulators.xarm.config import (
 )
 from dimos.robot.manipulators.xarm.connection import XArmConnection
 from dimos.robot.urdf_manager import UrdfManager
-from dimos.teleop.keyboard.keyboard_teleop_module import KeyboardTeleopModule
 
 
 class XArmJogCoordinator(ArmTwistCoordinator, XArmCoordinator):
@@ -102,32 +101,6 @@ def _arm_model(arm: XArmType, **kwargs: Any) -> RobotModelConfig:
     dof, robot_type = XARM_ARMS[arm]
     return make_xarm_model_config(dof, robot_type=robot_type, robot="arm", **kwargs)
 
-
-def _keyboard_teleop(arm: XArmType, *, gripper: bool = True) -> MetaBlueprint:
-    """Jog an xArm's end from the keyboard and plan its motions; in MuJoCo under
-    ``--simulation``. The Lite 6's gripper has no joint, so it is not driven."""
-    dof = XARM_ARMS[arm][0]
-    jog = xarm_jog_task(_arm_model(arm, add_gripper=False), f"link{dof}", timeout=0.0)
-    return autoconnect(
-        KeyboardTeleopModule.blueprint(),
-        xarm_coordinator(
-            arm,
-            cls=XArmJogCoordinator,
-            tasks=[jog, xarm_gripper_task()] if gripper else [jog],
-            gripper=gripper,
-            simulated=SIMULATED and arm != "lite6",
-        ),
-        ManipulationModule.blueprint(
-            gripper_tasks={"manipulator": "arm_gripper"} if gripper else {},
-            model=_arm_model(arm, add_gripper=True),
-            visualization={"backend": "viser"},
-        ),
-    )
-
-
-keyboard_teleop_xarm6 = autoconnect(_keyboard_teleop("xarm6"))
-keyboard_teleop_xarm7 = autoconnect(_keyboard_teleop("xarm7"))
-keyboard_teleop_lite6 = autoconnect(_keyboard_teleop("lite6", gripper=False))
 
 coordinator_velocity_xarm6 = autoconnect(
     xarm_coordinator(
