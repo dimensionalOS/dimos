@@ -30,12 +30,16 @@ from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.task import BaseControlTask, CoordinatorState, ResourceClaim
 from dimos.control.tick_loop import TickLoop
+from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.robot.manipulators.common.coordinators import ArmTwistCoordinator
 
 JOINTS = make_joints("arm", 2)
+
+
+class _TfCoordinator(ControlCoordinator):
+    tf: Out[TFMessage]
 
 
 class _PoseTask(BaseControlTask):
@@ -111,12 +115,12 @@ def test_measured_frame_poses_are_published_as_world_tf_at_a_limited_rate(
 
 def test_only_coordinators_declaring_tf_can_publish_frame_poses() -> None:
     plain = ControlCoordinator(publish_frame_poses=True)
-    arm = ArmTwistCoordinator(publish_frame_poses=True)
+    with_tf = _TfCoordinator(publish_frame_poses=True)
     try:
         with pytest.raises(ValueError, match="add `tf: Out\\[TFMessage\\]`"):
             plain._frame_pose_port()
-        assert arm._frame_pose_port() is arm.tf
+        assert with_tf._frame_pose_port() is with_tf.tf
         assert "tf" not in plain.outputs
     finally:
         plain.stop()
-        arm.stop()
+        with_tf.stop()
