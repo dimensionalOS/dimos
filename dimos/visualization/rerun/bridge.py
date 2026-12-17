@@ -69,12 +69,17 @@ from dimos.visualization.rerun.constants import (
     RerunOpenOption,
 )
 from dimos.visualization.rerun.init import rerun_init, spawn_viewer
+
+# Core owns these. A renderer outside this repository may still import them from here.
 from dimos.visualization.rerun.renderer import (
-    RerunData,
-    RerunEntry,
-    RerunMulti,
-    VisualOverride,
-    is_keyed_by_seq,
+    KeyedRenderer as KeyedRenderer,
+    RerunData as RerunData,
+    RerunEntry as RerunEntry,
+    RerunMulti as RerunMulti,
+    VisualOverride as VisualOverride,
+    is_keyed_by_seq as is_keyed_by_seq,
+    keyed_by_seq as keyed_by_seq,
+    region_entity as region_entity,
 )
 from dimos.visualization.rerun.spec import RerunWebSocketServerSpec
 
