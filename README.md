@@ -197,7 +197,7 @@ dimos --simulation run unitree-go2
 ```
 
 For G1 simulation, run `dimos list`. If you see `unitree-g1-sim` (dimOS 0.0.16.post1), use `dimos --simulation run unitree-g1-sim`. On `main`, use `dimos --simulation run unitree-g1`.
-See [Viewer Backends](docs/usage/visualization.md) to open Rerun in a browser or turn it off.
+See [Viewer Backends](packages/dimos-visualization/docs/usage/visualization.md) to open Rerun in a browser or turn it off.
 
 ```bash
 # Control a real robot (Unitree quadruped over WebRTC)
@@ -356,7 +356,7 @@ For a camera example with a local model, see [Visual questions on a Unitree Go2]
 - [Transports](packages/dimos-core/docs/usage/transports/index.md) — Zenoh, LCM, DDS, ROS 2
 - [Data Streams](packages/dimos-core/docs/usage/data_streams/index.md)
 - [Configuration](packages/dimos-core/docs/usage/configuration.md)
-- [Visualization](docs/usage/visualization.md)
+- [Visualization](packages/dimos-visualization/docs/usage/visualization.md)
 - [Web](docs/web/index.md): cockpit, web SDK, relay
 
 ## Demos

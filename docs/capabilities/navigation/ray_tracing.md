@@ -6,7 +6,7 @@ The ray tracer registers each scan using the sensor transform, then traces a ray
 
 ## How to run
 
-Use the `base` extra during [installation](/docs/installation/index.md). It includes Rerun, which this blueprint selects in dimOS 0.0.16.post1. On `main` the blueprint uses the configured viewer. Review [Rerun network exposure](/docs/usage/visualization.md#network-exposure) before running it.
+Use the `base` extra during [installation](/docs/installation/index.md). It includes Rerun, which this blueprint selects in dimOS 0.0.16.post1. On `main` the blueprint uses the configured viewer. Review [Rerun network exposure](/packages/dimos-visualization/docs/usage/visualization.md#network-exposure) before running it.
 
 Inspect the driver options without starting the stack.
 

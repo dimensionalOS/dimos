@@ -341,7 +341,7 @@ Safety behavior for unsupported RoboPlan features:
 ### Planning Visualization
 
 Manipulation visualization is configured on `ManipulationModuleConfig.visualization`.
-It is independent from the global Rerun stream viewer in `docs/usage/visualization.md`.
+It is independent from the global Rerun stream viewer in `packages/dimos-visualization/docs/usage/visualization.md`.
 
 Backend choices:
 

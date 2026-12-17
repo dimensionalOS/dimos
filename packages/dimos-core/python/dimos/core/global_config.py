@@ -118,7 +118,7 @@ class GlobalConfig(BaseSettings):
             "set to '' for the unscoped default namespace."
         ),
     )
-    # rerun is the `visualization` extra; without it there is no viewer
+    # rerun comes with dimos-visualization. Without it there is no viewer.
     viewer: ViewerBackend = "rerun" if viewer_installed() else "none"
     n_workers: int = 2
     scene_package: str | None = None

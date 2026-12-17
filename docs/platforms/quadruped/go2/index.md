@@ -29,7 +29,7 @@ Use dimOS to map and navigate on a Unitree Go2 without ROS. The `unitree-go2-age
 - [Navigation overview](/docs/capabilities/navigation/index.md): live mapping vs premap relocalization
 - [Navigation stack](/docs/capabilities/navigation/deep_dive.md): column-carving voxel mapping, costmap generation, A* planning
 - [Mapping and relocalization](/docs/capabilities/navigation/go2/index.md): permanent map, relocalizing on a saved map
-- [Visualization](/docs/usage/visualization.md): Rerun, performance tuning
+- [Visualization](/packages/dimos-visualization/docs/usage/visualization.md): Rerun, performance tuning
 - [Data Streams](/packages/dimos-core/docs/usage/data_streams/index.md): RxPY streams, backpressure, quality filtering
 - [Transports](/packages/dimos-core/docs/usage/transports/index.md): Zenoh, LCM, DDS
 - [Blueprints](/packages/dimos-core/docs/usage/blueprints.md): composing modules

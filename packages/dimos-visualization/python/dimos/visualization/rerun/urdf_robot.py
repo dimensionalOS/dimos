@@ -29,10 +29,9 @@ from dimos.utils.data import get_data
 
 JointNameMapper = Callable[[str], str]
 RERUN_URDF_INSTALL_HINT = (
-    "Rerun URDF robot visualization requires yourdfpy. Install it with: "
-    "uv sync --extra visualization. Linux aarch64 is currently unsupported "
-    "because yourdfpy depends on embreex, which does not publish Linux "
-    "aarch64 wheels."
+    "Rerun URDF robot visualization requires yourdfpy, which dimos-visualization "
+    "installs. Linux aarch64 is currently unsupported because yourdfpy depends on "
+    "embreex, which does not publish Linux aarch64 wheels."
 )
 
 

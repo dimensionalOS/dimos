@@ -437,7 +437,7 @@ A command is a file in the `subcommands/` folder of the package it belongs to. `
 - Python package boundaries: `docs/development/packages.md`
 - Module system: `packages/dimos-core/docs/usage/modules.md`
 - Blueprints: `packages/dimos-core/docs/usage/blueprints.md`
-- Visualization: `docs/usage/visualization.md`
+- Visualization: `packages/dimos-visualization/docs/usage/visualization.md`
 - Configuration: `packages/dimos-core/docs/usage/configuration.md`
 - Testing: `docs/development/testing.md`
 - CLI / dimos run: `packages/dimos-core/docs/usage/cli.md`

@@ -64,9 +64,8 @@ def test_rerun_bridge_applies_global_options_given_after_the_command(
 
 @pytest.fixture
 def rerun_bridge_entrypoint() -> Callable[[], None]:
-    return next(
-        entry for entry in distribution("dimos").entry_points if entry.name == "rerun-bridge"
-    ).load()
+    entry_points = distribution("dimos-visualization").entry_points
+    return next(entry for entry in entry_points if entry.name == "rerun-bridge").load()
 
 
 @pytest.mark.parametrize(

@@ -18,7 +18,7 @@ import pytest
 import rerun as rr
 import trimesh
 
-pytest.importorskip("yourdfpy", reason="URDF visualization extra is not installed")
+pytest.importorskip("yourdfpy", reason="yourdfpy does not install on Linux aarch64")
 
 from dimos.visualization.rerun.urdf_robot import UrdfRobotStaticRerunFactory
 

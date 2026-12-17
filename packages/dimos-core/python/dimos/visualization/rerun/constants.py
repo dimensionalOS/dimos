@@ -51,13 +51,13 @@ def is_rerun_bridge(module: type) -> bool:
 def missing_viewer() -> str | None:
     """What to install for the viewer, or None when it can be imported. Core runs without it.
 
-    An installed dimos gets the bridge and the Rerun SDK with dimos-visualization. A checkout
-    always has the bridge, and the SDK is an extra.
+    The bridge and the Rerun SDK come with dimos-visualization. A checkout has the bridge
+    also when its environment is too old to have the SDK.
     """
     if importlib.util.find_spec(_BRIDGE_MODULE) is None:
         return "dimos-visualization: pip install dimos-visualization"
     if importlib.util.find_spec("rerun") is None:
-        return "the visualization extra: uv sync --extra visualization --inexact"
+        return "the Rerun SDK: uv sync --inexact"
     return None
 
 
