@@ -20,6 +20,8 @@ a view count and when it was first and last seen; an empty answer is an answer.
 - `state()` returns `ready: N frames embedded, localize will answer` or
   `not ready: <stage>`. Until it reads ready, `localize` returns its stage
   instead of an answer.
+- `failed: <reason>` means the models did not load. It never becomes ready, so
+  stop polling and report the reason.
 - `Error: no running MCP server (is DimOS running?)` means the stack is down.
   Check `uv run dimos status` and report it. Do not stop or restart the stack.
 

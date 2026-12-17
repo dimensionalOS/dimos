@@ -125,6 +125,8 @@ class PerceptionLocalize(Module):
     detections: Out[Detection3DArray]
 
     _thread: threading.Thread | None = None
+    # why the models did not load: the module stays up and never gets ready
+    _failure: str | None = None
     # the one recording open: its path, store and rig
     _recording: tuple[str, SqliteStore, Rig] | None = None
 
@@ -138,6 +140,7 @@ class PerceptionLocalize(Module):
         self._camera_seen = threading.Event()
         self._camera: CameraInfo | None = None
         self._stage = "waiting for camera_info"
+        self._failure = None
         # Unsubscribe inputs before closing the stores they write to.
         subscriptions = self.register_disposable(CompositeDisposable())
         self._memento = Memento()
@@ -232,8 +235,13 @@ class PerceptionLocalize(Module):
         stages = (self.config.embedder, self.config.detector, self.config.segmenter)
         self._stage = f"loading {', '.join(stages)} weights"
         logger.info(f"localize: {self._stage}")
-        self.detector = self.register_disposable(DanDetector(*stages))
-        self.detector.start()
+        try:
+            self.detector = self.register_disposable(DanDetector(*stages))
+            self.detector.start()
+        except Exception as error:
+            logger.exception("localize: the models did not load")
+            self._failure = f"the models did not load: {error}"
+            return
         self._loaded.set()
 
         self._stage = "waiting for camera_info"
@@ -278,7 +286,15 @@ class PerceptionLocalize(Module):
         """Whether localize can answer yet, and what it is doing if not."""
         if self._ready.is_set():
             return f"ready: {self.index.count()} frames embedded, localize will answer"
+        if self._failure:
+            return f"failed: {self._failure}"
         return f"not ready: {self._stage}"
+
+    def _no_answer(self, name: str) -> str:
+        """What the skill ``name`` says while the module cannot answer."""
+        if self._failure:
+            return f"{name} cannot answer: {self._failure}"
+        return f"{name} cannot answer yet: {self._stage}. Poll state() until it reads ready."
 
     @skill
     def localize(
@@ -312,7 +328,7 @@ class PerceptionLocalize(Module):
         """
         # a recording needs only the models, not the live feed
         if not (self._loaded if recording else self._ready).is_set():
-            return f"localize cannot answer yet: {self._stage}. Poll state() until it reads ready."
+            return self._no_answer("localize")
 
         queries = [q.strip() for q in objects.split(",") if q.strip()]
         overrides = json.loads(params) if params.strip() else None
