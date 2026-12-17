@@ -2,7 +2,6 @@
 # map does not allow has no place here.
 dimos/agents/skills/google_maps_skill_container.py -> dimos.mapping.google_maps.google_maps
 dimos/agents/skills/navigation.py -> dimos.models.vl.qwen
-dimos/agents/skills/navigation.py -> dimos.navigation.go2.replanning_a_star.spec
 dimos/agents/skills/osm.py -> dimos.mapping.osm.current_location_map
 dimos/agents/skills/osm.py -> dimos.models.vl.qwen
 dimos/agents/skills/person_follow.py -> dimos.models.segmentation.edge_tam
@@ -10,7 +9,6 @@ dimos/agents/skills/person_follow.py -> dimos.models.vl.create
 dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_spec
 dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_task
 dimos/agents/skills/test_google_maps_skill_container.py -> dimos.mapping.google_maps.models
-dimos/agents/skills/test_navigation.py -> dimos.navigation.go2.replanning_a_star.spec
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.relay_bridge_module
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.topic_descriptors
 dimos/hardware/sensors/lidar/pointlio/scripts/pcap_to_db.py -> dimos.visualization.rerun.init

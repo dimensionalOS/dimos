@@ -95,6 +95,7 @@ MODULE_OWNERS = {
     "dimos.navigation.bench.test_scorer": "dimos-unitree",
     "dimos.navigation.go2.replanning_a_star.controllers": "dimos-core",
     "dimos.navigation.go2.replanning_a_star.path_distancer": "dimos-core",
+    "dimos.navigation.go2.replanning_a_star.spec": "dimos-core",
     "dimos.navigation.spec": "dimos-core",
     "dimos.orchestration": "dimos-orchestration",
     "dimos.perception": "dimos-perception",
