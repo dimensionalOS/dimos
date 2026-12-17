@@ -176,11 +176,20 @@ The check reads the Python files under `dimos/`, `packages/*/python/dimos/` and
 `experimental/gateway/` that git does not ignore.
 It counts runtime imports, including imports inside functions, and skips imports
 guarded by `TYPE_CHECKING`. A package can
-import any sibling it requires directly or transitively. Every other crossing
-needs an exact file and imported module in the
-[whitelist](/dimos/codebase_checks/package_boundaries_whitelist.txt).
-Remove the entry when its last matching import disappears. Source and test debt
-are listed separately. Review each optional sibling entry under rule 9.
+import any sibling it requires directly or transitively. Only an optional import (rule 9)
+may cross a boundary beyond that, and each needs a line with the file and the imported module
+in the [whitelist](/dimos/codebase_checks/package_boundaries_whitelist.txt).
+Remove the line when its last matching import disappears. An import that is not optional gets
+no line. Fix it in one of these ways:
+
+- The file belongs to a package above both (rules 2 and 4). Give it to that package.
+- The file does two things. Split it.
+- It needs only a contract. Give it a Spec of its own with the methods it calls, such as
+  the [battery Spec](/dimos/teleop/protocols/battery_spec.py) of teleop, or give the contract
+  to core (rule 3).
+
+A capability does not import a robot, not even as an option. The robot passes what the
+capability needs, as the Go2 passes its camera to the skill that follows a person.
 
 The check also knows where a package lives. A member, `packages/<package>/python/`, holds
 only files of its package. Once a member holds a file of a line of the map, the root tree
