@@ -68,17 +68,17 @@ def test_install_runs_the_shipped_variant_of_a_module(
         (
             "dimos.hardware.sensors.lidar.livox.module",
             "Mid360",
-            "dimos/hardware/sensors/lidar/livox/rust/result/bin/mid360_native",
+            "packages/dimos-hardware/crates/dimos-livox/result/bin/mid360_native",
         ),
         (
             "dimos.hardware.sensors.lidar.pointlio.module",
             "PointLio",
-            "dimos/hardware/sensors/lidar/pointlio/rust/result/bin/pointlio_native",
+            "packages/dimos-hardware/crates/dimos-pointlio/result/bin/pointlio_native",
         ),
         (
             "dimos.hardware.sensors.lidar.virtual_mid360.module",
             "VirtualMid360",
-            "dimos/hardware/sensors/lidar/virtual_mid360/result/bin/virtual_mid360",
+            "packages/dimos-hardware/crates/dimos-virtual-mid360/result/bin/virtual_mid360",
         ),
         (
             "dimos.mapping.ray_tracing.module",
@@ -93,7 +93,7 @@ def test_install_runs_the_shipped_variant_of_a_module(
         (
             "dimos.hardware.sensors.camera.v4l2.module",
             "V4L2Camera",
-            "dimos/hardware/sensors/camera/v4l2/rust/result/bin/v4l2_camera",
+            "packages/dimos-hardware/crates/dimos-v4l2-camera/result/bin/v4l2_camera",
         ),
         (
             "dimos.simulation.habitat.connection",

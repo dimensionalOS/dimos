@@ -47,16 +47,13 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.data import get_data
 
-_LIDAR = DIMOS_PROJECT_ROOT / "dimos" / "hardware" / "sensors" / "lidar"
+_CRATES = DIMOS_PROJECT_ROOT / "packages" / "dimos-hardware" / "crates"
 _WORKSPACE = DIMOS_PROJECT_ROOT / "native" / "rust"
-_MODULE_OF = {
-    "mid360_native": (_LIDAR / "livox" / "rust", "dimos-livox"),
-    "virtual_mid360": (_LIDAR / "virtual_mid360", "dimos-virtual-mid360"),
-}
+_CRATE_OF = {"mid360_native": "dimos-livox", "virtual_mid360": "dimos-virtual-mid360"}
 
 GRAVITY_MS2 = 9.80665
 
-# Livox data-plane wire sizes, matching rust/src/wire.rs.
+# Livox data-plane wire sizes, matching the livox-wire crate.
 POINT_SIZE = 14
 IMU_SAMPLE_SIZE = 24
 DATA_HEADER_SIZE = 36
@@ -126,11 +123,11 @@ def synth_pcap(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _require_binary(name: str) -> Path:
-    module_dir, package = _MODULE_OF[name]
-    binary = module_dir / "result" / "bin" / name
+    crate = _CRATE_OF[name]
+    binary = _CRATES / crate / "result" / "bin" / name
     if not binary.exists():
         pytest.fail(
-            f"{binary} missing; run: (cd {module_dir} && nix build -L -f {_WORKSPACE} {package})"
+            f"{binary} missing; run: (cd {_CRATES / crate} && nix build -L -f {_WORKSPACE} {crate})"
         )
     return binary
 

@@ -31,6 +31,7 @@ updates:
     ignore:
       - dependency-name: "dimos-control"
       - dependency-name: "dimos-core"
+      - dependency-name: "dimos-hardware"
       - dependency-name: "dimos-mapping"
       - dependency-name: "dimos-orchestration"
       - dependency-name: "dimos-visualization"

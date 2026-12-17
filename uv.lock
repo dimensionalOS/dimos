@@ -70,6 +70,7 @@ members = [
     "dimos",
     "dimos-control",
     "dimos-core",
+    "dimos-hardware",
     "dimos-mapping",
     "dimos-orchestration",
     "dimos-visualization",
@@ -2505,6 +2506,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "dimos-control" },
     { name = "dimos-core" },
+    { name = "dimos-hardware" },
     { name = "dimos-mapping" },
     { name = "dimos-orchestration" },
     { name = "dimos-visualization" },
@@ -3158,7 +3160,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=46.0.5" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
     { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
-    { name = "depthai", marker = "extra == 'oak'", specifier = ">=3.11,<4" },
+    { name = "depthai", marker = "extra == 'oak'" },
     { name = "dimos", extras = ["agents", "web", "perception"], marker = "extra == 'base'" },
     { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "oak", "scene", "unitree", "webrtc"], marker = "extra == 'all'" },
     { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'" },
@@ -3167,6 +3169,7 @@ requires-dist = [
     { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
     { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
     { name = "dimos-visualization", editable = "packages/dimos-visualization/python" },
@@ -3673,6 +3676,54 @@ provides-extras = ["dds", "webrtc", "xacro", "usd"]
 tests = [
     { name = "dimos-core", extras = ["webrtc", "usd", "xacro"], editable = "packages/dimos-core/python" },
     { name = "huggingface-hub" },
+]
+
+[[package]]
+name = "dimos-hardware"
+version = "0.1.0"
+source = { editable = "packages/dimos-hardware/python" }
+dependencies = [
+    { name = "dimos-core" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.optional-dependencies]
+oak = [
+    { name = "depthai" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-core", extra = ["usd"] },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "depthai", marker = "extra == 'oak'", specifier = ">=3.11,<4" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "numpy" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "scipy" },
+]
+provides-extras = ["oak"]
+
+[package.metadata.requires-dev]
+tests = [
+    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
 ]
 
 [[package]]

@@ -117,7 +117,8 @@ def main() -> None:
     logger.info("")
     logger.info("To start the sender on the camera machine, run:")
     logger.info(
-        f"  python3 dimos/hardware/gstreamer_sender.py --device /dev/video0 --host 0.0.0.0 --port {args.port}"
+        "  python3 packages/dimos-hardware/python/dimos/hardware/sensors/camera/gstreamer/"
+        f"gstreamer_sender.py --device /dev/video0 --host 0.0.0.0 --port {args.port}"
     )
 
     try:

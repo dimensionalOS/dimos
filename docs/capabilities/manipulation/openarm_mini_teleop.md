@@ -112,8 +112,8 @@ dimos run teleop-openarm-mini-joycon-leader --robot-ip <robot-ip> \
 Pair each Joy-Con once, pressing its sync button when asked:
 
 ```bash
-dimos/hardware/controllers/joycon/pair_joycon.sh L
-dimos/hardware/controllers/joycon/pair_joycon.sh R
+packages/dimos-hardware/python/dimos/hardware/controllers/joycon/pair_joycon.sh L
+packages/dimos-hardware/python/dimos/hardware/controllers/joycon/pair_joycon.sh R
 ```
 
 The first run adds you to the `input` group (log in again after) and asks
