@@ -22,13 +22,13 @@ from rerun.experimental import RrdReader
 import typer
 from typer.testing import CliRunner
 
-from dimos.mapping.cli.replay_marker import main
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.navigation.go2.loop_closure.utils.markers_rrd import main as standalone_main
+from dimos.robot.unitree.go2.cli.map_replay_marker import main
 
 
 @pytest.fixture

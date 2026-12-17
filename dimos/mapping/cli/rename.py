@@ -40,7 +40,7 @@ from dimos.utils.data import resolve_named_path
 
 
 def progress(total: int, label: str = "") -> Callable[[Observation[Any]], None]:
-    """Matches dimos/mapping/cli/map.py:progress — kept inline to avoid pulling rerun."""
+    """Prints one line of progress per observation. Kept inline to avoid pulling rerun."""
     seen = 0
     wall_start: float | None = None
     last_wall: float | None = None
