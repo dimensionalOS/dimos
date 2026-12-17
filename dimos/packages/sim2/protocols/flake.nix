@@ -10,5 +10,7 @@
     path = "sim2/protocols";
     # sim2's messages, which its world_msgs load
     messages = [ "../messages/world_msgs" ];
+    # sim2's scene files, which its scenes load
+    data = [ "../environments" ];
   };
 }

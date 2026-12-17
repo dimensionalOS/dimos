@@ -21,26 +21,24 @@ Only ``main`` takes ``cmd_vel`` from outside its namespace, so what drives one G
 
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
-from dimos.packages.sim2.environments.office_555.module import SCENE, Office555
 from dimos.packages.sim2.modules.camera.module import SimCamera
 from dimos.packages.sim2.modules.livox.module import LivoxSim
 from dimos.packages.sim2.modules.mujoco.module import MujocoSim
-from dimos.packages.sim2.protocols.scene import SpawnMounts
+from dimos.packages.sim2.protocols.scene import SimScene
+from dimos.packages.sim2.protocols.scenes import OFFICE_555
 from dimos.packages.sim2.protocols.sim import on_mount, sim
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
 
-
-class Office555Watched(Office555):
-    """Office 555 with its room camera mount, ``watching`` (a site of its USD), that sees its main, left and right spots."""
-
-    mounts = SpawnMounts(
-        SCENE,
-        "office_555/spawns/main",
-        "office_555/spawns/left",
-        "office_555/spawns/right",
-        watching="office_555/watching",
-    )
+# Office 555 with its room camera mount, ``watching`` (a site of its USD), that sees its main, left and right spots.
+Office555Watched = SimScene.of(
+    OFFICE_555,
+    "office_555/spawns/main",
+    "office_555/spawns/left",
+    "office_555/spawns/right",
+    name="Office555Watched",
+    watching="office_555/watching",
+)
 
 
 def _g1(spot: Mount, driven: bool) -> MetaBlueprint:
@@ -55,6 +53,8 @@ def _g1(spot: Mount, driven: bool) -> MetaBlueprint:
         shared={"cmd_vel", "odom"} if driven else set(),
     )
 
+
+office555_watched = Office555Watched.blueprint()
 
 unitree_g1_sim_office_three = autoconnect(
     sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),

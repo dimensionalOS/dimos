@@ -15,10 +15,10 @@
 """A simulated Go2 in office 555 on MuJoCo (or DimSim: --choice sim=dimsim), on the streams a real Go2's GO2Connection has: drive it from Controller."""
 
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.packages.sim2.environments.office_555.module import Office555
 from dimos.packages.sim2.modules.dimsim.module import DimSimSim
 from dimos.packages.sim2.modules.l1.module import SimL1
 from dimos.packages.sim2.modules.mujoco.module import MujocoSim
+from dimos.packages.sim2.protocols.scenes import Office555
 from dimos.packages.sim2.protocols.sim import on_mount, sim
 from dimos.robot.unitree.go2.webrtc_sim import Go2WebRtcSim
 

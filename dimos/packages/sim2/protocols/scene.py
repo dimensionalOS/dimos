@@ -20,11 +20,12 @@ from functools import cached_property
 import hashlib
 import importlib.util
 from pathlib import Path
+import sys
 import tempfile
-from typing import Any
+from typing import Any, get_type_hints
 
 import numpy as np
-from pydantic import model_validator
+from pydantic import Field, create_model, model_validator
 
 from dimos.constants import CACHE_DIR
 from dimos.hardware.hardware_module import HardwareModuleConfig, Mount, Mounts
@@ -364,6 +365,33 @@ class SimScene(SimSensor):
     """Static hardware: a room whose spawn points are where robots, sensors and objects start. Its tf goes out stamped with wall time."""
 
     config: SimSceneConfig
+
+    @classmethod
+    def of(cls, path: Path, *spawns: str, name: str, **named: str) -> "type[SimScene]":
+        """The SimScene of the scene file at ``path``, its mounts SpawnMounts(path, *spawns, **named); assign it to ``name`` at a module's top level, where a worker imports it from."""
+        # The caller's module, as typing.NamedTuple finds it: pickling finds the class there by name.
+        module = sys._getframe(1).f_globals["__name__"]
+        config = create_model(
+            f"{name}Config",
+            __base__=get_type_hints(cls)["config"],
+            __module__=module,
+            usd=(UsdModel, Field(default_factory=lambda: scene_usd(path))),
+        )
+        scene = type(
+            name,
+            (cls,),
+            {
+                "__module__": module,
+                "__qualname__": name,
+                "__doc__": f"The {name} scene, whose spawn points are its mounts.",
+                "__annotations__": {"config": config},
+                "mounts": SpawnMounts(path, *spawns, **named),
+                "Config": config,
+            },
+        )
+        # Pickled by reference as <module>.<name>.Config.
+        config.__qualname__ = f"{name}.Config"
+        return scene
 
     async def main(self) -> AsyncIterator[None]:
         self._world = self.mirror_world()

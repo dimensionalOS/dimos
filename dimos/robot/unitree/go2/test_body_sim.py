@@ -28,10 +28,10 @@ pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.sim2.environments.logistics.module import LOGISTICS
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
 from dimos.packages.sim2.modules.mujoco.module import MujocoSimConfig
 from dimos.packages.sim2.protocols.scene import scene_usd
+from dimos.packages.sim2.protocols.scenes import LOGISTICS
 from dimos.packages.sim2.protocols.sim import compose_usds, read_actions
 from dimos.robot.unitree.go2.body_sim import GO2_BODY, GO2_JOINT_NAMES, Go2BodySim
 from dimos.utils.usd_utils.assets import resolve_usd_assets

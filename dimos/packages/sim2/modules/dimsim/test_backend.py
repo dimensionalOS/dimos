@@ -23,11 +23,11 @@ import pytest
 
 pytest.importorskip("pxr")
 
-from dimos.packages.sim2.environments.dimsim_room.module import ROOM
 from dimos.packages.sim2.modules.dimsim import backend as dimsim_backend
 from dimos.packages.sim2.modules.dimsim.backend import WORLD_DIR, DimSimBackend
 from dimos.packages.sim2.modules.dimsim.module import DimSimSim, DimSimSimConfig
 from dimos.packages.sim2.protocols.scene import scene_usd
+from dimos.packages.sim2.protocols.scenes import DIMSIM_ROOM
 from dimos.packages.sim2.protocols.sim import (
     GRAVITY,
     ODOM_FRAME,
@@ -108,7 +108,10 @@ def _world() -> tuple[UsdModel, SimulatedRobot]:
     bot = UsdModel.from_file(BOT_USD)
     served = usd_under_namespace(resolve_usd_assets(bot.usd, str(bot.asset_root)), BOT)
     world = compose_usds(
-        [(resolve_usd_assets(scene_usd(ROOM).usd, str(ROOM.parent)), None), (served, BOT)]
+        [
+            (resolve_usd_assets(scene_usd(DIMSIM_ROOM).usd, str(DIMSIM_ROOM.parent)), None),
+            (served, BOT),
+        ]
     )
     return world, SimulatedRobot(BOT, bot, odom_frame=f"{BOT}/odom", free=False)
 
@@ -218,7 +221,7 @@ def test_a_robot_without_planar_servos_is_refused_and_a_stop_before_it_is_built_
         '    def Cube "base" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {\n'
         "        float physics:mass = 5\n        double size = 0.4\n    }\n}\n"
     )
-    room = resolve_usd_assets(scene_usd(ROOM).usd, str(ROOM.parent))
+    room = resolve_usd_assets(scene_usd(DIMSIM_ROOM).usd, str(DIMSIM_ROOM.parent))
     composed = compose_usds([(room, None), (usd_under_namespace(toy.usd, BOT), BOT)])
     with pytest.raises(ValueError, match="three servos"):
         DimSimBackend(composed, [SimulatedRobot(BOT, toy)], timestep=TIMESTEP, **PACING)

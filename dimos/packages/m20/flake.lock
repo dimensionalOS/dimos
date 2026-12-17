@@ -56,13 +56,10 @@
         "dimos-sim2-body": "dimos-sim2-body",
         "dimos-sim2-camera": "dimos-sim2-camera_2",
         "dimos-sim2-dimsim": "dimos-sim2-dimsim",
-        "dimos-sim2-dimsim-room": "dimos-sim2-dimsim-room",
         "dimos-sim2-imu": "dimos-sim2-imu_2",
         "dimos-sim2-l1": "dimos-sim2-l1",
         "dimos-sim2-livox": "dimos-sim2-livox_2",
-        "dimos-sim2-logistics": "dimos-sim2-logistics",
         "dimos-sim2-mujoco": "dimos-sim2-mujoco_2",
-        "dimos-sim2-office-555": "dimos-sim2-office-555",
         "dimos-sim2-protocols": "dimos-sim2-protocols_7",
         "dimos-sim2-sim-slam": "dimos-sim2-sim-slam",
         "dimos-sim2-view-sensor": "dimos-sim2-view-sensor_3",
@@ -164,29 +161,6 @@
       },
       "original": {
         "path": "./modules/dimsim",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-sim2"
-      ]
-    },
-    "dimos-sim2-dimsim-room": {
-      "inputs": {
-        "dimos-sim2-protocols": [
-          "dimos-sim2",
-          "dimos-sim2-protocols"
-        ],
-        "lib": [
-          "dimos-sim2",
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "./environments/dimsim_room",
-        "type": "path"
-      },
-      "original": {
-        "path": "./environments/dimsim_room",
         "type": "path"
       },
       "parent": [
@@ -296,29 +270,6 @@
         "dimos-sim2"
       ]
     },
-    "dimos-sim2-logistics": {
-      "inputs": {
-        "dimos-sim2-protocols": [
-          "dimos-sim2",
-          "dimos-sim2-protocols"
-        ],
-        "lib": [
-          "dimos-sim2",
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "./environments/logistics",
-        "type": "path"
-      },
-      "original": {
-        "path": "./environments/logistics",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-sim2"
-      ]
-    },
     "dimos-sim2-mujoco": {
       "inputs": {
         "dimos-sim2-protocols": "dimos-sim2-protocols_4",
@@ -363,29 +314,6 @@
       },
       "original": {
         "path": "./modules/mujoco",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-sim2"
-      ]
-    },
-    "dimos-sim2-office-555": {
-      "inputs": {
-        "dimos-sim2-protocols": [
-          "dimos-sim2",
-          "dimos-sim2-protocols"
-        ],
-        "lib": [
-          "dimos-sim2",
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "./environments/office_555",
-        "type": "path"
-      },
-      "original": {
-        "path": "./environments/office_555",
         "type": "path"
       },
       "parent": [

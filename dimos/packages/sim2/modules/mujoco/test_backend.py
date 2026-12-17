@@ -35,13 +35,13 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
-from dimos.packages.sim2.environments.logistics.module import LOGISTICS
 from dimos.packages.sim2.modules.mujoco import module as mujoco_sim
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
 from dimos.packages.sim2.modules.mujoco.module import LatestPublisher, MujocoSim, MujocoSimConfig
 from dimos.packages.sim2.modules.view_sensor.world import compile_world
 from dimos.packages.sim2.protocols import sim as sim_protocol
 from dimos.packages.sim2.protocols.scene import layer_file, scene_usd, usd_layer
+from dimos.packages.sim2.protocols.scenes import LOGISTICS
 from dimos.packages.sim2.protocols.sim import (
     ODOM_FRAME,
     ROBOT,

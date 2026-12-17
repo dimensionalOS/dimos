@@ -28,8 +28,8 @@ pytest.importorskip("pxr")
 
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
-from dimos.packages.sim2.environments.logistics.module import LOGISTICS, Logistics
 from dimos.packages.sim2.protocols import sim as sim_protocol
+from dimos.packages.sim2.protocols.scenes import LOGISTICS, Logistics
 from dimos.packages.sim2.protocols.sim import (
     HardwareSpec,
     SimulatedRobot,

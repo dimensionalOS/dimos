@@ -19,7 +19,6 @@ import threading
 from typing import Any
 from unittest.mock import Mock
 
-from pydantic import Field
 import pytest
 
 # Before importing the sim, whose spawn points register a USD schema on import.
@@ -27,12 +26,9 @@ pytest.importorskip("pxr")
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
-from dimos.packages.sim2.environments.logistics.module import LOGISTICS
-from dimos.packages.sim2.environments.office_555.module import SCENE
 from dimos.packages.sim2.protocols import scene
 from dimos.packages.sim2.protocols.scene import (
     SimScene,
-    SimSceneConfig,
     SpawnMounts,
     overlay_usds,
     scene_spawn_points,
@@ -40,6 +36,7 @@ from dimos.packages.sim2.protocols.scene import (
     spawn_frames_in_file,
     spawn_volume_paths,
 )
+from dimos.packages.sim2.protocols.scenes import LOGISTICS, OFFICE_555
 from dimos.packages.sim2.protocols.sim import compose_usds
 from dimos.packages.sim2.tests.toy import TOY
 from dimos.robot.assets.model import UsdModel
@@ -81,14 +78,7 @@ def Xform "room" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {{
 
 
 def _scene(path: Path) -> type[SimScene]:
-    class _RoomConfig(SimSceneConfig):
-        usd: UsdModel = Field(default_factory=lambda: scene_usd(path))
-
-    class _Room(SimScene):
-        config: _RoomConfig
-        mounts = SpawnMounts(path)
-
-    return _Room
+    return SimScene.of(path, name="_Room")
 
 
 def test_a_scenes_spawn_points_are_its_mounts_and_its_only_published_frames(
@@ -403,13 +393,13 @@ def test_a_robot_is_placed_only_where_it_fits_its_spawn_point(
 # Office 555's scene is LFS, over the hosted runner's pull cap.
 @pytest.mark.self_hosted
 def test_office_555_has_spawn_points_on_both_floors_and_for_objects() -> None:
-    names = {frame.rpartition("/")[2] for frame in spawn_frames_in_file(SCENE)}
+    names = {frame.rpartition("/")[2] for frame in spawn_frames_in_file(OFFICE_555)}
     assert {"main", "left", "right", "overview"} <= names
     assert len([n for n in names if n.startswith("ground_") and "_on_" not in n]) >= 15
     assert len([n for n in names if n.startswith("upper_") and "_on_" not in n]) >= 10
     assert len([n for n in names if "_on_" in n]) >= 10
 
-    stage = Usd.Stage.Open(str(SCENE))
+    stage = Usd.Stage.Open(str(OFFICE_555))
     cache = UsdGeom.XformCache()
     floors = {
         round(
@@ -418,7 +408,7 @@ def test_office_555_has_spawn_points_on_both_floors_and_for_objects() -> None:
             ).ExtractTranslation()[2],
             1,
         )
-        for point in scene_spawn_points(SCENE.read_text(), SCENE.parent)
+        for point in scene_spawn_points(OFFICE_555.read_text(), OFFICE_555.parent)
         if point.name.startswith(("ground_", "upper_")) and "_on_" not in point.name
     }
     assert floors == {0.0, 4.7}

@@ -85,9 +85,9 @@ from dimos.packages.m20.utils.usd import (
     M20_MOUNTS,
     airy_frame,
 )
-from dimos.packages.sim2.environments.office_555.module import Office555
 from dimos.packages.sim2.modules.mujoco.module import MujocoSim
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
+from dimos.packages.sim2.protocols.scenes import Office555
 from dimos.packages.sim2.protocols.sim import on_mount, sim
 from dimos.visualization.vis_module import vis_module
 

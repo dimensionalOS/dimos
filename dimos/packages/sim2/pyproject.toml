@@ -2,7 +2,7 @@
 requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
-# Every sim2 module, environment and protocol (with its messages), in one install (each folder under here is its own distribution).
+# Every sim2 module and protocol (with its messages and scenes), in one install (each folder under here is its own distribution).
 [project]
 name = "dimos-sim2"
 version = "0.0.17"
@@ -21,15 +21,12 @@ dependencies = [
     "dimos-sim2-livox",
     "dimos-sim2-l1",
     "dimos-sim2-sim-slam",
-    "dimos-sim2-logistics",
-    "dimos-sim2-office-555",
-    "dimos-sim2-dimsim-room",
 ]
 
 [tool.setuptools]
 include-package-data = false
 
 [tool.setuptools.packages.find]
-# Only utils (pytest_plugin.py): every other folder under here ships in its own distribution (messages' .lcm files in dimos-sim2-protocols).
+# Only utils (pytest_plugin.py): every other folder under here ships in its own distribution (messages' .lcm files and environments' scene files in dimos-sim2-protocols).
 where = ["../../.."]
 include = ["dimos.packages.sim2.utils*"]
