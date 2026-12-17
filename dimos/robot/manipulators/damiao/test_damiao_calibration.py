@@ -30,10 +30,6 @@ import numpy as np
 import pytest
 
 from dimos.control.calibration._inertial import LinkInertial
-from dimos.control.calibration._offline_models import (
-    offline_robot_assets,
-    require_model,
-)
 from dimos.control.calibration.schema import (
     ArmCalibration,
     ArmCalibrationError,
@@ -46,6 +42,10 @@ from dimos.control.calibration.schema import (
     save_calibration,
 )
 from dimos.control.calibration.spec import model_sha256, specs_from_robot
+from dimos.robot.manipulators._offline_model_test_helpers import (
+    offline_robot_assets,
+    require_model,
+)
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import (
     LocalTransport,
     drive_and_record,

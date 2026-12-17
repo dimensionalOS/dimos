@@ -16,9 +16,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
 
-from dimos.control.calibration._offline_models import require_model
 from dimos.control.calibration.blueprints import calibration_blueprint
 from dimos.control.calibration.module import CalibrationModule, CalibrationModuleConfig
 from dimos.control.connection.mock_joint_connection import MockJointConnection
@@ -28,11 +29,22 @@ from dimos.core.global_config import global_config
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.get_all_blueprints import load_blueprint
+from dimos.robot.manipulators._offline_model_test_helpers import (
+    offline_robot_assets,
+    require_model,
+)
 from dimos.robot.manipulators.damiao.damiao_blueprint import arm_connection
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection
 
 CALIBRATE = sorted(name for name in all_blueprints if name.endswith("-calibrate"))
 BENCH = {"floor_z_m": 0.0, "min_x_m": 0.1}
+
+
+@pytest.fixture(autouse=True)
+def offline_assets() -> Iterator[None]:
+    """No test here downloads or refreshes a robot model."""
+    with offline_robot_assets():
+        yield
 
 
 def atoms(name: str) -> tuple[Blueprint, BlueprintAtom, BlueprintAtom]:
