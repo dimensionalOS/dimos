@@ -21,6 +21,7 @@ Only synchronized measurements enter the fit. There is no simulator pose input.
 """
 
 from dataclasses import dataclass, replace
+from xml.etree import ElementTree
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -36,7 +37,8 @@ from dimos.perception.fiducial.registration import Registration
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.kitchen_workspace import TaskFrame
-from dimos.robot.unitree.g1.motion_reference import FloatArray, finite
+from dimos.robot.unitree.g1.manip_config import G1_URDF_PATH
+from dimos.robot.unitree.g1.motion_reference import KEYPOINT_NAMES, FloatArray, finite
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,20 @@ class SurveyReading:
         )
 
 
+def _sole_points() -> FloatArray:
+    """Equal-radius heel and toe contact spheres in each ankle frame, right then left."""
+    model = ElementTree.parse(G1_URDF_PATH)
+    return np.array(
+        [
+            [
+                np.fromstring(origin.attrib["xyz"], sep=" ")
+                for origin in model.findall(f"./link[@name='{link}']/collision/origin")
+            ]
+            for link in KEYPOINT_NAMES[2:4]
+        ]
+    )
+
+
 class SurveyOdometry:
     """Track a single episode using a fixed survey, calibration and floor frame."""
 
@@ -95,7 +111,8 @@ class SurveyOdometry:
         self._offset = mount[:3, 3].copy()
         self._attitude = Rotation.from_matrix(mount[:3, :3])
         self._kinematics = KeypointKinematics()
-        self._previous: tuple[float, FloatArray, FloatArray] | None = None
+        self._sole = _sole_points()
+        self._previous: tuple[float, FloatArray, FloatArray, FloatArray] | None = None
         self._velocity = np.zeros(3)
 
     @property
@@ -165,14 +182,18 @@ class SurveyOdometry:
         # Predict sensor motion before matching the next scan. Reusing the
         # previous lidar origin loses the basin of the local registration
         # when both the stance and the torso move. Between two captures the
-        # lower ankle provides the shorter kinematic chain to the floor.
+        # ankle can move even while its toe is planted. Follow the same
+        # physical point on the sole across both captures, including turns.
         feet = orientation.apply(local.positions[2:4])
+        ankles = orientation * Rotation.from_quat(local.orientations[2:4], scalar_first=True)
+        soles = feet[:, None, :] + self._sole @ ankles.as_matrix().transpose(0, 2, 1)
+        contacts = soles.reshape(-1, 3)
         if self._previous is None:
             seed = self._frame.origin + np.array([0, 0, 0.79]) + offset
         else:
-            _, origin, previous_feet = self._previous
-            support = int(np.argmin(feet[:, 2] + previous_feet[:, 2]))
-            seed = origin + (previous_feet[support] - feet[support]) + offset
+            _, origin, previous_feet, previous_contacts = self._previous
+            support = int(np.argmin(contacts[:, 2] + previous_contacts[:, 2]))
+            seed = origin + (previous_contacts[support] - contacts[support]) + offset
         # The four beams arrive interleaved. At 25 Hz keep half the 8000 rays.
         fix = self._survey.locate(sensor.apply(cloud[::2]), seed)
         if self._previous is not None:
@@ -197,7 +218,7 @@ class SurveyOdometry:
                 raise ValueError("Registered pelvis jumped between scans")
             self._velocity = 0.2 * self._velocity + 0.8 * speed
         self._yaw = heading
-        self._previous = stamp, pelvis, feet
+        self._previous = stamp, pelvis, feet, contacts
         inv = self._frame.rotation.inv()
         odometry = Odometry(
             ts=stamp,

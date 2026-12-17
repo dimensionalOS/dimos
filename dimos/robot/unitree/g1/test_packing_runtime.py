@@ -526,6 +526,30 @@ def test_unarmed_packing_does_not_release_simulated_body(packing_task: SonicPack
     assert not task.can_command()
 
 
+def test_survey_predicts_from_a_planted_toe_even_when_the_swing_ankle_is_lower() -> None:
+    survey = Mock(spec=PositionICP)
+    survey.locate.side_effect = lambda points, seed: PositionFix(seed, 100.0, 0.001)
+    tracking = SurveyOdometry(survey, SITE.frame, np.eye(4), "floor", registered=True)
+    kinematics = Mock()
+    tracking._kinematics = kinematics
+    seeds = []
+    for i, tilt in enumerate((0.25, 0.4)):
+        pose = standing()
+        turn = Rotation.from_euler("y", tilt)
+        pose.orientations[3] = turn.as_quat(scalar_first=True)
+        # Pelvis advances 20 mm. Left toe stays down while the right foot swings.
+        pose.positions[3] = [0.12 - 0.02 * i, 0.10, -0.775] - turn.apply([0.12, 0, -0.03])
+        pose.positions[2] = [0.05 * i, -0.10, -0.73]
+        assert pose.positions[2, 2] < pose.positions[3, 2]
+        kinematics.local.return_value = pose
+        t = 10.0 + i / 25
+        joints = JointState(ts=t, name=list(G1_JOINT_NAMES), position=[0.0] * 29)
+        imu = Imu(ts=t, frame_id="pelvis", orientation=Quaternion(0, 0, 0, 1))
+        tracking.observe(t, np.zeros((128, 3)), joints, imu)
+        seeds.append(survey.locate.call_args.args[1])
+    np.testing.assert_allclose(seeds[1] - seeds[0], [0.02, 0, 0], atol=1e-12)
+
+
 def test_new_synchronized_scan_after_lost_packets_recovers_registration() -> None:
     survey = Mock(spec=PositionICP)
     survey.locate.side_effect = lambda points, seed: PositionFix(seed, 100.0, 0.001)
