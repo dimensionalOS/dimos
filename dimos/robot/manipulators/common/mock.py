@@ -16,38 +16,12 @@
 
 from __future__ import annotations
 
-from dimos.control.connection.connection_module import ConnectionConfig
-from dimos.control.connection.mock_joint_connection import (
-    MockJointConnection,
-    MockJointConnectionConfig,
-    mock_arm_model,
-)
+from dimos.control.connection.mock_joint_connection import mock_arm
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory_task
-from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
-
-
-def mock_arm(robot: str, joints: int) -> tuple[ConnectionConfig, Blueprint]:
-    """A mock arm named ``robot`` with ``joints`` turning joints, as the coordinator's
-    declaration and its connection, wired onto ports ``<robot>_position_command``
-    and ``<robot>_joint_state``."""
-    declaration = MockJointConnectionConfig(source=robot, model=mock_arm_model(joints))
-    connection = MockJointConnection.blueprint(
-        **{**declaration.model_dump(), "instance_name": robot}
-    ).remappings(
-        [
-            (robot, "position_command", f"{robot}_position_command"),
-            (robot, "joint_state", f"{robot}_joint_state"),
-        ]
-    )
-    return (
-        ConnectionConfig(
-            source=robot, model=declaration.model, joint_commands=declaration.joint_commands
-        ),
-        connection,
-    )
 
 
 class _MockCoordinator(ControlCoordinator):

@@ -30,6 +30,7 @@ from dimos.control.connection.connection_module import ConnectionConfig, Connect
 from dimos.control.contract.convert import joint_state_to_values
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import movable_joints
+from dimos.core.coordination.blueprints import Blueprint
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -226,3 +227,24 @@ class MockJointConnection(ConnectionModule):
     def _full_name(self, joint: str) -> str:
         """A model joint's name as commands and readings carry it, e.g. "arm/joint1"."""
         return joint if "/" in joint else f"{self.config.source}/{joint}"
+
+
+def mock_arm(robot: str, joints: int) -> tuple[ConnectionConfig, Blueprint]:
+    """A mock arm named ``robot`` with ``joints`` turning joints, as the coordinator's
+    declaration and its connection, wired onto ports ``<robot>_position_command``
+    and ``<robot>_joint_state``."""
+    declaration = MockJointConnectionConfig(source=robot, model=mock_arm_model(joints))
+    connection = MockJointConnection.blueprint(
+        **{**declaration.model_dump(), "instance_name": robot}
+    ).remappings(
+        [
+            (robot, "position_command", f"{robot}_position_command"),
+            (robot, "joint_state", f"{robot}_joint_state"),
+        ]
+    )
+    return (
+        ConnectionConfig(
+            source=robot, model=declaration.model, joint_commands=declaration.joint_commands
+        ),
+        connection,
+    )

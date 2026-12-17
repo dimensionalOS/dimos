@@ -30,7 +30,6 @@ dimos/agents/vlm_agent.py
 dimos/agents/vlm_agent_spec.py
 dimos/agents/voice_input.py
 dimos/control/benchmarking/benchmark.py
-dimos/control/blueprints/mobile.py
 dimos/control/calibration/module.py
 dimos/control/coordinator.py
 dimos/control/path_following_coordinator.py

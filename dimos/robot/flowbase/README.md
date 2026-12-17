@@ -73,5 +73,4 @@ Both run `FlowBaseConnection` against `172.6.2.20:11323`. Twist comes in on
   `vy` and `wz` before sending, and `y` and yaw of the odometry it reads,
   so commands in and odometry out are standard ROS frame.
 - Address override: `--flowbaseconnection.address host:port` after the
-  blueprint name. Blueprints are in
-  [mobile.py](../../control/blueprints/mobile.py).
+  blueprint name. Blueprints are in [blueprints/](blueprints/).
