@@ -1,9 +1,10 @@
 # Python package boundaries
 
-The repository is a uv workspace. `packages/dimos-core/` is its first member and holds the
-code of core. The other packages still sit in one Python tree, `dimos/`. The following rules
-and table describe the planned distributions. The boundary test applies the map to the
-current checkout.
+The repository is a uv workspace. Seven packages are members of it, each in its own folder
+below `packages/`: core, control, hardware, mapping, orchestration, perception and
+visualization. The other packages still sit in one Python tree, `dimos/`. The following
+rules and table describe the planned distributions. The boundary test applies the map to
+the current checkout.
 
 ## The rules
 
@@ -276,6 +277,9 @@ project, which holds everything that has not moved yet. It carries the classifie
 - An optional backend of a package is an extra of it, such as `dimos-core[dds]`. A module
   that does not import without one is listed in `optional_modules.txt` next to the
   `pyproject.toml`, with the module it misses.
+- In a checkout, the extras of the root install most of these backends:
+  `uv sync --extra oak --inexact`. Others, such as the one that tunes the relocalization,
+  come with `uv sync --package dimos-mapping --extra tune --inexact`.
 - A member declares what its own files import. deptry checks each tree against the
   `pyproject.toml` of its own project. One run over all trees against the root's list would
   report what a member declares as missing:
@@ -297,8 +301,8 @@ bin/check-packages /tmp/dimos-packages
 ```
 
 The folder has to be new or empty. It receives the sdists, the wheels and
-`wheel-files.json`, the files of each wheel. The script needs `uv` and the network. It
-takes about a minute once pip has the downloads in its cache.
+`wheel-files.json`, the files of each wheel. The script needs `uv` and the network. Once
+pip has the downloads in its cache, it takes about half a minute per package.
 
 The installed code gets none of your dimos settings: no environment variable but `HOME`
 and `PATH`, an empty config folder and a bus of its own. A dimos that runs on the same
@@ -315,8 +319,10 @@ machine does not disturb it.
 4. It imports every module of the wheel, each in a process of its own. A module may fail
    only when `optional_modules.txt` lists it with the module it misses, such as
    `dimos.protocol.pubsub.impl.ddspubsub cyclonedds`. A listed module that imports fails
-   the check too, so the list stays true.
-5. An install of `dimos-core` alone holds no model library, no viewer and no robot SDK.
+   the check too, so the list stays true. A library that the system has for another Python,
+   as `gi` often is, counts as missing.
+5. No install holds a model library or a robot SDK, and only the one of
+   `dimos-visualization` holds the viewer.
 6. It runs the smoke test of the package with the Python of that environment. The test is
    the file `smoke.py` next to the `pyproject.toml`, such as
    [`packages/dimos-core/python/smoke.py`](/packages/dimos-core/python/smoke.py). Every
