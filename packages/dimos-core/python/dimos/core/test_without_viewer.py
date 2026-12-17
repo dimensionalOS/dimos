@@ -12,10 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 import runpy
 import subprocess
 import sys
+from types import ModuleType
 
 import pytest
 
@@ -42,6 +44,15 @@ def test_sdk_without_bridge_defaults_to_no_viewer(tmp_path, monkeypatch) -> None
     config = runpy.run_path(str(Path(__file__).with_name("global_config.py")))["GlobalConfig"]
 
     assert config.model_fields["viewer"].default == "none"
-    with pytest.raises(ImportError, match="needs the visualization extra") as error:
+    with pytest.raises(ImportError, match="viewer=rerun needs dimos-visualization: pip install"):
         vis_module("rerun")
-    assert "pip install" not in str(error.value)
+
+
+def test_a_checkout_without_the_sdk_names_the_extra(monkeypatch) -> None:
+    bridge = ModuleType("dimos.visualization.rerun.bridge")
+    bridge.__spec__ = ModuleSpec(bridge.__name__, None)
+    monkeypatch.setitem(sys.modules, bridge.__name__, bridge)
+    monkeypatch.setitem(sys.modules, "rerun", None)
+
+    with pytest.raises(ImportError, match="viewer=rerun needs the visualization extra: uv sync"):
+        vis_module("rerun")

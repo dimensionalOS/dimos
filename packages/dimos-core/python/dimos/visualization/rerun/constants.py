@@ -36,11 +36,6 @@ RERUN_WEBSOCKET_URL = f"ws://localhost:{RERUN_WEBSOCKET_PORT}/ws"
 
 MESH_ENTITY = "world/mesh"
 
-# No pip command: the dimos release on PyPI is frozen and holds the files of dimos-core too.
-VIEWER_MISSING = (
-    "viewer=rerun needs the visualization extra. In a checkout: "
-    "uv sync --extra visualization --inexact. Without one, pass --viewer none"
-)
 _BRIDGE_MODULE = "dimos.visualization.rerun.bridge"
 
 
@@ -53,12 +48,24 @@ def is_rerun_bridge(module: type) -> bool:
     return module.__module__ == _BRIDGE_MODULE and module.__qualname__ == "RerunBridgeModule"
 
 
+def missing_viewer() -> str | None:
+    """What to install for the viewer, or None when it can be imported. Core runs without it.
+
+    An installed dimos gets the bridge and the Rerun SDK with dimos-visualization. A checkout
+    always has the bridge, and the SDK is an extra.
+    """
+    if importlib.util.find_spec(_BRIDGE_MODULE) is None:
+        return "dimos-visualization: pip install dimos-visualization"
+    if importlib.util.find_spec("rerun") is None:
+        return "the visualization extra: uv sync --extra visualization --inexact"
+    return None
+
+
 def viewer_installed() -> bool:
-    """Whether the Rerun SDK and the bridge can be imported. Core runs without either."""
-    return all(map(importlib.util.find_spec, ("rerun", _BRIDGE_MODULE)))
+    return missing_viewer() is None
 
 
-def require_rerun() -> None:
-    """Fail with what to install when the Rerun SDK or the bridge is missing."""
-    if not viewer_installed():
-        raise ImportError(VIEWER_MISSING)
+def require_rerun(what: str) -> None:
+    """Fail with what to install when the viewer is missing. `what` starts the message."""
+    if missing := missing_viewer():
+        raise ImportError(f"{what} needs {missing}")
