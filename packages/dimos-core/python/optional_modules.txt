@@ -3,3 +3,4 @@
 dimos.cli.run_test_support pytest
 dimos.protocol.pubsub.impl.ddspubsub cyclonedds
 dimos.protocol.pubsub.impl.webrtc.providers.video_track aiortc
+dimos.stream.audio.sounddevice_loader sounddevice
