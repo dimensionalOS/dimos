@@ -142,7 +142,7 @@ that move.
 | `dimos-perception` | `perception` without the model-backed detectors | None | |
 | `dimos-models` | `models`, `perception/detection/detectors`, `memory/semantic_search.py` | None | torch, transformers |
 | `dimos-orchestration` | `orchestration`: the `Orchestrator` module and the engine that runs a workflow file | None | cel-expr-python |
-| `dimos-simulation` | `simulation` without the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
+| `dimos-simulation` | `simulation` without the Habitat blueprints, the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
 | `dimos-manipulation` | `manipulation`, the IK tasks and the teleop coordinator of `control`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser, pink |
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, whisper |
 | `dimos-teleop` | `teleop` | control | fastapi, pygame |
@@ -150,13 +150,17 @@ that move.
 | `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | any capability | Unitree SDKs |
 | `dimos-drone` | `robot/drone` | any capability | pymavlink |
 | `dimos-arms` | `robot/manipulators`, `robot/raw_robot_bridge.py` | any capability | xArm, Piper and CAN SDKs |
-| `dimos-robots` | the rest of `robot/`, the two simulations of the M20 in `simulation` | any capability, arms | |
-| `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway | everything | |
+| `dimos-robots` | the rest of `robot/` without the FlowBase keyboard blueprint, the two simulations of the M20 in `simulation` | any capability, arms | |
+| `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway, the blueprints and demos that join packages, such as the five `habitat-*` blueprints in `simulation` and `coordinator-flowbase-keyboard-teleop` in `robot/flowbase` | everything | |
 
 The [package map](/packages/dimos-core/python/dimos/core/packages.py) lists the exact module prefixes,
 including individual files owned by another distribution. The longest matching
 dotted prefix wins. For example, mapping owns `dimos.mapping` and core owns
 `dimos.mapping.models`. The top-level `dimos/__init__.py` belongs to core.
+
+The application is never published. Its blueprints come with a checkout or the AppImage, and
+`dimos run` does not know them where only published packages are installed. A page that tells
+users to run such a blueprint should say so next to the command.
 
 ## Checking changes
 

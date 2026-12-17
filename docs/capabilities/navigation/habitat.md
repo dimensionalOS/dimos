@@ -10,6 +10,8 @@ It is a renderer over a static mesh with a navmesh, not a physics engine: no leg
 dimos run habitat-nav
 ```
 
+This needs a checkout of the repository. The `habitat-*` blueprints join the simulator with mapping, navigation and an agent, so they belong to the [application](/docs/development/packages.md#the-packages) and not to `dimos-simulation`. That package has the connection to the simulator, `HabitatConnection`, and no Habitat blueprint.
+
 The first run builds the simulator environment, which takes 5 to 10 minutes and about 3.5 GB of disk: a python 3.9 conda env with habitat-sim, plus one annotated HM3D house with 908 labelled objects that needs no Matterport credentials. Later runs start in seconds.
 
 Click the viewer's Keyboard Teleop panel to engage it, then drive with WASD. Click the planner's surface in the 3D view to set a goal.
