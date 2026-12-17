@@ -2,7 +2,7 @@
 
 `OakCamera` (`camera.py`) streams an OAK-D camera through DepthAI v3: `color_image`, `depth_image` aligned to colour, `camera_info`, `depth_camera_info`, `tf` (`camera_link` down to `camera_color_optical_frame`) and, with `enable_pointcloud`, `pointcloud`.
 
-Install the SDK with the `oak` extra (`pip install 'dimos-hardware[oak]'` without a checkout), and on Linux let your user open the camera (the rule from the Luxonis install docs; replug the camera afterwards):
+Install the SDK with the `oak` extra, and on Linux let your user open the camera (the rule from the Luxonis install docs; replug the camera afterwards):
 
 ```bash skip
 uv sync --extra oak --inexact
@@ -10,7 +10,9 @@ echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="03e7", MODE="0666"' | sudo tee /etc/ud
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-`dimos run oak-camera-vis` shows colour, depth and the camera in Rerun; add `--enable-pointcloud true` for the RGBD cloud.
+Without a checkout, `pip install 'dimos-hardware[oak]'` installs the camera alone, for a robot without a screen. For the viewer, install `dimos-visualization` as well: `pip install 'dimos-hardware[oak]' dimos-visualization`.
+
+`dimos run oak-camera-vis` shows colour, depth and the camera in Rerun; add `--enable-pointcloud true` for the RGBD cloud. Without the viewer it runs the camera alone.
 
 Supported: RVC2 cameras (the OAK-D family). The defaults (1280x720 colour at 15 Hz, depth at 5 Hz, colour MJPEG-encoded on the camera) fit a USB 2 link.
 
