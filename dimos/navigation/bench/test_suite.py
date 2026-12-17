@@ -20,6 +20,8 @@ import numpy as np
 from numpy.typing import NDArray
 import pytest
 
+pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
+
 from dimos.navigation.bench.ground_truth import GroundTruth
 from dimos.navigation.bench.suite import (
     APPROACH_M,

@@ -19,6 +19,8 @@ from dataclasses import replace
 
 import pytest
 
+pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
+
 from dimos.navigation.bench.ground_truth import Difficulty
 from dimos.navigation.bench.paired import Attempt, Tally, level_tallies, pair, tally
 from dimos.navigation.bench.suite import Case, Level

@@ -13,6 +13,9 @@
 # limitations under the License.
 
 import numpy as np
+import pytest
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
 
 from dimos.mapping.ray_tracing.viz import render_map_region, voxel_map_points
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
