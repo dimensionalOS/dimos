@@ -188,8 +188,9 @@ no line. Fix it in one of these ways:
   the [battery Spec](/dimos/teleop/protocols/battery_spec.py) of teleop, or give the contract
   to core (rule 3).
 
-A capability does not import a robot, not even as an option. The robot passes what the
-capability needs, as the Go2 passes its camera to the skill that follows a person.
+A capability does not import a robot, not even as an option. The robot passes or publishes
+what the capability needs. The Go2 publishes the calibration of its camera, and the skill that
+follows a person reads it from that stream.
 
 The check also knows where a package lives. A member, `packages/<package>/python/`, holds
 only files of its package. Once a member holds a file of a line of the map, the root tree
