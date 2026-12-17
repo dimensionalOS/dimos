@@ -364,7 +364,7 @@ Transform tree:
 ```
 
 
-You can view these transforms in 3D using the Rerun viewer (see [Visualization](/docs/usage/visualization.md)).
+You can view these transforms in 3D using the Rerun viewer (see [Visualization](/packages/dimos-visualization/docs/usage/visualization.md)).
 
 ![transforms](assets/transforms.png)
 

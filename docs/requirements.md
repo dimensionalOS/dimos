@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 | *(core)* | Transport, streams, CLI, blueprints, occupancy maps | lcm, numpy, scipy, opencv, open3d, numba, Pinocchio, typer, textual | No |
 | `agents` | LLM agent, speech, tool use | langchain, openai, ollama, faster-whisper | No |
 | `perception` | Object detection, VLMs, tracking | transformers, edgetam, moondream | **Yes** |
-| `visualization` | Rerun viewer + bridge | rerun-sdk, dimos-viewer | No |
+| `visualization` | Rerun viewer + bridge. Only in the release on PyPI, a checkout always has them | rerun-sdk, dimos-viewer | No |
 | `web` | FastAPI web interface, audio | fastapi, uvicorn, av | No |
 | `sim` | MuJoCo simulation | mujoco, mjcf-to-urdf, pygame | No |
 | `unitree` | Unitree Go2 / G1 support | unitree-webrtc-connect | No |

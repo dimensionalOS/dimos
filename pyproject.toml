@@ -112,6 +112,7 @@ dependencies = [
     "dimos-core==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-orchestration==0.1.0",
+    "dimos-visualization==0.1.0",
     # A member sets the range of a library that it imports too. Such a library is named here
     # without one.
     "matplotlib", # control benchmark plots and mesh colours
@@ -153,7 +154,7 @@ dependencies = [
     "keyring>=25,<26",
     "ipython",
     "rich",
-    "toolz>=1.1.0",
+    "rerun-sdk", # what the robots and their tools draw in the viewer
     "protobuf>=6.33.5,<7",
     "psutil",
     "bleak>=3.0.2",
@@ -161,16 +162,15 @@ dependencies = [
     # DimSim scene client (dimos/simulation/dimsim/scene_client.py) imports `websocket`
     # at module load; DimSim is a non-extra-gated robot connection backend.
     "websocket-client>=1.8",
-    "websockets>=16.0", # Rerun viewer bridge (visualization/rerun/websocket_server.py)
     "simplejpeg",
 ]
 
 
-# dimos, lcmspy, dtop and doclinks are scripts of dimos-core.
+# dimos, lcmspy, dtop and doclinks are scripts of dimos-core, rerun-bridge of
+# dimos-visualization.
 [project.scripts]
 agentspy = "dimos.agents.agentspy.agentspy:main"
 humancli = "dimos.agents.humancli.humanclianim:main"
-rerun-bridge = "dimos.visualization.rerun.entry:main"
 
 [project.urls]
 Homepage = "https://dimensional.org"
@@ -189,14 +189,6 @@ spot = [
     "bosdyn-client>=4.0.0",
     "bosdyn-api>=4.0.0",
     "bosdyn-core>=4.0.0",
-]
-
-visualization = [
-    "rerun-sdk==0.32.0",
-    "dimos-viewer==0.32.0a3",
-    # Rerun URDF robot visualization. yourdfpy depends on trimesh[easy],
-    # which pulls embreex; embreex has no Linux aarch64 wheel.
-    "yourdfpy>=0.0.60; sys_platform != 'linux' or platform_machine != 'aarch64'",
 ]
 
 learning = [
@@ -304,7 +296,7 @@ planning = [
     "trimesh",
     "pycollada",
     "viser[urdf]>=1.0.29",
-    "yourdfpy>=0.0.60",
+    "yourdfpy",
     "pyyaml>=6.0",
 ]
 
@@ -372,7 +364,7 @@ webrtc = [
 ]
 
 base = [
-    "dimos[agents,web,perception,visualization]",
+    "dimos[agents,web,perception]",
 ]
 
 # All extras except dds and unitree-dds (which require special system setup).
@@ -401,7 +393,7 @@ autofix = ["ruff==0.14.3"]
 
 # Project deps shared by `tests` and `lint`.
 project-deps = [
-    "dimos[web,visualization,webrtc]",
+    "dimos[web,webrtc]",
     # Blackwell (sm_120) needs the pytorch-cu128 index. 2.11 is the last one published for cu128.
     "torch>=2.9,<2.12",
     "torchvision>=0.24,<0.27",
@@ -583,6 +575,7 @@ members = ["packages/*/python"]
 dimos-core = { workspace = true }
 dimos-mapping = { workspace = true }
 dimos-orchestration = { workspace = true }
+dimos-visualization = { workspace = true }
 # CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
 # back to PyPI. Linux arm64 takes the CPU builds: PyPI's aarch64 torch wheels are
 # CUDA 13 builds that pull in the NVIDIA aarch64 wheels, and the Thor AppImage
@@ -761,6 +754,7 @@ mypy_path = [
     "packages/dimos-core/python",
     "packages/dimos-mapping/python",
     "packages/dimos-orchestration/python",
+    "packages/dimos-visualization/python",
 ]
 python_version = "3.12"
 incremental = true
