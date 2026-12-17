@@ -17,6 +17,9 @@
 from typing import Any
 
 import pytest
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
 import rerun as rr
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser

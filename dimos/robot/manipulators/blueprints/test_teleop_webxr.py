@@ -16,6 +16,10 @@
 
 from typing import cast
 
+import pytest
+
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.coordinator import ControlCoordinator, TaskConfig
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.manipulation.manipulation_module import ManipulationModule

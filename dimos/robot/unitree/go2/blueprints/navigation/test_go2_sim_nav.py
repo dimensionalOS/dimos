@@ -18,6 +18,9 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("dimos.registry.orchestration", reason="dimos-orchestration is not installed")
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
 from dimos.core.global_config import GlobalConfig

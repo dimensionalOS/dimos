@@ -19,10 +19,13 @@ from typing import Any
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
-import rerun as rr
-from rerun.experimental import RrdReader
 import typer
 from typer.testing import CliRunner
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
+import rerun as rr
+from rerun.experimental import RrdReader
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Transform import Transform

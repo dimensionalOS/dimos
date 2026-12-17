@@ -21,6 +21,8 @@ from unittest.mock import Mock, call
 
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.limits import movable_joints
 from dimos.control.coordinator import TaskConfig

@@ -56,6 +56,7 @@ def test_go2_shipped_connections_and_tasks(name):
 
 @pytest.mark.parametrize("simulation", ["", "mujoco"])
 def test_g1_shipped_groot_backends(simulation, monkeypatch):
+    pytest.importorskip("dimos.registry.manipulation", reason="dimos-manipulation is not installed")
     from dimos.core.global_config import global_config
     from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnection
     from dimos.simulation.engines.mujoco_g1_connection import MujocoG1Connection

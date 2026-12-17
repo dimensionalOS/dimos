@@ -14,9 +14,13 @@
 
 from pathlib import Path
 
-import rerun as rr
+import pytest
 import typer
 from typer.testing import CliRunner
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
+import rerun as rr
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped

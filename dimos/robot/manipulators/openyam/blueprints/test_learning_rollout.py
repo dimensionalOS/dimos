@@ -14,6 +14,12 @@
 
 from typing import Any
 
+import pytest
+
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+pytest.importorskip("dimos.registry.imitation", reason="dimos-imitation is not installed")
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     JOINT_TRAJECTORY_TASK_NAME,

@@ -12,6 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
+import pytest
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.robot.unitree.go2.blueprints.basic.unitree_go2_joystick_record import (
     record_rerun_config,

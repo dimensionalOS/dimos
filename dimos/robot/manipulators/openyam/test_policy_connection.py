@@ -24,6 +24,8 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control import connection_source, coordinator as control_coordinator, tick_loop
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.mit.arm import ArmReading

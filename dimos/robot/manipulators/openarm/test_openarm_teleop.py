@@ -21,6 +21,8 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.tasks.pose_target_ik import PoseTargetIKTaskConfig
 from dimos.control.tasks.teleop_ik_task.teleop_ik_task import TeleopIKTask
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
