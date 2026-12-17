@@ -21,7 +21,7 @@ use dimos_module::lcm_msgs::geometry_msgs::Vector3;
 use dimos_module::lcm_msgs::sensor_msgs::Imu;
 use dimos_module::nalgebra::{Quaternion, UnitQuaternion};
 use dimos_module::{native_config, rpc_methods, Input, Module, Output, RpcInbox};
-use sim2_world::lcm_msgs::world_msgs::WorldObservations;
+use sim2_world_mirror::lcm_msgs::world_msgs::WorldObservations;
 use tokio::task::JoinHandle;
 use tracing::warn;
 

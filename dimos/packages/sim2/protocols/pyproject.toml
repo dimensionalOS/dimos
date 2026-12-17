@@ -5,21 +5,22 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dimos-sim2-protocols"
 version = "0.0.17"
-description = "sim2's interfaces and the base classes every simulator, sensor and scene subclasses"
+description = "sim2's interfaces, the base classes every simulator, sensor and scene subclasses, and its world_msgs (sim2/messages' .lcm files, made into Python at import time by lcm-loader)"
 requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
 license = "Apache-2.0"
-dependencies = ["dimos==0.0.17", "dimos-sim2-messages", "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'"]
+dependencies = ["dimos==0.0.17", "lcm-loader>=0.2.0", "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'"]
 
 [tool.setuptools]
 include-package-data = false
 
 [tool.setuptools.packages.find]
-# The code imports as dimos.packages.sim2.protocols: found from the repository root, only this folder.
+# The code imports as dimos.packages.sim2.protocols: found from the repository root, this folder and sim2/messages' world_msgs (its .lcm files only).
 where = ["../../../.."]
-include = ["dimos.packages.sim2.protocols*"]
+include = ["dimos.packages.sim2.protocols*", "dimos.packages.sim2.messages.world_msgs"]
 
 [tool.setuptools.package-data]
 "dimos.packages.sim2.protocols" = ["schema/*"]
+"dimos.packages.sim2.messages.world_msgs" = ["*.lcm"]
 
 [project.entry-points."dimos.blueprints"]
 sim-sensor = "dimos.packages.sim2.protocols.sim:SimSensor"

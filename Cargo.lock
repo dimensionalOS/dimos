@@ -1533,7 +1533,7 @@ dependencies = [
  "dimos-hardware-loader",
  "dimos-module",
  "dimos-sim2-livox",
- "dimos-sim2-world",
+ "dimos-sim2-world-mirror",
  "glam 0.30.10",
  "image",
  "openh264",
@@ -1556,7 +1556,7 @@ dependencies = [
  "ciborium",
  "dimos-hardware-loader",
  "dimos-module",
- "dimos-sim2-world",
+ "dimos-sim2-world-mirror",
  "serde",
  "tokio",
  "tracing",
@@ -1571,7 +1571,7 @@ dependencies = [
  "dimos-hardware-loader",
  "dimos-module",
  "dimos-sim2-livox",
- "dimos-sim2-world",
+ "dimos-sim2-world-mirror",
  "serde",
  "tokio",
  "tracing",
@@ -1586,7 +1586,7 @@ dependencies = [
  "dimos-hardware-loader",
  "dimos-module",
  "dimos-sim2-ray-scene",
- "dimos-sim2-world",
+ "dimos-sim2-world-mirror",
  "serde",
  "serde_json",
  "tokio",
@@ -1606,7 +1606,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-sim2-world"
+name = "dimos-sim2-world-mirror"
 version = "0.1.0"
 dependencies = [
  "ciborium",

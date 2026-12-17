@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The sim2 world as a native twin reads it: the world_msgs it is sent on, a mirror of its frames, and the motion of a frame fixed on one of its bodies.
+//! The sim2 world as a native twin reads it: a mirror of its frames and the motion of a frame fixed on one of its bodies, with the world_msgs types made from sim2/messages' .lcm files.
 
 #![cfg_attr(
     not(test),
@@ -28,13 +28,10 @@
 )]
 
 dimos_module::messages!(
-    "../BodyState.lcm",
-    "../CborKeyValue.lcm",
-    "../CborKeyValueCommand.lcm",
-    "../JointCommand.lcm",
-    "../JointState.lcm",
-    "../WorldAction.lcm",
-    "../WorldObservations.lcm"
+    "../../../messages/world_msgs/BodyState.lcm",
+    "../../../messages/world_msgs/CborKeyValue.lcm",
+    "../../../messages/world_msgs/JointState.lcm",
+    "../../../messages/world_msgs/WorldObservations.lcm"
 );
 
 pub mod mirror;

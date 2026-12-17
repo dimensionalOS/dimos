@@ -45,7 +45,7 @@ ciborium = "0.2"
 dimos-hardware-loader = { workspace = true }
 dimos-module = { workspace = true }
 dimos-sim2-livox = { version = "=0.1.0", path = "../../livox/rust" }
-dimos-sim2-world = { version = "=0.1.0", path = "../../../messages/world_msgs/rust" }
+dimos-sim2-world-mirror = { version = "=0.1.0", path = "../../world_mirror/rust" }
 glam = "0.30"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 openh264 = "0.9"

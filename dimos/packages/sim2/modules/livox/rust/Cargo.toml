@@ -29,7 +29,7 @@ ciborium = "0.2"
 dimos-hardware-loader = { workspace = true }
 dimos-module = { workspace = true }
 dimos-sim2-ray-scene = { version = "=0.1.0", path = "../../view_sensor/rust" }
-dimos-sim2-world = { version = "=0.1.0", path = "../../../messages/world_msgs/rust" }
+dimos-sim2-world-mirror = { version = "=0.1.0", path = "../../world_mirror/rust" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

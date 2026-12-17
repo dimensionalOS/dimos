@@ -19,7 +19,7 @@
     },
     "dimos-m20-rockchip-h264": {
       "inputs": {
-        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor_2",
+        "dimos-sim2-camera": "dimos-sim2-camera",
         "lib": [
           "lib"
         ]
@@ -54,17 +54,16 @@
     "dimos-sim2": {
       "inputs": {
         "dimos-sim2-body": "dimos-sim2-body",
-        "dimos-sim2-camera": "dimos-sim2-camera",
+        "dimos-sim2-camera": "dimos-sim2-camera_2",
         "dimos-sim2-dimsim": "dimos-sim2-dimsim",
         "dimos-sim2-dimsim-room": "dimos-sim2-dimsim-room",
         "dimos-sim2-imu": "dimos-sim2-imu_2",
         "dimos-sim2-l1": "dimos-sim2-l1",
         "dimos-sim2-livox": "dimos-sim2-livox_2",
         "dimos-sim2-logistics": "dimos-sim2-logistics",
-        "dimos-sim2-messages": "dimos-sim2-messages_4",
-        "dimos-sim2-mujoco": "dimos-sim2-mujoco",
+        "dimos-sim2-mujoco": "dimos-sim2-mujoco_2",
         "dimos-sim2-office-555": "dimos-sim2-office-555",
-        "dimos-sim2-protocols": "dimos-sim2-protocols_4",
+        "dimos-sim2-protocols": "dimos-sim2-protocols_7",
         "dimos-sim2-sim-slam": "dimos-sim2-sim-slam",
         "dimos-sim2-view-sensor": "dimos-sim2-view-sensor_3",
         "lib": [
@@ -106,6 +105,26 @@
     },
     "dimos-sim2-camera": {
       "inputs": {
+        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor",
+        "lib": [
+          "dimos-m20-rockchip-h264",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../../../sim2/modules/camera",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../../sim2/modules/camera",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-m20-rockchip-h264"
+      ]
+    },
+    "dimos-sim2-camera_2": {
+      "inputs": {
         "dimos-sim2-view-sensor": [
           "dimos-sim2",
           "dimos-sim2-view-sensor"
@@ -129,6 +148,7 @@
     },
     "dimos-sim2-dimsim": {
       "inputs": {
+        "dimos-sim2-mujoco": "dimos-sim2-mujoco",
         "dimos-sim2-protocols": [
           "dimos-sim2",
           "dimos-sim2-protocols"
@@ -218,10 +238,7 @@
     },
     "dimos-sim2-l1": {
       "inputs": {
-        "dimos-sim2-view-sensor": [
-          "dimos-sim2",
-          "dimos-sim2-view-sensor"
-        ],
+        "dimos-sim2-protocols": "dimos-sim2-protocols_5",
         "lib": [
           "dimos-sim2",
           "lib"
@@ -241,7 +258,7 @@
     },
     "dimos-sim2-livox": {
       "inputs": {
-        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor",
+        "dimos-sim2-protocols": "dimos-sim2-protocols",
         "lib": [
           "dimos-m20-airy",
           "lib"
@@ -261,10 +278,7 @@
     },
     "dimos-sim2-livox_2": {
       "inputs": {
-        "dimos-sim2-view-sensor": [
-          "dimos-sim2",
-          "dimos-sim2-view-sensor"
-        ],
+        "dimos-sim2-protocols": "dimos-sim2-protocols_6",
         "lib": [
           "dimos-sim2",
           "lib"
@@ -305,97 +319,30 @@
         "dimos-sim2"
       ]
     },
-    "dimos-sim2-messages": {
+    "dimos-sim2-mujoco": {
       "inputs": {
-        "lib": [
-          "dimos-m20-airy",
-          "dimos-sim2-livox",
-          "dimos-sim2-view-sensor",
-          "dimos-sim2-protocols",
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "../messages",
-        "type": "path"
-      },
-      "original": {
-        "path": "../messages",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-m20-airy",
-        "dimos-sim2-livox",
-        "dimos-sim2-view-sensor",
-        "dimos-sim2-protocols"
-      ]
-    },
-    "dimos-sim2-messages_2": {
-      "inputs": {
-        "lib": [
-          "dimos-m20-rockchip-h264",
-          "dimos-sim2-view-sensor",
-          "dimos-sim2-protocols",
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "../messages",
-        "type": "path"
-      },
-      "original": {
-        "path": "../messages",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-m20-rockchip-h264",
-        "dimos-sim2-view-sensor",
-        "dimos-sim2-protocols"
-      ]
-    },
-    "dimos-sim2-messages_3": {
-      "inputs": {
-        "lib": [
-          "dimos-m20-yesense",
-          "dimos-sim2-imu",
-          "dimos-sim2-protocols",
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "../messages",
-        "type": "path"
-      },
-      "original": {
-        "path": "../messages",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-m20-yesense",
-        "dimos-sim2-imu",
-        "dimos-sim2-protocols"
-      ]
-    },
-    "dimos-sim2-messages_4": {
-      "inputs": {
+        "dimos-sim2-protocols": "dimos-sim2-protocols_4",
+        "dimos-sim2-view-sensor": "dimos-sim2-view-sensor_2",
         "lib": [
           "dimos-sim2",
+          "dimos-sim2-dimsim",
           "lib"
         ]
       },
       "locked": {
-        "path": "./messages",
+        "path": "../mujoco",
         "type": "path"
       },
       "original": {
-        "path": "./messages",
+        "path": "../mujoco",
         "type": "path"
       },
       "parent": [
-        "dimos-sim2"
+        "dimos-sim2",
+        "dimos-sim2-dimsim"
       ]
     },
-    "dimos-sim2-mujoco": {
+    "dimos-sim2-mujoco_2": {
       "inputs": {
         "dimos-sim2-protocols": [
           "dimos-sim2",
@@ -447,11 +394,9 @@
     },
     "dimos-sim2-protocols": {
       "inputs": {
-        "dimos-sim2-messages": "dimos-sim2-messages",
         "lib": [
           "dimos-m20-airy",
           "dimos-sim2-livox",
-          "dimos-sim2-view-sensor",
           "lib"
         ]
       },
@@ -465,15 +410,14 @@
       },
       "parent": [
         "dimos-m20-airy",
-        "dimos-sim2-livox",
-        "dimos-sim2-view-sensor"
+        "dimos-sim2-livox"
       ]
     },
     "dimos-sim2-protocols_2": {
       "inputs": {
-        "dimos-sim2-messages": "dimos-sim2-messages_2",
         "lib": [
           "dimos-m20-rockchip-h264",
+          "dimos-sim2-camera",
           "dimos-sim2-view-sensor",
           "lib"
         ]
@@ -488,12 +432,12 @@
       },
       "parent": [
         "dimos-m20-rockchip-h264",
+        "dimos-sim2-camera",
         "dimos-sim2-view-sensor"
       ]
     },
     "dimos-sim2-protocols_3": {
       "inputs": {
-        "dimos-sim2-messages": "dimos-sim2-messages_3",
         "lib": [
           "dimos-m20-yesense",
           "dimos-sim2-imu",
@@ -515,10 +459,71 @@
     },
     "dimos-sim2-protocols_4": {
       "inputs": {
-        "dimos-sim2-messages": [
+        "lib": [
           "dimos-sim2",
-          "dimos-sim2-messages"
-        ],
+          "dimos-sim2-dimsim",
+          "dimos-sim2-mujoco",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2",
+        "dimos-sim2-dimsim",
+        "dimos-sim2-mujoco"
+      ]
+    },
+    "dimos-sim2-protocols_5": {
+      "inputs": {
+        "lib": [
+          "dimos-sim2",
+          "dimos-sim2-l1",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2",
+        "dimos-sim2-l1"
+      ]
+    },
+    "dimos-sim2-protocols_6": {
+      "inputs": {
+        "lib": [
+          "dimos-sim2",
+          "dimos-sim2-livox",
+          "lib"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols",
+        "type": "path"
+      },
+      "parent": [
+        "dimos-sim2",
+        "dimos-sim2-livox"
+      ]
+    },
+    "dimos-sim2-protocols_7": {
+      "inputs": {
         "lib": [
           "dimos-sim2",
           "lib"
@@ -557,10 +562,10 @@
     },
     "dimos-sim2-view-sensor": {
       "inputs": {
-        "dimos-sim2-protocols": "dimos-sim2-protocols",
+        "dimos-sim2-protocols": "dimos-sim2-protocols_2",
         "lib": [
-          "dimos-m20-airy",
-          "dimos-sim2-livox",
+          "dimos-m20-rockchip-h264",
+          "dimos-sim2-camera",
           "lib"
         ]
       },
@@ -573,28 +578,37 @@
         "type": "path"
       },
       "parent": [
-        "dimos-m20-airy",
-        "dimos-sim2-livox"
+        "dimos-m20-rockchip-h264",
+        "dimos-sim2-camera"
       ]
     },
     "dimos-sim2-view-sensor_2": {
       "inputs": {
-        "dimos-sim2-protocols": "dimos-sim2-protocols_2",
+        "dimos-sim2-protocols": [
+          "dimos-sim2",
+          "dimos-sim2-dimsim",
+          "dimos-sim2-mujoco",
+          "dimos-sim2-protocols"
+        ],
         "lib": [
-          "dimos-m20-rockchip-h264",
+          "dimos-sim2",
+          "dimos-sim2-dimsim",
+          "dimos-sim2-mujoco",
           "lib"
         ]
       },
       "locked": {
-        "path": "../../../sim2/modules/view_sensor",
+        "path": "../view_sensor",
         "type": "path"
       },
       "original": {
-        "path": "../../../sim2/modules/view_sensor",
+        "path": "../view_sensor",
         "type": "path"
       },
       "parent": [
-        "dimos-m20-rockchip-h264"
+        "dimos-sim2",
+        "dimos-sim2-dimsim",
+        "dimos-sim2-mujoco"
       ]
     },
     "dimos-sim2-view-sensor_3": {
@@ -678,17 +692,17 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1765186076,
-        "narHash": "sha256-hM20uyap1a0M9d344I692r+ik4gTMyj60cQWO+hAYP8=",
+        "lastModified": 1789546076,
+        "narHash": "sha256-zVxLZiSnmaaPLwnhj7pwmqe3axBg/C6nG5JZsJMh2g4=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "addf7cf5f383a3101ecfba091b98d0a1263dc9b8",
+        "rev": "b1b875982b17dabde9b4a37f3e229e74913e6db3",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "addf7cf5f383a3101ecfba091b98d0a1263dc9b8",
+        "rev": "b1b875982b17dabde9b4a37f3e229e74913e6db3",
         "type": "github"
       }
     },

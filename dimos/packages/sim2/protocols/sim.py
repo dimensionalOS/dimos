@@ -39,15 +39,17 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.packages.sim2.messages.world_msgs.BodyState import BodyState
-from dimos.packages.sim2.messages.world_msgs.CborKeyValue import CborKeyValue
-from dimos.packages.sim2.messages.world_msgs.CborKeyValueCommand import (
+from dimos.packages.sim2.protocols.world_msgs.BodyState import BodyState
+from dimos.packages.sim2.protocols.world_msgs.CborKeyValue import CborKeyValue
+from dimos.packages.sim2.protocols.world_msgs.CborKeyValueCommand import (
     CborKeyValueCommand as CborKeyValueCommandMessage,
 )
-from dimos.packages.sim2.messages.world_msgs.JointCommand import JointCommand as JointCommandMessage
-from dimos.packages.sim2.messages.world_msgs.JointState import JointState
-from dimos.packages.sim2.messages.world_msgs.WorldAction import WorldAction
-from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
+from dimos.packages.sim2.protocols.world_msgs.JointCommand import (
+    JointCommand as JointCommandMessage,
+)
+from dimos.packages.sim2.protocols.world_msgs.JointState import JointState
+from dimos.packages.sim2.protocols.world_msgs.WorldAction import WorldAction
+from dimos.packages.sim2.protocols.world_msgs.WorldObservations import WorldObservations
 from dimos.robot.assets.model import UsdModel
 from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.logging_config import setup_logger

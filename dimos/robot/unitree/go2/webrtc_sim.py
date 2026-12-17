@@ -37,7 +37,6 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.packages.sim2.messages.world_msgs.WorldAction import WorldAction
 from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
 from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
@@ -48,6 +47,7 @@ from dimos.packages.sim2.protocols.sim import (
     SimulatedRobot,
     world_action,
 )
+from dimos.packages.sim2.protocols.world_msgs.WorldAction import WorldAction
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.go2.body_sim import GO2_BODY as BODY
 from dimos.robot.unitree.go2.connection import _camera_info_static

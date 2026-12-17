@@ -17,8 +17,8 @@
 use ciborium::Value;
 use dimos_module::serde_json::{self, Value as Json};
 use sim2_imu::twin::Twin;
-use sim2_world::lcm_msgs::world_msgs::{BodyState, CborKeyValue, WorldObservations};
-use sim2_world::{GRAVITY, WORLD};
+use sim2_world_mirror::lcm_msgs::world_msgs::{BodyState, CborKeyValue, WorldObservations};
+use sim2_world_mirror::{GRAVITY, WORLD};
 
 fn numbers(json: &Json) -> Vec<f64> {
     json.as_array()

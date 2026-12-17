@@ -25,12 +25,12 @@ members = [
     "dimos/packages/m20/modules/ctrlmcu/rust",
     "dimos/packages/m20/modules/rockchip_h264/rust",
     "dimos/packages/m20/modules/yesense/rust",
-    "dimos/packages/sim2/messages/world_msgs/rust",
     "dimos/packages/sim2/modules/camera/rust",
     "dimos/packages/sim2/modules/imu/rust",
     "dimos/packages/sim2/modules/l1/rust",
     "dimos/packages/sim2/modules/livox/rust",
     "dimos/packages/sim2/modules/view_sensor/rust",
+    "dimos/packages/sim2/modules/world_mirror/rust",
     "dimos/perception/depth2depth_cloud/rust",
     "dimos/perception/fiducial/rust",
     "dimos/robot/galaxea/r1pro/floor_prior/rust",
@@ -44,6 +44,10 @@ members = [
     "native/rust/dimos-usd",
     "native/rust/usd-body-mask",
 ]
+
+# Folders of .lcm files outside every member that members make their types from (the package flakes' sparse checkout takes them too).
+[workspace.metadata.dimos]
+messages = ["dimos/packages/sim2/messages"]
 
 # A dependency two or more crates share has its version here.
 [workspace.dependencies]

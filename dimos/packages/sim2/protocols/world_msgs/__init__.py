@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""sim2's world_msgs: importing world_msgs.<Type> builds it from <Type>.lcm here at import time (lcm-loader, cached on disk), so no generated .py is ever written."""
+"""sim2's world_msgs: importing world_msgs.<Type> builds it from sim2/messages/world_msgs/<Type>.lcm at import time (lcm-loader, cached on disk), so no generated .py is ever written."""
 
 from pathlib import Path
 
 from lcm_loader import register
 
-register(__name__, Path(__file__).parent, style="dimos")
+# sim2/messages/world_msgs, in the repository and installed alike (this distribution ships the .lcm files there).
+register(__name__, Path(__file__).parents[2] / "messages" / "world_msgs", style="dimos")

@@ -24,8 +24,8 @@ use dimos_module::{native_config, rpc_methods, Frames, Input, Module, Output, Rp
 use serde::{Deserialize, Serialize};
 use sim2_ray_scene::lidar::{Lidar, Returns};
 use sim2_ray_scene::pattern::Pattern;
-use sim2_world::lcm_msgs::world_msgs::WorldObservations;
-use sim2_world::WorldMirror;
+use sim2_world_mirror::lcm_msgs::world_msgs::WorldObservations;
+use sim2_world_mirror::WorldMirror;
 use tokio::runtime::Handle;
 
 use crate::clock::{OnTime, Ticks};

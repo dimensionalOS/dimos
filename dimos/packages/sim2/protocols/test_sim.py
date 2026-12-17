@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
+from dimos.packages.sim2.protocols.world_msgs.WorldObservations import WorldObservations
 
 # Before importing the sim, whose spawn points register a USD schema on import.
 pytest.importorskip("pxr")

@@ -27,7 +27,7 @@ use sim2_livox::clock::{OnTime, Ticks};
 use sim2_livox::shaped::{world_shapes, Started};
 use sim2_livox::shapes::Shapes;
 use sim2_livox::view::{View, ROBOT};
-use sim2_world::{WorldMirror, WORLD};
+use sim2_world_mirror::{WorldMirror, WORLD};
 
 use crate::lut::Agx;
 use crate::render::{Options, Renderer};

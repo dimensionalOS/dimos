@@ -23,7 +23,7 @@ use openh264::encoder::{
 };
 use openh264::formats::{RgbSliceU8, YUVBuffer};
 use openh264::OpenH264API;
-use sim2_world::lcm_msgs::world_msgs::WorldObservations;
+use sim2_world_mirror::lcm_msgs::world_msgs::WorldObservations;
 use tokio::runtime::Handle;
 
 use crate::camera::{film, header, lens, locked, Camera, Shared};

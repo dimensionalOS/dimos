@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING, Any
 import mujoco
 import numpy as np
 
-from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
 from dimos.packages.sim2.modules.mujoco.world_model import temporary_shapes, world_model
 from dimos.packages.sim2.modules.mujoco.world_shapes import SHAPES
 from dimos.packages.sim2.protocols.drives import usd_with_mjc_servos
@@ -38,6 +37,7 @@ from dimos.packages.sim2.protocols.sim import (
     SimulatedRobot,
     WorldWriter,
 )
+from dimos.packages.sim2.protocols.world_msgs.WorldObservations import WorldObservations
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:

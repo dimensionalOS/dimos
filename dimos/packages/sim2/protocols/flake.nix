@@ -3,13 +3,12 @@
 
   inputs = {
     lib.url = "path:../../nix";
-    dimos-sim2-messages.url = "path:../messages";
-    dimos-sim2-messages.inputs.lib.follows = "lib";
   };
 
-  outputs = { lib, dimos-sim2-messages, ... }: lib.lib.package {
+  outputs = { lib, ... }: lib.lib.package {
     src = ./.;
     path = "sim2/protocols";
-    siblings = [ dimos-sim2-messages ];
+    # sim2's messages, which its world_msgs load
+    messages = [ "../messages/world_msgs" ];
   };
 }

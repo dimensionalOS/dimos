@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ciborium::Value;
-use sim2_world::{WorldMirror, WORLD};
+use sim2_world_mirror::{WorldMirror, WORLD};
 
 /// The key the world announces its shapes file's path under, on its world entity (world_shapes.py's SHAPES).
 pub const SHAPES: &str = "shapes";

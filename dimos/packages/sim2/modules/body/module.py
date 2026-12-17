@@ -37,8 +37,6 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.sim2.messages.world_msgs.WorldAction import WorldAction
-from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.sim import (
     JointCommand,
@@ -48,6 +46,8 @@ from dimos.packages.sim2.protocols.sim import (
     WorldMirror,
     world_action,
 )
+from dimos.packages.sim2.protocols.world_msgs.WorldAction import WorldAction
+from dimos.packages.sim2.protocols.world_msgs.WorldObservations import WorldObservations
 from dimos.robot.assets.model import TfEdge
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose

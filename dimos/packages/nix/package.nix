@@ -9,7 +9,7 @@
   # the package flakes its dimos-* python dependencies come from, and the dependencies left out
 , siblings ? [ ]
 , skip ? [ ]
-  # its folders of .lcm messages, under src
+  # its folders of .lcm messages, relative to src (a folder outside it is copied into the tree where it sits in the repository)
 , messages ? [ ]
   # the package flakes in its subfolders, whose outputs are its outputs too
 , children ? [ ]
@@ -36,12 +36,13 @@ let
       raw = file: pkgs.fetchurl { url = "https://raw.githubusercontent.com/dimensionalOS/dimos/${pin.commit}/${file}"; hash = pin.files.${file}; };
 
       # Rust: native/rust/default.nix over the whole workspace at the pinned commit with this package's crates from its own folder, so every package shares each dependency's build.
-      members = (builtins.fromTOML (builtins.readFile (raw "Cargo.toml"))).workspace.members;
+      cargoWorkspace = (builtins.fromTOML (builtins.readFile (raw "Cargo.toml"))).workspace;
+      members = cargoWorkspace.members;
       checkout = pkgs.fetchgit {
         url = "https://github.com/dimensionalOS/dimos.git";
         rev = pin.commit;
         hash = pin.members;
-        sparseCheckout = members ++ [ "native/rust" "dimos/messages" ];
+        sparseCheckout = members ++ [ "native/rust" "dimos/messages" ] ++ cargoWorkspace.metadata.dimos.messages or [ ];
       };
       workspace = pkgs.runCommand "dimos-rust-workspace" { } (''
         cp -r ${checkout} $out && chmod -R u+w $out
@@ -114,6 +115,7 @@ let
         mkdir -p $out/dimos/packages/${path}
         cp -r ${builtins.path { path = src; name = "${pyproject.project.name}-source"; }}/. $out/dimos/packages/${path}/
         chmod -R u+w $out
+        ${lib.concatMapStrings (dir: "mkdir -p $out/dimos/packages/${path}/${dir} && cp ${src + "/${dir}"}/*.lcm $out/dimos/packages/${path}/${dir}/\n") messages}
         ${lib.concatMapStrings (extension: "cp ${extension.library} $out/${extension.file}\n") extensions}
       '';
       project = pyproject-nix.lib.project.loadPyproject { projectRoot = src; };

@@ -1,27 +1,7 @@
 {
   "nodes": {
-    "dimos-sim2-messages": {
-      "inputs": {
-        "lib": [
-          "dimos-sim2-protocols",
-          "lib"
-        ]
-      },
-      "locked": {
-        "path": "../messages",
-        "type": "path"
-      },
-      "original": {
-        "path": "../messages",
-        "type": "path"
-      },
-      "parent": [
-        "dimos-sim2-protocols"
-      ]
-    },
     "dimos-sim2-protocols": {
       "inputs": {
-        "dimos-sim2-messages": "dimos-sim2-messages",
         "lib": [
           "lib"
         ]
@@ -113,17 +93,17 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1765186076,
-        "narHash": "sha256-hM20uyap1a0M9d344I692r+ik4gTMyj60cQWO+hAYP8=",
+        "lastModified": 1789546076,
+        "narHash": "sha256-zVxLZiSnmaaPLwnhj7pwmqe3axBg/C6nG5JZsJMh2g4=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "addf7cf5f383a3101ecfba091b98d0a1263dc9b8",
+        "rev": "b1b875982b17dabde9b4a37f3e229e74913e6db3",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "addf7cf5f383a3101ecfba091b98d0a1263dc9b8",
+        "rev": "b1b875982b17dabde9b4a37f3e229e74913e6db3",
         "type": "github"
       }
     },

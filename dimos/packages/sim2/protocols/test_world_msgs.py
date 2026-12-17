@@ -23,14 +23,14 @@ import sys
 from typing import Any
 
 from dimos.messages.generate_python import emit, parse
-from dimos.packages.sim2.messages.world_msgs.BodyState import BodyState
-from dimos.packages.sim2.messages.world_msgs.CborKeyValue import CborKeyValue
-from dimos.packages.sim2.messages.world_msgs.JointState import JointState
-from dimos.packages.sim2.messages.world_msgs.WorldObservations import WorldObservations
+from dimos.packages.sim2.protocols.world_msgs.BodyState import BodyState
+from dimos.packages.sim2.protocols.world_msgs.CborKeyValue import CborKeyValue
+from dimos.packages.sim2.protocols.world_msgs.JointState import JointState
+from dimos.packages.sim2.protocols.world_msgs.WorldObservations import WorldObservations
 
-WORLD_MSGS = Path(__file__).parent / "world_msgs"
+WORLD_MSGS = Path(__file__).parents[1] / "messages" / "world_msgs"
 TYPES = sorted(path.stem for path in WORLD_MSGS.glob("*.lcm"))
-PACKAGE = "dimos.packages.sim2.messages.world_msgs"
+PACKAGE = "dimos.packages.sim2.protocols.world_msgs"
 
 
 def observations() -> WorldObservations:

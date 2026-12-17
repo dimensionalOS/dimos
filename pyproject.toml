@@ -455,7 +455,7 @@ tests = [
     # The M20's and the simulator's own distributions, their blueprints found through their entry points.
     "dimos-m20",
     "dimos-sim2",
-    # sim2's messages import it (dimos-sim2-messages depends on it); declared here for deptry.
+    # sim2's world_msgs import it (dimos-sim2-protocols depends on it); declared here for deptry.
     "lcm-loader>=0.2.0",
     "dimos-cdrgen==0.1.0",
     "build>=1.2.2",
@@ -612,7 +612,7 @@ override-dependencies = [
 ]
 
 [tool.uv.workspace]
-# Distributions of their own that live in this tree: each package, and each module, environment, protocol and message folder in it, has its own pyproject.toml.
+# Distributions of their own that live in this tree: each package, and each module, environment and protocol folder in it, has its own pyproject.toml.
 # uv workspaces do not nest, so every one is listed here, at any depth.
 members = [
     "dimos/packages/m20",
@@ -620,11 +620,12 @@ members = [
     "dimos/packages/m20/modules/yesense",
     "dimos/packages/m20/modules/rockchip_h264",
     "dimos/packages/sim2",
-    "dimos/packages/sim2/messages",
     "dimos/packages/sim2/protocols",
     "dimos/packages/sim2/modules/*",
     "dimos/packages/sim2/environments/*",
 ]
+# A rust crate only, no Python distribution.
+exclude = ["dimos/packages/sim2/modules/world_mirror"]
 
 [tool.uv.sources]
 # Workspace members name no sources of their own (uv reads one nested in another package as standalone), so every one is here, dimos too.
@@ -636,7 +637,6 @@ dimos-m20 = { workspace = true }
 dimos-sim2-dimsim-room = { workspace = true }
 dimos-sim2-logistics = { workspace = true }
 dimos-sim2-office-555 = { workspace = true }
-dimos-sim2-messages = { workspace = true }
 dimos-sim2-body = { workspace = true }
 dimos-sim2-camera = { workspace = true }
 dimos-sim2-dimsim = { workspace = true }
@@ -830,7 +830,7 @@ strict = true
 warn_unused_ignores = false
 untyped_calls_exclude = ["zenoh"]
 explicit_package_bases = true
-exclude = "^dimos/models/Detic(/|$)|^dimos/msgs/raw/|^dimos/packages/[^/]+/messages/|.*/test_.|.*/conftest.py*"
+exclude = "^dimos/models/Detic(/|$)|^dimos/msgs/raw/|.*/test_.|.*/conftest.py*"
 
 [[tool.mypy.overrides]]
 module = [
@@ -916,13 +916,13 @@ module = [
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# Untyped LCM classes: dimos.msgs.raw written by setup.py (dimos/messages/generate_python.py), each package's messages made at import time by lcm-loader; mypy types them as Any.
-module = ["dimos.msgs.raw.*", "dimos.packages.*.messages.*"]
+# Untyped LCM classes: dimos.msgs.raw written by setup.py (dimos/messages/generate_python.py), sim2's world_msgs made at import time by lcm-loader; mypy types them as Any.
+module = ["dimos.msgs.raw.*", "dimos.packages.sim2.protocols.world_msgs.*"]
 follow_imports = "skip"
 
 [[tool.mypy.overrides]]
-# A package's message modules exist only at import time (lcm-loader), so mypy finds no file for them.
-module = ["dimos.packages.*.messages.*"]
+# sim2's world_msgs type modules exist only at import time (lcm-loader), so mypy finds no file for them.
+module = ["dimos.packages.sim2.protocols.world_msgs.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
