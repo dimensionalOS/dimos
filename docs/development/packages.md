@@ -198,6 +198,7 @@ Run the check and inspect the files and outstanding imports of a package with
 uv run pytest dimos/codebase_checks/test_package_boundaries.py
 uv run python -m dimos.codebase_checks.package_boundaries mapping
 uv run python -m dimos.codebase_checks.package_boundaries mapping --files
+uv run python -m dimos.codebase_checks.package_boundaries mapping --shared
 ```
 
 The check reads the Python files under `dimos/`, `packages/*/python/dimos/` and
@@ -215,6 +216,19 @@ no line. Fix it in one of these ways:
 - It needs only a contract. Give it a Spec of its own with the methods it calls, such as
   the [battery Spec](/dimos/teleop/protocols/battery_spec.py) of teleop, or give the contract
   to core (rule 3).
+
+`--shared` lists the modules that other packages import, and from how many files. It shows
+what core may have to own (rule 3):
+
+```
+dimos.control.tasks.operator_hold_task.operator_hold_spec (imports only core): app 1, dimos-agents 1 as an option
+```
+
+Core takes such a module when its user then needs nothing else from the owner. The agent's
+navigation skill needs only `NavigationInterfaceSpec` from navigation, so core owns that
+Spec. The skill that asks for the operator hold also needs the status and the routes of the
+hold, so the Spec above stays in control. Settle this before the first release of the owner.
+After it, a file can no longer go down to core (rule 10).
 
 A capability does not import a robot, not even as an option. The robot passes or publishes
 what the capability needs. The Go2 publishes the calibration of its camera, and the skill that
