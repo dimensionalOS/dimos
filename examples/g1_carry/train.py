@@ -111,7 +111,7 @@ class Dynamics(nn.Module):
     def forward(
         self, state: Tensor, action: Tensor, aux: Tensor, context: Tensor
     ) -> tuple[Tensor, Tensor]:
-        previous, pitch, clock = aux.split((CHANNELS, 1, 1), dim=1)
+        previous, pitch, clock = aux[:, :CHANNELS], aux[:, -2:-1], aux[:, -1:]
         applied = pitch + RESPONSE * (action - pitch)
         features = torch.cat((state, state - previous, pitch, applied - pitch, clock), dim=1)
         return torch.cat((state, applied, clock + DT / 8), dim=1), state + self.delta(features)
@@ -125,7 +125,7 @@ class Actor(nn.Module):
         nn.init.zeros_(self.linear.bias)
 
     def forward(self, obs: TensorDict) -> Tensor:
-        return self.linear(obs["actor"]).tanh()
+        return torch.tanh(self.linear(obs["actor"]))
 
     def export(self) -> CarryActor:
         # Fold normalization into the affine coefficients for NumPy inference.
@@ -274,7 +274,7 @@ def main() -> None:
     torch.manual_seed(args.seed)
     manifest = json.loads(args.manifest.read_bytes())
     grouped = [(i, p) for i, group in enumerate(manifest["train"]) for p in group]
-    group = torch.tensor([i for i, _ in grouped])
+    group = [i for i, _ in grouped]
     paths = [args.manifest.parent / p for p in [f for _, f in grouped] + manifest["validation"]]
     samples = [episode(p) for p in paths]
     data, actions = (torch.cat(part) for part in zip(*samples, strict=True))
@@ -285,7 +285,7 @@ def main() -> None:
     train = torch.cat(windows[: len(grouped)])
     valid = torch.cat(windows[len(grouped) :])
     buckets = []
-    for g in group.unique():
+    for g in range(len(manifest["train"])):
         for quarter in np.array_split(np.arange(round(PRACTICE_S / DT) - 1 - ACTOR_HORIZON), 4):
             buckets.append(
                 np.concatenate(
