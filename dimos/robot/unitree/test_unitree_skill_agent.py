@@ -17,7 +17,7 @@
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 
 from dimos.agents._agent_test_helpers import agent_runner
 from dimos.core.core import rpc
@@ -75,5 +75,7 @@ def test_pounce(mcp_port: int, lcm_url: str) -> None:
             messages=[HumanMessage("Pounce! Use the execute_sport_command tool.")],
         )
 
-    response = history[-1].content.lower()
-    assert "pounce" in response
+    # The recorded answer claims success whatever the tool returns.
+    [result] = [message for message in history if isinstance(message, ToolMessage)]
+    assert result.name == "execute_sport_command"
+    assert "'FrontPounce' command executed successfully." in result.text
