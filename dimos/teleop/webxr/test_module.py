@@ -423,6 +423,22 @@ def test_button_edges_are_debounced_and_not_repeated_while_held(
     assert released.call_args.args[0].right_primary
 
 
+def test_a_tap_shorter_than_the_debounce_is_in_the_raw_button_states(
+    module: WebXRTeleopModule, mocker: pytest_mock.MockerFixture
+) -> None:
+    raw = mocker.patch.object(module.teleop_buttons, "publish")
+    pressed = mocker.patch.object(module.button_pressed, "publish")
+    mocker.patch("dimos.teleop.webxr.module.time.monotonic", side_effect=[0.0, 0.03])
+    held = Buttons()
+    held.right_primary = True
+
+    module._publish_buttons(held)
+    module._publish_buttons(Buttons())
+
+    assert [call.args[0].right_primary for call in raw.call_args_list] == [True, False]
+    pressed.assert_not_called()
+
+
 def test_button_edges_can_contain_simultaneous_digital_buttons(
     module: WebXRTeleopModule, mocker: pytest_mock.MockerFixture
 ) -> None:

@@ -13,14 +13,13 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
 
 from dimos.core.module import Module
-from dimos.visualization.rerun.bridge import RerunBridgeModule
-from dimos.visualization.rerun.constants import RerunOpenOption
 from dimos.web.websocket_vis.websocket_vis_module import WebsocketVisModule
 
 
@@ -30,11 +29,10 @@ def make_dashboard(
 ) -> Iterator[Callable[..., WebsocketVisModule]]:
     modules: list[Module] = []
 
-    def make(rerun_open: RerunOpenOption | None, **overrides: Any) -> WebsocketVisModule:
+    def make(opens_web_viewer: bool | None, **overrides: Any) -> WebsocketVisModule:
         bridge = None
-        if rerun_open is not None:
-            bridge = RerunBridgeModule(pubsubs=[], rerun_open=rerun_open)
-            modules.append(bridge)
+        if opens_web_viewer is not None:
+            bridge = SimpleNamespace(opens_web_viewer=lambda: opens_web_viewer)
         dashboard = WebsocketVisModule(**overrides)
         modules.append(dashboard)
         monkeypatch.setattr(dashboard, "_rerun_bridge", bridge)
@@ -47,26 +45,24 @@ def make_dashboard(
 
 
 @pytest.mark.parametrize(
-    ("rerun_open", "overrides", "open_browser", "status"),
+    ("opens_web_viewer", "overrides", "open_browser", "status"),
     [
-        ("web", {}, True, 200),
-        ("both", {}, True, 200),
-        ("native", {}, False, 404),
-        ("none", {}, False, 404),
+        (True, {}, True, 200),
+        (False, {}, False, 404),
         (None, {}, False, 404),
-        ("web", {"open_browser": False}, False, 200),
-        ("both", {"show_rerun_dashboard": False}, True, 404),
+        (True, {"open_browser": False}, False, 200),
+        (True, {"show_rerun_dashboard": False}, True, 404),
         (None, {"open_browser": True, "show_rerun_dashboard": True}, True, 200),
     ],
 )
 def test_dashboard_follows_bridge_with_independent_overrides(
     make_dashboard: Callable[..., WebsocketVisModule],
-    rerun_open: RerunOpenOption | None,
+    opens_web_viewer: bool | None,
     overrides: dict[str, bool],
     open_browser: bool,
     status: int,
 ) -> None:
-    dashboard = make_dashboard(rerun_open, **overrides)
+    dashboard = make_dashboard(opens_web_viewer, **overrides)
 
     dashboard._resolve_viewer_settings()
     dashboard._create_server()
