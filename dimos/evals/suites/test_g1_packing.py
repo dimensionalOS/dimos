@@ -47,6 +47,7 @@ from dimos.evals.environments.lib.packing_score import (
     finger_actuators,
 )
 from dimos.evals.suites.g1_packing import (
+    ApproachFailure,
     PackingDiagnostics,
     _incumbent,
     _next_probe,
@@ -701,3 +702,26 @@ def test_height_check_compares_both_windows_to_physical_site() -> None:
     assert not passed([[x, y]])
     assert not passed([[x, np.nan], [x, y]])
     assert not _supports_confirmed({}, config)
+
+
+def test_approach_search_uses_both_sides_of_the_retained_incumbent() -> None:
+    start = baseline()
+    rows = (ApproachFailure("retract"), ApproachFailure("close"))
+    change = _next_probe([(start, rows)])
+    assert change and change.bottle_offset_m < start.bottle_offset_m
+    assert change.walk == start.walk and change.insertion_bias_m == start.insertion_bias_m
+    reverse = _next_probe([(start, rows), (change, rows)])
+    assert reverse and reverse.bottle_offset_m > start.bottle_offset_m
+    insert = _next_probe([(start, rows), (change, rows), (reverse, rows)])
+    assert insert and insert.bottle_offset_m == start.bottle_offset_m
+    assert insert.insertion_bias_m != start.insertion_bias_m
+
+
+def test_a_missed_start_does_not_count_as_a_zero_contact_carry() -> None:
+    initial = baseline()
+    failed = ApproachFailure("close")
+    next_grip = _next_probe([(initial, [failed])])
+    assert next_grip
+    carry = PackingDiagnostics(False, 0.2, 2.0, False, (0.18, 0.01))
+    assert _incumbent([(initial, [failed]), (next_grip, [carry])])[0] == next_grip
+    assert _incumbent([(initial, [carry]), (next_grip, [failed])])[0] == initial

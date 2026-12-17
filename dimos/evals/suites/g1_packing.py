@@ -28,7 +28,7 @@ import tempfile
 from typing import Any
 
 import numpy as np
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from dimos.autoresearch.artifact import digest
 from dimos.autoresearch.session import TrialRecord
@@ -125,6 +125,13 @@ def baseline() -> PackingCandidate:
 
 
 @dataclass(frozen=True)
+class ApproachFailure:
+    """The first interrupted manipulation. There is no carry sample yet."""
+
+    phase: str
+
+
+@dataclass(frozen=True)
 class PackingDiagnostics:
     """Evidence available to an offline proposal only, never to the feedback controller."""
 
@@ -136,9 +143,12 @@ class PackingDiagnostics:
     # Only drive-gated plans may use these signals to change the controller.
     outside_preview: int = 0
     limited_solves: int = 0
+    outside_pad_n: float = 0.0
+    slip_m_s: float = 0.0
+    clear_steps: int = 0
 
     @classmethod
-    def read(cls, trial: TrialRecord) -> PackingDiagnostics | None:
+    def read(cls, trial: TrialRecord) -> PackingDiagnostics | ApproachFailure | None:
         if trial.split != "dev":
             raise ValueError("A proposal must not consume reserved trials")
         files = trial.evidence["artifacts"]
@@ -168,6 +178,9 @@ class PackingDiagnostics:
         ):
             if trial.score != 0:
                 raise ValueError("A passing trial must have usable carry measurements")
+            actions = result.get("execution", {}).get("results", ())
+            if actions and actions[-1]["phase"] in _APPROACH_PROBES:
+                return ApproachFailure(actions[-1]["phase"])
             return None
         drive = result["body_drive"] if profile.require_drive_margin else None
         x, y = result["placement_xy_m"]
@@ -180,6 +193,9 @@ class PackingDiagnostics:
             (x - gx, y - gy),
             drive["preview_violations"] if drive else 0,
             drive["limited_solves"] if drive else 0,
+            result["extra_robot_load_n"],
+            result["gait"]["slip_m_s"],
+            min(result["gait"]["steps"]),
         )
 
 
@@ -204,7 +220,7 @@ def revise(
         shift = 0.006 if policy.pinch_along_m >= 0 else 0.003
         edits = dict(
             pinch_along_m=policy.pinch_along_m - shift,
-            pinch_yaw_deg=max(12, policy.pinch_yaw_deg - 3),
+            pinch_yaw_deg=max(-25, policy.pinch_yaw_deg - 3),
             pinch_roll_deg=min(28, policy.pinch_roll_deg + 2),
             # After the half turn the tote sits off centre between the wrists.
             # The first coupled probe shifted its Y endpoint by ~10 mm on
@@ -275,48 +291,97 @@ def revise(
     )
 
 
-def _incumbent(
-    history: Sequence[tuple[PackingCandidate, Sequence[PackingDiagnostics | None]]],
-) -> tuple[PackingCandidate, Sequence[PackingDiagnostics | None]]:
-    """Retain solved starts and count missing carries as unplaced failures.
+# Sensitivity probes in physical units. Vary one input at a time and
+# compare the entire paired batch, including previously failed starts.
+_APPROACH_PROBES = {
+    "over": ("bottle_pitch_deg", 2.0),
+    "lower": ("bottle_pitch_deg", 2.0),
+    "close": ("bottle_offset_m", 0.004),
+    "lift": ("bottle_offset_m", 0.004),
+    "move": ("bottle_lift_m", 0.015),
+    "set": ("insertion_bias_m", 0.006),
+    "release": ("insertion_bias_m", 0.006),
+    "clear": ("insertion_bias_m", 0.006),
+    "retract": ("insertion_bias_m", 0.006),
+    "tote_over": ("approach_clearance_m", 0.01),
+    "tote_lower": ("pinch_pitch_deg", 2.0),
+    "tote_close": ("rim_opening", 0.04),
+    "tote_lift": ("pinch_height_m", 0.003),
+    "hold": ("lift_m", 0.01),
+}
 
-    The i-th entry always describes the i-th development layout. An early
-    refusal supplies no measurement of grip or placement. It must not be
-    assigned a zero pad load, or removed before comparing candidates.
-    """
+_Measurement = PackingDiagnostics | ApproachFailure | None
+_Probe = tuple[PackingCandidate, Sequence[_Measurement]]
 
-    def rank(
-        rows: Sequence[PackingDiagnostics | None],
-    ) -> tuple[int, int, int, float, int, int, float]:
-        observed = [r for r in rows if r is not None]
+
+def _incumbent(history: Sequence[_Probe]) -> _Probe:
+    """Preserve each full success. A rejected start is never a zero-force grasp."""
+
+    def passed(row: _Measurement) -> bool:
+        return isinstance(row, PackingDiagnostics) and row.passed
+
+    def rank(rows: Sequence[_Measurement]) -> tuple[int, int, int, float, int, int, float]:
+        measured = [r for r in rows if isinstance(r, PackingDiagnostics)]
         return (
-            len(rows) - sum(r.passed for r in observed),
-            len(rows) - sum(r.placed for r in observed),
-            len(rows) - len(observed),
-            max((max(0.0, r.base_up_n - 0.5, 1.0 - r.pad_min_n) for r in observed), default=0.0),
-            sum(r.outside_preview for r in observed),
-            sum(r.limited_solves for r in observed),
-            max((float(np.linalg.norm(r.miss_m)) for r in observed), default=0.0),
+            -sum(r.passed for r in measured),
+            -sum(r.placed for r in measured),
+            -len(measured),
+            max(
+                (
+                    max(0.0, r.base_up_n - 0.5, r.outside_pad_n - 0.5, 1.0 - r.pad_min_n)
+                    for r in measured
+                ),
+                default=0.0,
+            ),
+            sum(r.outside_preview for r in measured),
+            sum(r.limited_solves for r in measured),
+            max((float(np.linalg.norm(r.miss_m)) for r in measured), default=0.0),
         )
 
     best, rows = history[0]
     for challenger, other in history[1:]:
         if len(other) != len(rows):
             raise ValueError("Development layouts differ between probes")
-        if all(
-            r is None or not r.passed or (c is not None and c.passed)
-            for r, c in zip(rows, other, strict=True)
-        ) and rank(other) < rank(rows):
+        if all(not passed(r) or passed(c) for r, c in zip(rows, other, strict=True)) and rank(
+            other
+        ) < rank(rows):
             best, rows = challenger, other
     return best, rows
 
 
-def _next_probe(
-    history: Sequence[tuple[PackingCandidate, Sequence[PackingDiagnostics | None]]],
-) -> PackingCandidate | None:
+def _settings(program: PackingCandidate) -> str:
+    return program.model_dump_json(exclude={"name", "hypothesis"})
+
+
+def _next_probe(history: Sequence[_Probe]) -> PackingCandidate | None:
     parent, rows = _incumbent(history)
-    observed = [row for row in rows if row is not None]
-    updated = revise(parent, observed, len(history) + 1)
+    observed = [row for row in rows if isinstance(row, PackingDiagnostics)]
+    seen = {_settings(p) for p, _ in history}
+    phases = {row.phase for row in rows if isinstance(row, ApproachFailure)}
+    number = len(history) + 1
+    # Prefer the earliest unsolved operation. Perturb in both directions
+    # relative to the incumbent, not the last (possibly worse) candidate.
+    for phase, (key, step) in _APPROACH_PROBES.items():
+        if phase not in phases:
+            continue
+        for direction in (-1, 1):
+            value = getattr(parent, key)
+            if key == "insertion_bias_m":
+                value = (value[0], value[1] + direction * step)
+            else:
+                value += direction * step
+            edits = {
+                key: value,
+                "name": f"Approach {number}",
+                "hypothesis": f"Stopped at {phase}. Test {key} = {value} on all {len(rows)} starts.",
+            }
+            try:
+                trial = PackingCandidate.model_validate({**parent.model_dump(), **edits})
+            except ValidationError:
+                continue
+            if _settings(trial) not in seen:
+                return trial
+    updated = revise(parent, observed, number)
     if updated is not None and len(observed) < len(rows):
         updated = updated.model_copy(
             update={
@@ -335,7 +400,7 @@ def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> 
     measurements = []
     for item in history:
         with open_packing_candidate(item.artifact) as (previous, _):
-            seen.add(previous.model_dump_json(exclude={"name", "hypothesis"}))
+            seen.add(_settings(previous))
         rows = []
         for index, trial in enumerate(item.trials):
             if trial.index != index:
@@ -346,7 +411,7 @@ def propose(history: tuple[Development, ...], revision: str, lockfile: Path) -> 
         measurements.append((previous, rows))
     if measurements:
         updated = _next_probe(measurements)
-        if updated is None or updated.model_dump_json(exclude={"name", "hypothesis"}) in seen:
+        if updated is None or _settings(updated) in seen:
             return None
         candidate = updated
     with tempfile.TemporaryDirectory() as temp:
