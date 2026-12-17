@@ -28,8 +28,11 @@ MACOS_PACKAGES="gnu-sed gcc portaudio git-lfs libjpeg-turbo pre-commit libsndfil
 
 INSTALL_MODE="${DIMOS_INSTALL_MODE:-}"
 EXTRAS="${DIMOS_EXTRAS:-}"
+EXTRAS_GIVEN="${DIMOS_EXTRAS:+1}"
 NON_INTERACTIVE="${DIMOS_NO_PROMPT:-0}"
 GIT_BRANCH="${DIMOS_BRANCH:-main}"
+# The GitHub repository to clone or download the flake from, as owner/name (a fork, for its own CI).
+GIT_REPO="${DIMOS_REPO:-dimensionalOS/dimos}"
 NO_CUDA="${DIMOS_NO_CUDA:-0}"
 NO_SYSCTL="${DIMOS_NO_SYSCTL:-0}"
 DRY_RUN="${DIMOS_DRY_RUN:-0}"
@@ -329,7 +332,7 @@ parse_args() {
         esac
         case "$1" in
             --mode)            INSTALL_MODE="$2"; shift 2 ;;
-            --extras)          EXTRAS="$2"; shift 2 ;;
+            --extras)          EXTRAS="$2"; EXTRAS_GIVEN=1; shift 2 ;;
             --branch)          GIT_BRANCH="$2"; shift 2 ;;
             --project-dir)     PROJECT_DIR="$2"; shift 2 ;;
             --non-interactive) NON_INTERACTIVE=1; shift ;;
@@ -786,9 +789,13 @@ do_install_library() {
     local dir="${PROJECT_DIR:-}"
     if [[ -z "$dir" ]]; then dir=$(prompt_install_dir "$PWD/dimensional-applications" library) || die "cancelled"; fi
     INSTALL_DIR="$dir"
-    local library_python
-    library_python=$(latest_release_python) || die "could not read which Python the latest dimos release supports from pypi.org"
-    info "the latest dimos release supports Python $library_python"
+    local library_python="$INSTALL_PYTHON"
+    if [[ "$DRY_RUN" == 1 ]]; then
+        dim "[dry-run] would read which Python the latest dimos release supports from pypi.org"
+    else
+        library_python=$(latest_release_python) || die "could not read which Python the latest dimos release supports from pypi.org"
+        info "the latest dimos release supports Python $library_python"
+    fi
     [[ "$USE_NIX" == 1 ]] || INSTALL_PYTHON="$library_python"
     info "library install → $dir"
     run_cmd mkdir -p "$dir"
@@ -798,7 +805,7 @@ do_install_library() {
         return
     fi
     if [[ "$USE_NIX" == 1 ]]; then
-        local base="https://raw.githubusercontent.com/dimensionalOS/dimos/refs/heads/$GIT_BRANCH"
+        local base="https://raw.githubusercontent.com/$GIT_REPO/refs/heads/$GIT_BRANCH"
         run_cmd curl -fsSL "$base/flake.nix" -o "$dir/flake.nix"
         run_cmd curl -fsSL "$base/flake.lock" -o "$dir/flake.lock"
         # The flake's shell provides the Python version named here.
@@ -834,10 +841,12 @@ do_install_dev() {
         git -C "$dir" rev-parse --is-inside-work-tree >/dev/null || die "invalid Git checkout: $dir"
         info "using existing checkout at $(git -C "$dir" rev-parse --short HEAD)"
     else
-        run_cmd /usr/bin/env GIT_LFS_SKIP_SMUDGE=1 git clone -b "$GIT_BRANCH" https://github.com/dimensionalOS/dimos.git "$dir"
+        run_cmd /usr/bin/env GIT_LFS_SKIP_SMUDGE=1 git clone -b "$GIT_BRANCH" "https://github.com/$GIT_REPO.git" "$dir"
     fi
     if [[ "$USE_NIX" == 1 ]]; then
-        # The flake's dev shell is the environment: dimos from this checkout, every extra on CPU, tests and lint.
+        # The flake's dev shell is the environment: dimos from this checkout, the extras flake.nix builds (on CPU), tests and lint.
+        [[ "$EXTRAS_GIVEN" != 1 ]] || die "--extras can't be used with a Nix developer install: its shell has the extras flake.nix builds. Leave out --extras, or use --no-nix"
+        info "Nix developer install: the extras flake.nix builds (devEnvs.default), on CPU"
         verify_nix_develop
         ENV_BIN=""
         EXTRAS="${EXTRAS//cuda/cpu}"

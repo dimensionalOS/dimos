@@ -71,6 +71,8 @@ jobs:
         env:
           GIT_LFS_SKIP_SMUDGE: '1'
           BRANCH: ${{ github.head_ref || github.ref_name }}
+          # a fork's PR downloads the flake from the fork
+          DIMOS_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
           bash scripts/install.sh --non-interactive --use-nix --no-sysctl \
             --mode '${{ matrix.mode }}' --branch "$BRANCH" \
