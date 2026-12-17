@@ -156,6 +156,7 @@ def prepare_rust_recorder() -> Path:
     if executable.exists() and not global_config.build_native:
         return executable
 
+    config.require_nix()
     logger.info("Building the Rust recorder", executable=str(executable))
     started = time.perf_counter()
     assert config.build_command is not None

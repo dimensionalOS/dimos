@@ -168,6 +168,11 @@ def _clone_of_installed_version(data_dir: Path) -> Path:
     return _clone("main", main_dir)
 
 
+def has_project_root() -> bool:
+    """Whether get_project_root() finds the repository without cloning it first."""
+    return IS_CHECKOUT or any(map(_is_clone, _get_user_data_dir().glob("repo-*")))
+
+
 @cache
 def get_project_root() -> Path:
     # Check if running from git repo

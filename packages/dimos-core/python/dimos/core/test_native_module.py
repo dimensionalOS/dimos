@@ -832,6 +832,37 @@ def test_source_build_rejects_nonportable_paths(kwargs):
         NativeModuleConfig(**{"executable": "result/bin/native", **kwargs})
 
 
+def test_an_install_without_nix_says_where_binaries_come_from_and_clones_nothing(mocker):
+    mocker.patch("dimos.core.native_module.shutil.which", return_value=None)
+    mocker.patch("dimos.core.native_module.has_project_root", return_value=False)
+    root = mocker.patch("dimos.core.native_module.get_project_root")
+    module = StubBuildModule(
+        source_dir="rust", executable="result/bin/lidar", build_command="nix build .#lidar"
+    )
+    try:
+        with pytest.raises(FileNotFoundError, match="'lidar' has no binary here.* AppImage"):
+            module.build()
+        root.assert_not_called()
+    finally:
+        module.stop()
+
+
+def test_only_a_missing_binary_needs_nix(tmp_path, mocker):
+    mocker.patch("dimos.core.native_module.shutil.which", return_value=None)
+    mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
+    module = StubBuildModule(
+        source_dir="rust", executable="native", build_command="nix build .#native"
+    )
+    try:
+        with pytest.raises(FileNotFoundError, match="'native' has no binary here"):
+            module.build()
+        (tmp_path / "rust").mkdir()
+        (tmp_path / "rust" / "native").touch()
+        module.build()
+    finally:
+        module.stop()
+
+
 def test_external_binary_does_not_fetch_checkout(mocker):
     root = mocker.patch("dimos.core.native_module.get_project_root")
     config = NativeModuleConfig(executable="/provided/bin/native")
