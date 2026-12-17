@@ -318,6 +318,12 @@ handler gets the raw message; the coordinator only routes.
 the argument schema, so `task_invoke` binds kwargs against it and a typo raises
 back to the caller. `describe_task()` reports those signatures live.
 
+The registry finds a task by its folder, so a task that another package owns sits here too.
+The IK tasks (`cartesian_ik`, `eef_twist`, `teleop_ik`) belong to `dimos-manipulation` and the
+G1's policy (`g1_groot_wbc`) to `dimos-unitree`. The
+[package map](/docs/development/packages.md#the-packages) names the owner. Without that package
+the registry does not know the task.
+
 ### Routing rules
 
 | Rule | Delivers when | Used by |

@@ -136,21 +136,21 @@ that move.
 | `dimos-visualization` | `visualization`, including the Rerun bridge, its websocket server, the URDF loader | None | rerun-sdk, dimos-viewer |
 | `dimos-mapping` | `mapping` | None | numba |
 | `dimos-navigation` | `navigation` | mapping | `dimos-astar`, gtsam (backend `pgo`) |
-| `dimos-control` | `control` | None | pinocchio, pink |
+| `dimos-control` | `control` without the IK tasks, the teleop coordinator and the policy of the G1 | None | pinocchio |
 | `dimos-web` | `web`, with the built relay, SDK and cockpit | None | fastapi, aioquic, av |
 | `dimos-hardware` | `hardware` | None | vendor SDKs from outside PyPI |
 | `dimos-perception` | `perception` without the model-backed detectors | None | |
 | `dimos-models` | `models`, `perception/detection/detectors`, `memory/semantic_search.py` | None | torch, transformers |
 | `dimos-orchestration` | `orchestration`: the `Orchestrator` module and the engine that runs a workflow file | None | cel-expr-python |
-| `dimos-simulation` | `simulation`, `robot/assets/mjcf.py` | control, mapping | mujoco |
-| `dimos-manipulation` | `manipulation`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser |
+| `dimos-simulation` | `simulation` without the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
+| `dimos-manipulation` | `manipulation`, the IK tasks and the teleop coordinator of `control`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser, pink |
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, whisper |
 | `dimos-teleop` | `teleop` | control | fastapi, pygame |
 | `dimos-imitation` | `imitation` | control, manipulation | h5py |
-| `dimos-unitree` | `robot/unitree` | any capability | Unitree SDKs |
+| `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | any capability | Unitree SDKs |
 | `dimos-drone` | `robot/drone` | any capability | pymavlink |
 | `dimos-arms` | `robot/manipulators`, `robot/raw_robot_bridge.py` | any capability | xArm, Piper and CAN SDKs |
-| `dimos-robots` | the rest of `robot/` | any capability, arms | |
+| `dimos-robots` | the rest of `robot/`, the two simulations of the M20 in `simulation` | any capability, arms | |
 | `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway | everything | |
 
 The [package map](/packages/dimos-core/python/dimos/core/packages.py) lists the exact module prefixes,
@@ -330,12 +330,19 @@ fixture from the `conftest.py` of another package. The
   `pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")`.
 - A demo or a test that joins packages can keep its path too. The map then names the package
   that owns it, such as the application for `dimos.mapping.osm.demo_osm`.
+- A test that only needs some robot or some arm does not import a real one. Manipulation
+  plans for the arm of `plain_arm_config()` in `dimos/manipulation/_manipulation_test_helpers.py`,
+  and control calibrates the robots of `dimos/control/calibration/_toy_arm.py`. A test of what
+  a real arm deploys belongs to the arms.
 - The map also names the test of a file that core owns inside the folder of another
   package, such as `dimos.agents.test_annotation`. Without that line the test belongs to the
   package of the folder.
 - A `conftest.py` serves the tests below its folder in the same package. A fixture for
   tests of several packages lives in the root `conftest.py`, or in a support module that
   the root `conftest.py` loads, such as [`dimos/cli/run_test_support.py`](/packages/dimos-core/python/dimos/cli/run_test_support.py).
+- A support file for tests has `_test_` in its name, such as `_control_test_helpers.py`. The
+  registry leaves such a file out. A test may import the support file of a package that its
+  own package requires, as the arms do with control's.
 
 ## The registry
 
