@@ -136,10 +136,10 @@ Edit [`dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py`](/dimos/robot/un
 
 ```python skip
 # Before (high detail, slower on large maps): voxel_size defaults to 0.05, 5cm voxels
-PGOVoxelMapper.blueprint(emit_every=5),
+PGOVoxelMapper.blueprint(emit_every=5, repair_lidar_ts=repair_stale_ts),
 
-# After (lower detail, fewer voxels)
-PGOVoxelMapper.blueprint(emit_every=5, voxel_size=0.1),  # 10cm voxels
+# After (lower detail, fewer voxels), 10cm voxels
+PGOVoxelMapper.blueprint(emit_every=5, repair_lidar_ts=repair_stale_ts, voxel_size=0.1),
 ```
 
 **Trade-off:**
