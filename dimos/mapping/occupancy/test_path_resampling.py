@@ -19,10 +19,8 @@ from dimos.mapping.occupancy.gradient import gradient
 from dimos.mapping.occupancy.path_resampling import simple_resample_path, smooth_resample_path
 from dimos.mapping.occupancy.visualize_path import visualize_path
 from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.navigation.go2.replanning_a_star.min_cost_astar import min_cost_astar
 from dimos.utils.data import get_data
 
 
@@ -41,17 +39,15 @@ def costmap() -> OccupancyGrid:
         ("smooth", "6cc0dfd80bada94f2ab1bb577e2ec173/resample_path_smooth.png"),
     ],
 )
-def test_resample_path(costmap, method, expected_image) -> None:
-    start = Vector3(4.0, 2.0, 0)
+def test_resample_path(costmap, planned_path, method, expected_image) -> None:
     goal_pose = Pose(6.15, 10.0, 0, 0, 0, 0, 1)
     expected = Image.from_file(get_data(expected_image))
-    path = min_cost_astar(costmap, goal_pose.position, start, use_cpp=False)
 
     match method:
         case "simple":
-            resampled = simple_resample_path(path, goal_pose, 0.1)
+            resampled = simple_resample_path(planned_path, goal_pose, 0.1)
         case "smooth":
-            resampled = smooth_resample_path(path, goal_pose, 0.1)
+            resampled = smooth_resample_path(planned_path, goal_pose, 0.1)
         case _:
             raise ValueError(f"Unknown resampling method: {method}")
 
