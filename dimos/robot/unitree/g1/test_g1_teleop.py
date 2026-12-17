@@ -30,6 +30,10 @@ from dimos.control.tasks.trajectory_task.trajectory_task import JOINT_TRAJECTORY
 from dimos.control.teleop_coordinator import TeleopControlCoordinator
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.imitation.collection.episode import EpisodeStatus
+from dimos.imitation.collection.episode_monitor import (
+    EpisodeMonitorModule,
+    EpisodeMonitorModuleConfig,
+)
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.manipulation.visualization.viser.config import ViserVisualizationConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -167,6 +171,17 @@ async def test_g1_collection_accepts_blueprint_config_and_records_without_world_
             assert await recorder._resolve_pose(name, JointState(ts=1.0), 1.0) is None
     finally:
         recorder.stop()
+
+
+def test_g1_collection_monitor_has_a_task_and_listens_to_the_buttons() -> None:
+    [monitor] = [
+        atom
+        for atom in unitree_g1_teleop.solidify().active_blueprints
+        if atom.module is EpisodeMonitorModule
+    ]
+
+    assert EpisodeMonitorModuleConfig(**monitor.kwargs).task.strip()
+    assert ("teleop_buttons", "in") in [(s.name, s.direction) for s in monitor.streams]
 
 
 @pytest.mark.self_hosted
