@@ -14,11 +14,14 @@
 
 """Deployed Damiao planners bind gripper RPCs to real coordinator task names."""
 
+from collections.abc import Iterator
 from unittest.mock import MagicMock, call
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.control.coordinator import ControlCoordinator
+from dimos.manipulation._manipulation_test_helpers import started_modules
 from dimos.manipulation.manipulation_module import ManipulationModule, ManipulationModuleConfig
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
 from dimos.robot.manipulators.dual_makermods_metal.blueprints.basic import (
@@ -37,6 +40,12 @@ from dimos.robot.manipulators.openyam.blueprints.teleop import (
     keyboard_teleop_openyam_planner,
     teleop_webxr_openyam,
 )
+
+
+@pytest.fixture
+def module(mocker: MockerFixture) -> Iterator[ManipulationModule]:
+    with started_modules(mocker) as create:
+        yield create()
 
 
 @pytest.mark.parametrize(
@@ -66,7 +75,7 @@ from dimos.robot.manipulators.openyam.blueprints.teleop import (
         ),
     ],
 )
-def test_deployed_gripper_command_and_feedback_dispatch(blueprint, expected, module_factory):
+def test_deployed_gripper_command_and_feedback_dispatch(blueprint, expected, module):
     atoms = blueprint.active_blueprints
     planner = next(atom for atom in atoms if issubclass(atom.module, ManipulationModule))
     coordinator = next(atom for atom in atoms if issubclass(atom.module, ControlCoordinator))
@@ -79,7 +88,6 @@ def test_deployed_gripper_command_and_feedback_dispatch(blueprint, expected, mod
         assert len(tasks[task_name].joint_names) == 1
         assert tasks[task_name].joint_names[0].startswith("arm/")
 
-    module = module_factory()
     module.config = config
     module._world_monitor = MagicMock()
     module._world_monitor.planning_groups = PlanningGroupRegistry(config.model.planning_groups)

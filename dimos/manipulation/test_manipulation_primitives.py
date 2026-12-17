@@ -22,6 +22,7 @@ from unittest.mock import MagicMock, call
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.manipulation._manipulation_test_helpers import plain_arm_config
 from dimos.manipulation.manipulation_module import HELD, TARGET
 from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.manipulation_spec import (
@@ -49,9 +50,6 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.robot.assets.model import RobotModel
-from dimos.robot.manipulators.dual_openyam.config import dual_openyam_model_config
-from dimos.robot.manipulators.openyam.config import make_openyam_model_config
-from dimos.robot.manipulators.xarm.config import make_xarm7_model_config
 
 
 def _model(
@@ -171,11 +169,10 @@ def test_set_gripper_position_routes_normalized_command(module_factory) -> None:
     )
 
 
-def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factory) -> None:
+def test_gripper_commands_and_feedback_use_registered_task(module_factory) -> None:
     module = module_factory()
-    model = make_openyam_model_config()
-    _set_groups(module, model)
-    module.config.gripper_tasks = {"manipulator": "openyam_gripper"}
+    _set_groups(module, plain_arm_config())
+    module.config.gripper_tasks = {"manipulator": "registered_gripper"}
     coordinator = module._control_coordinator
     coordinator.task_invoke.return_value = True
 
@@ -183,7 +180,7 @@ def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factor
 
     assert result.succeeded
     coordinator.task_invoke.assert_called_once_with(
-        "openyam_gripper", "set_normalized", {"values": [0.4]}
+        "registered_gripper", "set_normalized", {"values": [0.4]}
     )
     coordinator.task_invoke.reset_mock()
     coordinator.task_invoke.return_value = [0.4]
@@ -191,12 +188,12 @@ def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factor
     module._world_monitor.get_group_ee_pose.return_value = None
 
     assert module.get_state().groups["manipulator"].gripper_position == pytest.approx(0.4)
-    coordinator.task_invoke.assert_called_once_with("openyam_gripper", "get_normalized", {})
+    coordinator.task_invoke.assert_called_once_with("registered_gripper", "get_normalized", {})
 
 
 def test_attach_at_a_group_tip_allows_that_groups_hand(module_factory) -> None:
     module = module_factory()
-    model = make_xarm7_model_config(add_gripper=True)
+    model = plain_arm_config(gripper=True)
     model.planning_groups = [
         replace(group, joint_names=group.joint_names[::-1]) for group in model.planning_groups
     ]
@@ -211,7 +208,7 @@ def test_attach_at_a_group_tip_allows_that_groups_hand(module_factory) -> None:
         call.args[2] for call in module._world_monitor.attach_obstacle.call_args_list
     )
     assert {"link_tcp", "left_finger", "right_finger"} <= set(hand)
-    assert not {"link7", "link_base"} & set(hand)
+    assert not {"link7", "link0"} & set(hand)
     assert not_a_tip == [] and explicit == []
 
 
@@ -222,7 +219,7 @@ def _gripping(module_factory, attached: object = True):
     """A module with both voxel map filters and the tool tip 2 cm over BLOCK's centre,
     pointing down: turned half round x."""
     module = module_factory()
-    _set_groups(module, make_xarm7_model_config(add_gripper=True))
+    _set_groups(module, plain_arm_config(gripper=True))
     module.config.gripper_tasks = {"manipulator": "arm_gripper"}
     module._box_filter, module._riding = MagicMock(), MagicMock()
     module._world_monitor.get_link_pose.return_value = PoseStamped(
@@ -313,9 +310,16 @@ def test_holding_needs_the_filters_and_one_gripper(module_factory) -> None:
 
 def test_multiple_grippers_route_commands_and_feedback_by_group(module_factory) -> None:
     module = module_factory()
-    model = dual_openyam_model_config()
-    model.planning_groups.append(PlanningGroupDefinition("both", tuple(model.joint_names), "base"))
-    _set_groups(module, model)
+    _set_groups(
+        module,
+        _model(
+            groups=(
+                PlanningGroupDefinition("left_manipulator", ("j0",), "base", "left_tcp"),
+                PlanningGroupDefinition("right_manipulator", ("j1",), "base", "right_tcp"),
+                PlanningGroupDefinition("both", ("j0", "j1"), "base"),
+            )
+        ),
+    )
     module.config.gripper_tasks = {"left_manipulator": "clamp_a", "right_manipulator": "clamp_b"}
     invoke = module._control_coordinator.task_invoke
     invoke.return_value = True
