@@ -31,6 +31,8 @@ all_blueprints: dict[str, str] = {
     "go2-sim-patrol": "dimos.robot.unitree.go2.blueprints.navigation.go2_sim_patrol:go2_sim_patrol",
     "teleop-hosted-go2-multicam": "dimos.robot.unitree.go2.blueprints.teleop_hosted:teleop_hosted_go2_multicam",
     "teleop-hosted-go2-transport": "dimos.robot.unitree.go2.blueprints.teleop_hosted:teleop_hosted_go2_transport",
+    "teleop-phone-go2": "dimos.robot.unitree.go2.blueprints.teleop_phone:teleop_phone_go2",
+    "teleop-phone-go2-fleet": "dimos.robot.unitree.go2.blueprints.teleop_phone:teleop_phone_go2_fleet",
     "teleop-webxr-go2": "dimos.robot.unitree.go2.blueprints.teleop_webxr:teleop_webxr_go2",
     "unitree-g1": "dimos.robot.unitree.g1.blueprints.unitree_g1:unitree_g1",
     "unitree-g1-groot": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot:unitree_g1_groot",

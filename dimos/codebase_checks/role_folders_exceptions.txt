@@ -68,7 +68,6 @@ dimos/hardware/sensors/lidar/robosense/module.py
 dimos/hardware/sensors/lidar/virtual_mid360/blueprints.py
 dimos/hardware/sensors/lidar/virtual_mid360/module.py
 dimos/hardware/sensors/lidar/virtual_mid360/recorder.py
-dimos/imitation/collection/blueprint.py
 dimos/imitation/collection/episode_monitor.py
 dimos/imitation/collection/preset_buttons.py
 dimos/imitation/policy/lerobot/module.py

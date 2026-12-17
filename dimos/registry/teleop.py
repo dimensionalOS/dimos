@@ -18,16 +18,7 @@
 all_blueprints: dict[str, str] = {
     "demo-pico-body-tracking": "dimos.teleop.webxr.blueprints:demo_pico_body_tracking",
     "teleop-phone": "dimos.teleop.phone.blueprints:teleop_phone",
-    "teleop-phone-go2": "dimos.teleop.phone.blueprints:teleop_phone_go2",
-    "teleop-phone-go2-fleet": "dimos.teleop.phone.blueprints:teleop_phone_go2_fleet",
-    "teleop-webxr-a1z": "dimos.teleop.webxr.blueprints:teleop_webxr_a1z",
-    "teleop-webxr-dual": "dimos.teleop.webxr.blueprints:teleop_webxr_dual",
-    "teleop-webxr-hand-xarm7": "dimos.teleop.webxr.blueprints:teleop_webxr_hand_xarm7",
-    "teleop-webxr-piper": "dimos.teleop.webxr.blueprints:teleop_webxr_piper",
     "teleop-webxr-rerun": "dimos.teleop.webxr.blueprints:teleop_webxr_rerun",
-    "teleop-webxr-xarm6": "dimos.teleop.webxr.blueprints:teleop_webxr_xarm6",
-    "teleop-webxr-xarm7": "dimos.teleop.webxr.blueprints:teleop_webxr_xarm7",
-    "teleop-webxr-xarm7-video": "dimos.teleop.webxr.blueprints:teleop_webxr_xarm7_video",
 }
 
 

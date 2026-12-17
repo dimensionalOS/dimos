@@ -1,24 +1,12 @@
 # To fix, source files
-dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsense.camera
-dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.blueprints
-dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.headset_feed
 dimos/robot/raw_robot_bridge.py -> dimos.evals.constants
-dimos/teleop/phone/blueprints.py -> dimos.robot.unitree.go2.blueprints.basic.unitree_go2_basic
-dimos/teleop/phone/blueprints.py -> dimos.robot.unitree.go2.blueprints.basic.unitree_go2_fleet
-dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.a1z.blueprints.teleop
-dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.common.mixed
-dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.piper.blueprints.teleop
-dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.xarm.blueprints.teleop
 dimos/teleop/webxr/extensions.py -> dimos.manipulation.manipulation_spec
 
 # To fix, test files
-dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
-dimos/imitation/collection/test_blueprint.py -> dimos.teleop.webxr.extensions
 dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.module
 dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.realsense.camera
 dimos/imitation/collection/test_episode_monitor.py -> dimos.teleop.webxr.module
 dimos/imitation/subcommands/test_imitation.py -> dimos.robot.manipulators.openyam.blueprints.learning_collection
-dimos/teleop/webxr/test_blueprints.py -> dimos.robot.manipulators.common.blueprints
 dimos/web/relay_bridge/test_relay_bridge_module.py -> dimos.simulation.mujoco.constants
 dimos/web/websocket_vis/test_websocket_vis_module.py -> dimos.visualization.rerun.bridge
 

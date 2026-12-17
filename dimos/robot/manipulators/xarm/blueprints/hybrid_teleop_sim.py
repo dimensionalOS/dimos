@@ -173,7 +173,7 @@ _arm_state = FeatureSpec(
     shape=(len(_xarm7_sim_joints),),
     names=_xarm7_sim_joints,
 )
-# The xarm7 profile of dimos/imitation/collection/blueprint.py, with the sim
+# The xarm7 profile of dimos/robot/manipulators/blueprints/learning_collect_webxr.py, with the sim
 # camera's size instead of the RealSense's 848 x 480.
 _collection_profile = CollectionProfile(
     metadata={"name": "xarm7-sim", "robot_type": "xarm7"},

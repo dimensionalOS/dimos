@@ -17,7 +17,7 @@ from typing import cast
 from dimos.control.coordinator import TaskConfig
 from dimos.robot.manipulators.a1z.blueprints.teleop import A1ZWebXRCoordinator
 from dimos.robot.manipulators.a1z.connection import A1ZConnection
-from dimos.teleop.webxr.blueprints import teleop_webxr_a1z
+from dimos.robot.manipulators.blueprints.teleop_webxr import teleop_webxr_a1z
 
 
 def test_webxr_left_controller_moves_the_gripper_end_through_the_connection() -> None:
