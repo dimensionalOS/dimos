@@ -432,6 +432,10 @@ class SonicPackingTask(G1SonicWBCTask):
         # Empty-handed approach is a base move. Keep the last arm pose
         # on the torso instead of reaching back for the starting wrist poses.
         if program.phase != "align":
+            # A world-frame torso target is a soft IK objective. Project it
+            # into the waist's URDF range before solving the two arms. The
+            # measured pelvis pitch can change during an otherwise fixed hold.
+            posture[14] = np.clip(posture[14], self.ik.lower[14], self.ik.upper[14])
             solved = self.ik.solve(
                 posture,
                 wrists,
