@@ -2,7 +2,7 @@ root = "Robot"
 resources = ["base"]
 
 [constants]
-goals = ["hardware", "lobby", "common_area", "side_entrance", "hallway_1", "hallway_2", "bathroom", "garage", "flag", "robot_area", "hugo"]
+goals = ["hardware", "kitchenette", "lobby", "common_area", "side_entrance", "hallway_1", "hallway_2", "bathroom", "garage", "flag", "robot_area", "hugo"]
 approach_location = "dock_approach"
 predock_location = "predock"
 low_battery = 0.50
@@ -34,12 +34,12 @@ streak = 0
 
 [[stream_value]]
 name = "battery"
-stream = "M20.battery"
+stream = "M20Controller.battery"
 field = "percentage"
 
 [[stream_value]]
 name = "power"
-stream = "M20.battery"
+stream = "M20Controller.battery"
 field = "power_supply_status"
 
 [[stream_value]]
@@ -69,19 +69,19 @@ start = "PremapModule.location"
 
 [[activity]]
 name = "dock"
-start = "M20.dock"
+start = "M20Controller.dock"
 
 [[activity]]
 name = "undock"
-start = "M20.undock"
+start = "M20Controller.undock"
 
 [[activity]]
 name = "sit"
-start = "M20.liedown"
+start = "M20Controller.liedown"
 
 [[activity]]
 name = "stand"
-start = "M20.standup"
+start = "M20Controller.standup"
 
 # Idle until an operator sends "patrol" on orchestrator_request, so launching m20 never moves the robot on its own.
 [[node]]

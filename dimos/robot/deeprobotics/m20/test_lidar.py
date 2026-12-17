@@ -29,12 +29,12 @@ from dimos.robot.deeprobotics.m20.constants import BASE_FRAME, FRONT_LIDAR_XYZ_M
 FRONT, REAR = "front_lidar/airy", "rear_lidar/airy"
 
 
-def _rust(**choices: str) -> Blueprint:
-    return m20.solidify(choices={"M20Mode": "rust", **choices})
+def _real(**choices: str) -> Blueprint:
+    return m20.solidify(choices={"M20Mode": "real", **choices})
 
 
 def _wire(name: str, **choices: str) -> dict:
-    atom = {atom.name: atom for atom in _rust(**choices).active_blueprints}[name]
+    atom = {atom.name: atom for atom in _real(**choices).active_blueprints}[name]
     return AiryConfig(
         **{key: value for key, value in atom.kwargs.items() if key != "instance_name"}
     ).to_config_dict()
@@ -78,7 +78,7 @@ def test_each_lidar_has_its_network_and_the_vendor_drivers_range_and_clock() -> 
 
 
 def test_both_namespaced_lidars_land_on_lidar_and_the_global_tf() -> None:
-    blueprint = _rust()
+    blueprint = _real()
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
     for name in (FRONT, REAR):
         assert atoms[name].module is Airy

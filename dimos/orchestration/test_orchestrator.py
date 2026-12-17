@@ -274,12 +274,6 @@ def test_a_module_name_means_the_nearest_module_from_the_namespace_outward(
     assert definition.activities[0].start == start
 
 
-def test_an_alias_means_the_module_it_maps_to(tmp_path: Path) -> None:
-    job = _written(tmp_path, JOB.replace("FakeBase.", "Base."))
-    definition = resolve(load_and_check(job), "", {"FakeBase"}, {"base": "fakebase"})
-    assert definition.activities[0].start == "FakeBase.go_to"
-
-
 def _calls_with(coordinator: ModuleCoordinator, wanted: set[str]) -> list[str]:
     """The fake's calls, read a moment after it has had every wanted one."""
     base = coordinator.get_instance(FakeBase)

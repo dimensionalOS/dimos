@@ -13,29 +13,20 @@
 # limitations under the License.
 
 
-"""The M20: one blueprint for the real robot on either stack and its simulation, picked with ``--choice M20Mode=...``.
+"""The M20: one blueprint for the real robot and its simulation, picked with ``--choice M20Mode=...``.
 
-``vendor`` (default) runs the M20 on the vendor's stack: ``M20Connection`` sends velocity, posture and dock commands
-through basic_server and the drdds-zenoh-bridge on NOS (``deploy/setup.sh`` installs it), and the bridge publishes
-the vendor LIO's body clouds and odometry as ``slam_body_points`` and ``slam_odom``, with the odometry's transform on
-tf. The voxel map, MLS planning, local planner, follower and continuous relocalization run on those, all on the
-machine that starts the run (GOS).
+``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
+voxel map, MLS planning, local planner, follower, continuous relocalization and the patrol orchestrator
+(``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``, then patrols the premap's named
+locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` leaves it out). ``sim`` drives the simulated walking
+M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against
+it (``dimos nav-bench`` runs it).
 
-``rust`` runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
-voxel map, MLS planning, local planner, follower and continuous relocalization.
-
-Both run the patrol orchestrator (``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``,
-then patrols the premap's named locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off``
-leaves it out).
-
-``sim`` drives the simulated walking M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim``
-with one nav-bench case driven against it (``dimos nav-bench`` runs it).
-
-In ``rust``, AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor bus, batteries and the
-walking policy that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on
-its UART, the cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs
-one driver per Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the
-run (GOS): the ray tracer, planners, relocalization and the orchestrator.
+AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor bus, batteries and the walking policy
+that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the
+cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs one driver per
+Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the
+ray tracer, planners, relocalization and the orchestrator.
 
 Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto ``lidar_imu``), each in its own frame
 (front_lidar, rear_lidar). dimSLAM tells the lidars apart by frame_id, deskews each sweep, cuts the robot's body out
@@ -52,8 +43,6 @@ from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
-from dimos.core.module import Module
-from dimos.core.transport import ZenohTransport
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.hardware.sensors.lidar.robosense.module import Airy
@@ -69,7 +58,6 @@ from dimos.mapping.dim_slam.dim_slam import (
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
 from dimos.mapping.relocalization.module import PremapModule
-from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
 from dimos.navigation.embodiment.m20 import M20
@@ -78,10 +66,7 @@ from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
-from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic
 from dimos.robot.deeprobotics.m20 import constants
-from dimos.robot.deeprobotics.m20.camera import M20CameraRelay
-from dimos.robot.deeprobotics.m20.connection import M20Connection
 from dimos.robot.deeprobotics.m20.constants import (
     MAP_FRAME,
     NOS_SLAM_CPUS,
@@ -94,7 +79,7 @@ from dimos.robot.deeprobotics.m20.constants import (
 from dimos.robot.deeprobotics.m20.controller.dock_detector import M20DockDetector
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller
 from dimos.robot.deeprobotics.m20.ctrlmcu.module import M20CtrlMcu
-from dimos.robot.deeprobotics.m20.model import M20_MODEL, M20StandingJointState
+from dimos.robot.deeprobotics.m20.model import M20_MODEL
 from dimos.robot.deeprobotics.m20.rerun import m20_sim_rerun_config
 from dimos.robot.urdf_manager import UrdfManager
 from dimos.simulation.m20_sim.world import SIM_M20, SimM20World
@@ -111,7 +96,7 @@ def m20_nav_stack(
 ) -> MetaBlueprint:
     """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
 
-    ``odom_frame``: when set, only that frame's transform is matched to each scan's stamp. The Rust stack passes `MAP_FRAME`
+    ``odom_frame``: when set, only that frame's transform is matched to each scan's stamp. The real robot passes `MAP_FRAME`
     (dimSLAM publishes map -> base_link); empty, as in the sim whose tf is only world -> base_link, matches the whole chain."""
     return autoconnect(
         RayTracingVoxelMap.blueprint(
@@ -122,7 +107,8 @@ def m20_nav_stack(
             ray_subsample=ray_subsample,
             emit_every=emit_every,
             global_emit_every=50,
-            region_percentile=80.0,
+            # the local map spans the median ray, not the 95th: with the premap loaded, 95% made it most of the building (16 MB a message)
+            region_percentile=50.0,
             # world->map and the lidar mounts come at most a sweep or two apart: two sweeps of slack, or mid-gap clouds were skipped
             tf_match_tolerance_s=2 * constants.AIRY_SWEEP_S,
             world_frame=WORLD_FRAME,
@@ -155,39 +141,21 @@ def m20_nav_stack(
 
 def m20_relocalization(
     lidar: str = "slam_body_points",
-    scan_window: int | None = None,
     attempt_after_frames: list[str] | None = None,
     attempt_every_sweeps: int = 1,
 ) -> Blueprint:
-    """Continuous relocalization against the premap from the scans on `lidar` (each placed by tf at its stamp).
-
-    It matches a live map built from the scans, or with `scan_window` the last that many scans."""
-    shared = {
-        "world_frame": WORLD_FRAME,
-        "map_frame": "premap",
-        # body scans placed in map (odometry), so a world -> map jump leaves the kept scans as they were
-        "live_cloud": "lidar",
-        "relocalize_once": False,
-        "new_map": True,
-    }
-    remappings = [(PremapModule, "lidar", lidar)]
-    if scan_window is not None:
-        return PremapModule.blueprint(
-            **shared,
-            relocalize=MID360_NAV.model_copy(
-                update={
-                    "fitness_threshold": 0.65,
-                    "min_frames": scan_window,
-                    "max_frames": scan_window,
-                }
-            ),
-        ).remappings(remappings)
+    """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
     return PremapModule.blueprint(
-        **shared,
+        world_frame=WORLD_FRAME,
+        map_frame="premap",
         # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
+        # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
+        live_cloud="lidar",
         # match the kept live map of the scans, not the preset's window of them
         lidar_live_map=True,
+        relocalize_once=False,
+        new_map=True,
         # attempts are paced by attempt_every_sweeps (a count), not a timer
         match_interval_s=0.0,
         # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
@@ -201,7 +169,7 @@ def m20_relocalization(
         global_after_refusals=0,
         attempt_after_frames=attempt_after_frames or [],
         attempt_every_sweeps=attempt_every_sweeps,
-    ).remappings(remappings)
+    ).remappings([(PremapModule, "lidar", lidar)])
 
 
 # lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired
@@ -346,51 +314,7 @@ def _airys(**both: Any) -> MetaBlueprint:
     )
 
 
-def _patrol(robot: type[Module]) -> ChoiceAtom:
-    """The patrol as a choice: it patrols the premap's named locations and docks to charge, idle until "patrol" arrives
-    on orchestrator_request. `robot` is the module its file calls M20."""
-    return ChoiceAtom(
-        name="M20Orchestrator",
-        default="on",
-        choices={
-            "on": Orchestrator.blueprint(
-                file=Path(__file__).parent / "m20_patrol.toml", aliases={"M20": robot.name}
-            ),
-            "off": autoconnect(),
-        },
-    )
-
-
-_m20_vendor = (
-    autoconnect(
-        M20CameraRelay.blueprint(instance_name="M20CameraRelay"),
-        # velocity, posture and dock commands through basic_server and the bridge
-        M20Connection.blueprint().remappings([(M20Connection, "odometry", "slam_odom")]),
-        UrdfManager.blueprint(model=M20_MODEL),
-        # the vendor stack reports no joint angles, so the model stands
-        M20StandingJointState.blueprint(),
-        # the connection gates the navigation's velocity before it reaches the robot
-        m20_nav_stack().remappings([(MovementManager, "cmd_vel", "requested_cmd_vel")]),
-        # on 7 raw scans a right office match scores ~0.8 and the best wrong one ~0.6; fewer scans find wrong places
-        # more often, more score right ones under the threshold
-        m20_relocalization(scan_window=7),
-        _patrol(M20Connection),
-    )
-    # the bridge on NOS uses fixed dimos/ keys, so the run stays in the unscoped namespace
-    .global_config(n_workers=5, transport="zenoh", domain_id="")
-    .transports(
-        {
-            ("front_camera", CompressedVideo): ZenohTransport.spec(
-                ZenohTopic("dimos/front_camera", CompressedVideo, qos=QOS_LATEST_WINS)
-            ),
-            ("rear_camera", CompressedVideo): ZenohTransport.spec(
-                ZenohTopic("dimos/rear_camera", CompressedVideo, qos=QOS_LATEST_WINS)
-            ),
-        }
-    )
-)
-
-_m20_rust = autoconnect(
+_m20_real = autoconnect(
     # the motor bus, batteries and walking policy on AOS; gains reach the motors only once an operator allows them
     M20Controller.blueprint(
         policy=True,
@@ -443,7 +367,15 @@ _m20_rust = autoconnect(
         attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
         attempt_every_sweeps=10,
     ),
-    _patrol(M20Controller),
+    # patrols the premap's named locations and docks to charge, idle until "patrol" arrives on orchestrator_request
+    ChoiceAtom(
+        name="M20Orchestrator",
+        default="on",
+        choices={
+            "on": Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
+            "off": autoconnect(),
+        },
+    ),
 ).global_config(
     n_workers=5,
     transport="zenoh",
@@ -458,11 +390,11 @@ _m20_sim = autoconnect(
         [
             (SimM20World, "lidar", "slam_body_points"),
             (SimM20World, "odometry", "slam_odom"),
-            # the sim's measured joint angles pose the same URDF the vendor stack shows
+            # the sim's measured joint angles pose the same URDF the real robot shows
             (SimM20World, "joint_state", "coordinator_joint_state"),
         ]
     ),
-    # the sim steps the vendor MJCF, so its viewers get the URDF made from it (the Rust stack's controller serves the USD)
+    # the sim steps the vendor MJCF, so its viewers get the URDF made from it (the real robot's controller serves the USD)
     UrdfManager.blueprint(model=M20_MODEL),
     m20_nav_stack(SIM_M20),
     # gossip off: with it on, zenoh's pending-connection bug keeps native modules spawned together from linking
@@ -475,12 +407,7 @@ _m20_sim_bench = autoconnect(
 m20 = autoconnect(
     ChoiceAtom(
         name="M20Mode",
-        default="vendor",
-        choices={
-            "vendor": _m20_vendor,
-            "rust": _m20_rust,
-            "sim": _m20_sim,
-            "sim-bench": _m20_sim_bench,
-        },
+        default="real",
+        choices={"real": _m20_real, "sim": _m20_sim, "sim-bench": _m20_sim_bench},
     )
 )
