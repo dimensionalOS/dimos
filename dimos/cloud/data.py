@@ -60,6 +60,7 @@ SINGLE_PART_MAX = 64 << 20
 DEFAULT_PART_SIZE = 8 << 20
 # long enough to outlast a brief stall on the network or at S3
 RETRY_WAIT_S = 10
+SCHEMA_MAX = 1 << 20
 
 
 class _AlreadyCompleteError(Exception):
@@ -189,8 +190,7 @@ class MultipartBackend:
             is_recording = path.suffix == ".mcap" or manifest is not None
             if bp := _blueprint(path):
                 manifest = dict(manifest or {}, blueprint=bp)
-            if is_recording and (schema := _schema(path)):
-                manifest = dict(manifest or {}, **schema)
+            schema = _schema(path) if is_recording else None
             # A file already carrying the codec's suffix uploads as-is; it must not be
             # stamped, or pull would decompress bytes we never compressed.
             compress = bool(self.codec_id) and path.suffix != codecs.suffix(self.codec_id)
@@ -205,10 +205,14 @@ class MultipartBackend:
             size = artifact.stat().st_size
             if part_size is None:
                 part_size = size if size <= SINGLE_PART_MAX else DEFAULT_PART_SIZE
+            sha256 = _sha256(artifact)
+            if schema is not None:
+                plain = _sha256(source) if compress else sha256
+                manifest = dict(manifest or {}, **schema, recordingSha256=plain)
             spec = dict(
                 filename=filename,
                 size=size,
-                sha256=_sha256(artifact),
+                sha256=sha256,
                 kind=kind,
                 content_encoding=self.codec_id if compress else None,
                 robot_id=robot_id,
@@ -603,15 +607,16 @@ def _blueprint(path: Path) -> str | None:
     return blueprint_from_run_id(path.parent.name)
 
 
-def _schema(recording: Path) -> dict[str, Any]:
+def _schema(recording: Path) -> dict[str, Any] | None:
     try:
-        schema = json.loads((recording.parent / "schema.json").read_text())
+        raw = (recording.parent / "schema.json").read_bytes()
+        text = raw.decode()
+        schema = json.loads(text)
     except (OSError, ValueError):
-        return {}
-    if not isinstance(schema, dict):
-        return {}
-    payload = Path(str(schema.get("payload") or recording.name))
-    return {"schema": schema, "format": schema.get("format") or payload.suffix.lstrip(".") or None}
+        return None
+    if not isinstance(schema, dict) or len(raw) > SCHEMA_MAX:
+        return None
+    return {"schema": schema, "schemaJson": text, "schemaSha256": hashlib.sha256(raw).hexdigest()}
 
 
 def _sha256(path: Path) -> str:

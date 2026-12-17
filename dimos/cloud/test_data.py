@@ -520,15 +520,20 @@ def test_collection_schema_beside_recording_rides_in_manifest(
     cloud, t, db = env
     run = db.parent / "collection"
     run.mkdir()
-    schema = {"name": "dual-openyam-quest", "payload": "recording.mcap"}
-    (run / "schema.json").write_text(json.dumps(schema))
-    r = cloud.upload(recording(run))
-    manifest = t.uploads[r["upload_id"]]["manifest"]
-    assert manifest["schema"] == schema
-    assert manifest["format"] == "mcap"
-    assert manifest["streams"][0]["name"] == "/lidar"
+    text = '{\n  "payload":  "recording.mcap",\n  "name": "dual-openyam-quest"\n}\n'
+    (run / "schema.json").write_text(text)
+    rec = recording(run)
+    r = cloud.upload(rec)
+    upload = t.uploads[r["upload_id"]]
+    manifest = upload["manifest"]
+    assert manifest["schema"] == {"payload": "recording.mcap", "name": "dual-openyam-quest"}
+    assert manifest["schemaJson"] == text != json.dumps(manifest["schema"])
+    assert manifest["schemaSha256"] == hashlib.sha256(text.encode()).hexdigest()
+    assert manifest["recordingSha256"] == hashlib.sha256(rec.read_bytes()).hexdigest()
+    assert manifest["recordingSha256"] != upload["sha256"]
+    assert set(manifest) == {"streams", "schema", "schemaJson", "schemaSha256", "recordingSha256"}
     plain = t.uploads[cloud.upload(db)["upload_id"]]["manifest"]
-    assert "schema" not in plain and "format" not in plain
+    assert not {"schema", "schemaJson", "schemaSha256", "recordingSha256"} & set(plain)
 
 
 def test_kind_inferred_from_file(env: tuple[CloudData, FakeTransport, Path]) -> None:
