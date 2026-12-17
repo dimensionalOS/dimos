@@ -30,7 +30,6 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
-from dimos.models.qwen.bbox import BBox
 from dimos.models.vl.base import VlModel
 from dimos.models.vl.create import create
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -38,6 +37,7 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.perception.detection.type.detection2d.bbox import Bbox
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -81,24 +81,14 @@ class PersonFollowSkillContainer(Module):
         self._should_stop: Event = Event()
         self._lock = RLock()
 
-        # Use simulator camera intrinsics in simulation mode
-        camera_info = self.config.camera_info
-        if self.config.g.simulation == "mujoco":
-            from dimos.robot.unitree.mujoco_connection import MujocoConnection
-
-            camera_info = MujocoConnection.camera_info_static
-        elif self.config.g.simulation == "dimsim":
-            from dimos.robot.unitree.dimsim_connection import DimSimConnection
-
-            camera_info = DimSimConnection.camera_info_static
-
-        self._visual_servo = VisualServoing2D(camera_info, bool(self.config.g.simulation))
-        self._camera_info = camera_info
+        self._visual_servo = VisualServoing2D(
+            self.config.camera_info, bool(self.config.g.simulation)
+        )
 
     @rpc
     def start(self) -> None:
         super().start()
-        self._detection_navigation = DetectionNavigation(self.tfbuffer, self._camera_info)
+        self._detection_navigation = DetectionNavigation(self.tfbuffer, self.config.camera_info)
         self.register_disposable(Disposable(self.color_image.subscribe(self._on_color_image)))
         if self.config.use_3d_navigation:
             self.register_disposable(Disposable(self.global_map.subscribe(self._on_pointcloud)))
@@ -172,7 +162,7 @@ class PersonFollowSkillContainer(Module):
 
             detection_image: Image | None = None
             if initial_bbox is not None:
-                bbox: BBox = (
+                bbox: Bbox = (
                     initial_bbox[0],
                     initial_bbox[1],
                     initial_bbox[2],
@@ -223,7 +213,7 @@ class PersonFollowSkillContainer(Module):
             self._latest_pointcloud = pointcloud
 
     def _follow_person(
-        self, query: str, initial_bbox: BBox, detection_image: Image | None = None
+        self, query: str, initial_bbox: Bbox, detection_image: Image | None = None
     ) -> str:
         x1, y1, x2, y2 = initial_bbox
         box = np.array([x1, y1, x2, y2], dtype=np.float32)
