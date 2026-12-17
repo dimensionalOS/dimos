@@ -113,6 +113,8 @@ MODULE_OWNERS = {
     "dimos.robot.assets.mjcf": "dimos-simulation",
     "dimos.robot.drone": "dimos-drone",
     "dimos.robot.external_blueprints": "dimos-core",
+    "dimos.robot.flowbase.blueprints.flowbase_keyboard_teleop": "app",
+    "dimos.robot.flowbase.blueprints.test_flowbase_keyboard_teleop": "app",
     "dimos.robot.get_all_blueprints": "dimos-core",
     "dimos.robot.manipulators": "dimos-arms",
     "dimos.robot.raw_robot_bridge": "dimos-arms",

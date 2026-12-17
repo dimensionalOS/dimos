@@ -16,6 +16,7 @@
 # Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
 all_blueprints: dict[str, str] = {
+    "coordinator-flowbase-keyboard-teleop": "dimos.robot.flowbase.blueprints.flowbase_keyboard_teleop:coordinator_flowbase_keyboard_teleop",
     "demo-dim-slam-realsense": "dimos.mapping.dim_slam.demo_dim_slam_realsense:demo_dim_slam_realsense",
     "demo-osm": "dimos.mapping.osm.demo_osm:demo_osm",
     "desk-marker-tf": "dimos.perception.fiducial.blueprints.desk_marker_tf:desk_marker_tf",
