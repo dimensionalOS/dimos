@@ -255,6 +255,17 @@ class WristCorrection:
         return xyz, corrected.as_quat(scalar_first=True)
 
 
+class PivotApproach(BaseModel):
+    """Turn in place toward the receiving bench, then advance along the aisle."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    turn_rate_rad_s: float = Field(gt=0)
+    advance_s: float = Field(gt=0)
+    initial_hold_s: float = Field(default=0.45, ge=0)
+    turn_settle_s: float = Field(default=0.7, ge=0)
+    forward_only: bool = True
+
+
 class PackingCandidate(BaseModel):
     """Bounded program parameters. The station, controller, observations and grader are fixed."""
 
@@ -264,6 +275,7 @@ class PackingCandidate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     hypothesis: str = Field(min_length=1, max_length=512)
     walk: OpposingTables
+    pivot: PivotApproach | None = None
     support: Literal["tracker", "gravity"] = "tracker"
     bottle_feedback: WristFeedback | None = None
     rim_feedback: WristFeedback | None = None

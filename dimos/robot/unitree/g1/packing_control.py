@@ -66,6 +66,8 @@ class PackingControl(ABC):
         self._trajectory: WorldTrajectory | FivePointTrajectory | None = None
         self._start_time = 0.0
         self._lift: WorldTrajectory | None = None
+        self._departure = np.zeros(2)
+        self._departure_yaw = 0.0
         self._route_error = np.zeros(2)
         self._stance = np.zeros(2)
         self._velocity = np.zeros(2)
@@ -358,35 +360,11 @@ class PackingControl(ABC):
             self._track_wrists(wrists, wrist_quat, pitch)
         self.drive.fill(0)
         if program.phase == "carry":
-            # The planner integrates its heading command. Reapplying measured
-            # yaw lag as a rate on every tick creates a second integrator.
             assert isinstance(program, PackingProgram)
-            policy = program.policy
-            lead = round(policy.drive_preview_s * CONTROL_RATE)
-            ahead = self._trajectory.window(now - self._start_time, [lead])
-            facing = Rotation.from_quat(ahead.orientations[0, 0], scalar_first=True)
-            # The planner already generates the foot swings. Follow the
-            # route of the stance centre without adding a second pelvis sway.
-            goal = ahead.positions[0, 2:4, :2].mean(axis=0)
-            feet = actual.positions[2:4, :2].mean(axis=0)
-            # The velocity of the reference stance over the preview
-            # interval anticipates the next stride through the turn.
-            feedforward = None
-            if lead and policy.drive_feedforward:
-                route = (goal - points[2:4, :2].mean(axis=0)) * CONTROL_RATE / lead
-                feedforward = policy.drive_feedforward * route
-            self._steer(
-                policy,
-                actual,
-                goal - feet,
-                facing,
-                update is not None,
-                feedforward=feedforward,
+            assert isinstance(self._trajectory, FivePointTrajectory)
+            self._carry_drive(
+                program.policy, actual, self._trajectory, now - self._start_time, update is not None
             )
-            # Finish with the gait's double-support hold. Continuing to
-            # command the moving pelvis during the hold induces another step.
-            if now - self._start_time >= policy.walk.walking_seconds:
-                self.drive.fill(0)
         elif (
             isinstance(program, PackingProgram)
             and program.phase == "align"
@@ -406,6 +384,56 @@ class PackingControl(ABC):
                 update is not None,
                 integral_gain=program.policy.approach_integral_gain,
             )
+
+    def _carry_drive(
+        self,
+        policy: PackingCandidate,
+        actual: KeypointPoses,
+        trajectory: FivePointTrajectory,
+        elapsed: float,
+        reset: bool,
+    ) -> None:
+        """Track the aisle path using the planner's own strides and yaw integrator."""
+        feet = actual.positions[2:4, :2].mean(axis=0)
+        pivot = policy.pivot
+        feedforward = None
+        turning = False
+        if pivot is None:
+            # Preview the stance centre, leaving pelvis sway to the WBC.
+            lead = round(policy.drive_preview_s * CONTROL_RATE)
+            ahead = trajectory.window(elapsed, [lead])
+            facing = Rotation.from_quat(ahead.orientations[0, 0], scalar_first=True)
+            goal = ahead.positions[0, 2:4, :2].mean(axis=0)
+            if lead and policy.drive_feedforward:
+                now = trajectory.window(elapsed, [0]).positions[0, 2:4, :2].mean(axis=0)
+                feedforward = policy.drive_feedforward * ((goal - now) * CONTROL_RATE / lead)
+        else:
+            if reset:
+                self._departure = feet
+                self._departure_yaw = self._planner_heading(actual)
+            end = trajectory.positions[-1, 2:4, :2].mean(axis=0)
+            final = Rotation.from_quat(trajectory.orientations[-1, 0].copy(), scalar_first=True)
+            # OpposingTables turns clockwise. Measure the actual entry heading
+            # once, since reapplying IMU lag as a yaw rate integrates it twice.
+            arc = (self._departure_yaw - final.as_euler("xyz")[2]) % (2 * np.pi)
+            angle = np.clip((elapsed - pivot.initial_hold_s) * pivot.turn_rate_rad_s, 0.0, arc)
+            facing = Rotation.from_euler("z", self._departure_yaw - angle)
+            advance = (
+                elapsed - pivot.initial_hold_s - arc / pivot.turn_rate_rad_s - pivot.turn_settle_s
+            )
+            turning = advance < 0
+            progress = np.clip((advance + policy.drive_preview_s) / pivot.advance_s, 0.0, 1.0)
+            goal = self._departure + progress * (end - self._departure)
+            if 0.0 < progress < 1.0:
+                feedforward = policy.drive_feedforward * (end - self._departure) / pivot.advance_s
+        self._steer(policy, actual, goal - feet, facing, reset, feedforward=feedforward)
+        if turning:
+            self.drive[:2] = 0
+        elif pivot and pivot.forward_only:
+            self.drive[1] = 0
+        # The final double-support hold must not initiate another step.
+        if elapsed >= policy.walk.walking_seconds:
+            self.drive.fill(0)
 
     def _steer(
         self,

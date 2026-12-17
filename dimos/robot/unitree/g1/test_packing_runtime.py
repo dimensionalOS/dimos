@@ -46,7 +46,7 @@ from dimos.robot.unitree.g1.manipulation import (
     ReferenceUpdate,
 )
 from dimos.robot.unitree.g1.motion_reference import KeypointPoses
-from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram
+from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PivotApproach
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.packing_coordinator import (
     G1PackingCoordinator,
@@ -722,3 +722,25 @@ def test_receiving_reach_times_a_new_rim_offset_from_the_landing(
     target = task._trajectory.window(program.reference_end - 2.0, [0])
     np.testing.assert_allclose(target.positions[0, 4:6], goal.positions[:2], atol=1e-5)
     np.testing.assert_allclose(target.positions[0, 2:4, :2], feet.targets)
+
+
+def test_pivot_uses_planner_heading_then_advances_and_releases(
+    packing_task: SonicPackingTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pivot = PivotApproach(turn_rate_rad_s=0.6, advance_s=3.0)
+    policy = POLICY.model_copy(update={"pivot": pivot})
+    pose = standing()
+    route = policy.walk.reference(pose, np.array([-0.95, 0.0]))
+    pipeline = Mock(planner_yaw_offset=0.09)
+    monkeypatch.setattr(packing_task, "_pipeline", pipeline)
+    packing_task._carry_drive(policy, pose, route, 0, True)
+    np.testing.assert_allclose(packing_task.drive, 0, atol=1e-10)
+    packing_task._carry_drive(policy, pose, route, 1.0, False)
+    np.testing.assert_allclose(packing_task.drive[:2], 0)
+    assert packing_task.drive[2] < 0
+    pipeline.planner_yaw_offset = -np.pi
+    packing_task._carry_drive(policy, pose, route, 8.0, False)
+    assert packing_task.drive[0] > 0
+    np.testing.assert_allclose(packing_task.drive[1:], 0, atol=1e-10)
+    packing_task._carry_drive(policy, pose, route, policy.walk.walking_seconds, False)
+    np.testing.assert_allclose(packing_task.drive, 0)
