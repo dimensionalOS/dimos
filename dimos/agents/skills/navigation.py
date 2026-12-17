@@ -23,8 +23,8 @@ from dimos.agents.capabilities import CAP_MOVEMENT
 from dimos.agents.skills.visual_servoing.query import get_object_bbox_from_image
 from dimos.core.core import rpc
 from dimos.core.module import Module
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import In
-from dimos.models.qwen.bbox import BBox
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, make_vector3
@@ -32,6 +32,7 @@ from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
+from dimos.perception.detection.type.detection2d.bbox import Bbox
 from dimos.perception.experimental.object_tracking_spec import ObjectTrackingSpec
 from dimos.perception.experimental.spatial_memory_spec import SpatialMemorySpec
 from dimos.types.robot_location import RobotLocation
@@ -66,7 +67,8 @@ class NavigationSkillContainer(Module):
         self._active_lock = threading.Lock()
 
         # Here to prevent unwanted imports in the file.
-        from dimos.models.vl.qwen import QwenVlModel
+        with name_missing_package("NavigationSkillContainer"):
+            from dimos.models.vl.qwen import QwenVlModel
 
         self._vl_model = QwenVlModel()
 
@@ -295,7 +297,7 @@ class NavigationSkillContainer(Module):
         self._navigation.cancel_goal(reason="NavigationSkillContainer: object tracking timed out")
         return None
 
-    def _get_bbox_for_current_frame(self, query: str) -> BBox | None:
+    def _get_bbox_for_current_frame(self, query: str) -> Bbox | None:
         if self._latest_image is None:
             return None
 
