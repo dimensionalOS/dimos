@@ -353,7 +353,8 @@ fixture from the `conftest.py` of another package. The
   a real arm deploys belongs to the arms.
 - A test that runs an agent on a recorded conversation uses `agent_runner()` of
   `dimos/agents/_agent_test_helpers.py`, as the Unitree skills do. The recording sits in a
-  `fixtures/` folder next to the test.
+  `fixtures/` folder next to the test. Check the result of the tool and not only the last
+  answer, which is recorded and stays the same when the tool fails.
 - The map also names the test of a file that core owns inside the folder of another
   package, such as `dimos.agents.test_annotation`. Without that line the test belongs to the
   package of the folder.

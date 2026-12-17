@@ -16,7 +16,6 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-import os
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -47,7 +46,6 @@ def agent_runner(
     coordinator = None
     transports: list[pLCMTransport[Any]] = []
     unsubs: list[Callable[[], None]] = []
-    recording = bool(os.getenv("RECORD"))
 
     def run(
         *,
@@ -67,20 +65,14 @@ def agent_runner(
         unsubs.append(agent_transport.subscribe(history.append))
         unsubs.append(finished_transport.subscribe(lambda _: finished_event.set()))
 
-        fixture_path = fixtures / (fixture or f"{test_name}.json")
-
-        agent_kwargs: dict[str, Any] = {"system_prompt": system_prompt}
-
-        if recording or fixture_path.exists():
-            # RECORD=1: use real LLM, save responses to fixture file.
-            # No RECORD but fixture exists: play back recorded responses.
-            # The MockModel checks RECORD internally to decide record vs playback.
-            agent_kwargs["model_fixture"] = str(fixture_path)
+        # Always a fixture, or the agent asks a real model. MockModel plays it back and fails
+        # when it is missing. With RECORD=1 it asks a real model and writes the fixture.
+        model_fixture = str(fixtures / (fixture or f"{test_name}.json"))
 
         blueprint = autoconnect(
             *blueprints,
             McpServer.blueprint(port=mcp_port),
-            Agent.blueprint(**agent_kwargs),
+            Agent.blueprint(system_prompt=system_prompt, model_fixture=model_fixture),
             AgentTestRunner.blueprint(messages=messages),
         )
         if mcp_server_last:
