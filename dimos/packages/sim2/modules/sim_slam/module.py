@@ -23,7 +23,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 class SimSlamConfig(TfModuleConfig):
     """DimSlam's tf roles: odom (the true odometry's frame) and body (the body it places), odom -> body published when declared."""
 
-    tf_frames_global: dict[str, str] = {"odom": "odom", "body": "base_link"}
+    tf_frames_local: dict[str, str] = {"odom": "odom", "body": "base_link"}
     tf_edges: list[tuple[str, str]] = [("odom", "body")]
 
 

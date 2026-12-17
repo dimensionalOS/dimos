@@ -90,8 +90,10 @@ class Config(TfModuleConfig):
     map_file: str | None = None
     # Cloud to load, overriding the recording's own `map/<name>/cloud`
     cloud_stream: str | None = None
-    # tf roles: world, the live fixed frame the ray tracer maps in; map, the odometry's frame; premap, the loaded premap's (its recording's own frame name is replaced); and each frame scans, local_map clouds and named locations arrive in
-    tf_frames_global: dict[str, str] = {"world": "world", "map": "map", "premap": "map"}
+    # tf roles: world, the live fixed frame the ray tracer maps in, shared by every robot
+    tf_frames_global: dict[str, str] = {"world": "world"}
+    # under its namespace: map, the odometry's frame; premap, the loaded premap's (its recording's own frame name is replaced); and each frame scans, local_map clouds and named locations arrive in
+    tf_frames_local: dict[str, str] = {"map": "map", "premap": "map"}
     # world -> premap, and world -> map too when map is apart from world and the premap
     tf_edges: list[tuple[str, str]] = [("world", "premap")]
     # Stop attempting once a fix is accepted; otherwise every later attempt refines the current

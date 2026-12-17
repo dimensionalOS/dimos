@@ -70,7 +70,7 @@ demo_dim_slam_realsense = (
         ),
         DimSlam.blueprint(
             # the RealSense's IR pair under its default camera_link, each role its frame's name
-            tf_frames_global={
+            tf_frames_local={
                 "odom": "odom",
                 "body": "base_link",
                 "camera_infra1_optical_frame": "camera_infra1_optical_frame",

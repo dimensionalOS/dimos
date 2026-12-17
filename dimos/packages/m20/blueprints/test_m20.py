@@ -17,6 +17,7 @@
 navigation and relocalization m20 ran on the vendor's sensors), and sim (the same navigation on the sim twins)."""
 
 from collections.abc import Iterable
+import dataclasses
 import math
 import threading
 from types import SimpleNamespace
@@ -30,7 +31,12 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
+from dimos.core.coordination.blueprints import (
+    Blueprint,
+    BlueprintAtom,
+    autoconnect,
+    config_defaults,
+)
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
 from dimos.core.domain_id import default_domain_id
 from dimos.core.introspection.module.info import extract_rpc_info
@@ -256,7 +262,7 @@ def test_dimslam_keeps_its_own_lidar_and_imu_frames() -> None:
     slam = atoms["dimslam"].kwargs
     expected = m20_dim_slam().blueprints[0].kwargs
     assert (slam["lidars"], slam["imus"]) == (expected["lidars"], expected["imus"])
-    frames = slam["tf_frames_global"]
+    frames = _frame_ids(atoms["dimslam"])
     assert {frames[imu.frame] for imu in slam["imus"]} <= _lidar_frames(atoms, "imu_link")
     assert {frames[lidar.frame] for lidar in slam["lidars"]} == _lidar_frames(atoms)
 
@@ -272,6 +278,7 @@ def test_navigation_and_relocalization_match_m20() -> None:
         "emit_every",
         "attempt_after_frames",
         "tf_frames_global",
+        "tf_frames_local",
         "attempt_every_sweeps",
         "odom_frame",
         "base_frame",
@@ -456,19 +463,23 @@ def test_the_sims_dimslam_is_the_robots_with_its_frames_under_the_spawn_point() 
     assert slam.name == f"{spawn}/dimslam"
     real = _atoms(_REAL)["dimslam"].kwargs
     # apart: its name, its frames (checked below), core pinning (no RK3588) and the body mask (the twins cast no point on the M20)
-    apart = {"cpus", "body_mask", "tf_frames_global", "instance_name"}
+    apart = {"cpus", "body_mask", "tf_frames_local", "instance_name"}
     assert {k: v for k, v in slam.kwargs.items() if k not in apart} == {
         k: v for k, v in real.items() if k not in apart
     }
     assert slam.kwargs["cpus"] == [] and not slam.kwargs["body_mask"].enabled
     # each estimates its controller's body link: the real one's M20/base_link, the twin's base_link under the spawn point
-    frames, real_frames = slam.kwargs["tf_frames_global"], real["tf_frames_global"]
+    frames, real_frames = _frame_ids(slam), _frame_ids(_atoms(_REAL)["dimslam"])
     assert (frames["odom"], frames["body"]) == (
         f"{spawn}/{real_frames['odom']}",
         f"{spawn}/base_link",
     )
     assert real_frames["body"] == M20_BODY
-    # the same sensor roles, each frame under the spawn point
+    # the same local frames but the body, each under the spawn point by its namespace alone
+    assert slam.kwargs["tf_frames_local"].items() ^ real["tf_frames_local"].items() == {
+        ("body", "base_link"),
+        ("body", M20_BODY),
+    }
     assert {role: frame for role, frame in frames.items() if role not in ("odom", "body")} == {
         role: f"{spawn}/{frame}"
         for role, frame in real_frames.items()
@@ -486,6 +497,13 @@ def test_the_sims_dimslam_is_the_robots_with_its_frames_under_the_spawn_point() 
         _SIM.remapping_map[(slam.name, "imu")]
     }
     assert _SIM.remapping_map[(slam.name, "odometry")] == "slam_odom"
+
+
+def _frame_ids(atom: BlueprintAtom) -> dict[str, str]:
+    """``atom``'s tf role -> frame id, its namespace applied, as its module will have them."""
+    return DimSlam.frame_ids_of(
+        dataclasses.replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+    )
 
 
 def _sim_tf(slam: str) -> dict[tuple[str, str], str]:

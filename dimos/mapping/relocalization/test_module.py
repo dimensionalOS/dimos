@@ -34,13 +34,8 @@ from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 
 # world, map and the premap apart (map -> premap split), and the frames test scans arrive in
 _SPLIT: dict = {
-    "tf_frames_global": {
-        "world": "world",
-        "map": "map",
-        "premap": "premap",
-        "front": "front",
-        "rear": "rear",
-    },
+    "tf_frames_global": {"world": "world"},
+    "tf_frames_local": {"map": "map", "premap": "premap", "front": "front", "rear": "rear"},
     "tf_edges": [("world", "map"), ("world", "premap")],
 }
 
@@ -822,7 +817,8 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
 
 def test_by_default_the_premap_is_map_under_world() -> None:
     config = Config()
-    assert config.tf_frames_global == {"world": "world", "map": "map", "premap": "map"}
+    assert config.tf_frames_global == {"world": "world"}
+    assert config.tf_frames_local == {"map": "map", "premap": "map"}
     assert config.tf_edges == [("world", "premap")]
 
 

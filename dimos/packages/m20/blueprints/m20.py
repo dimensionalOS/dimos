@@ -168,8 +168,8 @@ def m20_relocalization(
     attempt_after_frames = attempt_after_frames or []
     return PremapModule.blueprint(
         # world -> map and world -> premap, the scans arriving in the frames attempts wait on
-        tf_frames_global={
-            "world": constants.world_frame,
+        tf_frames_global={"world": constants.world_frame},
+        tf_frames_local={
             "map": constants.map_frame,
             "premap": "premap",
             **{frame: frame for frame in attempt_after_frames},
@@ -214,27 +214,23 @@ def m20_dim_slam(
     imu_frames: Iterable[str] = (),
     # the RK3588's A76 cores (4-7): on its A55s (0-3) the filter takes ~100% of a core and falls seconds behind
     cpus: tuple[int, ...] = (4, 5, 6, 7),
-    namespace: str = "",
     body_mask: bool = True,
     body_frame: str = M20_BODY,
     **overrides: Any,
 ) -> Blueprint:
-    """``lidar_frames`` (empty: both Airys'); ``imu_frames``, the first driving and leveling the filter (empty: the rear Airy's, gyro bias ~0.006 rad/s against the front's ~0.043; both ran under real time on the GOS RK3588); every sensor frame under ``namespace`` (a sim's spawn point, where the twins put the real frames); it estimates ``body_frame``, the controller's body link."""
+    """``lidar_frames`` (empty: both Airys'); ``imu_frames``, the first driving and leveling the filter (empty: the rear Airy's, gyro bias ~0.006 rad/s against the front's ~0.043; both ran under real time on the GOS RK3588); it estimates ``body_frame``, the controller's body link; every frame under the module's namespace (a sim's spawn point, where the twins put the real frames)."""
     lidar_frames = list(lidar_frames) or [
         airy_frame(M20_MOUNTS.front_lidar),
         airy_frame(M20_MOUNTS.rear_lidar),
     ]
     imu_frames = list(imu_frames) or [airy_frame(M20_MOUNTS.rear_lidar)]
 
-    def framed(frame: str) -> str:
-        return f"{namespace}/{frame}" if namespace else frame
-
     return DimSlam.blueprint(
-        # map -> the controller's body link; each sensor's role is its frame outside the namespace
-        tf_frames_global={
-            "odom": framed(constants.map_frame),
+        # map -> the controller's body link; each sensor's role is its frame's name
+        tf_frames_local={
+            "odom": constants.map_frame,
             "body": body_frame,
-            **{frame: framed(frame) for frame in (*lidar_frames, *imu_frames)},
+            **{frame: frame for frame in (*lidar_frames, *imu_frames)},
         },
         tf_edges=[("odom", "body")],
         # no cameras: lidar-inertial only
@@ -516,13 +512,13 @@ _SIM_SLAM = ChoiceAtom(
         "dimslam": m20_dim_slam(
             # no core to pin to on whatever runs a sim
             cpus=(),
-            namespace=_SPAWN.name,
             # the Airy twins cast no point on the M20 itself, so there is no body to cut
             body_mask=False,
-            body_frame=_SIM_BODY,
+            # the twin's body link, under the spawn point as everything here is
+            body_frame=constants.base_frame,
         ).remappings([(DimSlam, "imu", "lidar_imu")]),
         "simslam": SimSlam.blueprint(
-            tf_frames_global={"odom": f"{_SPAWN.name}/{constants.map_frame}", "body": _SIM_BODY},
+            tf_frames_local={"odom": constants.map_frame, "body": constants.base_frame},
             tf_edges=[("odom", "body")],
         ).remappings([(SimSlam, "odometry", "slam_odom")]),
     },

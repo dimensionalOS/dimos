@@ -60,7 +60,12 @@ def _tf_children_by_publisher(blueprint: Blueprint) -> dict[str, set[str]]:
         if atom.module is SimGo2World:
             children["SimGo2World"] = {SENSOR_FRAME_ID}
         if issubclass(atom.module, PremapModule):
-            frames = atom.kwargs.get("tf_frames_global", {"premap": "map"})
+            frames = {
+                "world": "world",
+                "premap": "map",
+                **atom.kwargs.get("tf_frames_global", {}),
+                **atom.kwargs.get("tf_frames_local", {}),
+            }
             edges = atom.kwargs.get("tf_edges", [("world", "premap")])
             children[atom.module.__name__] = {frames[child] for _, child in edges}
     return children

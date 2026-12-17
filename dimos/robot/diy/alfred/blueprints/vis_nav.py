@@ -107,7 +107,7 @@ def vis_nav(
     the IMUs' included, is its frame's name."""
     return autoconnect(
         DimSlam.blueprint(
-            tf_frames_global={
+            tf_frames_local={
                 "odom": "odom",
                 "body": "base_link",
                 "wheel_odom": "wheel_odom",

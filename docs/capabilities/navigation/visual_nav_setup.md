@@ -53,8 +53,8 @@ blueprint = autoconnect(
     ),
     YourRobotStaticTf.blueprint(),
     DimSlam.blueprint(
-        # every frame it uses, by tf role: odom -> body is the edge it publishes; a sensor's role is named in its config
-        tf_frames_global={
+        # every frame it uses, by tf role, under its namespace: odom -> body is the edge it publishes; a sensor's role is named in its config
+        tf_frames_local={
             "odom": "odom",
             "body": "base_link",
             "accel": "camera_accel_optical_frame", # needs to match the frame name from RealSenseCamera (or your camera module)
@@ -87,7 +87,7 @@ This configuration comes from Alfred, a wheeled robot with a D455 and wheel enco
 ```python skip
 DimSlam.blueprint(
     # Every frame by tf role; each role here is named after its frame.
-    tf_frames_global={
+    tf_frames_local={
         "odom": "odom",
         "body": "base_link",
         "wheel_odom": "wheel_odom",
@@ -230,7 +230,7 @@ This configuration tells dimSLAM to trust planar translation, ignore visual z, a
 
 ## External odometry
 
-Configure each external source by the tf roles of the frames its messages carry (declared in `tf_frames_global`):
+Configure each external source by the tf roles of the frames its messages carry (declared in `tf_frames_local`, under the module's namespace):
 
 ```python skip
 SourceConfig(

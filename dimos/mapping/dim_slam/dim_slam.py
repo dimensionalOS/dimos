@@ -15,7 +15,7 @@
 """DimSlam: odometry from any mix of lidars, IMUs, cameras and other odometry sources, fused in one filter.
 
 Wiring. Every sensor of a kind shares one input and is told apart by the frame_id its messages carry. Every frame is a
-tf role declared in ``tf_frames_global``/``tf_frames_local``: ``odom`` (the odometry's parent), ``body`` (the body being
+tf role declared in ``tf_frames_local`` (under the module's namespace, so each robot's dimSLAM gets its own frames): ``odom`` (the odometry's parent), ``body`` (the body being
 tracked), each sensor's ``frame`` and the optional ``rig`` and ``body_root``; it publishes ``odom -> body`` when
 ``tf_edges`` declares it, and tf must place each sensor's frame relative to the body.
 
@@ -37,7 +37,7 @@ namespaces read off tf's frames), composes them as sim2 does, and ``joint_state`
 Example, two lidars and one IMU::
 
     DimSlam.blueprint(
-        tf_frames_global={
+        tf_frames_local={
             "odom": "map",
             "body": "base_link",
             "front_lidar": "front_lidar",
@@ -287,7 +287,7 @@ class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
     speed_gate_max_angular: float = 12.0
 
     # odom: the odometry's frame (its parent); body: the body tracked, every sensor placed relative to it; rig: the frame the camera rig is built in (unset: the body); body_root: the robot USD's root link (unset: the body); and each sensor's role
-    tf_frames_global: dict[str, str] = {"odom": "odom", "body": "base_link"}
+    tf_frames_local: dict[str, str] = {"odom": "odom", "body": "base_link"}
     # odom -> body published on tf; leave it out when something else owns that transform
     tf_edges: list[tuple[str, str]] = [("odom", "body")]
     # publish every Nth pose the filter makes (it makes one per lidar scan, IMU sample or measurement)

@@ -14,12 +14,15 @@
 
 """DimSlamConfig refuses fields it does not have, so an old or misspelled setting fails loudly."""
 
+from dataclasses import replace
 from typing import get_type_hints
 
 from pydantic import ValidationError
 import pytest
 
+from dimos.core.coordination.blueprints import autoconnect, config_defaults
 from dimos.core.stream import In
+from dimos.core.tf_module import TfModule
 from dimos.mapping.dim_slam.dim_slam import (
     Covariance,
     DimSlam,
@@ -126,7 +129,7 @@ def test_publish_pacing_is_one_of_frame_or_period() -> None:
 
 def test_its_tf_is_odom_to_body_by_default() -> None:
     config = DimSlamConfig()
-    assert config.tf_frames_global == {"odom": "odom", "body": "base_link"}
+    assert config.tf_frames_local == {"odom": "odom", "body": "base_link"}
     assert config.tf_edges == [("odom", "body")]
     assert config.to_config_dict()["publish_tf"] is True
 
@@ -137,7 +140,7 @@ def test_it_publishes_tf_only_when_odom_to_body_is_declared() -> None:
 
 def test_the_process_gets_roles_not_frame_ids() -> None:
     config = DimSlamConfig(
-        tf_frames_global={"odom": "map", "body": "robot/base_link", "front": "front_lidar/link"},
+        tf_frames_local={"odom": "map", "body": "robot/base_link", "front": "front_lidar/link"},
         lidars=[LidarConfig(frame="front")],
         odom_sources=[SourceConfig(parent="odom", child="body", pose_variances=Covariance(x=0.1))],
     )
@@ -150,3 +153,19 @@ def test_the_process_gets_roles_not_frame_ids() -> None:
 def test_a_camera_mode_needs_its_cameras_listed() -> None:
     with pytest.raises(ValidationError, match="needs its cameras listed"):
         DimSlamConfig(camera_mode="mono")
+
+
+def test_two_robots_each_with_its_own_dimslam_get_their_own_frames() -> None:
+    blueprint = autoconnect(
+        DimSlam.blueprint(tf_frames_local={"odom": "map", "body": "base_link"}).namespace("left"),
+        DimSlam.blueprint(tf_frames_local={"odom": "map", "body": "base_link"}).namespace("right"),
+    ).solidify()
+    atoms = [
+        replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+        for atom in blueprint.active_blueprints
+    ]
+    assert sorted(edge for atom in atoms for edge in DimSlam.edge_ids_of(atom)) == [
+        ("left/map", "left/base_link"),
+        ("right/map", "right/base_link"),
+    ]
+    TfModule.blueprint_checks(atoms)

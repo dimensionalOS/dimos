@@ -80,7 +80,8 @@ relocalize_mid360 = autoconnect(
     ),
     # Scans are recorded in the sensor frame, so match the mapper's registered local map.
     PremapModule.blueprint(
-        tf_frames_global={"world": WORLD, "map": "map", "premap": "map"},
+        tf_frames_global={"world": WORLD},
+        tf_frames_local={"map": "map", "premap": "map"},
         tf_edges=[("world", "premap")],
         live_cloud="local_map",
     ),
