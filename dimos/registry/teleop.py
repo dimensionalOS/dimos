@@ -17,10 +17,6 @@
 
 all_blueprints: dict[str, str] = {
     "demo-pico-body-tracking": "dimos.teleop.webxr.blueprints:demo_pico_body_tracking",
-    "teleop-hosted-go2-multicam": "dimos.teleop.hosted.blueprints.cloudflare:teleop_hosted_go2_multicam",
-    "teleop-hosted-go2-transport": "dimos.teleop.hosted.blueprints.cloudflare:teleop_hosted_go2_transport",
-    "teleop-hosted-xarm6": "dimos.teleop.hosted.blueprints.cloudflare:teleop_hosted_xarm6",
-    "teleop-hosted-xarm7": "dimos.teleop.hosted.blueprints.cloudflare:teleop_hosted_xarm7",
     "teleop-phone": "dimos.teleop.phone.blueprints:teleop_phone",
     "teleop-phone-go2": "dimos.teleop.phone.blueprints:teleop_phone_go2",
     "teleop-phone-go2-fleet": "dimos.teleop.phone.blueprints:teleop_phone_go2_fleet",
@@ -39,9 +35,6 @@ all_modules: dict[str, str] = {
     "arm-command-module": "dimos.teleop.hosted.arm_command.ArmCommandModule",
     "arm-teleop-module": "dimos.teleop.webxr.extensions.ArmTeleopModule",
     "camera-mux-module": "dimos.teleop.hosted.camera_mux.CameraMuxModule",
-    "front-camera": "dimos.teleop.hosted.blueprints.cloudflare.FrontCamera",
-    "go2-audio-bridge-module": "dimos.teleop.hosted.go2_audio_bridge.Go2AudioBridgeModule",
-    "go2-command-module": "dimos.teleop.hosted.go2_command.Go2CommandModule",
     "go2-teleop-module": "dimos.teleop.webxr.extensions.Go2TeleopModule",
     "hand-teleop-module": "dimos.teleop.webxr.extensions.HandTeleopModule",
     "headset-feed-module": "dimos.teleop.webxr.headset_feed.HeadsetFeedModule",
@@ -54,7 +47,6 @@ all_modules: dict[str, str] = {
     "twist-teleop-module": "dimos.teleop.webxr.extensions.TwistTeleopModule",
     "video-arm-teleop-module": "dimos.teleop.webxr.extensions.VideoArmTeleopModule",
     "web-xr-teleop-module": "dimos.teleop.webxr.module.WebXRTeleopModule",
-    "wrist-camera": "dimos.teleop.hosted.blueprints.cloudflare.WristCamera",
 }
 
 

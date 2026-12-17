@@ -28,9 +28,8 @@ import pytest
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.module import Module
-from dimos.stream.audio.base import AudioEvent
-from dimos.teleop.hosted.blueprints.cloudflare import teleop_hosted_go2_transport
-from dimos.teleop.hosted.go2_audio_bridge import (
+from dimos.robot.unitree.go2.blueprints.teleop_hosted import teleop_hosted_go2_transport
+from dimos.robot.unitree.go2.modules.go2_audio_bridge import (
     ENTER_MEGAPHONE,
     EXIT_MEGAPHONE,
     GET_AUDIO_LIST,
@@ -38,6 +37,7 @@ from dimos.teleop.hosted.go2_audio_bridge import (
     UPLOAD_MEGAPHONE,
     Go2AudioBridgeModule,
 )
+from dimos.stream.audio.base import AudioEvent
 
 
 class AudioBridgeTestModule(Go2AudioBridgeModule):
@@ -163,7 +163,7 @@ def test_start_and_stop_manage_audio_subscription_and_worker(
     bridge.operator_audio = operator_audio
     subscription = MagicMock()
     operator_audio.subscribe.return_value = subscription
-    worker = mocker.patch("dimos.teleop.hosted.go2_audio_bridge.threading.Thread")
+    worker = mocker.patch("dimos.robot.unitree.go2.modules.go2_audio_bridge.threading.Thread")
     worker.return_value.is_alive.return_value = False
     mocker.patch.object(Module, "start")
     stop = mocker.patch.object(Module, "stop")
@@ -187,7 +187,7 @@ def test_disabled_speaker_does_not_subscribe_to_operator_audio(
     bridge.config.speaker = "disabled"
     operator_audio = MagicMock()
     bridge.operator_audio = operator_audio
-    worker = mocker.patch("dimos.teleop.hosted.go2_audio_bridge.threading.Thread")
+    worker = mocker.patch("dimos.robot.unitree.go2.modules.go2_audio_bridge.threading.Thread")
     mocker.patch.object(Module, "start")
 
     bridge.start()
@@ -247,7 +247,7 @@ def test_worker_treats_continuous_silent_frames_as_idle(
     silent = audio_frame(value=0)
     mocker.patch.object(bridge._frames, "get", side_effect=[audible, silent, silent, None])
     mocker.patch(
-        "dimos.teleop.hosted.go2_audio_bridge.time.monotonic",
+        "dimos.robot.unitree.go2.modules.go2_audio_bridge.time.monotonic",
         side_effect=[0.0, 0.5, 1.1],
     )
 

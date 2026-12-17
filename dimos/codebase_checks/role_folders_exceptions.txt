@@ -212,10 +212,7 @@ dimos/simulation/habitat/connection.py
 dimos/simulation/m20_sim/world.py
 dimos/simulation/sim_world/world_spec.py
 dimos/teleop/hosted/arm_command.py
-dimos/teleop/hosted/blueprints/cloudflare.py
 dimos/teleop/hosted/camera_mux.py
-dimos/teleop/hosted/go2_audio_bridge.py
-dimos/teleop/hosted/go2_command.py
 dimos/teleop/hosted/hosted_stats.py
 dimos/teleop/hosted/map_compress.py
 dimos/teleop/keyboard/keyboard_teleop_module.py
