@@ -242,7 +242,7 @@ dimos status [--all]
 |--------|-------------|
 | `--all`, `-a` | Show all running dimOS instances across all domains |
 
-Reads the run registry, verifies each PID is alive, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of a run as `recording`, `finishing` or `dead`, with its PID and file.
+Reads the run registry, verifies each PID is alive, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of a run as `recording`, `finishing`, `finished` or `dead`, with its PID and file.
 
 ### `dimos stop`
 

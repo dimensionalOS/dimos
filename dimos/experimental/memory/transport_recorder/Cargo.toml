@@ -33,4 +33,6 @@ default = []
 zenoh = ["dep:dimos-module", "dep:libc", "dep:mimalloc", "dep:serde", "dep:serde_json", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:zenoh"]
 
 [dev-dependencies]
+# Encodes real messages for the stamp tests.
+dimos-module = { workspace = true }
 tempfile = { workspace = true }

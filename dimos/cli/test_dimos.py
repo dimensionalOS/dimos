@@ -13,6 +13,8 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+from dataclasses import asdict
+import json
 import os
 from pathlib import Path
 import re
@@ -39,11 +41,12 @@ from dimos.core.daemon import install_signal_handlers
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 import dimos.core.run_registry as run_registry
-from dimos.core.run_registry import RecorderEntry, RunEntry
+from dimos.core.run_registry import RunEntry
 from dimos.core.stream import Out
 from dimos.core.transport import LCMTransport
 from dimos.core.transport_factory import zenoh_prefix
 import dimos.experimental.memory.rust_cli_recorder as rust_cli_recorder
+from dimos.experimental.memory.rust_cli_recorder import RecorderEntry
 from dimos.hosted.machine import HostRecord
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -82,6 +85,15 @@ class RunModuleB(Module):
 
 class RunModuleWithStream(Module):
     odom: Out[PoseStamped]
+
+
+def _attached(entry: Any, file_name: str = "memory.mcap") -> RecorderEntry:
+    """A recorder as start_recorder leaves it: listed in the run's log folder."""
+    log = Path(entry.log_dir) / f"recorder-{Path(file_name).stem}.log"
+    recorder = RecorderEntry(pid=7, path=file_name, log=str(log))
+    recorder.entry_file.parent.mkdir(parents=True, exist_ok=True)
+    recorder.entry_file.write_text(json.dumps(asdict(recorder)))
+    return recorder
 
 
 @pytest.mark.parametrize(
@@ -399,16 +411,12 @@ def stubbed_run(
             self.run_id = fields["run_id"]
             self.log_dir = fields["log_dir"]
             self.pid = fields["pid"]
-            self.recorders: list[RecorderEntry] = []
 
         def save(self) -> None:
             return None
 
         def remove(self) -> None:
             return None
-
-        def unregister(self) -> list[RecorderEntry]:
-            return self.recorders
 
     blueprints = {
         "alpha": RunModuleA.blueprint(),
@@ -759,8 +767,9 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     mocker.patch("dimos.hosted.deploy.wait_for_hosts", side_effect=wait_for_hosts)
     # The stub blueprints have no streams for --record-topics to select.
     mocker.patch("dimos.memory.tap.check_topics")
-    recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
-    start = mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=recorder)
+    start = mocker.patch.object(
+        rust_cli_recorder, "start_recorder", side_effect=lambda entry, **_: _attached(entry)
+    )
     mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
 
     recording = ["--record", "mcap"]
@@ -772,7 +781,8 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     assert "Waiting for Hosts..." in result.output
     assert "Error: no live Host named or identified by 'robot-host'" in result.output
     # A hosted run's streams are in its own domain, which the recorder joins as a client.
-    reached = start.call_args.args[0].zenoh
+    reached = rust_cli_recorder.run_zenoh(start.call_args.args[0])
+    assert reached is not None
     assert reached.key_prefix == "dimos-domains/test-alpha/"
     assert reached.session["mode"] == "client"
     assert reached.session["connect"] == [recorded_from]
@@ -854,28 +864,28 @@ def test_run_rejects_record_topics_matching_nothing(stubbed_run: dict[str, Any])
 def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
     stubbed_run: dict[str, Any], mocker: MockerFixture
 ) -> None:
-    recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
     started: list[tuple[bool, str, str]] = []
-    entries: list[RunEntry] = []
+    recorders: list[RecorderEntry] = []
 
     def start(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
-        assert entry.zenoh is not None
-        started.append(("blueprint" in stubbed_run, entry.zenoh.key_prefix, file_name))
-        entries.append(entry)
-        return recorder
+        zenoh = rust_cli_recorder.run_zenoh(entry)
+        assert zenoh is not None
+        started.append(("blueprint" in stubbed_run, zenoh.key_prefix, file_name))
+        recorders.append(_attached(entry, file_name))
+        return recorders[-1]
 
     # The stub blueprints have no streams for --record-topics to select.
     mocker.patch("dimos.memory.tap.check_topics")
     mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=start)
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
     stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
 
     result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha"])
 
     assert result.exit_code == 0, result.output
     assert started == [(False, zenoh_prefix(), "memory.mcap")]
-    # The run's entry holds the recorder, which is where status and stop find it.
-    assert entries[0].recorders == [recorder]
-    stop.assert_called_once_with(recorder, force=False)
+    # The run's log folder lists the recorder, which is where status and stop find it.
+    stop.assert_called_once_with(recorders[0], force=False)
     assert "Recording finished: memory.mcap" in result.output
 
 
@@ -888,8 +898,9 @@ def test_rust_record_topics_select_a_stream_by_the_topic_it_is_pinned_to(
         .transports({("odom", PoseStamped): LCMTransport("/go2/odom", PoseStamped)})
     )
     mocker.patch.object(get_all_blueprints, "get_by_name_or_exit", return_value=blueprint)
-    recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
-    start = mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=recorder)
+    start = mocker.patch.object(
+        rust_cli_recorder, "start_recorder", side_effect=lambda entry, **_: _attached(entry)
+    )
     mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
     recording = ["--record", "mcap", "--record-topics"]
 
@@ -944,15 +955,15 @@ def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:
     monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
-    recorder = RecorderEntry(pid=7, path="memory.mcap", log="recorder.log")
-    RunEntry(
+    entry = RunEntry(
         run_id="20260101-000000-abcd-go2",
         pid=os.getpid(),
         blueprint="go2",
         started_at="2026-01-01T00:00:00+00:00",
         log_dir=str(tmp_path / "logs"),
-        recorders=[recorder],
-    ).save()
+    )
+    entry.save()
+    recorder = _attached(entry)
     mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
     mocker.patch.object(lifecycle, "stop_entry", return_value=("Stopped with SIGKILL", True))
     stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=False)
@@ -963,7 +974,7 @@ def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
     assert "Recorder:  recording, PID 7, memory.mcap" in status.output
     assert stopped.exit_code == 0, stopped.output
     stop.assert_called_once_with(recorder, force=True)
-    assert "Recording was not finished, see recorder.log: memory.mcap" in stopped.output
+    assert f"Recording was not finished, see {recorder.log}: memory.mcap" in stopped.output
 
 
 def test_run_parses_spaced_and_equals_config_flags(stubbed_run: dict[str, Any]) -> None:
@@ -1247,8 +1258,14 @@ def test_a_run_finishes_the_recordings_started_while_it_ran(
 ) -> None:
     monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
     entry = run_registry.RunEntry("run-1", os.getpid(), "bp", "now", str(tmp_path))
-    attached = RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log")
-    mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=attached)
+    attached: list[RecorderEntry] = []
+
+    def start(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
+        attached.append(_attached(entry, file_name))
+        return attached[-1]
+
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=start)
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
     stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
 
     def fake_run(blueprint: Any, config: Any, *, on_ready: Any, **_: Any) -> None:
@@ -1260,5 +1277,5 @@ def test_a_run_finishes_the_recordings_started_while_it_ran(
     monkeypatch.setattr(lifecycle, "_mcp_url", lambda *_: None)
     lifecycle._run_registered("bp", "cfg", entry)  # type: ignore[arg-type]
 
-    stop.assert_called_once_with(attached, force=False)
+    stop.assert_called_once_with(attached[0], force=False)
     assert not entry.registry_path.exists()

@@ -53,14 +53,13 @@ def recording_dir() -> Path:
     return RECORDINGS_DIR / run_id
 
 
-def topic_globs(topics: str) -> list[str]:
-    """The globs a comma-separated ``--record-topics`` value holds."""
+def _globs(topics: str) -> list[str]:
     return [g.strip().strip("/") for g in topics.split(",")]
 
 
 def matching(topics: str, names: Iterable[str]) -> set[str]:
     """Stream *names* selected by the comma-separated ``--record-topics`` globs."""
-    globs = topic_globs(topics)
+    globs = _globs(topics)
     return {n for n in names if any(fnmatch.fnmatch(n, g) for g in globs)}
 
 

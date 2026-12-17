@@ -16,20 +16,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from itertools import chain, count
 import time
+from typing import TYPE_CHECKING
 
 import typer
 
 from dimos.core.global_config import global_config
-from dimos.core.run_registry import (
-    RecorderEntry,
-    RunEntry,
-    get_most_recent,
-    list_runs,
-    registry_lock,
-)
+from dimos.core.run_registry import RunEntry, get_most_recent, list_runs
+
+if TYPE_CHECKING:
+    from dimos.experimental.memory.rust_cli_recorder import RecorderEntry
 
 record_app = typer.Typer(help="Record a running DimOS instance")
 
@@ -38,12 +35,22 @@ _RUN_OPTION = typer.Option(
 )
 
 
-def stop_recorders(recorders: list[RecorderEntry], *, force: bool = False) -> None:
-    """Finish each recorder's file and say how it went. ``force`` kills them instead."""
-    if not recorders:
-        return
+def recording(entry: RunEntry) -> list[RecorderEntry]:
+    """The recorders of the run that have not exited."""
+    from dimos.experimental.memory.rust_cli_recorder import recorder_state, run_recorders
+
+    return [
+        recorder
+        for recorder in run_recorders(entry)
+        if recorder_state(recorder) in ("recording", "finishing")
+    ]
+
+
+def stop_recorders(entry: RunEntry, *, force: bool = False) -> list[RecorderEntry]:
+    """Finish the files of the run's recorders and say how it went. ``force`` kills them instead."""
     from dimos.experimental.memory.rust_cli_recorder import stop_recorder
 
+    recorders = recording(entry)
     for recorder in recorders:
         # A long recording takes a while to index, and only force cuts that short.
         typer.echo(f"Finishing {recorder.path}...")
@@ -53,23 +60,7 @@ def stop_recorders(recorders: list[RecorderEntry], *, force: bool = False) -> No
             typer.echo(
                 f"  Recording was not finished, see {recorder.log}: {recorder.path}", err=True
             )
-
-
-def _save_recorders(
-    entry: RunEntry,
-    *,
-    started: Sequence[RecorderEntry] = (),
-    stopped: Sequence[RecorderEntry] = (),
-) -> None:
-    """Add and remove recorders in the saved entry of a running instance."""
-    with registry_lock():
-        try:
-            saved = RunEntry.load(entry.registry_path)
-        except FileNotFoundError:
-            # The instance exited meanwhile, and took its entry with it.
-            return
-        saved.recorders = [r for r in saved.recorders if r not in stopped] + list(started)
-        saved.save()
+    return recorders
 
 
 def _running(run_id: str) -> RunEntry:
@@ -116,7 +107,6 @@ def start(
     except (RecorderStartError, OSError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
-    _save_recorders(entry, started=[recorder])
     typer.echo(f"Recording {entry.run_id} to {recorder.path}")
     typer.echo("  Stop:      dimos record stop")
 
@@ -124,13 +114,7 @@ def start(
 @record_app.command()
 def stop(run_id: str = _RUN_OPTION) -> None:
     """Finish the recordings of a running instance. The instance keeps running."""
-    from dimos.experimental.memory.rust_cli_recorder import recorder_state
-
     entry = _running(run_id)
-    recording = [recorder for recorder in entry.recorders if recorder_state(recorder) != "dead"]
-    if not recording:
+    if not stop_recorders(entry):
         typer.echo(f"No recorder is running for {entry.run_id}", err=True)
         raise typer.Exit(1)
-    stop_recorders(recording)
-    # The dead ones go too. One that started during the wait stays.
-    _save_recorders(entry, stopped=entry.recorders)

@@ -57,8 +57,8 @@ from source. Sources come from the shared `get_project_root()` checkout (initial
 With `DIMOS_NATIVE_DIR` set, the engine runs the
 [prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
-After preparation, the recorder must report ready shortly after its zenoh
-session links. A preparation, configuration, or subscription failure stops startup. If it exits
+After preparation, startup waits until the recorder says it is subscribed, which
+is once its zenoh session links. A preparation, configuration, or subscription failure stops startup. If it exits
 unexpectedly after startup, the error is logged and the rest of `dimos run`
 continues. There is no automatic fallback to Python.
 
@@ -69,13 +69,15 @@ The recorder finishes its own file:
   a long recording takes a while to index.
 - `dimos stop --force` kills the recorder and leaves the file unfinished.
 - If the run's process is killed, the recorder notices and finishes the file.
-- `dimos status` lists the recorder as `recording`, `finishing` or `dead`.
+- `dimos status` lists the recorder as `recording`, `finishing`, `finished` or `dead`
+  (exited without finishing its file).
 
 It holds at most 512 MiB of messages between zenoh and the file. Past that it
 drops messages and counts the drops per stream, so it never slows the run. Its
 log is `logs/<run-id>/recorder-memory.log`, with a warning when it drops and a
 health line every minute (memory, messages written and dropped per stream, lag
-and file size).
+and file size). These limits and periods are fields of `RecorderConfig` in
+`dimos/experimental/memory/rust_cli_recorder.py`.
 
 ### Recording a running instance
 

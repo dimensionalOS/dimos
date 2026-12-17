@@ -12,18 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dataclasses import asdict
+import json
 import os
 from pathlib import Path
 
-from filelock import Timeout
 import pytest
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
 from dimos.cli.commands.record import record_app
 from dimos.core import run_registry
-from dimos.core.run_registry import RecorderEntry, RunEntry, RunZenoh
+from dimos.core.run_registry import RunEntry
 from dimos.experimental.memory import rust_cli_recorder
+from dimos.experimental.memory.rust_cli_recorder import RecorderEntry, RunZenoh, save_run_zenoh
 
 _SESSION: dict[str, object] = {"mode": "client", "connect": ["tcp/127.0.0.1:7448"]}
 
@@ -38,19 +40,28 @@ def running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunEntry:
         blueprint="go2",
         started_at="2026-01-01T00:00:00+00:00",
         log_dir=str(tmp_path / "logs"),
-        zenoh=RunZenoh("dimos-domains/20260101-000000-abcd-go2/", _SESSION),
     )
     entry.save()
+    save_run_zenoh(entry, RunZenoh("dimos-domains/20260101-000000-abcd-go2/", _SESSION))
     return entry
+
+
+def _started(entry: RunEntry, file_name: str) -> RecorderEntry:
+    """A recorder of the run, as start_recorder leaves it in the run's log folder."""
+    log = Path(entry.log_dir) / f"recorder-{Path(file_name).stem}.log"
+    recorder = RecorderEntry(pid=7, path=file_name, log=str(log))
+    recorder.entry_file.write_text(json.dumps(asdict(recorder)))
+    return recorder
 
 
 def test_start_attaches_a_recorder_to_the_running_instance(
     running: RunEntry, mocker: MockerFixture
 ) -> None:
-    def started(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
-        return RecorderEntry(pid=7, path=file_name, log="recorder.log")
-
-    start = mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=started)
+    start = mocker.patch.object(
+        rust_cli_recorder,
+        "start_recorder",
+        side_effect=lambda entry, **kw: _started(entry, kw["file_name"]),
+    )
 
     result = CliRunner().invoke(record_app, ["start", "--topics", "odom"])
 
@@ -60,9 +71,7 @@ def test_start_attaches_a_recorder_to_the_running_instance(
     file_name = arguments.pop("file_name")
     assert file_name.startswith("memory-") and file_name.endswith(".mcap")
     assert arguments == {"topics": "odom"}
-    assert RunEntry.load(running.registry_path).recorders == [
-        RecorderEntry(pid=7, path=file_name, log="recorder.log")
-    ]
+    assert [r.path for r in rust_cli_recorder.run_recorders(running)] == [file_name]
 
 
 def test_a_second_start_in_the_same_second_writes_its_own_file(
@@ -88,8 +97,7 @@ def test_a_second_start_in_the_same_second_writes_its_own_file(
 
 
 def test_start_needs_a_run_on_zenoh(running: RunEntry, mocker: MockerFixture) -> None:
-    running.zenoh = None
-    running.save()
+    (Path(running.log_dir) / "zenoh.json").unlink()
     prepare = mocker.patch.object(rust_cli_recorder, "prepare_rust_recorder")
 
     result = CliRunner().invoke(record_app, ["start"])
@@ -102,9 +110,7 @@ def test_start_needs_a_run_on_zenoh(running: RunEntry, mocker: MockerFixture) ->
 def test_stop_finishes_the_recordings_and_leaves_the_instance(
     running: RunEntry, mocker: MockerFixture
 ) -> None:
-    recorder = RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log")
-    running.recorders.append(recorder)
-    running.save()
+    recorder = _started(running, "memory-120000.mcap")
     mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
     stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
 
@@ -113,72 +119,18 @@ def test_stop_finishes_the_recordings_and_leaves_the_instance(
     assert result.exit_code == 0, result.output
     stop.assert_called_once_with(recorder, force=False)
     assert "Recording finished: memory-120000.mcap" in result.output
-    assert RunEntry.load(running.registry_path).recorders == []
+    assert running.registry_path.exists()
 
 
-def test_a_recording_started_while_another_is_stopped_stays_registered(
+def test_stop_skips_the_recorders_that_already_exited(
     running: RunEntry, mocker: MockerFixture
 ) -> None:
-    stopped = RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log")
-    started = RecorderEntry(pid=8, path="memory-120500.mcap", log="recorder.log")
-    running.recorders.append(stopped)
-    running.save()
-    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
-    mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=started)
-
-    def stop(recorder: RecorderEntry, *, force: bool) -> bool:
-        # The file takes a while to finish, and a recording is started from another terminal meanwhile.
-        assert CliRunner().invoke(record_app, ["start"]).exit_code == 0
-        return True
-
-    mocker.patch.object(rust_cli_recorder, "stop_recorder", side_effect=stop)
+    _started(running, "memory-120000.mcap")
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="finished")
+    stop = mocker.patch.object(rust_cli_recorder, "stop_recorder")
 
     result = CliRunner().invoke(record_app, ["stop"])
 
-    assert result.exit_code == 0, result.output
-    assert RunEntry.load(running.registry_path).recorders == [started]
-
-
-def test_no_other_command_changes_the_recorders_while_one_saves_its_change(
-    running: RunEntry, mocker: MockerFixture
-) -> None:
-    started = RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log")
-    mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=started)
-    save = RunEntry.save
-    refused: list[bool] = []
-
-    def save_as_another_command_tries(entry: RunEntry) -> None:
-        try:
-            run_registry.registry_lock().acquire(timeout=0)
-        except Timeout:
-            refused.append(True)
-        save(entry)
-
-    mocker.patch.object(RunEntry, "save", save_as_another_command_tries)
-
-    result = CliRunner().invoke(record_app, ["start"])
-
-    assert result.exit_code == 0, result.output
-    assert refused == [True]
-    assert RunEntry.load(running.registry_path).recorders == [started]
-
-
-def test_stop_leaves_no_entry_for_an_instance_that_exited_meanwhile(
-    running: RunEntry, mocker: MockerFixture
-) -> None:
-    running.recorders.append(RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log"))
-    running.save()
-    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
-
-    def stop(recorder: RecorderEntry, *, force: bool) -> bool:
-        # The instance exits while the file is finished, and removes its entry.
-        running.remove()
-        return True
-
-    mocker.patch.object(rust_cli_recorder, "stop_recorder", side_effect=stop)
-
-    result = CliRunner().invoke(record_app, ["stop"])
-
-    assert result.exit_code == 0, result.output
-    assert "Recording finished: memory-120000.mcap" in result.output
-    assert not running.registry_path.exists()
+    assert result.exit_code == 1
+    assert "No recorder is running" in result.output
+    stop.assert_not_called()

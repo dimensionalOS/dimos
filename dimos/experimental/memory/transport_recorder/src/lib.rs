@@ -24,7 +24,7 @@
 //! and is dropped and counted otherwise. So the recorder holds at most:
 //!
 //! - the byte budget, or one message when a single message is larger than it
-//! - one open chunk, 8 MiB plus the message that filled it
+//! - one open chunk, `Options::chunk_bytes` plus the message that filled it
 //! - the MCAP index, which grows with the file by an entry per chunk for each channel in it
 //! - whatever the caller's transport buffers before it calls `record`
 
@@ -44,8 +44,6 @@ use mcap::{Compression, McapError, WriteOptions, Writer};
 
 mod stamp;
 
-const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
-const ZSTD_LEVEL: u32 = 1;
 /// The prefix dimos readers expect on a dimos topic.
 const TOPIC_PREFIX: &str = "dimos/";
 
@@ -54,6 +52,12 @@ pub struct Options {
     pub key_prefix: String,
     /// The most bytes of messages held between `record` and the file.
     pub byte_budget: usize,
+    /// The uncompressed bytes of messages in each chunk of the file.
+    pub chunk_bytes: u64,
+    /// How hard zstd compresses each chunk.
+    pub zstd_level: u32,
+    /// zstd worker threads. Zero compresses on the writer thread.
+    pub compression_threads: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -190,7 +194,6 @@ fn held_bytes(payload_bytes: usize) -> usize {
 struct Channel {
     id: u16,
     sequence: u32,
-    stamp: Option<stamp::StampOffset>,
 }
 
 pub struct Recorder {
@@ -222,10 +225,9 @@ impl Recorder {
             .profile("dimos")
             .library("dimos-transport-recorder")
             .compression(Some(Compression::Zstd))
-            .compression_level(ZSTD_LEVEL)
-            // mcap would otherwise start one zstd worker per physical CPU.
-            .compression_threads(0)
-            .chunk_size(Some(CHUNK_BYTES))
+            .compression_level(options.zstd_level)
+            .compression_threads(options.compression_threads)
+            .chunk_size(Some(options.chunk_bytes))
             .create(BufWriter::new(file))
             .map_err(Error::Write)?;
         let shared = Arc::new(Shared {
@@ -349,10 +351,7 @@ fn write_samples(
             channels.insert(key.name.clone(), channel);
         }
         let channel = channels.get_mut(&key.name).unwrap();
-        let publish_time = channel
-            .stamp
-            .and_then(|at| stamp::read(&sample.payload, at))
-            .unwrap_or(sample.reception_ns);
+        let publish_time = stamp::read(&sample.payload).unwrap_or(sample.reception_ns);
         writer
             .write_to_known_channel(
                 &MessageHeader {
@@ -393,11 +392,7 @@ fn add_channel(
     let id = writer
         .add_channel(0, &topic(key, key_prefix), encoding, &metadata)
         .map_err(Error::Write)?;
-    Ok(Channel {
-        id,
-        sequence: 0,
-        stamp: message_name.and_then(stamp::offset),
-    })
+    Ok(Channel { id, sequence: 0 })
 }
 
 /// The stream a key carries, as dimos readers name it: the key without the run's prefix and
@@ -496,7 +491,7 @@ fn lcm_message_name(key: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use dimos_module::lcm_msgs::std_msgs;
 
     use super::*;
 
@@ -512,6 +507,9 @@ mod tests {
         let options = || Options {
             key_prefix: "dimos-domains/run-1/".into(),
             byte_budget: 1024,
+            chunk_bytes: 1024 * 1024,
+            zstd_level: 1,
+            compression_threads: 0,
         };
         let recorder = Recorder::create(&path, options()).unwrap();
         assert!(matches!(
@@ -522,12 +520,18 @@ mod tests {
         let image = "dimos-domains/run-1/color_image/sensor_msgs.Image";
         let odom = "dimos-domains/run-1/robot/odom/nav_msgs.Odometry";
         let untyped = "dimos-domains/run-1/agent_state";
-        // An Odometry's first bytes: fingerprint, header seq, stamp seconds, stamp nanoseconds.
-        let odometry = stamp::offset("nav_msgs.Odometry").unwrap();
-        let mut stamped = odometry.fingerprint.to_be_bytes().to_vec();
-        stamped.extend(7_i32.to_be_bytes());
-        stamped.extend(1_800_000_000_i32.to_be_bytes());
-        stamped.extend(5_i32.to_be_bytes());
+        let stamped = dimos_module::lcm_msgs::nav_msgs::Odometry {
+            header: std_msgs::Header {
+                seq: 7,
+                stamp: std_msgs::Time {
+                    sec: 1_800_000_000,
+                    nsec: 5,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .encode();
         recorder.record(image, whole(&[1, 2, 3]), 1_000).unwrap();
         recorder.record(untyped, whole(&[4]), 2_000).unwrap();
         // A payload the transport holds in two pieces.
@@ -612,12 +616,16 @@ mod tests {
             key_prefix: "dimos/".into(),
             // Room for two of the messages below, and not for a third.
             byte_budget: 2 * held_bytes(10) + 5,
+            chunk_bytes: 1024 * 1024,
+            zstd_level: 1,
+            compression_threads: 0,
         };
         // The writer waits for a release before each message.
         let (release, released) = mpsc::channel::<()>();
         let file = File::create(dir.path().join("memory.mcap")).unwrap();
         let recorder = Recorder::start(file, options, move || {
-            let _ = released.recv();
+            // A dropped sender releases every message after it.
+            released.recv().unwrap_or(());
         })
         .unwrap();
 
@@ -656,12 +664,16 @@ mod tests {
         let options = Options {
             key_prefix: "dimos/".into(),
             byte_budget: 2 * held_bytes(0),
+            chunk_bytes: 1024 * 1024,
+            zstd_level: 1,
+            compression_threads: 0,
         };
         // The writer never gets to a message.
         let (release, released) = mpsc::channel::<()>();
         let file = File::create(dir.path().join("memory.mcap")).unwrap();
         let recorder = Recorder::start(file, options, move || {
-            let _ = released.recv();
+            // A dropped sender releases every message after it.
+            released.recv().unwrap_or(());
         })
         .unwrap();
 
@@ -680,12 +692,16 @@ mod tests {
         let options = Options {
             key_prefix: "dimos/".into(),
             byte_budget: 10,
+            chunk_bytes: 1024 * 1024,
+            zstd_level: 1,
+            compression_threads: 0,
         };
         let (release, released) = mpsc::channel::<()>();
         // Every write to this device fails as a full disk does.
         let file = OpenOptions::new().write(true).open("/dev/full").unwrap();
         let recorder = Recorder::start(file, options, move || {
-            let _ = released.recv();
+            // A dropped sender releases every message after it.
+            released.recv().unwrap_or(());
         })
         .unwrap();
 
@@ -693,19 +709,10 @@ mod tests {
         assert!(recorder.record(scan, whole(&[0; 10]), 1).unwrap());
         drop(release);
         // The budget stays full: the queued message is never written.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let stopped = loop {
-            match recorder.record(scan, whole(&[0; 10]), 2) {
-                Ok(_) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "the writer never reported that it stopped"
-                    );
-                    thread::yield_now();
-                }
-                Err(error) => break error,
-            }
-        };
+        while !recorder.writer.is_finished() {
+            thread::yield_now();
+        }
+        let stopped = recorder.record(scan, whole(&[0; 10]), 2).unwrap_err();
         assert!(matches!(stopped, Error::WriterStopped));
         assert!(matches!(recorder.finish(), Err(Error::Write(_))));
     }

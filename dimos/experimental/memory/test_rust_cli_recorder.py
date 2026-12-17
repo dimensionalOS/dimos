@@ -18,21 +18,23 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 
 import pytest
 from pytest_mock import MockerFixture
 
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.run_registry import RecorderEntry, RunEntry, RunZenoh
+from dimos.core.run_registry import RunEntry
 from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import (
-    BYTE_BUDGET,
-    FINISHED_MESSAGE,
-    FINISHING_MESSAGE,
-    READY_MESSAGE,
+    RecorderConfig,
+    RecorderEntry,
     RecorderStartError,
+    RunZenoh,
     check_mcap_recording,
     recorder_state,
+    run_recorders,
+    save_run_zenoh,
     start_recorder,
     stop_recorder,
 )
@@ -40,23 +42,34 @@ from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfi
 
 _SESSION = ZenohConfig(mode="client", connect=["tcp/127.0.0.1:7448"]).to_wire()
 
-# Stands in for the binary: it logs what the real one logs, and keeps the config it was sent.
-_FAKE_RECORDER = f"""#!/bin/sh
-read -r config
-printf '%s' "$config" > "$(dirname "$0")/config.json"
-log=$(printf '%s' "$config" | sed -n 's/.*"log": "\\([^"]*\\)".*/\\1/p')
-printf '%s' "${{DIMOS_RUN_ID-unset}}" > "$(dirname "$0")/run_id"
-printf '%s' "$RUST_LOG" > "$(dirname "$0")/rust_log"
-finish() {{
-    echo '{FINISHING_MESSAGE}' >> "$log"
-    echo '{FINISHED_MESSAGE}' >> "$log"
-    exit 0
-}}
-trap finish TERM
-echo 'a line in the log' >> "$log"
-echo 'a line on stderr' >&2
-echo '{READY_MESSAGE}' >> "$log"
-while :; do sleep 0.05; done
+# Stands in for the binary: it keeps its lock, state and ready line as the real one does, and the config it was sent.
+_FAKE_RECORDER = f"""#!{sys.executable}
+import fcntl, json, os, signal, sys
+from pathlib import Path
+
+here = Path(sys.argv[0]).parent
+config = json.loads(sys.stdin.readline())
+(here / "config.json").write_text(json.dumps(config))
+(here / "run_id").write_text(os.environ.get("DIMOS_RUN_ID", "unset"))
+(here / "rust_log").write_text(os.environ.get("RUST_LOG", ""))
+lock = open(config["lock"], "w")
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+def state(value):
+    Path(config["state"] + ".new").write_text(value)
+    os.replace(config["state"] + ".new", config["state"])
+
+def finish(*_):
+    state("finishing")
+    state("finished")
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, finish)
+state("recording")
+print("a line on stderr", file=sys.stderr, flush=True)
+print("ready", flush=True)
+while True:
+    signal.pause()
 """
 
 
@@ -72,10 +85,8 @@ def fake_recorder(tmp_path: Path, mocker: MockerFixture) -> Path:
 
 
 @pytest.fixture
-def start(
-    tmp_path: Path, fake_recorder: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Callable[[], RecorderEntry]]:
-    """Starts a recorder of a run that is this process. Whatever it started is killed afterwards."""
+def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunEntry:
+    """A run on zenoh that is this process."""
     monkeypatch.setattr(rust_cli_recorder, "RECORDINGS_DIR", tmp_path / "recordings")
     entry = RunEntry(
         run_id="run-1",
@@ -83,12 +94,18 @@ def start(
         blueprint="go2",
         started_at="2026-01-01T00:00:00+00:00",
         log_dir=str(tmp_path / "logs"),
-        zenoh=RunZenoh("dimos-domains/run-1/", _SESSION),
     )
+    save_run_zenoh(entry, RunZenoh("dimos-domains/run-1/", _SESSION))
+    return entry
+
+
+@pytest.fixture
+def start(run: RunEntry, fake_recorder: Path) -> Iterator[Callable[[], RecorderEntry]]:
+    """Starts a recorder of the run. Whatever it started is killed afterwards."""
     started: list[RecorderEntry] = []
 
     def start() -> RecorderEntry:
-        started.append(start_recorder(entry, file_name="memory.mcap", topics="odom, /front_*"))
+        started.append(start_recorder(run, file_name="memory.mcap", topics="odom, /front_*"))
         return started[-1]
 
     yield start
@@ -98,42 +115,43 @@ def start(
 
 def test_starts_a_recorder_and_stops_it(
     tmp_path: Path,
+    run: RunEntry,
     fake_recorder: Path,
     start: Callable[[], RecorderEntry],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DIMOS_RUN_ID", "run-1")
-    monkeypatch.setenv("DIMOS_LOG_LEVEL", "WARNING")
+    monkeypatch.delenv("RUST_LOG", raising=False)
 
     recorder = start()
 
     assert recorder_state(recorder) == "recording"
+    # Another process finds it in the run's log folder.
+    assert run_recorders(run) == [recorder]
     config = json.loads((fake_recorder / "config.json").read_text())
+    log = tmp_path / "logs" / "recorder-memory.log"
     assert config == {
         "key_prefix": "dimos-domains/run-1/",
         "topics": ["odom", "front_*"],
         "output": str(tmp_path / "recordings" / "run-1" / "memory.mcap"),
-        "log": str(tmp_path / "logs" / "recorder-memory.log"),
-        "byte_budget": BYTE_BUDGET,
+        "log": str(log),
+        "state": str(log.with_suffix(".state")),
+        "lock": str(log.with_suffix(".lock")),
         "watch_pid": os.getpid(),
         "session": _SESSION,
+        **RecorderConfig().model_dump(exclude={"log_level"}),
     }
     # The sweep of a run's leftover processes finds them by this variable.
     assert (fake_recorder / "run_id").read_text() == "unset"
-    # A run that logs only warnings still gets the info lines the recorder's state is read from.
-    assert (fake_recorder / "rust_log").read_text() == (
-        f"warn,{ZENOH_LOG_DIRECTIVES},dimos_transport_recorder=info"
-    )
+    assert (fake_recorder / "rust_log").read_text() == f"info,{ZENOH_LOG_DIRECTIVES}"
 
     assert stop_recorder(recorder)
-    assert recorder_state(recorder) == "dead"
-    # What it writes to stderr follows the lines it logged.
-    log = Path(recorder.log).read_text()
-    assert log.index("a line in the log") < log.index("a line on stderr")
+    assert recorder_state(recorder) == "finished"
+    assert "a line on stderr" in log.read_text()
 
 
 def test_a_pid_that_went_to_another_process_is_never_signaled(tmp_path: Path) -> None:
-    stranger = subprocess.Popen(["sleep", "60"])
+    stranger = subprocess.Popen(["cat"], stdin=subprocess.PIPE)
     try:
         recorder = RecorderEntry(stranger.pid, "memory.mcap", str(tmp_path / "recorder.log"))
 
@@ -161,11 +179,21 @@ def test_start_fails_when_the_recorder_exits_before_it_is_ready(
         start()
 
 
+def test_start_needs_a_run_on_zenoh(
+    run: RunEntry, fake_recorder: Path, start: Callable[[], RecorderEntry]
+) -> None:
+    (Path(run.log_dir) / "zenoh.json").unlink()
+
+    with pytest.raises(RecorderStartError, match="is not on zenoh"):
+        start()
+
+
 def test_an_interrupted_start_leaves_no_recorder_running(
     start: Callable[[], RecorderEntry], mocker: MockerFixture
 ) -> None:
     launched = mocker.spy(subprocess, "Popen")
-    mocker.patch.object(rust_cli_recorder, "_logged", side_effect=KeyboardInterrupt)
+    # Ctrl-C once the recorder is launched, as its config is sent.
+    mocker.patch.object(rust_cli_recorder.json, "dumps", side_effect=KeyboardInterrupt)
 
     with pytest.raises(KeyboardInterrupt):
         start()
@@ -186,12 +214,11 @@ def test_start_never_overwrites_a_recording(
     assert not (fake_recorder / "config.json").exists()
 
 
-def test_start_reads_no_other_recorder_s_log(
+def test_start_takes_no_other_recorder_s_log(
     tmp_path: Path, fake_recorder: Path, start: Callable[[], RecorderEntry]
 ) -> None:
     log = tmp_path / "logs" / "recorder-memory.log"
-    log.parent.mkdir(parents=True)
-    log.write_text(READY_MESSAGE)
+    log.write_text("another recorder's line")
 
     with pytest.raises(RecorderStartError, match="another recorder's log"):
         start()
@@ -204,7 +231,10 @@ def test_mcap_is_recorded_only_over_zenoh() -> None:
         check_mcap_recording(GlobalConfig(record="mcap", transport="lcm"))
 
 
-def test_prepare_reuses_the_built_recorder(tmp_path: Path, mocker: MockerFixture) -> None:
+def test_prepare_reuses_the_built_recorder(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(global_config, "build_native", False)
     executable = (
         tmp_path
         / "dimos/experimental/memory/transport_recorder/result/bin/dimos-transport-recorder"

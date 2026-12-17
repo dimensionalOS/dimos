@@ -30,11 +30,13 @@ import pytest
 import zenoh
 
 from dimos.constants import HUNG_TEST_TIMEOUT
-from dimos.core.run_registry import RecorderEntry, RunEntry, RunZenoh
+from dimos.core.run_registry import RunEntry
 from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import (
-    FINISHED_MESSAGE,
+    RecorderEntry,
+    RunZenoh,
     recorder_state,
+    save_run_zenoh,
     start_recorder,
     stop_recorder,
     stream_name,
@@ -77,13 +79,6 @@ def _wait_for_log(recorder: RecorderEntry, logged: Callable[[str], bool], what: 
     pytest.fail(f"the recorder did not log {what}; log={log.read_text()!r}")
 
 
-def _wait_for_exit(recorder: RecorderEntry) -> None:
-    deadline = time.monotonic() + HUNG_TEST_TIMEOUT
-    while recorder_state(recorder) != "dead":
-        assert time.monotonic() < deadline, "the recorder did not exit"
-        time.sleep(0.05)
-
-
 def _records(log_text: str, key: str) -> bool:
     """Whether the log says a message on ``key`` is with the recorder."""
     # The log also holds whatever the recorder wrote to stderr, which is not JSON.
@@ -104,14 +99,13 @@ def _kill(process: subprocess.Popen[bytes]) -> None:
 def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], Recording]]:
     """Starts a recorder as ``dimos run`` does, on a run that is a child process."""
     monkeypatch.setattr(rust_cli_recorder, "RECORDINGS_DIR", tmp_path / "recordings")
-    # The recorder's state is read from info lines, which a run that logs only warnings still gets.
-    monkeypatch.setenv("DIMOS_LOG_LEVEL", "WARNING")
     with ExitStack() as cleanup:
 
         def start(topics: str) -> Recording:
             endpoint = f"tcp/127.0.0.1:{_free_port()}"
             key_prefix = f"dimos-domains/{uuid.uuid4().hex[:8]}/"
-            watched = subprocess.Popen(["sleep", "600"])
+            # Runs until the test kills it: cat waits on a pipe nothing writes to.
+            watched = subprocess.Popen(["cat"], stdin=subprocess.PIPE)
             cleanup.callback(_kill, watched)
             listening = ZenohConfig(
                 mode="peer", listen=[endpoint], multicast=False, gossip=False, connect_timeout=0
@@ -122,12 +116,16 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable
                 blueprint="go2",
                 started_at="2026-01-01T00:00:00+00:00",
                 log_dir=str(tmp_path / "logs"),
-                zenoh=RunZenoh(key_prefix, listening.to_wire()),
             )
+            save_run_zenoh(entry, RunZenoh(key_prefix, listening.to_wire()))
             recorder = start_recorder(entry, file_name="memory.mcap", topics=topics)
             cleanup.callback(stop_recorder, recorder, force=True)
             dialer = ZenohConfig(
-                mode="client", connect=[endpoint], multicast=False, gossip=False, connect_timeout=5
+                mode="client",
+                connect=[endpoint],
+                multicast=False,
+                gossip=False,
+                connect_timeout=HUNG_TEST_TIMEOUT,
             )
             session = cleanup.enter_context(zenoh.open(make_zenoh_config(dialer.to_wire())))
             return recorder, watched, session, key_prefix
@@ -180,11 +178,11 @@ def test_finishes_the_file_when_the_watched_process_is_killed(
     _wait_for_log(recorder, lambda text: _records(text, last), f"a message on {last}")
 
     watched.send_signal(signal.SIGKILL)
-    _wait_for_exit(recorder)
+    # Returns once the recorder lets go of its lock, which it holds until it exits.
+    rust_cli_recorder._running(recorder, wait=True)
 
-    log = Path(recorder.log).read_text()
-    assert "the watched process exited" in log
-    assert FINISHED_MESSAGE in log
+    assert recorder_state(recorder) == "finished"
+    assert "the watched process exited" in Path(recorder.log).read_text()
 
     with McapStore(path=recorder.path) as store:
         assert set(store.list_streams()) == {"color_image", "odom", "tf", "agent_state"}

@@ -12,15 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Records everything published under one zenoh key prefix into an MCAP.
-//!
-//! It reads its config as one JSON line on stdin and logs to the file the config names, so it
-//! needs nothing from whoever started it. It finishes the file on SIGTERM, on SIGINT, and when
-//! the process it watches exits.
+//! Records one zenoh key prefix into an MCAP: config on stdin, "ready" on stdout, state in a locked state file.
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Write};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, RwLock};
@@ -40,14 +37,6 @@ use zenoh::sample::{Sample, SampleKind};
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-// The Python side reads the recorder's state from these three lines of its log.
-const READY_MESSAGE: &str = "transport recorder ready";
-const FINISHING_MESSAGE: &str = "finishing the recording";
-const FINISHED_MESSAGE: &str = "transport recorder finished";
-const HEALTH_PERIOD: Duration = Duration::from_secs(60);
-const WATCH_PERIOD: Duration = Duration::from_millis(500);
-const DROP_WARNING_PERIOD: Duration = Duration::from_secs(5);
-
 /// Everything the recorder is told. Python owns every value.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,7 +47,20 @@ struct Config {
     topics: Vec<String>,
     output: PathBuf,
     log: PathBuf,
+    /// Holds `recording`, `finishing` or `finished`, replaced whole on each change.
+    state: PathBuf,
+    /// Locked for as long as the recorder runs, so others can wait for it to exit.
+    lock: PathBuf,
     byte_budget: usize,
+    chunk_bytes: u64,
+    zstd_level: u32,
+    compression_threads: u32,
+    /// How often it checks whether the watched process is still there.
+    watch_period_s: f64,
+    /// How often it logs its health.
+    health_period_s: f64,
+    /// The least time between two warnings of dropped messages on one key.
+    drop_warning_period_s: f64,
     /// The recording ends when this process does.
     watch_pid: i32,
     /// The session settings dimos sends every native module.
@@ -142,7 +144,12 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
     let options = Options {
         key_prefix: config.key_prefix.clone(),
         byte_budget: config.byte_budget,
+        chunk_bytes: config.chunk_bytes,
+        zstd_level: config.zstd_level,
+        compression_threads: config.compression_threads,
     };
+    let drop_warning_period = Duration::from_secs_f64(config.drop_warning_period_s);
+    let _lock = hold_lock(&config.lock)?;
     let recording: Recording = Arc::new(RwLock::new(Some(Recorder::create(
         &config.output,
         options,
@@ -159,22 +166,32 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         session
             .declare_subscriber(&key_expr)
             .callback(move |sample| {
-                if !record(&recording, &sample, &selection) {
+                if !record(&recording, &sample, &selection, drop_warning_period) {
                     writer_failed.notify_one();
                 }
             })
             .await?
     };
-    info!(key_expr, output = %config.output.display(), watch_pid = config.watch_pid, "{READY_MESSAGE}");
+    write_state(&config.state, "recording")?;
+    info!(key_expr, output = %config.output.display(), watch_pid = config.watch_pid, "transport recorder ready");
+    // Whoever started it may be gone by now, and only waited for this line while it was there.
+    if let Err(error) = writeln!(io::stdout(), "ready").and_then(|()| io::stdout().flush()) {
+        warn!(%error, "could not say that the recorder is ready");
+    }
 
-    let health = tokio::spawn(report_health(Arc::clone(&recording), config.output.clone()));
+    let health = tokio::spawn(report_health(
+        Arc::clone(&recording),
+        config.output.clone(),
+        Duration::from_secs_f64(config.health_period_s),
+    ));
     let reason = tokio::select! {
         _ = sigterm.recv() => "SIGTERM",
         _ = sigint.recv() => "SIGINT",
-        () = exited(config.watch_pid) => "the watched process exited",
+        () = exited(config.watch_pid, Duration::from_secs_f64(config.watch_period_s)) => "the watched process exited",
         () = writer_failed.notified() => "the writer stopped",
     };
-    info!(reason, "{FINISHING_MESSAGE}");
+    write_state(&config.state, "finishing")?;
+    info!(reason, "finishing the recording");
 
     health.abort();
     // The file is finished whatever the teardown returns.
@@ -194,13 +211,40 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         written = stats.keys.values().map(|key| key.written).sum::<u64>(),
         dropped = stats.keys.values().map(|key| key.dropped).sum::<u64>(),
         file_mb = megabytes(file_bytes(&config.output)),
-        "{FINISHED_MESSAGE}"
+        "transport recorder finished"
     );
+    write_state(&config.state, "finished")?;
     Ok(())
 }
 
+/// Lock `path` for as long as the returned file is open. Fails when another process holds it.
+fn hold_lock(path: &Path) -> io::Result<fs::File> {
+    // Never truncated: what is in it is never read, only its lock.
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+/// Replace the state file with `state`, so a reader sees the old state or the new one whole.
+fn write_state(path: &Path, state: &str) -> io::Result<()> {
+    let written = path.with_extension("new");
+    fs::write(&written, state)?;
+    fs::rename(&written, path)
+}
+
 /// Hand one sample to the recorder. False when the recorder's writer has stopped.
-fn record(recording: &Recording, sample: &Sample, selection: &Selection) -> bool {
+fn record(
+    recording: &Recording,
+    sample: &Sample,
+    selection: &Selection,
+    drop_warning_period: Duration,
+) -> bool {
     if sample.kind() != SampleKind::Put {
         return true;
     }
@@ -217,7 +261,7 @@ fn record(recording: &Recording, sample: &Sample, selection: &Selection) -> bool
         Ok(true) => true,
         Ok(false) => {
             warn_throttled!(
-                DROP_WARNING_PERIOD,
+                drop_warning_period,
                 key,
                 "dropped a message: the byte budget is full"
             );
@@ -239,7 +283,7 @@ fn now_ns() -> u64 {
 }
 
 /// Returns once the process has exited.
-async fn exited(pid: i32) {
+async fn exited(pid: i32, period: Duration) {
     let alive = || {
         // Signal 0 only asks whether the process is there. EPERM means it is, under another user.
         let reached = unsafe { libc::kill(pid, 0) } == 0;
@@ -247,7 +291,7 @@ async fn exited(pid: i32) {
         there && !is_zombie(pid)
     };
     while alive() {
-        tokio::time::sleep(WATCH_PERIOD).await;
+        tokio::time::sleep(period).await;
     }
 }
 
@@ -296,11 +340,11 @@ fn rss_bytes() -> Option<u64> {
 }
 
 /// Log the recorder's state once a period: one line in all, and one for each key that had messages.
-async fn report_health(recording: Recording, output: PathBuf) {
+async fn report_health(recording: Recording, output: PathBuf, period: Duration) {
     let mut last = Stats::default();
     let mut last_at = Instant::now();
     loop {
-        tokio::time::sleep(HEALTH_PERIOD).await;
+        tokio::time::sleep(period).await;
         let Some(stats) = recording.read().unwrap().as_ref().map(Recorder::stats) else {
             return;
         };

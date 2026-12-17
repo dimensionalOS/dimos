@@ -41,13 +41,7 @@ from dimos.core.daemon import (
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
-from dimos.core.run_registry import (
-    RunZenoh,
-    get_most_recent,
-    is_pid_alive,
-    list_runs,
-    stop_entry,
-)
+from dimos.core.run_registry import get_most_recent, is_pid_alive, list_runs, stop_entry
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge.topic_descriptors import with_topic_metadata
@@ -106,21 +100,20 @@ def _run_registered(
             on_ready=ready,
         )
     finally:
-        stop_recorders(entry.unregister())
+        entry.remove()
+        stop_recorders(entry)
 
 
 def _record(entry: RunEntry) -> None:
     """Start recording the run with the Rust engine, when the flags ask for it.
 
-    Call it before anything is deployed. The file is finished when the run leaves the registry.
+    Call it before anything is deployed. The file is finished when the run exits.
     """
     if global_config.record != "mcap":
         return
     from dimos.experimental.memory.rust_cli_recorder import start_recorder
 
     recorder = start_recorder(entry, file_name="memory.mcap", topics=global_config.record_topics)
-    # Saved with the entry once the run is ready.
-    entry.recorders.append(recorder)
     typer.echo(f"Recording to {recorder.path}")
 
 
@@ -151,6 +144,7 @@ def _run_hosted(
     import threading
 
     from dimos.core.transport_factory import zenoh_prefix
+    from dimos.experimental.memory.rust_cli_recorder import RunZenoh, save_run_zenoh
     from dimos.hosted.client import root_rpc
     from dimos.hosted.deploy import deployed, log_printer, wait_for_hosts
     from dimos.hosted.machine import local_host
@@ -176,7 +170,7 @@ def _run_hosted(
     domain = global_config.model_copy(update={"domain_id": entry.run_id})
     recorded_from = [local.client_endpoint] if local else connect
     client = ZenohConfig(mode="client", connect=recorded_from, multicast=False, scouting=False)
-    entry.zenoh = RunZenoh(zenoh_prefix(domain), client.to_wire())
+    save_run_zenoh(entry, RunZenoh(zenoh_prefix(domain), client.to_wire()))
     try:
         typer.echo("Waiting for Hosts...")
         _record(entry)
@@ -219,7 +213,8 @@ def _run_hosted(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
     finally:
-        stop_recorders(entry.unregister())
+        entry.remove()
+        stop_recorders(entry)
 
 
 def _mcp_url(blueprint: Blueprint, coordinator: ModuleCoordinator) -> str | None:
@@ -282,15 +277,16 @@ def run(
     from dimos.core.coordination.module_coordinator import (
         check_module_dependencies,
         stream_name_types,
-        stream_topics,
     )
     from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
     from dimos.core.run_registry import RunEntry, cleanup_stale, generate_run_id
     from dimos.core.transport_factory import session_config, zenoh_prefix
     from dimos.experimental.memory.rust_cli_recorder import (
         RecorderStartError,
+        RunZenoh,
         check_mcap_recording,
-        stream_name,
+        recorded_stream_names,
+        save_run_zenoh,
     )
     from dimos.memory.tap import check_topics
     from dimos.protocol.service.zenohservice import ZenohConfig
@@ -364,8 +360,7 @@ def run(
         try:
             if global_config.record == "mcap":
                 check_mcap_recording()
-                # It names a stream by the topic it is on, which a blueprint can pin.
-                names = {stream_name(topic) for topic in stream_topics(blueprint)}
+                names = recorded_stream_names(blueprint)
             else:
                 names = {name for name, _ in stream_name_types(blueprint)}
             check_topics(global_config.record_topics, names)
@@ -469,7 +464,7 @@ def run(
     global_config.update(**parsed_config.global_config_values())
     session = session_config()
     if isinstance(session, ZenohConfig):
-        entry.zenoh = RunZenoh(zenoh_prefix(), session.to_wire())
+        save_run_zenoh(entry, RunZenoh(zenoh_prefix(), session.to_wire()))
     if blueprint.hosted_placements:
         if daemon:
             typer.echo("Error: a hosted blueprint runs in the foreground", err=True)
@@ -596,13 +591,10 @@ def _print_run_status(entry: RunEntry) -> None:
     typer.echo(f"  Blueprint: {entry.blueprint}")
     typer.echo(f"  Uptime:    {uptime}")
     typer.echo(f"  Log:       {entry.log_dir}")
-    if entry.recorders:
-        from dimos.experimental.memory.rust_cli_recorder import recorder_state
+    from dimos.experimental.memory.rust_cli_recorder import recorder_state, run_recorders
 
-        for recorder in entry.recorders:
-            typer.echo(
-                f"  Recorder:  {recorder_state(recorder)}, PID {recorder.pid}, {recorder.path}"
-            )
+    for recorder in run_recorders(entry):
+        typer.echo(f"  Recorder:  {recorder_state(recorder)}, PID {recorder.pid}, {recorder.path}")
 
 
 def _argv_has_domain_flag(argv: list[str]) -> bool:
@@ -679,7 +671,7 @@ def stop(
     typer.echo(f"Stopping {entry.run_id} (PID {entry.pid}) with {sig_name}...")
     msg, _ok = stop_entry(entry, force=force)
     typer.echo(f"  {msg}")
-    stop_recorders(entry.recorders, force=force)
+    stop_recorders(entry, force=force)
 
 
 def log_cmd(

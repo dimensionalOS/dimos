@@ -16,8 +16,7 @@
 //!
 //! An LCM payload is its type's 8-byte fingerprint, then the fields in declared order with
 //! nested structs inline. So a stamp that only fixed-size fields come before sits at the same
-//! byte in every message of the type. The fingerprint comes with the offsets, since a payload
-//! under a type's name is only laid out as the type when it starts with it.
+//! byte in every message of the type, found by the fingerprint the payload starts with.
 
 use std::collections::BTreeMap;
 
@@ -28,7 +27,7 @@ use super::{
     is_primitive, lcm_fingerprint, parse_source, primitive_size, qualified, LcmStruct, ALL_FILES,
 };
 
-const FINGERPRINT_BYTES: usize = 8;
+const FINGERPRINT_BYTES: usize = std::mem::size_of::<u64>();
 const TIME_TYPES: [&str; 2] = ["std_msgs.Time", "builtin_interfaces.Time"];
 const HEADER: &str = "std_msgs.Header";
 const COUNT_TYPE: &str = "int32_t";
@@ -59,31 +58,36 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
         ));
     }
     let structs = embedded_structs().map_err(|error| syn::Error::new(Span::call_site(), error))?;
-    let stamped = structs.keys().filter_map(|name| {
-        let stamp = first_stamp(&structs, name)?.after(FINGERPRINT_BYTES);
-        let fingerprint = lcm_fingerprint(&structs, name);
+    // Types laid out alike share a fingerprint, and their stamps are at the same bytes.
+    let mut by_fingerprint = BTreeMap::new();
+    for name in structs.keys() {
+        if let Some(stamp) = first_stamp(&structs, name) {
+            by_fingerprint
+                .entry(lcm_fingerprint(&structs, name))
+                .or_insert(stamp.after(FINGERPRINT_BYTES));
+        }
+    }
+    let stamped = by_fingerprint.iter().map(|(fingerprint, stamp)| {
         let (seconds, count) = (stamp.seconds, option_tokens(stamp.count));
-        Some(quote!(#name => (#fingerprint, #seconds, #count)))
+        quote!(#fingerprint => (#seconds, #count))
     });
     Ok(quote! {
         /// Where a message type keeps its stamp, as byte offsets into its LCM payload.
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct StampOffset {
-            /// What a payload of the type starts with, as a big-endian integer.
-            pub fingerprint: u64,
             /// The stamp's seconds, a big-endian int32. Its nanoseconds are the next int32.
             pub seconds: usize,
             /// The int32 length of the array whose first element holds the stamp, for a stamp in an array.
             pub count: Option<usize>,
         }
 
-        /// The stamp of the LCM type `message_name` (`sensor_msgs.Image`), if every message of the type has one at the same place.
-        pub fn stamp_offset(message_name: &str) -> Option<StampOffset> {
-            let (fingerprint, seconds, count) = match message_name {
+        /// The stamp of the LCM type whose payloads start with `fingerprint`, if every message of the type has one at the same place.
+        pub fn stamp_offset(fingerprint: u64) -> Option<StampOffset> {
+            let (seconds, count) = match fingerprint {
                 #(#stamped,)*
                 _ => return None,
             };
-            Some(StampOffset { fingerprint, seconds, count })
+            Some(StampOffset { seconds, count })
         }
     })
 }
