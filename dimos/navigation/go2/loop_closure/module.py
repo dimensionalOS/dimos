@@ -14,13 +14,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 import threading
 import time
-from typing import Any
+from typing import Any, TypeAlias
 
 from pydantic import Field
 from reactivex.disposable import Disposable
+from reactivex.observable import Observable
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
@@ -37,18 +39,22 @@ from dimos.navigation.go2.loop_closure.pgo import PGOConfig
 from dimos.navigation.go2.loop_closure.pgo_map import LIVE_PGO, PGOMap
 from dimos.navigation.go2.loop_closure.premap import MAP_SUFFIX, Premap
 from dimos.navigation.go2.loop_closure.relocalizer import PremapMatcher, attempt_fix
-from dimos.robot.unitree.type.lidar import repair_stale_ts
 from dimos.utils.data import backup_file, resolve_named_path
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.reactive import backpressure
 
 logger = setup_logger()
 
+LidarOperator: TypeAlias = Callable[[Observable[PointCloud2]], Observable[PointCloud2]]
+
 
 class PGOVoxelMapperConfig(ModuleConfig):
     voxel_size: float = 0.05
     frame_id: str = "world"
     emit_every: int = 1
+    # Makes the operator that repairs the lidar timestamps of a robot that sends wrong ones.
+    # Called on each start, because the operator can keep state.
+    repair_lidar_ts: Callable[[], LidarOperator] | None = None
     # Shortest gap between map rebuilds, in seconds of lidar time.
     rebuild_cooldown_s: float = 10.0
     pgo: PGOConfig = LIVE_PGO
@@ -151,10 +157,11 @@ class PGOVoxelMapper(Module):
             self._reloc_thread.start()
             logger.info(f"PGO premap loaded: map_file={cfg.map_file!r} keyframes={len(premap)}")
         self.register_disposable(Disposable(self.odom.subscribe(self._on_odom)))
+        lidar = self.lidar.observable()
+        if cfg.repair_lidar_ts is not None:
+            lidar = lidar.pipe(cfg.repair_lidar_ts())
         # One frame at a time; frames arriving during an ICP or a rebuild are dropped.
-        self.register_disposable(
-            backpressure(self.lidar.observable().pipe(repair_stale_ts())).subscribe(self._on_lidar)
-        )
+        self.register_disposable(backpressure(lidar).subscribe(self._on_lidar))
 
     @rpc
     def stop(self) -> None:

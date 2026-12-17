@@ -12,20 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
+from reactivex import operators as ops
+from reactivex.subject import Subject
 
 from dimos.core.global_config import GlobalConfig
+from dimos.core.module import Module
+from dimos.core.stream import In
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.navigation.go2.loop_closure import module
 from dimos.navigation.go2.loop_closure.module import (
+    LidarOperator,
     PGOVoxelMapper,
     PGOVoxelMapperConfig,
     _pgo_config,
@@ -145,6 +150,41 @@ def test_loop_closure_flag_overrides_the_simulation_default() -> None:
 
     assert _pgo_config(sim_on) is sim_on.pgo
     assert _pgo_config(real_off) is real_off.pgo
+
+
+def _stamp_99(cloud: PointCloud2) -> PointCloud2:
+    cloud.ts = 99.0
+    return cloud
+
+
+@pytest.mark.parametrize(
+    ("repair", "expected"),
+    [
+        pytest.param(None, 1.0, id="none"),
+        pytest.param(lambda: ops.map(_stamp_99), 99.0, id="an operator"),
+    ],
+)
+def test_the_given_operator_repairs_the_lidar_timestamps(
+    repair: Callable[[], LidarOperator] | None, expected: float, mocker: MockerFixture
+) -> None:
+    pytest.importorskip("gtsam")  # no Python 3.10 wheel on Linux
+    # Module.start initializes transports, the streams have none here, and
+    # backpressure would hand the frame to a thread.
+    mocker.patch.object(Module, "start")
+    lidar: Subject[PointCloud2] = Subject()
+    mocker.patch.object(In, "observable", return_value=lidar)
+    mocker.patch.object(In, "subscribe", return_value=lambda: None)
+    mocker.patch.object(module, "backpressure", side_effect=lambda stream: stream)
+    mapper = PGOVoxelMapper(repair_lidar_ts=repair)
+    process = mocker.patch.object(mapper, "_process")
+    try:
+        mapper.start()
+        lidar.on_next(PointCloud2.from_numpy(np.ones((1, 3)), timestamp=1.0))
+    finally:
+        mapper.stop()
+
+    process.assert_called_once()
+    assert process.call_args.args[0].ts == expected
 
 
 def test_stop_without_start() -> None:
