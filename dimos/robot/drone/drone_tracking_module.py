@@ -15,6 +15,7 @@
 
 """Drone tracking module with visual servoing for object following."""
 
+from collections.abc import Callable
 import json
 import threading
 import time
@@ -26,8 +27,8 @@ from numpy.typing import NDArray
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import In, Out
-from dimos.models.qwen.video_query import get_bbox_from_qwen_frame
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.std_msgs.String import String
@@ -43,6 +44,14 @@ logger = setup_logger()
 INDOOR_PID_PARAMS: PIDParams = (0.001, 0.0, 0.0001, (-1.0, 1.0), None, 30)
 OUTDOOR_PID_PARAMS: PIDParams = (0.05, 0.0, 0.0003, (-5.0, 5.0), None, 10)
 INDOOR_MAX_VELOCITY = 1.0  # m/s safety cap for indoor mode
+
+
+def _object_detector() -> Callable[..., Any]:
+    # Not at the top of the file: the model is an optional package.
+    with name_missing_package("DroneTrackingModule"):
+        from dimos.models.qwen.video_query import get_bbox_from_qwen_frame
+
+    return get_bbox_from_qwen_frame
 
 
 class DroneTrackingModule(Module):
@@ -117,6 +126,11 @@ class DroneTrackingModule(Module):
             data: np.ndarray[Any, np.dtype[Any]] = self._latest_frame.data
             return data
 
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        # Fail before anything is deployed, not at the first object to track.
+        _object_detector()
+
     @rpc
     def start(self) -> None:
         """Start the tracking module and subscribe to video input."""
@@ -162,7 +176,7 @@ class DroneTrackingModule(Module):
         try:
             # Detect object with Qwen
             logger.info("Detecting object with Qwen...")
-            bbox = get_bbox_from_qwen_frame(frame, object_name)
+            bbox = _object_detector()(frame, object_name)
 
             if bbox is None:
                 msg = f"No object detected{' for: ' + object_name if object_name else ''}"
