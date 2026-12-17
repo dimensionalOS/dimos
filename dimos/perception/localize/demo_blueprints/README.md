@@ -132,6 +132,7 @@ watching labels on a schedule, narrowing a position and per-call params.
 
 `state()` says ready or not, and what the module is doing if not. Until it
 says ready, `localize` tells you which stage it is in instead of answering.
+When the models cannot load, both say why, and waiting does not help.
 
 `localize(objects, start, duration, params)`.
 

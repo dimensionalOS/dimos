@@ -116,6 +116,30 @@ def test_stop_after_start_releases_resources_once(localizer, mocker):
     assert not localizer._thread.is_alive()
 
 
+def test_skills_name_the_package_of_a_model_that_is_missing(mocker, monkeypatch, uninstall):
+    embedder = mocker.Mock()
+    monkeypatch.setitem(dandetect.EMBEDDERS, "siglip", Option(lambda: embedder))
+    uninstall("dimos-models", "dimos.perception.detection.detectors.owlv2")
+    module = PerceptionLocalize()
+    for name in ("tf", "color_image", "depth_image", "lidar", "camera_info"):
+        mocker.patch.object(getattr(module, name), "subscribe", return_value=mocker.Mock())
+
+    module.start()
+    try:
+        wait_until(lambda: module.state().startswith("failed"), timeout=10.0)
+        answers = [
+            module.state(),
+            module.localize("box"),
+            module.localize("box", recording="recording.db"),
+        ]
+    finally:
+        module.stop()
+
+    for answer in answers:
+        assert answer.endswith("the OWLv2 detector needs dimos-models: pip install dimos-models")
+    embedder.stop.assert_called_once_with()
+
+
 class _SameEmbedder:
     def embed(self, *images: Image) -> Embedding | list[Embedding]:
         vecs = [Embedding(np.array([1.0, 0.0], dtype=np.float32)) for _ in images]
