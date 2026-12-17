@@ -381,6 +381,7 @@ class _Pilot:
             raise TypeError("Expected the SONIC/Dex1 control task")
         feedback = PackingFeedback(site, register_heights=register_heights)
         task.bind_packing(PackingActions(policy, selected, feedback))
+        task.arm()
         self.task = task
         self.io = io
         self.feedback = feedback
@@ -424,6 +425,9 @@ class _Pilot:
             and task.execution.program.phase == "carry"
         ):
             routine.cancel()
+        # A stepped simulation has no wall-time interval between samples.
+        # Complete the previous inference before advancing the policy clock.
+        task._policy.wait_for_planner()
         command = io.tick()
         if task.fault_reason or command is None:
             if routine.run_id:

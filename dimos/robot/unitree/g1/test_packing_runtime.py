@@ -26,15 +26,20 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.control.connection_source import ConnectionSource
 from dimos.control.holosoma.root_pose import ImuHistory
+from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import SonicControlState
+from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask, create_task
 from dimos.core.coordination.blueprints import ChoiceResolutionError
 from dimos.core.transport import ZenohTransport, pZenohTransport
+from dimos.mapping.relocalization.position_icp import PositionFix, PositionICP
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1 import packing_coordinator as runtime
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram
 from dimos.robot.unitree.g1.packing_actions import PackingActions
@@ -50,7 +55,9 @@ from dimos.robot.unitree.g1.packing_sensors import (
     _joints,
     _register_worktops,
 )
+from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry
 from dimos.robot.unitree.g1.test_packing import (
+    DELIVER,
     LOAD,
     POLICY,
     RECOVER,
@@ -84,6 +91,7 @@ def test_surveyed_packing_uses_measured_inputs_and_one_policy_owner(recording: s
     assert "main/pointlio" not in atoms
     (task,) = atoms[CONTROL].kwargs["tasks"]
     assert task.type == "g1_sonic_wbc_dex1"
+    assert not task.params["auto_arm"]
     assert task.name == "sonic" and task.params["simulation"]
     assert task.params["webxr_enabled"] and "variant" not in task.params
     assert atoms[CONTROL].kwargs["feedback_clock"] == "g1"
@@ -488,3 +496,106 @@ def test_registration_does_not_retry_rejected_geometry() -> None:
     assert _register_worktops(feedback, 1.48, 1.59, fresh) is feedback
     with pytest.raises(ValueError, match="Too little registered"):
         feedback.stock(2.0, "ready")
+
+
+@pytest.fixture
+def packing_task(coordinator: G1PackingCoordinator) -> SonicPackingTask:
+    (config,) = coordinator.config.tasks
+    connections = {
+        spec.source: ConnectionSource(
+            spec,
+            ["motor_command"] if spec.source == "g1" else ["position_command"],
+            ["joint_state", "imu"] if spec.source == "g1" else ["joint_state"],
+            coordinator.config.reading_timeout_s,
+        )
+        for spec in coordinator.config.connections
+    }
+    return create_task(config, connections)
+
+
+def test_unarmed_packing_does_not_release_simulated_body(packing_task: SonicPackingTask) -> None:
+    task = packing_task
+    task._active = task._state_seen = True
+    task._control_state = SonicControlState.UNARMED
+    assert not task.can_command()
+    task._control_state = SonicControlState.INITIALIZING
+    assert task.can_command()
+    task._control_state = SonicControlState.CONTROL
+    assert task.can_command()
+    task.latch_fault("test stop")
+    assert not task.can_command()
+
+
+def test_new_synchronized_scan_after_lost_packets_recovers_registration() -> None:
+    survey = Mock(spec=PositionICP)
+    survey.locate.side_effect = lambda points, seed: PositionFix(seed, 100.0, 0.001)
+    tracking = SurveyOdometry(survey, SITE.frame, np.eye(4), "floor", registered=True)
+
+    def observe(stamp: float) -> float:
+        joints = JointState(ts=stamp, name=list(G1_JOINT_NAMES), position=[0.0] * 29)
+        imu = Imu(ts=stamp, frame_id="pelvis", orientation=Quaternion(0, 0, 0, 1))
+        return tracking.observe(stamp, np.zeros((128, 3)), joints, imu).root.ts
+
+    assert observe(10.0) == 10.0
+    assert observe(10.2) == 10.2
+    with pytest.raises(ValueError, match="out-of-order"):
+        observe(10.2)
+    assert observe(10.24) == 10.24
+    assert survey.locate.call_count == 3
+
+
+def test_home_preserves_jaw_targets_and_never_steers(
+    packing_task: SonicPackingTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = packing_task
+    feedback = PackingFeedback(SITE)
+    actions = PackingActions(POLICY, "1" * 64, feedback)
+    task.bind_packing(actions)
+    feedback.hands(10.0, motor(10.0, "left", 3.34, 0), motor(10.0, "right", 3.34, 0))
+    pose = standing()
+    pose.positions[1, 0] += 0.052
+    monkeypatch.setattr(task, "_pose", lambda: pose)
+    monkeypatch.setattr(task, "_pipeline", Mock())
+    program = actions.prepare_home(10.01, pose, pose, standing(), 0.25, 1.0)
+    task.execution = ProgramExecution(program, "workspace", 10.01, actions.digest)
+    actions.start_home(task.execution)
+    for hand in task.grippers:
+        hand.opening = 0.58
+    task._advance(10.02)
+    assert [hand.opening for hand in task.grippers] == [0.58, 0.58]
+    np.testing.assert_array_equal(task.drive, np.zeros(3))
+
+
+def test_home_after_a_failed_rim_grasp_uses_new_views_for_delivery() -> None:
+    feedback = PackingFeedback(SITE)
+    actions = PackingActions(POLICY, "1" * 64, feedback)
+    for stamp in (10, 10.12):
+        feedback.count(stamp, observed(stamp, full=True))
+    previous = actions.context(10.13, None, standing())
+    original = actions.prepare(DELIVER, 10.13, standing())
+    assert isinstance(original, PackingProgram)
+    original.index = next(
+        i for i, stage in enumerate(original.stages) if stage.name == "tote_lower"
+    )
+    actions.execution = ProgramExecution(original, "workspace", 10.13, actions.digest)
+    actions.execution.cancel("Unable to grasp the rim", 10.14)
+    feedback.hands(10.16, motor(10.16, "left", 3.34, 0), motor(10.16, "right", 3.34, 0))
+    home = actions.prepare_home(10.17, standing(), standing(), standing(), 0.25, 1.0)
+    run = ProgramExecution(home, "workspace", 10.17, actions.digest)
+    actions.start_home(run)
+    assert _view_phase(actions) is None
+    run.state = "completed"
+    run.finished_at = 10.20
+    assert _view_phase(actions) == "start"
+    assert actions.current and actions.current.state == "failed"
+    with pytest.raises(ValueError, match="views"):
+        actions.prepare(DELIVER, 10.21, standing())
+    for stamp in (10.22, 10.34):
+        feedback.count(stamp, observed(stamp, full=True))
+    feedback.hands(10.35, motor(10.35, "left", 3.34, 0), motor(10.35, "right", 3.34, 0))
+    menu = actions.context(10.36, None, standing())
+    assert menu.state == "loaded"
+    with pytest.raises(ValueError, match="expired"):
+        menu.resolve(DELIVER, previous.revision)
+    menu.resolve(DELIVER, menu.revision)
+    assert actions.prepare(DELIVER, 10.36, standing()) is not original

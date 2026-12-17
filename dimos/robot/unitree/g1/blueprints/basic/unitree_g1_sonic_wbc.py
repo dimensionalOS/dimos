@@ -728,7 +728,7 @@ def _robot(
                             "simulation": simulation,
                             "cpu_simulation": simulation and platform.system() == "Darwin",
                             "tick_rate": 50.0,
-                            "auto_arm": simulation,
+                            "auto_arm": simulation and not packing,
                             "auto_dry_run": not simulation,
                             "default_ramp_seconds": 0.0 if simulation else 3.0,
                             "webxr_enabled": True,
@@ -864,6 +864,7 @@ def _robot(
             assert spawn is not None
             robot = autoconnect(
                 scene.blueprint(
+                    **({"contact_profile": "logistics"} if packing else {}),
                     object_pose_rate_hz=25 if packing or (kitchen_actions and not workspace) else 0,
                     **(
                         {
