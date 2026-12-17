@@ -82,3 +82,14 @@ def test_degenerate_survey_fails_early() -> None:
         PositionICP(np.zeros((500, 3)))
     with pytest.raises(ValueError, match="finite"):
         PositionICP(np.full((4, 3), np.nan))
+
+
+def test_walking_survey_recovers_normal_constraints_from_noisy_planes() -> None:
+    points = corner()
+    rng = np.random.default_rng(128)
+    # A fused map has significantly more scatter than one static scan.
+    tracker = PositionICP(points + rng.normal(0.0, 0.016, points.shape))
+    sensor = np.array([0.11, 0.07, 1.2])
+    rays = points[::5] - sensor
+    fix = tracker.locate(rays, sensor + np.array([-0.015, 0.011, -0.009]))
+    np.testing.assert_allclose(fix.position, sensor, atol=0.005)

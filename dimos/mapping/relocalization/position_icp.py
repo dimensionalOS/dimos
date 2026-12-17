@@ -52,8 +52,16 @@ class PositionICP:
         centers = neighborhood.mean(axis=1)
         offsets = neighborhood - centers[:, None, :]
         values, axes = np.linalg.eigh(offsets.swapaxes(1, 2) @ offsets / 16)
-        # Discard edges, isolated returns and samples along a single line.
-        planar = (values[:, 0] < 0.006**2) & (values[:, 1] > 0.015**2) & (distance[:, -1] < 0.14)
+        # A fused walking survey has range noise and registration scatter. Use
+        # the normal-to-tangent variance ratio to distinguish a sheet from a
+        # corner, with local thickness bounded by the map cell size. A fixed
+        # 6 mm RMS filter previously discarded most of the real wall returns.
+        planar = (
+            (values[:, 0] < 0.18 * values[:, 1])
+            & (values[:, 0] < (0.038 / 2) ** 2)
+            & (values[:, 1] > 0.015**2)
+            & (distance[:, -1] < 0.16)
+        )
         if planar.sum() < 80:
             raise ValueError("Survey lacks locally planar support")
         self._points = centers[planar]

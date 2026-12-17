@@ -113,8 +113,10 @@ class SurveyOdometry:
             or not imu.frame_id
         ):
             raise ValueError("Lidar, joint and pelvis readings must be synchronized")
-        if self._previous and not 0 < stamp - self._previous[0] <= 0.12:
-            raise ValueError("Stale or out-of-order survey update")
+        # A lost scan does not make the next synchronized triplet stale.
+        # Registration against the map validates this capture independently.
+        if self._previous and stamp <= self._previous[0]:
+            raise ValueError("Repeated or out-of-order survey update")
         if len(set(joints.name)) != len(joints.name) or not set(G1_JOINT_NAMES).issubset(
             joints.name
         ):
@@ -154,11 +156,17 @@ class SurveyOdometry:
         sensor = torso * self._attitude
         waist = orientation.apply(local.positions[1])
         offset = waist + torso.apply(self._offset)
-        seed = (
-            self._previous[2]
-            if self._previous
-            else self._frame.origin + np.array([0, 0, 0.79]) + offset
-        )
+        # Predict sensor motion before matching the next scan. Reusing the
+        # previous lidar origin loses the basin of the local registration
+        # when both the stance and the torso move. Between two captures the
+        # lower ankle provides the shorter kinematic chain to the floor.
+        feet = orientation.apply(local.positions[2:4])
+        if self._previous is None:
+            seed = self._frame.origin + np.array([0, 0, 0.79]) + offset
+        else:
+            _, origin, previous_feet = self._previous
+            support = int(np.argmin(feet[:, 2] + previous_feet[:, 2]))
+            seed = origin + (previous_feet[support] - feet[support]) + offset
         # The four beams arrive interleaved. At 25 Hz keep half the 8000 rays.
         fix = self._survey.locate(sensor.apply(cloud[::2]), seed)
         pelvis = fix.position - offset
@@ -169,7 +177,7 @@ class SurveyOdometry:
                 raise ValueError("Registered pelvis jumped between scans")
             self._velocity = 0.2 * self._velocity + 0.8 * speed
         self._yaw = heading
-        self._previous = stamp, pelvis, fix.position.copy()
+        self._previous = stamp, pelvis, feet
         inv = self._frame.rotation.inv()
         odometry = Odometry(
             ts=stamp,
