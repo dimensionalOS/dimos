@@ -578,6 +578,22 @@ def last_error(output: str) -> str:
     return cause
 
 
+def open_run_log_dir(pid: int) -> Path | None:
+    """The run folder whose main.jsonl the launched dimos (or a child of it) has open, before the run registers."""
+    try:
+        process = psutil.Process(pid)
+        processes = [process, *process.children(recursive=True)]
+    except psutil.Error:
+        return None
+    for each in processes:
+        with suppress(psutil.Error):
+            for opened in each.open_files():
+                path = Path(opened.path)
+                if path.name == "main.jsonl":
+                    return path.parent
+    return None
+
+
 def current_launch() -> dict[str, Any] | None:
     """The gateway's last launch; its runId is the run registry's, known once the run registers."""
     record = _record()
@@ -590,6 +606,10 @@ def current_launch() -> dict[str, Any] | None:
         record.update(run_id=str(entry["run_id"]), log_dir=entry.get("log_dir"), ever_ran=True)
         _save(record)
     running = is_launched_process(record)
+    if running and not record.get("run_id") and (log_dir := open_run_log_dir(pid)) is not None:
+        # the run registers only once every module started: its log is readable from its first line, and kept if it fails
+        record.update(run_id=log_dir.name, log_dir=str(log_dir))
+        _save(record)
     stopping = bool(record.get("stopping"))
     if running and (stopping or (record.get("ever_ran") and not entry)):
         phase = "stopping"

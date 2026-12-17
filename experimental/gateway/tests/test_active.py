@@ -1067,3 +1067,23 @@ def test_known_names_are_the_listing_plus_the_registry_of_a_fresh_scan(
     scanned(state, monkeypatch)
     # lidar's import timed out in the scan, and is still a name
     assert active_routes.known_names(state) == {"demo", "cam", "lidar"}
+
+
+def test_a_starting_launch_knows_its_log_folder_from_the_file_it_has_open(tmp_path: Path) -> None:
+    run_dir = tmp_path / "20260101-120000-abcd-demo"
+    run_dir.mkdir()
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            f"f = open({str(run_dir / 'main.jsonl')!r}, 'a'); import time; time.sleep(30)",
+        ]
+    )
+    try:
+        while not (run_dir / "main.jsonl").exists():
+            time.sleep(0.01)
+        found = launches.open_run_log_dir(holder.pid)
+        assert found is not None and found.resolve() == run_dir.resolve()
+    finally:
+        holder.kill()
+        holder.wait()
