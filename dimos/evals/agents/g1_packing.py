@@ -30,6 +30,11 @@ from dimos.agents.skills.contextual import ContextualSkills
 from dimos.autoresearch.artifact import digest
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.policy_record import PolicyCommandRecord
+from dimos.control.tasks.g1_anchor_task.packing import AnchorPackingTask
+from dimos.control.tasks.g1_anchor_task.profile import (
+    MODEL_FILES as ANCHOR_FILES,
+    anchor_packing_task,
+)
 from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask
 from dimos.core.coordination.blueprints import BlueprintAtom
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
@@ -376,8 +381,9 @@ class _Pilot:
         backend: MujocoBackend | None,
         *,
         register_heights: bool = False,
+        anchor_runtime: Path | None = None,
     ) -> None:
-        policy, _ = stack.enter_context(open_packing_candidate(path))
+        policy, _ = stack.enter_context(open_packing_candidate(path, anchor_runtime=anchor_runtime))
         # SteppedG1 ticks once for each 20 ms plant interval. The live
         # coordinator counts ten input pairs per tick instead.
         params = dict(control.kwargs, feedback_clock=None, feedback_decimation=1)
@@ -385,17 +391,21 @@ class _Pilot:
         # bundle above. Use the same base coordinator without binding it twice.
         if not issubclass(control.module, G1Dex1MotorCoordinator):
             raise TypeError("This routine requires a pair of Dex1 grippers")
+        if anchor_runtime is not None:
+            params["tasks"] = [anchor_packing_task(anchor_runtime)]
         controller = G1Dex1MotorCoordinator(**params)
         io = SteppedG1(stack, backend, controller)
         stack.enter_context(patch("time.time", io.seconds))
         if backend is not None:
             backend.wall_origin_ns = round(io.stamp * 1e9)
-        task = controller.get_task("sonic")
-        if not isinstance(task, SonicPackingTask):
-            raise TypeError("Expected the SONIC/Dex1 control task")
+        task = controller.get_task(params["tasks"][0].name)
+        if not isinstance(task, (SonicPackingTask, AnchorPackingTask)):
+            raise TypeError("Expected a packing control task with both Dex1 hands")
         feedback = PackingFeedback(site, register_heights=register_heights)
         task.bind_packing(PackingActions(policy, selected, feedback))
         task.arm()
+        if isinstance(task, AnchorPackingTask):
+            task.activate()
         self.task = task
         self.io = io
         self.feedback = feedback
@@ -441,7 +451,8 @@ class _Pilot:
             routine.cancel()
         # A stepped simulation has no wall-time interval between samples.
         # Complete the previous inference before advancing the policy clock.
-        task._policy.wait_for_planner()
+        if isinstance(task, SonicPackingTask):
+            task._policy.wait_for_planner()
         command = io.tick()
         if task.fault_reason or command is None:
             if routine.run_id:
@@ -450,7 +461,7 @@ class _Pilot:
         return command
 
     def reference(self) -> dict[str, Any]:
-        """Capture the measured state, requested task pose, and actual SONIC inputs.
+        """Capture the measured state, requested task pose, and actual controller inputs.
 
         Values are in the calibrated task odometry frame. Slot ordering comes from
         the model. The six measured body poses are inferred from the sensors.
@@ -475,13 +486,19 @@ class _Pilot:
             trace.update(
                 mode=reference.mode,
                 offsets=(0,),
-                sonic_wire17=task.wire.copy(),
                 planner_command=task.drive.copy(),
                 target_m=reference.positions.copy(),
                 target_wxyz=reference.orientations.copy(),
                 measured_m=measured.positions.copy(),
                 measured_wxyz=measured.orientations.copy(),
             )
+            if isinstance(task, SonicPackingTask):
+                trace["sonic_wire17"] = task.wire.copy()
+            elif task.motion is not None:
+                trace.update(
+                    anchor_window_m=task.motion.positions.copy(),
+                    anchor_window_wxyz=task.motion.orientations.copy(),
+                )
         return trace
 
     def result(self, tick: int) -> dict[str, Any] | None:
@@ -501,6 +518,7 @@ class _Pilot:
 
 class PackingSubjectConfig(SubjectConfig):
     candidate: Path | None = None
+    anchor_runtime: Path | None = None
 
 
 class PackingSubject(EvalSubject):
@@ -539,8 +557,13 @@ class PackingSubject(EvalSubject):
                 env.plant.control,
                 env.plant.backend,
                 register_heights=env.settings.register_heights,
+                anchor_runtime=self.config.anchor_runtime,
             )
-            env.initialize(pilot.task.default_q, self._selected)
+            env.initialize(
+                pilot.task.default_q,
+                self._selected,
+                anchor=isinstance(pilot.task, AnchorPackingTask),
+            )
             sensors = _Sensors(stack, env, pilot.feedback)
             controller = pilot.io.coordinator
             if env.settings.record_cameras and env.settings.record_scans:
@@ -557,6 +580,7 @@ class PackingSubject(EvalSubject):
                         "lidar": sensors.lidar_mount,
                         "site": pilot.feedback.site.model_dump(mode="json"),
                         "heading": env.settings.heading,
+                        "plant": env.settings.plant,
                         "register_heights": env.settings.register_heights,
                         "candidate": self._selected,
                         "pose_delay_ticks": env.settings.pose_delay_ticks,
@@ -576,21 +600,28 @@ class PackingSubject(EvalSubject):
             # Record the policy and files actually opened by the running task.
             # Timing in the stepped subject comes from the unpatched ns clock.
             state = pilot.task.status()
+            if isinstance(pilot.task, AnchorPackingTask):
+                paths = tuple(
+                    pilot.task.runtime / file
+                    for file in (*ANCHOR_FILES, "anchor-planner", "anchor-offline-policy")
+                )
+            else:
+                paths = (
+                    pilot.task.config.encoder_onnx,
+                    pilot.task.config.decoder_onnx,
+                    pilot.task.config.planner_onnx,
+                )
             evidence["controller"] = {
                 "task": type(pilot.task).__qualname__,
                 "module": type(pilot.task).__module__,
                 "native_holosoma": "holosoma_inference" in sys.modules,
-                "models": {
-                    str(path): digest(path)
-                    for path in (
-                        pilot.task.config.encoder_onnx,
-                        pilot.task.config.decoder_onnx,
-                        pilot.task.config.planner_onnx,
-                    )
-                },
+                "models": {str(path): digest(path) for path in paths},
                 **{
                     name: state.get(name)
                     for name in (
+                        "policy",
+                        "replans",
+                        "reference",
                         "sonic_pipeline",
                         "command_interface",
                         "gain_owner",
@@ -711,7 +742,12 @@ def _restore_clock(stamp: float, *messages: JointState | Imu | Image | PointClou
 
 
 def replay_sensors(
-    store: Store, candidate: Path, survey: Path, *, expected_failure: str | None = None
+    store: Store,
+    candidate: Path,
+    survey: Path,
+    *,
+    expected_failure: str | None = None,
+    anchor_runtime: Path | None = None,
 ) -> dict[str, Any]:
     """Run the exact installed pilot from raw sensors, with no simulation or command sink.
 
@@ -766,9 +802,10 @@ def replay_sensors(
             candidate,
             selected,
             folder,
-            surveyed_assembly()[1],
+            surveyed_assembly(plant=config.get("plant", "standard"))[1],
             None,
             register_heights=config.get("register_heights", False),
+            anchor_runtime=anchor_runtime,
         )
         io = pilot.io
         delivery = _Delivery(

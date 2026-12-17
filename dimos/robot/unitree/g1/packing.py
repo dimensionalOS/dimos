@@ -219,7 +219,7 @@ class PackingCandidate(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     version: Literal[1] = 1
-    variant: Literal["sonic_v1_1"] = "sonic_v1_1"
+    variant: Literal["sonic_v1_1", "anchor_1_release_v0"] = "sonic_v1_1"
     name: str = Field(min_length=1, max_length=80)
     hypothesis: str = Field(min_length=1, max_length=512)
     walk: OpposingTables

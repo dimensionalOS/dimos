@@ -34,6 +34,7 @@ from typing_extensions import Self
 
 from dimos.control.policy_record import PolicyCommandRecord
 from dimos.control.sonic.sonic_pipeline import SONIC_KD, SONIC_KP
+from dimos.control.tasks.g1_anchor_task.profile import PD_GAINS_SHA256
 from dimos.evals.environments.lib.g1_effort import pd_demand
 from dimos.evals.environments.lib.g1_plant import DEX1_PADS
 from dimos.evals.environments.lib.gait import (
@@ -689,6 +690,8 @@ def verify_drives(
     frames: Sequence[dict[str, Any]],
     commands: Sequence[MotorCommandArray],
     records: Sequence[PolicyCommandRecord],
+    *,
+    anchor: bool = False,
 ) -> None:
     """Bind the executed drives to the named policy and the issued finger targets.
 
@@ -698,6 +701,13 @@ def verify_drives(
     """
     if not frames or len(frames) != len(commands) or len(frames) != len(records):
         raise ValueError("Incomplete motor command and policy attribution")
+    if anchor:
+        kp, kd = commands[0].kp, commands[0].kd
+        gains = np.asarray([kp, kd], dtype="<f4")
+        if gains.shape != (2, 29) or hashlib.sha256(gains.tobytes()).hexdigest() != PD_GAINS_SHA256:
+            raise ValueError("Anchor command gains differ from the release")
+    else:
+        kp, kd = SONIC_KP, SONIC_KD
     for number, (cmd, provenance) in enumerate(zip(commands, records, strict=True), 1):
         if (
             abs(cmd.timestamp - provenance.ts) > 1e-6
@@ -706,11 +716,11 @@ def verify_drives(
             or provenance.session != records[0].session
             or provenance.epoch != records[0].epoch
             or provenance.robot != "g1"
-            or provenance.policy_type != "g1_sonic_wbc_dex1"
-            or provenance.variant is not None
-            or provenance.task != "sonic"
-            or not np.allclose(cmd.kp, SONIC_KP, rtol=1e-6, atol=1e-6)
-            or not np.allclose(cmd.kd, SONIC_KD, rtol=1e-6, atol=1e-6)
+            or provenance.policy_type != ("g1_anchor_dex1" if anchor else "g1_sonic_wbc_dex1")
+            or provenance.variant != ("anchor_1_release_v0" if anchor else None)
+            or provenance.task != ("anchor" if anchor else "sonic")
+            or not np.allclose(cmd.kp, kp, rtol=1e-6, atol=1e-6)
+            or not np.allclose(cmd.kd, kd, rtol=1e-6, atol=1e-6)
         ):
             raise ValueError(f"Unattributed or replaced motor command at tick {number - 1}")
     keys = {"left_dex1/finger_1/position", "right_dex1/finger_1/position"}

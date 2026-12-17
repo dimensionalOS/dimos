@@ -89,6 +89,7 @@ class PackingConfig(EnvironmentConfig):
 
     output_root: Path = STATE_DIR / "evals" / "packing"
     agent_artifacts: tuple[str, ...] = ("manifest", "metrics", "model", "initial", "recording")
+    plant: Literal["standard", "model15"] = "standard"
     site: PackingSite
     bodies: PackingBodies
     scene: Path
@@ -323,7 +324,9 @@ class PackingRun(RunningEnvironment):
     settings: PackingConfig
     audit: PackingAudit
 
-    def initialize(self, standing: np.ndarray[Any, Any], candidate_sha256: str) -> None:
+    def initialize(
+        self, standing: np.ndarray[Any, Any], candidate_sha256: str, *, anchor: bool = False
+    ) -> None:
         """Finish reset before the first measurement. Record the full integrator state once."""
         model, data = self.plant.backend.model, self.plant.backend.data
         joints = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
@@ -345,6 +348,7 @@ class PackingRun(RunningEnvironment):
             "config": self.settings.model_dump(mode="json"),
             "velocity_bounds": velocity_command_bounds(self.plant.control).tolist(),
             "candidate_sha256": candidate_sha256,
+            "controller": "anchor_1_release_v0" if anchor else "sonic_v1_1",
             "initial_sha256": digest(self.artifacts["initial"]),
             "versions": {
                 k: version(k) for k in ("dimos", "mujoco", "onnxruntime", "numpy", "scipy")
@@ -384,7 +388,7 @@ class PackingEnvironment(Environment):
             raise ValueError("Packing cannot launch live modules or MCP")
         cfg = self.config
         room = reviewed_usd(cfg.scene, cfg.site.scene_sha256)
-        plant = surveyed_plant(self._resources, SimSceneConfig(usd=room))
+        plant = surveyed_plant(self._resources, SimSceneConfig(usd=room), plant=cfg.plant)
         _stage(plant, cfg)
         cfg.output_root.mkdir(exist_ok=True, parents=True)
         directory = Path(tempfile.mkdtemp(prefix="packing-", dir=cfg.output_root))
@@ -412,7 +416,7 @@ class PackingEnvironment(Environment):
 
 
 def _check_reference(
-    trace: dict[str, Any], phase: str, stamp: float, *, failed: bool = False
+    trace: dict[str, Any], phase: str, stamp: float, *, failed: bool = False, anchor: bool = False
 ) -> None:
     """Check time, tracking mode and dimensions independently of the command stream."""
     capture = trace.get("root_ts")
@@ -429,10 +433,23 @@ def _check_reference(
         return
     if mode not in ("three_point", "five_point") or (phase == "carry" and mode != "five_point"):
         raise ValueError("Missing or incompatible sparse tracking mode")
-    for field, size in (("sonic_wire17", 17), ("planner_command", 3)):
-        vector = np.asarray(trace.get(field))
-        if vector.shape != (size,) or not np.isfinite(vector).all():
-            raise ValueError(f"Missing SONIC input: {field}")
+    if anchor:
+        window = np.asarray(trace.get("anchor_window_m"))
+        rotations = np.asarray(trace.get("anchor_window_wxyz"))
+        if (
+            window.shape != (5, 5, 3)
+            or rotations.shape != (5, 5, 4)
+            or not np.isfinite(window).all()
+            or not np.allclose(np.linalg.norm(rotations, axis=-1), 1.0, atol=1e-3)
+        ):
+            raise ValueError("Invalid Anchor five-frame window")
+    else:
+        wire = np.asarray(trace.get("sonic_wire17"))
+        if wire.shape != (17,) or not np.isfinite(wire).all():
+            raise ValueError("Missing SONIC input: sonic_wire17")
+    drive = np.asarray(trace.get("planner_command"))
+    if drive.shape != (3,) or not np.isfinite(drive).all():
+        raise ValueError("Missing planner_command")
     offsets = trace.get("offsets", ())
     if not offsets or offsets[0] != 0 or any(b <= a for a, b in pairwise(offsets)):
         raise ValueError("Invalid tracking horizon")
@@ -463,6 +480,7 @@ def replay_packing(outcome: Outcome) -> dict[str, Any]:
             "Plant, initial state, grader or MuJoCo version differs from the recorded episode"
         )
     cfg = PackingConfig.model_validate(manifest["config"])
+    anchor = manifest["controller"] == "anchor_1_release_v0"
     report = json.loads(files["metrics"].read_bytes())
     with recording(outcome) as store:
         frames = [row.data for row in store.streams["poses"]]
@@ -476,11 +494,13 @@ def replay_packing(outcome: Outcome) -> dict[str, Any]:
         for ref, frame, command in zip(store.streams["reference"], frames, commands, strict=True):
             if abs(ref.ts - command.timestamp) > 1e-6:
                 raise ValueError("Reference timestamps differ from command timestamps")
-            _check_reference(ref.data, frame["phase"], ref.ts, failed=bool(report["failure"]))
+            _check_reference(
+                ref.data, frame["phase"], ref.ts, failed=bool(report["failure"]), anchor=anchor
+            )
     if requests != [row["fingers"] for row in frames]:
         raise ValueError("Gripper requests differ from the recorded drives")
     model = mujoco.MjModel.from_binary_path(str(files["model"]))
-    verify_drives(model, frames, commands, attribution)
+    verify_drives(model, frames, commands, attribution, anchor=anchor)
     result = replay(
         model,
         cfg.bodies,
