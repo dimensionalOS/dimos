@@ -234,7 +234,10 @@ class NativeModuleConfig(ModuleConfig):
 
     def require_nix(self) -> None:
         """Say where native binaries come from when Nix has to build this one and is missing."""
-        if (self.build_command or "").split()[:1] == ["nix"] and shutil.which("nix") is None:
+        if (self.build_command or "").split()[:1] != ["nix"]:
+            return
+        # The build runs with extra_env, so look where it finds its programs.
+        if shutil.which("nix", path=self.extra_env.get("PATH")) is None:
             raise FileNotFoundError(
                 f"Native module '{Path(self.executable).name}' has no binary here, and Nix, "
                 "which builds it, is not installed. The dimos packages hold no native binaries. "
