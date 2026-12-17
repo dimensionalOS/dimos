@@ -83,7 +83,8 @@ _HELD_KEYS_BYTES = 96
 _EVIOCGKEY = (2 << 30) | (_HELD_KEYS_BYTES << 16) | (ord("E") << 8) | 0x18
 _RESCAN_PERIOD_S = 1.0
 _DEVICES_FILE = Path("/proc/bus/input/devices")
-_PAIR_SCRIPT = "packages/dimos-hardware/python/dimos/hardware/controllers/joycon/pair_joycon.sh"
+# Next to this file in a checkout and in an installed wheel.
+PAIR_SCRIPT = Path(__file__).with_name("pair_joycon.sh")
 
 # The keys held on each Joy-Con, or None for one that is not connected.
 Pressed = Mapping[JoyConSide, frozenset[int] | None]
@@ -239,7 +240,7 @@ class _JoyConDevices:
                         "Joy-Con %s is not connected. Press any button on it; if it was never "
                         "paired with this computer, run: %s %s",
                         side,
-                        _PAIR_SCRIPT,
+                        PAIR_SCRIPT,
                         side[0].upper(),
                     )
                 continue

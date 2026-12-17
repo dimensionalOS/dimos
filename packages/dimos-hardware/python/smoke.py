@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import sys
 
+from dimos.hardware.controllers.joycon.joycon_module import PAIR_SCRIPT
 from dimos.hardware.sensors.lidar.livox.module import Mid360
 from dimos.robot.get_all_blueprints import get_blueprint_by_name
 
@@ -47,3 +48,7 @@ if __name__ == "__main__":
     error = start_error(Mid360(lidar_ip="192.0.2.1"))
     print(error)
     assert "mid360_native" in error and "AppImage" in error
+
+    # The warning about an unpaired Joy-Con tells the user to run this script.
+    print(PAIR_SCRIPT)
+    assert os.access(PAIR_SCRIPT, os.X_OK)
