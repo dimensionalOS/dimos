@@ -16,6 +16,7 @@
 
 import argparse
 import ast
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -52,16 +53,17 @@ def runtime_imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
             yield from runtime_imports(child)
 
 
-def crossings(files: list[tuple[Path, Path]], package: str | None = None) -> set[str]:
-    """Each crossing as `<file> -> <module>`. `files` is what `python_files` returns."""
+def package_imports(files: list[tuple[Path, Path]]) -> Iterator[tuple[Path, str, str, str]]:
+    """Each import of a module that a package owns: the file, its owner, the module, its owner.
+
+    `files` is what `python_files` returns. The file comes as its path as imported.
+    """
     modules = {module_name(name) for _, name in files}
     modules.update(".".join(parent.parts) for _, name in files for parent in name.parents)
-    allowed = {name: required_packages(name) for name in REQUIRES}
-    result = set()
     for path, name in files:
         module = module_name(name)
         source = owner(module)
-        if source is None or (package and package != source):
+        if source is None:
             continue
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in runtime_imports(tree):
@@ -74,10 +76,42 @@ def crossings(files: list[tuple[Path, Path]], package: str | None = None) -> set
             else:
                 targets = [alias.name for alias in node.names]
             for target in targets:
-                dest = owner(target)
-                if dest and dest not in allowed[source]:
-                    result.add(f"{name.as_posix()} -> {target}")
-    return result
+                if dest := owner(target):
+                    yield name, source, target, dest
+
+
+def crossings(files: list[tuple[Path, Path]], package: str | None = None) -> set[str]:
+    """Each crossing as `<file> -> <module>`."""
+    allowed = {name: required_packages(name) for name in REQUIRES}
+    return {
+        f"{name.as_posix()} -> {target}"
+        for name, source, target, dest in package_imports(files)
+        if dest not in allowed[source] and package in (None, source)
+    }
+
+
+def shared(files: list[tuple[Path, Path]], package: str) -> list[str]:
+    """The modules of a package that other packages import, and from how many files.
+
+    A module that imports only core, and that another package uses as an option, may have to
+    belong to core (rule 3).
+    """
+    users: defaultdict[str, Counter[str]] = defaultdict(Counter)
+    needs: defaultdict[str, set[str]] = defaultdict(set)
+    for name, source, target, dest in set(package_imports(files)):
+        if source == package:
+            needs[module_name(name)].add(dest)
+        elif dest == package:
+            users[target][source] += 1
+    lines = []
+    for module, counts in sorted(users.items(), key=lambda item: (-item[1].total(), item[0])):
+        only_core = " (imports only core)" if needs[module] <= {owner("dimos.core")} else ""
+        importers = [
+            f"{source} {count}" + ("" if package in required_packages(source) else " as an option")
+            for source, count in sorted(counts.items())
+        ]
+        lines.append(f"{module}{only_core}: {', '.join(importers)}")
+    return lines
 
 
 def map_entry(module: str) -> str:
@@ -117,7 +151,11 @@ def main() -> None:
     names = {name.removeprefix("dimos-"): name for name in REQUIRES}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", choices=sorted(names))
-    parser.add_argument("--files", action="store_true", help="list owned files")
+    listing = parser.add_mutually_exclusive_group()
+    listing.add_argument("--files", action="store_true", help="list owned files")
+    listing.add_argument(
+        "--shared", action="store_true", help="list the modules that other packages import"
+    )
     args = parser.parse_args()
     package = names[args.package]
     files = python_files()
@@ -125,6 +163,9 @@ def main() -> None:
         for path, name in files:
             if owner(module_name(name)) == package:
                 print(path.relative_to(DIMOS_PROJECT_ROOT).as_posix())
+    elif args.shared:
+        for line in shared(files, package):
+            print(line)
     else:
         for line in sorted(crossings(files, package)):
             print(line)

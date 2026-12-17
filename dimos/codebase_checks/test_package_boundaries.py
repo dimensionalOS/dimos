@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable
 from pathlib import Path
 from textwrap import dedent
 
@@ -19,10 +20,12 @@ import pytest
 
 from dimos.codebase_checks import package_boundaries
 from dimos.codebase_checks.import_paths import module_name
-from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, misplaced
+from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, misplaced, shared
 from dimos.codebase_checks.sources import python_files
 from dimos.core import packages
 from dimos.core.packages import owner
+
+MakeFiles = Callable[[dict[str, str]], list[tuple[Path, Path]]]
 
 # A small map for the checker's own tests. Core owns one folder inside mapping, and
 # robots reaches mapping and core only through navigation.
@@ -160,18 +163,46 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize("name, source, expected", CASES)
-def test_crossings(
-    name: str, source: str, expected: set[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def make_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MakeFiles:
+    """Write sources to check against the small map. They come as `python_files` returns them."""
     monkeypatch.setattr(packages, "MODULE_OWNERS", OWNERS)
     monkeypatch.setattr(package_boundaries, "REQUIRES", REQUIRES)
-    sources = {name: dedent(source), **dict.fromkeys(EMPTY_MODULES, "")}
-    for file, text in sources.items():
-        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / file).write_text(text)
-    files = [(tmp_path / file, Path(file)) for file in sources]
+
+    def make(sources: dict[str, str]) -> list[tuple[Path, Path]]:
+        for file, text in sources.items():
+            (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / file).write_text(dedent(text))
+        return [(tmp_path / file, Path(file)) for file in sources]
+
+    return make
+
+
+@pytest.mark.parametrize("name, source, expected", CASES)
+def test_crossings(name: str, source: str, expected: set[str], make_files: MakeFiles) -> None:
+    files = make_files({name: source, **dict.fromkeys(EMPTY_MODULES, "")})
     assert crossings(files) == {f"{name} -> {t}" for t in expected}
+
+
+def test_shared(make_files: MakeFiles) -> None:
+    files = make_files(
+        {
+            "dimos/mapping/contract.py": "import dimos.core.module",
+            "dimos/mapping/grid.py": "import dimos.mapping.voxels",
+            "dimos/mapping/voxels.py": "",
+            "dimos/core/module.py": """
+            def draw():
+                import dimos.mapping.contract
+            """,
+            "dimos/navigation/planner.py": "import dimos.mapping.voxels",
+            "dimos/robot/go2.py": "import dimos.mapping.grid, dimos.mapping.voxels",
+        }
+    )
+    assert shared(files, "mapping") == [
+        "dimos.mapping.voxels (imports only core): navigation 1, robots 1",
+        "dimos.mapping.contract (imports only core): core 1 as an option",
+        "dimos.mapping.grid: robots 1",
+    ]
 
 
 @pytest.mark.parametrize(
