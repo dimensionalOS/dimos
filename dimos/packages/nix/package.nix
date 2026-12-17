@@ -96,9 +96,9 @@ let
       # lcm-loader (a messages package's import-time .lcm loader), not in nixpkgs: its wheel from PyPI
       lcmLoader = python.pkgs.buildPythonPackage rec {
         pname = "lcm-loader";
-        version = "0.1.0";
+        version = "0.2.0";
         format = "wheel";
-        src = pkgs.fetchPypi { pname = "lcm_loader"; inherit version format; dist = "py3"; python = "py3"; hash = "sha256-a+kc82lITrXrgjIIMBeCd/Lv130x5yoN3Ee6tuLonNU="; };
+        src = pkgs.fetchPypi { pname = "lcm_loader"; inherit version format; dist = "py3"; python = "py3"; hash = "sha256-cE253qxHxbsz1voAHswmvZIr+kmNlor4RUGOLwrHb8c="; };
       };
       # nixpkgs' python packages, but dimos-* from the sibling flakes, MuJoCo 4 from uv.lock's wheels (nixpkgs' 3.4 is broken on darwin), and dimos left to the environment it is installed into.
       available = python.pkgs

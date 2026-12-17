@@ -8,7 +8,7 @@ version = "0.0.18"
 description = "sim2's LCM messages (world_msgs): the .lcm files, made into Python at import time by lcm-loader"
 requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
 license = "Apache-2.0"
-dependencies = ["lcm-loader>=0.1.0"]
+dependencies = ["lcm-loader>=0.2.0"]
 
 [tool.setuptools]
 include-package-data = false

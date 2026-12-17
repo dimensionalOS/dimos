@@ -456,7 +456,7 @@ tests = [
     "dimos-m20",
     "dimos-sim2",
     # sim2's messages import it (dimos-sim2-messages depends on it); declared here for deptry.
-    "lcm-loader>=0.1.0",
+    "lcm-loader>=0.2.0",
     "dimos-cdrgen==0.1.0",
     "build>=1.2.2",
     # Test runner

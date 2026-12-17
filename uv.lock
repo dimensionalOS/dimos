@@ -3453,7 +3453,7 @@ tests = [
     { name = "langchain", specifier = "==1.2.11" },
     { name = "langchain-core", specifier = "==1.3.3" },
     { name = "langchain-openai", specifier = ">=1,<2" },
-    { name = "lcm-loader", specifier = ">=0.1.0" },
+    { name = "lcm-loader", specifier = ">=0.2.0" },
     { name = "maturin", specifier = ">=1.7" },
     { name = "md-babel-py", specifier = ">=1.4.0" },
     { name = "moondream" },
@@ -3518,7 +3518,7 @@ tests-self-hosted = [
     { name = "langchain-core", specifier = "==1.3.3" },
     { name = "langchain-openai", specifier = ">=1,<2" },
     { name = "lark", specifier = ">=1.1.1" },
-    { name = "lcm-loader", specifier = ">=0.1.0" },
+    { name = "lcm-loader", specifier = ">=0.2.0" },
     { name = "maturin", specifier = ">=1.7" },
     { name = "mcap", specifier = ">=1.2.0" },
     { name = "md-babel-py", specifier = ">=1.4.0" },
@@ -3827,7 +3827,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "lcm-loader", specifier = ">=0.1.0" }]
+requires-dist = [{ name = "lcm-loader", specifier = ">=0.2.0" }]
 
 [[package]]
 name = "dimos-sim2-mujoco"
@@ -6278,11 +6278,11 @@ wheels = [
 
 [[package]]
 name = "lcm-loader"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f3/31/7279bf88d908cb43ea1bf7b42a041bdab8a60d7f8034611b20ef25bfa622/lcm_loader-0.1.0.tar.gz", hash = "sha256:80ca6a1a80a4952fabb0b02c939a8823121e156e1abd37122f35fb11449af5d7", size = 15207, upload-time = "2026-12-17T01:05:48.999Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/ac/774dc3104dc4d9717201b5f260fb06d80fecee98f0efdf3a2eaa8dac2acd/lcm_loader-0.2.0.tar.gz", hash = "sha256:3e941eb891e92bd0fdf3408838097264a4416e68af2011ed201267c22ee8531d", size = 15853, upload-time = "2026-12-17T01:18:43.886Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/ec/7c01d1fe3e5100691d5cc41c7f921a4083128e3bf847d0db222c2b38b9cf/lcm_loader-0.1.0-py3-none-any.whl", hash = "sha256:6be91cf369484eb5eb82320830178277f2efd77d31e72a0ddc47bab6e2e89cd5", size = 17152, upload-time = "2026-12-17T01:05:48.155Z" },
+    { url = "https://files.pythonhosted.org/packages/22/2d/deef239fc60ec039bc3cdc49ed332490d2b1751b1f3e04a86f590729ff58/lcm_loader-0.2.0-py3-none-any.whl", hash = "sha256:704db9deac47c5bb33d6fa001ecc26bd922bfa498d968af845418e2f0ac76fc7", size = 17822, upload-time = "2026-12-17T01:18:42.797Z" },
 ]
 
 [[package]]
