@@ -6,16 +6,16 @@ rig's `RelocalizeConfig` for a better tradeoff between those.
 
     uv run python -m dimos.mapping.relocalization.tune run --samples 12
     uv run python -m dimos.mapping.relocalization.tune run --samples 12 --view
-    uv run --group dev python -m dimos.mapping.relocalization.tune tune --trials 200
-    uv run --group dev python -m dimos.mapping.relocalization.tune verify --study <name>
+    uv run python -m dimos.mapping.relocalization.tune tune --trials 200
+    uv run python -m dimos.mapping.relocalization.tune verify --study <name>
 
 ### Setup, once
 
-`tune` and `verify` need optuna, and everything here needs the rust
-raycaster
+`tune` and `verify` need optuna, the extra `tune` of `dimos-mapping`. Everything here needs
+the rust raycaster
 
-    uv sync --group dev
-    uv run maturin develop --uv -m dimos/mapping/ray_tracing/rust/py/Cargo.toml
+    uv sync --package dimos-mapping --extra tune --inexact
+    uv run maturin develop --uv -m packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py/Cargo.toml
 
 ## Tuning Dataset
 

@@ -69,6 +69,7 @@ mjcf-to-urdf = false
 members = [
     "dimos",
     "dimos-core",
+    "dimos-mapping",
     "dimos-orchestration",
 ]
 constraints = [
@@ -2502,6 +2503,7 @@ dependencies = [
     { name = "cmeel-tinyxml2" },
     { name = "cryptography" },
     { name = "dimos-core" },
+    { name = "dimos-mapping" },
     { name = "dimos-orchestration" },
     { name = "eclipse-zenoh" },
     { name = "filelock" },
@@ -2512,9 +2514,7 @@ dependencies = [
     { name = "keyring" },
     { name = "lazy-loader" },
     { name = "lcm" },
-    { name = "llvmlite" },
     { name = "matplotlib" },
-    { name = "numba" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
@@ -2577,7 +2577,6 @@ all = [
     { name = "einops" },
     { name = "fastapi" },
     { name = "faster-whisper" },
-    { name = "googlemaps" },
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "httpx" },
     { name = "huggingface-hub" },
@@ -2774,7 +2773,6 @@ mapping = [
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
 ]
 misc = [
-    { name = "googlemaps" },
     { name = "ipykernel" },
     { name = "portal" },
 ]
@@ -2949,9 +2947,6 @@ autofix = [
 browser-tests = [
     { name = "playwright" },
 ]
-dev = [
-    { name = "optuna" },
-]
 docs = [
     { name = "mkdocs-awesome-nav", marker = "python_full_version >= '3.11'" },
     { name = "mkdocs-glightbox", marker = "python_full_version >= '3.11'" },
@@ -2968,7 +2963,6 @@ lint = [
     { name = "dimos", extra = ["visualization", "web", "webrtc"] },
     { name = "dimos-cdrgen" },
     { name = "einops" },
-    { name = "googlemaps" },
     { name = "hydra-core" },
     { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -3010,7 +3004,6 @@ project-deps = [
     { name = "chromadb" },
     { name = "dimos", extra = ["visualization", "web", "webrtc"] },
     { name = "einops" },
-    { name = "googlemaps" },
     { name = "hydra-core" },
     { name = "langchain" },
     { name = "langchain-core" },
@@ -3055,7 +3048,6 @@ tests = [
     { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "mapping", "visualization", "web", "webrtc"] },
     { name = "dimos-cdrgen" },
     { name = "einops" },
-    { name = "googlemaps" },
     { name = "hydra-core" },
     { name = "langchain" },
     { name = "langchain-core" },
@@ -3114,7 +3106,6 @@ tests-self-hosted = [
     { name = "dimos-cdrgen" },
     { name = "einops" },
     { name = "empy" },
-    { name = "googlemaps" },
     { name = "hydra-core" },
     { name = "langchain" },
     { name = "langchain-core" },
@@ -3193,6 +3184,7 @@ requires-dist = [
     { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
     { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
     { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
     { name = "dimos-viewer", marker = "extra == 'visualization'", specifier = "==0.32.0a3" },
     { name = "drake", marker = "python_full_version >= '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = ">=1.47.0" },
@@ -3206,7 +3198,6 @@ requires-dist = [
     { name = "filelock" },
     { name = "ftservo-python-sdk", marker = "extra == 'leader-teleop'" },
     { name = "gitpython" },
-    { name = "googlemaps", marker = "extra == 'misc'", specifier = ">=4.10.0" },
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'mapping') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')", specifier = ">=4.3a1.post1" },
     { name = "h5py", marker = "extra == 'learning'" },
     { name = "httpx", marker = "extra == 'agents'", specifier = ">=0.28" },
@@ -3226,7 +3217,6 @@ requires-dist = [
     { name = "lap", marker = "extra == 'yolo'", specifier = ">=0.5.12" },
     { name = "lazy-loader" },
     { name = "lcm" },
-    { name = "llvmlite", specifier = ">=0.42.0" },
     { name = "manifold3d", marker = "extra == 'apriltag'", specifier = ">=2.5.0" },
     { name = "matplotlib" },
     { name = "mcap", marker = "extra == 'learning'", specifier = ">=1.2" },
@@ -3234,7 +3224,6 @@ requires-dist = [
     { name = "mjcf-to-urdf", marker = "extra == 'sim'", specifier = ">=0.1.1" },
     { name = "moondream", marker = "extra == 'perception'" },
     { name = "mujoco", marker = "extra == 'sim'", specifier = ">=3.3.4" },
-    { name = "numba", specifier = ">=0.60.0" },
     { name = "numpy" },
     { name = "ollama", marker = "extra == 'agents'", specifier = ">=0.6.0" },
     { name = "omegaconf", marker = "extra == 'perception'", specifier = ">=2.3.0" },
@@ -3301,7 +3290,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.34.0" },
     { name = "uvloop", marker = "extra == 'web'", specifier = ">=0.21" },
     { name = "viser", extras = ["urdf"], marker = "extra == 'planning'", specifier = ">=1.0.29" },
-    { name = "warp-lang", marker = "extra == 'cuda'", specifier = ">=1.13" },
+    { name = "warp-lang", marker = "extra == 'cuda'" },
     { name = "watchfiles", marker = "extra == 'web'", specifier = ">=1.0" },
     { name = "websocket-client", specifier = ">=1.8" },
     { name = "websockets", specifier = ">=16.0" },
@@ -3315,7 +3304,6 @@ provides-extras = ["misc", "spot", "visualization", "learning", "agents", "web",
 [package.metadata.requires-dev]
 autofix = [{ name = "ruff", specifier = "==0.14.3" }]
 browser-tests = [{ name = "playwright", specifier = ">=1.55" }]
-dev = [{ name = "optuna", specifier = ">=4.9.0" }]
 docs = [
     { name = "mkdocs-awesome-nav", marker = "python_full_version >= '3.11'", specifier = ">=3.3.0" },
     { name = "mkdocs-glightbox", marker = "python_full_version >= '3.11'", specifier = ">=0.5.2" },
@@ -3332,7 +3320,6 @@ lint = [
     { name = "dimos", extras = ["web", "visualization", "webrtc"] },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "einops", specifier = ">=0.8.1" },
-    { name = "googlemaps", specifier = ">=4.10.0" },
     { name = "hydra-core", specifier = ">=1.3.0" },
     { name = "ipython" },
     { name = "langchain", specifier = "==1.2.11" },
@@ -3373,7 +3360,6 @@ project-deps = [
     { name = "chromadb", specifier = ">=1.0.0" },
     { name = "dimos", extras = ["web", "visualization", "webrtc"] },
     { name = "einops", specifier = ">=0.8.1" },
-    { name = "googlemaps", specifier = ">=4.10.0" },
     { name = "hydra-core", specifier = ">=1.3.0" },
     { name = "langchain", specifier = "==1.2.11" },
     { name = "langchain-core", specifier = "==1.3.3" },
@@ -3419,7 +3405,6 @@ tests = [
     { name = "dimos", extras = ["web", "visualization", "webrtc"] },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "einops", specifier = ">=0.8.1" },
-    { name = "googlemaps", specifier = ">=4.10.0" },
     { name = "hydra-core", specifier = ">=1.3.0" },
     { name = "langchain", specifier = "==1.2.11" },
     { name = "langchain-core", specifier = "==1.3.3" },
@@ -3480,7 +3465,6 @@ tests-self-hosted = [
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "einops", specifier = ">=0.8.1" },
     { name = "empy", specifier = ">=4" },
-    { name = "googlemaps", specifier = ">=4.10.0" },
     { name = "hydra-core", specifier = ">=1.3.0" },
     { name = "langchain", specifier = "==1.2.11" },
     { name = "langchain-core", specifier = "==1.3.3" },
@@ -3672,6 +3656,66 @@ tests = [
     { name = "dimos-core", extras = ["webrtc", "usd", "xacro"], editable = "packages/dimos-core/python" },
     { name = "huggingface-hub" },
 ]
+
+[[package]]
+name = "dimos-mapping"
+version = "0.1.0"
+source = { editable = "packages/dimos-mapping/python" }
+dependencies = [
+    { name = "dimos-core" },
+    { name = "googlemaps" },
+    { name = "matplotlib" },
+    { name = "numba" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "rich" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+]
+
+[package.optional-dependencies]
+mesh = [
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "warp-lang" },
+]
+tune = [
+    { name = "optuna" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "googlemaps", specifier = ">=4.10.0" },
+    { name = "matplotlib" },
+    { name = "numba", specifier = ">=0.60.0" },
+    { name = "numpy" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "optuna", marker = "extra == 'tune'", specifier = ">=4.9.0" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "rich" },
+    { name = "scipy" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'mesh'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'mesh') or (sys_platform == 'win32' and extra == 'mesh')", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux' and extra == 'mesh') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'mesh')" },
+    { name = "typer" },
+    { name = "warp-lang", marker = "extra == 'mesh'", specifier = ">=1.13" },
+]
+provides-extras = ["mesh", "tune"]
 
 [[package]]
 name = "dimos-orchestration"

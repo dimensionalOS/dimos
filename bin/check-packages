@@ -30,7 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CORE = "dimos-core"
 # The one __init__.py. It joins the dimos/ folders of the installed packages.
 CORE_INIT = "dimos/__init__.py"
-# The test data that MANIFEST.in keeps out of the root wheel.
+# Test data, which no wheel holds.
 FIXTURE_FOLDERS = (
     "dimos/agents/fixtures/",
     "dimos/agents/mcp/fixtures/",

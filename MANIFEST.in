@@ -16,7 +16,6 @@ include dimos/robot/galaxea/r1pro/vendor_setup.sh
 # Test fixtures must never ship.
 recursive-exclude dimos/agents/fixtures *
 recursive-exclude dimos/agents/mcp/fixtures *
-recursive-exclude dimos/mapping/google_maps/fixtures *
 recursive-exclude dimos/robot/unitree/fixtures *
 
 # The on-robot agent's Node package runs from a checkout, never from the package.

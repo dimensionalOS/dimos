@@ -31,7 +31,7 @@ TF_MATCH_TOLERANCE_S = 0.1
 
 
 class RayTracingVoxelMapConfig(NativeModuleConfig):
-    source_dir: str | None = "dimos/mapping/ray_tracing/rust"
+    source_dir: str | None = "packages/dimos-mapping/crates/dimos-voxel-ray-tracing"
     executable: str = "result/bin/voxel_ray_tracing"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-voxel-ray-tracing"
     stdin_config: bool = True
