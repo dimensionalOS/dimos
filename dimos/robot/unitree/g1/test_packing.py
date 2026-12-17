@@ -20,13 +20,13 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import FloatArray, KeypointPoses, MotorTargets
 from dimos.manipulation.grasping.tote import TransferRoles
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
+from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotorTargets
 from dimos.robot.unitree.g1.packing import (
     ArmHome,
     PackingCandidate,
@@ -784,8 +784,24 @@ def test_opposing_tables_turn_keeps_hand_relation_and_support(inset: float, lean
         OpposingTables(steps=12, straight_steps=4)
 
 
+def test_site_describes_measured_geometry_before_a_pickup_is_planned() -> None:
+    # A distant floor mark may need an approach. Grasp feasibility is
+    # determined from actual observations, not the original test fixture.
+    for size, mark in [((0.2978, 0.1974, 0.1185), (0.0, 0.0)), ((0.3, 0.2, 0.17), (1.0, 0.0))]:
+        site = PackingSite.model_validate(
+            {
+                **SITE.model_dump(),
+                "tote_m": size,
+                "mark_xy_m": mark,
+                "source": replace(SITE.source, height=0.725),
+            }
+        )
+        assert site.source.height == 0.725
+        assert site.mark_xy_m == mark and site.tote_m == size
+
+
 @pytest.mark.parametrize(
-    "change", [{"goal_xy_m": (0, 0)}, {"tote_m": (0.3, 0.2, 0.17)}, {"mark_xy_m": (1.0, 0.0)}]
+    "change", [{"goal_xy_m": (0, 0)}, {"tote_m": (0.3, 0.2, -0.17)}, {"mark_xy_m": (1.3, 0.0)}]
 )
 def test_preflight_refuses_incompatible_setup(change: dict[str, tuple[float, ...]]) -> None:
     with pytest.raises(ValueError):

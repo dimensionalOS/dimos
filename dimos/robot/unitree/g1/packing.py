@@ -18,7 +18,7 @@
 The station is surveyed in a level frame with +X across the aisle, +Y along
 the long rims. Only the two worktops, the landing patch and the floor mark
 are fixed. Measure the bottle and tote at execution. The references drive
-the released GlobalMocap tracker through its normal 50 Hz program owner.
+the frozen SONIC planner and encoder through the 50 Hz control task.
 """
 
 from collections import deque
@@ -112,16 +112,12 @@ class PackingSite(BaseModel):
     @model_validator(mode="after")
     def check_fit(self) -> Self:
         length, width, height = self.tote_m
-        if not (0.28 <= length <= 0.30 and 0.18 <= width <= 0.205 and 0.095 <= height <= 0.115):
-            raise ValueError("This pinch requires the reviewed short, thin-lipped tote")
+        if not length > width > 0 or height <= 0:
+            raise ValueError("Provide the dimensions of the open tote, long side first")
         if (
             "+x" not in self.source.access
             or "-x" not in self.destination.access
-            or not 1.24 <= self.destination.x[0] - self.source.x[1] <= 1.95
-            or not 0.73 <= self.source.height <= 0.775
-            or not 0.76 <= self.destination.height <= 0.825
-            or not 0.22 <= self.mark_xy_m[0] - self.source.x[1] <= 0.40
-            or abs(self.mark_xy_m[1] - self.goal_xy_m[1]) > 0.15
+            or not self.source.x[1] < self.mark_xy_m[0] < self.destination.x[0]
             or not self.destination.fits(
                 (*self.goal_xy_m, self.destination.height), (width + 0.06, length + 0.06, height), 0
             )
@@ -219,7 +215,7 @@ class PackingCandidate(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     version: Literal[1] = 1
-    variant: Literal["global_mocap"] = "global_mocap"
+    variant: Literal["sonic_v1_1"] = "sonic_v1_1"
     name: str = Field(min_length=1, max_length=80)
     hypothesis: str = Field(min_length=1, max_length=512)
     walk: OpposingTables
