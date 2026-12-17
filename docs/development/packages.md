@@ -323,8 +323,8 @@ machine does not disturb it.
 4. It imports every module of the wheel, each in a process of its own. A module may fail
    only when `optional_modules.txt` lists it with the module it misses, such as
    `dimos.protocol.pubsub.impl.ddspubsub cyclonedds`. A listed module that imports fails
-   the check too, so the list stays true. A library that the system has for another Python,
-   as `gi` often is, counts as missing.
+   the check too, so the list stays true. A library that only the system has, as `gi`
+   often is, counts as missing.
 5. No install holds a model library or a robot SDK, and only the one of
    `dimos-visualization` holds the viewer.
 6. It runs the smoke test of the package with the Python of that environment. The test is

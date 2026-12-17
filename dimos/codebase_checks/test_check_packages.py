@@ -165,12 +165,6 @@ def test_moved_file_errors(previous, wheels, expected):
             id="an optional module misses what the list says",
         ),
         pytest.param(
-            {"dimos.dds": "misses cyclonedds (cannot import name '_c' from 'cyclonedds')"},
-            {"dimos.dds": "cyclonedds"},
-            [],
-            id="an optional module finds a library that is there for another Python",
-        ),
-        pytest.param(
             {"dimos.dds": "misses cyclonedds"},
             {},
             ["dimos.dds: misses cyclonedds"],
@@ -214,18 +208,23 @@ def test_import_errors(failures, optional, expected):
 
 
 def test_import_failure_names_the_library(tmp_path):
-    (tmp_path / "library").mkdir()
-    (tmp_path / "library" / "__init__.py").write_text("from library import _c")
-    (tmp_path / "broken.py").write_text("import library")
-    (tmp_path / "missing.py").write_text("import not_installed")
-    (tmp_path / "fine.py").touch()
+    work, system = tmp_path / "work", tmp_path / "system"
+    work.mkdir()
+    system.mkdir()
+    (system / "of_the_system.py").touch()
+    (work / "reaches_out.py").write_text(
+        f"import sys\nsys.path.insert(0, {str(system)!r})\nimport of_the_system"
+    )
+    (work / "missing.py").write_text("import not_installed")
+    (work / "fine.py").touch()
 
     def failure(module: str) -> str:
-        return check_packages.import_failure(Path(sys.executable), module, tmp_path, {})
+        return check_packages.import_failure(Path(sys.executable), module, work, {})
 
     assert failure("fine") == ""
     assert failure("missing") == "misses not_installed"
-    assert failure("broken").startswith("misses library (cannot import name '_c'")
+    # What a module finds outside the environment is missing too, as gi from the system.
+    assert failure("reaches_out") == "misses of_the_system"
 
 
 def test_modules_of():
