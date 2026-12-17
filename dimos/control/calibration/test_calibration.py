@@ -31,7 +31,7 @@ import pytest
 
 from dimos.control.calibration._fake_arm import FakeArm, FakeOperator
 from dimos.control.calibration._inertial import LinkInertial, apply_inertial_overrides
-from dimos.control.calibration._toy_arm import toy_arm
+from dimos.control.calibration._toy_arm import TWO_ARMED_TOY_ROBOT, toy_arm
 from dimos.control.calibration.gravity_poses import ArmModel
 from dimos.control.calibration.module import (
     Calibration,
@@ -49,9 +49,8 @@ from dimos.control.calibration.schema import (
     gravity_links_from_inertial,
     save_calibration,
 )
-from dimos.control.calibration.spec import ArmCalibrationSpec
+from dimos.control.calibration.spec import ArmCalibrationSpec, specs_from_robot
 from dimos.control.calibration.steps import plan
-from dimos.robot.manipulators.dual_openyam.config import DUAL_OPENYAM
 
 TRUE_LINKS = {"fore": LinkInertial(mass_kg=0.7, com_m=(0.13, 0.0, 0.02))}
 WAIT_S = 10.0
@@ -329,12 +328,13 @@ def test_a_run_whose_readings_stop_fails_within_the_timeout_and_going_home_canno
 
 
 def test_bake_writes_the_fitted_links_of_every_arm_with_a_file_and_names_the_rest(
-    dual_openyam_specs: list[ArmCalibrationSpec], tmp_path: Path
+    tmp_path: Path,
 ) -> None:
-    left, right = dual_openyam_specs
-    with pytest.raises(ArmCalibrationError, match="no arm of dual_openyam has a calibration file"):
-        bake_calibration(DUAL_OPENYAM, "unread.urdf", root=tmp_path)
-    urdf, out = tmp_path / "in.urdf", tmp_path / "dual_openyam" / "calibrated.urdf"
+    robot = TWO_ARMED_TOY_ROBOT
+    left, right = specs_from_robot(robot)
+    with pytest.raises(ArmCalibrationError, match="no arm of two_armed_toy has a calibration file"):
+        bake_calibration(robot, "unread.urdf", root=tmp_path)
+    urdf, out = tmp_path / "in.urdf", tmp_path / "two_armed_toy" / "calibrated.urdf"
     urdf.write_text(left.model.load().xml)
 
     def save(spec: ArmCalibrationSpec, link: str) -> None:
@@ -346,18 +346,18 @@ def test_bake_writes_the_fitted_links_of_every_arm_with_a_file_and_names_the_res
         [element] = ET.fromstring(path.read_text()).findall(f"./link[@name='{link}']/inertial/mass")
         return float(element.attrib["value"])
 
-    save(left, "left_link3")
-    baked = bake_calibration(DUAL_OPENYAM, str(urdf), root=tmp_path)
+    save(left, "left_fore")
+    baked = bake_calibration(robot, str(urdf), root=tmp_path)
 
     assert baked == f"wrote {out}: baked left; right has no calibration file"
-    assert mass(out, "left_link3") == pytest.approx(0.9)
-    assert mass(out, "right_link3") == mass(urdf, "right_link3")
-    save(right, "right_link3")
+    assert mass(out, "left_fore") == pytest.approx(0.9)
+    assert mass(out, "right_fore") == mass(urdf, "right_fore")
+    save(right, "right_fore")
     both = tmp_path / "both.urdf"
-    assert bake_calibration(DUAL_OPENYAM, str(urdf), str(both), root=tmp_path) == (
+    assert bake_calibration(robot, str(urdf), str(both), root=tmp_path) == (
         f"wrote {both}: baked left, right"
     )
-    assert mass(both, "left_link3") == mass(both, "right_link3") == pytest.approx(0.9)
+    assert mass(both, "left_fore") == mass(both, "right_fore") == pytest.approx(0.9)
 
 
 def test_a_refused_set_config_fails_the_run_and_the_arm_holds(arm: ArmModel) -> None:
