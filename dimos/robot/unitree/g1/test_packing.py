@@ -229,6 +229,26 @@ def test_free_wrists_clear_both_edges_without_changing_high_or_distant_targets()
     assert wrists[0, 1, 0] - 0.18 > -SITE.destination.x[0]
 
 
+def test_prepacked_source_offers_delivery_only_after_fresh_inventory() -> None:
+    inputs = PackingFeedback(SITE)
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    inputs.count(10.0, observed(10.0, full=True))
+    partial = owner.context(10.01, None, standing())
+    with pytest.raises(ValueError):
+        partial.resolve(DELIVER, partial.revision)
+    inputs.count(10.12, observed(10.12, full=True))
+    menu = owner.context(10.13, None, standing())
+    assert menu.state == "loaded" and menu.current is None
+    menu.resolve(DELIVER, menu.revision)
+    with pytest.raises(ValueError, match="already loaded"):
+        menu.resolve(LOAD, menu.revision)
+    transfer = owner.prepare(DELIVER, 10.13, standing())
+    assert isinstance(transfer, PackingProgram) and not transfer.loading
+    expired = owner.context(11.13, None, standing())
+    with pytest.raises(ValueError):
+        expired.resolve(DELIVER, expired.revision)
+
+
 def test_offer_and_dispatch_share_feet_and_reach_checks() -> None:
     inputs = PackingFeedback(SITE)
     owner = PackingActions(POLICY, "1" * 64, inputs)

@@ -141,6 +141,8 @@ class PackingActions:
                 state = "ready" if repositioned.loading else "loaded"
             else:
                 state = receipt.state
+        elif self.feedback.source_loaded(now):
+            state = "loaded"
         # Bind every offer to this receipt. After a return to the same bench
         # an old Load or Recover request must never become valid again.
         revision = f"{self._session}-{receipt.id if receipt else 'start'}-{state}"

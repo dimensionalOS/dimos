@@ -462,6 +462,16 @@ class PackingFeedback:
             np.median([r.gap_m for r in recent])
         )
 
+    def source_loaded(self, now: float) -> bool:
+        """A new session may start at a bench with all six bottles already packed."""
+        if not self._counts or len(self._counts[-1][1].packed) != 6:
+            return False
+        try:
+            self.stock(now, "loaded")
+        except ValueError:
+            return False
+        return True
+
     def stock(
         self, now: float, stage: Literal["ready", "loaded", "delivered"], *, after: float = -np.inf
     ) -> Stock:
