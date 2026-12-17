@@ -38,8 +38,8 @@ from dimos.robot.unitree.g1.packing import (
     PackingSite,
 )
 from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.packing_artifact import open_packing_candidate
 from dimos.robot.unitree.g1.packing_sensors import PackingView
-from dimos.robot.unitree.g1.tote_artifact import open_packing_candidate
 from dimos.robot.unitree.g1.whole_body_coordinator import (
     G1Dex1MotorCoordinator,
     G1Dex1MotorCoordinatorConfig,

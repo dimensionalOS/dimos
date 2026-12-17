@@ -36,7 +36,7 @@ from dimos.evals.autoresearch import Development, Practice, Proposal
 from dimos.evals.environments.g1_packing import PackingConfig, PackingEnvironment, grade_packing
 from dimos.evals.types import EvalCase
 from dimos.robot.unitree.g1.packing import PackingCandidate
-from dimos.robot.unitree.g1.tote_artifact import open_packing_candidate, pack_packing_candidate
+from dimos.robot.unitree.g1.packing_artifact import open_packing_candidate, pack_packing_candidate
 from dimos.robot.unitree.g1.tote_walk import OpposingTables
 
 

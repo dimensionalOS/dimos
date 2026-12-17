@@ -56,8 +56,8 @@ from dimos.robot.unitree.g1.motion_reference import FloatArray
 from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingSite
 from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.packing_artifact import open_packing_candidate
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry, SurveyReading
-from dimos.robot.unitree.g1.tote_artifact import open_packing_candidate
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 from dimos.sim2.mujoco.ray_scene import RayScene
 from dimos.sim2.physics.mujoco import MujocoBackend
