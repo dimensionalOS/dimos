@@ -43,6 +43,7 @@ from dimos.orchestration.engine import (
 )
 from dimos.orchestration.loader import load_and_check
 from dimos.orchestration.plain import field_to_plain, to_plain
+from dimos.robot.unitree.go2.blueprints.navigation.go2_sim_patrol import go2_sim_patrol
 from dimos.simulation.go2_sim.fake_battery import FakeBattery
 
 PATROL = Path(__file__).parent / "go2_sim_patrol.toml"
@@ -60,6 +61,16 @@ def _checked() -> CheckedDefinition:
         streams={"MLSPlannerNative.nav_status": GoalStatus, "FakeBattery.battery": BatteryState},
     )
     return bind(load_and_check(PATROL), deployed)
+
+
+def test_one_worker_per_module_with_gossip_off() -> None:
+    # The count includes the two modules of the viewer.
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
+    blueprint = go2_sim_patrol.solidify()
+    assert blueprint.global_config_overrides["n_workers"] == len(blueprint.active_blueprints)
+    assert blueprint.global_config_overrides["zenoh_gossip"] is False
 
 
 def test_the_patrol_file_fits_the_planner_and_the_battery() -> None:
