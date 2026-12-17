@@ -31,7 +31,6 @@ from dimos.navigation.local_planner.viz import motion_visual_override
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.robot.diy.alfred.config import alfred_model
-from dimos.visualization.rerun.urdf_robot import UrdfRobotStaticRerunFactory
 
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype
@@ -50,6 +49,9 @@ def _path_colored(msg: NavPath, color: tuple[int, int, int]) -> Archetype:
 
 
 def _alfred_urdf_static(rr: Any) -> list[tuple[str, Any]]:
+    # Only the viewer, an optional package, calls this.
+    from dimos.visualization.rerun.urdf_robot import UrdfRobotStaticRerunFactory
+
     factory = UrdfRobotStaticRerunFactory(
         urdf_path=alfred_model().load().xml.encode(), root_path=ALFRED_RERUN_ROOT
     )
