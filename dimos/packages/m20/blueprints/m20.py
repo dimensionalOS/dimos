@@ -168,10 +168,10 @@ def m20_relocalization(
     attempt_after_frames = attempt_after_frames or []
     return PremapModule.blueprint(
         # world -> map and world -> premap, the scans arriving in the frames attempts wait on
-        tf_frames_global={"world": constants.world_frame},
+        # the place's frames are shared by every robot, its map and scan frames its own
+        tf_frames_global={"world": constants.world_frame, "premap": "premap"},
         tf_frames_local={
             "map": constants.map_frame,
-            "premap": "premap",
             **{frame: frame for frame in attempt_after_frames},
         },
         tf_edges=[("world", "map"), ("world", "premap")],

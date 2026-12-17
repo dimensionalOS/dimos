@@ -226,8 +226,8 @@ def test_locations_are_loaded_from_the_map_recording_at_startup(make, tmp_path):
 
     relabelled, published = make(
         map_file=run1,
-        tf_frames_global={"world": "world"},
-        tf_frames_local={"map": "map", "premap": "premap"},
+        tf_frames_global={"world": "world", "premap": "premap"},
+        tf_frames_local={"map": "map"},
         tf_edges=[("world", "map"), ("world", "premap")],
     )
     begin(relabelled)

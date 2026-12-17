@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dataclasses import replace
 import time
 from types import SimpleNamespace
 from typing import get_type_hints
@@ -20,7 +21,9 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.core.coordination.blueprints import autoconnect, config_defaults
 from dimos.core.stream import In
+from dimos.core.tf_module import TfModule
 from dimos.mapping.relocalization import module as relocalization
 from dimos.mapping.relocalization.cloud_relocalizer import MID360, CloudRelocalizer
 from dimos.mapping.relocalization.module import Config, PremapModule
@@ -34,8 +37,8 @@ from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 
 # world, map and the premap apart (map -> premap split), and the frames test scans arrive in
 _SPLIT: dict = {
-    "tf_frames_global": {"world": "world"},
-    "tf_frames_local": {"map": "map", "premap": "premap", "front": "front", "rear": "rear"},
+    "tf_frames_global": {"world": "world", "premap": "premap"},
+    "tf_frames_local": {"map": "map", "front": "front", "rear": "rear"},
     "tf_edges": [("world", "map"), ("world", "premap")],
 }
 
@@ -817,8 +820,8 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
 
 def test_by_default_the_premap_is_map_under_world() -> None:
     config = Config()
-    assert config.tf_frames_global == {"world": "world"}
-    assert config.tf_frames_local == {"map": "map", "premap": "map"}
+    assert config.tf_frames_global == {"world": "world", "premap": "map"}
+    assert config.tf_frames_local == {"map": "map"}
     assert config.tf_edges == [("world", "premap")]
 
 
@@ -836,3 +839,25 @@ def test_a_fix_outside_its_declared_edges_is_refused(module) -> None:
     m = module(**_SPLIT)
     with pytest.raises(ValueError, match="publishes undeclared tf edge"):
         m.tf.publish(TFMessage(Transform(frame_id="world", child_frame_id="elsewhere", ts=1.0)))
+
+
+def test_two_robots_share_the_places_frames_and_each_aligns_its_own_map() -> None:
+    blueprint = autoconnect(
+        PremapModule.blueprint(**_SPLIT).namespace("left"),
+        PremapModule.blueprint(**_SPLIT).namespace("right"),
+    ).solidify()
+    atoms = [
+        replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+        for atom in blueprint.active_blueprints
+    ]
+    left, right = (PremapModule.frame_ids_of(atom) for atom in atoms)
+    assert (
+        (left["world"], left["premap"]) == (right["world"], right["premap"]) == ("world", "premap")
+    )
+    assert (left["map"], right["map"]) == ("left/map", "right/map")
+    assert {edge for atom in atoms for edge in PremapModule.edge_ids_of(atom)} == {
+        ("world", "left/map"),
+        ("world", "right/map"),
+        ("world", "premap"),
+    }
+    TfModule.blueprint_checks(atoms)
