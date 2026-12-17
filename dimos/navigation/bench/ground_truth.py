@@ -19,6 +19,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
+# Above mujoco, which comes with it, so that an install without it names dimos-simulation.
+from dimos.simulation.scenes.mjcf import SCENE_GROUPS, add_boxes
+from dimos.simulation.scenes.procedural import WALL_THICKNESS, Box, Scene
+from dimos.simulation.sensors.mujoco_raycaster import (
+    INCLUDE_STATIC,
+    NO_BODY_EXCLUDED,
+)
+
+# isort: split
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
@@ -29,13 +38,6 @@ from scipy.sparse.csgraph import (
     connected_components,
     dijkstra,
     minimum_spanning_tree,
-)
-
-from dimos.simulation.scenes.mjcf import SCENE_GROUPS, add_boxes
-from dimos.simulation.scenes.procedural import WALL_THICKNESS, Box, Scene
-from dimos.simulation.sensors.mujoco_raycaster import (
-    INCLUDE_STATIC,
-    NO_BODY_EXCLUDED,
 )
 
 CELL = 0.05
