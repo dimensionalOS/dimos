@@ -410,7 +410,7 @@ class PackingControl(ABC):
         feet = actual.positions[2:4, :2].mean(axis=0)
         pivot = policy.pivot
         feedforward = None
-        turning = False
+        translating = True
         if pivot is None:
             # Preview the stance centre, leaving pelvis sway to the WBC.
             lead = round(policy.drive_preview_s * CONTROL_RATE)
@@ -429,18 +429,24 @@ class PackingControl(ABC):
             # OpposingTables turns clockwise. Measure the actual entry heading
             # once, since reapplying IMU lag as a yaw rate integrates it twice.
             arc = (self._departure_yaw - final.as_euler("xyz")[2]) % (2 * np.pi)
-            angle = np.clip((elapsed - pivot.initial_hold_s) * pivot.turn_rate_rad_s, 0.0, arc)
-            facing = Rotation.from_euler("z", self._departure_yaw - angle)
-            advance = (
-                elapsed - pivot.initial_hold_s - arc / pivot.turn_rate_rad_s - pivot.turn_settle_s
+            since_turn = elapsed - pivot.initial_hold_s
+            angle = (
+                arc * np.clip(since_turn * pivot.turn_rate_rad_s / arc, 0.0, 1.0) if arc else 0.0
             )
-            turning = advance < 0
+            facing = Rotation.from_euler("z", self._departure_yaw - angle)
+            start = pivot.advance_start_s
+            if start is None:
+                start = arc / pivot.turn_rate_rad_s + pivot.turn_settle_s
+            advance = since_turn - start
+            translating = advance >= 0 and (
+                pivot.advance_settle_s is None or advance < pivot.advance_s + pivot.advance_settle_s
+            )
             progress = np.clip((advance + policy.drive_preview_s) / pivot.advance_s, 0.0, 1.0)
-            goal = self._departure + progress * (end - self._departure)
+            goal, velocity = pivot.path(self._departure, end, float(progress))
             if 0.0 < progress < 1.0:
-                feedforward = policy.drive_feedforward * (end - self._departure) / pivot.advance_s
+                feedforward = policy.drive_feedforward * velocity
         self._steer(policy, actual, goal - feet, facing, reset, feedforward=feedforward)
-        if turning:
+        if not translating:
             self.drive[:2] = 0
         elif pivot and pivot.forward_only:
             self.drive[1] = 0

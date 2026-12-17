@@ -311,7 +311,12 @@ class WristCorrection:
 
 
 class PivotApproach(BaseModel):
-    """Turn in place toward the receiving bench, then advance along the aisle."""
+    """Time the heading and translation of a loaded turn.
+
+    By default the robot pivots, waits for the turn to settle, then advances.
+    Giving an advance start relative to turn onset overlaps the two motions.
+    A lateral offset bends the path toward the left of the direction of travel.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     turn_rate_rad_s: float = Field(gt=0)
@@ -319,6 +324,23 @@ class PivotApproach(BaseModel):
     initial_hold_s: float = Field(default=0.45, ge=0)
     turn_settle_s: float = Field(default=0.7, ge=0)
     forward_only: bool = True
+    advance_start_s: float | None = None
+    advance_settle_s: float | None = Field(default=None, ge=0)
+    lateral_m: float = 0.0
+
+    def path(
+        self, start: FloatArray, end: FloatArray, progress: float
+    ) -> tuple[FloatArray, FloatArray]:
+        """Desired foot centre and its velocity in the surveyed plane."""
+        goal = start + progress * (end - start)
+        velocity = (end - start) / self.advance_s
+        if self.lateral_m:
+            normal = np.array([-velocity[1], velocity[0]]) / np.linalg.norm(velocity)
+            goal = goal + normal * self.lateral_m * np.sin(progress * np.pi)
+            velocity = velocity + normal * self.lateral_m * np.pi / self.advance_s * np.cos(
+                progress * np.pi
+            )
+        return goal, velocity
 
 
 class PackingCandidate(BaseModel):

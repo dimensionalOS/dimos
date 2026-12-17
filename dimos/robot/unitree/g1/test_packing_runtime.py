@@ -744,3 +744,37 @@ def test_pivot_uses_planner_heading_then_advances_and_releases(
     np.testing.assert_allclose(packing_task.drive[1:], 0, atol=1e-10)
     packing_task._carry_drive(policy, pose, route, policy.walk.walking_seconds, False)
     np.testing.assert_allclose(packing_task.drive, 0)
+
+
+def test_moving_turn_translates_during_rotation_and_releases_at_arrival(
+    packing_task: SonicPackingTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pivot = PivotApproach(
+        turn_rate_rad_s=0.68,
+        advance_start_s=0.38,
+        advance_s=5.6,
+        advance_settle_s=1.4,
+        lateral_m=0.12,
+        forward_only=False,
+    )
+    start = np.array([0.3, 0.1])
+    end = np.array([0.3, -1.02])
+    midpoint, velocity = pivot.path(start, end, 0.5)
+    np.testing.assert_allclose(midpoint, [0.42, -0.46])
+    np.testing.assert_allclose(velocity, [0.0, -0.20], atol=1e-12)
+
+    policy = POLICY.model_copy(update={"pivot": pivot})
+    pose = standing()
+    route = policy.walk.reference(pose, np.array([-0.95, 0.0]))
+    pipeline = Mock(planner_yaw_offset=0.0)
+    monkeypatch.setattr(packing_task, "_pipeline", pipeline)
+    packing_task._carry_drive(policy, pose, route, 0, True)
+    packing_task._carry_drive(policy, pose, route, 0.6, False)
+    np.testing.assert_allclose(packing_task.drive[:2], 0)
+    assert packing_task.drive[2] < 0
+    packing_task._carry_drive(policy, pose, route, 1.8, False)
+    assert np.linalg.norm(packing_task.drive[:2]) > 0
+    assert packing_task.drive[2] < 0
+    pipeline.planner_yaw_offset = -np.pi
+    packing_task._carry_drive(policy, pose, route, 8.0, False)
+    np.testing.assert_allclose(packing_task.drive, 0, atol=1e-10)
