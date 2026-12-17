@@ -19,13 +19,6 @@ dimos/agents/skills/visual_servoing/query.py -> dimos.models.qwen.bbox
 dimos/control/blueprints/mobile.py -> dimos.robot.flowbase.connection
 dimos/control/blueprints/mobile.py -> dimos.robot.manipulators.common.mock
 dimos/control/blueprints/mobile.py -> dimos.robot.unitree.keyboard_teleop
-dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.config
-dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.pink_solver
-dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.pinocchio_ik
-dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.config
-dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.validation
-dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.kinematics.config
-dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.spec.config
 dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsense.camera
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.blueprints
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.headset_feed
@@ -75,13 +68,6 @@ dimos/agents/skills/test_teleop_skills.py -> dimos.control.tasks.operator_hold_t
 dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_skills
 dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_spec
 dimos/agents/skills/test_unitree_skill_container.py -> dimos.robot.unitree.unitree_skill_container
-dimos/control/tasks/cartesian_ik_task/test_cartesian_ik_task.py -> dimos.manipulation.planning.spec.config
-dimos/control/tasks/eef_twist_task/test_eef_twist_task.py -> dimos.manipulation.planning.spec.config
-dimos/control/tasks/g1_groot_wbc_task/test_g1_groot_wbc_task.py -> dimos.robot.unitree.g1.effectors.low_level.groot_wholebody
-dimos/control/tasks/teleop_ik_task/test_teleop_ik_task.py -> dimos.manipulation.planning.spec.config
-dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.kinematics.pink_solver
-dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.spec.config
-dimos/control/tasks/test_pose_target_ik.py -> dimos.robot.manipulators.xarm.config
 dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
 dimos/imitation/collection/test_blueprint.py -> dimos.teleop.webxr.extensions
 dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.module
