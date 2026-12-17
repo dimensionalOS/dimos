@@ -93,27 +93,29 @@ let
           nativeBuildInputs = lib.optional pkgs.stdenv.isLinux pkgs.autoPatchelfHook;
           buildInputs = lib.optional pkgs.stdenv.isLinux pkgs.stdenv.cc.cc.lib;
         };
+      # lcm-loader (a messages package's import-time .lcm loader), not in nixpkgs: its wheel from PyPI
+      lcmLoader = python.pkgs.buildPythonPackage rec {
+        pname = "lcm-loader";
+        version = "0.1.0";
+        format = "wheel";
+        src = pkgs.fetchPypi { pname = "lcm_loader"; inherit version format; dist = "py3"; python = "py3"; hash = "sha256-a+kc82lITrXrgjIIMBeCd/Lv130x5yoN3Ee6tuLonNU="; };
+      };
       # nixpkgs' python packages, but dimos-* from the sibling flakes, MuJoCo 4 from uv.lock's wheels (nixpkgs' 3.4 is broken on darwin), and dimos left to the environment it is installed into.
       available = python.pkgs
         // lib.listToAttrs (map (flake: let p = flake.legacyPackages.${system}.dimos.python; in lib.nameValuePair p.pname p) siblings)
         // lib.genAttrs [ "mujoco" "mujoco-core" "mujoco-studio" "mujoco-studio-wasm" "mujoco-usd" "newton-usd-schemas" ] fromLock
-        // { usd-core = python.pkgs.openusd; }
+        // { usd-core = python.pkgs.openusd; lcm-loader = lcmLoader; }
         // lib.genAttrs ([ "dimos" ] ++ skip) (_: null);
 
       lcmgen = lcm.packages.${system}.lcmgen;
       generate = out: files: "lcm-gen --python --ppath ${out} ${lib.concatStringsSep " " files}";
       # the package as it sits in the repository, since its pyproject.toml finds its code from the repository root
-      tree = pkgs.runCommand "${pyproject.project.name}-tree" { nativeBuildInputs = [ lcmgen ]; } (''
+      tree = pkgs.runCommand "${pyproject.project.name}-tree" { } ''
         mkdir -p $out/dimos/packages/${path}
         cp -r ${builtins.path { path = src; name = "${pyproject.project.name}-source"; }}/. $out/dimos/packages/${path}/
         chmod -R u+w $out
         ${lib.concatMapStrings (extension: "cp ${extension.library} $out/${extension.file}\n") extensions}
-      '' + lib.optionalString (messages != [ ]) ''
-        cd $out/dimos/packages/${path}
-        ${generate "." (map (message: "${message.package}/${message.name}.lcm") lcmFiles)}
-        # lcm-gen wrote the python setup.py generates with the repository's generator
-        echo 'from setuptools import setup; setup()' > setup.py
-      '');
+      '';
       project = pyproject-nix.lib.project.loadPyproject { projectRoot = src; };
       attrs = project.renderers.buildPythonPackage { inherit python; pythonPackages = available; };
       distribution = python.pkgs.buildPythonPackage (attrs // {

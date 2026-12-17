@@ -4,15 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dimos-sim2-messages"
-version = "0.0.17"
-description = "sim2's LCM messages (world_msgs), as Python generated from their .lcm files"
+version = "0.0.18"
+description = "sim2's LCM messages (world_msgs): the .lcm files, made into Python at import time by lcm-loader"
 requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
 license = "Apache-2.0"
-dependencies = []
-
-[tool.uv]
-# Regenerate when a message definition changes.
-cache-keys = [{ file = "pyproject.toml" }, { file = "setup.py" }, { file = "**/*.lcm" }]
+dependencies = ["lcm-loader>=0.1.0"]
 
 [tool.setuptools]
 include-package-data = false
@@ -21,3 +17,7 @@ include-package-data = false
 # The code imports as dimos.packages.sim2.messages: found from the repository root, only this folder.
 where = ["../../../.."]
 include = ["dimos.packages.sim2.messages*"]
+exclude = ["dimos.packages.sim2.messages.world_msgs.rust*"]
+
+[tool.setuptools.package-data]
+"dimos.packages.sim2.messages.world_msgs" = ["*.lcm"]

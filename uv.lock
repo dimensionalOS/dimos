@@ -60,6 +60,7 @@ dimos-cdrgen = false
 dimos-viewer = false
 eclipse-zenoh = false
 edgetam-dimos = false
+lcm-loader = false
 md-babel-py = false
 roboplan = false
 unitree-sdk2py-dimos = false
@@ -3084,6 +3085,7 @@ tests = [
     { name = "langchain" },
     { name = "langchain-core" },
     { name = "langchain-openai" },
+    { name = "lcm-loader" },
     { name = "maturin" },
     { name = "md-babel-py" },
     { name = "moondream" },
@@ -3146,6 +3148,7 @@ tests-self-hosted = [
     { name = "langchain-core" },
     { name = "langchain-openai" },
     { name = "lark" },
+    { name = "lcm-loader" },
     { name = "maturin" },
     { name = "mcap" },
     { name = "md-babel-py" },
@@ -3450,6 +3453,7 @@ tests = [
     { name = "langchain", specifier = "==1.2.11" },
     { name = "langchain-core", specifier = "==1.3.3" },
     { name = "langchain-openai", specifier = ">=1,<2" },
+    { name = "lcm-loader", specifier = ">=0.1.0" },
     { name = "maturin", specifier = ">=1.7" },
     { name = "md-babel-py", specifier = ">=1.4.0" },
     { name = "moondream" },
@@ -3514,6 +3518,7 @@ tests-self-hosted = [
     { name = "langchain-core", specifier = "==1.3.3" },
     { name = "langchain-openai", specifier = ">=1,<2" },
     { name = "lark", specifier = ">=1.1.1" },
+    { name = "lcm-loader", specifier = ">=0.1.0" },
     { name = "maturin", specifier = ">=1.7" },
     { name = "mcap", specifier = ">=1.2.0" },
     { name = "md-babel-py", specifier = ">=1.4.0" },
@@ -3815,8 +3820,14 @@ requires-dist = [
 
 [[package]]
 name = "dimos-sim2-messages"
-version = "0.0.17"
+version = "0.0.18"
 source = { editable = "dimos/packages/sim2/messages" }
+dependencies = [
+    { name = "lcm-loader" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "lcm-loader", specifier = ">=0.1.0" }]
 
 [[package]]
 name = "dimos-sim2-mujoco"
@@ -6263,6 +6274,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/cc/87/c7004f7b013544459635a5e3dd369872f26321d84c8ba298976a1f5ee41a/lcm-1.5.3-cp315-cp315-win32.whl", hash = "sha256:a88ba129a0f7756201b3b2f2709a57608a1fb9afa42557fd703958ac9225b879", size = 4262413, upload-time = "2026-09-24T16:34:58.389Z" },
     { url = "https://files.pythonhosted.org/packages/a8/07/ffafe261fc09d0cf7231bfc8a6584198a443d96f6ce40c5a3f5f4b2b7a7b/lcm-1.5.3-cp315-cp315-win_amd64.whl", hash = "sha256:4c97783731819368a065f9c920457ecfb065abce3029158c006db6e80e8bd51e", size = 4489450, upload-time = "2026-09-24T16:34:53.282Z" },
     { url = "https://files.pythonhosted.org/packages/27/ca/bcf7c1d60c09a876f045daab3dccd7db7e5108788ac0a8f8f30c1ef43ad0/lcm-1.5.3-cp315-cp315-win_arm64.whl", hash = "sha256:d9dd602f00cfd49ec105e72949de311b1d499086d1fe799ac03571d7b9a91d5d", size = 4354547, upload-time = "2026-09-24T16:34:55.872Z" },
+]
+
+[[package]]
+name = "lcm-loader"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f3/31/7279bf88d908cb43ea1bf7b42a041bdab8a60d7f8034611b20ef25bfa622/lcm_loader-0.1.0.tar.gz", hash = "sha256:80ca6a1a80a4952fabb0b02c939a8823121e156e1abd37122f35fb11449af5d7", size = 15207, upload-time = "2026-12-17T01:05:48.999Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c4/ec/7c01d1fe3e5100691d5cc41c7f921a4083128e3bf847d0db222c2b38b9cf/lcm_loader-0.1.0-py3-none-any.whl", hash = "sha256:6be91cf369484eb5eb82320830178277f2efd77d31e72a0ddc47bab6e2e89cd5", size = 17152, upload-time = "2026-12-17T01:05:48.155Z" },
 ]
 
 [[package]]

@@ -12,20 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Writes <package>/<Type>.py next to each <package>/<Type>.lcm here (gitignored), with dimos's generator, before the packages are found."""
+"""sim2's world_msgs: importing world_msgs.<Type> builds it from <Type>.lcm here at import time (lcm-loader, cached on disk), so no generated .py is ever written."""
 
-import importlib.util
 from pathlib import Path
 
-from setuptools import setup
+from lcm_loader import register
 
-here = Path(__file__).resolve().parent
-# Loaded by path: importing dimos here would need its dependencies, which a build does not have.
-spec = importlib.util.spec_from_file_location(
-    "generate_python", here.parents[2] / "messages" / "generate_python.py"
-)
-generator = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(generator)
-generator.generate(here, here)
-
-setup()
+register(__name__, Path(__file__).parent, style="dimos")
