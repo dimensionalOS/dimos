@@ -37,8 +37,9 @@ FIXTURE_FOLDERS = (
     "dimos/mapping/google_maps/fixtures/",
     "dimos/robot/unitree/fixtures/",
 )
-# What an install of core alone does not bring: the models, the viewer and the robot SDKs.
-NOT_WITH_CORE = {
+# The models, the viewer and the robot SDKs. A package brings one of them only when it is
+# there for it.
+HEAVY = {
     "torch",
     "transformers",
     "ultralytics",
@@ -55,6 +56,7 @@ NOT_WITH_CORE = {
     "bosdyn-core",
     "ftservo-python-sdk",
 }
+BRINGS = {"dimos-visualization": {"rerun-sdk", "dimos-viewer"}}
 IMPORT_TIMEOUT = 120
 # os._exit: nothing that runs at exit may print after the reason.
 IMPORT_MODULE = """
@@ -280,16 +282,17 @@ def check_install(package: str, wheel: Path, constraints: Path, scratch: Path) -
         )
     print(f"{len(modules) - len(failures)} modules import, {len(failures)} are optional")
 
-    if package == CORE:
-        step(f"{package}: what the environment does not hold")
-        names = run(python, "-c", INSTALLED, stdout=subprocess.PIPE).split()
-        installed = {normalize(name) for name in names}
-        if installed & NOT_WITH_CORE:
-            fail(f"An install of {CORE} alone brought", sorted(installed & NOT_WITH_CORE))
+    step(f"{package}: what the environment does not hold")
+    names = run(python, "-c", INSTALLED, stdout=subprocess.PIPE).split()
+    heavy = {normalize(name) for name in names} & (HEAVY - BRINGS.get(package, set()))
+    if heavy:
+        fail(f"An install of {package} alone brought", sorted(heavy))
 
     step(f"{package}: smoke test")
     # A copy: a script that runs from its own folder would import the checkout's dimos/.
     run(python, shutil.copy(REPO_ROOT / "packages" / package / "python" / "smoke.py", work))
+    # An environment takes about 2 GB, and there is one per package.
+    shutil.rmtree(venv)
 
 
 def step(title: str) -> None:

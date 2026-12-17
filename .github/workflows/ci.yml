@@ -494,7 +494,8 @@ jobs:
   packages:
     # What a pip user gets: the public packages built as for a release, installed with pip
     # into a fresh environment. A GitHub runner, because the self-hosted ones export a PYTHONPATH.
-    timeout-minutes: 20
+    # The packages go one after the other, about half a minute each on a desktop.
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     env:
       # The hash of the go2_short.db dataset that core's smoke test replays, as in the code's reference.
