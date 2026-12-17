@@ -15,7 +15,7 @@
 
 """Inventory one open tote and upright pump bottles on a surveyed worktop.
 
-The known stock has a 50 mm square loose bottle and narrower necks above
+The known stock has a square loose bottle and narrower necks above
 the tote rim. A neck confined to the image is not sufficient. Check the
 pump in metric 3-D and fit the loose bottle's *body* for the grasp.
 """
@@ -33,6 +33,7 @@ from dimos.perception.localize.rim import Cloud, RimTracker
 from dimos.perception.localize.support_plane import refine_level_support
 
 XY = tuple[float, float]
+MAX_BOTTLE_WIDTH_M = 0.076
 
 
 @dataclass(frozen=True)
@@ -63,13 +64,36 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
     extent = bins.max(axis=0) + 1
     if extent.max() > 1600:
         raise ValueError("Pump inventory requires a single worktop")
-    cells = np.zeros(tuple(extent), dtype=np.uint8)
-    cells[tuple(bins.T)] = 1
-    count, labels = cv2.connectedComponents(cv2.dilate(cells, np.ones((3, 3), dtype=np.uint8)))
-    groups = labels[tuple(bins.T)]
+
+    def components(indices: NDArray[np.int64]) -> list[NDArray[np.int64]]:
+        cells = np.zeros(tuple(extent), dtype=np.uint8)
+        cells[tuple(indices.T)] = 1
+        count, labels = cv2.connectedComponents(cv2.dilate(cells, np.ones((3, 3), dtype=np.uint8)))
+        groups = labels[tuple(indices.T)]
+        return [np.flatnonzero(groups == group) for group in range(1, count)]
+
+    # Two pump levers can touch even when the stems below them are
+    # completely separate. Partition a shared crown about observed necks,
+    # then test the dimensions of each crown independently.
+    clusters = []
+    for group in components(bins):
+        if len(group) < 20:
+            continue
+        points_in_group = visible[group]
+        lower = group[points_in_group[:, 2] < bench.height + 0.162]
+        stems = [
+            visible[lower[index], :2].mean(axis=0)
+            for index in components(bins[lower])
+            if len(index) >= 20
+        ]
+        if len(stems) > 1:
+            xy = points_in_group[:, None, :2]
+            nearest = np.linalg.norm(xy - np.array(stems), axis=2).argmin(axis=1)
+            clusters.extend(points_in_group[nearest == i] for i in range(len(stems)))
+        else:
+            clusters.append(points_in_group)
     result: list[XY] = []
-    for group in range(1, count):
-        cluster = visible[groups == group]
+    for cluster in clusters:
         if len(cluster) < 20:
             continue
         top = float(np.percentile(cluster[:, 2], 97))
@@ -86,7 +110,11 @@ def _loose_body(
     points: Cloud, top: XY, bench: WorkSurface, rim: NDArray[np.float64], size: NDArray[np.float64]
 ) -> XY:
     near = np.linalg.norm(points[:, :, :2] - np.array(top, dtype=np.float32), axis=-1)
-    shoulder = (near < 0.043) & (abs(points[:, :, 2] - bench.height - 0.103) < 0.028)
+    # The pump paddle is asymmetric. It only seeds a search, it is not
+    # the body centre. Find the horizontal shoulder below the collar rather
+    # than cropping a fixed circle sized for the old 50 mm stock.
+    z = points[:, :, 2] - bench.height
+    shoulder = (near < 0.065) & (z > 0.074) & (z < 0.135)
     pixels = points[shoulder]
     # The loose shoulder and lip can appear connected in a depth image.
     # Exclude the measured outer rim in its own frame before fitting the body.
@@ -94,14 +122,19 @@ def _loose_body(
     pixels = pixels[np.any(abs(local) > size[:2] * 0.5 + 0.005, axis=1)]
     if len(pixels) < 50:
         raise ValueError("Loose bottle shoulder is occluded")
-    center, sides, degrees = cv2.minAreaRect(np.ascontiguousarray(pixels[:, :2]))
+    heights = pixels[:, 2] - bench.height
+    counts, edges = np.histogram(heights, bins=np.arange(0.074, 0.138, 0.003))
+    level = edges[counts.argmax()] + 0.0015
+    crown = pixels[np.abs(heights - level) < 0.006]
+    center, sides, degrees = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
     if (
         min(sides) < 0.042
-        or max(sides) > 0.057
+        or max(sides) > MAX_BOTTLE_WIDTH_M
+        or max(sides) - min(sides) > 0.009
         or abs((degrees + 45) % 90 - 45) > 9
         or np.linalg.norm(np.subtract(center, top)) > 0.017
     ):
-        raise ValueError("Loose bottle needs a visible, aligned 50 mm square body")
+        raise ValueError("Loose bottle needs a visible, aligned square body")
     return (float(center[0]), float(center[1]))
 
 

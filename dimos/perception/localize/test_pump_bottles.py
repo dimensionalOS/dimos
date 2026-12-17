@@ -15,13 +15,19 @@
 """Calibrated depth checks with an analytic bench, rim and variable number of pumps."""
 
 import numpy as np
+from numpy.typing import NDArray
 import pytest
 
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.fiducial.registration import CameraIntrinsics
-from dimos.perception.localize.pump_bottles import blue_rim_clearance, filter_depth, inventory
+from dimos.perception.localize.pump_bottles import (
+    blue_rim_clearance,
+    filter_depth,
+    inventory,
+    pump_tops,
+)
 from dimos.perception.localize.rim import RimTracker
 
 BENCH = WorkSurface("bench", (-0.6, 0.6), (-0.6, 0.6), 0.75, ("+x",))
@@ -123,3 +129,23 @@ def test_reacquire_pumps_with_depth_noise_and_missing_samples() -> None:
     observed = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, cam)
     assert len(observed.packed) == 5
     np.testing.assert_allclose(observed.loose, [(0.21, 0)], atol=0.005)
+
+
+def test_square_stock_at_both_widths_uses_the_shoulder_not_the_paddle() -> None:
+    for size in (0.05, 0.07075):
+        _, depth, camera = observation(6, loose_width=size)
+        seen = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
+        assert len(seen.packed) == 5
+        np.testing.assert_allclose(seen.loose, [(0.21, 0)], atol=0.002)
+
+
+def test_touching_pump_levers_have_separate_measured_necks() -> None:
+    def patch(x: float, z: float, size: float) -> NDArray[np.float32]:
+        a, b = np.mgrid[-size:size:0.002, -0.010:0.010:0.002]
+        return np.stack((a + x, b, np.full_like(b, BENCH.height + z)), axis=-1).astype(np.float32)
+
+    necks = [patch(x, 0.154, 0.012) for x in (-0.032, 0.032)]
+    heads = [patch(x, 0.172, 0.024) for x in (-0.025, 0.025)]
+    assert len(pump_tops(np.concatenate(heads + necks), BENCH)) == 2
+    assert not pump_tops(np.concatenate(necks), BENCH)
+    assert not pump_tops(np.concatenate(heads), BENCH)
