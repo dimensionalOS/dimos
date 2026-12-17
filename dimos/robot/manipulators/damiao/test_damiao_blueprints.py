@@ -16,10 +16,6 @@
 
 import pytest
 
-pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
-pytest.importorskip("dimos.registry.imitation", reason="dimos-imitation is not installed")
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.coordinator import ControlCoordinator
@@ -27,84 +23,49 @@ from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecut
 from dimos.core.global_config import global_config
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
-from dimos.robot.all_blueprints import all_blueprints
+from dimos.robot.manipulators._blueprint_test_helpers import registered_blueprint
 from dimos.robot.manipulators.damiao._damiao_test_helpers import mock_connection_rig
 from dimos.robot.manipulators.damiao.connection import (
     DamiaoConnection,
     zero_stiffness_joints,
 )
-from dimos.robot.manipulators.dual_makermods_metal.blueprints.basic import (
-    dual_makermods_metal_planner_coordinator,
-)
-from dimos.robot.manipulators.dual_openyam.blueprints.basic import (
-    coordinator_dual_openyam,
-    dual_openyam_control,
-    dual_openyam_planner_coordinator,
-)
-from dimos.robot.manipulators.dual_openyam.blueprints.teleop import teleop_webxr_dual_openyam
+from dimos.robot.manipulators.dual_openyam.blueprints.basic import dual_openyam_control
 from dimos.robot.manipulators.dual_openyam.config import DUAL_OPENYAM
-from dimos.robot.manipulators.makermods_metal.blueprints.basic import coordinator_makermods_metal
 from dimos.robot.manipulators.makermods_metal.blueprints.connection import (
     makermods_metal_connection_control,
 )
-from dimos.robot.manipulators.makermods_metal.blueprints.planning import (
-    makermods_metal_planner_coordinator,
-)
 from dimos.robot.manipulators.makermods_metal.connection import MetalConnection
-from dimos.robot.manipulators.openarm.blueprints.basic import (
-    coordinator_openarm,
-    openarm_planner_coordinator,
-)
-from dimos.robot.manipulators.openarm.blueprints.connection import openarm_connection_control
-from dimos.robot.manipulators.openarm.blueprints.teleop import teleop_webxr_openarm
-from dimos.robot.manipulators.openyam.blueprints.basic import (
-    coordinator_openyam,
-    openyam_control,
-    openyam_planner_coordinator,
-)
-from dimos.robot.manipulators.openyam.blueprints.connection import openyam_connection_control
-from dimos.robot.manipulators.openyam.blueprints.learning_collection import (
-    OPENYAM_TEACH_JOINTS,
-    openyam_teach_collection,
-)
-from dimos.robot.manipulators.openyam.blueprints.teleop import (
-    keyboard_teleop_openyam,
-    keyboard_teleop_openyam_planner,
-    teleop_webxr_openyam,
-)
+from dimos.robot.manipulators.openyam.blueprints.basic import openyam_control
 from dimos.robot.manipulators.openyam.config import OPENYAM
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection
 
-CASES = [
-    ("coordinator-makermods-metal", coordinator_makermods_metal.solidify()),
-    ("makermods-metal-planner-coordinator", makermods_metal_planner_coordinator.solidify()),
-    (
-        "dual-makermods-metal-planner-coordinator",
-        dual_makermods_metal_planner_coordinator.solidify(),
-    ),
-    ("coordinator-openyam", coordinator_openyam.solidify()),
-    ("openyam-planner-coordinator", openyam_planner_coordinator.solidify()),
-    ("keyboard-teleop-openyam", keyboard_teleop_openyam.solidify()),
-    ("keyboard-teleop-openyam-planner", keyboard_teleop_openyam_planner.solidify()),
-    ("teleop-webxr-openyam", teleop_webxr_openyam.solidify()),
-    ("coordinator-dual-openyam", coordinator_dual_openyam.solidify()),
-    ("dual-openyam-planner-coordinator", dual_openyam_planner_coordinator.solidify()),
-    ("teleop-webxr-dual-openyam", teleop_webxr_dual_openyam.solidify()),
-    ("coordinator-openarm", coordinator_openarm.solidify()),
-    ("openarm-planner-coordinator", openarm_planner_coordinator.solidify()),
-    ("teleop-webxr-openarm", teleop_webxr_openarm.solidify()),
-    ("openyam-connection-control", openyam_connection_control.solidify()),
-    ("openarm-connection-control", openarm_connection_control.solidify()),
-    ("makermods-metal-connection-control", makermods_metal_connection_control.solidify()),
+NAMES = [
+    "coordinator-makermods-metal",
+    "makermods-metal-planner-coordinator",
+    "dual-makermods-metal-planner-coordinator",
+    "coordinator-openyam",
+    "openyam-planner-coordinator",
+    "keyboard-teleop-openyam",
+    "keyboard-teleop-openyam-planner",
+    "teleop-webxr-openyam",
+    "coordinator-dual-openyam",
+    "dual-openyam-planner-coordinator",
+    "teleop-webxr-dual-openyam",
+    "coordinator-openarm",
+    "openarm-planner-coordinator",
+    "teleop-webxr-openarm",
+    "openyam-connection-control",
+    "openarm-connection-control",
+    "makermods-metal-connection-control",
 ]
 
 
-@pytest.mark.parametrize("name,blueprint", CASES, ids=[name for name, _ in CASES])
-def test_retained_entry_routes_every_task_through_its_connection(name, blueprint, mocker):
+@pytest.mark.parametrize("name", NAMES)
+def test_retained_entry_routes_every_task_through_its_connection(name, mocker):
+    blueprint = registered_blueprint(name)
     load = mocker.patch(
         "dimos.robot.assets.model.RobotModel.load", side_effect=AssertionError("must stay lazy")
     )
-    assert name in all_blueprints
     connections = [
         atom for atom in blueprint.blueprints if issubclass(atom.module, DamiaoConnection)
     ]
@@ -214,7 +175,9 @@ def test_blueprint_composition_is_coordinator_connection_and_remaps():
 
 
 def test_teaching_blueprint_declares_zero_stiffness_only_when_teaching():
-    blueprint = openyam_teach_collection.solidify()
+    blueprint = registered_blueprint("openyam-teach-collection")
+    from dimos.robot.manipulators.openyam.blueprints.learning_collection import OPENYAM_TEACH_JOINTS
+
     [coordinator] = [
         atom for atom in blueprint.blueprints if issubclass(atom.module, ControlCoordinator)
     ]

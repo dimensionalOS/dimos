@@ -29,9 +29,6 @@ roboplan_planner_module = importlib.import_module(
 )
 
 
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-
-from dimos.core.coordination.blueprints import MetaBlueprint
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
 from dimos.manipulation.planning.planners.roboplan_config import (
@@ -52,8 +49,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.openyam.blueprints.basic import openyam_planner_coordinator
-from dimos.robot.manipulators.openyam.blueprints.teleop import keyboard_teleop_openyam_planner
+from dimos.robot.manipulators._blueprint_test_helpers import registered_blueprint
 from dimos.robot.manipulators.seeed_b601_dm.blueprints.basic import (
     seeed_b601_dm_planner_coordinator,
 )
@@ -179,17 +175,13 @@ def test_real_roboplan_synchronizes_different_length_dual_arm_targets(
     assert all(state.name == list(selection.joint_names) for state in result.path)
 
 
-@pytest.mark.parametrize(
-    "blueprint",
-    [openyam_planner_coordinator, keyboard_teleop_openyam_planner],
-    ids=["openyam-planner-coordinator", "keyboard-teleop-openyam-planner"],
-)
+@pytest.mark.parametrize("name", ["openyam-planner-coordinator", "keyboard-teleop-openyam-planner"])
 def test_openyam_blueprints_plan_from_mock_home(
-    roboplan_types: tuple[type[Any], type[Any]], blueprint: MetaBlueprint
+    roboplan_types: tuple[type[Any], type[Any]], name: str
 ) -> None:
     atom = next(
         a
-        for a in blueprint.solidify().active_blueprints
+        for a in registered_blueprint(name).active_blueprints
         if issubclass(a.module, ManipulationModule)
     )
     config = atom.kwargs["model"]

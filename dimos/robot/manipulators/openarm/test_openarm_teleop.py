@@ -21,8 +21,6 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-
 from dimos.control.tasks.pose_target_ik import PoseTargetIKTaskConfig
 from dimos.control.tasks.teleop_ik_task.teleop_ik_task import TeleopIKTask
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
@@ -33,13 +31,9 @@ from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.manipulators._blueprint_test_helpers import registered_blueprint
 from dimos.robot.manipulators.damiao._damiao_test_helpers import mock_connection_rig
 from dimos.robot.manipulators.damiao.damiao_blueprint import DamiaoTeleopCoordinator
-from dimos.robot.manipulators.openarm.blueprints.basic import openarm_planner_coordinator
-from dimos.robot.manipulators.openarm.blueprints.teleop import (
-    OPENARM_WEBXR_TASK_NAME,
-    teleop_webxr_openarm,
-)
 from dimos.robot.manipulators.openarm.config import (
     OPENARM_ARM_JOINTS,
     OPENARM_HOME_JOINTS,
@@ -48,7 +42,6 @@ from dimos.robot.manipulators.openarm.config import (
 from dimos.robot.manipulators.openarm.connection import OpenArmConnection
 from dimos.robot.manipulators.openarm.teleop_ik import OpenArmPinkPoseTargetSolver
 from dimos.teleop.webxr.controller_types import Buttons
-from dimos.teleop.webxr.extensions import ArmTeleopModule
 
 _MODEL = openarm_bimanual_model_config(robot="arm")
 
@@ -78,13 +71,17 @@ def test_openarm_model_uses_canonical_zero_start() -> None:
 
 
 def test_openarm_webxr_blueprint_has_one_bimanual_mock_task() -> None:
-    coordinator_kwargs = _module_kwargs(teleop_webxr_openarm.solidify(), DamiaoTeleopCoordinator)
-    teleop_kwargs = _module_kwargs(teleop_webxr_openarm.solidify(), ArmTeleopModule)
-    manipulation_kwargs = _module_kwargs(teleop_webxr_openarm.solidify(), ManipulationModule)
+    blueprint = registered_blueprint("teleop-webxr-openarm")
+    from dimos.robot.manipulators.openarm.blueprints.teleop import OPENARM_WEBXR_TASK_NAME
+    from dimos.teleop.webxr.extensions import ArmTeleopModule
+
+    coordinator_kwargs = _module_kwargs(blueprint, DamiaoTeleopCoordinator)
+    teleop_kwargs = _module_kwargs(blueprint, ArmTeleopModule)
+    manipulation_kwargs = _module_kwargs(blueprint, ManipulationModule)
     tasks = coordinator_kwargs["tasks"]
 
     assert coordinator_kwargs.get("hardware", []) == []
-    assert _module_kwargs(teleop_webxr_openarm.solidify(), OpenArmConnection)["source"] == "arm"
+    assert _module_kwargs(blueprint, OpenArmConnection)["source"] == "arm"
     assert "left_can_port" not in coordinator_kwargs
     assert "right_can_port" not in coordinator_kwargs
     assert len(tasks) == 4
@@ -143,7 +140,7 @@ def test_openarm_webxr_blueprint_has_one_bimanual_mock_task() -> None:
     assert manipulation_kwargs["kinematics"] == task.params["pink"]
     assert manipulation_kwargs["visualization"] == {"backend": "viser"}
     assert teleop_kwargs == {}
-    assert teleop_webxr_openarm.solidify().remapping_map == {
+    assert blueprint.remapping_map == {
         (OpenArmConnection.name, "position_command"): "arm_position_command",
         ("ControlCoordinator", "arm_joint_state"): "joint_state",
         (ArmTeleopModule.name, "left_controller_output"): "left_cartesian_command",
@@ -153,16 +150,16 @@ def test_openarm_webxr_blueprint_has_one_bimanual_mock_task() -> None:
     }
 
 
-def test_openarm_can_ports_are_blueprint_cli_options() -> None:
-    for blueprint in (teleop_webxr_openarm.solidify(), openarm_planner_coordinator.solidify()):
-        parsed = BlueprintConfigParser(blueprint).parse(
-            ["--left-can-port", "can1", "--right-can-port", "can0"],
-            environ={},
-        )
+@pytest.mark.parametrize("name", ["teleop-webxr-openarm", "openarm-planner-coordinator"])
+def test_openarm_can_ports_are_blueprint_cli_options(name: str) -> None:
+    parsed = BlueprintConfigParser(registered_blueprint(name)).parse(
+        ["--left-can-port", "can1", "--right-can-port", "can0"],
+        environ={},
+    )
 
-        connection = parsed.module_kwargs("openarmconnection")
-        assert connection["left_can_port"] == "can1"
-        assert connection["right_can_port"] == "can0"
+    connection = parsed.module_kwargs("openarmconnection")
+    assert connection["left_can_port"] == "can1"
+    assert connection["right_can_port"] == "can0"
 
 
 @pytest.mark.parametrize("released_hand", ["left", "right"])
@@ -171,7 +168,10 @@ def test_openarm_webxr_commands_both_arms_and_grippers_through_coordinator(
     tmp_path: Path,
     released_hand: str,
 ) -> None:
-    coordinator_kwargs = _module_kwargs(teleop_webxr_openarm.solidify(), DamiaoTeleopCoordinator)
+    blueprint = registered_blueprint("teleop-webxr-openarm")
+    from dimos.robot.manipulators.openarm.blueprints.teleop import OPENARM_WEBXR_TASK_NAME
+
+    coordinator_kwargs = _module_kwargs(blueprint, DamiaoTeleopCoordinator)
     mocker.patch.object(OpenArmPinkPoseTargetSolver, "_validate_frame_targets")
     frame_poses = mocker.patch.object(
         OpenArmPinkPoseTargetSolver,
