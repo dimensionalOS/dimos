@@ -13,7 +13,9 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+import difflib
 from itertools import count
+import math
 
 import numpy as np
 import pytest
@@ -21,6 +23,7 @@ from pytest_mock import MockerFixture
 
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -32,7 +35,11 @@ from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner, S
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.robot.unitree import unitree_skill_container
-from dimos.robot.unitree.unitree_skill_container import UnitreeSkillContainer
+from dimos.robot.unitree.unitree_skill_container import (
+    _UNITREE_COMMANDS,
+    UnitreeSkillContainer,
+    _goal_pose,
+)
 
 
 @pytest.fixture
@@ -220,3 +227,50 @@ def test_move_to_reports_external_cancellation(
     navigation.set_goal(PoseStamped(position=[3.0, 1.0, 0.3]))
     assert not navigation.is_goal_cancelled()
     assert navigation.get_goal_cancel_reason() is None
+
+
+def test_did_you_mean() -> None:
+    suggestions = difflib.get_close_matches("Pounce", _UNITREE_COMMANDS.keys(), n=3, cutoff=0.6)
+    assert "FrontPounce" in suggestions
+    assert "Pose" in suggestions
+
+
+def _pose(x: float, y: float, yaw_deg: float) -> PoseStamped:
+    return PoseStamped(
+        position=Vector3(x, y, 0.3),
+        orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(yaw_deg))),
+    )
+
+
+def _xy(pose: PoseStamped) -> tuple[float, float]:
+    return pose.position.x, pose.position.y
+
+
+def _yaw_deg(pose: PoseStamped) -> float:
+    return math.degrees(pose.orientation.to_euler().yaw)
+
+
+def test_move_to_world_keeps_heading() -> None:
+    goal = _goal_pose(_pose(1, 1, 90), 4, 1, None, relative=False)
+    assert _xy(goal) == pytest.approx((4, 1))
+    assert goal.position.z == pytest.approx(0.3)
+    assert _yaw_deg(goal) == pytest.approx(90)
+
+
+def test_move_to_world_explicit_heading_is_absolute() -> None:
+    goal = _goal_pose(_pose(0, 0, 45), 2, 2, 90, relative=False)
+    assert _xy(goal) == pytest.approx((2, 2))
+    assert _yaw_deg(goal) == pytest.approx(90)
+
+
+def test_move_to_relative_offset_rotates_into_world() -> None:
+    # Facing north, 2 m forward and 1 m left lands at (-1, 2), still facing north.
+    goal = _goal_pose(_pose(0, 0, 90), 2, 1, None, relative=True)
+    assert _xy(goal) == pytest.approx((-1, 2))
+    assert _yaw_deg(goal) == pytest.approx(90)
+
+
+def test_move_to_relative_turn_in_place() -> None:
+    goal = _goal_pose(_pose(0, 0, 90), 0, 0, -90, relative=True)
+    assert _xy(goal) == pytest.approx((0, 0))
+    assert _yaw_deg(goal) == pytest.approx(0)

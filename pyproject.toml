@@ -73,6 +73,7 @@ exclude = [
     "agents/fixtures/**",
     "agents/mcp/fixtures/**",
     "mapping/google_maps/fixtures/**",
+    "robot/unitree/fixtures/**",
     "web/websocket_vis/node_modules/**",
 ]
 
