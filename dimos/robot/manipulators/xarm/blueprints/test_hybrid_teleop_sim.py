@@ -32,6 +32,13 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
+pytest.importorskip("dimos.registry.agents", reason="dimos-agents is not installed")
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+pytest.importorskip("dimos.registry.imitation", reason="dimos-imitation is not installed")
+pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
 from dimos.control._control_test_helpers import LocalTransport, Recorder, fake_arm_model
 from dimos.control.components import make_joints
 from dimos.control.connection.connection_module import ConnectionConfig

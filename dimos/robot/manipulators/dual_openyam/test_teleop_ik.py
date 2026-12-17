@@ -17,6 +17,8 @@
 import numpy as np
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.tasks.pose_target_ik import PoseTargetIKTaskConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState

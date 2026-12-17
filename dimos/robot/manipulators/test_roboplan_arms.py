@@ -28,6 +28,9 @@ roboplan_planner_module = importlib.import_module(
     "dimos.manipulation.planning.planners.roboplan_planner"
 )
 
+
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.core.coordination.blueprints import MetaBlueprint
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry

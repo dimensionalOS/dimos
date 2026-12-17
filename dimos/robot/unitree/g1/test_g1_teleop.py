@@ -20,6 +20,10 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
+pytest.importorskip("dimos.registry.imitation", reason="dimos-imitation is not installed")
+pytest.importorskip("dimos.registry.manipulation", reason="dimos-manipulation is not installed")
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.coordinator import TaskConfig
 from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
     g1_arms,

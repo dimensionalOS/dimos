@@ -16,6 +16,10 @@
 
 import pytest
 
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+pytest.importorskip("dimos.registry.imitation", reason="dimos-imitation is not installed")
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.coordinator import ControlCoordinator
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.hardware.sensors.camera.module import WebcamModule

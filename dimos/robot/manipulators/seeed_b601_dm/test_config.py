@@ -25,6 +25,8 @@ from can_motor_control import damiao
 import pinocchio
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.registry import control_task_registry

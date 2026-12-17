@@ -26,6 +26,12 @@ if sys.platform == "linux" and platform.machine() == "aarch64":
         "yourdfpy", reason="yourdfpy is unavailable in the Linux ARM test environment"
     )
 
+
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
 from dimos.control.connection.connection_module import ConnectionModule
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.connection_source import ConnectionSource

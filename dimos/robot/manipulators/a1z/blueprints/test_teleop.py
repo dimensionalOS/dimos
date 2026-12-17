@@ -14,6 +14,10 @@
 
 from typing import cast
 
+import pytest
+
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.coordinator import TaskConfig
 from dimos.robot.manipulators.a1z.blueprints.teleop import A1ZWebXRCoordinator
 from dimos.robot.manipulators.a1z.connection import A1ZConnection

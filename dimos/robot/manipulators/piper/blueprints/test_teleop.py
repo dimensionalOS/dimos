@@ -16,6 +16,8 @@ from typing import Any, cast, get_type_hints
 
 import pytest
 
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.connection.connection_module import ConnectionModule
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.contract.limits import limits

@@ -17,10 +17,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import rerun as rr
-from rerun.experimental import RrdReader
 import typer
 from typer.testing import CliRunner
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
+import rerun as rr
+from rerun.experimental import RrdReader
 
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.store.sqlite import SqliteStore

@@ -25,8 +25,11 @@ from pathlib import Path
 import traceback
 
 import pytest
-from rerun.experimental import RrdReader
 from typer.testing import CliRunner
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
+from rerun.experimental import RrdReader
 
 from dimos.cli.dimos import main
 from dimos.utils.data import get_data

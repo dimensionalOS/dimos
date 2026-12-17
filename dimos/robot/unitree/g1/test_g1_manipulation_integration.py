@@ -20,6 +20,9 @@ pytest.importorskip("roboplan.core")
 pytest.importorskip("roboplan.cartesian_planning")
 pytest.importorskip("roboplan.rrt")
 
+
+pytest.importorskip("dimos.registry.manipulation", reason="dimos-manipulation is not installed")
+
 from dimos.manipulation.planning.planners import roboplan_planner as roboplan_planner_module
 from dimos.manipulation.planning.planners.roboplan_config import RoboPlanPlannerConfig
 from dimos.manipulation.planning.spec.enums import PlanningStatus

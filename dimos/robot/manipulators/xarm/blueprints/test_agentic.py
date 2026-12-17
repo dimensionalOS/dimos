@@ -24,6 +24,12 @@ if sys.platform == "linux" and platform.machine() == "aarch64":
         "yourdfpy", reason="yourdfpy is unavailable in the Linux ARM test environment"
     )
 
+
+pytest.importorskip("dimos.registry.agents", reason="dimos-agents is not installed")
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
 from dimos.agents.agent import Agent
 from dimos.robot.manipulators.common.agent_prompts import MANIPULATION_AGENT_SYSTEM_PROMPT
 from dimos.robot.manipulators.xarm.blueprints import agentic, grasp

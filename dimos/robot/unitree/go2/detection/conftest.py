@@ -125,6 +125,7 @@ def detection3dpc(detections3dpc) -> Detection3DPC:
 
 @pytest.fixture(scope="session")
 def get_moment_2d(get_moment) -> Generator[Callable[[], Moment2D], None, None]:
+    pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
     # Not at the top of the file: it imports torch, which slows down test collection.
     from dimos.perception.detection.detectors.dfine import DFineDetector
 
@@ -185,6 +186,7 @@ def get_moment_3dpc(get_moment_2d) -> Generator[Callable[[], Moment3D], None, No
 @pytest.fixture(scope="session")
 def object_db_module(get_moment):
     """Create and populate an ObjectDBModule with detections from multiple frames."""
+    pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
     # Not at the top of the file: it imports torch, which slows down test collection.
     from dimos.perception.detection.detectors.dfine import DFineDetector
 

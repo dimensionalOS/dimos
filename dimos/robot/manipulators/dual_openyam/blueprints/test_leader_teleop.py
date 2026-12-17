@@ -13,6 +13,8 @@
 # limitations under the License.
 import pytest
 
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+
 from dimos.robot.manipulators.dual_openyam.blueprints import leader_teleop
 from dimos.robot.manipulators.dual_openyam.config import (
     DUAL_OPENYAM_LEADERS,

@@ -14,6 +14,10 @@
 
 from typing import Any
 
+import pytest
+
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.robot.manipulators.openarm.blueprints.mini_teleop import (

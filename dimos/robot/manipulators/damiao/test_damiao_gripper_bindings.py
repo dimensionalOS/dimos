@@ -20,6 +20,10 @@ from unittest.mock import MagicMock, call
 import pytest
 from pytest_mock import MockerFixture
 
+pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+pytest.importorskip("dimos.registry.imitation", reason="dimos-imitation is not installed")
+pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+
 from dimos.control.coordinator import ControlCoordinator
 from dimos.manipulation._manipulation_test_helpers import started_modules
 from dimos.manipulation.manipulation_module import ManipulationModule, ManipulationModuleConfig
