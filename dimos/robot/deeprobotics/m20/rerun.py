@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from rerun.blueprint import Blueprint
 
     from dimos.msgs.nav_msgs.LineSegments3D import LineSegments3D
-    from dimos.visualization.rerun.bridge import VisualOverride
+    from dimos.visualization.rerun.renderer import VisualOverride
 
 
 def _robot_body(rr: ModuleType) -> list[Archetype]:

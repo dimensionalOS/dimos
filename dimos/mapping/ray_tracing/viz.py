@@ -20,14 +20,14 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from dimos.visualization.rerun.bridge import RerunEntry, keyed_by_seq, region_entity
+from dimos.visualization.rerun.renderer import RerunEntry, keyed_by_seq, region_entity
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
     from rerun._baseclasses import Archetype
 
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-    from dimos.visualization.rerun.bridge import RerunMulti
+    from dimos.visualization.rerun.renderer import RerunMulti
 
 # rerun is imported inside the renderers: it is heavy and only viewers load it.
 

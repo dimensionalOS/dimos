@@ -15,8 +15,6 @@ dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.relay_bridge_module
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.topic_descriptors
 dimos/hardware/sensors/lidar/pointlio/scripts/pcap_to_db.py -> dimos.visualization.rerun.init
 dimos/mapping/cli/view.py -> dimos.visualization.rerun.init
-dimos/mapping/experimental/mesh.py -> dimos.visualization.rerun.bridge
-dimos/mapping/ray_tracing/viz.py -> dimos.visualization.rerun.bridge
 dimos/mapping/relocalization/tune.py -> dimos.visualization.rerun.init
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.codec
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.store
@@ -43,8 +41,6 @@ dimos/navigation/bench/suite.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/test_report.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/test_snapshot.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/test_suite.py -> dimos.simulation.scenes.procedural
-dimos/navigation/global_planner/mls_planner/viz.py -> dimos.visualization.rerun.bridge
-dimos/navigation/global_planner/test_viz.py -> dimos.visualization.rerun.bridge
 dimos/perception/detection/module2D.py -> dimos.perception.detection.detectors.dfine
 dimos/perception/detection/module3D.py -> dimos.models.vl.qwen
 dimos/perception/experimental/perceive_loop_skill.py -> dimos.models.vl.create

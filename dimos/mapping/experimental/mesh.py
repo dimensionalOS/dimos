@@ -31,8 +31,8 @@ from dimos.core.stream import In, Out
 from dimos.memory.transform import Transformer
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.shape_msgs.TriangleMesh import TriangleMesh
-from dimos.visualization.rerun.bridge import RerunEntry
 from dimos.visualization.rerun.constants import MESH_ENTITY as MESH_ENTITY, mesh_chunk_path
+from dimos.visualization.rerun.renderer import RerunEntry
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -24,13 +24,13 @@ import numpy as np
 
 from dimos.msgs.nav_msgs.LineSegments3D import LineSegments3D
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.visualization.rerun.bridge import RerunEntry, keyed_by_seq, region_entity
+from dimos.visualization.rerun.renderer import RerunEntry, keyed_by_seq, region_entity
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
     from rerun._baseclasses import Archetype
 
-    from dimos.visualization.rerun.bridge import RerunMulti, VisualOverride
+    from dimos.visualization.rerun.renderer import RerunMulti, VisualOverride
 
 # rerun is imported inside the renderers: it is heavy and only viewers load it.
 

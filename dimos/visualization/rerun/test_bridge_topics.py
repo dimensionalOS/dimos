@@ -40,13 +40,8 @@ from dimos.core.transport_factory import make_transport
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.String import String
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic, Zenoh
-from dimos.visualization.rerun.bridge import (
-    RerunBridgeModule,
-    RerunEntry,
-    is_rerun_multi,
-    keyed_by_seq,
-    region_entity,
-)
+from dimos.visualization.rerun.bridge import RerunBridgeModule, is_rerun_multi
+from dimos.visualization.rerun.renderer import RerunEntry, keyed_by_seq
 
 
 class FakeZenoh(Zenoh):
@@ -189,11 +184,6 @@ def test_multi_entries_log_their_static_flag_and_pin_the_frame_once(
     assert calls.count(("world/surface_map/1_0", False)) == 2
     pins = [c for c in log.call_args_list if c.args[0] == entity]
     assert len(pins) == 1 and isinstance(pins[0].args[1], rr.Transform3D)
-
-
-def test_region_cells_unpack_from_the_seq_the_planner_packs() -> None:
-    assert region_entity("world/surface_map", (-3 << 16) | (5 & 0xFFFF)) == "world/surface_map/-3_5"
-    assert region_entity("world/node_edges", (7 << 16) | (-2 & 0xFFFF)) == "world/node_edges/7_-2"
 
 
 def test_rerun_bridge_default_subscription_isolates_domains_on_live_zenoh() -> None:
