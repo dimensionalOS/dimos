@@ -863,6 +863,27 @@ def test_only_a_missing_binary_needs_nix(tmp_path, mocker):
         module.stop()
 
 
+def test_nix_is_looked_for_on_the_path_of_the_build(tmp_path, monkeypatch):
+    with_nix, without_nix = tmp_path / "with", tmp_path / "without"
+    with_nix.mkdir()
+    without_nix.mkdir()
+    (with_nix / "nix").touch(mode=0o755)
+
+    def config(path):
+        return NativeModuleConfig(
+            source_dir="rust",
+            executable="native",
+            build_command="nix build .#native",
+            extra_env={"PATH": str(path)},
+        )
+
+    monkeypatch.setenv("PATH", str(without_nix))
+    config(with_nix).require_nix()
+    monkeypatch.setenv("PATH", str(with_nix))
+    with pytest.raises(FileNotFoundError, match="'native' has no binary here"):
+        config(without_nix).require_nix()
+
+
 def test_external_binary_does_not_fetch_checkout(mocker):
     root = mocker.patch("dimos.core.native_module.get_project_root")
     config = NativeModuleConfig(executable="/provided/bin/native")
