@@ -594,6 +594,20 @@ def open_run_log_dir(pid: int) -> Path | None:
     return None
 
 
+def find_launch_run_id() -> None:
+    """Saves a starting launch's run id from the log its dimos has open (the log watcher calls it when a run's log is written).
+
+    The run registers only once every module started: this makes its log readable from its first line, and kept if it fails.
+    """
+    with _lock:
+        record = _record()
+        if record is None or record.get("run_id") or not is_launched_process(record):
+            return
+        log_dir = open_run_log_dir(int(record["pid"]))
+        if log_dir is not None:
+            _save({**record, "run_id": log_dir.name, "log_dir": str(log_dir)})
+
+
 def current_launch() -> dict[str, Any] | None:
     """The gateway's last launch; its runId is the run registry's, known once the run registers."""
     record = _record()
@@ -606,10 +620,6 @@ def current_launch() -> dict[str, Any] | None:
         record.update(run_id=str(entry["run_id"]), log_dir=entry.get("log_dir"), ever_ran=True)
         _save(record)
     running = is_launched_process(record)
-    if running and not record.get("run_id") and (log_dir := open_run_log_dir(pid)) is not None:
-        # the run registers only once every module started: its log is readable from its first line, and kept if it fails
-        record.update(run_id=log_dir.name, log_dir=str(log_dir))
-        _save(record)
     stopping = bool(record.get("stopping"))
     if running and (stopping or (record.get("ever_ran") and not entry)):
         phase = "stopping"

@@ -216,6 +216,7 @@ async def watch_logs(
             if bus.launch_wants_run_id and any(name != "launch" for name in names):
                 # a run's first lines: a starting launch learns its run id now, not at the next launch check
                 try:
+                    await asyncio.to_thread(launches.find_launch_run_id)
                     bus.active(await asyncio.to_thread(launches.active))
                 except Exception:
                     # the launch watcher retries on its own; the log events must keep coming
