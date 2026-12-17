@@ -902,6 +902,7 @@ def test_active_says_the_domain_the_gateway_connects_under(client: TestClient, h
     run = home / "logs" / "20260101-120000-demo"
     run.mkdir(parents=True)
     for argv, recorded, domain in (
+        ([], None, ""),
         ([], "", ""),
         ([], "other-worktree-1234abcd", "other-worktree-1234abcd"),
         (["dimos", "--zenoh-domain=legacy-flag", "run", "demo"], None, "legacy-flag"),

@@ -666,9 +666,8 @@ def active() -> dict[str, Any]:
         "blueprint": entry.blueprint if entry else starting.get("blueprint"),
         "startedAt": entry.started_at if entry else None,
         "logDir": entry.log_dir if entry else None,
-        # its zenoh domain ("" = plain dimos/ keys), the one the gateway's own live connection uses, so a page starts
-        # under the right prefix instead of guessing
-        "domain": run_domain_id(entry) if entry else None,
+        # its zenoh domain as the run says it ("" = plain dimos/ keys, as a run from before domains is), for a page's prefix
+        "domain": (run_domain_id(entry, guess_from_cwd=False) or "") if entry else None,
         "launch": launch,
     }
 
