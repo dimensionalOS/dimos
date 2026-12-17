@@ -25,11 +25,11 @@ from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory
 from dimos.core.coordination.blueprints import ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.piper.config import PIPER_DOF, PIPER_SIM_PATH, piper_model
 from dimos.robot.manipulators.piper.connection import PiperConnection
-from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
 
 SIMULATED = bool(global_config.simulation)
 # The Piper named "arm": its joints and its gripper, as the coordinator names them.
@@ -71,8 +71,10 @@ def piper_arm(*, simulated: bool) -> MetaBlueprint:
         return autoconnect(
             ChoiceAtom(name="arm", default="real", choices={"real": real, "mock": mock})
         )
-    # mujoco is optional; import it only when a blueprint runs the sim.
-    from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
+    # The simulation is an optional package; a real arm does without it.
+    with name_missing_package("a simulated Piper"):
+        from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
+        from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
 
     return autoconnect(
         # The scene's gripper joint moves one finger; the model's is the gap between both.
