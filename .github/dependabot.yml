@@ -30,6 +30,7 @@ updates:
     # themselves up on PyPI (dependabot-core#14004). They are not there.
     ignore:
       - dependency-name: "dimos-core"
+      - dependency-name: "dimos-orchestration"
     schedule:
       interval: "daily"
     # https://blog.yossarian.net/2025/11/21/We-should-all-be-using-dependency-cooldowns
