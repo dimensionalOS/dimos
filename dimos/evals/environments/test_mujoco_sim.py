@@ -124,7 +124,7 @@ def test_latest_pose_needs_odom():
 
 def test_raw_arm_blueprint_configures_its_bridge():
     from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-    from dimos.robot.manipulators.xarm.blueprints.simulation import xarm_sim
+    from dimos.robot.manipulators.xarm.blueprints.robot_simulation import xarm_sim
 
     env = MujocoEnvironment(
         blueprint=["xarm-sim", "mcp-server"], raw_bridge=True, raw_guide=RAW_ARM_README

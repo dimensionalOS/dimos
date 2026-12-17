@@ -22,15 +22,13 @@ from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.pick_and_place_module import PickAndPlaceModule
-from dimos.robot.manipulators.xarm.blueprints.basic import xarm_coordinator, xarm_gripper_task
-from dimos.robot.manipulators.xarm.blueprints.teleop import XArmJogCoordinator, xarm_jog_task
+from dimos.robot.manipulators.xarm.blueprints.basic import xarm_coordinator
 from dimos.robot.manipulators.xarm.config import (
     XARM7_SIM_PATH,
     XARM_HEURISTIC_AIM,
     make_xarm7_sim_module_kwargs,
     make_xarm7_sim_robot_config,
 )
-from dimos.robot.raw_robot_bridge import RawRobotBridge
 from dimos.visualization.rerun.bridge import RerunBridgeModule
 
 _xarm7_sim_model = make_xarm7_sim_robot_config(robot="arm")
@@ -49,26 +47,4 @@ xarm_perception_sim = autoconnect(
     ManipulationLocalize.blueprint(world_frame="world"),
     xarm_coordinator("xarm7", simulated=True, sim_module_kwargs=_xarm7_sim_kwargs),
     RerunBridgeModule.blueprint(),
-)
-
-# Robot-only stack: control and sensors, exposed as plain Zenoh topics for agents without dimOS.
-xarm_sim = autoconnect(
-    xarm_coordinator(
-        "xarm7",
-        cls=XArmJogCoordinator,
-        tasks=[
-            xarm_jog_task(_xarm7_sim_model, "link_tcp", max_joint_velocity_rad_s=0.5),
-            xarm_gripper_task(),
-        ],
-        simulated=True,
-        sim_module_kwargs={**_xarm7_sim_kwargs, "base_frame_id": "world"},
-        publish_frame_poses=True,
-    ),
-    RawRobotBridge.blueprint(
-        camera_frame="wrist_camera_color_optical_frame",
-        ee_frame="link_tcp",
-        gripper_joint="arm/drive_joint",
-        # drive_joint is closed at 0.85 rad and open at 0.
-        gripper_range=(0.85, 0.0),
-    ),
 )
