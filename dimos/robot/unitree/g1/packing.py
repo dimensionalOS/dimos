@@ -48,6 +48,7 @@ from dimos.perception.localize.pump_bottles import (
 )
 from dimos.perception.localize.rim import RimTracker
 from dimos.perception.localize.support_plane import refine_level_support
+from dimos.robot.unitree.g1.carry import GRIP_PIVOT_M, CarryActor, CarryPitch, pitch_about_grip
 from dimos.robot.unitree.g1.kitchen_workspace import Station, TaskFrame
 from dimos.robot.unitree.g1.manipulation import (
     ObjectObservation,
@@ -68,7 +69,6 @@ from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, Plante
 _INSERT = np.array([0.015, -0.076, 0.007])
 _CROSS_INSERT = np.array([-0.025, -0.080, 0.007])
 _TRACKING_S = 0.43
-_STROKE_M = 0.154
 # Outer edge of the Dex1-1 collision mesh in finger coordinates. Include
 # both prismatic travel and finger thickness when clearing a rim.
 _DEX = Dex1Calibration()
@@ -241,7 +241,7 @@ class CarryAttitude(BaseModel):
     reference: Literal["pelvis", "gravity"] = "pelvis"
     lift_pitch_deg: float = 0.0
     landing_pitch_deg: float = 0.0
-    pivot_m: float = Field(default=_STROKE_M, ge=0)
+    pivot_m: float = Field(default=GRIP_PIVOT_M, ge=0)
 
     def trim(
         self, phase: str, progress: float, positions: FloatArray, orientations: FloatArray
@@ -256,13 +256,7 @@ class CarryAttitude(BaseModel):
             pitch = self.lift_pitch_deg + (self.landing_pitch_deg - self.lift_pitch_deg) * smooth
         else:
             pitch = self.landing_pitch_deg
-        if pitch == 0:
-            return positions, orientations
-        turn = _rotation(orientations)
-        corrected = Rotation.from_euler("y", pitch, degrees=True) * turn
-        pivot = [self.pivot_m, 0.0, 0.0]
-        xyz = positions + turn.apply(pivot) - corrected.apply(pivot)
-        return xyz, corrected.as_quat(scalar_first=True)
+        return pitch_about_grip(positions, orientations, float(np.deg2rad(pitch)), self.pivot_m)
 
 
 class WristCorrection:
@@ -285,7 +279,7 @@ class WristCorrection:
         if self._level is None:
             self._level = tilt * _rotation(measured.orientations[4:6])
         target = tilt.inv() * self._level
-        tool = [_STROKE_M, 0.0, 0.0]
+        tool = [GRIP_PIVOT_M, 0.0, 0.0]
         xyz = positions + _rotation(orientations).apply(tool) - target.apply(tool)
         return xyz, target.as_quat(scalar_first=True)
 
@@ -299,7 +293,7 @@ class WristCorrection:
         actual = _rotation(measured.orientations[4:6])
         target = _rotation(orientations)
         error = positions - measured.positions[4:6]
-        tool = [_STROKE_M, 0.0, 0.0]
+        tool = [GRIP_PIVOT_M, 0.0, 0.0]
         if config.point == "pads":
             error = error + target.apply(tool) - actual.apply(tool)
         angle = (target * actual.inv()).as_rotvec()
@@ -387,6 +381,7 @@ class PackingCandidate(BaseModel):
     rim_feedback: WristFeedback | None = None
     carry_feedback: WristFeedback | None = None
     carry_attitude: CarryAttitude | None = None
+    carry_actor: CarryActor | None = None
     bottle_raise_m: float = 0.15
     bottle_approach_m: float = 0.10
     insertion_bias_m: XY = (0.0, 0.0)
@@ -789,7 +784,7 @@ def _work_pose(site: PackingSite, stock: Stock) -> FloatArray:
         if side * (slot[1] - y) < 0:
             y = slot[1]
         shoulder_y = y + side * _APPROACH.stance_width / 2
-        near = max(edge + _APPROACH.hip_clearance, tote[0] + site.tote_m[1] / 2 + _STROKE_M)
+        near = max(edge + _APPROACH.hip_clearance, tote[0] + site.tote_m[1] / 2 + GRIP_PIVOT_M)
         for point in (bottle, slot):
             reach = _APPROACH.max_reach
             remaining = reach**2 - (point[1] - shoulder_y) ** 2
@@ -944,7 +939,7 @@ def _stages(
         # Keep the second hand clear. Grasp the square body below the collar.
         spare = torso + np.array([-0.224, -0.245 if stock.hand else 0.245, 0.163])
         wrist = Rotation.from_euler("ZY", [180, policy.bottle_pitch_deg], degrees=True)
-        reach = np.array([policy.bottle_offset_m, 0, 0.093]) - wrist.apply([_STROKE_M, 0, 0])
+        reach = np.array([policy.bottle_offset_m, 0, 0.093]) - wrist.apply([GRIP_PIVOT_M, 0, 0])
         pick = stock.bottle
         slot = stock.insertion + np.array([*policy.insertion_bias_m, 0.0])
         # When crossing the packed row, clear the pump tops with the whole
@@ -982,7 +977,7 @@ def _stages(
         grip = stock.in_survey(
             np.array([[policy.pinch_along_m, s * half, policy.pinch_height_m] for s in (-1, 1)])
         )
-        grip -= wrists.apply([_STROKE_M, 0, 0])
+        grip -= wrists.apply([GRIP_PIVOT_M, 0, 0])
         add("tote_over", grip + np.array([0, 0, policy.approach_clearance_m]), wrists, 2.6, True)
         add("tote_lower", grip, wrists, 1.7, True)
         add("tote_close", grip, wrists, 1.35, False)
@@ -1034,6 +1029,7 @@ class PackingProgram(PoseProgram):
         self.feedback = feedback
         self.loading = approach.loading
         self.wrist_correction = WristCorrection()
+        self.carry_pitch = CarryPitch(policy.carry_actor) if policy.carry_actor else None
         self._positioned_from_inventory = approach.stock is not None
         self.hand = approach.stock.hand if approach.stock else 0
         self._pickup_opening = approach.stock.pickup_opening if approach.stock else 1.0
@@ -1094,7 +1090,7 @@ class PackingProgram(PoseProgram):
         # The fingers occlude the square shoulder. Compare the measured pad
         # centre with the pickup the registered head camera saw before reaching.
         # This is an in-place release only. No lowering or search with a load.
-        contact = np.array([_STROKE_M, 0.0, 0.0])
+        contact = np.array([GRIP_PIVOT_M, 0.0, 0.0])
         target = self.stages[self.index].target
         i = self.hand
         expected = target.positions[i] + _rotation(target.orientations[i]).apply(contact)
@@ -1224,7 +1220,7 @@ class PackingProgram(PoseProgram):
             # both pads on approach and again before closing on the lip.
             # A wrist angle error displaces the grip by the difference
             # between the two 154 mm tool offsets.
-            tool = [_STROKE_M, 0.0, 0.0]
+            tool = [GRIP_PIVOT_M, 0.0, 0.0]
             actual = _rotation(observed.orientations).apply(tool)
             desired = _rotation(goal.orientations[:2]).apply(tool)
             xyz = refine_wrist_positions(

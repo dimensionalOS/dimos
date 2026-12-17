@@ -32,6 +32,7 @@ from dimos.hardware.end_effectors.unitree.dex1.gripper_target import GripperTarg
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.unitree.g1.carry import pitch_about_grip
 from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, FloatArray, KeypointPoses
@@ -384,6 +385,11 @@ class PackingControl(ABC):
                     )
                 if attitude is not None:
                     wrists, wrist_quat = attitude.trim(program.phase, progress, wrists, wrist_quat)
+                if program.phase == "carry" and program.carry_pitch is not None:
+                    trim = program.carry_pitch.step(
+                        actual.orientations, program.reference_end - now
+                    )
+                    wrists, wrist_quat = pitch_about_grip(wrists, wrist_quat, trim)
             self._track_wrists(wrists, wrist_quat, pitch, yaw)
         self.drive.fill(0)
         if program.phase == "carry":

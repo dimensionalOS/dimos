@@ -26,6 +26,14 @@ from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance
+from dimos.robot.unitree.g1.carry import (
+    ACTION_STRIDE,
+    PITCH_RESPONSE,
+    CarryActor,
+    CarryPitch,
+    carry_observation,
+    pitch_about_grip,
+)
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotorTargets
 from dimos.robot.unitree.g1.packing import (
@@ -1208,3 +1216,33 @@ def test_bottle_approach_uses_available_space_next_to_the_lip(side: int) -> None
             assert 0.03894 + finger < gap
         else:
             assert opening == (0 if phase == "close" else 1)
+
+
+def test_learned_carry_reads_only_gravity_and_the_last_pitch() -> None:
+    grasp = standing()
+    rot = Rotation.from_euler("y", [[-8], [0], [0], [0], [55], [47]], degrees=True)
+    orientation = rot.as_quat(scalar_first=True)
+    after_turn = (Rotation.from_euler("z", 2.4) * rot).as_quat(scalar_first=True)
+    obs = carry_observation(orientation)
+    np.testing.assert_allclose(obs, carry_observation(after_turn), atol=1e-14)
+    np.testing.assert_allclose(
+        obs, [np.sin(np.deg2rad(8)), 0, np.cos(np.deg2rad(55)), np.cos(np.deg2rad(47))]
+    )
+    actor = CarryActor(weights=(0.8, 0, -0.5, 0.1, 0.2), bias=0.4, scale_rad=0.2)
+    assert POLICY.carry_actor is None
+    candidate = POLICY.model_copy(update={"carry_actor": actor})
+    assert PackingCandidate.model_validate_json(candidate.model_dump_json()).carry_actor == actor
+    policy = CarryPitch(actor)
+    desired = 0.2 * np.tanh(np.dot(actor.weights[:4], obs) + 0.4)
+    for i in range(ACTION_STRIDE):
+        pitch = policy.step(orientation if i == 0 else grasp.orientations, 6)
+        assert pitch == pytest.approx(desired * (1 - (1 - PITCH_RESPONSE) ** (i + 1)))
+    updated = policy.step(orientation, 6)
+    assert updated > pitch
+    assert policy.target == pytest.approx(0.2 * np.tanh(np.dot(actor.weights, [*obs, pitch]) + 0.4))
+    xyz = grasp.positions[4:6]
+    shift, wxyz = pitch_about_grip(xyz, orientation[4:6], updated)
+    delta = Rotation.from_quat(wxyz, scalar_first=True)
+    tool = [0.154, 0, 0]
+    np.testing.assert_allclose(shift + delta.apply(tool), xyz + rot[4:6].apply(tool))
+    assert CarryPitch(actor).step(orientation, 6) == pytest.approx(desired * PITCH_RESPONSE)

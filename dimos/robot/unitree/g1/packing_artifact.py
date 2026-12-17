@@ -94,6 +94,7 @@ def packing_contract(*, anchor_runtime: Path | None = None) -> bytes:
         sources={
             path: digest(Path(__file__).parents[3] / path)
             for path in (
+                "robot/unitree/g1/carry.py",
                 "robot/unitree/g1/packing.py",
                 "robot/unitree/g1/packing_actions.py",
                 "robot/unitree/g1/packing_coordinator.py",
