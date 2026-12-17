@@ -34,6 +34,7 @@ from dimos.perception.localize.support_plane import refine_level_support
 
 XY = tuple[float, float]
 MAX_BOTTLE_WIDTH_M = 0.076
+RGBD_SYNC_TOLERANCE_S = 0.001
 
 
 @dataclass(frozen=True)
@@ -208,7 +209,7 @@ def blue_rim_clearance(
     """
     if (
         not np.isfinite([rgb.ts, depth.ts, camera.ts]).all()
-        or max(abs(rgb.ts - depth.ts), abs(depth.ts - camera.ts)) > 0.001
+        or max(abs(rgb.ts - depth.ts), abs(depth.ts - camera.ts)) > RGBD_SYNC_TOLERANCE_S
         or not rgb.frame_id
         or not rgb.frame_id == depth.frame_id == camera.child_frame_id
         or rgb.format != ImageFormat.RGB

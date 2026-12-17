@@ -44,7 +44,11 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.fiducial.registration import CameraIntrinsics
-from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance
+from dimos.perception.localize.pump_bottles import (
+    RGBD_SYNC_TOLERANCE_S,
+    PumpInventory,
+    RimClearance,
+)
 from dimos.robot.unitree.g1.lio import OdometryHistory, simulated_lidar_mount
 from dimos.robot.unitree.g1.motion_reference import FloatArray
 from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
@@ -53,6 +57,7 @@ from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry
 from dimos.sim2.clock import SensorClock, SimulationConfigSpec
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.utils.generic import high_rate_worker_gc
+from dimos.utils.timeseries.inmemory import InMemoryStore
 
 HEAD_RGBD = CameraConfig(
     frame_id="camera_optical",
@@ -70,6 +75,20 @@ HEAD_RGBD = CameraConfig(
     min_depth_m=0.1,
     max_depth_m=5,
 )
+
+
+def _latest_rgbd(
+    colors: deque[Image], depths: deque[Image], after: float, through: float
+) -> tuple[Image, Image] | None:
+    """Pair the newest pose-covered depth with its nearest registered color exposure."""
+    rgb = InMemoryStore[Image]()
+    rgb.save(*colors)
+    for depth in reversed(depths):
+        if after < depth.ts <= through:
+            color = rgb.find_closest(depth.ts, RGBD_SYNC_TOLERANCE_S)
+            if color is not None:
+                return color, depth
+    return None
 
 
 @dataclass(frozen=True)
@@ -326,15 +345,7 @@ class G1PackingSensors(TfModule):
         self._phase = phase
         if not (survey and survey.result and lens):
             return
-        pair = next(
-            (
-                (rgb, depth)
-                for depth in reversed(self._depths)
-                for rgb in reversed(self._colors)
-                if self._last_image < depth.ts <= self._last_scan and depth.ts == rgb.ts
-            ),
-            None,
-        )
+        pair = _latest_rgbd(self._colors, self._depths, self._last_image, self._last_scan)
         if pair is None:
             return
         rgb, depth = pair
