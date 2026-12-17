@@ -42,6 +42,6 @@ alfred_nav = autoconnect(
     PointLio.blueprint(blind=LIO_BLIND_M),
     _alfred_nav(map_cloud_topic="lidar", map_max_range=MID360_MAX_RANGE_METERS),
     PremapModule.blueprint(world_frame="odom"),
-    LidarRelocalization.blueprint(live_cloud="local_map", relocalize=MID360_NAV),
+    LidarRelocalization.blueprint(live_frame="odom", live_cloud="local_map", relocalize=MID360_NAV),
     vis_module(global_config.viewer, rerun_config=_alfred_rerun_config()),
 ).global_config(n_workers=12, robot_model="alfred")

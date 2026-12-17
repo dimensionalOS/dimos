@@ -26,11 +26,12 @@ from dimos.mapping.relocalization import lidar_module
 from dimos.mapping.relocalization.cloud_relocalizer import MID360, MapFix, RelocAttempt
 from dimos.mapping.relocalization.fusion import pose_message, read_pose
 from dimos.mapping.relocalization.lidar_module import LidarRelocalization
-from dimos.mapping.relocalization.utils import LiveMap, MapSource, window
+from dimos.mapping.relocalization.utils import LiveMap, window
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.String import String
 from dimos.utils import reactive
 
 
@@ -40,8 +41,7 @@ def module():
     built = []
 
     def build(live_frame="world", **config):
-        m = LidarRelocalization(**config)
-        m._live_frame = live_frame
+        m = LidarRelocalization(live_frame=live_frame, **config)
         built.append(m)
         return m
 
@@ -102,7 +102,7 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch, tmp_path
         # Synchronous, so the attempts land before the assert and no worker thread is left behind
         clouds = Subject()
         m._clouds = lambda clouds=clouds: clouds
-        asyncio.run(m.handle_map_source(MapSource(str(path), "map_v1_cloud", "world")))
+        asyncio.run(m.handle_map_source(String(str(path))))
         asyncio.run(m.handle_relocalization_fix(pose_message(tf, np.eye(4))))
         clouds.on_next(cloud)
     assert attempts == [tf]
@@ -112,7 +112,7 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch, tmp_path
 
 def test_with_no_map_in_use_nothing_is_matched_and_the_asking_stops(module):
     m = module()
-    asyncio.run(m.handle_map_source(MapSource(None, "", "world")))
+    asyncio.run(m.handle_map_source(String("")))
     assert m._has_map_source and m._relocalizer is None
 
 

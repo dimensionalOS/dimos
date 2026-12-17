@@ -156,6 +156,7 @@ def m20_relocalization(
         new_map=True,
     ).remappings([(PremapModule, "lidar", lidar)])
     matcher = LidarRelocalization.blueprint(
+        live_frame=MAP_FRAME,
         # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         live_cloud="lidar",
@@ -176,7 +177,8 @@ def m20_relocalization(
         attempt_after_frames=attempt_after_frames or [],
         attempt_every_sweeps=attempt_every_sweeps,
     ).remappings([(LidarRelocalization, "lidar", lidar)])
-    return autoconnect(premap, matcher, FiducialRelocalization.blueprint()).solidify()
+    tags = FiducialRelocalization.blueprint(live_frame=MAP_FRAME)
+    return autoconnect(premap, matcher, tags).solidify()
 
 
 # lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired
@@ -374,13 +376,14 @@ _m20_real = autoconnect(
         attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
         attempt_every_sweeps=10,
     ),
-    # tags seen by the front camera, for the premap's tag map. Off by default: the cameras' CameraInfo is not
-    # calibrated (focal length, fisheye model and principal point), and the decode's load on GOS is not measured
+    # tags seen by the front camera, each sized by the premap's tag map (or by tag_sizes_m while the tags are being
+    # mapped). Off by default: the cameras' CameraInfo is not calibrated (focal length, fisheye model and principal
+    # point), and the decode's load on GOS is not measured
     ChoiceAtom(
         name="M20TagDetector",
         default="off",
         choices={
-            "on": FiducialDetector.blueprint(tag_size_m=constants.TAG_SIZE_M).remappings(
+            "on": FiducialDetector.blueprint().remappings(
                 [
                     (FiducialDetector, "video", "front_camera"),
                     (FiducialDetector, "camera_info", "front_camera_info"),

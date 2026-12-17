@@ -48,7 +48,6 @@ from dimos.mapping.relocalization.fusion import (
 )
 from dimos.mapping.relocalization.utils import (
     LiveMap,
-    MapSource,
     ask_for_map_source,
     at_most_every,
     load_premap,
@@ -68,6 +67,8 @@ logger = setup_logger()
 
 
 class Config(ModuleConfig):
+    # The odometry frame, which no fix moves: live clouds are kept in it
+    live_frame: str = "world"
     # Stop attempting once there is a fix. Otherwise every later attempt refines the fused
     # fix by ICP alone, and with local_map matches only its non-premap voxels (needs the premap bit)
     relocalize_once: bool = True
@@ -106,7 +107,7 @@ class LidarRelocalization(Module):
 
     config: Config
     tf: In[TFMessage]
-    map_source: In[MapSource]
+    map_source: In[String]
     map_source_request: Out[String]
     relocalization_fix: In[PoseWithCovarianceStamped]
     relocalization_estimate: Out[RelocalizationEstimate]
@@ -120,8 +121,6 @@ class LidarRelocalization(Module):
         super().__init__(**kwargs)
         self._has_map_source = False
         self._map_frame: str | None = None
-        # The odometry frame live clouds are kept in, as the map source names it
-        self._live_frame = ""
         self._relocalizer: CloudRelocalizer | None = None
         # The fused fix as PremapModule last published it
         self._fix: PoseWithCovarianceStamped | None = None
@@ -151,15 +150,16 @@ class LidarRelocalization(Module):
             ask_for_map_source(self.map_source_request, lambda: self._has_map_source)
         )
 
-    async def handle_map_source(self, source: MapSource) -> None:
+    async def handle_map_source(self, source: String) -> None:
+        """Load the premap from the path *source* holds, the first time it arrives."""
         if self._has_map_source:
             return
         self._has_map_source = True
-        if source.path is None:
+        if not source.data:
             logger.info("relocalize lidar: off, no map is in use")
             return
-        premap = load_premap(source.path, source.cloud_stream)
-        self._map_frame, self._live_frame = premap.frame_id, source.live_frame
+        premap = load_premap(source.data)
+        self._map_frame = premap.frame_id
         # Premap preprocessing is the dominant cost, paid once here.
         self._relocalizer = CloudRelocalizer(premap.pointcloud, self.config.relocalize)
         logger.info("relocalize lidar: premap loaded", n_pts=len(premap))
@@ -207,18 +207,18 @@ class LidarRelocalization(Module):
 
     def _live_cloud(self) -> PointCloud2:
         """The kept live map near the robot, stamped with the newest cloud in it."""
-        cloud = self.live.cloud(self._live_frame, self._center, self.config.match_radius_m)
+        cloud = self.live.cloud(self.config.live_frame, self._center, self.config.match_radius_m)
         cloud.ts = self._live_stamp
         return cloud
 
     def _scan_to_live(self, scan: PointCloud2) -> Transform | None:
         """The tf from *scan*'s frame to the live frame at its stamp, None (with a warning) when there is none."""
         to_live = self.tfbuffer.get(
-            self._live_frame, scan.frame_id, scan.ts, self.config.scan_tf_tolerance_s
+            self.config.live_frame, scan.frame_id, scan.ts, self.config.scan_tf_tolerance_s
         )
         if to_live is None:
             logger.warning(
-                f"scan skipped: no transform from {scan.frame_id!r} to {self._live_frame!r} at its stamp"
+                f"scan skipped: no transform from {scan.frame_id!r} to {self.config.live_frame!r} at its stamp"
             )
         return to_live
 
@@ -228,7 +228,7 @@ class LidarRelocalization(Module):
         if to_live is None:
             return None
         points = moved(scan.points_f32().reshape(-1, 3), to_live)
-        return PointCloud2.from_numpy(points, frame_id=self._live_frame, timestamp=scan.ts)
+        return PointCloud2.from_numpy(points, frame_id=self.config.live_frame, timestamp=scan.ts)
 
     def _on_scan(self, scan: PointCloud2) -> bool:
         """lidar_live_map: place *scan* in the live frame for the next fold. False when it has no tf at its stamp."""
@@ -269,10 +269,10 @@ class LidarRelocalization(Module):
                 self._live_changed.on_next(None)
 
     def _on_local_map(self, cloud: PointCloud2) -> None:
-        to_live = self.tfbuffer.get(self._live_frame, cloud.frame_id)
+        to_live = self.tfbuffer.get(self.config.live_frame, cloud.frame_id)
         if to_live is None:
             logger.warning(
-                f"local_map skipped: no transform from {cloud.frame_id!r} to {self._live_frame!r}"
+                f"local_map skipped: no transform from {cloud.frame_id!r} to {self.config.live_frame!r}"
             )
             return
         self.live.fold(cloud, to_live)

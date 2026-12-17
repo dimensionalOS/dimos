@@ -178,7 +178,7 @@ def _tag_map(
         msg = obs.data
         if not msg.detections_length:
             continue
-        found = sightings_of(msg, tf_buf, world, config.tf_tolerance_s, tag_sizes={})
+        found = sightings_of(msg, tf_buf, world, config.tf_tolerance_s)
         if found is None:
             continue
         correction = graph.correction_at(msg.ts)

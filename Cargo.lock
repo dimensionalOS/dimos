@@ -1181,6 +1181,7 @@ dependencies = [
  "ffmpeg-next",
  "locus-core",
  "nalgebra",
+ "rusqlite",
  "serde",
  "tokio",
  "tracing",

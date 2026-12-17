@@ -130,9 +130,8 @@ def test_a_tag_map_is_built_from_sightings_and_read_back_from_the_map_file(tmp_p
     built = build_tag_map(sightings, FiducialConfig())
     save_fiducials(str(path), "map/v1/fiducials", built, dict.fromkeys(built, 0.1))
 
-    loaded, sizes = load_fiducials(str(path), "map/v1/fiducials")
+    loaded = load_fiducials(str(path), "map/v1/fiducials")
     assert sorted(loaded) == ["25", "35"]
-    assert sizes == {"25": 0.1, "35": 0.1}
     for tag_id, pose in loaded.items():
         assert pose.frame_id == "map/v1"
         assert (pose.translation - tags[tag_id].translation).length() < 0.02

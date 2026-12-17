@@ -52,7 +52,6 @@ from dimos.mapping.relocalization.fusion import (
 )
 from dimos.mapping.relocalization.utils import (
     DEFAULT_MAP_FRAME,
-    MapSource,
     blend,
     load_locations,
     load_premap,
@@ -124,8 +123,8 @@ class PremapModule(Module):
     config: Config
     tf: IO[TFMessage]
     loaded_map: Out[PointCloud2]
-    # The map file in use, at start and on every map_source_request
-    map_source: Out[MapSource]
+    # The path of the map file in use, empty when there is none, at start and on every map_source_request
+    map_source: Out[String]
     map_source_request: In[String]
     # Every source's estimates: the map's pose in any tf frame, its covariance, and its chance of the wrong place
     relocalization_estimate: In[RelocalizationEstimate]
@@ -140,7 +139,7 @@ class PremapModule(Module):
         self.fixes: Subject[Transform] = Subject()
         self.premap: PointCloud2 | None = None
         # Known once start() has read the map file, or found there is none
-        self.source: MapSource | None = None
+        self.source: String | None = None
         # The last accepted world_frame -> map fix; split, where the first one placed the premap for good
         self.fix: Transform | None = None
         # Split: the latest live -> premap fix, which world -> live follows
@@ -167,7 +166,7 @@ class PremapModule(Module):
         # Clients connected before start() would otherwise never hear the list
         self.named_locations.publish(self.locations_snapshot())
         if not self.config.map_file:
-            self.source = MapSource(None, "", self._live_frame)
+            self.source = String("")
             self.map_source.publish(self.source)
             if self.config.new_map:
                 logger.info("Relocalization: new map, this run's world frame is the map frame")
@@ -303,7 +302,7 @@ class PremapModule(Module):
         resolved = resolve_map(streams, self.config.cloud_stream)
         self._cloud_stream, self._map_frame = resolved.cloud_stream, resolved.map_frame
         self._locations_stream = resolved.locations_stream
-        self.source = MapSource(str(path), self._cloud_stream, self._live_frame)
+        self.source = String(str(path))
         logger.info(
             "map chosen",
             stream=self._cloud_stream,

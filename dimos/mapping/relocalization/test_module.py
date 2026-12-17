@@ -25,7 +25,7 @@ from reactivex import Subject
 from dimos.mapping.relocalization import utils
 from dimos.mapping.relocalization.fusion import RelocalizationEstimate, pose_message, read_pose
 from dimos.mapping.relocalization.module import PremapModule
-from dimos.mapping.relocalization.utils import MapSource, ask_for_map_source
+from dimos.mapping.relocalization.utils import ask_for_map_source
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -329,7 +329,7 @@ def test_the_map_source_is_resent_when_asked(module, tmp_path):
     assert sent == []
     m._resolve_map(str(path))
     asyncio.run(m.handle_map_source_request(String("")))
-    assert sent == [MapSource(str(path), "map_v1_cloud", "map")]
+    assert [source.data for source in sent] == [str(path)]
 
 
 def test_the_map_source_is_asked_for_until_it_arrives(monkeypatch):
