@@ -37,25 +37,36 @@ from rich.progress import (
 import typer
 
 from dimos.core.packages import MissingPackageError, name_missing_package
+from dimos.robot.all_blueprints import all_blueprints
 
 if TYPE_CHECKING:
     from dimos.navigation.bench.runner import Keep, Progress, Report
     from dimos.navigation.bench.suite import Split
 
 DEFAULT_SUITE = "v1"
+DEFAULT_BLUEPRINT = "go2-sim-nav-episode"
 
 app = typer.Typer(help="Closed-loop navigation benchmark in the simulated world.")
 
 
-@app.callback()
 def require_simulation() -> None:
-    """Every command needs the simulation. Say so before one fails on the import of mujoco."""
+    """Every command needs the simulation and calls this first, so that its --help does not."""
     try:
         with name_missing_package("nav-bench"):
             import dimos.simulation.scenes.procedural  # noqa: F401
     except MissingPackageError as error:
         typer.echo(error, err=True)
         raise typer.Exit(1) from error
+
+
+def require_default_blueprint() -> None:
+    if DEFAULT_BLUEPRINT not in all_blueprints:
+        typer.echo(
+            f"blueprint {DEFAULT_BLUEPRINT} needs dimos-unitree: pip install dimos-unitree\n"
+            "To run another blueprint with an EpisodeDriver, name it with --blueprint.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 def seeds_of(text: str) -> tuple[int, ...]:
@@ -110,6 +121,7 @@ def freeze_command(
     cases_per_bin: int = typer.Option(3, help="Mined cases kept per difficulty bin."),
 ) -> None:
     """Generate, validate and bin the suite's cases into a manifest."""
+    require_simulation()
     from dimos.navigation.bench.suite import PROBES, FreezeConfig, freeze, freeze_probe
 
     if probe is not None:
@@ -148,7 +160,7 @@ def run_command(
         help=f"A frozen manifest. Repeatable. With none and no --probes, {DEFAULT_SUITE} is frozen once.",
     ),
     probes: bool = typer.Option(False, "--probes", help="Freeze and run every probe as well."),
-    blueprint: str = typer.Option("go2-sim-nav-episode", help="Blueprint with an EpisodeDriver."),
+    blueprint: str = typer.Option(DEFAULT_BLUEPRINT, help="Blueprint with an EpisodeDriver."),
     split: str = typer.Option("dev", help="dev, held_out or all."),
     case: list[str] = typer.Option(
         [],
@@ -177,6 +189,9 @@ def run_command(
     Several suites run one after another, each into its own directory under the run directory,
     with one report for all of them.
     """
+    require_simulation()
+    if blueprint == DEFAULT_BLUEPRINT:
+        require_default_blueprint()
     from dimos.navigation.bench.runner import (
         RUNS_DIR,
         LowDiskError,
@@ -247,6 +262,7 @@ def score_command(
     run_dir: Path = typer.Argument(..., exists=True, help="A run directory."),
 ) -> None:
     """Score every episode of a run again from its recording."""
+    require_simulation()
     from dimos.navigation.bench.runner import UnscorableRunError, rescore
 
     try:
@@ -276,6 +292,7 @@ def report_command(
     ),
 ) -> None:
     """Write the report of the runs, with a comparison against a baseline and its numbers as json beside it."""
+    require_simulation()
     from dimos.navigation.bench.report import REPORT_FILE, load_side, write
 
     new_dirs, base_dirs = run_dirs(runs), run_dirs(baseline)
@@ -307,6 +324,7 @@ def replay_command(
     rerun: bool = typer.Option(True, help="Also open the episode's replay file in Rerun."),
 ) -> None:
     """Play the episode back: body motion in a MuJoCo viewer, the replay file in Rerun."""
+    require_simulation()
     from dimos.navigation.bench.playback import find_episode, play
 
     play(find_episode(episode), speed=speed, loop=loop, rerun=rerun)
