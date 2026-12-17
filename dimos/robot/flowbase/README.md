@@ -53,6 +53,10 @@ dimos run coordinator-flowbase
 dimos run coordinator-flowbase-keyboard-teleop
 ```
 
+The second one needs a checkout of the repository or the AppImage. It uses the keyboard module of
+`dimos-unitree`, so it belongs to the application and not to `dimos-robots`, which has the first
+one.
+
 Both run `FlowBaseConnection` against `172.6.2.20:11323`. Twist comes in on
 `cmd_vel`; `odometry` and `coordinator_joint_state` go out.
 
