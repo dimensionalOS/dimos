@@ -71,6 +71,26 @@ def inspection_json() -> Path:
     return runs() / "metric-map" / "moshi-processed-inspection.json"
 
 
+def metric_map_runs() -> Path:
+    return runs() / "metric-map"
+
+
+def openeqa_tars() -> Path:
+    return dimos_data() / "downloads" / "openeqa" / "hf-mirror" / "scannet-v0"
+
+
+def openeqa_aligned_out() -> Path:
+    return metric_map_runs() / "openeqa-moshi-aligned"
+
+
+def openeqa_optimized_out() -> Path:
+    return metric_map_runs() / "openeqa-moshi-optimized"
+
+
+def retrieval_index_moshi555() -> Path:
+    return eqa_out() / "retrieval_index.json"
+
+
 def openai_api_key() -> str | None:
     key = os.environ.get("OPENAI_API_KEY")
     if key:
