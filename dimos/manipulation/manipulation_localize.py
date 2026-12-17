@@ -105,7 +105,7 @@ class ManipulationLocalize(PerceptionLocalize):
         until ``state`` reads ready.
         """
         if not self._ready.is_set():
-            raise RuntimeError(f"localize cannot answer yet: {self._stage}")
+            raise RuntimeError(self._no_answer("localize"))
         results, (_, _, _, head, _) = self._localize(names, -window_s, window_s, None)
         found = []
         for label, hits in zip(names, results, strict=True):
@@ -250,9 +250,7 @@ class ManipulationLocalize(PerceptionLocalize):
         parallel to the frame's xy plane unless ``surface_parallel_to_frame`` is off.
         """
         if not self._ready.is_set():
-            return (
-                f"find_surface cannot answer yet: {self._stage}. Poll state() until it reads ready."
-            )
+            return self._no_answer("find_surface")
         name = frame or self.rig.world_frame
         found = self.surfaces(start, duration, frame, max_tilt_deg)
         if not found:
@@ -296,9 +294,7 @@ class ManipulationLocalize(PerceptionLocalize):
         the same height replaces it.
         """
         if not self._ready.is_set():
-            return (
-                f"add_surface cannot answer yet: {self._stage}. Poll state() until it reads ready."
-            )
+            return self._no_answer("add_surface")
         if self._obstacles is None:
             return "add_surface needs a motion planner in the blueprint"
         surfaces = self.surfaces(start, duration)

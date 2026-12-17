@@ -136,6 +136,9 @@ def _build(option: Option) -> Any:
     return factory()
 
 
+STAGES = ("embedder", "detector", "segmenter")
+
+
 class DanDetector(Resource):
     """One embedder, detector and segmenter; the HuggingFace models load on first use."""
 
@@ -152,17 +155,21 @@ class DanDetector(Resource):
             _option(registry, spec)
             for registry, spec in zip((EMBEDDERS, DETECTORS, SEGMENTERS), specs, strict=True)
         )
+        self._live: list[DisposableBase] = []
 
     def start(self) -> None:
-        self.embedder, self.detector, self.segmenter = (_build(o) for o in self.options)
-        self._live: list[DisposableBase] = []
+        # One at a time, so that stop() also releases what was built before a model that fails.
+        for stage, option in zip(STAGES, self.options, strict=True):
+            setattr(self, stage, _build(option))
 
     def stop(self) -> None:
         for disposable in self._live:
             disposable.dispose()
-        for model in (self.embedder, self.detector, self.segmenter):
-            model.stop()
-        del self.embedder, self.detector, self.segmenter
+        self._live.clear()
+        for stage in STAGES:
+            if hasattr(self, stage):
+                getattr(self, stage).stop()
+                delattr(self, stage)
 
     def shifted(self, base: LocalizeParams, fields: dict[str, Any] | None = None) -> LocalizeParams:
         """``base`` shifted onto these models' score scales, then ``fields``.
