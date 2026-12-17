@@ -95,6 +95,8 @@ let
             (lib.filter (dep: !(dep ? marker) || pyproject-nix.lib.pep508.evalMarkers environ (pyproject-nix.lib.pep508.parseMarkers dep.marker)) (entry.dependencies or [ ]));
           nativeBuildInputs = lib.optional pkgs.stdenv.isLinux pkgs.autoPatchelfHook;
           buildInputs = lib.optional pkgs.stdenv.isLinux pkgs.stdenv.cc.cc.lib;
+          # usd-core comes as nixpkgs' openusd, whose distribution name the check does not match
+          dontCheckRuntimeDeps = true;
         };
       # lcm-loader (a messages package's import-time .lcm loader), not in nixpkgs: its wheel from PyPI
       lcmLoader = python.pkgs.buildPythonPackage rec {
