@@ -452,14 +452,10 @@ def _g1_real_costmap(grid: Any) -> Any:
     return g1_costmap(grid, z_offset=_g1_real_ground_z() + 0.02)
 
 
-_static_rerun_entities: dict[str, Any] = {
-    _G1_ROOT: g1_urdf_static_robot(root_path=_G1_ROOT),
-}
-_static_rerun_entities.update(scene_package_static_entities(global_config.scene_package))
-
-_rerun_config: dict[str, Any] = {
-    "blueprint": _g1_groot_rerun_blueprint,
-    "visual_override": {
+def _rerun_config() -> dict[str, Any]:
+    static: dict[str, Any] = {_G1_ROOT: g1_urdf_static_robot(root_path=_G1_ROOT)}
+    static.update(scene_package_static_entities(global_config.scene_package))
+    visual_override: dict[str, Any] = {
         # This blueprint uses raycast lidar, so suppress raw camera streams
         # in Rerun.
         "world/color_image": None,
@@ -470,34 +466,38 @@ _rerun_config: dict[str, Any] = {
         "world/global_costmap": g1_costmap,
         "world/navigation_costmap": g1_costmap,
         "world/path": _g1_nav_path,
-    },
-    "max_hz": {
-        _G1_JOINTS_ENTITY: 20.0,
-        # Raw state streams arrive at ~440 Hz; useful only as debug plots.
-        "world/g1/imu": 10.0,
-        "world/g1_position_command": 10.0,
-        "world/odometry": 15.0,
-        "world/global_map": 1.0,
-        "world/global_costmap": 2.0,
-        "world/navigation_costmap": 2.0,
-        # The planner publishes an empty Path() immediately before the new
-        # planned path. Throttling this entity drops the real path.
-        "world/path": 0,
-    },
-    "static": _static_rerun_entities,
-}
-
-if global_config.simulation != "mujoco":
-    _rerun_config["visual_override"]["world/odometry"] = _g1_real_odometry_root
-    _rerun_config["visual_override"]["world/global_costmap"] = _g1_real_costmap
-    _rerun_config["visual_override"]["world/navigation_costmap"] = _g1_real_costmap
-    # Raw scan is sensor-frame (LIO contract); the voxel map is the live view.
-    _rerun_config["visual_override"]["world/lidar"] = None
-    _rerun_config["visual_override"]["world/lidar_raw"] = None
+    }
+    if global_config.simulation != "mujoco":
+        visual_override["world/odometry"] = _g1_real_odometry_root
+        visual_override["world/global_costmap"] = _g1_real_costmap
+        visual_override["world/navigation_costmap"] = _g1_real_costmap
+        # Raw scan is sensor-frame (LIO contract); the voxel map is the live view.
+        visual_override["world/lidar"] = None
+        visual_override["world/lidar_raw"] = None
+    return {
+        "blueprint": _g1_groot_rerun_blueprint,
+        "visual_override": visual_override,
+        "max_hz": {
+            _G1_JOINTS_ENTITY: 20.0,
+            # Raw state streams arrive at ~440 Hz; useful only as debug plots.
+            "world/g1/imu": 10.0,
+            "world/g1_position_command": 10.0,
+            "world/odometry": 15.0,
+            "world/global_map": 1.0,
+            "world/global_costmap": 2.0,
+            "world/navigation_costmap": 2.0,
+            # The planner publishes an empty Path() immediately before the new
+            # planned path. Throttling this entity drops the real path.
+            "world/path": 0,
+        },
+        "static": static,
+    }
 
 
 def _viewer() -> Any:
-    return vis_module(viewer_backend=global_config.viewer, rerun_config=_rerun_config)
+    # The renderers of the robot's meshes come with the viewer, an optional package.
+    config = _rerun_config() if global_config.viewer == "rerun" else None
+    return vis_module(viewer_backend=global_config.viewer, rerun_config=config)
 
 
 _coordinator = _G1GrootCoordinator.blueprint(

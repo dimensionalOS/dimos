@@ -16,15 +16,19 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from dimos.robot.unitree.g1.config import G1
-from dimos.visualization.rerun.urdf_robot import (
-    UrdfRobotJointStateRerunFactory,
-    UrdfRobotStaticRerunFactory,
-)
+
+if TYPE_CHECKING:
+    from dimos.visualization.rerun.urdf_robot import (
+        UrdfRobotJointStateRerunFactory,
+        UrdfRobotStaticRerunFactory,
+    )
+
+# The viewer is an optional package, so the functions that need it import it.
 
 G1_RERUN_ROOT = "world/odom/g1"
 G1_RERUN_URDF = "c8e1ed990471461d54069876873b1fed/g1_urdf/g1.fixed.urdf"
@@ -50,11 +54,15 @@ def g1_costmap(grid: Any, z_offset: float = 0.02) -> Any:
 
 def g1_urdf_static_robot(root_path: str = G1_RERUN_ROOT) -> UrdfRobotStaticRerunFactory:
     """Create a static Rerun logger for the G1 URDF visual meshes."""
+    from dimos.visualization.rerun.urdf_robot import UrdfRobotStaticRerunFactory
+
     return UrdfRobotStaticRerunFactory(urdf_path=G1_RERUN_URDF, root_path=root_path)
 
 
 def g1_urdf_joint_state(root_path: str = G1_RERUN_ROOT) -> UrdfRobotJointStateRerunFactory:
     """Create a Rerun JointState converter for the G1 URDF."""
+    from dimos.visualization.rerun.urdf_robot import UrdfRobotJointStateRerunFactory
+
     return UrdfRobotJointStateRerunFactory(urdf_path=G1_RERUN_URDF, root_path=root_path)
 
 
