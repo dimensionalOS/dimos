@@ -29,7 +29,6 @@ optional capability, and A+X selects it when a complete body window exists.
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
-import platform
 from typing import Any, Literal
 
 from pydantic import Field
@@ -38,11 +37,13 @@ from dimos.agents.skills.contextual import ContextualSkills
 from dimos.constants import STATE_DIR
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.contract.limits import PD_INTERFACES
-from dimos.control.coordinator import TaskConfig
 from dimos.control.humanoid_gpt.constants import TRACK_KD, TRACK_KP
 from dimos.control.policy_record import PolicyCommandRecord
 from dimos.control.sonic.planner_module import SonicPlanner
 from dimos.control.sonic.sonic_pipeline import SONIC_KD, SONIC_KP
+from dimos.control.tasks.g1_holosoma_task.profile import holosoma_task
+from dimos.control.tasks.g1_humanoid_gpt_task.profile import humanoid_gpt_standby, humanoid_gpt_task
+from dimos.control.tasks.g1_sonic_wbc_task.profile import sonic_task
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.core.stream import In, Transport
@@ -631,20 +632,22 @@ def _robot(
         learned = holosoma and (
             local_lio or (simulation and (policy == "holosoma_local" or learned_global))
         )
-        alignment = {
-            "pointlio": "odometry" if local_lio else "simulator_truth_once",
-            "premap": "premap",
-            "workspace": "survey",
-            "packing": "survey",
-            "truth": "simulator_truth",
-        }
-        root_frames = {"premap": "map", "workspace": survey_frame, "packing": "workspace"}
-        if local_lio:
-            root_frames[source] = "odom"
-            # Match Holosoma-Global TrackerTaskConfig.root_state_max_age_s.
-            root_timeout = 0.5
+        if holosoma:
+            task = holosoma_task(
+                policy=policy,
+                simulation=simulation,
+                commissioning=commissioning,
+                source=source,
+                learned=learned,
+                survey_frame=survey_frame,
+                odom_frame=f"{mounted}/{G1_ODOM_FRAME}",
+                imu_frame=imu_frame,
+                interactive_kitchen=kitchen_actions and not estimated_root,
+            )
+        elif humanoid_gpt:
+            task = humanoid_gpt_task(simulation=simulation)
         else:
-            root_timeout = 0.075 if commissioning else 0.15
+            task = sonic_task(simulation=simulation, packing=packing)
         return autoconnect(
             *(
                 [ContextualSkills.blueprint()]
@@ -661,80 +664,14 @@ def _robot(
                 feedback_clock="g1" if onboard_drive or packing else None,
                 feedback_decimation=2 if onboard_drive else 10 if packing else 1,
                 reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
-                standby_tasks=[
-                    TaskConfig(
-                        name="humanoid_gpt",
-                        type="g1_humanoid_gpt",
-                        joint_names=list(G1_JOINT_NAMES),
-                        priority=50,
-                        params={"simulation": True, "provider": "CPUExecutionProvider"},
-                    )
-                ]
-                if switching
-                else [],
+                standby_tasks=[humanoid_gpt_standby()] if switching else [],
                 connections=[
                     ConnectionConfig(
                         **declaration.model_dump(include=set(ConnectionConfig.model_fields))
                     ),
                     *hand_declarations,
                 ],
-                tasks=[
-                    TaskConfig(
-                        name=policy,
-                        type="g1_holosoma"
-                        if holosoma
-                        else "g1_humanoid_gpt"
-                        if humanoid_gpt
-                        else "g1_sonic_wbc_dex1"
-                        if packing
-                        else "g1_sonic_wbc",
-                        joint_names=list(G1_JOINT_NAMES),
-                        priority=50,
-                        auto_start=True,
-                        params={
-                            "simulation": simulation,
-                            "variant": policy.removeprefix("holosoma_"),
-                            "backend": "tensorrt" if local_lio else "cpu",
-                            "commissioning": commissioning,
-                            "root_timeout": root_timeout,
-                            "learned_reference": learned,
-                            "auto_arm": simulation,
-                            "auto_dry_run": not simulation,
-                            "default_ramp_seconds": 0.0 if simulation else 3.0,
-                            "root_source": "pointlio"
-                            if source in ("pointlio", "premap")
-                            else "workspace"
-                            if source in ("workspace", "packing")
-                            else "simulator_truth",
-                            "root_alignment_source": alignment[source],
-                            "root_frame": root_frames.get(source, f"{mounted}/{G1_ODOM_FRAME}"),
-                            "pelvis_frame": imu_frame,
-                            "gripper_sources": ("left_dex1", "right_dex1"),
-                            "interactive_kitchen": kitchen_actions and not estimated_root,
-                        }
-                        if holosoma
-                        else {
-                            "simulation": simulation,
-                            "provider": "CPUExecutionProvider"
-                            if simulation
-                            else "TensorrtExecutionProvider",
-                            "learned_reference": simulation,
-                            "auto_arm": simulation,
-                            "auto_dry_run": not simulation,
-                            "default_ramp_seconds": 0.0 if simulation else 3.0,
-                        }
-                        if humanoid_gpt
-                        else {
-                            "simulation": simulation,
-                            "cpu_simulation": simulation and platform.system() == "Darwin",
-                            "tick_rate": 50.0,
-                            "auto_arm": simulation and not packing,
-                            "auto_dry_run": not simulation,
-                            "default_ramp_seconds": 0.0 if simulation else 3.0,
-                            "webxr_enabled": True,
-                        },
-                    )
-                ],
+                tasks=[task],
             ),
         ).remappings(
             [
