@@ -29,6 +29,7 @@ updates:
     # It reads what the workspace members declare, but it also looks the members
     # themselves up on PyPI (dependabot-core#14004). They are not there.
     ignore:
+      - dependency-name: "dimos-control"
       - dependency-name: "dimos-core"
       - dependency-name: "dimos-mapping"
       - dependency-name: "dimos-orchestration"
