@@ -45,8 +45,14 @@ int main(int argc, char** argv) {
   PlannerFootSeparation feet(fk, cfg.tuning.noncross_pairwise);
   if (cfg.tuning.noncross_sole_margin_m > 0) feet.Apply(*active, cfg.tuning.noncross_sole_margin_m);
   wire << json{{"schema", "anchor_motionbricks_1"}, {"tuning", cfg.tuning.Json()}} << std::endl;
-  int frame = 0, tick = 0, age = 0, last_mode = 0;
-  std::array<double, 3> last{};
+  // G1Deploy::Planner samples the command at 10 Hz. The controller and
+  // BuildSparseMotionWindow consume the resulting plan at 50 Hz.
+  constexpr double dt = .02;
+  constexpr int planner_stride = 5;
+  constexpr double planner_dt = dt * planner_stride;
+  int frame = 0, tick = 0;
+  float interval = 0;
+  MovementState last;
   // InitializeContext starts every clip facing +X. The policy aligns
   // that heading to the IMU once when it first sees a sparse window.
   double yaw = 0, rate = 0;
@@ -59,7 +65,6 @@ int main(int argc, char** argv) {
     int mode = speed > 0 ? 1 : 0;
     auto& t = cfg.tuning;
     // Command shaping follows the limits in the released tuning file.
-    constexpr double dt = .02;
     const double max_rate = mode == 0 && t.command_inplace_yaw_rate_rad_s > 0
                                 ? t.command_inplace_yaw_rate_rad_s
                                 : t.command_yaw_rate_rad_s;
@@ -69,18 +74,28 @@ int main(int argc, char** argv) {
     yaw += rate * dt;
     double c = std::cos(yaw), s = std::sin(yaw);
     std::array<double, 3> facing = {c, s, 0};
-    std::array<float, 3> movement = {0, 0, 0};
+    std::array<double, 3> movement{};
     if (speed > 0)
-      movement = {float((c * cmd[0] - s * cmd[1]) / speed),
-                  float((s * cmd[0] + c * cmd[1]) / speed), 0};
-    planner.ObserveCommandHeading(facing, dt);
-    planner.ObserveReferenceTick(tick, dt);
-    bool changed = cmd != last;
-    bool replan = planner.FilterReplanRequest(
-        changed || age * dt >= t.replan_interval_s || frame + 5 >= active->timesteps,
-        mode != last_mode);
+      movement = {(c * cmd[0] - s * cmd[1]) / speed,
+                  (s * cmd[0] + c * cmd[1]) / speed, 0};
+    bool replan = false;
+    if (tick % planner_stride == 0) {
+      planner.ObserveReferenceTick(tick, dt);
+      planner.ObserveCommandHeading(facing, planner_dt);
+      interval += planner_dt;
+      bool periodic = interval >= t.replan_interval_s;
+      if (periodic) interval = 0;
+      bool mode_changed = mode != last.locomotion_mode;
+      bool speed_changed = speed != last.movement_speed;
+      bool moving = !is_static_motion_mode(static_cast<LocomotionMode>(mode));
+      bool requested = mode_changed || facing != last.facing_direction ||
+                       (moving && (speed_changed || movement != last.movement_direction ||
+                                   (periodic && speed != 0)));
+      replan = planner.FilterReplanRequest(requested, mode_changed || speed_changed);
+    }
     if (replan) {
-      if (!planner.UpdatePlanning(frame, active, mode, speed, -1, movement,
+      if (!planner.UpdatePlanning(frame, active, mode, speed, -1,
+                                  {float(movement[0]), float(movement[1]), 0},
                                   {float(c), float(s), 0}))
         return 4;
       auto& next = planner.planner_motion_50hz_;
@@ -112,9 +127,7 @@ int main(int argc, char** argv) {
       if (t.noncross_sole_margin_m > 0) feet.Apply(*out, t.noncross_sole_margin_m);
       active = std::move(out);
       frame = 0;
-      age = 0;
-      last = cmd;
-      last_mode = mode;
+      last = MovementState(mode, movement, facing, speed, -1);
     }
     SparseHumanWindow w;
     if (!BuildSparseMotionWindow(fk, *active, frame, true, links, w)) return 3;
@@ -124,7 +137,6 @@ int main(int argc, char** argv) {
                  {"positions", w.positions},
                  {"orientations", w.orientations}}
          << std::endl;
-    ++age;
     frame = std::min(frame + 1, active->timesteps - 1);
   }
 }

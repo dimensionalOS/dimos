@@ -171,3 +171,28 @@ def test_planner_heading_is_relative_to_the_initial_orientation() -> None:
     assert baseline.positions[1, 0, 0] > 0
     np.testing.assert_allclose(baseline.positions, rotated.positions, atol=1e-6)
     np.testing.assert_allclose(baseline.orientations, rotated.orientations, atol=1e-6)
+
+
+@pytest.mark.skipif("DIMOS_ANCHOR_RUNTIME" not in os.environ, reason="Needs Archon CPU release")
+def test_planner_samples_on_tenth_second_and_replans_a_held_turn() -> None:
+    runtime = Path(os.environ["DIMOS_ANCHOR_RUNTIME"])
+    with AnchorPolicy(runtime) as policy:
+        policy.initialize()
+        q = policy.default_angles
+    with MotionBricks(runtime) as planner:
+        planner.initialize([1.0, 0.0, 0.0, 0.0], q)
+        for _ in range(101):
+            planner.step((0.0, 0.0, 0.0))
+        assert planner.replans == 0
+
+        replans = []
+        for tick in range(101, 146):
+            previous = planner.replans
+            planner.step((0.3, 0.0, 0.0) if tick < 111 else (0.35, 0.0, 0.25))
+            if planner.replans != previous:
+                replans.append(tick)
+        # Mode and speed changes are urgent on the next planner tick. A held
+        # yaw rate still changes the heading after the last input transition.
+        assert replans[:2] == [105, 115]
+        assert len(replans) >= 3
+        assert all(tick % 5 == 0 for tick in replans)
