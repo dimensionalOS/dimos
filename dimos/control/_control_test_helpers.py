@@ -231,12 +231,17 @@ class FakeArm(ConnectionModule):
 
 
 class LocalTransport(Transport[Any]):
-    """An in-process transport: publishing calls every subscriber at once."""
+    """An in-process transport: publishing calls every subscriber at once.
+
+    ``sent`` keeps every message, oldest first.
+    """
 
     def __init__(self) -> None:
+        self.sent: list[Any] = []
         self.subscribers: list[Callable[[Any], Any]] = []
 
     def broadcast(self, selfstream: Any, value: Any) -> None:
+        self.sent.append(value)
         for cb in list(self.subscribers):
             cb(value)
 

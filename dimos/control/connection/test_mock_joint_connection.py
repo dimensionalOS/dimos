@@ -16,7 +16,7 @@
 
 import pytest
 
-from dimos.control._control_test_helpers import fake_arm_model
+from dimos.control._control_test_helpers import LocalTransport, fake_arm_model
 from dimos.control.connection.mock_joint_connection import (
     MockJointConnection,
     MockJointConnectionConfig,
@@ -26,7 +26,6 @@ from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import limits
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
 from dimos.utils.testing.waiting import wait_until
 
 

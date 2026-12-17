@@ -20,8 +20,8 @@ import uuid
 
 import pytest
 
+from dimos.control._control_test_helpers import LocalTransport
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 import dimos.simulation.engines.mujoco_g1_connection as connection_module
 from dimos.simulation.engines.mujoco_g1_connection import MujocoG1Connection
