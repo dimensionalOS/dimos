@@ -16,11 +16,13 @@
 
 Loads the tag map from the map file ``PremapModule`` names, takes ``detections`` from a
 ``FiducialDetector``, and publishes each solve as a ``relocalization_estimate``: the map's
-pose in the live frame, with its covariance.
+pose in the live frame, with its covariance. Each tag's side comes from the map, so a detector
+set to another side still places the map correctly.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from reactivex import operators as ops
@@ -70,6 +72,8 @@ class FiducialRelocalization(Module):
         # The odometry frame sightings are kept in, as the map source names it
         self._live_frame = ""
         self._fiducials: FiducialRelocalizer | None = None
+        self._tag_sizes: dict[str, float] = {}
+        self._resized: set[str] = set()
         # Frames with tags since the last solve, and those of them with no tf at their stamp
         self._tag_frames = 0
         self._tag_frames_without_tf = 0
@@ -86,7 +90,7 @@ class FiducialRelocalization(Module):
             return
         self._has_map_source = True
         self._live_frame = source.live_frame
-        tags = source_fiducials(source)
+        tags, self._tag_sizes = source_fiducials(source)
         if not tags:
             logger.info("relocalize tags: off, the map has no tags")
             return
@@ -107,14 +111,34 @@ class FiducialRelocalization(Module):
         if not msg.detections_length:
             return
         self._tag_frames += 1
+        self._warn_of_other_sizes(msg)
         found = sightings_of(
-            msg, self.tfbuffer, self._live_frame, self.config.fiducials.tf_tolerance_s
+            msg,
+            self.tfbuffer,
+            self._live_frame,
+            self.config.fiducials.tf_tolerance_s,
+            self._tag_sizes,
         )
         if found is None:
             self._tag_frames_without_tf += 1
             return
         for sighting in found:
             self._fiducials.add(sighting)
+
+    def _warn_of_other_sizes(self, msg: Detection3DArray) -> None:
+        """Say once per tag that the detector assumes another side than the map gives it."""
+        for detection in msg.detections[: msg.detections_length]:
+            side = self._tag_sizes.get(detection.id)
+            assumed = detection.bbox.size.x
+            if side is None or detection.id in self._resized or math.isclose(side, assumed):
+                continue
+            self._resized.add(detection.id)
+            logger.warning(
+                "tags: the detector assumes another tag side than the map, using the map's",
+                tag=detection.id,
+                detector_side_m=assumed,
+                map_side_m=side,
+            )
 
     def _solve(self, msg: Detection3DArray) -> None:
         assert self._fiducials is not None

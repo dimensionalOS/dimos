@@ -318,31 +318,44 @@ def tag_pose(detection: Detection3D, frame_id: str) -> Transform:
     )
 
 
-def load_fiducials(path: str, stream: str) -> dict[str, Transform]:
-    """Tag id to its pose in the map, from the last tag map in a .db or .mcap, or none if the stream is absent."""
+def load_fiducials(path: str, stream: str) -> tuple[dict[str, Transform], dict[str, float]]:
+    """Each tag's pose in the map and its side, by tag id, from the last tag map in a .db or .mcap.
+
+    Both are empty if the stream is absent.
+    """
     with open_store(path, decode_metadata=True) as store:
         name = find_stream(store.list_streams(), stream)
         if name is None:
-            return {}
+            return {}, {}
         last: Detection3DArray = store.stream(name).last().data
-    return {
-        tag.id: tag_pose(tag, last.frame_id) for tag in last.detections[: last.detections_length]
-    }
+    tags = last.detections[: last.detections_length]
+    return (
+        {tag.id: tag_pose(tag, last.frame_id) for tag in tags},
+        {tag.id: tag.bbox.size.x for tag in tags},
+    )
 
 
-def source_fiducials(source: MapSource) -> dict[str, Transform]:
-    """Tag id to its pose in the map *source* names, none when there is no map or it has no tags."""
+def source_fiducials(source: MapSource) -> tuple[dict[str, Transform], dict[str, float]]:
+    """Each tag's pose and side in the map *source* names, empty when there is no map or it has no tags."""
     if source.path is None:
-        return {}
+        return {}, {}
     with open_store(source.path, decode_metadata=True) as store:
         streams = store.list_streams()
     return load_fiducials(source.path, resolve_map(streams, source.cloud_stream).fiducials_stream)
 
 
 def sightings_of(
-    msg: Detection3DArray, tf: MultiTBuffer, frame: str, tolerance: float
+    msg: Detection3DArray,
+    tf: MultiTBuffer,
+    frame: str,
+    tolerance: float,
+    tag_sizes: dict[str, float],
 ) -> list[Sighting] | None:
-    """Each detected tag placed in *frame* by the tf at the detections' stamp, None without that tf."""
+    """Each detected tag placed in *frame* by the tf at the detections' stamp, None without that tf.
+
+    A tag in *tag_sizes* is placed as a tag of that side, whatever side the detector assumed:
+    its distance from the camera scales with the side.
+    """
     to_frame = tf.get(frame, msg.frame_id, msg.ts, tolerance, warn=False)
     before = tf.get(frame, msg.frame_id, msg.ts - _TURN_SPAN_S, tolerance, warn=False)
     if to_frame is None or before is None:
@@ -351,6 +364,9 @@ def sightings_of(
     found = []
     for detection in msg.detections[: msg.detections_length]:
         to_tag = tag_pose(detection, msg.frame_id)
+        assumed, side = detection.bbox.size.x, tag_sizes.get(detection.id, 0.0)
+        if assumed > 0.0 and side > 0.0:
+            to_tag.translation = to_tag.translation * (side / assumed)
         found.append(
             Sighting(
                 msg.ts, detection.id, to_frame + to_tag, to_tag.translation.length(), turn_rate

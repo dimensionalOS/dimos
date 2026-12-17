@@ -32,49 +32,56 @@ from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 
 
-def _detections(tag_id, in_camera, ts):
-    """One tag at *in_camera*, as the detector publishes it."""
+def _detections(tag_id, in_camera, ts, side=0.1):
+    """One tag at *in_camera*, as a detector that takes its side for *side* publishes it."""
     header = Header(ts, "camera")
     tag = Detection3D(
         header=header,
         id=tag_id,
         bbox=BoundingBox3D(
             center=Pose(position=in_camera.translation, orientation=in_camera.rotation),
-            size=Vector3(0.1, 0.1, 0.0),
+            size=Vector3(side, side, 0.0),
         ),
     )
     return Detection3DArray(header=header, detections=[tag], detections_length=1)
 
 
-def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(tmp_path):
-    tag = Transform(translation=Vector3(-0.9, 0.3, 0.4), frame_id="map/v1", child_frame_id="tag_25")
+TAG = Transform(translation=Vector3(-0.9, 0.3, 0.4), frame_id="map/v1", child_frame_id="tag_25")
+CAMERA = Transform(translation=Vector3(0.5, 0.0, 0.0), frame_id="odom", child_frame_id="camera")
+# The premap sits 2 m along the odometry frame, and the camera sees the tag from there
+ODOM_TO_MAP = Transform(
+    translation=Vector3(2.0, 0.0, 0.0), frame_id="odom", child_frame_id="map/v1"
+)
+SEEN = CAMERA.inverse() + ODOM_TO_MAP + TAG
+
+
+def _started(tmp_path):
+    """The module on a map with ``TAG`` as a 0.1 m tag, what it publishes, and its detections input."""
     path = tmp_path / "tagged.db"
     with SqliteStore(path=str(path)) as store:
         store.stream("map_v1_cloud", PointCloud2).append(
             PointCloud2.from_numpy(np.zeros((5, 3), dtype=np.float32), timestamp=0.0), ts=0.0
         )
-    save_fiducials(str(path), "map/v1/fiducials", {"25": tag}, {"25": 0.1})
+    save_fiducials(str(path), "map/v1/fiducials", {"25": TAG}, {"25": 0.1})
 
     m = FiducialRelocalization(solve_interval_s=0.0)
     published, detections = [], Subject()
     m.relocalization_estimate = SimpleNamespace(publish=published.append)
     m.detections = SimpleNamespace(observable=lambda: detections)
-    camera = Transform(translation=Vector3(0.5, 0.0, 0.0), frame_id="odom", child_frame_id="camera")
     m._tf = SimpleNamespace(
-        get=lambda parent, child, *_, **__: camera
+        get=lambda parent, child, *_, **__: CAMERA
         if (parent, child) == ("odom", "camera")
         else None,
         dispose=lambda: None,
     )
     asyncio.run(m.handle_map_source(MapSource(str(path), "map_v1_cloud", "odom")))
+    return m, published, detections
 
-    # The premap sits 2 m along the odometry frame, and the camera sees the tag from there
-    odom_to_map = Transform(
-        translation=Vector3(2.0, 0.0, 0.0), frame_id="odom", child_frame_id="map/v1"
-    )
-    seen = camera.inverse() + odom_to_map + tag
+
+def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(tmp_path):
+    m, published, detections = _started(tmp_path)
     for frame in range(20):
-        detections.on_next(_detections("25", seen, 100.0 + frame / 30.0))
+        detections.on_next(_detections("25", SEEN, 100.0 + frame / 30.0))
     m.dispose()
 
     # Nothing until the tag has been seen 15 times, then an estimate with every frame
@@ -85,3 +92,20 @@ def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(tmp_p
     assert odom_to_premap.frame_id == "odom"
     np.testing.assert_allclose(odom_to_premap.translation.to_numpy(), [2.0, 0.0, 0.0], atol=1e-6)
     assert 0.03 <= np.sqrt(covariance[0, 0]) < 0.06
+
+
+def test_a_tag_is_placed_by_the_side_the_map_gives_it(tmp_path):
+    m, published, detections = _started(tmp_path)
+    # A detector that takes the 0.1 m tag for a 0.16 m one reports it 1.6 times as far
+    far = Transform(
+        translation=SEEN.translation * 1.6,
+        rotation=SEEN.rotation,
+        frame_id="camera",
+        child_frame_id="tag_25",
+    )
+    for frame in range(20):
+        detections.on_next(_detections("25", far, 100.0 + frame / 30.0, side=0.16))
+    m.dispose()
+
+    odom_to_premap, _ = read_pose(published[-1].pose, "map/v1")
+    np.testing.assert_allclose(odom_to_premap.translation.to_numpy(), [2.0, 0.0, 0.0], atol=1e-6)

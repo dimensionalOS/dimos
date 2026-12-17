@@ -228,7 +228,7 @@ def test_map_export_places_the_recordings_tags_in_the_map(
 
     assert result.exit_code == 0, result.output
     mocker.stopall()
-    tags = load_fiducials(str(tmp_path / "source_map.db"), "map/v1/fiducials")
+    tags, _ = load_fiducials(str(tmp_path / "source_map.db"), "map/v1/fiducials")
     assert list(tags) == ["25"]
     assert tags["25"].frame_id == "map/v1"
     np.testing.assert_allclose(tags["25"].translation.to_numpy(), [1.0, 0.2, 1.5], atol=1e-6)
