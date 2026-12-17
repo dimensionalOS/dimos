@@ -30,14 +30,6 @@ dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.plann
 dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsense.camera
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.blueprints
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.headset_feed
-dimos/mapping/dim_slam/demo_dim_slam_realsense.py -> dimos.hardware.sensors.camera.realsense.camera
-dimos/mapping/osm/demo_osm.py -> dimos.agents.agent
-dimos/mapping/osm/demo_osm.py -> dimos.agents.mcp.mcp_server
-dimos/mapping/osm/demo_osm.py -> dimos.agents.skills.demo_robot
-dimos/mapping/osm/demo_osm.py -> dimos.agents.skills.osm
-dimos/perception/fiducial/blueprints/desk_marker_tf.py -> dimos.hardware.sensors.camera.module
-dimos/perception/fiducial/blueprints/desk_marker_tf.py -> dimos.hardware.sensors.camera.webcam
-dimos/perception/localize/demo_blueprints/xarm_localize_live.py -> dimos.agents.mcp.mcp_server
 dimos/robot/raw_robot_bridge.py -> dimos.evals.constants
 dimos/simulation/engines/mujoco_g1_connection.py -> dimos.robot.unitree.g1.config
 dimos/simulation/go2_sim/world.py -> dimos.robot.unitree.go2.constants
@@ -126,11 +118,6 @@ dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.seee
 dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.xarm.config
 dimos/mapping/occupancy/test_path_mask.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
 dimos/mapping/occupancy/test_path_resampling.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
-dimos/mapping/relocalization/test_blueprints.py -> dimos.experimental.robot.bosdyn.spot.replay
-dimos/perception/fiducial/blueprints/test_desk_marker_tf.py -> dimos.hardware.sensors.camera.module
-dimos/perception/fiducial/blueprints/test_desk_marker_tf.py -> dimos.hardware.sensors.camera.webcam
-dimos/perception/stereo/test_rgbd_mesh.py -> dimos.mapping.experimental.mesh
-dimos/perception/stereo/test_rgbd_mesh.py -> dimos.visualization.rerun.bridge
 dimos/simulation/engines/test_mujoco_arm_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.unitree.g1.config
