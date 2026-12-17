@@ -84,11 +84,36 @@ class MjvGLCamera:
     orthographic: int
 
 class MjvScene:
+    def __init__(self, model: MjModel, maxgeom: int = ...) -> None: ...
     lights: Any
     nlight: int
     flags: NDArray[np.uint8]
     geoms: Any
     ngeom: int
+
+class mjtCatBit:
+    mjCAT_ALL: int
+
+class mjtFontScale:
+    mjFONTSCALE_150: int
+
+class MjrContext:
+    def __init__(self, model: MjModel, fontscale: int) -> None: ...
+    def free(self) -> None: ...
+
+class MjrRect:
+    def __init__(self, left: int, bottom: int, width: int, height: int) -> None: ...
+
+def mjv_updateScene(
+    m: MjModel,
+    d: MjData,
+    opt: MjvOption,
+    pert: Any,
+    cam: MjvCamera,
+    catmask: int,
+    scn: MjvScene,
+) -> None: ...
+def mjr_render(viewport: MjrRect, scn: MjvScene, con: MjrContext) -> None: ...
 
 class Renderer:
     def __init__(self, model: MjModel, height: int = ..., width: int = ...) -> None: ...
