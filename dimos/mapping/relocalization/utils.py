@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import threading
 import time
+from typing import NamedTuple
 
 import numpy as np
 from reactivex import Observable, operators as ops
@@ -160,6 +161,14 @@ def find_stream(streams: list[str], wanted: str) -> str | None:
 
 DEFAULT_MAP_FRAME = "map"
 
+
+class MapSource(NamedTuple):
+    """The map in use: its recording, and which cloud in it. Everything else about the map is found from these."""
+
+    path: str
+    cloud_stream: str
+
+
 VALID_MAP_NAMES = re.compile(rf"^{re.escape(DEFAULT_MAP_FRAME)}_(?P<name>.+)_cloud$")
 
 # A cloud_stream that is not a named map has no locations or tags of its own
@@ -286,6 +295,16 @@ def load_fiducials(path: str, stream: str) -> dict[str, Transform]:
     return {
         tag.id: tag_pose(tag, last.frame_id) for tag in last.detections[: last.detections_length]
     }
+
+
+def source_fiducials(source: MapSource) -> dict[str, Transform]:
+    """Tag id to its pose in the map *source* names, none when that map has no tags."""
+    from dimos.memory.cli.dataset import open_store
+
+    with open_store(source.path, decode_metadata=True) as store:
+        streams = store.list_streams()
+    *_, fiducials_stream = resolve_map(streams, source.cloud_stream)
+    return load_fiducials(source.path, fiducials_stream)
 
 
 def sightings_of(

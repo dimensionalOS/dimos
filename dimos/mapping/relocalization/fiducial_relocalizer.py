@@ -15,11 +15,12 @@
 """Placing the live frame in a map of fiducial tags.
 
 One track of sightings per tag, a cross-check of the tracks against the tag map, then one
-x, y, z, yaw solve. Pure computation; ``module.py`` is the runtime.
+x, y, z, yaw solve. Pure computation; ``fiducial_module.py`` is the runtime.
 
     relocalizer = FiducialRelocalizer(tag_map, FiducialConfig())
     relocalizer.add(sighting)
     live_to_map = relocalizer.solve()  # live -> map, or None
+    relocalizer.covariance  # of that solve
 
 ``build_tag_map`` makes the tag map from sightings placed in the map frame.
 """
@@ -37,6 +38,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.distance import pdist
 from scipy.spatial.transform import Rotation
 
+from dimos.mapping.relocalization.fusion import Matrix
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -69,8 +71,10 @@ class FiducialConfig(BaseConfig):
     loss_scale_m: float = 0.05
     # Position error (m) one radian of tag orientation error counts as, small so positions lead
     yaw_weight_m: float = 0.2
-    # Lidar matching is skipped for this long (s) after a tag estimate
-    tag_hold_s: float = 2.0
+    # Sigma (m) of a tracked tag's position against the tag map
+    position_sigma_m: float = 0.03
+    # Sigma (deg) of a tracked tag's own orientation
+    yaw_sigma_deg: float = 2.0
 
 
 class Sighting(NamedTuple):
@@ -218,6 +222,23 @@ def solve_pose(
     return float(found.x[3]), found.x[:3]
 
 
+def solve_covariance(
+    live: np.ndarray, spreads: np.ndarray, has_yaw: np.ndarray, config: FiducialConfig
+) -> Matrix:
+    """Covariance of the solved pose as x, y, z, yaw: a turn about the live frame's origin, then a shift.
+
+    Each tag holds the pose at its live position, as surely as its track is tight, and those with
+    an orientation hold the yaw too.
+    """
+    information = np.zeros((4, 4))
+    for position, spread in zip(live, spreads, strict=True):
+        rows = np.column_stack([np.eye(3), [-position[1], position[0], 0.0]])
+        information += rows.T @ rows / (config.position_sigma_m**2 + spread**2)
+    information[3, 3] += np.count_nonzero(has_yaw) / math.radians(config.yaw_sigma_deg) ** 2
+    covariance: Matrix = np.linalg.inv(information).astype(np.float64)
+    return covariance
+
+
 class FiducialRelocalizer:
     """Tracks sightings of the tags in a tag map and solves for where the map is in the live frame."""
 
@@ -226,6 +247,8 @@ class FiducialRelocalizer:
         self.tag_map = tag_map
         # Tag ids the last solve used
         self.used: list[str] = []
+        # Of the last solve's pose
+        self.covariance: Matrix | None = None
         self._tracks: dict[str, deque[Sighting]] = {}
         self._fresh = False
         self._lock = threading.Lock()
@@ -270,17 +293,14 @@ class FiducialRelocalizer:
             return None
         used = [tag_ids[i] for i in keep]
         spreads = np.array([tracks[tag_id].spread for tag_id in used])
-        solved = solve_pose(
-            mapped[keep],
-            live[keep],
-            np.array([self._yaw(tag_id, tracks[tag_id].rotation) for tag_id in used]),
-            _SPREAD_FLOOR_M / np.maximum(spreads, _SPREAD_FLOOR_M),
-            self.config,
-        )
+        yaws = np.array([self._yaw(tag_id, tracks[tag_id].rotation) for tag_id in used])
+        weights = _SPREAD_FLOOR_M / np.maximum(spreads, _SPREAD_FLOOR_M)
+        solved = solve_pose(mapped[keep], live[keep], yaws, weights, self.config)
         if solved is None:
             return None
         yaw, translation = solved
         self.used = used
+        self.covariance = solve_covariance(live[keep], spreads, ~np.isnan(yaws), self.config)
         return Transform(
             translation=Vector3(translation),
             rotation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw)),

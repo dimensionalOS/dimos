@@ -114,7 +114,11 @@ def test_dimslam_runs_on_nos_reads_the_raw_sweeps_and_the_map_reads_its_deskewed
     assert placement["dimslam"] == "nos"
     assert _readers(blueprint, "lidar") == {"dimslam", "m20dockdetector"}
     assert _readers(blueprint, "lidar_imu") == {"dimslam"}
-    assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "premapmodule"}
+    assert _readers(blueprint, "deskewed_cloud") == {
+        "raytracingvoxelmap",
+        "premapmodule",
+        "lidarrelocalization",
+    }
     assert _topic(blueprint, "dimslam", "odometry") == "slam_odom"
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
     assert atoms["dimslam"].kwargs["cpus"] == list(NOS_SLAM_CPUS)
@@ -264,9 +268,9 @@ def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars()
     lidar_frames = {
         atoms[name].kwargs["frame_id"] for name in ("front_lidar/airy", "rear_lidar/airy")
     }
-    assert set(atoms["premapmodule"].kwargs["attempt_after_frames"]) == lidar_frames
-    assert atoms["premapmodule"].kwargs["attempt_every_sweeps"] == 10
-    assert m20_atoms["premapmodule"].kwargs["attempt_after_frames"] == []
+    assert set(atoms["lidarrelocalization"].kwargs["attempt_after_frames"]) == lidar_frames
+    assert atoms["lidarrelocalization"].kwargs["attempt_every_sweeps"] == 10
+    assert m20_atoms["lidarrelocalization"].kwargs["attempt_after_frames"] == []
 
 
 def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:

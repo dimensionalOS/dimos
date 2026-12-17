@@ -57,6 +57,7 @@ from dimos.mapping.dim_slam.dim_slam import (
 )
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
+from dimos.mapping.relocalization.lidar_module import LidarRelocalization
 from dimos.mapping.relocalization.module import PremapModule
 from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
@@ -145,17 +146,18 @@ def m20_relocalization(
     attempt_every_sweeps: int = 1,
 ) -> Blueprint:
     """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
-    return PremapModule.blueprint(
-        world_frame=WORLD_FRAME,
-        map_frame="premap",
+    premap = PremapModule.blueprint(
+        world_frame=WORLD_FRAME, map_frame="premap", new_map=True
+    ).remappings([(PremapModule, "lidar", lidar)])
+    matcher = LidarRelocalization.blueprint(
+        # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
+        live_frame=MAP_FRAME,
         # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
-        # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
         live_cloud="lidar",
         # match the kept live map of the scans, not the preset's window of them
         lidar_live_map=True,
         relocalize_once=False,
-        new_map=True,
         # attempts are paced by attempt_every_sweeps (a count), not a timer
         match_interval_s=0.0,
         # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
@@ -169,7 +171,8 @@ def m20_relocalization(
         global_after_refusals=0,
         attempt_after_frames=attempt_after_frames or [],
         attempt_every_sweeps=attempt_every_sweeps,
-    ).remappings([(PremapModule, "lidar", lidar)])
+    ).remappings([(LidarRelocalization, "lidar", lidar)])
+    return autoconnect(premap, matcher).solidify()
 
 
 # lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired

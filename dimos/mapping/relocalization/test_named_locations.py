@@ -392,7 +392,7 @@ def test_a_list_in_another_frame_goes_through_tf(make):
 
 
 def test_locations_are_kept_in_the_map_frame_and_follow_every_fix(make):
-    module, _ = make(relocalize_once=False)
+    module, _ = make()
     module.submit(FIX)
     publish(module, {"door": at(1, 0, "map")})
 
