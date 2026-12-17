@@ -31,6 +31,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators._modeling import joint_names
@@ -47,7 +48,6 @@ from dimos.robot.manipulators.xarm.config import (
     xarm_model,
 )
 from dimos.robot.manipulators.xarm.connection import XArmConnection
-from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
 
 SIMULATED = bool(global_config.simulation)
 
@@ -128,8 +128,10 @@ def xarm_connection(
         **({"instance_name": instance_name} if instance_name else {}),
     }
     if simulated:
-        # mujoco is optional; import it only when a blueprint runs the sim.
-        from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
+        # The simulation is an optional package; a real arm does without it.
+        with name_missing_package(f"a simulated {arm}"):
+            from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
+            from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
 
         if sim_module_kwargs is None:
             sim_module_kwargs = {
