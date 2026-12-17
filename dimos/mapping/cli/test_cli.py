@@ -12,12 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""End-to-end tests for the `dimos map` verbs, run in-process.
+"""End-to-end tests for the `dimos map` verbs of mapping, run in-process.
 
-Each test invokes the real CLI against the `go2_short` recording (60s, auto-
-pulled via LFS) and asserts on the artifact it produces. A short `--duration`
-snippet keeps every invocation to a few seconds, and `--no-gui` stops the rrd
-verbs from spawning a rerun viewer.
+Each test invokes the real CLI, mostly against the `go2_short` recording (60s), and
+asserts on the artifact it produces. A short `--duration` snippet keeps every invocation
+to a few seconds. The verbs of unitree have theirs in dimos/robot/unitree/go2/cli.
 
 The CLI is invoked in-process via Typer's CliRunner (not a subprocess per case),
 so the heavy dimos import is paid once for the whole module instead of per case.
@@ -32,13 +31,10 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
-# These drive the real CLI against an LFS recording (CPU voxel accumulation,
-# multi-second runs) — self-hosted runner only.
+# These drive the real CLI against a downloaded recording, so self-hosted runner only.
 pytestmark = pytest.mark.self_hosted
 
-# A few seconds in, then a couple seconds long — small enough to stay fast,
-# long enough that the robot moves (so dedup/PGO/markers have something to do).
-SEEK = 4.0
+# A couple of seconds keep each copy fast.
 DURATION = 3.0
 
 # go2_short has 461 lidar frames over ~60s; a 3s snippet must be far fewer.
@@ -47,13 +43,12 @@ FULL_LIDAR_COUNT = 461
 _runner = CliRunner()
 
 
-def _run(*args: str, timeout: float = 300.0, group: str = "map") -> SimpleNamespace:
+def _run(*args: str, group: str = "map") -> SimpleNamespace:
     """Invoke `dimos <group> <args>` in-process and capture its result.
 
     Uses Typer's CliRunner so the dimos import cost is paid once (module import)
-    rather than per case. `timeout` is kept for call-site compatibility but is a
-    no-op here — pytest-timeout covers hangs. Returns a result with the
-    .returncode/.stdout/.stderr fields the test bodies use.
+    rather than per case. Returns a result with the .returncode/.stdout/.stderr
+    fields the test bodies use.
     """
     from dimos.cli.dimos import main as cli_app
 
@@ -72,15 +67,6 @@ def _stream_counts(db_path: Path) -> dict[str, int]:
         return {name: store.stream(name).count() for name in store.list_streams()}
     finally:
         store.stop()
-
-
-def _entity_paths(rrd: Path) -> set[str]:
-    """Entities of a finished .rrd. Raises while the recording is still open."""
-    from rerun.experimental import RrdReader
-
-    reader = RrdReader(rrd)
-    reader.store()  # reads the footer, which is written when the recording is closed
-    return set(reader.stream().collect().schema().entity_paths())
 
 
 @pytest.fixture(scope="module")
@@ -151,66 +137,6 @@ def test_pose_fill_snippet(dataset: str, tmp_path: Path) -> None:
         assert lidar.first().pose is not None
     finally:
         store.stop()
-
-
-def test_replay_snippet(dataset: str, tmp_path: Path) -> None:
-    out = tmp_path / "replay.rrd"
-    res = _run("replay", dataset, "--out", str(out), "--no-gui", "--duration", str(DURATION))
-    assert res.returncode == 0, res.stderr
-    # Flushed and closed by the time the viewer would open it.
-    assert "/world/camera/image" in _entity_paths(out)
-
-
-def test_replay_marker_snippet(dataset: str, tmp_path: Path) -> None:
-    out = tmp_path / "markers.rrd"
-    res = _run("replay-marker", dataset, "--out", str(out), "--no-gui", "--duration", str(DURATION))
-    assert res.returncode == 0, res.stderr
-    assert "/world/camera/image" in _entity_paths(out)
-
-
-def test_replay_map_final_snippet(dataset: str, tmp_path: Path) -> None:
-    out = tmp_path / "replay_map.rrd"
-    # CPU device keeps the voxel accumulation runnable without a GPU.
-    res = _run(
-        "replay",
-        dataset,
-        "--out",
-        str(out),
-        "--no-gui",
-        "--duration",
-        str(DURATION),
-        "--map-final",
-        "--map-carve-columns",
-        "--map-device",
-        "CPU:0",
-    )
-    assert res.returncode == 0, res.stderr
-    assert out.exists() and out.stat().st_size > 0
-
-
-def test_global_snippet(dataset: str, tmp_path: Path) -> None:
-    out = tmp_path / "global.rrd"
-    # CPU device + small block budget keeps this runnable without a GPU.
-    # --seek exercises the snippet offset alongside --duration.
-    res = _run(
-        "global",
-        dataset,
-        "--out",
-        str(out),
-        "--no-gui",
-        "--seek",
-        str(SEEK),
-        "--duration",
-        str(DURATION),
-        "--device",
-        "CPU:0",
-        "--block-count",
-        "100000",
-        timeout=600.0,
-    )
-    assert res.returncode == 0, res.stderr
-    # The path is a few hundred bytes, so it sits in the SDK batcher until a flush.
-    assert "/world/raw_map/path" in _entity_paths(out)
 
 
 def test_view_map_cloud(tmp_path: Path) -> None:

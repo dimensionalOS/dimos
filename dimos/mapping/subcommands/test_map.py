@@ -12,15 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import pytest
 from typer.testing import CliRunner
 
 from dimos.mapping.subcommands.map import app
 
 
-@pytest.mark.parametrize("command", ["global", "replay", "replay-marker", "view"])
-def test_help_explains_detached_viewer(command):
-    result = CliRunner().invoke(app, [command, "--help"], terminal_width=200)
+def test_help_explains_detached_viewer() -> None:
+    result = CliRunner().invoke(app, ["view", "--help"], terminal_width=200)
 
     assert result.exit_code == 0, result.output
     assert "detached viewer" in result.output

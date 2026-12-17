@@ -24,7 +24,6 @@ from rerun.experimental import RrdReader
 import typer
 from typer.testing import CliRunner
 
-from dimos.mapping.cli.map import main
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -36,6 +35,7 @@ from dimos.perception.fiducial.test_helpers import (
     synthetic_marker_image,
     world_T_optical,
 )
+from dimos.robot.unitree.go2.cli.map_global import main
 
 
 @pytest.fixture
