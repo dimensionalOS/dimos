@@ -1,0 +1,67 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Use the existing DimOS candidate container for sensor policies on a frozen program."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import tempfile
+
+from dimos.autoresearch.artifact import RuntimeRequirements, digest, open_candidate, pack_candidate
+
+RUNTIME = "examples.g1_pickup/v1"
+CONTRACT = b"""Left Dex1. SONIC packing in Sim2 at 50 Hz. Source table in calibrated odometry.
+During lower every tenth tick after computing the nominal reference, predict the
+horizontal displacement for the next command in odometry X,Y, centimeters.
+depth float32[1,64,64] max modeled height above table from 640x480 raw head depth,
+in 2.5 mm cells centered on measured 154 mm pinch, X then Y, divided by .18 m.
+history float32[1,2,9] oldest first. Reference minus measured pinch XYZ in cm,
+roll, pitch minus 33 deg, yaw in 0.1 rad, height above .093 m in dm, previous XY command cm.
+First history duplicated. Proprioception control sees zero crop.
+action float32[1,2] filtered at 50 Hz with gain .2 and held through lift.
+"""
+
+
+def package(root: Path, fit: Path, method: str, out: Path, revision: str) -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        meta = Path(temp) / "policy.json"
+        meta.write_text(json.dumps({"method": method}))
+        contract = Path(temp) / "contract.txt"
+        contract.write_bytes(CONTRACT)
+        base = root / "input/base.zip"
+        files = {"policy.json": meta, "contract.txt": contract, "base.zip": base}
+        if method in ("vision", "proprio"):
+            files[method + ".onnx"] = fit / (method + ".onnx")
+        if method == "fixed":
+            files["fixed.json"] = root / "input/fixed.json"
+        pack_candidate(
+            out,
+            files,
+            runtime=RUNTIME,
+            entrypoint="policy.json",
+            contract="contract.txt",
+            requirements=RuntimeRequirements.installed("numpy", "scipy", "onnxruntime"),
+            source_revision=revision,
+            parents=(digest(base),),
+        )
+
+
+@contextmanager
+def resolve(path: Path) -> Iterator[tuple[str, Path]]:
+    with open_candidate(path, runtime=RUNTIME, contract=CONTRACT) as candidate:
+        yield json.loads(candidate.entrypoint.read_text())["method"], candidate.root

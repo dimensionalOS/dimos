@@ -1,0 +1,245 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""One sensor-driven reach. Stepped simulation only, on the ordinary packing task."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+from typing import Any
+
+from bundle import resolve
+from grade import score
+import numpy as np
+from observation import STRIDE, Float, Head, Tensor, observe
+import onnxruntime as ort
+from scipy.spatial.transform import Rotation
+from servo import Reach
+
+from dimos.evals.agents.g1_packing import PackingSubject, _Pilot, _Sensors
+from dimos.evals.environments.g1_packing import PackingEnvironment
+from dimos.robot.unitree.g1.packing import PackingProgram
+
+
+def load(path: Path) -> ort.InferenceSession:
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    return ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
+
+
+@dataclass
+class Control:
+    """No simulator or scene state. One additional command every ten control ticks."""
+
+    actor: ort.InferenceSession | None
+    blind: bool = False
+    schedule: Callable[[int], Float] | None = None
+    reach: Reach = field(default_factory=lambda: Reach(0))
+    last: Tensor | None = None
+    images: list[tuple[int, Any]] = field(default_factory=list)
+    actions: list[list[float]] = field(default_factory=list)
+    start: int | None = None
+
+    def request(self, tick: int, tr: dict[str, Any], head: Head, surface: float) -> None:
+        if "measured_m" in tr:
+            self.reach.pelvis = Rotation.from_quat(tr["measured_wxyz"][0], scalar_first=True)
+        if tr["phase"] == "lower":
+            if self.start is None:
+                self.start = tick
+            if self.images and self.images[-1][0] == tick:
+                if self.actor is not None:
+                    depth = self.images[-1][1].astype("f") * 0.0001
+                    patch, h = observe(
+                        head,
+                        depth,
+                        tr["measured_m"],
+                        tr["measured_wxyz"],
+                        tr["target_m"][0],
+                        tr["target_wxyz"][0],
+                        surface,
+                        self.reach.request[:2],
+                    )
+                    hist = np.stack([h if self.last is None else self.last, h])
+                    view = np.zeros_like(patch) if self.blind else patch
+                    u = self.actor.run(["action"], dict(depth=view[None], history=hist[None]))[0]
+                    self.reach.request[:2] = u[0] * 0.01
+                    self.last = h
+                elif self.schedule is not None:
+                    self.reach.request[:2] = self.schedule(tick - self.start + 1)
+        self.actions.append([*self.reach.request[:2], *self.reach.offset[:2]])
+
+
+class PickupCamera(_Sensors):
+    control: Control
+    impulse: float = 0.0
+
+    def publish(self, io: Any, frame: Any, tick: int, program: PackingProgram | None) -> Any:
+        # Separate paired diagnostic. A one-time lateral impulse on the
+        # free bottle after inventory. Only the simulator owns this disturbance.
+        if self.impulse and tick == 180:
+            model = self.backend.model
+            idx = model.body(self.settings.bodies.loose).id
+            dof = model.jnt_dofadr[model.body_jntadr[idx]]
+            self.backend.data.qvel[dof + 1] += self.impulse
+        joints = super().publish(io, frame, tick, program)
+        if program and program.phase in ("over", "lower", "close", "lift") and tick % STRIDE == 0:
+            _, z = self.renderer.render(frame, (self.frame_id,))[self.frame_id]
+            self.control.images.append((tick, (z.clip(0, 5) * 10000).round().astype(np.uint16)))
+        return joints
+
+
+class PickupPilot(_Pilot):
+    control: Control
+    head: Head
+    traces: list[dict[str, Any]]
+
+    def reference(self) -> dict[str, Any]:
+        tr = super().reference()
+        program = self.program
+        if (
+            tr["phase"] == "raise"
+            and program is not None
+            and program.wrist_correction is not self.control.reach
+        ):
+            self.control.reach.hand = program.hand
+            if self.control.actor is not None or self.control.schedule is not None:
+                program.wrist_correction = self.control.reach
+        self.control.request(len(self.traces), tr, self.head, self.feedback.site.source.height)
+        self.traces.append(tr)
+        return tr
+
+    def result(self, tick: int) -> dict[str, Any] | None:
+        if self.program and self.program.phase == "move":
+            # End the sample at the boundary before transfer. The independent
+            # contact grader determines the result, regardless of this receipt.
+            return {"state": "succeeded"}
+        return super().result(tick)
+
+
+def exploration(number: int) -> Callable[[int], Float]:
+    rng = np.random.default_rng(5400 + number)
+    schedule = rng.uniform([-10, -19], [14, 6], size=(6, 2)).T
+    if number % 4 in (0, 1):
+        schedule[0] = rng.uniform(-5, 9)
+        schedule[1] = rng.uniform(-15, -2)
+
+    def displacement(k: int) -> Float:
+        return np.array([np.interp(k, [1, 56, 123, 200, 280, 334], v) for v in schedule]) * 0.001
+
+    return displacement
+
+
+def run(
+    root: Path,
+    case: str,
+    method: str,
+    out: Path,
+    assets: Path,
+) -> None:
+    cfg = json.loads((root / "input/office.json").read_text())
+    plan = "nudge.json" if case.startswith("nudge") else "split.json"
+    row = json.loads((root / "input" / plan).read_text())[case]
+    impulse = row.pop("dv", 0.0)
+    cfg.update({k: v for k, v in row.items() if k != "band"})
+    path = (assets / "base.zip").resolve()
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    control = Control(None)
+    actor = ""
+    if method == "shift":
+        control.schedule = exploration(int(case[-2:]))
+    elif method == "fixed":
+        offset = np.array(json.loads((assets / "fixed.json").read_text()))
+        control.schedule = lambda _: offset
+    elif method != "base":
+        file = assets / f"{method}.onnx"
+        control.actor = load(file)
+        actor = hashlib.sha256(file.read_bytes()).hexdigest()
+        control.blind = method == "proprio"
+    with TemporaryDirectory() as tmp, ExitStack() as stack:
+        cfg.update(record_cameras=False, record_scans=False, output_root=tmp)
+        scenario = PackingEnvironment(**cfg)
+        stack.callback(scenario.stop)
+        env = scenario.start([])
+        plant = env.plant
+        pilot = PickupPilot(
+            stack,
+            env.settings.observed_site,
+            path,
+            sha,
+            env.artifacts["metrics"].parent,
+            plant.control,
+            plant.backend,
+            register_heights=env.settings.register_heights,
+        )
+        env.initialize(pilot.task.default_q, sha)
+        sensors = PickupCamera(stack, env, pilot.feedback)
+        sensors.impulse = impulse
+        sensors.control = pilot.control = control
+        lens = sensors.lens
+        pilot.head = Head(
+            np.array(sensors.mount.origin_m),
+            Rotation.from_quat(sensors.mount.rotation_xyzw),
+            np.array([lens.fx, lens.fy, lens.cx, lens.cy]),
+        )
+        pilot.traces = []
+        fail = PackingSubject._trial(env, pilot, sensors, time.monotonic_ns() + 1800 * 10**9)
+        poses = [row.data for row in env.store.streams["poses"]]
+        arrays: dict[str, Any] = {
+            key: np.asarray([row[key] for row in poses]) for key in ("phase", "qpos", "applied")
+        }
+        for key in ("target_m", "measured_m", "measured_wxyz", "target_wxyz"):
+            if any(key in tr for tr in pilot.traces):
+                empty = np.full_like(next(tr[key] for tr in pilot.traces if key in tr), np.nan)
+                arrays[key] = np.asarray([tr.get(key, empty) for tr in pilot.traces])
+        np.savez_compressed(
+            out,
+            **arrays,
+            frame=[r[0] for r in control.images],
+            z=np.array([r[1] for r in control.images]),
+            contact=np.asarray(env.audit._forces, dtype="f"),
+            loads=np.asarray(env.audit._loads, dtype="f")[:, 1],
+            tote=np.asarray(env.audit._loads, dtype="f")[:, 0],
+            actions=control.actions,
+            fail=fail or "",
+            candidate=sha,
+            actor=actor,
+            head_surface_m=pilot.feedback.site.source.height,
+            method=method,
+            case=case,
+        )
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("root", type=Path)
+    p.add_argument("case")
+    p.add_argument("candidate", type=Path)
+    p.add_argument("out", type=Path)
+    args = p.parse_args()
+    with resolve(args.candidate) as (method, assets):
+        run(args.root, args.case, method, args.out, assets)
+    site = json.loads((args.root / "input/office.json").read_text())["site"]
+    print(json.dumps(score(args.out, site), indent=2))
+
+
+if __name__ == "__main__":
+    main()
