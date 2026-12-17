@@ -25,8 +25,6 @@ from can_motor_control import damiao
 import pinocchio
 import pytest
 
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.registry import control_task_registry
@@ -38,6 +36,7 @@ from dimos.core.stream import In
 from dimos.manipulation.manipulation_module import ManipulationModule, ManipulationModuleConfig
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
+from dimos.robot.manipulators._blueprint_test_helpers import registered_blueprint
 from dimos.robot.manipulators.damiao._damiao_test_helpers import mock_connection_rig
 from dimos.robot.manipulators.damiao.arm import DamiaoArm
 from dimos.robot.manipulators.damiao.connection import DamiaoConnection
@@ -45,9 +44,6 @@ from dimos.robot.manipulators.seeed_b601_dm.blueprints.basic import (
     B601_DM_PLANNING_MODEL,
     seeed_b601_dm_control,
     seeed_b601_dm_planner_coordinator,
-)
-from dimos.robot.manipulators.seeed_b601_dm.blueprints.teleop import (
-    keyboard_teleop_seeed_b601_dm_planner,
 )
 from dimos.robot.manipulators.seeed_b601_dm.config import (
     B601_DM,
@@ -62,7 +58,6 @@ from dimos.robot.manipulators.seeed_b601_dm.config import (
 from dimos.robot.manipulators.seeed_b601_dm.connection import B601DMConnection
 from dimos.robot.manipulators.seeed_b601_dm.coordinator import SeeedB601DMCoordinator
 from dimos.robot.manipulators.seeed_b601_dm.joints import B601_DM_ARM_JOINTS
-from dimos.teleop.keyboard.keyboard_teleop_module import KeyboardTeleopModule
 
 
 def test_connection_requires_an_explicit_selector() -> None:
@@ -208,7 +203,9 @@ def test_arm_joints_move_at_up_to_2_rad_s() -> None:
 
 
 def test_keyboard_teleop_planner_jogs_the_tool_link_over_planned_trajectories() -> None:
-    blueprint = keyboard_teleop_seeed_b601_dm_planner.solidify()
+    blueprint = registered_blueprint("keyboard-teleop-seeed-b601-dm-planner")
+    from dimos.teleop.keyboard.keyboard_teleop_module import KeyboardTeleopModule
+
     modules = {atom.module for atom in blueprint.blueprints}
     tasks = next(
         atom.kwargs["tasks"]
@@ -228,7 +225,7 @@ def test_keyboard_teleop_planner_jogs_the_tool_link_over_planned_trajectories() 
 def test_keyboard_teleop_planner_task_bindings_have_coordinator_inputs() -> None:
     atom = next(
         atom
-        for atom in keyboard_teleop_seeed_b601_dm_planner.solidify().blueprints
+        for atom in registered_blueprint("keyboard-teleop-seeed-b601-dm-planner").blueprints
         if issubclass(atom.module, ControlCoordinator)
     )
     annotations = get_type_hints(atom.module)

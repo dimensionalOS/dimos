@@ -26,11 +26,8 @@ import numpy as np
 from numpy.typing import NDArray
 import pytest
 
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.module import Module
-from dimos.robot.unitree.go2.blueprints.teleop_hosted import teleop_hosted_go2_transport
 from dimos.robot.unitree.go2.modules.go2_audio_bridge import (
     ENTER_MEGAPHONE,
     EXIT_MEGAPHONE,
@@ -89,6 +86,9 @@ def test_stereo_audio_is_mixed_and_resampled_for_go2() -> None:
 
 
 def test_hosted_blueprint_accepts_speaker_override() -> None:
+    pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+    from dimos.robot.unitree.go2.blueprints.teleop_hosted import teleop_hosted_go2_transport
+
     parser = BlueprintConfigParser(teleop_hosted_go2_transport.solidify())
 
     parsed = parser.parse(

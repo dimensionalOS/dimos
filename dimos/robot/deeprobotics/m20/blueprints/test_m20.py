@@ -22,8 +22,6 @@ import typing
 
 import pytest
 
-pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
-
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
@@ -56,7 +54,6 @@ from dimos.robot.deeprobotics.m20.controller.module import M20Controller
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
 from dimos.simulation.m20_sim.world import SIM_M20, STEP_LIMIT
 from dimos.spec.utils import Spec
-from dimos.visualization.rerun.bridge import RerunBridgeModule
 
 _REVISION = "revision-1"
 _HOSTS = (
@@ -390,6 +387,11 @@ def test_one_movement_manager() -> None:
 
 
 def test_viewer_gets_the_navigation_config() -> None:
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
+    from dimos.visualization.rerun.bridge import RerunBridgeModule
+
     (bridge,) = (a for a in _SIM.active_blueprints if a.module is RerunBridgeModule)
     assert m20_nav_overrides().keys() <= bridge.kwargs["visual_override"].keys()
     assert m20_nav_static().keys() <= bridge.kwargs["static"].keys()
@@ -397,6 +399,10 @@ def test_viewer_gets_the_navigation_config() -> None:
 
 @pytest.mark.parametrize("blueprint", [_SIM, _SIM_BENCH], ids=["sim", "sim-bench"])
 def test_one_worker_per_module_with_gossip_off(blueprint: Blueprint) -> None:
+    # The count includes the two modules of the viewer.
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
     overrides = blueprint.global_config_overrides
     assert overrides["n_workers"] == len(blueprint.active_blueprints)
     assert overrides["zenoh_gossip"] is False

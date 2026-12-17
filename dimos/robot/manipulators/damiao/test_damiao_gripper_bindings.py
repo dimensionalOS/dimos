@@ -20,30 +20,11 @@ from unittest.mock import MagicMock, call
 import pytest
 from pytest_mock import MockerFixture
 
-pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
-pytest.importorskip("dimos.registry.imitation", reason="dimos-imitation is not installed")
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-
 from dimos.control.coordinator import ControlCoordinator
 from dimos.manipulation._manipulation_test_helpers import started_modules
 from dimos.manipulation.manipulation_module import ManipulationModule, ManipulationModuleConfig
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
-from dimos.robot.manipulators.dual_makermods_metal.blueprints.basic import (
-    dual_makermods_metal_planner_coordinator,
-)
-from dimos.robot.manipulators.dual_openyam.blueprints.basic import dual_openyam_planner_coordinator
-from dimos.robot.manipulators.dual_openyam.blueprints.teleop import teleop_webxr_dual_openyam
-from dimos.robot.manipulators.makermods_metal.blueprints.planning import (
-    makermods_metal_planner_coordinator,
-)
-from dimos.robot.manipulators.openarm.blueprints.teleop import teleop_webxr_openarm
-from dimos.robot.manipulators.openyam.blueprints.basic import openyam_planner_coordinator
-from dimos.robot.manipulators.openyam.blueprints.learning_rollout import build_openyam_rollout
-from dimos.robot.manipulators.openyam.blueprints.teleop import (
-    keyboard_teleop_openyam,
-    keyboard_teleop_openyam_planner,
-    teleop_webxr_openyam,
-)
+from dimos.robot.manipulators._blueprint_test_helpers import registered_blueprint
 
 
 @pytest.fixture
@@ -53,34 +34,34 @@ def module(mocker: MockerFixture) -> Iterator[ManipulationModule]:
 
 
 @pytest.mark.parametrize(
-    "blueprint,expected",
+    "name,expected",
     [
-        (makermods_metal_planner_coordinator.solidify(), {"arm": "metal_gripper"}),
+        ("makermods-metal-planner-coordinator", {"arm": "metal_gripper"}),
         (
-            dual_makermods_metal_planner_coordinator.solidify(),
+            "dual-makermods-metal-planner-coordinator",
             {"left_arm": "left_arm_gripper", "right_arm": "right_arm_gripper"},
         ),
-        (openyam_planner_coordinator.solidify(), {"manipulator": "arm_gripper"}),
-        (keyboard_teleop_openyam.solidify(), {"manipulator": "arm_gripper"}),
-        (keyboard_teleop_openyam_planner.solidify(), {"manipulator": "arm_gripper"}),
-        (teleop_webxr_openyam.solidify(), {"manipulator": "arm_gripper"}),
-        (build_openyam_rollout(quest_control=True).solidify(), {"manipulator": "arm_gripper"}),
+        ("openyam-planner-coordinator", {"manipulator": "arm_gripper"}),
+        ("keyboard-teleop-openyam", {"manipulator": "arm_gripper"}),
+        ("keyboard-teleop-openyam-planner", {"manipulator": "arm_gripper"}),
+        ("teleop-webxr-openyam", {"manipulator": "arm_gripper"}),
+        ("openyam-lerobot-quest-rollout", {"manipulator": "arm_gripper"}),
         (
-            dual_openyam_planner_coordinator.solidify(),
+            "dual-openyam-planner-coordinator",
             {"left_manipulator": "left_arm_gripper", "right_manipulator": "right_arm_gripper"},
         ),
         (
-            teleop_webxr_dual_openyam.solidify(),
+            "teleop-webxr-dual-openyam",
             {"left_manipulator": "left_arm_gripper", "right_manipulator": "right_arm_gripper"},
         ),
         (
-            teleop_webxr_openarm.solidify(),
+            "teleop-webxr-openarm",
             {"left_arm": "left_arm_gripper", "right_arm": "right_arm_gripper"},
         ),
     ],
 )
-def test_deployed_gripper_command_and_feedback_dispatch(blueprint, expected, module):
-    atoms = blueprint.active_blueprints
+def test_deployed_gripper_command_and_feedback_dispatch(name, expected, module):
+    atoms = registered_blueprint(name).active_blueprints
     planner = next(atom for atom in atoms if issubclass(atom.module, ManipulationModule))
     coordinator = next(atom for atom in atoms if issubclass(atom.module, ControlCoordinator))
     tasks = {task.name: task for task in coordinator.kwargs["tasks"]}

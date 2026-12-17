@@ -18,10 +18,6 @@ import xml.etree.ElementTree as ElementTree
 
 import pytest
 
-pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
-
-import rerun as rr
-
 from dimos.protocol.tf.tf import MultiTBuffer
 from dimos.robot.diy.alfred.blueprints import _nav
 from dimos.robot.diy.alfred.blueprints.vis_nav import DEPTH_FRAME, IR_ENTITY_BY_FRAME
@@ -82,6 +78,11 @@ def test_mount_tree_rooted_at_mid360_link_composes_back_to_the_urdf():
 
 
 def test_rerun_loads_alfred_meshes_from_memory() -> None:
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
+    import rerun as rr
+
     entities = _nav._alfred_urdf_static(rr)
 
     assert any(isinstance(entity, rr.Mesh3D) for _, entity in entities)

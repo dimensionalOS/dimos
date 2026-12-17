@@ -24,8 +24,6 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-
 from dimos.control import connection_source, coordinator as control_coordinator, tick_loop
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.mit.arm import ArmReading
@@ -53,7 +51,6 @@ from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.damiao.damiao_blueprint import DamiaoTeleopCoordinator
-from dimos.robot.manipulators.openyam.blueprints.teleop import openyam_quest_tasks
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection, OpenYamPolicyArm
 from dimos.robot.manipulators.openyam.joints import OPENYAM_ARM_JOINTS
 from dimos.teleop.webxr.controller_types import Buttons
@@ -748,6 +745,9 @@ def test_default_connection_accepts_both_typed_streams(started_connection, mocke
 def quest_control(
     started_connection: tuple[Any, ...], mocker: MockerFixture
 ) -> Iterator[SimpleNamespace]:
+    pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
+    from dimos.robot.manipulators.openyam.blueprints.teleop import openyam_quest_tasks
+
     connection, _, _, joint, ee, feedback = started_connection
     clock = _controlled_ingress_clock(mocker, connection)
     # Stream dispatch and hand-stepped ticks must agree on the input age.
