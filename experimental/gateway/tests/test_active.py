@@ -898,29 +898,34 @@ def test_logs_of_the_active_run_and_past_ones(client: TestClient, home: Path) ->
     assert client.get("/history").json()["runs"][0]["running"]
 
 
-def test_active_says_the_domain_the_run_states(
-    client: TestClient, home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # the run is this process: its environment is pytest's, which may name a domain
-    monkeypatch.setattr(psutil.Process, "environ", lambda self: {})
+def test_active_says_the_domain_the_run_states(client: TestClient, home: Path) -> None:
     run = home / "logs" / "20260101-120000-demo"
     run.mkdir(parents=True)
-    for argv, recorded, domain in (
-        ([], None, ""),
-        ([], "", ""),
-        ([], "other-worktree-1234abcd", "other-worktree-1234abcd"),
-        (["dimos", "--zenoh-domain=legacy-flag", "run", "demo"], None, "legacy-flag"),
-    ):
-        RunEntry(
-            run_id="20260101-120000-demo",
-            pid=os.getpid(),
-            blueprint="demo",
-            started_at="2026-01-01T12:00:00+00:00",
-            log_dir=str(run),
-            original_argv=argv,
-            domain_id=recorded,
-        ).save()
-        assert client.get("/active").json()["domain"] == domain
+    # the run: a process with no domain in its environment, alive until its stdin closes
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, env={}
+    )
+    try:
+        for argv, recorded, domain in (
+            ([], None, ""),
+            ([], "", ""),
+            ([], "other-worktree-1234abcd", "other-worktree-1234abcd"),
+            (["dimos", "--zenoh-domain=legacy-flag", "run", "demo"], None, "legacy-flag"),
+        ):
+            RunEntry(
+                run_id="20260101-120000-demo",
+                pid=child.pid,
+                blueprint="demo",
+                started_at="2026-01-01T12:00:00+00:00",
+                log_dir=str(run),
+                original_argv=argv,
+                domain_id=recorded,
+            ).save()
+            assert client.get("/active").json()["domain"] == domain
+    finally:
+        assert child.stdin is not None
+        child.stdin.close()
+        child.wait()
 
 
 def test_latest_log_uses_the_same_run_as_history(client: TestClient, home: Path) -> None:

@@ -168,8 +168,6 @@ async def watch_launch(
     try:
         while True:
             try:
-                # a launch whose log is outside the watched folders (a copied outside run) finds its run id here
-                await asyncio.to_thread(launches.find_launch_run_id)
                 bus.active(await asyncio.to_thread(launches.active))
                 if stats is not None:
                     await asyncio.to_thread(stats.stop_if_nothing_runs)
@@ -215,8 +213,8 @@ async def watch_logs(
             names = sorted({run for _, path in changes if (run := subject(path)) is not None})
             for name in names:
                 bus.send({"type": "log", "run": name})
-            if bus.launch_wants_run_id and any(name != "launch" for name in names):
-                # a run's first lines: a starting launch learns its run id now, not at the next launch check
+            if bus.launch_wants_run_id and names:
+                # a run's first lines or the launch's own output: a starting launch learns its run id now
                 try:
                     await asyncio.to_thread(launches.find_launch_run_id)
                     bus.active(await asyncio.to_thread(launches.active))
