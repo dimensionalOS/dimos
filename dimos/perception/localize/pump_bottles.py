@@ -75,7 +75,7 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
     # Two pump levers can touch even when the stems below them are
     # completely separate. Partition a shared crown about observed necks,
     # then test the dimensions of each crown independently.
-    clusters = []
+    clusters: list[Cloud] = []
     for group in components(bins):
         if len(group) < 20:
             continue
@@ -212,28 +212,28 @@ def blue_rim_clearance(
     ):
         raise ValueError("Expected synchronized registered RGB, depth and camera pose")
     matrix = camera.to_matrix().astype(np.float32)
-    points = tracker.backproject(depth) @ matrix[:3, :3].T + matrix[:3, 3]
+    optical = tracker.backproject(depth)
+    points = optical @ matrix[:3, :3].T + matrix[:3, 3]
     x, y, z = points.transpose(2, 0, 1)
     red, green, blue = (
         rgb.data[:: tracker.stride, :: tracker.stride].astype(np.int16).transpose(2, 0, 1)
     )
     span_y = (y > bench.y[0]) & (y < bench.y[1])
-    region = (
-        (blue - red > 29)
-        & (blue - green > 13)
-        & (green - red > 7)
-        & (z > bench.height + 0.025)
+    above_bench = (
+        (z > bench.height + 0.025)
         & (z < bench.height + 0.34)
         & (x > bench.x[0] - 0.20)
         & (x < bench.x[1] + 0.20)
         & span_y
     )
+    region = above_bench & (blue - red > 29) & (blue - green > 13) & (green - red > 7)
     # Omit mixed-depth edge pixels, especially along a moving gripper.
     visible = cv2.erode(region.astype(np.uint8), np.ones((3, 3), dtype=np.uint8)) > 0
     sample = points[visible]
     if len(sample) < 120:
         raise ValueError("Insufficient visible blue rim")
-    center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(sample[:, :2]))
+    rectangle = cv2.minAreaRect(np.ascontiguousarray(sample[:, :2]))
+    center, sides, _ = rectangle
     if np.max(np.abs(sorted(sides, reverse=True) - tracker.size[:2])) > 0.025:
         raise ValueError("Visible rim dimensions disagree with the reviewed tote")
     inside = span_y & (x > bench.x[0]) & (x < bench.x[1])
@@ -242,7 +242,7 @@ def blue_rim_clearance(
     )
     support = refine_level_support(points[inside & outside].astype(float), bench.height)
     high, peak = np.percentile(sample[:, 2], [95, 99])
-    gap = high - tracker.size[2] + support.coefficients[3]
-    return RimClearance(
-        depth.ts, (float(center[0]), float(center[1])), float(gap), float(peak - high)
-    )
+    # The reviewed blue tote has an 18 mm wide lip. Include its boundary pixels.
+    base = tracker.raised_base(points, optical[..., 2], rectangle, above_bench, rim_band_m=0.020)
+    gap = base[2] + support.coefficients[3]
+    return RimClearance(depth.ts, (float(base[0]), float(base[1])), float(gap), float(peak - high))

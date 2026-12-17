@@ -141,7 +141,9 @@ def test_square_stock_at_both_widths_uses_the_shoulder_not_the_paddle() -> None:
 
 def test_touching_pump_levers_have_separate_measured_necks() -> None:
     def patch(x: float, z: float, size: float) -> NDArray[np.float32]:
-        a, b = np.mgrid[-size:size:0.002, -0.010:0.010:0.002]
+        a, b = np.meshgrid(
+            np.arange(-size, size, 0.002), np.arange(-0.010, 0.010, 0.002), indexing="ij"
+        )
         return np.stack((a + x, b, np.full_like(b, BENCH.height + z)), axis=-1).astype(np.float32)
 
     necks = [patch(x, 0.154, 0.012) for x in (-0.032, 0.032)]
@@ -149,3 +151,30 @@ def test_touching_pump_levers_have_separate_measured_necks() -> None:
     assert len(pump_tops(np.concatenate(heads + necks), BENCH)) == 2
     assert not pump_tops(np.concatenate(necks), BENCH)
     assert not pump_tops(np.concatenate(heads), BENCH)
+
+
+@pytest.mark.parametrize("pitch", [-12, 9])
+def test_center_of_a_tilted_base_is_below_its_rim_along_the_normal(pitch: float) -> None:
+    rgb, depth, camera = observation(0)
+    gap = 0.095
+    angle = np.deg2rad(pitch)
+    c, s = np.cos(angle), np.sin(angle)
+    y, x = np.indices(depth.data.shape)
+    u, v = (x - LENS.cx) / LENS.fx, (LENS.cy - y) / LENS.fy
+    # Intersect the actual optical rays with the inclined lip plane.
+    z = (SIZE[2] - 0.04 * s - (0.68 - gap) * c) / (u * s - c)
+    dx = np.abs((u * z + 0.04) * c - (0.68 - gap - z) * s)
+    dy = np.abs(v * z)
+    lip = (dx < 0.145) & (dy < 0.095) & ((dx > 0.133) | (dy > 0.083))
+    depth.data[:] = np.where(lip, z, 0.68)
+    rgb.data[:] = 0
+    rgb.data[lip] = [25, 80, 155]
+    tracker = RimTracker(LENS, SIZE, [BENCH])
+    view = blue_rim_clearance(tracker, BENCH, rgb, depth, camera)
+    np.testing.assert_allclose(view.center, (0.0, 0.0), atol=0.002)
+    assert view.gap_m == pytest.approx(gap, abs=0.002)
+
+    # A missing patch of blue inside the lip must not reweight the height.
+    rgb.data[lip & (u > 0.1) & (abs(v) < 0.1)] = 0
+    second = blue_rim_clearance(tracker, BENCH, rgb, depth, camera)
+    assert second.gap_m == pytest.approx(view.gap_m, abs=1e-6)

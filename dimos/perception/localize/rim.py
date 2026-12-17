@@ -206,6 +206,44 @@ class RimTracker:
             )
         return candidates[0]
 
+    def _planar(self, z: Cloud, depth: Cloud, roi: NDArray[np.bool_]) -> NDArray[np.bool_]:
+        # Compare rise with the physical distance spanned by two pixels.
+        # Reject the near vertical wall and pixels straddling a depth jump.
+        limit = 0.001 + depth[1:-1, 1:-1] * (0.95 * self.stride / self.lens.fx)
+        planar = roi.copy()
+        planar[1:-1, 1:-1] &= (abs(z[1:-1, 2:] - z[1:-1, :-2]) < limit) & (
+            abs(z[2:, 1:-1] - z[:-2, 1:-1]) < limit
+        )
+        planar[[0, -1]] = False
+        planar[:, [0, -1]] = False
+        return planar
+
+    def raised_base(
+        self,
+        points: Cloud,
+        depth: Cloud,
+        rectangle: tuple[Sequence[float], Sequence[float], float],
+        region: NDArray[np.bool_],
+        *,
+        rim_band_m: float,
+    ) -> Array:
+        """Locate the base below a partly occluded lip, without assuming it is level.
+
+        A color silhouette identifies the rectangle in the table plane. Fit the
+        surface from depth along that rectangle, independent of how many pixels
+        on each side match the color. The grippers can hide both short edges.
+        """
+        center, sides, angle = rectangle
+        c, s = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
+        local = (points[..., :2] - center) @ np.array([[c, -s], [s, c]])
+        edge = np.max(np.abs(local) - np.array(sides) / 2, axis=-1)
+        strips = self._planar(points[..., 2], depth, region) & (np.abs(edge) < rim_band_m)
+        basis, offset = _rim_plane(points[strips].astype(float), None)
+        normal = basis[:, 2]
+        height = (offset - normal[:2] @ center) / normal[2]
+        base: Array = np.array([*center, height]) - self.size[2] * normal
+        return base
+
     def _fit(self, image: Cloud, depth: Cloud, prior: Array) -> Array:
         """Fit plane normal first, then yaw and translation within that plane."""
         height = self.size[2]
@@ -218,15 +256,7 @@ class RimTracker:
             & (abs(y) < self.size[1] / 2 + 0.05)
             & (abs(z) < 0.05)
         )
-        # Compare rise with the physical distance spanned by two pixels.
-        # Reject the near vertical wall and pixels straddling a depth jump.
-        limit = 0.001 + depth[1:-1, 1:-1] * (0.95 * self.stride / self.lens.fx)
-        planar = roi.copy()
-        planar[1:-1, 1:-1] &= (abs(z[1:-1, 2:] - z[1:-1, :-2]) < limit) & (
-            abs(z[2:, 1:-1] - z[:-2, 1:-1]) < limit
-        )
-        planar[[0, -1]] = False
-        planar[:, [0, -1]] = False
+        planar = self._planar(z, depth, roi)
         strips = aligned[planar].astype(float)
         face = _face_normal(aligned, self.size)
         basis, offset = _rim_plane(strips, face)
