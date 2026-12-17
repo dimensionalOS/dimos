@@ -14,20 +14,18 @@
 
 """Provision one surveyed episode on the existing G1 policy and actuator owner."""
 
-from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 import time
 from typing import Any
 
 from pydantic import Field
-from reactivex.disposable import Disposable
 
 from dimos.autoresearch.artifact import digest
 from dimos.control.connection_source import PortMessage
 from dimos.control.coordinator import TaskConfig
 from dimos.control.task import ControlTask
-from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
+from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -109,7 +107,7 @@ class G1PackingCoordinator(G1Dex1MotorCoordinator):
             super().stop()
             raise
         self._feedback = PackingFeedback(self._site)
-        self._policy: G1HolosomaTask | None = None
+        self._policy: SonicPackingTask | None = None
         self._motors: dict[str, JointState] = {}
         self._paired = self._body_ticks = 0
         self._captured: float | None = None
@@ -125,34 +123,15 @@ class G1PackingCoordinator(G1Dex1MotorCoordinator):
         self._origin = time.time() - time.perf_counter()
 
     def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
-        if (
-            len(self.config.tasks) != 1
-            or self.config.standby_tasks
-            or self.config.tote_action_bundle is not None
-            or cfg.type != "g1_holosoma"
-            or cfg.params.get("simulation") is not True
-            or cfg.params.get("variant") != "global_mocap"
-            or cfg.params.get("root_source") != "workspace"
-            or cfg.params.get("root_alignment_source") != "survey"
-            or cfg.params.get("root_frame") != "workspace"
-            or cfg.params.get("propagate_survey_imu") is not True
-            or cfg.params.get("learned_reference")
-            or "model_directory" in cfg.params
-        ):
-            raise ValueError("Select one simulated GlobalMocap task and its bundled tracker")
         path, selected = self.config.packing_bundle, self.config.packing_sha256
         if digest(path) != selected:
             raise ValueError("Packing archive differs from the selected SHA-256")
-        with ExitStack() as assets:
-            program, models = assets.enter_context(open_packing_candidate(path))
-            task = super()._create_task_from_config(
-                replace(cfg, params={**cfg.params, "model_directory": models})
-            )
-            if not isinstance(task, G1HolosomaTask):
-                raise TypeError("Expected the Holosoma controller")
+        with open_packing_candidate(path) as (program, _):
+            task = super()._create_task_from_config(cfg)
+            if not isinstance(task, SonicPackingTask):
+                raise TypeError("Packing requires SONIC with both Dex1 hands")
             task.bind_packing(PackingActions(program, selected, self._feedback))
             self._policy = task
-            self.register_disposable(Disposable(assets.pop_all().close))
         return task
 
     def _command_published(self, robot: str, out: PortMessage) -> None:

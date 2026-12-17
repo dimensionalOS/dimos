@@ -17,7 +17,6 @@
 
 from collections import deque
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from threading import RLock
 from types import SimpleNamespace
@@ -67,7 +66,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.scene import scene_usd
 from dimos.simulation.scenes.surveyed_room import SurveyedRoomConfig
 
-CHOICES = {"backend": "mujoco", "scene": "packing", "policy": "holosoma_global_mocap"}
+CHOICES = {"backend": "mujoco", "scene": "packing", "policy": "sonic"}
 CONTROL = "main/ControlCoordinator"
 SENSORS = "main/g1packingsensors"
 
@@ -84,11 +83,11 @@ def test_surveyed_packing_uses_measured_inputs_and_one_policy_owner(recording: s
     assert "main/workspacelocalizer" not in atoms
     assert "main/pointlio" not in atoms
     (task,) = atoms[CONTROL].kwargs["tasks"]
-    assert task.type == "g1_holosoma"
-    assert task.params["simulation"] and task.params["variant"] == "global_mocap"
-    assert not task.params["learned_reference"] and not task.params["interactive_kitchen"]
-    assert task.params["root_source"] == task.params["root_frame"] == "workspace"
-    assert task.params["root_alignment_source"] == "survey" and task.params["propagate_survey_imu"]
+    assert task.type == "g1_sonic_wbc_dex1"
+    assert task.name == "sonic" and task.params["simulation"]
+    assert task.params["webxr_enabled"] and "variant" not in task.params
+    assert atoms[CONTROL].kwargs["feedback_clock"] == "g1"
+    assert atoms[CONTROL].kwargs["feedback_decimation"] == 10
     assert atoms[CONTROL].kwargs["tick_rate"] == 50
     assert atoms["main/lidar/livoxsim"].kwargs["rate_hz"] == 25
     assert remap["main/g1dex1bodysim", "odom"] == "main/comparison_odom"
@@ -162,7 +161,12 @@ def test_normal_g1_recording_preserves_control_channels(backend: str, policy: st
 
 @pytest.mark.parametrize(
     "changes",
-    [{"backend": "real"}, {"policy": "sonic"}, {"localization": "truth"}, {"locomotion": "sonic"}],
+    [
+        {"backend": "real"},
+        {"policy": "holosoma_global_mocap"},
+        {"localization": "truth"},
+        {"locomotion": "sonic"},
+    ],
 )
 def test_no_hardware_or_substitute_policy_for_frozen_episode(changes: dict[str, str]) -> None:
     with pytest.raises(ChoiceResolutionError):
@@ -190,13 +194,8 @@ def test_checks_selection_before_task_creation(coordinator: G1PackingCoordinator
     (cfg,) = coordinator.config.tasks
     with pytest.raises(ValueError, match="archive differs"):
         coordinator._create_task_from_config(cfg)
-    for change in (
-        {"simulation": False},
-        {"model_directory": "elsewhere"},
-        {"propagate_survey_imu": False},
-    ):
-        with pytest.raises(ValueError, match="simulated GlobalMocap"):
-            coordinator._create_task_from_config(replace(cfg, params={**cfg.params, **change}))
+    # The scene selection test above covers policy/backend compatibility.
+    # No extra model directory is accepted by the SONIC task factory.
     assert not coordinator.packing_status()["program_bound"]
 
 

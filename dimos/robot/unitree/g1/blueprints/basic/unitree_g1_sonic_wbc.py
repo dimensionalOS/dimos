@@ -420,8 +420,8 @@ def _robot(
     if switching and (not simulation or policy != "sonic"):
         raise ValueError("Only stationary SONIC to HGPT simulation switching is qualified")
     packing = scene is SurveyedRoom
-    if packing and (not simulation or policy != "holosoma_global_mocap" or switching):
-        raise ValueError("Packing requires GlobalMocap in a simulated surveyed room")
+    if packing and (not simulation or policy != "sonic" or switching):
+        raise ValueError("Packing requires SONIC in a simulated surveyed room")
     body = G1Dex1BodySim if simulation else G1Body
     hand = Dex1Sim if simulation else Dex1
     spawn = scene.mounts.main if simulation else None
@@ -440,6 +440,7 @@ def _robot(
     )
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    coordinated_hands = holosoma or packing
     hands = []
     hand_declarations = []
     for side in ("left", "right"):
@@ -457,12 +458,12 @@ def _robot(
                             hand,
                             "gripper_command",
                             f"{side}_unused_direct_gripper_command"
-                            if holosoma
+                            if coordinated_hands
                             else f"{side}_gripper_command",
                         ),
                         *(
                             [(hand, "position_command", f"{side}_dex1_position_command")]
-                            if holosoma
+                            if coordinated_hands
                             else []
                         ),
                         (hand, "motor_state", f"{side}_motor_state"),
@@ -471,13 +472,15 @@ def _robot(
                 ),
                 mount,
                 shared={
-                    f"{side}_dex1_position_command" if holosoma else f"{side}_gripper_command",
+                    f"{side}_dex1_position_command"
+                    if coordinated_hands
+                    else f"{side}_gripper_command",
                     f"{side}_motor_state",
                     f"{side}_joint_state",
                 },
             )
         )
-        if holosoma:
+        if coordinated_hands:
             declared_hand = Dex1Config(side=side, source=f"{side}_dex1")
             hand_declarations.append(
                 ConnectionConfig(
@@ -653,9 +656,10 @@ def _robot(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
                 # Point-LIO and attitude history consume 100 Hz. Step the
-                # 50 Hz policy on every second complete DDS sample.
-                feedback_clock="g1" if onboard_drive else None,
-                feedback_decimation=2 if onboard_drive else 1,
+                # 50 Hz policy on every second complete DDS sample. In packing
+                # Sim2 provides timestamp-paired IMU and joint feedback at 500 Hz.
+                feedback_clock="g1" if onboard_drive or packing else None,
+                feedback_decimation=2 if onboard_drive else 10 if packing else 1,
                 reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
                 standby_tasks=[
                     TaskConfig(
@@ -681,6 +685,8 @@ def _robot(
                         if holosoma
                         else "g1_humanoid_gpt"
                         if humanoid_gpt
+                        else "g1_sonic_wbc_dex1"
+                        if packing
                         else "g1_sonic_wbc",
                         joint_names=list(G1_JOINT_NAMES),
                         priority=50,
@@ -700,7 +706,6 @@ def _robot(
                             else "workspace"
                             if source in ("workspace", "packing")
                             else "simulator_truth",
-                            **({"propagate_survey_imu": True} if packing else {}),
                             "root_alignment_source": alignment[source],
                             "root_frame": root_frames.get(source, f"{mounted}/{G1_ODOM_FRAME}"),
                             "pelvis_frame": imu_frame,
@@ -741,7 +746,7 @@ def _robot(
                 (coordinator, "left_dex1_joint_state", "left_joint_state"),
                 (coordinator, "right_dex1_joint_state", "right_joint_state"),
             ]
-            if holosoma
+            if coordinated_hands
             else []
         )
 
@@ -1126,7 +1131,7 @@ def _hardware_tracker(policy: str) -> MetaBlueprint:
 
 def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBlueprint:
     if scene is SurveyedRoom:
-        policy = "holosoma_global_mocap"
+        policy = "sonic"
         return autoconnect(
             ChoiceAtom(
                 name="policy",
