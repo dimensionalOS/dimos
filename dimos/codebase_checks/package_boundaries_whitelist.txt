@@ -88,7 +88,6 @@ dimos/control/tasks/teleop_ik_task/test_teleop_ik_task.py -> dimos.manipulation.
 dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.kinematics.pink_solver
 dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/test_pose_target_ik.py -> dimos.robot.manipulators.xarm.config
-dimos/control/test_frame_pose_tf.py -> dimos.robot.manipulators.common.coordinators
 dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
 dimos/imitation/collection/test_blueprint.py -> dimos.teleop.webxr.extensions
 dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.module
