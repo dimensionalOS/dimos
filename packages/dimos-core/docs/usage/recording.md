@@ -183,7 +183,7 @@ recording=recordings/20260830-120000-1a2b-unitree-go2/memory.db
 dimos --transport=zenoh --zenoh-domain replay-check --replay-db "$recording" --viewer none run replay
 ```
 
-Stop with Ctrl+C. To see the streams in Rerun, first review [network exposure](/docs/usage/visualization.md#network-exposure),
+Stop with Ctrl+C. To see the streams in Rerun, first review [network exposure](/packages/dimos-visualization/docs/usage/visualization.md#network-exposure),
 then omit `--viewer none`. Keep the run directory in the path so Rerun can recover the original blueprint's layout when available.
 
 To feed recorded inputs into the Go2 navigation stack instead, use `--replay` with `unitree-go2`:

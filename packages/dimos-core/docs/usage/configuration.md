@@ -86,7 +86,7 @@ Python module construction and `.blueprint(...)` accept the same fields as keywo
 
 `listen_host` defaults to `127.0.0.1`, but does not restrict Rerun's gRPC or
 web viewer listeners. They bind to all interfaces because the pinned SDK has
-no bind address option. See [Network exposure](/docs/usage/visualization.md#network-exposure)
+no bind address option. See [Network exposure](/packages/dimos-visualization/docs/usage/visualization.md#network-exposure)
 for firewall guidance and how to disable the Rerun bridge.
 
 ## Migrating former global settings
