@@ -14,20 +14,20 @@
 
 """One camera entity whichever encoding GO2DDS serves: jpeg `image` is redirected onto `video`."""
 
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import pytest
 
-pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
-
-import rerun as rr
-
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.coordination.blueprints import MetaBlueprint
 from dimos.core.global_config import GlobalConfig
 from dimos.core.transport_factory import transport_topic
 from dimos.hosted import machine
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
+from dimos.robot.unitree.go2.blueprints.navigation.go2_nav_hosted import go2_nav_viewer_mesh
 from dimos.robot.unitree.go2.dds.blueprints import (
     CAMERA_ENTITY,
     HOST_ROUTER,
@@ -35,16 +35,22 @@ from dimos.robot.unitree.go2.dds.blueprints import (
     go2_nav,
     go2_nav_viewer,
     host_router,
+    needs_viewer,
 )
 
 
 def _rerun_kwargs(blueprint: Any) -> dict[str, Any]:
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
     (atom,) = (a for a in blueprint.active_blueprints if a.name == "rerunbridgemodule")
     return atom.kwargs
 
 
 def test_both_encodings_land_on_the_pane() -> None:
     kwargs = _rerun_kwargs(go2_nav_viewer.solidify())
+    import rerun as rr
+
     overrides = kwargs["visual_override"]
     assert kwargs["blueprint"]().root_container is not None
     info = CameraInfo(width=640, height=480, frame_id="camera_optical")
@@ -58,6 +64,32 @@ def test_both_encodings_land_on_the_pane() -> None:
 def test_viewer_subscribes_both_encodings() -> None:
     topics = _rerun_kwargs(go2_nav_viewer.solidify())["topics"]
     assert {"video", "image", "camera_info"} <= set(topics)
+
+
+@pytest.mark.parametrize("blueprint", [go2_nav_viewer, go2_nav_viewer_mesh])
+def test_the_viewer_blueprints_ask_for_a_viewer(blueprint: MetaBlueprint) -> None:
+    (check,) = blueprint.solidify().requirement_checks
+    assert isinstance(check, partial) and check.func is needs_viewer
+
+
+def test_a_missing_viewer_is_named(uninstall: Callable[..., None]) -> None:
+    uninstall("dimos-visualization", "dimos.visualization.rerun.bridge")
+
+    assert needs_viewer("none") == (
+        "this blueprint only shows the robot. "
+        "It needs dimos-visualization: pip install dimos-visualization"
+    )
+
+
+def test_the_viewer_cannot_be_turned_off() -> None:
+    pytest.importorskip(
+        "dimos.registry.visualization", reason="dimos-visualization is not installed"
+    )
+
+    assert needs_viewer("rerun") is None
+    assert needs_viewer("none") == (
+        "this blueprint only shows the robot. Run it without --viewer none"
+    )
 
 
 def test_go2_dds_blueprints_require_the_host_router(monkeypatch: pytest.MonkeyPatch) -> None:

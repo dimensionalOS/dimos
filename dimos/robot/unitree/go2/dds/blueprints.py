@@ -39,6 +39,7 @@ from dimos.robot.unitree.go2.blueprints.navigation.go2_nav import (
 )
 from dimos.robot.unitree.go2.dds.module import GO2DDS, GO2L1Lidar
 from dimos.robot.unitree.go2.nav_3d_config import NAV_VIEWER_TOPICS, voxel_size
+from dimos.visualization.rerun.constants import ViewerBackend, missing_viewer
 from dimos.visualization.vis_module import vis_module
 
 # The Host daemon on the Jetson is the robot's zenoh router (the Go2 forwards 7447 to it,
@@ -56,6 +57,15 @@ def host_router() -> str | None:
     if local.client_endpoint != HOST_ROUTER:
         return f"the Host router listens on {local.client_endpoint}, not {HOST_ROUTER}"
     return None
+
+
+def needs_viewer(viewer: ViewerBackend) -> str | None:
+    """Fail fast when a blueprint that only shows the robot was built without a viewer."""
+    if viewer != "none":
+        return None
+    if missing := missing_viewer():
+        return f"this blueprint only shows the robot. It needs {missing}"
+    return "this blueprint only shows the robot. Run it without --viewer none"
 
 
 JETSON: dict[str, Any] = {"iface": "enP8p1s0"}
@@ -241,4 +251,8 @@ VIEWER_GLOBAL_CONFIG = {
     "domain_id": "",
 }
 
-go2_nav_viewer = autoconnect(nav_viewer()).global_config(n_workers=3, **VIEWER_GLOBAL_CONFIG)
+go2_nav_viewer = (
+    autoconnect(nav_viewer())
+    .global_config(n_workers=3, **VIEWER_GLOBAL_CONFIG)
+    .requirements(partial(needs_viewer, global_config.viewer))
+)

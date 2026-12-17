@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from functools import partial
+
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.global_config import global_config
 from dimos.hosted.tags import Tag
 from dimos.mapping.experimental.mesh import MESH_ENTITY, MeshColours, MeshModule
 from dimos.mapping.ray_tracing.viz import MAP_REGIONS_ENTITY
@@ -22,6 +25,7 @@ from dimos.robot.unitree.go2.dds.blueprints import (
     VIEWER_GLOBAL_CONFIG,
     _go2_nav_stack,
     nav_viewer,
+    needs_viewer,
 )
 from dimos.robot.unitree.go2.nav_3d_config import voxel_size
 
@@ -32,9 +36,11 @@ _viewer = nav_viewer(
     visual_override={MESH_ENTITY: MeshColours(alpha=1.0)},
     hidden=(MAP_REGIONS_ENTITY, SURFACE_MAP_ENTITY),
 )
-go2_nav_viewer_mesh = autoconnect(
-    _viewer, MeshModule.blueprint(voxel_size=voxel_size, z_band=VIEW_Z_BAND)
-).global_config(n_workers=4, **VIEWER_GLOBAL_CONFIG)
+go2_nav_viewer_mesh = (
+    autoconnect(_viewer, MeshModule.blueprint(voxel_size=voxel_size, z_band=VIEW_Z_BAND))
+    .global_config(n_workers=4, **VIEWER_GLOBAL_CONFIG)
+    .requirements(partial(needs_viewer, global_config.viewer))
+)
 
 # go2-nav on the go2 Host, the mesher on the GPU Host with the most memory, the
 # viewer here. Run with `dimos run go2-nav-hosted`. This machine's Host reaches the
