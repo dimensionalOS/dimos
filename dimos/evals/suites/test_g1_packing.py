@@ -46,6 +46,7 @@ from dimos.evals.environments.lib.packing_score import (
     _DriveAudit,
     _FingerAudit,
     _pickup_forces,
+    _withdrawal,
     finger_actuators,
 )
 from dimos.evals.suites import g1_anchor_packing, g1_packing
@@ -868,3 +869,32 @@ def test_anchor_artifact_includes_motionbricks_sidecars(tmp_path: Path, filename
     with pytest.raises(ValueError, match=filename):
         with open_packing_candidate(bundle, anchor_runtime=other):
             pytest.fail("Changed planner inputs must change the evaluated candidate")
+
+
+def test_withdrawal_reports_lost_support_after_an_accurate_landing() -> None:
+    xy = np.array([[0.11, 0], [0.006, -0.006], [0.03, 0.01], [0.058, 0.017], [0.04, 0.01]])
+    target = np.array([False, True, False, True, True])
+    assert _withdrawal(["place"] * len(xy), xy, np.zeros(2), target, 0.002) is None
+    movement = _withdrawal(
+        ["place", "withdraw", "withdraw", "withdraw", "rest"], xy, np.zeros(2), target, 0.002
+    )
+    assert movement is not None
+    assert movement["supported_at_start"]
+    assert movement["start_error_m"] < 0.025 < movement["end_error_m"]
+    assert movement["unsupported_s"] == pytest.approx(0.002)
+    np.testing.assert_allclose(movement["displacement_m"], [0.052, 0.023])
+
+
+def test_a_miss_during_withdrawal_preserves_the_loaded_route_and_grasp() -> None:
+    parent = baseline()
+    row = PackingDiagnostics(
+        False, 0.1, 4.0, False, (0.058, 0.017), stable_release=True, shifted_on_withdrawal=True
+    )
+    first = _next_probe([(parent, [row])])
+    assert first is not None
+    second = _next_probe([(parent, [row]), (first, [row])])
+    assert second is not None
+    assert first.release_opening > parent.release_opening > second.release_opening
+    for proposal in (first, second):
+        ignore = {"release_opening", "name", "hypothesis"}
+        assert proposal.model_dump(exclude=ignore) == parent.model_dump(exclude=ignore)

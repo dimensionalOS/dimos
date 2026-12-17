@@ -167,6 +167,23 @@ def _pickup_forces(
     return forces[:, hand], assistance, ("left", "right")[hand]
 
 
+def _withdrawal(
+    phases: list[str], xy: Array, goal: Array, supported: NDArray[np.bool_], dt: float
+) -> dict[str, Any] | None:
+    """Measure the effect of removing the open fingers independently of the landing."""
+    indices = np.flatnonzero(np.asarray(phases) == "withdraw")
+    if not len(indices):
+        return None
+    start, end = xy[indices[0]], xy[indices[-1]]
+    return {
+        "supported_at_start": bool(supported[indices[0]]),
+        "start_error_m": float(np.linalg.norm(start - goal)),
+        "end_error_m": float(np.linalg.norm(end - goal)),
+        "displacement_m": (end - start).tolist(),
+        "unsupported_s": float(np.count_nonzero(~supported[indices]) * dt),
+    }
+
+
 def _tilt(poses: Array) -> Array:
     cosine = 1 - 2 * (poses[..., 4] ** 2 + poses[..., 5] ** 2)
     return np.asarray(np.rad2deg(np.arccos(np.clip(cosine, -1, 1))), dtype=np.float64)
@@ -376,7 +393,7 @@ class PackingAudit:
         self._loads: list[Array] = []
         self._root_z: list[float] = []
         self._gait: list[GaitSample] = []
-        self._crossing: list[bool] = []
+        self._phases: list[str] = []
         self._time: list[float] = []
         self.phase = "settle"
 
@@ -387,9 +404,8 @@ class PackingAudit:
         self._time.append(start)
         self._root_z.append(float(data.xpos[self._root, 2]))
         self._loads.append(np.column_stack((data.xpos[self._indices], data.xquat[self._indices])))
-        carrying = self.phase == "carry"
-        self._crossing.append(carrying)
-        if carrying:
+        self._phases.append(self.phase)
+        if self.phase == "carry":
             self._gait.append(self._feet.sample(data, loaded=True, solve_start=start))
         contacts = data.contact
         ids = contacts.efc_address
@@ -451,7 +467,7 @@ class PackingAudit:
         ):
             raise ValueError("Invalid or incomplete solver history")
         active = t >= 2.0
-        crossing = np.asarray(self._crossing)
+        crossing = np.asarray(self._phases) == "carry"
         bin_pose, bottles = loads[:, 0], loads[:, 1:]
         bottle = bottles[:, 0]
         relative = (bottles[:, :, :3] - bin_pose[:, None, :3]) @ Rotation.from_quat(
@@ -659,6 +675,9 @@ class PackingAudit:
             "unexpected_support_n": extra,
             "fixture_peak_n": fixture,
             "crossing_support_n": airborne_support,
+            "withdrawal": _withdrawal(
+                self._phases, bin_pose[:, :2], np.asarray(site.goal_xy_m), target, self.dt
+            ),
             "placement_xy_m": end[:2].tolist(),
             "placement_error_m": xy_error,
             "placement_yaw_rad": angle,

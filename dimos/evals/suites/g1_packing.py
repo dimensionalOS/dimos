@@ -153,6 +153,7 @@ class PackingDiagnostics:
     # A stable set-down can supply a landing residual even when the
     # independent position check rejects it. A drop cannot.
     stable_release: bool = False
+    shifted_on_withdrawal: bool = False
 
     @classmethod
     def read(cls, trial: TrialRecord) -> PackingDiagnostics | ApproachFailure | None:
@@ -196,6 +197,7 @@ class PackingDiagnostics:
         drive = result["body_drive"] if profile.require_drive_margin else None
         x, y = result["placement_xy_m"]
         gx, gy = profile.site.goal_xy_m
+        exit_motion = result.get("withdrawal")
         return cls(
             bool(trial.score),
             result["hand_base_up_n"],
@@ -210,6 +212,12 @@ class PackingDiagnostics:
             max(
                 0,
                 int(np.ceil(0.8 * sum(result["gait"]["landings"]))) - sum(result["gait"]["steps"]),
+            ),
+            shifted_on_withdrawal=(
+                exit_motion is not None
+                and exit_motion["supported_at_start"]
+                and exit_motion["start_error_m"] <= profile.placement_tolerance_m
+                and exit_motion["end_error_m"] > profile.placement_tolerance_m
             ),
             stable_release=(
                 result["final_window_s"] >= 5 - 1e-7
@@ -422,6 +430,24 @@ def _next_probe(history: Sequence[_Probe]) -> PackingCandidate | None:
                 continue
             if _settings(trial) not in seen:
                 return trial
+    # A supported, centered tote can move when the fingers leave the rim.
+    # Preserve the route and set-down while testing jaw clearance in isolation.
+    if any(r.shifted_on_withdrawal and not r.passed for r in observed):
+        for delta in (0.04, -0.04, 0.08, -0.08):
+            aperture = parent.release_opening + delta
+            if 0 <= aperture <= 1:
+                proposal = parent.model_copy(
+                    update={
+                        "name": f"Withdrawal {number}",
+                        "release_opening": aperture,
+                        "hypothesis": (
+                            f"The tote moved off target during withdrawal. Test release opening {aperture:.3f} "
+                            f"on all {len(rows)} starts without changing the walking or landing motion."
+                        ),
+                    }
+                )
+                if _settings(proposal) not in seen:
+                    return proposal
     updated = revise(parent, observed, number)
     if updated is not None and len(observed) < len(rows):
         updated = updated.model_copy(
