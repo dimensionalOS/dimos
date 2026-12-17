@@ -29,12 +29,12 @@ from dimos.control.tasks.pose_target_ik import (
     PoseTargetIKTaskConfig,
     _StreamingStepResult,
 )
+from dimos.manipulation._manipulation_test_helpers import TEST_ARM_LIMIT, plain_arm_config
 from dimos.manipulation.planning.kinematics.pink_solver import _PinkSolverCore
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
-from dimos.robot.manipulators.xarm.config import make_xarm7_sim_robot_config
 
 
 class _Task(PoseTargetIKTask):
@@ -388,19 +388,18 @@ def test_measured_frame_poses_are_empty_without_full_feedback(mocker: MockerFixt
 
 @pytest.mark.self_hosted
 def test_a_joint_just_past_its_limit_is_steered_back_through_step() -> None:
-    model = make_xarm7_sim_robot_config()
+    model = plain_arm_config()
     names = list(model.joint_names)
     solver = PinkPoseTargetSolver(
         PoseTargetIKTaskConfig(
-            joint_names=tuple(names), robot_model=model, target_frames=("link_tcp",)
+            joint_names=tuple(names), robot_model=model, target_frames=("link7",)
         )
     )
     inside = [0.0, 0.3, 0.0, 1.0, 0.0, 0.7, 0.0]
-    targets = solver.frame_poses(JointState(name=names, position=inside), ("link_tcp",))
-    elbow_limit = 3.1101767270538954
-    past = [*inside[:3], elbow_limit + 0.02, *inside[4:]]
+    targets = solver.frame_poses(JointState(name=names, position=inside), ("link7",))
+    past = [*inside[:3], TEST_ARM_LIMIT + 0.02, *inside[4:]]
 
     command = solver.step(targets, JointState(name=names, position=past), 0.01)
 
     assert command is not None
-    assert command.position[3] <= elbow_limit
+    assert command.position[3] <= TEST_ARM_LIMIT
