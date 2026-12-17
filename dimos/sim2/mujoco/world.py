@@ -68,7 +68,18 @@ def compile_world(
     frames: dict[str, str] = {}
     if scene.suffix.lower() in USD_SUFFIXES:
         add_named_sites(world, Path(scene))
-        frames = world_frame_prims(load_pxr().Usd.Stage.Open(str(scene)))
+        stage = load_pxr().Usd.Stage.Open(str(scene))
+        # Match compile_scene for mounted USDs too. Euler integrates joint
+        # damping implicitly, but leaves native servo velocity feedback
+        # explicit. At 2 ms the Dex1 drive alone has kd * dt / mass = 9.19.
+        # Preserve any authored integrator choice on the physics scene.
+        if robots and not any(
+            prim.HasAttribute("mjc:option:integrator")
+            and prim.GetAttribute("mjc:option:integrator").HasAuthoredValueOpinion()
+            for prim in stage.Traverse()
+        ):
+            world.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+        frames = world_frame_prims(stage)
         placements = {owner: frames[owner] for owner in owners if owner in frames}
     renames = shorten(world, ids=owners, placements=placements)
     if body_frames is not None and frames:

@@ -151,6 +151,7 @@ def test_robots_mounted_in_a_scene_compile_into_one_world_free_or_held_by_their_
         SimulatedRobot("mounted", robot_model, free=False),
     ]
     model = compile_world(usd_layer(composed), robots).compile()
+    assert model.opt.integrator == mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     assert data.body("free/base").xpos.tolist() == pytest.approx([-1, 0, 1.0])

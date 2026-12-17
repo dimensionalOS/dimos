@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field
+from functools import cache
 import os
 from pathlib import Path
 import threading
@@ -133,6 +134,9 @@ def _walk(usd: UsdModel) -> _Walk:
     seen = {root.identifier}
     extras: list[str] = []
 
+    # Many prim instances can reference the same mesh layer. Classify
+    # each resolved file once within this immutable stage walk.
+    @cache
     def is_skeleton(path: str) -> bool:
         """Whether ``path`` is a skeleton layer (its composed specs author a joint, rigid body or articulation root), queued once to be walked."""
         reached = pxr.Sdf.Layer.Find(path)

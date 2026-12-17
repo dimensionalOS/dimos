@@ -15,10 +15,11 @@
 
 """A pinned survey as ordinary Sim2 hardware. No capture or fitting packages at runtime."""
 
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import model_validator
 
@@ -26,12 +27,34 @@ from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.scene import SimScene, SimSceneConfig, scene_usd, skeleton_scene
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
+
+# Same numerical contact model as Sim2's logistics room. It reduces
+# static friction creep under a sustained pinch. No material changes.
+_LOGISTICS_CONTACTS = """
+def PhysicsScene "PhysicsScene" (
+    apiSchemas = ["MjcSceneAPI"]
+)
+{
+    uniform token mjc:option:cone = "elliptic"
+    uniform double mjc:option:impratio = 10
+}
+"""
+
+
+def _logistics_contacts(usd: UsdModel) -> UsdModel:
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "survey", usd.asset_root))
+    if any(prim.IsA(pxr.UsdPhysics.Scene) for prim in stage.Traverse()):
+        return usd
+    return replace(usd, _text=usd.usd + _LOGISTICS_CONTACTS)
 
 
 class SurveyedRoomConfig(SimSceneConfig):
     """Support a pinned scene in a launch file as well as a pre-validated USD model."""
 
+    contact_profile: Literal["authored", "logistics"] = "authored"
     scene_file: Path | None = None
     scene_sha256: str | None = None
 
@@ -41,11 +64,13 @@ class SurveyedRoomConfig(SimSceneConfig):
         if not isinstance(values, dict):
             return values
         path, revision = values.get("scene_file"), values.get("scene_sha256")
-        if path is None and revision is None:
-            return values
-        if not path or not revision:
-            raise ValueError("Select both the scene file and its reviewed revision")
-        return {**values, "usd": reviewed_usd(Path(path), revision)}
+        if path is not None or revision is not None:
+            if not path or not revision:
+                raise ValueError("Select both the scene file and its reviewed revision")
+            values = {**values, "usd": reviewed_usd(Path(path), revision)}
+        if values.get("contact_profile") == "logistics" and "usd" in values:
+            values = {**values, "usd": _logistics_contacts(values["usd"])}
+        return values
 
 
 class SurveyedRoom(SimScene):

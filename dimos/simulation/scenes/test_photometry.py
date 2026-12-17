@@ -24,7 +24,8 @@ pytest.importorskip("pxr")
 from dimos.perception.survey.landmarks import CameraView
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.scene import scene_usd
+from dimos.sim2.mujoco.world import compile_world
+from dimos.sim2.scene import LOGISTICS, scene_usd, usd_layer
 from dimos.simulation.scenes.photometry import (
     LightPlan,
     PhotoSet,
@@ -34,7 +35,7 @@ from dimos.simulation.scenes.photometry import (
     rectify,
     solve_powers,
 )
-from dimos.simulation.scenes.surveyed_room import reviewed_usd
+from dimos.simulation.scenes.surveyed_room import SurveyedRoomConfig, reviewed_usd
 
 
 def test_camera_check_rejects_reuse_of_fit_image():
@@ -211,3 +212,18 @@ def test_render_correction_can_dim_a_light_at_the_upper_bound() -> None:
     target = np.array([[0.7, 0.74, 0.83]])
     adjusted = _power_step(current, target, derivative, start, 4)
     np.testing.assert_allclose(adjusted, [3, 2.7, 0.9], atol=1e-5)
+
+
+def test_logistics_profile_only_fills_a_missing_physics_scene():
+    mujoco = pytest.importorskip("mujoco")
+    source = scene_usd(LOGISTICS)
+    bare = UsdModel.from_layer(source.usd.partition("def PhysicsScene")[0], source.source_path)
+    assert SurveyedRoomConfig(usd=bare).usd.usd == bare.usd
+    declared = SurveyedRoomConfig(usd=source, contact_profile="logistics")
+    assert declared.usd.usd == source.usd
+
+    mounted = SurveyedRoomConfig(usd=bare, contact_profile="logistics")
+    assert mounted.usd.usd.startswith(bare.usd)
+    model = compile_world(usd_layer(mounted.usd)).compile()
+    assert model.opt.cone == mujoco.mjtCone.mjCONE_ELLIPTIC
+    assert model.opt.impratio == 10
