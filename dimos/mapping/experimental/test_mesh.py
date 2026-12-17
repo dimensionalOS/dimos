@@ -13,6 +13,9 @@
 # limitations under the License.
 
 import numpy as np
+import pytest
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
 
 from dimos.mapping.experimental.mesh import ChunkQueue, _code
 

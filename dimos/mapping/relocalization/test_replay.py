@@ -19,10 +19,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
-import rerun as rr
 from scipy.spatial.transform import Rotation
 
 pytest.importorskip("dimos_voxel_ray_tracing")
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
+import rerun as rr
 
 from dimos.mapping.ray_tracing.utils.loaded_map import LOADED_MAP_STREAM
 from dimos.mapping.relocalization import replay as replay_module

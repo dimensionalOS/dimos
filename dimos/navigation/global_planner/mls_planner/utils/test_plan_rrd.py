@@ -18,6 +18,7 @@ from pytest_mock import MockerFixture
 
 pytest.importorskip("dimos_voxel_ray_tracing")
 pytest.importorskip("dimos_mls_planner")
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
 
 from dimos.mapping.ray_tracing.transformer import RayTraceMap
 from dimos.memory.tf import StreamTF

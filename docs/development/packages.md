@@ -197,7 +197,8 @@ MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: pip install di
 ```
 
 Import the sibling before a library that comes with it, such as torch with `dimos-models`.
-Otherwise the missing library fails first, and the error does not name the package.
+Otherwise the missing library fails first, and the error does not name the package. At the
+top of a file, `# isort: split` between the two keeps ruff from sorting them.
 
 ## The workspace
 
@@ -323,6 +324,10 @@ fixture from the `conftest.py` of another package. The
 - A test that checks a file of core together with another package stays next to that file.
   The [package map](/packages/dimos-core/python/dimos/core/packages.py) names the test file with the package that owns
   it, such as `dimos.memory.cli.test_render_store`.
+- A test of code that needs an optional sibling (rule 9) stays with that code and skips where
+  the sibling is not installed. Skip above the first import that needs it, and name the
+  registry file of the sibling. That file is there exactly when the package is:
+  `pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")`.
 - A demo or a test that joins packages can keep its path too. The map then names the package
   that owns it, such as the application for `dimos.mapping.osm.demo_osm`.
 - The map also names the test of a file that core owns inside the folder of another
