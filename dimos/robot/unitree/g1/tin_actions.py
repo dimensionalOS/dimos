@@ -27,7 +27,6 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.autoresearch.artifact import digest
-from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
 from dimos.robot.unitree.g1.kitchen_workspace import (
@@ -46,6 +45,7 @@ from dimos.robot.unitree.g1.manipulation import (
     ProgramExecution,
     ReferenceUpdate,
 )
+from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.tin_program import (
     AWAY,
     DIAMETER,

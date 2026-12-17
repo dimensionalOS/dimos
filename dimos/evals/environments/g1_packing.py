@@ -33,7 +33,6 @@ from typing_extensions import Self
 
 from dimos.autoresearch.artifact import digest
 from dimos.constants import STATE_DIR
-from dimos.control.holosoma.policy import CONTROL_RATE, JOINT_NAMES, KEYPOINT_NAMES
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.g1_plant import (
@@ -54,6 +53,7 @@ from dimos.evals.environments.lib.packing_score import (
 from dimos.evals.types import Outcome, RunningEnvironment, recording
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.perception.localize.pump_bottles import XY, PumpInventory
+from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, JOINT_NAMES, KEYPOINT_NAMES
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingSite
 from dimos.sim2.scene import SimSceneConfig
 from dimos.simulation.scenes.surveyed_room import reviewed_usd

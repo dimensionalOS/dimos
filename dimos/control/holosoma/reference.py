@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import (
+from dimos.robot.unitree.g1.motion_reference import (
     CONTROL_RATE,
     JOINT_NAMES,
     FloatArray,

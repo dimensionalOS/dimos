@@ -22,8 +22,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import KeypointPoses, finite, quaternion
 from dimos.robot.unitree.g1.manipulation import PoseStage
+from dimos.robot.unitree.g1.motion_reference import KeypointPoses, finite, quaternion
 from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteProgram, tote_stages
 
 # The qualified task frame and root placement. A different approach is another

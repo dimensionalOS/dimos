@@ -20,7 +20,6 @@ Observations, history, alignment, action scaling and gains belong to the pinned
 upstream library; no SONIC or HGPT policy constants are substituted.
 """
 
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,87 +29,23 @@ from holosoma_inference.tracking.reference import ReferenceMotion
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.control.components import make_humanoid_joints, split_joint_name
 from dimos.control.holosoma.models import Variant
-
-FloatArray = NDArray[np.float64]
-Backend = Literal["cpu", "cuda", "tensorrt"]
-SparseMode = Literal["two_point", "three_point", "five_point"]
-CONTROL_RATE = 50.0
-JOINT_NAMES = tuple(f"{split_joint_name(name)[1]}_joint" for name in make_humanoid_joints("g1"))
-KEYPOINT_NAMES = (
-    "pelvis",
-    "torso_link",
-    "right_ankle_roll_link",
-    "left_ankle_roll_link",
-    "left_wrist_yaw_link",
-    "right_wrist_yaw_link",
+from dimos.robot.unitree.g1.motion_reference import (
+    CONTROL_RATE as CONTROL_RATE,
+    JOINT_NAMES as JOINT_NAMES,
+    KEYPOINT_NAMES as KEYPOINT_NAMES,
+    FloatArray as FloatArray,
+    KeypointPoses as KeypointPoses,
+    MotorTargets as MotorTargets,
+    RootState as RootState,
+    SparseMode as SparseMode,
+    SparseReference as SparseReference,
+    finite as finite,
+    keypoint_arrays as keypoint_arrays,
+    quaternion as quaternion,
 )
 
-
-def finite(values: NDArray[Any], shape: tuple[int, ...], name: str) -> FloatArray:
-    result = np.asarray(values, dtype=np.float64)
-    if result.shape != shape or not np.isfinite(result).all():
-        raise ValueError(f"{name} must have shape {shape} and contain finite values")
-    return result
-
-
-def quaternion(values: NDArray[Any], name: str) -> FloatArray:
-    result = finite(values, (4,), name)
-    if abs(float(np.linalg.norm(result)) - 1.0) > 1e-3:
-        raise ValueError(f"{name} must be a unit quaternion in WXYZ order")
-    return result
-
-
-@dataclass(frozen=True)
-class RootState:
-    """Pelvis position (m) and linear velocity (m/s) in the same world frame."""
-
-    position: FloatArray
-    velocity: FloatArray
-
-
-@dataclass(frozen=True)
-class KeypointPoses:
-    """Six world body poses in KEYPOINT_NAMES order; orientations are WXYZ."""
-
-    positions: FloatArray
-    orientations: FloatArray
-
-
-@dataclass(frozen=True)
-class SparseReference:
-    """Already world-aligned targets, shaped (lookahead slots, six bodies, 3 or 4).
-
-    Visibility is fixed by the trained mode. A three-point torso target must be
-    supplied explicitly; this adapter never substitutes a headset for a torso.
-    Input freshness and transition suitability belong to the owning task.
-    """
-
-    mode: SparseMode
-    positions: FloatArray
-    orientations: FloatArray
-
-
-def keypoint_arrays(
-    positions: FloatArray, orientations: FloatArray, shape: tuple[int, ...], name: str
-) -> tuple[FloatArray, FloatArray]:
-    pos = finite(positions, (*shape, 3), f"{name} positions")
-    quat = finite(orientations, (*shape, 4), f"{name} orientations")
-    if np.any(np.abs(np.linalg.norm(quat, axis=-1) - 1.0) > 1e-3):
-        raise ValueError(f"{name} orientations must be unit WXYZ quaternions")
-    return pos, quat
-
-
-@dataclass(frozen=True)
-class MotorTargets:
-    """Native absolute joint commands and trained gains in G1 hardware order."""
-
-    q: FloatArray
-    dq: FloatArray
-    tau: FloatArray
-    kp: FloatArray
-    kd: FloatArray
+Backend = Literal["cpu", "cuda", "tensorrt"]
 
 
 class Tracker:

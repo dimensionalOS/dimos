@@ -21,7 +21,6 @@ from typing import Literal
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.manipulation.grasping.cylinder import cylinder_grasp
 from dimos.robot.unitree.g1.kitchen_workspace import (
@@ -38,6 +37,7 @@ from dimos.robot.unitree.g1.manipulation import (
     PoseStage,
     ReferenceUpdate,
 )
+from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet
 
 EDGE = Station(np.array([-1.30, 0.714, 0.77]), -np.pi / 2)

@@ -30,7 +30,7 @@ import tempfile
 
 from dimos.autoresearch.artifact import RuntimeRequirements, digest, open_candidate, pack_candidate
 from dimos.control.holosoma import models
-from dimos.control.holosoma.policy import CONTROL_RATE, JOINT_NAMES, KEYPOINT_NAMES
+from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, JOINT_NAMES, KEYPOINT_NAMES
 from dimos.robot.unitree.g1.packing import PackingCandidate, PackingSite
 from dimos.robot.unitree.g1.tote_program import ToteCandidate
 

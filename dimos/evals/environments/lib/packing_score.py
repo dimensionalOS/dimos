@@ -32,7 +32,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
-from dimos.control.holosoma.policy import CONTROL_RATE, JOINT_NAMES
 from dimos.control.policy_record import PolicyCommandRecord
 from dimos.evals.environments.lib.g1_effort import pd_demand
 from dimos.evals.environments.lib.g1_plant import DEX1_PADS
@@ -46,6 +45,7 @@ from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, JOINT_NAMES
 from dimos.robot.unitree.g1.packing import PackingSite
 
 Array = NDArray[np.float64]

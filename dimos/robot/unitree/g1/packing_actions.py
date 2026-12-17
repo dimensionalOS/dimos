@@ -18,8 +18,8 @@
 from typing import Literal
 import uuid
 
-from dimos.control.holosoma.policy import KeypointPoses, SparseReference
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
+from dimos.robot.unitree.g1.motion_reference import KeypointPoses, SparseReference
 from dimos.robot.unitree.g1.packing import (
     ArmHome,
     PackingApproach,

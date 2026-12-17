@@ -27,7 +27,6 @@ from scipy.spatial.transform import Rotation
 
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma.models import MODEL_DIR
-from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.manipulation.grasping.rim import RimApproach, rim_approach
 from dimos.manipulation.surfaces import WorkSurface
@@ -49,6 +48,7 @@ from dimos.robot.unitree.g1.kitchen_workspace import (
     TaskFrame,
 )
 from dimos.robot.unitree.g1.manipulation import PoseStage, ProgramExecution
+from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT
 from dimos.robot.unitree.g1.tote_program import ToteProgram, pickup_stages

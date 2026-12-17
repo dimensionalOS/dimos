@@ -18,11 +18,11 @@ from math import hypot
 from pathlib import Path
 import uuid
 
-from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_walk import AisleWalk
 from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, SAGE, SAND, TOTE_SITES, TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
+from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.tin_actions import TinActions
 from dimos.robot.unitree.g1.tin_program import TINS, TinTransfer
 from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions

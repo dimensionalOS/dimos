@@ -26,7 +26,6 @@ from math import atan2, cos, hypot, pi, sin
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import FloatArray
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_workspace import (
     AISLE_TURN_Y,
@@ -35,6 +34,7 @@ from dimos.robot.unitree.g1.kitchen_workspace import (
     Measurement,
     Station,
 )
+from dimos.robot.unitree.g1.motion_reference import FloatArray
 
 
 class WalkPhase(StrEnum):

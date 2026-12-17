@@ -23,10 +23,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import FloatArray, MotorTargets, finite, quaternion
 from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
+from dimos.robot.unitree.g1.motion_reference import FloatArray, MotorTargets, finite, quaternion
 
 if TYPE_CHECKING:
     from pinocchio import pinocchio_pywrap_default as pinocchio

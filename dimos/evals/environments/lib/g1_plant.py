@@ -28,7 +28,6 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import limits as command_limits
-from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.core.coordination.blueprints import BlueprintAtom
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.hardware_module import HardwareModule
@@ -43,6 +42,7 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
 )
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.motion_reference import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import WorkspaceMounts
 from dimos.sim2.description import compose_usds

@@ -17,16 +17,16 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import (
+from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
+from dimos.robot.unitree.g1.motion_reference import (
     KEYPOINT_NAMES,
     FloatArray,
     KeypointPoses,
     finite,
     quaternion,
 )
-from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
-from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 
 
 class KeypointKinematics:

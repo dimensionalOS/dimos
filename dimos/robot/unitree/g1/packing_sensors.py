@@ -27,7 +27,6 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 from dimos.autoresearch.artifact import digest
-from dimos.control.holosoma.policy import FloatArray
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
@@ -47,6 +46,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance
 from dimos.robot.unitree.g1.lio import OdometryHistory, simulated_lidar_mount
+from dimos.robot.unitree.g1.motion_reference import FloatArray
 from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingSite
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry

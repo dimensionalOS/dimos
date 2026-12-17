@@ -35,8 +35,8 @@ from dimos.robot.unitree.g1.control_safety import G1ControlError
 from dimos.spec.utils import Spec
 
 if TYPE_CHECKING:
-    from dimos.control.holosoma.policy import FloatArray, MotorTargets, RootState
     from dimos.control.holosoma.stand import StandRamp
+    from dimos.robot.unitree.g1.motion_reference import FloatArray, MotorTargets, RootState
 
 CommissioningMode = Literal["shadow", "supported_stand", "operator"]
 
