@@ -121,14 +121,14 @@ def _slowest_joint_speed(usd: str, names: tuple[str, ...]) -> float:
     return min(limits)
 
 
-class XArm6Config(XArmConfig):
+class XArm6Config(XArmConfig, NativeModuleConfig):
     source_dir: str | None = "packages/xarm/modules/xarm6_driver"
     build_command: str | None = "nix build -L -f ../../../../native/rust xarm6-driver"
     executable: str = "result/bin/xarm6_native"
     usd: UsdModel = UsdModel.from_file(_ASSETS / "xarm6.usda")
 
 
-class XArm7Config(XArmConfig):
+class XArm7Config(XArmConfig, NativeModuleConfig):
     source_dir: str | None = "packages/xarm/modules/xarm7_driver"
     build_command: str | None = "nix build -L -f ../../../../native/rust xarm7-driver"
     executable: str = "result/bin/xarm7_native"
