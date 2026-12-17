@@ -30,7 +30,6 @@ from fastapi import WebSocket
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
-from dimos.manipulation.manipulation_spec import ManipulationSpec
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
@@ -39,6 +38,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.teleop.protocols.joint_motion_spec import JointMotionSpec
 from dimos.teleop.webxr.controller_types import (
     BUTTON_ALIASES,
     Buttons,
@@ -156,7 +156,7 @@ class ArmTeleopModule(WebXRTeleopModule):
     left_gripper_command: Out[Float32]
     right_gripper_command: Out[Float32]
 
-    _manipulation: ManipulationSpec | None = None
+    _manipulation: JointMotionSpec | None = None
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
