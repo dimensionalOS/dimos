@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
-from dimos.control.holosoma.reference import refine_wrist_poses
+from dimos.control.holosoma.reference import refine_wrist_poses, refine_wrist_positions
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.manipulation.grasping.tote import TransferRoles
 from dimos.manipulation.surfaces import WorkSurface
@@ -237,6 +237,8 @@ class PackingCandidate(BaseModel):
     pickup_spread_m: float = 0.0
     drive_preview_s: float = 0.5
     drive_gain: float = 1.6
+    approach_integral_gain: float = Field(default=0.0, ge=0)
+    drive_brake_s: float = Field(default=0.0, ge=0)
     planner_height_m: float = -1.0
     drive_smoothing_s: float = Field(default=0.0, ge=0)
     landing_lean_deg: float = 10.0
@@ -601,6 +603,26 @@ def _work_pose(site: PackingSite, stock: Stock) -> FloatArray:
     return np.array([x, y, 0.815])
 
 
+def _within_reach(site: PackingSite, stock: Stock, actual: KeypointPoses) -> bool:
+    """Check both ends of a loaded reach from the measured stance in the survey."""
+    body = site.frame.task(actual)
+    base = body.positions[0]
+    if base[0] - site.source.x[1] < _APPROACH.hip_clearance:
+        return False
+    # Keep the same shoulder spacing and maximum reach as _work_pose.
+    half = _APPROACH.stance_width / 2
+    offsets = _rotation(body.orientations[0]).apply([[0, half, 0], [0, -half, 0]])
+    shoulders = base[:2] + offsets[:, :2]
+    if stock.bottle is not None:
+        goals = np.stack((stock.bottle[:2], stock.insertion[:2]))
+        delta = goals - shoulders[stock.hand]
+    else:
+        rim = site.tote_m[0] / 2 - 0.002
+        goals = stock.in_survey(np.array([[0, -rim, 0], [0, rim, 0]]))
+        delta = goals[:, :2] - shoulders
+    return bool(np.all(np.linalg.norm(delta, axis=1) <= _APPROACH.max_reach))
+
+
 @dataclass(frozen=True)
 class PackingApproach:
     """A view may guide footsteps. Only a fresh full inventory can guide the wrists."""
@@ -643,7 +665,12 @@ class PackingApproach:
             raise ValueError("Stand upright before approaching the bench")
         goal = site.frame.rotation.inv().apply(torso - site.frame.origin)
         station = Station(goal, 0.0)
-        if not station.alignment(pelvis, q):
+        # A step can settle off the preferred centre while both reaches
+        # are still feasible. Avoid taking a second, opposing footstep.
+        aligned = not station.alignment(pelvis, q)
+        if require_inventory and stock is not None and _within_reach(site, stock, actual):
+            aligned = not Station(np.array([*pelvis[:2], goal[2]]), 0.0).alignment(pelvis, q)
+        if aligned:
             if occlusion is not None:
                 raise occlusion
             return cls(loading, tote, stock, ())
@@ -994,14 +1021,31 @@ class PackingProgram(PoseProgram):
             measured.positions[self.hand] = observed.positions[self.hand]
             measured.orientations[self.hand] = observed.orientations[self.hand]
             observed = measured
-        self._target = refine_wrist_poses(
-            goal,
-            self._target,
-            observed,
-            gain=0.77,
-            max_position_offset=0.12,
-            max_orientation_offset=0.4,
-        )
+        if self.phase == "tote_lower":
+            # The pinch axis was set above the tote. Align the centers
+            # between the pads without twisting the jaws against the lip.
+            # A wrist angle error displaces the grip by the difference
+            # between the two 154 mm tool offsets.
+            tool = [_STROKE_M, 0.0, 0.0]
+            actual = _rotation(observed.orientations).apply(tool)
+            desired = _rotation(goal.orientations[:2]).apply(tool)
+            xyz = refine_wrist_positions(
+                goal.positions,
+                self._target.positions,
+                observed.positions + actual - desired,
+                gain=0.77,
+                max_offset=0.12,
+            )
+            self._target = KeypointPoses(xyz, self._target.orientations)
+        else:
+            self._target = refine_wrist_poses(
+                goal,
+                self._target,
+                observed,
+                gain=0.77,
+                max_position_offset=0.12,
+                max_orientation_offset=0.4,
+            )
         self._translation = self._target.positions - goal.positions
         self._rotation = _rotation(self._target.orientations) * _rotation(goal.orientations).inv()
         self._refinements += 1

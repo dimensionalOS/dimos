@@ -29,6 +29,7 @@ from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotorTargets
 from dimos.robot.unitree.g1.packing import (
     ArmHome,
+    PackingApproach,
     PackingCandidate,
     PackingFeedback,
     PackingProgram,
@@ -1037,3 +1038,17 @@ def test_home_during_raise_uses_current_stance_after_planner_resumes() -> None:
     context = owner.context(20.46, None, standing())
     assert context.state == "ready"
     context.resolve(LOAD, context.revision)
+
+
+def test_post_step_reach_depends_on_bottle_and_slot_not_distance_to_mark() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t))
+    # Offset laterally by more than the nominal station tolerance. Both
+    # targets are still inside the arm's arc after the step.
+    actual = _approaching(0.0, 0.0, 0.081)
+    ready = PackingApproach.plan(inputs, 10.13, True, actual, require_inventory=True)
+    assert ready.stock is not None and not ready.stages
+    farther = _approaching(0.0, -0.15, 0.081)
+    move = PackingApproach.plan(inputs, 10.13, True, farther, require_inventory=True)
+    assert [s.name for s in move.stages] == ["steady", "align"]
