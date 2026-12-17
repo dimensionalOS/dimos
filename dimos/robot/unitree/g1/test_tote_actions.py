@@ -22,11 +22,12 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.control.holosoma.reference import FivePointTrajectory, GlobalReference
+from dimos.control.holosoma.reference import GlobalReference
 from dimos.manipulation.grasping.rim import RimApproach
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.kitchen_workspace import SAGE, SAND, Measurement, Station, TaskFrame
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
+from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory
 from dimos.robot.unitree.g1.test_tin_actions import QUAT, tin_sample
 from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
 from dimos.robot.unitree.g1.tote_actions import ToteActions

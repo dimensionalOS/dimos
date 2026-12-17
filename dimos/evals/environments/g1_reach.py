@@ -36,7 +36,6 @@ from scipy.spatial.transform import Rotation
 
 from dimos.constants import STATE_DIR
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.control.holosoma.reference import refine_wrist_positions
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalLimits, ArrivalSample
@@ -44,6 +43,7 @@ from dimos.evals.environments.lib.g1_plant import G1Plant, apartment_plant
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.types import Outcome, RunningEnvironment, recording
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.robot.unitree.g1.motion_trajectory import refine_wrist_positions
 
 ARM_CONTACT_LIMIT_N = 1.0
 PREPARE_SECONDS = 1.0

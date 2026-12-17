@@ -21,12 +21,12 @@ from typing import Literal
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.reference import FivePointTrajectory
 from dimos.manipulation.grasping.rim import RimApproach
 from dimos.manipulation.grasping.tote import TransferRoles
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
+from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory
 from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT, TASK_ROOT
 from dimos.robot.unitree.g1.tote_program import StageName
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody

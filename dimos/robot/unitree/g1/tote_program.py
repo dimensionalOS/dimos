@@ -28,7 +28,6 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
-from dimos.control.holosoma.reference import refine_wrist_poses
 from dimos.manipulation.grasping.rim import RimApproach
 from dimos.manipulation.grasping.tote import SMALL_SIZE
 from dimos.robot.unitree.g1.manipulation import (
@@ -39,6 +38,7 @@ from dimos.robot.unitree.g1.manipulation import (
     ReferenceUpdate,
 )
 from dimos.robot.unitree.g1.motion_reference import KeypointPoses, keypoint_arrays
+from dimos.robot.unitree.g1.motion_trajectory import refine_wrist_poses
 from dimos.robot.unitree.g1.tote_walk import PickupSteps, ToteWalk
 
 StageName = Literal[

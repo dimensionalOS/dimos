@@ -42,7 +42,6 @@ from dimos.control.holosoma.policy import (
     SparseReference,
     Tracker,
 )
-from dimos.control.holosoma.reference import WorldTrajectory, refine_wrist_positions
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.g1_tracker import read_state
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
@@ -63,6 +62,7 @@ from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
 from dimos.evals.environments.lib.g1_plant import arm_contacts, hold_grippers
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
+from dimos.robot.unitree.g1.motion_trajectory import WorldTrajectory, refine_wrist_positions
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.sim2.projection import JointTargets
 

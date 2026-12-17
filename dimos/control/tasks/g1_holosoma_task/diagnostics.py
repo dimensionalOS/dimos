@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory
 from dimos.robot.unitree.g1.tote_program import ToteProgram
 
 if TYPE_CHECKING:

@@ -99,6 +99,7 @@ def tote_contract() -> bytes:
         "geometry_sources": {
             name: digest(Path(__file__).parents[3] / name)
             for name in (
+                "robot/unitree/g1/motion_trajectory.py",
                 "robot/unitree/g1/root_pose.py",
                 "robot/unitree/g1/keypoint_kinematics.py",
                 "hardware/end_effectors/unitree/dex1/gripper_target.py",
@@ -190,7 +191,7 @@ def packing_contract() -> bytes:
                 "robot/unitree/g1/survey_tracking.py",
                 "robot/unitree/g1/lio.py",
                 "robot/unitree/g1/keypoint_kinematics.py",
-                "control/holosoma/reference.py",
+                "robot/unitree/g1/motion_trajectory.py",
                 "robot/unitree/g1/motion_reference.py",
                 "robot/unitree/g1/root_pose.py",
                 "control/tasks/g1_sonic_wbc_task/g1_sonic_wbc_task.py",

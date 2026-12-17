@@ -28,12 +28,16 @@ from scipy.linalg import solve_banded
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory, minimum_jerk
 from dimos.robot.unitree.g1.motion_reference import (
     CONTROL_RATE,
     FloatArray,
     KeypointPoses,
     keypoint_arrays,
+)
+from dimos.robot.unitree.g1.motion_trajectory import (
+    FivePointTrajectory,
+    WorldTrajectory,
+    minimum_jerk,
 )
 
 # One centreline pose per footfall (x, y in metres, heading in degrees).

@@ -27,7 +27,6 @@ from scipy.spatial.transform import Rotation
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import TaskConfig
-from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
 from dimos.control.sonic.sonic_pipeline import (
     ONNX_TO_DDS,
     SONIC_KD,
@@ -54,6 +53,7 @@ from dimos.robot.unitree.g1.motion_reference import (
     MotionWristRetargeter,
     MotorTargets,
 )
+from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.packing import PackingCandidate, PackingProgram
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command

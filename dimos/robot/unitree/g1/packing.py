@@ -30,7 +30,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
-from dimos.control.holosoma.reference import refine_wrist_poses, refine_wrist_positions
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.manipulation.grasping.tote import TransferRoles
 from dimos.manipulation.surfaces import WorkSurface
@@ -57,6 +56,7 @@ from dimos.robot.unitree.g1.manipulation import (
     ReferenceUpdate,
 )
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
+from dimos.robot.unitree.g1.motion_trajectory import refine_wrist_poses, refine_wrist_positions
 from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, PlantedFeet
 
 # The insertion point, relative to the measured tote base, leaves room for

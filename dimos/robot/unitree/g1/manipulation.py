@@ -21,8 +21,8 @@ import uuid
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.motion_reference import KeypointPoses, keypoint_arrays
+from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, PlantedFeet, ToteWalk
 
 MAX_TICK_GAP = 0.15

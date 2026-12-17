@@ -24,8 +24,8 @@ if importlib.util.find_spec("holosoma_inference") is None:
     pytest.skip("Requires dimos[holosoma]", allow_module_level=True)
 
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.control.holosoma.reference import (
-    GlobalReference,
+from dimos.control.holosoma.reference import GlobalReference
+from dimos.robot.unitree.g1.motion_trajectory import (
     WorldTrajectory,
     refine_wrist_poses,
     refine_wrist_positions,

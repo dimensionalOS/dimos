@@ -39,12 +39,7 @@ from dimos.control.holosoma.policy import (
     finite,
     quaternion,
 )
-from dimos.control.holosoma.reference import (
-    ArmReturn,
-    FivePointTrajectory,
-    GlobalReference,
-    WorldTrajectory,
-)
+from dimos.control.holosoma.reference import ArmReturn, GlobalReference
 from dimos.control.holosoma.stand import StandRamp
 from dimos.control.sonic.sonic_pipeline import DEFAULT_HEIGHT
 from dimos.control.task import (
@@ -79,6 +74,7 @@ from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
 from dimos.robot.unitree.g1.kitchen_workspace import TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution, ReferenceUpdate
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
+from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import prepare_transfer
