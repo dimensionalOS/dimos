@@ -47,7 +47,16 @@ python_version = "3.14"
 strict = true
 explicit_package_bases = true
 # The checkout root, and each folder below packages/ that holds dimos code.
-mypy_path = "../../..:../../../packages/dimos-core/python"
+mypy_path = [
+    "../../..",
+    "../../../packages/dimos-control/python",
+    "../../../packages/dimos-core/python",
+    "../../../packages/dimos-hardware/python",
+    "../../../packages/dimos-mapping/python",
+    "../../../packages/dimos-orchestration/python",
+    "../../../packages/dimos-perception/python",
+    "../../../packages/dimos-visualization/python",
+]
 
 [[tool.mypy.overrides]]
 module = [
