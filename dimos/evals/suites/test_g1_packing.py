@@ -29,6 +29,7 @@ pytest.importorskip("pxr")
 
 from dimos.autoresearch.artifact import digest
 from dimos.autoresearch.session import TrialRecord
+from dimos.control.tasks.g1_anchor_task.profile import MODEL_FILES
 from dimos.evals.agents.g1_packing import _at_receiver, _Delivery, _restore_clock
 from dimos.evals.environments.g1_packing import (
     MountError,
@@ -844,3 +845,26 @@ def test_anchor_practice_binds_release_to_candidate_and_evaluator(tmp_path: Path
     with pytest.raises(ValueError, match="contract"):
         with open_packing_candidate(bundle):
             pytest.fail("A SONIC run must not accept an Anchor artifact")
+
+
+@pytest.mark.skipif("DIMOS_ANCHOR_RUNTIME" not in os.environ, reason="Needs Archon CPU release")
+@pytest.mark.parametrize("filename", ["locomotion.json", "targets.npy"])
+def test_anchor_artifact_includes_motionbricks_sidecars(tmp_path: Path, filename: str) -> None:
+    runtime = Path(os.environ["DIMOS_ANCHOR_RUNTIME"])
+    lock = tmp_path / "test.lock"
+    lock.write_text("test dependencies")
+    proposed = g1_anchor_packing.PRACTICE.propose((), "test-anchor", lock)
+    assert proposed
+    bundle = tmp_path / "candidate.zip"
+    bundle.write_bytes(proposed.bundle)
+    other = tmp_path / "other"
+    for name in (*MODEL_FILES, "anchor-planner", "anchor-offline-policy"):
+        asset = other / name
+        asset.parent.mkdir(exist_ok=True, parents=True)
+        if name.endswith(filename):
+            asset.write_bytes(b"Different planner configuration")
+        else:
+            asset.symlink_to(runtime / name)
+    with pytest.raises(ValueError, match=filename):
+        with open_packing_candidate(bundle, anchor_runtime=other):
+            pytest.fail("Changed planner inputs must change the evaluated candidate")

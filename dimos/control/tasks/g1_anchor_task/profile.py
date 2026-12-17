@@ -31,6 +31,8 @@ MODEL_FILES = {
     "artifacts/policy/anchor_1_release_v0/feedback_contract.json": "3c3b525a829f3ba3d399f2a3e140f30e8525aab9ba60c2f7ff9367ee53002157",
     "artifacts/artifacts/planner/motionbricks/mmm_v6_g1_fp32_trt103.onnx": "9fa863534fb3d84bec8ac67f9e016d6d71cbbff9398a8d48f7d82c1bc98c9204",
     "artifacts/artifacts/planner/motionbricks/mmm_v6_g1_fp32_trt103.onnx.tuning.json": "91959523e076817aa58a68a3ac7cc3896a895270d8f366c508ac03374a414614",
+    "artifacts/artifacts/planner/motionbricks/mmm_v6_g1_fp32_trt103.onnx.locomotion.json": "faf386cfda47cee73f7c27dcc48010db8ec025350d9a93ba3b2798f3ce6d480d",
+    "artifacts/artifacts/planner/motionbricks/mmm_v6_g1_fp32_trt103.onnx.targets.npy": "ea9820cbe27d04f5280af6799d2d5d976b748a347f9d02041244f52059ba43ff",
 }
 
 # SHA-256 over the release's 29 kp then 29 kd, little-endian float32 in G1 order.
