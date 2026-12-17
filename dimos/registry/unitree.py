@@ -87,6 +87,8 @@ all_modules: dict[str, str] = {
     "keyboard-teleop": "dimos.robot.unitree.keyboard_teleop.KeyboardTeleop",
     "module-a": "dimos.robot.unitree.demo_error_on_name_conflicts.ModuleA",
     "module-b": "dimos.robot.unitree.demo_error_on_name_conflicts.ModuleB",
+    "mujoco-g1-connection": "dimos.simulation.engines.mujoco_g1_connection.MujocoG1Connection",
+    "sim-go2-world": "dimos.simulation.go2_sim.world.SimGo2World",
     "unitree-skill-container": "dimos.robot.unitree.unitree_skill_container.UnitreeSkillContainer",
 }
 

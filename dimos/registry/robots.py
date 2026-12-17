@@ -53,6 +53,7 @@ all_modules: dict[str, str] = {
     "r1-pro-head-depth": "dimos.robot.galaxea.r1pro.head_depth.R1ProHeadDepth",
     "r1-pro-lio": "dimos.robot.galaxea.r1pro.lio.R1ProLio",
     "r1-pro-point-lio": "dimos.robot.galaxea.r1pro.lio.R1ProPointLio",
+    "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
 }
 
 
