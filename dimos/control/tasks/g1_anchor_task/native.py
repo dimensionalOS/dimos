@@ -93,16 +93,19 @@ class MotionBricks(_LineProtocol):
             [str(runtime / "anchor-planner"), str(model), str(_checkpoint(runtime) / _XML)]
         )
         self.replans = 0
+        self.command_yaw = 0.0
 
     def initialize(self, quat: Sequence[float], joints: Sequence[float]) -> None:
         meta = self.exchange({"quat": quat, "q": joints})
         if meta["schema"] != "anchor_motionbricks_1":
             raise ValueError(f"Unknown planner protocol {meta['schema']}")
         self.replans = 0
+        self.command_yaw = 0.0
 
     def step(self, twist: tuple[float, float, float]) -> SparseMotion:
         output = self.exchange({"twist": twist})
         self.replans += int(output["plan"])
+        self.command_yaw = output["command_yaw"]
         return SparseMotion(
             np.asarray(output["positions"]).reshape(5, 5, 3),
             np.asarray(output["orientations"]).reshape(5, 5, 4),

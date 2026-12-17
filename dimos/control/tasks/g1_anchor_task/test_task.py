@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+import os
 from pathlib import Path
 import time
 from unittest.mock import MagicMock, patch
@@ -147,3 +148,26 @@ def test_control_release_command_expiry_and_stop(monkeypatch: pytest.MonkeyPatch
         assert len(sent) == before
         planner.__exit__.assert_called_once()
     policy.__exit__.assert_called_once()
+
+
+@pytest.mark.skipif("DIMOS_ANCHOR_RUNTIME" not in os.environ, reason="Needs Archon CPU release")
+def test_planner_heading_is_relative_to_the_initial_orientation() -> None:
+    runtime = Path(os.environ["DIMOS_ANCHOR_RUNTIME"])
+    with AnchorPolicy(runtime) as policy:
+        policy.initialize()
+        q = policy.default_angles
+
+    def turn(start_yaw: float) -> SparseMotion:
+        with MotionBricks(runtime) as planner:
+            planner.initialize([np.cos(start_yaw / 2), 0.0, 0.0, np.sin(start_yaw / 2)], q)
+            for _ in range(36):
+                planner.step((0.0, 0.0, 0.0))
+            for _ in range(47):
+                motion = planner.step((0.3, 0.0, 0.35))
+            assert 0.0 < planner.command_yaw <= 0.35 * 47 / 50
+            return motion
+
+    baseline, rotated = turn(0.0), turn(2.7)
+    assert baseline.positions[1, 0, 0] > 0
+    np.testing.assert_allclose(baseline.positions, rotated.positions, atol=1e-6)
+    np.testing.assert_allclose(baseline.orientations, rotated.orientations, atol=1e-6)

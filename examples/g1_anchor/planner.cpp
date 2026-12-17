@@ -47,10 +47,9 @@ int main(int argc, char** argv) {
   wire << json{{"schema", "anchor_motionbricks_1"}, {"tuning", cfg.tuning.Json()}} << std::endl;
   int frame = 0, tick = 0, age = 0, last_mode = 0;
   std::array<double, 3> last{};
-  auto quat = x.at("quat").get<std::array<double, 4>>();
-  Eigen::Quaterniond base(quat[0], quat[1], quat[2], quat[3]);
-  auto forward = base * Eigen::Vector3d::UnitX();
-  double yaw = std::atan2(forward.y(), forward.x()), rate = 0;
+  // InitializeContext starts every clip facing +X. The policy aligns
+  // that heading to the IMU once when it first sees a sparse window.
+  double yaw = 0, rate = 0;
   std::string line;
   std::getline(std::cin, line);
   for (; std::getline(std::cin, line); ++tick) {
@@ -121,6 +120,7 @@ int main(int argc, char** argv) {
     if (!BuildSparseMotionWindow(fk, *active, frame, true, links, w)) return 3;
     wire << json{{"tick", tick},
                  {"plan", replan},
+                 {"command_yaw", yaw},
                  {"positions", w.positions},
                  {"orientations", w.orientations}}
          << std::endl;
