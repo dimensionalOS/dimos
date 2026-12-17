@@ -68,6 +68,7 @@ mjcf-to-urdf = false
 [manifest]
 members = [
     "dimos",
+    "dimos-control",
     "dimos-core",
     "dimos-mapping",
     "dimos-orchestration",
@@ -2501,8 +2502,8 @@ dependencies = [
     { name = "annotation-protocol" },
     { name = "attrs" },
     { name = "bleak" },
-    { name = "cmeel-tinyxml2" },
     { name = "cryptography" },
+    { name = "dimos-control" },
     { name = "dimos-core" },
     { name = "dimos-mapping" },
     { name = "dimos-orchestration" },
@@ -2516,7 +2517,6 @@ dependencies = [
     { name = "keyring" },
     { name = "lazy-loader" },
     { name = "lcm" },
-    { name = "matplotlib" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
@@ -3155,7 +3155,6 @@ requires-dist = [
     { name = "can-motor-control", marker = "extra == 'control'", specifier = "==0.0.12" },
     { name = "chromadb", marker = "extra == 'perception'", specifier = ">=1.0.0" },
     { name = "clip-anytorch", marker = "extra == 'yolo'", specifier = ">=2.6" },
-    { name = "cmeel-tinyxml2", specifier = ">=11,<12" },
     { name = "cryptography", specifier = ">=46.0.5" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
     { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
@@ -3166,6 +3165,7 @@ requires-dist = [
     { name = "dimos", extras = ["control"], marker = "extra == 'planning'" },
     { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
     { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
     { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
@@ -3201,7 +3201,6 @@ requires-dist = [
     { name = "lazy-loader" },
     { name = "lcm" },
     { name = "manifold3d", marker = "extra == 'apriltag'", specifier = ">=2.5.0" },
-    { name = "matplotlib" },
     { name = "mcap", marker = "extra == 'learning'", specifier = ">=1.2" },
     { name = "mcap", marker = "extra == 'unitree-dds'", specifier = ">=1.2.0" },
     { name = "mjcf-to-urdf", marker = "extra == 'sim'", specifier = ">=0.1.1" },
@@ -3210,7 +3209,7 @@ requires-dist = [
     { name = "numpy" },
     { name = "ollama", marker = "extra == 'agents'", specifier = ">=0.6.0" },
     { name = "omegaconf", marker = "extra == 'perception'", specifier = ">=2.3.0" },
-    { name = "onnxruntime", marker = "extra == 'cpu'", specifier = ">=1.21" },
+    { name = "onnxruntime", marker = "extra == 'cpu'" },
     { name = "onnxruntime-gpu", marker = "platform_machine == 'x86_64' and extra == 'cuda'", specifier = ">=1.21" },
     { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
@@ -3220,7 +3219,7 @@ requires-dist = [
     { name = "packaging" },
     { name = "pandas", marker = "extra == 'learning'" },
     { name = "pillow", marker = "extra == 'perception'" },
-    { name = "pin", specifier = ">=3.3.0" },
+    { name = "pin" },
     { name = "pin-pink", specifier = ">=4.3.0" },
     { name = "piper-sdk", marker = "extra == 'control'" },
     { name = "portal", marker = "extra == 'misc'" },
@@ -3511,6 +3510,45 @@ sdist = { url = "https://files.pythonhosted.org/packages/3d/1a/31327fa4bb2a24078
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a3/9c/086701c3249ed2caabe83cea008c3e08bd6063c48a1df852fbca6aadff50/dimos_cdrgen-0.1.0-py3-none-any.whl", hash = "sha256:6731e8900f7e61af419b8c77599587f32677c9d64f27ac15f5e78be4b76bc011", size = 70183, upload-time = "2026-10-15T05:00:08.098Z" },
 ]
+
+[[package]]
+name = "dimos-control"
+version = "0.1.0"
+source = { editable = "packages/dimos-control/python" }
+dependencies = [
+    { name = "cmeel-tinyxml2" },
+    { name = "dimos-core" },
+    { name = "matplotlib" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pin" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typing-extensions" },
+]
+
+[package.optional-dependencies]
+onnx = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cmeel-tinyxml2", specifier = ">=11,<12" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
+    { name = "pin", specifier = ">=3.3.0" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "typing-extensions" },
+]
+provides-extras = ["onnx"]
 
 [[package]]
 name = "dimos-core"
