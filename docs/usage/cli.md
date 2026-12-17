@@ -271,7 +271,7 @@ dimos record stop [--run <run-id>]
 
 | Option | Description |
 |--------|-------------|
-| `--run`, `-r` | Run ID. Default: the most recently started running instance |
+| `--run`, `-r` | Run ID. Default: the running instance of the active domain |
 | `--topics` | Comma-separated globs on stream names to record. Default `*` |
 
 `start` returns once the recorder is subscribed and prints its file, `recordings/<run-id>/memory-<HHMMSS>.mcap`. `stop` finishes every recording of the instance and waits for the files. The instance keeps running.
