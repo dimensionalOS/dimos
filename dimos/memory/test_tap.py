@@ -190,7 +190,6 @@ def test_recording_leaves_the_rust_engine_to_dimos_run(
     transports: dict[tuple[str, type], Transport[Any]] = {("odom", PoseStamped): _Transport()}
     coordinator = mocker.Mock(spec=ModuleCoordinator, transports=transports)
     monkeypatch.setattr(tap, "RECORDINGS_DIR", tmp_path)
-    monkeypatch.setattr(global_config, "record_engine", "rust")
     monkeypatch.setattr(global_config, "record", "mcap")
 
     with tap.recording(coordinator):

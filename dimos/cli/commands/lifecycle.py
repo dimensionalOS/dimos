@@ -114,7 +114,7 @@ def _record(entry: RunEntry) -> None:
 
     Call it before anything is deployed. The file is finished when the run leaves the registry.
     """
-    if not global_config.record or global_config.record_engine != "rust":
+    if global_config.record != "mcap":
         return
     from dimos.experimental.memory.rust_cli_recorder import start_recorder
 
@@ -289,7 +289,7 @@ def run(
     from dimos.core.transport_factory import session_config, zenoh_prefix
     from dimos.experimental.memory.rust_cli_recorder import (
         RecorderStartError,
-        check_rust_recording,
+        check_mcap_recording,
         stream_name,
     )
     from dimos.memory.tap import check_topics
@@ -362,8 +362,8 @@ def run(
     blueprint = _with_relay_bridge(blueprint)
     if global_config.record:
         try:
-            if global_config.record_engine == "rust":
-                check_rust_recording()
+            if global_config.record == "mcap":
+                check_mcap_recording()
                 # It names a stream by the topic it is on, which a blueprint can pin.
                 names = {stream_name(topic) for topic in stream_topics(blueprint)}
             else:

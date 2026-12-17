@@ -30,10 +30,13 @@ import pytest
 import zenoh
 
 from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.core.run_registry import RecorderEntry, RunEntry, RunZenoh
+from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import (
     FINISHED_MESSAGE,
-    READY_MESSAGE,
-    prepare_rust_recorder,
+    recorder_state,
+    start_recorder,
+    stop_recorder,
     stream_name,
 )
 from dimos.memory.store.mcap import McapStore
@@ -42,23 +45,18 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.protocol.service import zenohservice
+from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.protocol.service.zenohservice import ZenohConfig
 
 pytestmark = pytest.mark.self_hosted
 
 # The recorder, the process it watches, a session that publishes to it, and the key prefix.
-Recording = tuple["subprocess.Popen[bytes]", "subprocess.Popen[bytes]", zenoh.Session, str]
+Recording = tuple[RecorderEntry, "subprocess.Popen[bytes]", zenoh.Session, str]
 
 
 def _stamp(seconds: float) -> object:
     """Matches a time read back from a file, which is whole nanoseconds turned into a float."""
     return pytest.approx(seconds, rel=0, abs=1e-6)
-
-
-@pytest.fixture(scope="module")
-def recorder_executable() -> Path:
-    return prepare_rust_recorder()
 
 
 def _free_port() -> int:
@@ -67,18 +65,23 @@ def _free_port() -> int:
         return int(listener.getsockname()[1])
 
 
-def _wait_for_log(
-    log: Path, logged: Callable[[str], bool], what: str, process: subprocess.Popen[bytes]
-) -> None:
+def _wait_for_log(recorder: RecorderEntry, logged: Callable[[str], bool], what: str) -> None:
+    log = Path(recorder.log)
     deadline = time.monotonic() + HUNG_TEST_TIMEOUT
     while time.monotonic() < deadline:
-        if log.exists() and logged(log.read_text()):
+        if logged(log.read_text()):
             return
-        if process.poll() is not None:
+        if recorder_state(recorder) == "dead":
             break
         time.sleep(0.05)
-    text = log.read_text() if log.exists() else ""
-    pytest.fail(f"the recorder did not log {what}; exit={process.poll()}, log={text!r}")
+    pytest.fail(f"the recorder did not log {what}; log={log.read_text()!r}")
+
+
+def _wait_for_exit(recorder: RecorderEntry) -> None:
+    deadline = time.monotonic() + HUNG_TEST_TIMEOUT
+    while recorder_state(recorder) != "dead":
+        assert time.monotonic() < deadline, "the recorder did not exit"
+        time.sleep(0.05)
 
 
 def _records(log_text: str, key: str) -> bool:
@@ -98,43 +101,35 @@ def _kill(process: subprocess.Popen[bytes]) -> None:
 
 
 @pytest.fixture
-def record(recorder_executable: Path, tmp_path: Path) -> Iterator[Callable[[list[str]], Recording]]:
-    """Starts a recorder of the streams the topics select, which watches a child process."""
+def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], Recording]]:
+    """Starts a recorder as ``dimos run`` does, on a run that is a child process."""
+    monkeypatch.setattr(rust_cli_recorder, "RECORDINGS_DIR", tmp_path / "recordings")
+    # The recorder's state is read from info lines, which a run that logs only warnings still gets.
+    monkeypatch.setenv("DIMOS_LOG_LEVEL", "WARNING")
     with ExitStack() as cleanup:
 
-        def start(topics: list[str]) -> Recording:
+        def start(topics: str) -> Recording:
             endpoint = f"tcp/127.0.0.1:{_free_port()}"
             key_prefix = f"dimos-domains/{uuid.uuid4().hex[:8]}/"
-            log = tmp_path / "recorder.log"
             watched = subprocess.Popen(["sleep", "600"])
             cleanup.callback(_kill, watched)
-            config = {
-                "key_prefix": key_prefix,
-                "topics": topics,
-                "output": str(tmp_path / "memory.mcap"),
-                "log": str(log),
-                "byte_budget": 64 * 1024 * 1024,
-                "watch_pid": watched.pid,
-                "session": ZenohConfig(
-                    mode="peer", listen=[endpoint], multicast=False, gossip=False, connect_timeout=0
-                ).to_wire(),
-            }
-            with open(log, "ab") as errors:
-                recorder = subprocess.Popen(
-                    [str(recorder_executable)],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.DEVNULL,
-                    stderr=errors,
-                )
-            cleanup.callback(_kill, recorder)
-            assert recorder.stdin is not None
-            recorder.stdin.write(json.dumps(config).encode() + b"\n")
-            recorder.stdin.close()
-            _wait_for_log(log, lambda text: READY_MESSAGE in text, "that it is ready", recorder)
+            listening = ZenohConfig(
+                mode="peer", listen=[endpoint], multicast=False, gossip=False, connect_timeout=0
+            )
+            entry = RunEntry(
+                run_id="run-1",
+                pid=watched.pid,
+                blueprint="go2",
+                started_at="2026-01-01T00:00:00+00:00",
+                log_dir=str(tmp_path / "logs"),
+                zenoh=RunZenoh(key_prefix, listening.to_wire()),
+            )
+            recorder = start_recorder(entry, file_name="memory.mcap", topics=topics)
+            cleanup.callback(stop_recorder, recorder, force=True)
             dialer = ZenohConfig(
                 mode="client", connect=[endpoint], multicast=False, gossip=False, connect_timeout=5
             )
-            session = cleanup.enter_context(zenoh.open(zenohservice._zenoh_config(dialer)))
+            session = cleanup.enter_context(zenoh.open(make_zenoh_config(dialer.to_wire())))
             return recorder, watched, session, key_prefix
 
         yield start
@@ -153,10 +148,9 @@ def _publish(session: zenoh.Session, key: str, payloads: list[bytes]) -> None:
 
 
 def test_finishes_the_file_when_the_watched_process_is_killed(
-    tmp_path: Path, record: Callable[[list[str]], Recording]
+    record: Callable[[str], Recording],
 ) -> None:
-    recorder, watched, session, prefix = record(["*"])
-    log = tmp_path / "recorder.log"
+    recorder, watched, session, prefix = record("*")
     image = Image(
         data=np.arange(4 * 6 * 3, dtype=np.uint8).reshape(4, 6, 3),
         format=ImageFormat.RGB,
@@ -183,15 +177,16 @@ def test_finishes_the_file_when_the_watched_process_is_killed(
     _publish(session, f"{prefix}agent_state", [b"\x01\x02"])
     # One session's messages arrive in the order they were put, so the last is the one to wait for.
     last = f"{prefix}agent_state"
-    _wait_for_log(log, lambda text: _records(text, last), f"a message on {last}", recorder)
+    _wait_for_log(recorder, lambda text: _records(text, last), f"a message on {last}")
 
     watched.send_signal(signal.SIGKILL)
-    assert recorder.wait(timeout=HUNG_TEST_TIMEOUT) == 0
+    _wait_for_exit(recorder)
 
-    assert "the watched process exited" in log.read_text()
-    assert FINISHED_MESSAGE in log.read_text()
+    log = Path(recorder.log).read_text()
+    assert "the watched process exited" in log
+    assert FINISHED_MESSAGE in log
 
-    with McapStore(path=str(tmp_path / "memory.mcap")) as store:
+    with McapStore(path=recorder.path) as store:
         assert set(store.list_streams()) == {"color_image", "odom", "tf", "agent_state"}
         recorded_image = store.stream("color_image", Image).first()
         assert isinstance(recorded_image.data, Image)
@@ -209,27 +204,19 @@ def test_finishes_the_file_when_the_watched_process_is_killed(
         assert store.stream("agent_state").first().data == b"\x01\x02"
 
 
-def test_records_only_the_streams_its_topics_name(
-    tmp_path: Path, record: Callable[[list[str]], Recording]
-) -> None:
+def test_records_only_the_streams_its_topics_name(record: Callable[[str], Recording]) -> None:
     # A stream on a topic of several parts is selected by the name Python gives that topic.
     # The globs are read as fnmatch reads them, where a doubled star is a star.
-    recorder, _watched, session, prefix = record(["odom", "front_**", stream_name("/go2/odom")])
+    recorder, _watched, session, prefix = record(f"odom,front_**,{stream_name('/go2/odom')}")
     odometry = Odometry(ts=1_800_000_001.0, frame_id="world").lcm_encode()
     _publish(session, f"{prefix}rear_odom/nav_msgs.Odometry", [odometry])
     _publish(session, f"{prefix}odom/nav_msgs.Odometry", [odometry])
     _publish(session, f"{prefix}go2/odom/nav_msgs.Odometry", [odometry])
     _publish(session, f"{prefix}front_odom/nav_msgs.Odometry", [odometry])
     last = f"{prefix}front_odom/nav_msgs.Odometry"
-    _wait_for_log(
-        tmp_path / "recorder.log",
-        lambda text: _records(text, last),
-        f"a message on {last}",
-        recorder,
-    )
+    _wait_for_log(recorder, lambda text: _records(text, last), f"a message on {last}")
 
-    recorder.send_signal(signal.SIGTERM)
-    assert recorder.wait(timeout=HUNG_TEST_TIMEOUT) == 0
+    assert stop_recorder(recorder)
 
-    with McapStore(path=str(tmp_path / "memory.mcap")) as store:
+    with McapStore(path=recorder.path) as store:
         assert set(store.list_streams()) == {"odom", "front_odom", "go2_odom"}

@@ -17,8 +17,7 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 | `--simulation` | TEXT | empty | Select simulation (`mujoco` or `dimsim`); a bare flag selects MuJoCo. `dimsim` needs a source checkout |
 | `--replay` / `--no-replay` | bool | `False` | Use recorded replay data |
 | `--replay-db` | TEXT | `8a19846a0adf5755815fd039492c0255/go2_short` | Recording to replay: a [reference](/docs/development/large_file_management.md), or a `.db` or `.mcap` path |
-| `--record [sqlite\|mcap]` | `sqlite\|mcap` | off | Record selected streams to one artifact; bare `--record` means SQLite ([Recording](/docs/usage/recording.md)) |
-| `--record-engine` | `python\|rust` | `python` | Recording implementation; Rust is experimental and never selected implicitly |
+| `--record [sqlite\|mcap]` | `sqlite\|mcap` | off | Record selected streams to one artifact; bare `--record` means SQLite, and `mcap` records with the experimental Rust engine ([Recording](/docs/usage/recording.md)) |
 | `--record-topics` | TEXT | `*` | Comma-separated globs on stream names to record |
 | `--viewer` | `rerun\|none` | `rerun` | Visualization backend |
 | `--n-workers` | INT | `2` | Number of forkserver workers |

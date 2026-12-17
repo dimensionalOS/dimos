@@ -30,7 +30,7 @@ from dimos.experimental.memory.rust_cli_recorder import (
     FINISHING_MESSAGE,
     READY_MESSAGE,
     RecorderStartError,
-    check_rust_recording,
+    check_mcap_recording,
     recorder_state,
     start_recorder,
     stop_recorder,
@@ -53,6 +53,7 @@ finish() {{
 }}
 trap finish TERM
 echo '{READY_MESSAGE}' >> "$log"
+echo 'a line on stderr' >&2
 while :; do sleep 0.05; done
 """
 
@@ -124,6 +125,22 @@ def test_starts_a_recorder_and_stops_it(
 
     assert stop_recorder(recorder)
     assert recorder_state(recorder) == "dead"
+    # What it writes to stderr follows the lines it logged.
+    log = Path(recorder.log).read_text()
+    assert log.index(READY_MESSAGE) < log.index("a line on stderr")
+
+
+def test_a_pid_that_went_to_another_process_is_never_signaled(tmp_path: Path) -> None:
+    stranger = subprocess.Popen(["sleep", "60"])
+    try:
+        recorder = RecorderEntry(stranger.pid, "memory.mcap", str(tmp_path / "recorder.log"))
+
+        assert recorder_state(recorder) == "dead"
+        assert not stop_recorder(recorder, force=True)
+        assert stranger.poll() is None
+    finally:
+        stranger.kill()
+        stranger.wait()
 
 
 def test_force_stop_leaves_the_file_unfinished(start: Callable[[], RecorderEntry]) -> None:
@@ -167,12 +184,10 @@ def test_start_reads_no_other_recorder_s_log(
     assert not (fake_recorder / "config.json").exists()
 
 
-def test_the_rust_engine_records_only_mcap_over_zenoh() -> None:
-    check_rust_recording(GlobalConfig(record="mcap", record_engine="rust", transport="zenoh"))
-    with pytest.raises(ValueError, match="--record-engine python for SQLite"):
-        check_rust_recording(GlobalConfig(record="sqlite", record_engine="rust"))
+def test_mcap_is_recorded_only_over_zenoh() -> None:
+    check_mcap_recording(GlobalConfig(record="mcap", transport="zenoh"))
     with pytest.raises(ValueError, match="records zenoh, not lcm"):
-        check_rust_recording(GlobalConfig(record="mcap", record_engine="rust", transport="lcm"))
+        check_mcap_recording(GlobalConfig(record="mcap", transport="lcm"))
 
 
 def test_prepare_reuses_the_built_recorder(tmp_path: Path, mocker: MockerFixture) -> None:

@@ -1,8 +1,8 @@
 # Recording
 
 `--record` writes the selected streams from a blueprint to one recording artifact.
-The stable default remains the Python SQLite recorder. The Rust engine is an
-explicit experimental option while it is evaluated.
+The stable default remains the Python SQLite recorder. `--record mcap` records
+with the Rust engine, which is experimental while it is evaluated.
 
 ```bash
 dimos --record --simulation run unitree-go2
@@ -33,15 +33,14 @@ is passed over.
 
 ## Experimental Rust engine
 
-Select the native engine explicitly:
+The format selects the engine. `--record mcap` records with the native engine:
 
 ```bash
-dimos --record mcap --record-engine rust run unitree-go2
+dimos --record mcap run unitree-go2
 ```
 
-Python remains the default because the native recorder is experimental. MCAP
-recording requires the Rust engine, and the Rust engine writes only MCAP:
-`--record sqlite --record-engine rust` is rejected.
+Python remains the default because the native recorder is experimental. The
+Python engine writes only SQLite and the Rust engine writes only MCAP.
 
 The Rust engine is one process, `dimos-transport-recorder`, which `dimos run`
 starts before it deploys any module. It records every message published under
@@ -58,8 +57,8 @@ from source. Sources come from the shared `get_project_root()` checkout (initial
 With `DIMOS_NATIVE_DIR` set, the engine runs the
 [prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
-After preparation, the recorder must report ready within 10 seconds. A
-preparation, configuration, or subscription failure stops startup. If it exits
+After preparation, the recorder must report ready shortly after its zenoh
+session links. A preparation, configuration, or subscription failure stops startup. If it exits
 unexpectedly after startup, the error is logged and the rest of `dimos run`
 continues. There is no automatic fallback to Python.
 
@@ -94,16 +93,16 @@ dimos record stop
   second gets `memory-<HHMMSS>-2.mcap`. The log has the file's name:
   `logs/<run-id>/recorder-memory-<HHMMSS>.log`.
 - `dimos record stop` finishes every recording of the instance, including one
-  started by `dimos run --record`, and waits for the files.
-- Both take `--run <run-id>`. The default is the most recently started running
-  instance, the one `dimos status` shows.
+  started by `dimos run --record mcap`, and waits for the files.
+- Both take `--run <run-id>`. The default is the running instance of the active
+  domain, the one `dimos status` shows.
 - `--topics` is not checked against the blueprint. A glob that matches no stream
   records nothing.
 - A recorder that attaches late misses messages published only once before it
   attached, because publishers keep no history. Streams that repeat are recorded
   from the moment it attaches.
 - The instance must be on the zenoh transport. It does not need to have been
-  started with `--record`.
+  started with `--record mcap`.
 
 A recorder started either way is stopped the same way: by `dimos record stop`,
 by `dimos stop`, or by the instance's process ending.

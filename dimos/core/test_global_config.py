@@ -48,17 +48,6 @@ class TestGlobalConfigSecurityDefaults:
         )
 
 
-def test_python_is_the_default_engine() -> None:
-    assert GlobalConfig.model_validate({}).record_engine == "python"
-
-
-def test_mcap_requires_rust() -> None:
-    with pytest.raises(ValidationError, match="MCAP recording requires --record-engine rust"):
-        GlobalConfig.model_validate({"record": "mcap"})
-
-    assert GlobalConfig.model_validate({"record": "mcap", "record_engine": "rust"}).record == "mcap"
-
-
 def test_dotenv_is_ignored_under_pytest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / ".env").write_text("ROBOT_IP=192.0.2.17\n")
     monkeypatch.chdir(tmp_path)

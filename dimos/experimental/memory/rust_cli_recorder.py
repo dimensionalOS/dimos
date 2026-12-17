@@ -74,17 +74,12 @@ class RecorderBinaryConfig(NativeModuleConfig):
 _EXECUTABLE_NAME = Path(RecorderBinaryConfig.model_fields["executable"].default).name
 
 
-def check_rust_recording(g: GlobalConfig = global_config) -> None:
-    """Raise ``ValueError`` when the Rust engine can't record what the flags ask for."""
-    if g.record != "mcap":
-        raise ValueError(
-            "--record-engine rust writes MCAP: use --record mcap, "
-            "or --record-engine python for SQLite"
-        )
+def check_mcap_recording(g: GlobalConfig = global_config) -> None:
+    """Raise ``ValueError`` when the run is on a transport the recorder can't record."""
     if g.transport != "zenoh":
         raise ValueError(
-            f"--record-engine rust records zenoh, not {g.transport}: use --transport zenoh, "
-            "or --record sqlite --record-engine python"
+            f"--record mcap records zenoh, not {g.transport}: use --transport zenoh, "
+            "or --record sqlite"
         )
 
 
@@ -171,7 +166,9 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
     # It logs to a file, never to a pipe, so it outlives whoever started it. The file is this
     # recorder's alone, since its state is read from the lines in it.
     try:
-        errors = open(log, "xb")
+        # Appended, as the recorder's own logging is, so its stderr never overwrites a logged line.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND
+        errors = os.fdopen(os.open(log, flags, 0o644), "ab")
     except FileExistsError as error:
         raise RecorderStartError(
             f"{log} is another recorder's log, so {path.name} is taken"

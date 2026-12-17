@@ -161,8 +161,7 @@ class RunEntry:
         registry files written by older dimos versions still load.
         """
         data = json.loads(path.read_text())
-        valid = {f.name for f in fields(cls)}
-        known = {k: v for k, v in data.items() if k in valid}
+        known = _known_fields(cls, data)
         if known.get("zenoh") is not None:
             known["zenoh"] = RunZenoh(**_known_fields(RunZenoh, known["zenoh"]))
         known["recorders"] = [

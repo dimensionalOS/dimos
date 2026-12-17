@@ -763,7 +763,7 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     start = mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=recorder)
     mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
 
-    recording = ["--record", "mcap", "--record-engine", "rust"]
+    recording = ["--record", "mcap"]
     result = CliRunner().invoke(
         main, ["--zenoh-connect", "tcp/10.0.0.2:7447", *recording, "run", "alpha"]
     )
@@ -851,20 +851,6 @@ def test_run_rejects_record_topics_matching_nothing(stubbed_run: dict[str, Any])
     assert "blueprint" not in stubbed_run  # failed before build
 
 
-def test_rust_sqlite_is_rejected_before_build(
-    stubbed_run: dict[str, Any],
-) -> None:
-    result = CliRunner().invoke(
-        main, ["--record", "sqlite", "--record-engine", "rust", "run", "alpha"]
-    )
-
-    assert result.exit_code == 2
-    output_plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
-    assert "--record-engine rust writes MCAP" in output_plain
-    assert "--record-engine python for SQLite" in output_plain
-    assert "blueprint" not in stubbed_run
-
-
 def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
     stubbed_run: dict[str, Any], mocker: MockerFixture
 ) -> None:
@@ -883,9 +869,7 @@ def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
     mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=start)
     stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
 
-    result = CliRunner().invoke(
-        main, ["--record", "mcap", "--record-engine", "rust", "run", "alpha"]
-    )
+    result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha"])
 
     assert result.exit_code == 0, result.output
     assert started == [(False, zenoh_prefix(), "memory.mcap")]
@@ -907,7 +891,7 @@ def test_rust_record_topics_select_a_stream_by_the_topic_it_is_pinned_to(
     recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
     start = mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=recorder)
     mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
-    recording = ["--record", "mcap", "--record-engine", "rust", "--record-topics"]
+    recording = ["--record", "mcap", "--record-topics"]
 
     by_stream_name = CliRunner().invoke(main, [*recording, "odom", "run", "alpha"])
     by_topic = CliRunner().invoke(main, [*recording, "go2_odom", "run", "alpha"])
@@ -926,9 +910,7 @@ def test_a_recorder_that_does_not_start_stops_the_run_before_the_build(
     failure = rust_cli_recorder.RecorderStartError("the recorder exited before it was ready")
     mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=failure)
 
-    result = CliRunner().invoke(
-        main, ["--record", "mcap", "--record-engine", "rust", "run", "alpha"]
-    )
+    result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha"])
 
     assert result.exit_code == 1
     assert "Error: the recorder exited before it was ready" in result.output
@@ -946,9 +928,7 @@ def test_a_recorder_that_does_not_start_is_the_daemon_s_startup_error(
     monkeypatch.setattr(lifecycle, "fork_daemon", lambda log_dir: (0, daemon_fd))
     monkeypatch.setattr(os, "_exit", sys.exit)
 
-    result = CliRunner().invoke(
-        main, ["--record", "mcap", "--record-engine", "rust", "run", "alpha", "--daemon"]
-    )
+    result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha", "--daemon"])
     os.close(daemon_fd)
 
     assert result.exit_code == 1
@@ -984,19 +964,6 @@ def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
     assert stopped.exit_code == 0, stopped.output
     stop.assert_called_once_with(recorder, force=True)
     assert "Recording was not finished, see recorder.log: memory.mcap" in stopped.output
-
-
-def test_python_mcap_is_rejected_before_build(
-    stubbed_run: dict[str, Any],
-) -> None:
-    result = CliRunner().invoke(
-        main, ["--record", "mcap", "--record-engine", "python", "run", "alpha"]
-    )
-
-    assert result.exit_code == 2
-    output_plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
-    assert "MCAP recording requires --record-engine rust" in output_plain
-    assert "blueprint" not in stubbed_run
 
 
 def test_run_parses_spaced_and_equals_config_flags(stubbed_run: dict[str, Any]) -> None:

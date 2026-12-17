@@ -22,12 +22,19 @@ import time
 
 import typer
 
-from dimos.core.run_registry import RecorderEntry, RunEntry, list_runs, registry_lock
+from dimos.core.global_config import global_config
+from dimos.core.run_registry import (
+    RecorderEntry,
+    RunEntry,
+    get_most_recent,
+    list_runs,
+    registry_lock,
+)
 
 record_app = typer.Typer(help="Record a running DimOS instance")
 
 _RUN_OPTION = typer.Option(
-    "", "--run", "-r", help="Run ID. Default: the most recently started running instance"
+    "", "--run", "-r", help="Run ID. Default: the running instance of the active domain"
 )
 
 
@@ -54,11 +61,7 @@ def _save_recorders(
     started: Sequence[RecorderEntry] = (),
     stopped: Sequence[RecorderEntry] = (),
 ) -> None:
-    """Add and remove recorders in the registry entry of a running instance.
-
-    The entry is read again first: another ``dimos record`` may have changed it since
-    ``entry`` was loaded. The registry lock is held from that read to the save.
-    """
+    """Add and remove recorders in the saved entry of a running instance."""
     with registry_lock():
         try:
             saved = RunEntry.load(entry.registry_path)
@@ -70,13 +73,18 @@ def _save_recorders(
 
 
 def _running(run_id: str) -> RunEntry:
-    runs = list_runs(alive_only=True)
     if run_id:
-        runs = [run for run in runs if run.run_id == run_id]
-    if not runs:
+        entry = next((run for run in list_runs(alive_only=True) if run.run_id == run_id), None)
+    else:
+        entry = get_most_recent(
+            alive_only=True,
+            domain_id=global_config.domain_id,
+            include_legacy="domain_id" not in global_config.model_fields_set,
+        )
+    if entry is None:
         typer.echo(f"No running DimOS instance{f' {run_id}' if run_id else ''}", err=True)
         raise typer.Exit(1)
-    return runs[-1]
+    return entry
 
 
 def _new_file_name(entry: RunEntry) -> str:

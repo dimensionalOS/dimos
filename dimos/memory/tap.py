@@ -141,7 +141,7 @@ def recording(coordinator: ModuleCoordinator) -> Iterator[None]:
     It follows runtime additions to the coordinator. The Rust engine is a process
     ``dimos run`` starts beside the run, so there is nothing to do for it here.
     """
-    if not global_config.record or global_config.replay or global_config.record_engine == "rust":
+    if global_config.record != "sqlite" or global_config.replay:
         yield
         return
     transports = coordinator.transports

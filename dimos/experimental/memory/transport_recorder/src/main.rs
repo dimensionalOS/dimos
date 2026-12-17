@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dimos_module::warn_throttled;
+use dimos_module::zenoh::{open_session, SessionSettings};
 use dimos_transport_recorder::{stream_name, Options, Recorder, Stats, Topics};
 use serde::Deserialize;
 use tokio::signal::unix::{signal, SignalKind};
@@ -60,9 +61,8 @@ struct Config {
     byte_budget: usize,
     /// The recording ends when this process does.
     watch_pid: i32,
-    /// The session settings dimos sends every native module. `open_session` reads them.
-    #[allow(dead_code)]
-    session: serde_json::Value,
+    /// The session settings dimos sends every native module.
+    session: SessionSettings,
 }
 
 /// The recorder while it runs. Empty once the file is being finished.
@@ -89,8 +89,8 @@ impl Selection {
 }
 
 fn main() -> ExitCode {
-    let (config, launch) = match read_config() {
-        Ok(read) => read,
+    let config = match read_config() {
+        Ok(config) => config,
         Err(error) => {
             eprintln!("transport recorder: {error}");
             return ExitCode::from(2);
@@ -104,7 +104,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let runtime = tokio::runtime::Runtime::new().expect("failed to start the runtime");
-    match runtime.block_on(run(&config, &launch)) {
+    match runtime.block_on(run(&config)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             error!(error = %error, "transport recorder failed");
@@ -113,18 +113,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// The config, and the same line as JSON for `open_session`.
-fn read_config() -> Result<(Config, serde_json::Value), String> {
+fn read_config() -> Result<Config, String> {
     let mut line = String::new();
     io::stdin()
         .lock()
         .read_line(&mut line)
         .map_err(|error| format!("cannot read the config from stdin: {error}"))?;
-    let launch: serde_json::Value = serde_json::from_str(line.trim())
-        .map_err(|error| format!("the config is not JSON: {error}"))?;
-    let config = serde_json::from_value(launch.clone())
-        .map_err(|error| format!("cannot read the config: {error}"))?;
-    Ok((config, launch))
+    serde_json::from_str(line.trim()).map_err(|error| format!("cannot read the config: {error}"))
 }
 
 fn init_logging(path: &Path) -> io::Result<()> {
@@ -138,10 +133,7 @@ fn init_logging(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-async fn run(
-    config: &Config,
-    launch: &serde_json::Value,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let selection = Selection {
         key_prefix: config.key_prefix.clone(),
         topics: Topics::new(&config.topics)?,
@@ -160,7 +152,7 @@ async fn run(
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut sigint = signal(SignalKind::interrupt())?;
 
-    let session = dimos_module::zenoh::open_session(launch).await?;
+    let session = open_session(&config.session).await?;
     let key_expr = format!("{}**", config.key_prefix);
     let subscriber = {
         let (recording, writer_failed) = (Arc::clone(&recording), Arc::clone(&writer_failed));

@@ -49,7 +49,7 @@ enum Mode {
 /// and resolves every derived one, so only shm has a default.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SessionSettings {
+pub struct SessionSettings {
     mode: Mode,
     connect: Vec<String>,
     listen: Vec<String>,
@@ -227,14 +227,8 @@ async fn await_connect(session: &Session, endpoints: &[String], mode: Mode, time
     }
 }
 
-/// Open the session the launch config's `session` settings describe, or one on zenoh's
-/// own defaults when it carries none.
-pub async fn open_session(launch: &serde_json::Value) -> io::Result<Session> {
-    let Some(settings) = SessionSettings::from_launch(launch)? else {
-        return ::zenoh::open(::zenoh::Config::default())
-            .await
-            .map_err(to_io);
-    };
+/// Open the session the settings describe.
+pub async fn open_session(settings: &SessionSettings) -> io::Result<Session> {
     if settings.mode == Mode::Client && settings.connect.len() > 1 {
         tracing::warn!(
             connect = ?settings.connect,
@@ -265,7 +259,10 @@ pub async fn open_session(launch: &serde_json::Value) -> io::Result<Session> {
 impl ZenohTransport {
     /// Open the session the launch config describes.
     pub(crate) async fn from_launch(launch: &serde_json::Value) -> io::Result<Self> {
-        Ok(Self::wrap(open_session(launch).await?))
+        match SessionSettings::from_launch(launch)? {
+            Some(settings) => Ok(Self::wrap(open_session(&settings).await?)),
+            None => Self::new().await,
+        }
     }
 
     /// Open a session on zenoh's own defaults.
