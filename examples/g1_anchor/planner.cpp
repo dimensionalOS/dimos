@@ -93,6 +93,16 @@ int main(int argc, char** argv) {
                                    (periodic && speed != 0)));
       replan = planner.FilterReplanRequest(requested, mode_changed || speed_changed);
     }
+    // Match G1Deploy. Consume the current reference before blending and
+    // advancing. A rebase at frame zero has no prior frame of displacement.
+    SparseHumanWindow w;
+    if (!BuildSparseMotionWindow(fk, *active, frame, true, links, w)) return 3;
+    wire << json{{"tick", tick},
+                 {"plan", replan},
+                 {"command_yaw", yaw},
+                 {"positions", w.positions},
+                 {"orientations", w.orientations}}
+         << std::endl;
     if (replan) {
       if (!planner.UpdatePlanning(frame, active, mode, speed, -1,
                                   {float(movement[0]), float(movement[1]), 0},
@@ -129,14 +139,6 @@ int main(int argc, char** argv) {
       frame = 0;
       last = MovementState(mode, movement, facing, speed, -1);
     }
-    SparseHumanWindow w;
-    if (!BuildSparseMotionWindow(fk, *active, frame, true, links, w)) return 3;
-    wire << json{{"tick", tick},
-                 {"plan", replan},
-                 {"command_yaw", yaw},
-                 {"positions", w.positions},
-                 {"orientations", w.orientations}}
-         << std::endl;
     frame = std::min(frame + 1, active->timesteps - 1);
   }
 }

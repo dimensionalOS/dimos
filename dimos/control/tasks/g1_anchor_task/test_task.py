@@ -186,13 +186,17 @@ def test_planner_samples_on_tenth_second_and_replans_a_held_turn() -> None:
     with MotionBricks(runtime) as planner:
         planner.initialize([1.0, 0.0, 0.0, 0.0], q)
         for _ in range(101):
-            planner.step((0.0, 0.0, 0.0))
+            motion = planner.step((0.0, 0.0, 0.0))
         assert planner.replans == 0
 
         replans = []
         for tick in range(101, 146):
             previous = planner.replans
-            planner.step((0.3, 0.0, 0.0) if tick < 111 else (0.35, 0.0, 0.25))
+            hip = motion.positions[1, 0]
+            motion = planner.step((0.3, 0.0, 0.0) if tick < 111 else (0.35, 0.0, 0.25))
+            # The relocate encoder subtracts the previous pelvis from this
+            # target. Rebasing a clip must preserve it on every planner tick.
+            np.testing.assert_array_equal(motion.positions[0, 0], hip)
             if planner.replans != previous:
                 replans.append(tick)
         # Mode and speed changes are urgent on the next planner tick. A held
