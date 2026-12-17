@@ -53,8 +53,9 @@ finish() {{
     exit 0
 }}
 trap finish TERM
-echo '{READY_MESSAGE}' >> "$log"
+echo 'a line in the log' >> "$log"
 echo 'a line on stderr' >&2
+echo '{READY_MESSAGE}' >> "$log"
 while :; do sleep 0.05; done
 """
 
@@ -128,7 +129,7 @@ def test_starts_a_recorder_and_stops_it(
     assert recorder_state(recorder) == "dead"
     # What it writes to stderr follows the lines it logged.
     log = Path(recorder.log).read_text()
-    assert log.index(READY_MESSAGE) < log.index("a line on stderr")
+    assert log.index("a line in the log") < log.index("a line on stderr")
 
 
 def test_a_pid_that_went_to_another_process_is_never_signaled(tmp_path: Path) -> None:
