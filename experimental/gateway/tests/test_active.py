@@ -70,6 +70,7 @@ def test_launch_runs_dimos_with_exactly_the_config_it_is_sent(client: TestClient
         "blueprint": None,
         "startedAt": None,
         "logDir": None,
+        "domain": None,
         "launch": None,
     }
     assert client.post("/active/stop").status_code == 409
@@ -85,6 +86,8 @@ def test_launch_runs_dimos_with_exactly_the_config_it_is_sent(client: TestClient
     now = client.get("/active").json()
     launch = now["launch"]
     assert now["blueprint"] == "demo" and launch["runId"] == now["runId"]
+    # a plain run: its streams are at dimos/
+    assert now["domain"] == ""
     assert client.get("/active/id").json() == {"runId": now["runId"]}
     first = launch["output"].splitlines()[0]
     assert "--n-workers=4" in first and "--replay" in first and "run demo" in first

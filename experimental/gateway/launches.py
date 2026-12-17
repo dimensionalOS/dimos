@@ -664,6 +664,8 @@ def active() -> dict[str, Any]:
         "blueprint": entry.blueprint if entry else starting.get("blueprint"),
         "startedAt": entry.started_at if entry else None,
         "logDir": entry.log_dir if entry else None,
+        # its zenoh domain ("" = plain dimos/ keys), so a page starts under the right prefix instead of guessing
+        "domain": (entry.domain_id or "") if entry else None,
         "launch": launch,
     }
 
