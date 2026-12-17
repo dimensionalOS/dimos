@@ -147,7 +147,7 @@ that move.
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, whisper |
 | `dimos-teleop` | `teleop` | control | fastapi, pygame |
 | `dimos-imitation` | `imitation` | control, manipulation | h5py |
-| `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation, perception, simulation | Unitree SDKs |
+| `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation with its extra `pgo`, perception, simulation | Unitree SDKs |
 | `dimos-drone` | `robot/drone` | web | pymavlink |
 | `dimos-arms` | `robot/manipulators`, `robot/raw_robot_bridge.py` | control, manipulation | xArm, Piper and CAN SDKs |
 | `dimos-robots` | the rest of `robot/` without the FlowBase keyboard blueprint, the two simulations of the M20 in `simulation` | arms, control, hardware, mapping, navigation, orchestration, simulation | |
@@ -175,17 +175,23 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 
 | Package | Default blueprints | Optional packages |
 |---|---|---|
-| `dimos-drone` | `drone-basic` | agents, models |
+| `dimos-drone` | `drone-basic` | agents, mapping, models |
 | `dimos-unitree` | `unitree-go2-basic`, `unitree-go2`, `unitree-g1` (with the DDS extra) | agents, imitation, manipulation, models, orchestration, teleop, visualization, web |
-| `dimos-arms` | the coordinators without teleoperation, such as `coordinator-xarm7` and `openyam-planner-coordinator` | agents, hardware, imitation, simulation, teleop, visualization |
+| `dimos-arms` | every `coordinator-*` and `*-planner-coordinator` blueprint | agents, hardware, imitation, simulation, teleop, visualization |
 | `dimos-robots` | `alfred-nav`, `m20`, `r1pro-coordinator` | visualization |
 
 - The viewer is optional for every package. With `--viewer none` the default blueprints load
-  without it.
+  without it. A blueprint that only shows the robot, such as `go2-nav-viewer`, does not start
+  without a viewer.
+- `unitree-go2` needs the extra `pgo` of navigation. Its mapper imports gtsam when it starts,
+  also with loop closure off.
 - `dimos-drone` requires `dimos-web`, although none of its files imports it: `drone-basic` has
   core start the web dashboard.
 - A driver file imports an optional package inside the function that needs it. At the top of
   the file, the import would make the whole driver optional.
+- Blueprints that need different packages go in different files, because a file is imported as
+  a whole. The keyboard blueprints of the xArm are in `keyboard_teleop.py`, so those in
+  `teleop.py` run without `dimos-teleop`. The simulated xArm is in files of its own too.
 - A [test](/dimos/codebase_checks/test_robot_requirements.py) loads the default blueprints
   without the packages that the robot does not require. When it fails, make the import lazy or
   require the package.
@@ -384,6 +390,10 @@ fixture from the `conftest.py` of another package. The
   the sibling is not installed. Skip above the first import that needs it, and name the
   registry file of the sibling. That file is there exactly when the package is:
   `pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")`.
+  When only some tests of a file need the sibling, skip in those tests and import it there.
+  A test of the arms that goes over several blueprints loads each by its name with
+  `registered_blueprint()` of `dimos/robot/manipulators/_blueprint_test_helpers.py`, which skips
+  the ones that need more.
 - A test that goes over every registered blueprint belongs to the application, such as
   `dimos.robot.test_all_blueprints`. A test that starts a blueprint by name belongs to the
   package of that blueprint or to one above it.
