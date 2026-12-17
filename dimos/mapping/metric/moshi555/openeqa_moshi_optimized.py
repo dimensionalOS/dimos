@@ -578,6 +578,27 @@ def export_retrieval(ep_out: Path, objects_dir: Path, places_dir: Path, episode:
     )
 
 
+def discover_scannet_episodes(tars_dir: Path) -> list[dict]:
+    """All OpenEQA ScanNet tars (exclude HM3D). Episode id = tar stem."""
+    eps = []
+    for tar in sorted(tars_dir.glob("*-scannet-*.tar")):
+        name = tar.name
+        if "hm3d" in name.lower():
+            continue
+        stem = tar.stem  # e.g. 157-scannet-scene0015_00
+        eps.append(
+            dict(
+                tar=name,
+                episode=stem,
+                size_gb=tar.stat().st_size / (1024**3),
+                duration_s_est=20.0,  # OpenEQA ScanNet clips are typically ~20s @30Hz
+                rgb=None,
+                geometry_ok=True,
+            )
+        )
+    return eps
+
+
 def profile_episode(ep: dict, model_state, cfg: dict) -> dict:
     from dimos.mapping.metric.sync import SceneSync
 
@@ -585,10 +606,11 @@ def profile_episode(ep: dict, model_state, cfg: dict) -> dict:
     stride = cfg["stride"]
     max_frames = cfg["max_frames"]
     do_relations = cfg["relations"]
+    out_root = Path(cfg.get("out_root") or OUT)
 
     tar = TARS / ep["tar"]
-    ep_out = OUT / "work" / ep["episode"]
-    if ep_out.exists():
+    ep_out = out_root / "work" / ep["episode"]
+    if ep_out.exists() and not cfg.get("resume_reuse"):
         shutil.rmtree(ep_out, ignore_errors=True)
     masks = ep_out / "masks"
     objects_dir = ep_out / "moshi-objects"
@@ -807,9 +829,29 @@ def aggregate(all_results: list[dict], load_s: float, cfg: dict) -> dict:
     }
 
 
+def _episode_done(out_root: Path, episode: str) -> bool:
+    ep_out = out_root / "work" / episode
+    return (
+        (ep_out / "retrieval_index.json").is_file()
+        and (ep_out / "moshi-objects" / "objects.json").is_file()
+        and (ep_out / "moshi-places" / "scene-both.json").is_file()
+    )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--episode", default="", help="Run one episode id (prove); default=all selected")
+    ap.add_argument("--episode", default="", help="Run one episode id (prove); default=selected list")
+    ap.add_argument(
+        "--all-scannet",
+        action="store_true",
+        help="Run every *-scannet-*.tar under downloads (exclude HM3D)",
+    )
+    ap.add_argument(
+        "--workdir",
+        default="",
+        help="Artifact root under openeqa-moshi-optimized (default: . ; use 'full' for full ScanNet)",
+    )
+    ap.add_argument("--resume", action="store_true", help="Skip episodes that already have retrieval_index")
     ap.add_argument("--stride", type=int, default=DEFAULT_STRIDE, help="Frame stride on 30Hz source (default 10≈3Hz)")
     ap.add_argument("--hz", type=float, default=None, help="Override schedule Hz; sets stride=round(30/hz) if --stride default")
     ap.add_argument("--max-frames", type=int, default=DEFAULT_MAX_FRAMES)
@@ -822,47 +864,103 @@ def main() -> None:
         stride = max(1, int(round(SRC_FPS / float(args.hz))))
         hz = SRC_FPS / stride
 
+    out_root = OUT / args.workdir if args.workdir else OUT
+    out_root.mkdir(parents=True, exist_ok=True)
+
     cfg = {
         "hz": hz,
         "stride": stride,
         "max_frames": int(args.max_frames),
         "relations": not args.no_relations,
+        "out_root": str(out_root),
+        "resume_reuse": False,
     }
 
-    selected = json.loads(SELECTED.read_text(encoding="utf-8"))
-    episodes = selected["episodes"]
-    if args.episode:
-        episodes = [e for e in episodes if e["episode"] == args.episode]
-        if not episodes:
-            raise SystemExit(f"episode not in selected list: {args.episode}")
+    if args.all_scannet:
+        episodes = discover_scannet_episodes(TARS)
+        (out_root / "scannet_episodes.json").write_text(
+            json.dumps({"n": len(episodes), "episodes": episodes}, indent=2), encoding="utf-8"
+        )
+    else:
+        selected = json.loads(SELECTED.read_text(encoding="utf-8"))
+        episodes = selected["episodes"]
+        if args.episode:
+            episodes = [e for e in episodes if e["episode"] == args.episode]
+            if not episodes:
+                raise SystemExit(f"episode not in selected list: {args.episode}")
 
-    print(f"moshi-optimized profile on {len(episodes)} eps → {OUT}", flush=True)
-    print(f"  config {cfg}", flush=True)
-    (OUT / "work").mkdir(exist_ok=True)
+    print(f"moshi-optimized on {len(episodes)} eps → {out_root}", flush=True)
+    print(f"  config { {k: v for k, v in cfg.items() if k != 'out_root'} } resume={args.resume}", flush=True)
+    (out_root / "work").mkdir(exist_ok=True)
 
     processor, model, id2label, things, load_s = load_oneformer()
     model_state = (processor, model, id2label, things, load_s)
 
     all_results = []
+    progress_path = out_root / "progress.json"
+    t_run0 = time.perf_counter()
     for i, ep in enumerate(episodes):
         print(f"\n=== [{i+1}/{len(episodes)}] {ep['episode']} ===", flush=True)
-        try:
-            r = profile_episode(ep, model_state, cfg)
-        except Exception as exc:
-            r = {"episode": ep["episode"], "fatal": str(exc), "traceback": traceback.format_exc()}
-            print("FATAL", exc, flush=True)
-            traceback.print_exc()
-        all_results.append(r)
-        (OUT / f"episode_{ep['episode']}.json").write_text(json.dumps(r, indent=2), encoding="utf-8")
-        if "stages" in r:
-            brief = {k: round(v["wall_s"], 2) for k, v in r["stages"].items() if v.get("wall_s") is not None}
-            print("brief_s", brief, "retained_GB", r.get("work_gb_after_cleanup"), flush=True)
+        if args.resume and _episode_done(out_root, ep["episode"]):
+            prior = out_root / f"episode_{ep['episode']}.json"
+            if prior.is_file():
+                r = json.loads(prior.read_text(encoding="utf-8"))
+                r["resumed_skip"] = True
+            else:
+                r = {
+                    "episode": ep["episode"],
+                    "resumed_skip": True,
+                    "artifacts_ok": True,
+                    "retrieval_index_ok": True,
+                    "stages": {},
+                }
+            print("  skip (resume: retrieval_index present)", flush=True)
+            all_results.append(r)
+        else:
+            try:
+                r = profile_episode(ep, model_state, cfg)
+            except Exception as exc:
+                r = {"episode": ep["episode"], "fatal": str(exc), "traceback": traceback.format_exc()}
+                print("FATAL", exc, flush=True)
+                traceback.print_exc()
+            all_results.append(r)
+            (out_root / f"episode_{ep['episode']}.json").write_text(json.dumps(r, indent=2), encoding="utf-8")
+            if "stages" in r:
+                brief = {
+                    k: round(v["wall_s"], 2)
+                    for k, v in r["stages"].items()
+                    if v.get("wall_s") is not None
+                }
+                print("brief_s", brief, "retained_GB", r.get("work_gb_after_cleanup"), flush=True)
+
+        done = i + 1
+        elapsed = time.perf_counter() - t_run0
+        rate = elapsed / done
+        eta = rate * (len(episodes) - done)
+        progress = {
+            "done": done,
+            "total": len(episodes),
+            "elapsed_s": elapsed,
+            "eta_s": eta,
+            "last_episode": ep["episode"],
+            "ok": sum(1 for x in all_results if x.get("artifacts_ok") or x.get("resumed_skip")),
+            "failed": sum(1 for x in all_results if x.get("fatal")),
+        }
+        progress_path.write_text(json.dumps(progress, indent=2), encoding="utf-8")
+        print(
+            f"  progress {done}/{len(episodes)} elapsed={elapsed/60:.1f}m eta={eta/60:.1f}m",
+            flush=True,
+        )
 
     summary = aggregate(all_results, load_s, cfg)
-    (OUT / "profile_raw.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    summary["out_root"] = str(out_root)
+    summary["resume"] = bool(args.resume)
+    summary["all_scannet"] = bool(args.all_scannet)
+    summary["wall_clock_s"] = time.perf_counter() - t_run0
+    (out_root / "profile_raw.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print("\nTIME%", json.dumps(summary["time_pct"], indent=2), flush=True)
-    print("COMPARE", json.dumps(summary["compare_vs_aligned"], indent=2), flush=True)
-    print("wrote", OUT / "profile_raw.json", flush=True)
+    print("COMPARE", json.dumps(summary.get("compare_vs_aligned"), indent=2), flush=True)
+    print("wrote", out_root / "profile_raw.json", flush=True)
 
 
 if __name__ == "__main__":
