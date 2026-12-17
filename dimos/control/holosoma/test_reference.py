@@ -14,17 +14,12 @@
 
 """World reference integration, lookahead and preservation of wrist targets."""
 
-import importlib.util
-
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-if importlib.util.find_spec("holosoma_inference") is None:
-    pytest.skip("Requires dimos[holosoma]", allow_module_level=True)
-
-from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
+from dimos.robot.unitree.g1.motion_reference import KeypointPoses
 from dimos.robot.unitree.g1.motion_trajectory import (
     WorldTrajectory,
     refine_wrist_poses,

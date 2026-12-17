@@ -21,7 +21,6 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import KeypointPoses
 from dimos.robot.unitree.g1.manipulation import (
     COUNTER_DURATION,
     ObjectObservation,
@@ -29,6 +28,7 @@ from dimos.robot.unitree.g1.manipulation import (
     ProgramExecution,
     ReferenceUpdate,
 )
+from dimos.robot.unitree.g1.motion_reference import KeypointPoses
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteFeedback,

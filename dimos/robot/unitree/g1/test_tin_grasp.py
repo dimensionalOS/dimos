@@ -19,10 +19,10 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.models import MODEL_DIR
-from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, ProgramExecution
+from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.test_tin_actions import (
     QUAT,
     _hold,

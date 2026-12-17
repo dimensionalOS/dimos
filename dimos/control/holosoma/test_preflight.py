@@ -1,0 +1,27 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Check the upstream native tracker and installed body description."""
+
+import pytest
+
+pytest.importorskip("holosoma_inference")
+
+from dimos.control.holosoma.preflight import check_robot_description
+
+pytestmark = pytest.mark.self_hosted
+
+
+def test_offline_preflight_loads_the_installed_robot_descriptions():
+    assert check_robot_description() > 0

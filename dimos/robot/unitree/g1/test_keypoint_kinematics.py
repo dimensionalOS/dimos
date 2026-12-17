@@ -21,22 +21,16 @@ from scipy.spatial.transform import Rotation
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
-pytest.importorskip("holosoma_inference")
 
-from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
-from dimos.control.holosoma.preflight import check_robot_description
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySimConfig
 from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
+from dimos.robot.unitree.g1.motion_reference import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 pytestmark = pytest.mark.self_hosted
-
-
-def test_offline_preflight_loads_the_installed_robot_descriptions():
-    assert check_robot_description() > 0
 
 
 def test_encoder_keypoints_match_compiled_dex_plant_in_world_frame():
