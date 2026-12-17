@@ -24,16 +24,25 @@ import pytest
 from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
-from dimos.imitation.dataprep.schema import RecordingSchema
+from dimos.imitation.collection.profile import CollectionProfile
+from dimos.imitation.dataprep.schema import FeatureSpec, RecordingSchema
 from dimos.imitation.subcommands.imitation import app
-from dimos.robot.manipulators.openyam.blueprints.learning_collection import openyam_teach_collection
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.utils.data import get_project_root
 
-OPENYAM_TEACH_COLLECTION = next(
-    atom.kwargs["recording_schema"]
-    for atom in openyam_teach_collection.solidify().active_blueprints
-    if atom.name == "recorder"
+STATE = FeatureSpec(
+    stream="coordinator_joint_state",
+    message_type=JointState,
+    field="position",
+    dtype="float32",
+    shape=(2,),
+    names=["arm/joint1", "arm/joint2"],
 )
+SCHEMA = CollectionProfile(
+    observations={"observation.state": STATE},
+    actions={"action": STATE.model_copy(deep=True)},
+    metadata={"name": "test", "robot_type": "test"},
+).to_schema()
 
 
 def test_root_registers_imitation_when_removing_the_legacy_dataprep_command():
@@ -84,7 +93,7 @@ def test_discovery_errors_close_connection_and_explain_failure(error, mocker):
 def recording(tmp_path):
     directory = tmp_path / "session"
     directory.mkdir()
-    (directory / "schema.json").write_text(OPENYAM_TEACH_COLLECTION.model_dump_json())
+    (directory / "schema.json").write_text(SCHEMA.model_dump_json())
     (directory / "recording.mcap").touch()
     return directory
 

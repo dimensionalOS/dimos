@@ -1,13 +1,3 @@
-# To fix, source files
-
-# To fix, test files
-dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.module
-dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.realsense.camera
-dimos/imitation/collection/test_episode_monitor.py -> dimos.teleop.webxr.module
-dimos/imitation/subcommands/test_imitation.py -> dimos.robot.manipulators.openyam.blueprints.learning_collection
-dimos/web/relay_bridge/test_relay_bridge_module.py -> dimos.simulation.mujoco.constants
-dimos/web/websocket_vis/test_websocket_vis_module.py -> dimos.visualization.rerun.bridge
-
 # Optional, by design (rule 9)
 dimos/agents/skills/google_maps_skill_container.py -> dimos.mapping.google_maps.google_maps
 dimos/agents/skills/navigation.py -> dimos.models.vl.qwen

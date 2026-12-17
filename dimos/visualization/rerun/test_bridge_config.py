@@ -23,6 +23,7 @@ from dimos.core.coordination.module_coordinator import _log_blueprint_graph
 from dimos.core.module import Module
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.visualization.rerun.bridge import Config, RerunBridgeModule, web_viewer_url
+from dimos.visualization.rerun.constants import RerunOpenOption
 from dimos.visualization.rerun.urdf_robot import (
     UrdfRobotJointStateRerunFactory,
     UrdfRobotStaticRerunFactory,
@@ -84,3 +85,16 @@ def test_web_viewer_url_names_the_grpc_server_as_its_source() -> None:
     assert web_viewer_url("rerun+http://127.0.0.1:9877/proxy", 9878) == (
         "http://localhost:9878/?url=rerun%2Bhttp%3A%2F%2F127.0.0.1%3A9877%2Fproxy"
     )
+
+
+@pytest.mark.parametrize(
+    "rerun_open, opens", [("web", True), ("both", True), ("native", False), ("none", False)]
+)
+def test_the_bridge_says_whether_it_opens_the_web_viewer(
+    rerun_open: RerunOpenOption, opens: bool
+) -> None:
+    bridge = RerunBridgeModule(pubsubs=[], rerun_open=rerun_open)
+    try:
+        assert bridge.opens_web_viewer() is opens
+    finally:
+        bridge.stop()
