@@ -99,6 +99,7 @@ class PackingConfig(EnvironmentConfig):
     tote_xy_m: XY
     loose_xy_m: XY
     packed_offsets_m: tuple[XY, ...] = Field(min_length=5, max_length=5)
+    packed_yaw_rad: tuple[float, ...] = Field(default=(0.0,) * 5, min_length=5, max_length=5)
     robot_error_m: XY = (0, 0)
     tote_yaw_error_rad: float = Field(default=0, ge=-0.08, le=0.08)
     bottle_yaw_rad: float = Field(default=0, ge=-0.12, le=0.12)
@@ -109,6 +110,9 @@ class PackingConfig(EnvironmentConfig):
     left_finger_force_scale: float = Field(default=1, gt=0, le=1)
     right_finger_force_scale: float = Field(default=1, gt=0, le=1)
     pad_friction_scale: float = Field(default=1, ge=0.6, le=1.4)
+    # Change interface friction without replacing material pairs or
+    # homogenizing the individual authored coefficients of a surveyed tote.
+    handling_friction_scale: float = Field(default=1, gt=0)
     profile: Literal["station", "as_imported"] = "station"
     # Always report the separate drive checks. Opt into the stricter score per plan.
     require_drive_margin: bool = False
@@ -286,6 +290,11 @@ def _stage(plant: SurveyedPlant, config: PackingConfig) -> None:
     ):
         model.actuator_forcerange[finger_actuators(model, side)] *= factor
     _scale_pad_friction(model, names, config.pad_friction_scale)
+    if config.handling_friction_scale != 1:
+        surfaces = [model.body(n).id for n in (*DEX1_PADS, *names.loads)]
+        model.geom_friction[np.isin(model.geom_bodyid, surfaces), 0] *= (
+            config.handling_friction_scale
+        )
     top = config.site.source.height
     place(
         "main/pelvis",
@@ -295,8 +304,14 @@ def _stage(plant: SurveyedPlant, config: PackingConfig) -> None:
     )
     place(names.tote, config.tote_xy_m, top + 0.0006, np.pi / 2 + config.tote_yaw_error_rad)
     place(names.loose, config.loose_xy_m, top + 0.001, config.bottle_yaw_rad)
-    for name, offset in zip(names.packed, config.packed_offsets_m, strict=True):
-        place(name, tuple(np.add(config.tote_xy_m, offset)), top + 0.008, 0)
+    base = model.geom(names.bottom)
+    # The tote floor is a box in tote-local coordinates. Start each bottle
+    # 0.4 mm above its top, including the 0.6 mm initial table clearance.
+    elevation = top + 0.001 + float(base.pos[2] + base.size[2])
+    for name, offset, yaw in zip(
+        names.packed, config.packed_offsets_m, config.packed_yaw_rad, strict=True
+    ):
+        place(name, tuple(np.add(config.tote_xy_m, offset)), elevation, yaw)
     data.qvel[:] = 0
     mujoco.mj_forward(model, data)
 
@@ -324,7 +339,7 @@ class PackingRun(RunningEnvironment):
             "physics_hz": 1 / model.opt.timestep,
             "keypoints": KEYPOINT_NAMES,
             "reference_frame": "workspace",
-            "root_alignment": "simulated survey, inertial propagation from captured odometry",
+            "root_alignment": "registered LiDAR, IMU and waist encoder capture",
             "reference_units": "metres, WXYZ, lookahead in control ticks",
             "grade_source_sha256": digest(Path(__file__).with_name("lib") / "packing_score.py"),
             "config": self.settings.model_dump(mode="json"),
@@ -332,8 +347,7 @@ class PackingRun(RunningEnvironment):
             "candidate_sha256": candidate_sha256,
             "initial_sha256": digest(self.artifacts["initial"]),
             "versions": {
-                k: version(k)
-                for k in ("dimos", "mujoco", "holosoma-inference", "onnxruntime", "numpy", "scipy")
+                k: version(k) for k in ("dimos", "mujoco", "onnxruntime", "numpy", "scipy")
             },
             "scope": "Stepped Sim2. Survey-aligned lidar, IMU, encoders, head RGB-D and two Dex1 shafts. No hardware, workers, network or real-time scheduling.",
         }
@@ -415,6 +429,10 @@ def _check_reference(
         return
     if mode not in ("three_point", "five_point") or (phase == "carry" and mode != "five_point"):
         raise ValueError("Missing or incompatible sparse tracking mode")
+    for field, size in (("sonic_wire17", 17), ("planner_command", 3)):
+        vector = np.asarray(trace.get(field))
+        if vector.shape != (size,) or not np.isfinite(vector).all():
+            raise ValueError(f"Missing SONIC input: {field}")
     offsets = trace.get("offsets", ())
     if not offsets or offsets[0] != 0 or any(b <= a for a, b in pairwise(offsets)):
         raise ValueError("Invalid tracking horizon")

@@ -15,9 +15,9 @@
 """Practice a two-action G1 routine on delivered sensors in the stepped Sim2 evaluator."""
 
 from contextlib import ExitStack
-from dataclasses import replace
 import json
 from pathlib import Path
+import sys
 import tempfile
 import time
 from typing import Any
@@ -29,9 +29,8 @@ from scipy.spatial.transform import Rotation
 from dimos.agents.skills.contextual import ContextualSkills
 from dimos.autoresearch.artifact import digest
 from dimos.control._control_test_helpers import LocalTransport
-from dimos.control.holosoma.policy import FloatArray
 from dimos.control.policy_record import PolicyCommandRecord
-from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
+from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask
 from dimos.core.coordination.blueprints import BlueprintAtom
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.lib.g1_coordinator import BodyFeedback, SteppedG1, body_command
@@ -53,6 +52,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.lio import simulated_lidar_mount
+from dimos.robot.unitree.g1.motion_reference import FloatArray
 from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingSite
 from dimos.robot.unitree.g1.packing_actions import PackingActions
@@ -363,22 +363,10 @@ class _Pilot:
         *,
         register_heights: bool = False,
     ) -> None:
-        policy, models = stack.enter_context(open_packing_candidate(path))
-        params = dict(control.kwargs)
-        config = params["tasks"][0]
-        params["tasks"] = [
-            replace(
-                config,
-                params={
-                    **config.params,
-                    "root_source": "workspace",
-                    "root_alignment_source": "survey",
-                    "propagate_survey_imu": True,
-                    "root_frame": "workspace",
-                    "model_directory": models,
-                },
-            )
-        ]
+        policy, _ = stack.enter_context(open_packing_candidate(path))
+        # SteppedG1 ticks once for each 20 ms plant interval. The live
+        # coordinator counts ten input pairs per tick instead.
+        params = dict(control.kwargs, feedback_clock=None, feedback_decimation=1)
         # The stepped subject already owns sensor delivery and opens the frozen
         # bundle above. Use the same base coordinator without binding it twice.
         if not issubclass(control.module, G1Dex1MotorCoordinator):
@@ -388,15 +376,16 @@ class _Pilot:
         stack.enter_context(patch("time.time", io.seconds))
         if backend is not None:
             backend.wall_origin_ns = round(io.stamp * 1e9)
-        task = controller.get_task("holosoma_global_mocap")
-        if not isinstance(task, G1HolosomaTask):
-            raise TypeError("Expected GlobalMocap tracking")
+        task = controller.get_task("sonic")
+        if not isinstance(task, SonicPackingTask):
+            raise TypeError("Expected the SONIC/Dex1 control task")
         feedback = PackingFeedback(site, register_heights=register_heights)
         task.bind_packing(PackingActions(policy, selected, feedback))
         self.task = task
         self.io = io
         self.feedback = feedback
         self.routine = _Routine(stack, controller, run_dir)
+        self.withdrawn_at: int | None = None
 
     @property
     def program(self) -> PackingProgram | None:
@@ -439,27 +428,27 @@ class _Pilot:
         if task.fault_reason or command is None:
             if routine.run_id:
                 routine.observe()
-            raise ValueError(task.fault_reason or task.reason or "No motor command")
+            raise ValueError(task.fault_reason or "No motor command")
         return command
 
     def reference(self) -> dict[str, Any]:
-        """Capture exactly what the frozen tracker received, not a resampled intent.
+        """Capture the measured state, requested task pose, and actual SONIC inputs.
 
         Values are in the calibrated task odometry frame. Slot ordering comes from
         the model. The six measured body poses are inferred from the sensors.
         """
         task = self.task
-        assert task.packing is not None and task.tracker is not None
+        assert task.packing is not None
         execution = task.execution
         trace: dict[str, Any] = {
             "phase": execution.program.phase if execution else "settle",
             "corrected": bool(execution and execution.corrected),
-            "root_ts": task.localization.odom.ts if task.localization.odom else None,
+            "root_ts": task.odom.ts if task.odom else None,
             "mode": None,
         }
         # Cancellation preserves the program phase for the action receipt.
         # The controller has already switched to its hold at that point.
-        # Never label the fallback reference as a live five-point walk.
+        # Keep the stage name for diagnosis, independent of drive commands.
         if execution and execution.state == "cancelled":
             trace["cancelled_from"] = trace["phase"]
             trace["phase"] = "cancelled"
@@ -467,7 +456,9 @@ class _Pilot:
             reference, measured = task.packing.tracking
             trace.update(
                 mode=reference.mode,
-                offsets=tuple(task.tracker.native.lookahead_offsets),
+                offsets=(0,),
+                sonic_wire17=task.wire.copy(),
+                planner_command=task.drive.copy(),
                 target_m=reference.positions.copy(),
                 target_wxyz=reference.orientations.copy(),
                 measured_m=measured.positions.copy(),
@@ -478,6 +469,13 @@ class _Pilot:
     def result(self, tick: int) -> dict[str, Any] | None:
         if self.routine.run_id and tick % 5 == 0:
             status = self.routine.observe()
+            if status["state"] == "succeeded":
+                # Keep the controller, physics and independent audit running for
+                # five more seconds after the final action receipt.
+                if self.withdrawn_at is None:
+                    self.withdrawn_at = tick
+                if tick - self.withdrawn_at < 5 * 50:
+                    return None
             if status["state"] != "running":
                 return status
         return None
@@ -557,6 +555,41 @@ class PackingSubject(EvalSubject):
             )
             failure = self._trial(env, pilot, sensors, deadline)
             evidence = pilot.routine.summary()
+            # Record the policy and files actually opened by the running task.
+            # Timing in the stepped subject comes from the unpatched ns clock.
+            state = pilot.task.status()
+            evidence["controller"] = {
+                "task": type(pilot.task).__qualname__,
+                "module": type(pilot.task).__module__,
+                "native_holosoma": "holosoma_inference" in sys.modules,
+                "models": {
+                    str(path): digest(path)
+                    for path in (
+                        pilot.task.config.encoder_onnx,
+                        pilot.task.config.decoder_onnx,
+                        pilot.task.config.planner_onnx,
+                    )
+                },
+                **{
+                    name: state.get(name)
+                    for name in (
+                        "sonic_pipeline",
+                        "command_interface",
+                        "gain_owner",
+                        "control_state",
+                        "model",
+                        "reference_source",
+                        "trajectory",
+                        "action_norm",
+                        "traj_frame",
+                        "traj_frames_total",
+                        "encoder_obs_dim",
+                        "upper_body_active",
+                        "webxr",
+                        "fault_reason",
+                    )
+                },
+            }
             evidence.update(
                 heading_correction_rad=sensors.odometry.heading_correction_rad,
                 lidar_fixes=sensors.fixes,

@@ -33,6 +33,7 @@ from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
 from dimos.control.policy_record import PolicyCommandRecord
+from dimos.control.sonic.sonic_pipeline import SONIC_KD, SONIC_KP
 from dimos.evals.environments.lib.g1_effort import pd_demand
 from dimos.evals.environments.lib.g1_plant import DEX1_PADS
 from dimos.evals.environments.lib.gait import (
@@ -521,7 +522,7 @@ class PackingAudit:
         pickup_height = float(height[over_source].max(initial=0))
         other = float(force[carry, _Force.OTHER_BODY].max(initial=0))
         hand_base_up = float(force[carry, _Force.HAND_BASE_UP].max(initial=0))
-        last = t >= (t[-1] - 1 + 0.5 * self.dt)
+        last = t >= (t[-1] - 5 + 0.5 * self.dt)
         end = bin_pose[-1]
         xy_error = float(np.linalg.norm(end[:2] - site.goal_xy_m))
         plane_error = float(abs(end[2] - site.destination.height))
@@ -567,7 +568,7 @@ class PackingAudit:
             and _tilt(bin_pose[last]).max() <= 5
             and speed <= 0.02
             and drift <= 0.005
-            and last.sum() * self.dt >= 1 - 1e-7
+            and last.sum() * self.dt >= 5 - 1e-7
         )
         aisle = (bin_pose[:, 0] > site.source.x[1] + 0.12) & (
             bin_pose[:, 0] < site.destination.x[0] - 0.12
@@ -664,6 +665,7 @@ class PackingAudit:
             "drift_m": drift,
             "speed_m_s": speed,
             "final_robot_contact_n": final_clear,
+            "final_window_s": float(last.sum() * self.dt),
             "gait": {
                 "slip_distance_m": slipped,
                 "slip_m_s": slip_rate,
@@ -704,9 +706,11 @@ def verify_drives(
             or provenance.session != records[0].session
             or provenance.epoch != records[0].epoch
             or provenance.robot != "g1"
-            or provenance.policy_type != "g1_holosoma"
-            or provenance.variant != "global_mocap"
-            or provenance.task != "holosoma_global_mocap"
+            or provenance.policy_type != "g1_sonic_wbc_dex1"
+            or provenance.variant is not None
+            or provenance.task != "sonic"
+            or not np.allclose(cmd.kp, SONIC_KP, rtol=1e-6, atol=1e-6)
+            or not np.allclose(cmd.kd, SONIC_KD, rtol=1e-6, atol=1e-6)
         ):
             raise ValueError(f"Unattributed or replaced motor command at tick {number - 1}")
     keys = {"left_dex1/finger_1/position", "right_dex1/finger_1/position"}

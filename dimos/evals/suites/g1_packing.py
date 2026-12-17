@@ -48,7 +48,7 @@ def case(name: str, config: PackingConfig) -> EvalCase:
         "set it down on the receiving bench and withdraw.",
         environment=PackingEnvironment(**config.model_dump()),
         grade=grade_packing,
-        tags=frozenset({"g1", "packing", "global_mocap", name}),
+        tags=frozenset({"g1", "packing", "sonic_v1_1", name}),
         timeout_s=250,
     )
 

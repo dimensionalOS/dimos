@@ -453,9 +453,7 @@ class SurveyedPlant:
 
 def surveyed_assembly() -> tuple[tuple[BlueprintAtom, ...], BlueprintAtom]:
     """Resolve the installed G1 model and controller, without starting either."""
-    blueprint = _robot(
-        simulation=True, policy="holosoma_global_mocap", scene=SurveyedRoom
-    ).solidify()
+    blueprint = _robot(simulation=True, policy="sonic", scene=SurveyedRoom).solidify()
     coordinator = next(
         atom for atom in blueprint.blueprints if issubclass(atom.module, G1MotorCoordinator)
     )

@@ -27,7 +27,6 @@ pytest.importorskip("pxr")
 
 from dimos.autoresearch.artifact import digest
 from dimos.autoresearch.session import TrialRecord
-from dimos.control.holosoma.policy import JOINT_NAMES
 from dimos.evals.agents.g1_packing import _Delivery, _restore_clock
 from dimos.evals.environments.g1_packing import (
     MountError,
@@ -64,6 +63,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.motion_reference import JOINT_NAMES
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingSite
 from dimos.robot.unitree.g1.survey_tracking import SurveyReading
 
@@ -404,12 +404,26 @@ def test_delayed_registration_and_jaws_preserve_capture_clock() -> None:
         feedback.held(10.13, bottle=False)
 
 
-@pytest.mark.parametrize("defect", ["phase", "mode", "age", "orientation", "offsets", "feedback"])
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "phase",
+        "mode",
+        "age",
+        "orientation",
+        "offsets",
+        "feedback",
+        "sonic_wire17",
+        "planner_command",
+    ],
+)
 def test_verify_the_reference_used_by_the_tracker(defect: str) -> None:
     trace: dict[str, Any] = dict(
         phase="carry",
         mode="five_point",
         root_ts=12.0,
+        sonic_wire17=np.zeros(17),
+        planner_command=np.zeros(3),
         offsets=(0, 2),
         target_m=np.zeros((2, 6, 3)),
         target_wxyz=np.tile([1.0, 0.0, 0.0, 0.0], (2, 6, 1)),
@@ -417,6 +431,8 @@ def test_verify_the_reference_used_by_the_tracker(defect: str) -> None:
         measured_wxyz=np.tile([1.0, 0.0, 0.0, 0.0], (6, 1)),
     )
     _check_reference(trace, "carry", 12.02)
+    if defect in ("sonic_wire17", "planner_command"):
+        trace[defect][0] = np.nan
     if defect == "phase":
         trace["phase"] = "hold"
     if defect == "mode":
@@ -439,6 +455,8 @@ def test_cancelled_walk_can_only_replay_as_a_failed_attempt() -> None:
         cancelled_from="carry",
         mode="three_point",
         root_ts=12.0,
+        sonic_wire17=np.zeros(17),
+        planner_command=np.zeros(3),
         offsets=(0, 3),
         target_m=np.zeros((2, 6, 3)),
         target_wxyz=np.tile([1.0, 0.0, 0.0, 0.0], (2, 6, 1)),

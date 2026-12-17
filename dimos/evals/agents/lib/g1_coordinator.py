@@ -21,15 +21,13 @@ Only the clock, worker scheduling and delivery via local transports change.
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import PropertyMock, patch
 
 import numpy as np
 
 from dimos.control._control_test_helpers import LocalTransport
-from dimos.control.holosoma.policy import JOINT_NAMES
 from dimos.control.tick_loop import TickLoop
-from dimos.evals.agents.g1_tracker import State
 from dimos.hardware.end_effectors.unitree.dex1.model import FINGER_NAMES
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -41,9 +39,13 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.motion_reference import JOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import JointTargets
+
+if TYPE_CHECKING:
+    from dimos.evals.agents.g1_tracker import State
 
 
 def body_command(command: MotorCommandArray) -> JointTargets:
@@ -91,7 +93,7 @@ def finger_targets(commands: Mapping[str, Sequence[JointState]]) -> dict[str, fl
     return targets
 
 
-def proprioception(state: State, stamp: float, pelvis_frame: str) -> tuple[JointState, Imu]:
+def proprioception(state: "State", stamp: float, pelvis_frame: str) -> tuple[JointState, Imu]:
     """Encoder and IMU channels only. Neither carries world translation or velocity."""
     joints = JointState(
         ts=stamp, name=G1_JOINT_NAMES, position=state.q.tolist(), velocity=state.dq.tolist()
@@ -195,7 +197,7 @@ class SteppedG1:
     def seconds(self) -> float:
         return self.stamp
 
-    def feedback(self, state: State, odom: Odometry) -> None:
+    def feedback(self, state: "State", odom: Odometry) -> None:
         """Publish the same joint, IMU and odometry inputs as one body frame."""
         self.stamp = odom.ts
         self.publish_sensors(*proprioception(state, odom.ts, odom.child_frame_id), odom)
