@@ -29,9 +29,9 @@ dimos --help
 
 The shell has every extra on CPU, plus the `tests` and `lint` groups. Other Nix shells: `nix develop .#core` (dimos with no extras) and `nix develop .#sim` (MuJoCo simulation).
 
-For a library environment, download the shell definition instead of cloning. The shell provides the Python version named in `.python-version`; use the one the published package supports:
+For a library environment, download the shell definition instead of cloning. The shell provides the Python version named in `.python-version`.
 
-<!-- TODO: Increase to 3.14 after release, together with LIBRARY_PYTHON in scripts/install.sh. -->
+Use the newest Python that the latest release supports ("Requires: Python" on [PyPI](https://pypi.org/project/dimos/)); for 0.0.16 that is 3.12. The installer picks it the same way.
 
 ```sh skip
 mkdir dimos-app && cd dimos-app

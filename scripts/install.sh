@@ -42,8 +42,6 @@ HAS_NIX=0
 SETUP_METHOD=""
 INSTALL_DIR=""
 INSTALL_PYTHON="3.14"
-# TODO: Increase to 3.14 after release.
-LIBRARY_PYTHON="3.12"
 # Where the installed dimos, python and tools are; empty when the Nix dev shell puts them on PATH.
 ENV_BIN=".venv/bin/"
 GUM=""
@@ -89,6 +87,35 @@ project_cmd() (
 )
 
 has_cmd() { command -v "$1" &>/dev/null; }
+version_le() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" == "$1" ]]; }
+
+# The newest Python, up to INSTALL_PYTHON, that the latest dimos release on PyPI allows by its requires-python.
+# Compared by minor version: >=3.10.12 allows 3.10, and a patch exclusion (!=3.11.0) leaves 3.11 allowed.
+latest_release_python() {
+    local spec minor candidate allowed clause op bound short
+    local -a clauses
+    spec=$(curl -fsSL https://pypi.org/pypi/dimos/json | sed -n 's/.*"requires_python": *"\([^"]*\)".*/\1/p') || return 1
+    [[ -n "$spec" ]] || return 1
+    IFS=',' read -r -a clauses <<< "${spec// /}"
+    for ((minor = ${INSTALL_PYTHON#3.}; minor >= 0; minor--)); do
+        candidate="3.$minor" allowed=1
+        for clause in "${clauses[@]}"; do
+            op=${clause%%[0-9]*} bound=${clause#"${clause%%[0-9]*}"}
+            bound=${bound%.\*} short=$(cut -d. -f1-2 <<< "$bound")
+            case "$op" in
+                ">="|">"|"~=") version_le "$short" "$candidate" || allowed=0 ;;
+                "<") if [[ "$bound" == "$short" || "$bound" == "$short.0" ]]; then
+                         [[ "$candidate" != "$short" ]] && version_le "$candidate" "$short" || allowed=0
+                     else version_le "$candidate" "$short" || allowed=0; fi ;;
+                "<=") version_le "$candidate" "$short" || allowed=0 ;;
+                "=="|"===") [[ "$candidate" == "$short" ]] || allowed=0 ;;
+                "!=") [[ "$bound" != "$candidate" ]] || allowed=0 ;;
+            esac
+        done
+        if [[ "$allowed" == 1 ]]; then echo "$candidate"; return; fi
+    done
+    return 1
+}
 
 # ─── gum bootstrap ───────────────────────────────────────────────────────────
 GUM_VERSION="0.17.0"
@@ -759,7 +786,10 @@ do_install_library() {
     local dir="${PROJECT_DIR:-}"
     if [[ -z "$dir" ]]; then dir=$(prompt_install_dir "$PWD/dimensional-applications" library) || die "cancelled"; fi
     INSTALL_DIR="$dir"
-    [[ "$USE_NIX" == 1 ]] || INSTALL_PYTHON="$LIBRARY_PYTHON"
+    local library_python
+    library_python=$(latest_release_python) || die "could not read which Python the latest dimos release supports from pypi.org"
+    info "the latest dimos release supports Python $library_python"
+    [[ "$USE_NIX" == 1 ]] || INSTALL_PYTHON="$library_python"
     info "library install → $dir"
     run_cmd mkdir -p "$dir"
     if ! prompt_confirm "Install dependencies now?" yes; then
@@ -772,7 +802,7 @@ do_install_library() {
         run_cmd curl -fsSL "$base/flake.nix" -o "$dir/flake.nix"
         run_cmd curl -fsSL "$base/flake.lock" -o "$dir/flake.lock"
         # The flake's shell provides the Python version named here.
-        if [[ "$DRY_RUN" != 1 ]]; then echo "$LIBRARY_PYTHON" > "$dir/.python-version"; fi
+        if [[ "$DRY_RUN" != 1 ]]; then echo "$library_python" > "$dir/.python-version"; fi
         if [[ ! -e "$dir/.git" ]]; then run_cmd git -C "$dir" init -q; fi
         run_cmd git -C "$dir" add flake.nix flake.lock .python-version
         verify_nix_develop

@@ -24,8 +24,6 @@ concurrency:
 
 jobs:
   install:
-    # ⚠️ NEVER RUN ON UNTRUSTED (fork) CODE ⚠️: holds CACHIX_AUTH_TOKEN, as in ci.yml's cachix jobs.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -38,7 +36,8 @@ jobs:
           - { os: ubuntu-latest, mode: dev, flakes: 'off' }
     name: install (${{ matrix.os }}, ${{ matrix.mode }}${{ matrix.flakes == 'off' && ', flakes off' || '' }})
     runs-on: ${{ matrix.os }}
-    environment: cachix
+    # Only this repo's own branches get the cachix environment (its push token); a fork's PR only reads the cache.
+    environment: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'cachix' || '' }}
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7.0.1
@@ -57,7 +56,7 @@ jobs:
           INPUT_SET_AS_TRUSTED_USER: "true"
         run: bash docker/ros/install-nix.sh
       - name: Authenticate Cachix
-        # Pushes every path the installer builds when the job ends.
+        # With the token (this repo's branches), pushes every path the installer builds when the job ends.
         uses: cachix/cachix-action@v17
         with:
           name: dimensionalos
