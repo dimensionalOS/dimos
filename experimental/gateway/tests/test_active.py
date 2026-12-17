@@ -86,8 +86,6 @@ def test_launch_runs_dimos_with_exactly_the_config_it_is_sent(client: TestClient
     now = client.get("/active").json()
     launch = now["launch"]
     assert now["blueprint"] == "demo" and launch["runId"] == now["runId"]
-    # a plain run: its streams are at dimos/
-    assert now["domain"] == ""
     assert client.get("/active/id").json() == {"runId": now["runId"]}
     first = launch["output"].splitlines()[0]
     assert "--n-workers=4" in first and "--replay" in first and "run demo" in first
@@ -898,6 +896,26 @@ def test_logs_of_the_active_run_and_past_ones(client: TestClient, home: Path) ->
     tail = client.get(f"/active/log?after={page['offset']}").json()
     assert [record["event"] for record in tail["records"]] == ["later"]
     assert client.get("/history").json()["runs"][0]["running"]
+
+
+def test_active_says_the_domain_the_gateway_connects_under(client: TestClient, home: Path) -> None:
+    run = home / "logs" / "20260101-120000-demo"
+    run.mkdir(parents=True)
+    for argv, recorded, domain in (
+        ([], "", ""),
+        ([], "other-worktree-1234abcd", "other-worktree-1234abcd"),
+        (["dimos", "--zenoh-domain=legacy-flag", "run", "demo"], None, "legacy-flag"),
+    ):
+        RunEntry(
+            run_id="20260101-120000-demo",
+            pid=os.getpid(),
+            blueprint="demo",
+            started_at="2026-01-01T12:00:00+00:00",
+            log_dir=str(run),
+            original_argv=argv,
+            domain_id=recorded,
+        ).save()
+        assert client.get("/active").json()["domain"] == domain
 
 
 def test_latest_log_uses_the_same_run_as_history(client: TestClient, home: Path) -> None:

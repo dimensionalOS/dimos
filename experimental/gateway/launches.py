@@ -654,6 +654,8 @@ def current_launch() -> dict[str, Any] | None:
 
 def active() -> dict[str, Any]:
     """The running blueprint, however it was started, and the gateway's last launch."""
+    from experimental.gateway.live import run_domain_id
+
     entry = get_most_recent(alive_only=True)
     launch = current_launch()
     starting = launch if launch is not None and launch["phase"] == "starting" else {}
@@ -664,8 +666,9 @@ def active() -> dict[str, Any]:
         "blueprint": entry.blueprint if entry else starting.get("blueprint"),
         "startedAt": entry.started_at if entry else None,
         "logDir": entry.log_dir if entry else None,
-        # its zenoh domain ("" = plain dimos/ keys), so a page starts under the right prefix instead of guessing
-        "domain": (entry.domain_id or "") if entry else None,
+        # its zenoh domain ("" = plain dimos/ keys), the one the gateway's own live connection uses, so a page starts
+        # under the right prefix instead of guessing
+        "domain": run_domain_id(entry) if entry else None,
         "launch": launch,
     }
 
