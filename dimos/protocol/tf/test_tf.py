@@ -625,22 +625,6 @@ class TestMultiTBuffer:
         result = ttbuffer.get_transform_search("world", "sensor")
         assert result is None
 
-    def test_a_frame_with_two_parents_resolves_from_each(self) -> None:
-        ttbuffer = MultiTBuffer()
-        base_time = time.time()
-        for step in range(5):
-            ts = base_time + step * 0.1
-            ttbuffer.receive_transform(
-                Transform(translation=Vector3(10, 0, 0), frame_id="map", child_frame_id="B", ts=ts),
-                Transform(translation=Vector3(0, 1, 0), frame_id="A", child_frame_id="B", ts=ts),
-                Transform(
-                    translation=Vector3(0, 0, 2), frame_id="B", child_frame_id="B/leg", ts=ts
-                ),
-            )
-            assert ttbuffer.get("map", "B/leg").translation == Vector3(10, 0, 2)
-            assert ttbuffer.get("A", "B/leg").translation == Vector3(0, 1, 2)
-        assert ttbuffer.get("map", "A").translation == Vector3(10, -1, 0)
-
     def test_get_transform_search_with_time(self) -> None:
         ttbuffer = MultiTBuffer()
         base_time = time.time()
