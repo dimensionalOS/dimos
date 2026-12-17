@@ -1,6 +1,5 @@
 # To fix, source files
 dimos/robot/raw_robot_bridge.py -> dimos.evals.constants
-dimos/teleop/webxr/extensions.py -> dimos.manipulation.manipulation_spec
 
 # To fix, test files
 dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.module

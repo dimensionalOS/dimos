@@ -18,12 +18,15 @@ from typing import cast
 
 from dimos.control.coordinator import ControlCoordinator, TaskConfig
 from dimos.core.coordination.blueprints import Blueprint
+from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.robot.manipulators.blueprints.teleop_webxr import (
     teleop_webxr_dual,
     teleop_webxr_hand_xarm7,
     teleop_webxr_xarm7,
 )
 from dimos.robot.manipulators.common.blueprints import TeleopBinding
+from dimos.spec.utils import spec_annotation_compliance
+from dimos.teleop.protocols.joint_motion_spec import JointMotionSpec
 from dimos.teleop.webxr.extensions import ArmTeleopModule, HandTeleopModule
 
 
@@ -113,3 +116,7 @@ def test_mixed_arm_blueprint_keeps_two_independent_one_binding_tasks() -> None:
         ]
         == "right_cartesian_command"
     )
+
+
+def test_the_planner_meets_the_spec_of_the_teleop_module() -> None:
+    assert spec_annotation_compliance(ManipulationModule, JointMotionSpec)
