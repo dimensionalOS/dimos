@@ -32,7 +32,7 @@ from dimos.agents.mcp.mcp_adapter import McpAdapter
 from dimos.constants import RECORDINGS_DIR
 from dimos.core.run_registry import list_runs
 from dimos.e2e_tests.dimos_cli_call import DimosCliCall
-from dimos.evals.constants import MCP_SERVER, RAW_ENDPOINT
+from dimos.evals.constants import MCP_SERVER
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.launch import (
     attached_mcp_url,
@@ -42,6 +42,7 @@ from dimos.evals.environments.lib.launch import (
 )
 from dimos.evals.guide import PYTHON_API_GUIDE
 from dimos.evals.types import RunningEnvironment
+from dimos.robot.raw_robot_bridge_constants import RAW_ENDPOINT
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:

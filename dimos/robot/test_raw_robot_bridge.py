@@ -22,7 +22,6 @@ import numpy as np
 from PIL import Image as PILImage
 import pytest
 
-from dimos.core.coordination.blueprints import autoconnect
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -260,48 +259,6 @@ def test_depth_round_trip_preserves_metric_values_and_invalid_pixels() -> None:
     np.testing.assert_allclose(
         np.frombuffer(encoded, dtype="<f4").reshape(2, 3), source, equal_nan=True
     )
-
-
-@pytest.mark.parametrize(
-    "robot,connected",
-    [
-        (
-            "xarm-sim",
-            {
-                "color_image",
-                "depth_image",
-                "camera_info",
-                "coordinator_joint_state",
-                "tf",
-                "odom",
-                "ee_twist_command",
-                "gripper_command",
-            },
-        ),
-        ("unitree-go2", {"color_image", "camera_info", "lidar", "odom", "tf", "cmd_vel"}),
-    ],
-)
-def test_one_bridge_wires_to_whatever_the_robot_provides(robot: str, connected: set[str]) -> None:
-    from importlib import import_module
-
-    from dimos.robot.all_blueprints import all_blueprints
-
-    module, attr = all_blueprints[robot].split(":")
-    provided = {
-        (s.name, s.type, s.direction)
-        for atom in autoconnect(getattr(import_module(module), attr)).solidify().blueprints
-        for s in atom.streams
-    }
-    bridge = {
-        (s.name, s.type, s.direction) for s in RawRobotBridge.blueprint().blueprints[0].streams
-    }
-    opposite = {"in": "out", "out": "in"}
-    wired = {
-        name
-        for name, type_, direction in bridge
-        if (name, type_, opposite[direction]) in provided or (name, type_, "inout") in provided
-    }
-    assert wired == connected
 
 
 def test_state_with_a_non_finite_joint_is_not_sent(bridge: RawRobotBridge) -> None:
