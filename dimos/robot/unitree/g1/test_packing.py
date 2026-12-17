@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.manipulation.grasping.tote import TransferRoles
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -1176,3 +1177,27 @@ def test_pitch_trim_continuous_across_grasp_and_landing() -> None:
         turn = Rotation.from_quat(wxyz, scalar_first=True)
         np.testing.assert_allclose(turn.as_euler("xyz", degrees=True)[:, 1], expected)
         np.testing.assert_allclose(shift + turn.apply(tool), xyz + tool, atol=1e-12)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_bottle_approach_uses_available_space_next_to_the_lip(side: int) -> None:
+    inputs = PackingFeedback(SITE)
+    gap = 0.058
+    loose = (-0.42, side * (SITE.tote_m[0] / 2 + gap))
+    for t in (10.0, 10.12):
+        inputs.count(t, _relocated(t, (0.0, 0.0), loose))
+    stock = inputs.stock(10.13, "ready")
+    program = PackingProgram(
+        POLICY, inputs, PackingApproach(True, stock.tote, stock, ()), standing()
+    )
+    dex = Dex1Calibration()
+    for phase in ("over", "lower", "close", "release"):
+        program.index = next(i for i, stage in enumerate(program.stages) if stage.name == phase)
+        opening = program.openings[program.hand]
+        assert program.openings[1 - program.hand] == 1
+        if phase in ("over", "lower"):
+            finger = dex.finger_position(dex.opening_position(opening))
+            assert 0.0229 + finger > 0.076 / 2
+            assert 0.03894 + finger < gap
+        else:
+            assert opening == (0 if phase == "close" else 1)

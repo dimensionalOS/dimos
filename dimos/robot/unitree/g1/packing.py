@@ -70,8 +70,10 @@ _STROKE_M = 0.154
 _DEX = Dex1Calibration()
 # Inner gripping face in finger coordinates. Use the same stock as the
 # optical fit. The original upper bound (3.25 radians) admitted only 57 mm.
-_BOTTLE_SHAFT_MAX = _DEX.motor_position(MAX_BOTTLE_WIDTH_M / 2 - 0.0229)
-_OPEN_PAD_M = 0.03894 + _DEX.finger_position(_DEX.command_open_rad)
+_PAD_INNER_M = 0.0229
+_PAD_OUTER_M = 0.03894
+_BOTTLE_SHAFT_MAX = _DEX.motor_position(MAX_BOTTLE_WIDTH_M / 2 - _PAD_INNER_M)
+_OPEN_PAD_M = _PAD_OUTER_M + _DEX.finger_position(_DEX.command_open_rad)
 # Wrist to fingertip along the Dex1-1 axis, mount plus collision mesh.
 _HAND_LENGTH_M = 0.0415 + 0.14326
 
@@ -384,6 +386,7 @@ class Stock:
     tote: FloatArray
     bottle: FloatArray | None
     yaw_rad: float = 0.0
+    pickup_opening: float = 1.0
 
     @property
     def hand(self) -> int:
@@ -682,11 +685,22 @@ class PackingFeedback:
         local = Rotation.from_euler("z", -angle).apply(bottle - center)
         half = np.array([self.site.tote_m[1], self.site.tote_m[0]]) / 2
         space = np.abs(local[:2]) - half
-        if max(space) < _OPEN_PAD_M:
+        gap = float(max(space))
+        if gap >= _OPEN_PAD_M:
+            return stock
+        # The finger has two faces. Place the inside clear of the bottle
+        # and the outside clear of the lip with equal approach margins.
+        inner = MAX_BOTTLE_WIDTH_M / 2 - _PAD_INNER_M
+        outer = gap - _PAD_OUTER_M
+        if outer <= inner:
             raise ValueError(
-                f"Open fingers would hit the rim. Move the bottle {np.ceil((_OPEN_PAD_M - max(space)) * 100):.0f} cm farther out"
+                f"Open fingers would hit the rim. Move the bottle {np.ceil((inner - outer) * 100):.0f} cm farther out"
             )
-        return stock
+        shaft = _DEX.motor_position((inner + outer) / 2)
+        opening = (shaft - _DEX.command_closed_rad) / (
+            _DEX.command_open_rad - _DEX.command_closed_rad
+        )
+        return replace(stock, pickup_opening=opening)
 
 
 def _rotation(q: FloatArray) -> Rotation:
@@ -968,6 +982,7 @@ class PackingProgram(PoseProgram):
         self.wrist_correction = WristCorrection()
         self._positioned_from_inventory = approach.stock is not None
         self.hand = approach.stock.hand if approach.stock else 0
+        self._pickup_opening = approach.stock.pickup_opening if approach.stock else 1.0
         self.home = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
         self.last_pose = initial
         self._target = self.stages[0].target
@@ -986,7 +1001,8 @@ class PackingProgram(PoseProgram):
     @property
     def openings(self) -> tuple[float, float]:
         if self.loading:
-            return (1.0, self.opening) if self.hand else (self.opening, 1.0)
+            gap = self._pickup_opening if self.phase in ("over", "lower") else self.opening
+            return (1.0, gap) if self.hand else (gap, 1.0)
         # Once the bin rests on a table the pads only need to clear
         # its lip. A wide opening can sweep the adjacent pumps on withdrawal.
         if not self.opening:
@@ -1091,6 +1107,7 @@ class PackingProgram(PoseProgram):
                 self.index = -1
                 return
             self.hand = stock.hand
+            self._pickup_opening = stock.pickup_opening
             self.home = KeypointPoses(actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]])
             self.stages = _stages(self.feedback.site, self.policy, stock, actual)
             self.index = -1
