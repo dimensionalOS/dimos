@@ -302,7 +302,7 @@ class G1PackingSensors(TfModule):
     async def handle_packing_capture(self, msg: String) -> None:
         """Process one stamped RGB-D pair per request, independently of the odometry loop."""
         phase, lens, survey = msg.data, self._lens, self._feedback.survey
-        if phase not in ("start", "hold", "retract", "carry", "place", "rest"):
+        if phase not in ("start", "hold", "retract", "carry", "center", "place", "rest"):
             return
         self._phase = phase
         if not (survey and survey.result and lens):

@@ -49,7 +49,7 @@ class PackingActions:
 
     @property
     def repositioned(self) -> PackingProgram | None:
-        """A walk takeover before reaching leaves no grasp to unwind.
+        """Reobserve after a walk takeover or a completed return to the current stance.
 
         Keep the original cancelled receipt visible to the caller. A separate
         request with new views and empty hands must start the next attempt.
@@ -60,6 +60,14 @@ class PackingActions:
         program = run.program
         if program.approaching:
             return program
+        if (
+            self.home
+            and self.home.state == "completed"
+            and self.home.finished_at is not None
+            and run.finished_at is not None
+            and self.home.finished_at > run.finished_at
+        ):
+            return program
         if run.reason == "Operator selected walk" and program.phase in ("prepare", "raise"):
             return program
         return None
@@ -68,9 +76,10 @@ class PackingActions:
         if self.repositioned:
             self.feedback.require_empty(now)
             assert self.execution is not None and self.execution.finished_at is not None
-            return PackingApproach.plan(
-                self.feedback, now, loading, actual, after=self.execution.finished_at
-            )
+            after = self.execution.finished_at
+            if self.home and self.home.state == "completed" and self.home.finished_at is not None:
+                after = max(after, self.home.finished_at)
+            return PackingApproach.plan(self.feedback, now, loading, actual, after=after)
         return PackingApproach.plan(self.feedback, now, loading, actual)
 
     @property
@@ -84,7 +93,9 @@ class PackingActions:
     @property
     def interrupted_pickup(self) -> PackingProgram | None:
         program = self.stopped
-        return program if isinstance(program, PackingProgram) and program.before_lift else None
+        if isinstance(program, PackingProgram) and program.before_lift and not self.repositioned:
+            return program
+        return None
 
     @property
     def current(self) -> ActionResult | None:
@@ -234,7 +245,10 @@ class PackingActions:
         run = self.execution
         if isinstance(stopped := self.stopped, PackingRecovery):
             return stopped.retry(now, actual)
-        if self.interrupted_pickup:
+        # Before reaching over the worktop there is nothing to release.
+        # Stop may already have handed both arms back to the planner.
+        pickup = self.interrupted_pickup
+        if pickup and pickup.phase not in ("prepare", "raise"):
             recover = Action(verb="recover", target=self.feedback.site.roles.source)
             program = self.prepare(recover, now, actual)
             assert isinstance(program, PackingRecovery)

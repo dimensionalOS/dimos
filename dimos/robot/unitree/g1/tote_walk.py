@@ -473,8 +473,13 @@ class OpposingTables(BaseModel):
         return self
 
     @property
+    def walking_seconds(self) -> float:
+        """End of the final step, before the double-support hold."""
+        return _PREPARE_S + self.steps * self.step_seconds
+
+    @property
     def duration(self) -> float:
-        seconds = _PREPARE_S + self.steps * self.step_seconds + _SETTLE_S
+        seconds = self.walking_seconds + _SETTLE_S
         return round(seconds * CONTROL_RATE) / CONTROL_RATE
 
     def reference(self, start: KeypointPoses, goal_xy: FloatArray) -> FivePointTrajectory:

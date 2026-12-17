@@ -39,6 +39,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.localize.pump_bottles import (
+    MAX_BOTTLE_WIDTH_M,
     XY,
     PumpInventory,
     RimClearance,
@@ -67,6 +68,9 @@ _STROKE_M = 0.154
 # Outer edge of the Dex1-1 collision mesh in finger coordinates. Include
 # both prismatic travel and finger thickness when clearing a rim.
 _DEX = Dex1Calibration()
+# Inner gripping face in finger coordinates. Use the same stock as the
+# optical fit. The original upper bound (3.25 radians) admitted only 57 mm.
+_BOTTLE_SHAFT_MAX = _DEX.motor_position(MAX_BOTTLE_WIDTH_M / 2 - 0.0229)
 _OPEN_PAD_M = 0.03894 + _DEX.finger_position(_DEX.command_open_rad)
 # Wrist to fingertip along the Dex1-1 axis, mount plus collision mesh.
 _HAND_LENGTH_M = 0.0415 + 0.14326
@@ -220,12 +224,32 @@ class PackingCandidate(BaseModel):
     hypothesis: str = Field(min_length=1, max_length=512)
     walk: OpposingTables
     support: Literal["tracker", "gravity"] = "tracker"
+    insertion_bias_m: XY = (0.0, 0.0)
+    bottle_lean_deg: float = 0.0
+    bottle_lift_m: float = 0.19
+    lower_s: float = Field(default=1.8, gt=0)
     bottle_pitch_deg: float = Field(default=35, ge=28, le=45)
     bottle_offset_m: float = Field(default=0.019, ge=0, le=0.027)
-    pinch_yaw_deg: float = Field(default=20, ge=12, le=30)
-    pinch_roll_deg: float = Field(default=20, ge=12, le=30)
+    tote_lean_deg: float = 6.0
+    lift_inset_m: float = 0.045
+    upright_deg: float = 2.0
+    pickup_roll_deg: float = 0.0
+    pickup_spread_m: float = 0.0
+    drive_preview_s: float = 0.5
+    drive_gain: float = 1.6
+    planner_height_m: float = -1.0
+    drive_smoothing_s: float = Field(default=0.0, ge=0)
+    landing_lean_deg: float = 10.0
+    level_gain: float = 0.0
+    reach_mix: float = 1.0
+    continuity_m_per_rad: float = Field(default=0.0, ge=0)
+    pinch_yaw_deg: float = Field(default=20, ge=-25, le=30)
+    pinch_roll_deg: float = Field(default=20, ge=0, le=45)
     pinch_pitch_deg: float = Field(default=45, ge=35, le=60)
     pinch_along_m: float = Field(default=0, ge=-0.018, le=0.018)
+    approach_clearance_m: float = 0.15
+    rim_opening: float = Field(default=0.58, ge=0, le=1)
+    release_opening: float = Field(default=0.58, ge=0, le=1)
     pinch_height_m: float = Field(default=0.088, ge=0.08, le=0.103)
     lift_m: float = Field(default=0.232, ge=0.18, le=0.255)
     level_deg: float = Field(default=6, ge=0, le=10)
@@ -339,8 +363,13 @@ class PackingFeedback:
 
     def require_empty(self, now: float) -> None:
         left, right = self._fresh_hands(now)
-        if any(abs(hand.effort[0]) > 0.08 for hand in (left, right)):
-            raise ValueError("Gripper under load. Check both hands before returning home")
+        # At open stroke the drive can still exert positive opening
+        # effort. Home preserves the aperture. A pinch loads it in closing.
+        for hand in left, right:
+            if hand.position[0] >= 4.8 and hand.effort[0] > 0:
+                continue
+            if abs(hand.effort[0]) > 0.08:
+                raise ValueError("Gripper under load. Check both hands before returning home")
 
     def check_pickup_return(self, now: float, phase: str, hand: int = 0) -> None:
         hands = self._fresh_hands(now)
@@ -359,7 +388,8 @@ class PackingFeedback:
             # The oblique pinch wedges over the lips at different shaft angles.
             # Both must remain blocked above the calibrated 0.5 rad empty stop.
             elif not (
-                (2.12 <= shaft <= 3.25 if bottle else 0.56 <= shaft <= 2.28) and effort <= -0.08
+                (2.12 <= shaft <= _BOTTLE_SHAFT_MAX if bottle else 0.56 <= shaft <= 2.28)
+                and effort <= -0.08
             ):
                 return False
         return True
@@ -379,10 +409,14 @@ class PackingFeedback:
         self._require_supports()
         if camera.frame_id != "survey":
             raise ValueError("Camera is not registered to the worktops")
-        bench = self.site.destination if phase in ("carry", "place", "rest") else self.site.source
+        bench = (
+            self.site.destination
+            if phase in ("carry", "center", "place", "rest")
+            else self.site.source
+        )
         depth = filter_depth(depth)
         tracker = RimTracker(lens, self.site.tote_m, [bench], depth_bias_m=depth_bias_m)
-        if phase in ("hold", "carry", "place"):
+        if phase in ("hold", "carry", "center", "place"):
             clearance = blue_rim_clearance(tracker, bench, rgb, depth, camera)
             self.gap(captured, clearance)
             return clearance
@@ -646,8 +680,10 @@ def _stages(
     frame = site.frame
     stages = []
     torso = _work_pose(site, stock)
-    lean = Rotation.from_euler("ZY", [180, 6], degrees=True)
-    ready = Rotation.from_euler("ZY", [180, 45], degrees=True)
+    lean = Rotation.from_euler(
+        "ZY", [180, 6 if stock.bottle is not None else policy.tote_lean_deg], degrees=True
+    )
+    ready = Rotation.from_euler("ZY", [180, 20], degrees=True)
 
     def add(
         name: str,
@@ -666,12 +702,15 @@ def _stages(
     # before reaching across the bench, as for the original bottle approach.
     rim_height = site.source.height + site.tote_m[2]
     if stock.bottle is not None or np.min(start.positions[4:6, 2]) < rim_height + 0.10:
-        raised = start.positions[4:6].copy()
-        raised[:, 2] = 1.121
+        # Fold out to the sides until the tips clear the worktop. A
+        # straight lift folds the elbow at the shoulder and a forward
+        # sweep clips the leading edge before the hands reach the rim.
+        raised = start.positions[0] + np.array([[-0.05, -0.30, 0.15], [-0.05, 0.30, 0.15]])
+        facing = Rotation.from_euler("ZY", [[225, 28], [135, 28]], degrees=True)
         add(
             "raise",
             raised,
-            Rotation.concatenate([ready, ready]),
+            facing,
             3.65,
             True,
             start.positions[1],
@@ -679,37 +718,31 @@ def _stages(
         )
     if stock.bottle is not None:
         # Keep the second hand clear. Grasp the square body below the collar.
-        spare = torso + np.array([-0.177, -0.24 if stock.hand else 0.24, 0.25])
+        spare = torso + np.array([-0.224, -0.245 if stock.hand else 0.245, 0.163])
         wrist = Rotation.from_euler("ZY", [180, policy.bottle_pitch_deg], degrees=True)
         reach = np.array([policy.bottle_offset_m, 0, 0.093]) - wrist.apply([_STROKE_M, 0, 0])
-        pick, slot = stock.bottle, stock.insertion
+        pick = stock.bottle
+        slot = stock.insertion + np.array([*policy.insertion_bias_m, 0.0])
         # When crossing the packed row, clear the pump tops with the whole
         # bottle. On the near side the hand can approach along the open pocket.
-        height_m = 0.27 if stock.hand else 0.19
+        height_m = 0.27 if stock.hand else policy.bottle_lift_m
         for key, base, height, duration, opened in (
-            ("over", pick, 0.15, 2.4, True),
-            ("lower", pick, 0, 1.8, True),
+            ("over", pick, 0.100, 2.4, True),
+            ("lower", pick, 0, policy.lower_s, True),
             ("close", pick, 0, 1.95, False),
             ("lift", pick, height_m, 2, False),
             ("move", slot, height_m, 2.2, False),
             ("set", slot, 0.027, 1.9, False),
             ("release", slot, 0.027, 1.5, True),
-            (
-                "clear" if stock.hand else "retract",
-                slot,
-                height_m if stock.hand else 0.17,
-                1.6,
-                True,
-            ),
+            ("clear", slot, height_m if stock.hand else 0.17, 1.6, True),
         ):
             hands = np.array([base + reach + np.array([0, 0, height]), spare])
             order = [stock.hand, 1 - stock.hand]
             add(key, hands[order], Rotation.concatenate([wrist, ready])[order], duration, opened)
-        if stock.hand:
-            # The right forearm crosses the camera's view of the newly
-            # seated pump. Withdraw above the rim before counting again.
-            parked = torso + np.array([[-0.177, -0.24, 0.25], [-0.147, 0.24, 0.35]])
-            add("retract", parked, Rotation.concatenate([ready, ready]), 2.8, True)
+        # Either wrist can occlude the adjacent pump in the head
+        # camera. Park both hands outside the rim before recounting.
+        parked = torso + np.array([[-0.202, -0.293, 0.149], [-0.202, 0.293, 0.149]])
+        add("retract", parked, Rotation.concatenate([ready, ready]), 2.8, True)
     else:
         # Oblique opposing pinches leave room for the narrow lip between the pads.
         wrists = Rotation.from_euler(
@@ -726,7 +759,7 @@ def _stages(
             np.array([[policy.pinch_along_m, s * half, policy.pinch_height_m] for s in (-1, 1)])
         )
         grip -= wrists.apply([_STROKE_M, 0, 0])
-        add("tote_over", grip + np.array([0, 0, 0.15]), wrists, 2.6, True)
+        add("tote_over", grip + np.array([0, 0, policy.approach_clearance_m]), wrists, 2.6, True)
         add("tote_lower", grip, wrists, 1.7, True)
         add("tote_close", grip, wrists, 1.35, False)
         high = grip + np.array([0, 0, policy.lift_m])
@@ -735,6 +768,7 @@ def _stages(
             ("tote_lift", 2.5, False),
             ("hold", 0.6, False),
             ("carry", policy.walk.duration, False),
+            ("center", 1.65, False),
             ("place", 2.2, False),
             ("tote_release", 1.8, True),
             ("withdraw", 1.9, True),
@@ -750,10 +784,11 @@ _CORRECTIONS = {
     "lift": 1,
     "move": 1,
     "set": 1,
+    # Register both wrists *before* a finger can get caught on the lip.
     "tote_over": 1,
     "tote_lower": 2,
 }
-_PLACING = ("place", "tote_release", "withdraw", "rest")
+_PLACING = ("center", "place", "tote_release", "withdraw", "rest")
 
 
 class PackingProgram(PoseProgram):
@@ -785,6 +820,7 @@ class PackingProgram(PoseProgram):
         self._missing_since: float | None = None
         self._feet: PlantedFeet | None = None
         self._arrival: KeypointPoses | None = None
+        self._landing = np.zeros(2)
         self._placement = np.zeros(2)
         self._descent = self.policy.descent_m
         self._gait = policy.walk
@@ -794,13 +830,17 @@ class PackingProgram(PoseProgram):
     def openings(self) -> tuple[float, float]:
         if self.loading:
             return (1.0, self.opening) if self.hand else (self.opening, 1.0)
-        # On release return to the same clearance used to enter the rim.
-        return (0.58, 0.58) if self.opening else (0.0, 0.0)
+        # Once the bin rests on a table the pads only need to clear
+        # its lip. A wide opening can sweep the adjacent pumps on withdrawal.
+        if not self.opening:
+            return 0.0, 0.0
+        gap = self.policy.release_opening if self.phase in _PLACING else self.policy.rim_opening
+        return gap, gap
 
     @property
     def needs_camera(self) -> bool:
         """Request observations near stopped targets, away from the fast servo loop."""
-        return self.phase in ("align", "retract", "hold", "carry", "place", "rest") and (
+        return self.phase in ("align", "retract", "hold", "carry", "center", "place", "rest") and (
             self.reference_end - self._previous_time <= 0.45
         )
 
@@ -841,7 +881,16 @@ class PackingProgram(PoseProgram):
             raise ValueError("Grasp left the observed pickup. Use Restart Stack to reset the scene")
 
     def _grip(self, now: float) -> None:
-        if self.phase not in ("lift", "move", "set", "tote_lift", "hold", "carry", "place"):
+        if self.phase not in (
+            "lift",
+            "move",
+            "set",
+            "tote_lift",
+            "hold",
+            "carry",
+            "center",
+            "place",
+        ):
             return
         if self.feedback.held(now, hand=self.hand, bottle=self.loading):
             self._missing_since = None
@@ -897,12 +946,19 @@ class PackingProgram(PoseProgram):
             if self.phase in ("retract", "rest"):
                 self.feedback.stock(now, "loaded" if self.loading else "delivered")
                 self.verified = True
-        elif self.phase in ("hold", "carry", "place"):
+        elif self.phase in ("hold", "carry", "center", "place"):
             center, gap = self.feedback.clearance(now)
             site = self.feedback.site
             if self.phase == "hold":
                 if not 0.08 <= gap <= 0.20:
                     raise ValueError("Tote did not clear the source")
+                # Use the observed lever arm of the loaded tote about the
+                # stance. After the half turn its horizontal offset reverses.
+                feet = site.frame.task(self.last_pose).positions[2:4, :2].mean(axis=0)
+                nominal = np.array([-0.47, 0.0])
+                self._landing = (
+                    site.goal_xy_m + nominal + self.policy.reach_mix * (center - feet - nominal)
+                )
                 # Preserve the measured clearance over the higher worktop.
                 # Apply the correction during the turn, before the final stride.
                 gait = self.policy.walk
@@ -912,10 +968,16 @@ class PackingProgram(PoseProgram):
                 )
                 return
             residual = site.goal_xy_m - center
-            if self.phase == "carry":
+            if self.phase in ("carry", "center"):
                 if not 0.025 <= gap <= 0.16 or np.linalg.norm(residual) > 0.095:
                     raise ValueError("Tote is outside the visual set-down range")
-                self._placement = self.policy.landing_gain * residual + self.policy.landing_bias_m
+                # Translate and change the lean above the destination first.
+                # Measure the rim again from that stance before descending.
+                self._placement = self.policy.landing_gain * residual
+                if self.phase == "carry":
+                    self._descent = 0.0
+                    return
+                self._placement += self.policy.landing_bias_m
                 # A lighter load rides higher in the same pinch. Use the actual rim
                 # height on arrival to take out that difference before release.
                 self._descent = min(
@@ -948,8 +1010,7 @@ class PackingProgram(PoseProgram):
 
     def _cross(self, previous: KeypointPoses, target: KeypointPoses) -> ReferenceUpdate:
         site = self.feedback.site
-        # The target stance is measured from the surveyed receiving edge, not the robot's root.
-        stance = np.array([*site.goal_xy_m, 0.0]) - np.array([0.47, 0, 0])
+        stance = np.array([*self._landing, 0.0])
         landing = site.frame.rotation.inv().apply(stance - site.frame.origin)[:2]
         target.positions[2, :2] = landing
         gait = self._gait
@@ -964,13 +1025,17 @@ class PackingProgram(PoseProgram):
         )
         return ReferenceUpdate(target, gait.duration, walk=gait)
 
+    @property
+    def placement_shift(self) -> FloatArray:
+        """Displacement from the observed arrival rim to its landing, in odometry."""
+        return np.array([-self._placement[0], -self._placement[1], -self._descent])
+
     def _place(self, stage: PoseStage) -> ReferenceUpdate:
         if self._feet is None or self._arrival is None:
             raise ValueError("No arrival stance for set-down")
         pos = self._arrival.positions.copy()
         # The survey and odometry frames differ by a half turn.
-        pos[:2, :2] -= self._placement
-        pos[:2, 2] -= self._descent
+        pos[:2] += self.placement_shift
         if stage.name in ("withdraw", "rest"):
             pos[:2, 2] += 0.179
         self._target = KeypointPoses(pos, self._arrival.orientations.copy())
@@ -1013,7 +1078,7 @@ class PackingProgram(PoseProgram):
         if stage.name in _PLACING:
             return self._place(stage)
         previous = self._target
-        if stage.name == "retract" and self.loading and self.hand:
+        if stage.name == "retract" and self.loading:
             self._translation[:] = 0
             self._rotation = Rotation.identity(3)
         self._target = _poses(
@@ -1125,7 +1190,10 @@ class PackingRecovery(PoseProgram):
             # orientation. Never sweep across the bottle with partly closed fingers.
             high = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
             hand = pickup.hand
-            high.positions[hand, 2] = max(high.positions[hand, 2], over.target.positions[hand, 2])
+            # Retreat past the dispenser even with a shallow pregrasp.
+            high.positions[hand, 2] = max(
+                high.positions[hand, 2] + 0.15, over.target.positions[hand, 2]
+            )
             stages.append(PoseStage("clear", high, 1.95, 1.0))
         if pickup.phase not in ("prepare", "raise"):
             stages.append(PoseStage("withdraw", raised.target, 2.85, 1.0))

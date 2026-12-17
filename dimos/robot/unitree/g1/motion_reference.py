@@ -172,6 +172,7 @@ class MotionWristRetargeter:
         *,
         dt: float = 0.02,
         max_velocity: float = 2.0,
+        continuity_m_per_rad: float = 0.0,
     ) -> NDArray[np.float64]:
         """Return DDS-order joint references; root/leg motion remains prescribed.
 
@@ -211,7 +212,11 @@ class MotionWristRetargeter:
         # Position/orientation units are explicit: 0.2 m/rad for wrists, a softer
         # torso prior. The learned root and leg references are not optimization DOFs.
         weights = np.array([1, 1, 1, 0.2, 0.2, 0.2] * 2 + [0.25] * 3 + [0.1] * 3)
-        damping = 1e-4 * np.eye(len(upper))
+        # Damping regularizes the Newton step. A separate motion cost
+        # keeps a redundant arm near the last *published* posture when
+        # several joint configurations reach the same wrist poses.
+        continuity = continuity_m_per_rad**2
+        damping = (1e-4 + continuity) * np.eye(len(upper))
         for _ in range(12):
             pin.computeJointJacobians(self.model, self.data, q)
             pin.updateFramePlacements(self.model, self.data)
@@ -230,7 +235,8 @@ class MotionWristRetargeter:
                     )
                 error = np.concatenate(errors) * weights
                 jacobian = np.vstack(jacobians) * weights[:, None]
-                update = -np.linalg.solve(jacobian.T @ jacobian + damping, jacobian.T @ error)
+                gradient = jacobian.T @ error + continuity * (q[upper] - previous[12:])
+                update = -np.linalg.solve(jacobian.T @ jacobian + damping, gradient)
                 if not np.isfinite(update).all():
                     raise FloatingPointError("Non-finite wrist update")
             except (FloatingPointError, np.linalg.LinAlgError):

@@ -689,7 +689,11 @@ def test_delivery_from_home_first_clears_the_rim_and_keeps_the_normal_approach()
     assert normal.stages[0].name == "tote_over"
     first = after_home.stages[0]
     assert first.name == "raise" and first.opening
-    np.testing.assert_allclose(first.target.positions[:2, :2], lowered.positions[4:6, :2])
+    # A vertical lift folds the elbow against the shoulder. Sweep out to
+    # either side and keep the open fingers on the aisle side of the bench.
+    np.testing.assert_allclose(
+        first.target.positions[:2, :2] - lowered.positions[0, :2], [[0.05, 0.30], [0.05, -0.30]]
+    )
     assert np.min(first.target.positions[:2, 2]) > SITE.source.height + SITE.tote_m[2]
     for stage, original in zip(after_home.stages[1:], normal.stages, strict=True):
         assert (stage.duration, stage.opening) == (original.duration, original.opening)
@@ -997,3 +1001,39 @@ def test_unconfirmed_landing_surface_blocks_before_bottle_pickup(bad: str, reaso
     assert feedback.site == SITE
     with pytest.raises(ValueError, match=reason):
         feedback.stock(1.0, "ready")
+
+
+def test_square_body_width_and_closing_load_must_agree() -> None:
+    feedback = PackingFeedback(SITE)
+    for i, (shaft, effort, held) in enumerate(
+        [(2.64, -0.31, True), (3.85, -0.31, True), (3.85, 0.0, False), (5.4, -0.31, False)]
+    ):
+        now = 12.0 + i * 0.02
+        feedback.hands(now, motor(now, "left", shaft, effort), motor(now, "right", 5.4, 0))
+        assert feedback.held(now, bottle=True) is held
+
+
+def test_home_during_raise_uses_current_stance_after_planner_resumes() -> None:
+    owner, _ = _interrupted_pickup("raise")
+    pose = standing()
+    pose.positions[4:, 0] += 0.12
+    # Positive effort against the outside of an open finger is not a pinch.
+    owner.feedback.hands(20.10, motor(20.10, "left", 5.38, 0.107), motor(20.10, "right", 5.4, 0))
+    program = owner.prepare_home(20.11, pose, pose, standing(), 0.25, 1.0)
+    assert isinstance(program, ArmHome) and not program.controls_grippers
+    run = ProgramExecution(program, "workspace", 20.11, owner.digest)
+    owner.start_home(run)
+    assert run.advance(20.12, pose) is not None
+    run.state = "completed"
+    run.finished_at = 20.25
+    assert owner.interrupted_pickup is None
+    assert owner.repositioned
+    _hands(owner.feedback, 20.26)
+    with pytest.raises(ValueError, match="views"):
+        owner.prepare(LOAD, 20.27, standing())
+    for stamp in (20.32, 20.44):
+        owner.feedback.count(stamp, observed(stamp))
+    _hands(owner.feedback, 20.45)
+    context = owner.context(20.46, None, standing())
+    assert context.state == "ready"
+    context.resolve(LOAD, context.revision)
