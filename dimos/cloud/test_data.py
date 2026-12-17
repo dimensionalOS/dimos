@@ -514,6 +514,23 @@ def test_blueprint_recorded_from_run_dir(env: tuple[CloudData, FakeTransport, Pa
     assert "blueprint" not in t.uploads[plain["upload_id"]]["manifest"]
 
 
+def test_collection_schema_beside_recording_rides_in_manifest(
+    env: tuple[CloudData, FakeTransport, Path],
+) -> None:
+    cloud, t, db = env
+    run = db.parent / "collection"
+    run.mkdir()
+    schema = {"name": "dual-openyam-quest", "payload": "recording.mcap"}
+    (run / "schema.json").write_text(json.dumps(schema))
+    r = cloud.upload(recording(run))
+    manifest = t.uploads[r["upload_id"]]["manifest"]
+    assert manifest["schema"] == schema
+    assert manifest["format"] == "mcap"
+    assert manifest["streams"][0]["name"] == "/lidar"
+    plain = t.uploads[cloud.upload(db)["upload_id"]]["manifest"]
+    assert "schema" not in plain and "format" not in plain
+
+
 def test_kind_inferred_from_file(env: tuple[CloudData, FakeTransport, Path]) -> None:
     cloud, t, db = env
     blob = db.parent / "flight.bin"

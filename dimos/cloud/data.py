@@ -189,6 +189,8 @@ class MultipartBackend:
             is_recording = path.suffix == ".mcap" or manifest is not None
             if bp := _blueprint(path):
                 manifest = dict(manifest or {}, blueprint=bp)
+            if is_recording and (schema := _schema(path)):
+                manifest = dict(manifest or {}, **schema)
             # A file already carrying the codec's suffix uploads as-is; it must not be
             # stamped, or pull would decompress bytes we never compressed.
             compress = bool(self.codec_id) and path.suffix != codecs.suffix(self.codec_id)
@@ -599,6 +601,17 @@ def _tag(row: dict[str, Any]) -> str:
 def _blueprint(path: Path) -> str | None:
     """Run dirs are named after their run ID (generate_run_id)."""
     return blueprint_from_run_id(path.parent.name)
+
+
+def _schema(recording: Path) -> dict[str, Any]:
+    try:
+        schema = json.loads((recording.parent / "schema.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(schema, dict):
+        return {}
+    payload = Path(str(schema.get("payload") or recording.name))
+    return {"schema": schema, "format": schema.get("format") or payload.suffix.lstrip(".") or None}
 
 
 def _sha256(path: Path) -> str:
