@@ -15,22 +15,13 @@
 # This file is auto-generated. Do not edit manually.
 # Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
-all_blueprints: dict[str, str] = {
-    "habitat-nav": "dimos.simulation.habitat.blueprints:habitat_nav",
-    "habitat-raycaster": "dimos.simulation.habitat.blueprints:habitat_raycaster",
-    "habitat-teleop": "dimos.simulation.habitat.blueprints:habitat_teleop",
-    "habitat-typesafe": "dimos.simulation.habitat.blueprints:habitat_typesafe",
-    "habitat-voxel": "dimos.simulation.habitat.blueprints:habitat_voxel",
-}
+all_blueprints: dict[str, str] = {}
 
 
 all_modules: dict[str, str] = {
     "habitat-connection": "dimos.simulation.habitat.connection.HabitatConnection",
     "mujoco-arm-connection": "dimos.simulation.engines.mujoco_arm_connection.MujocoArmConnection",
-    "mujoco-g1-connection": "dimos.simulation.engines.mujoco_g1_connection.MujocoG1Connection",
     "mujoco-sim-module": "dimos.simulation.engines.mujoco_sim_module.MujocoSimModule",
-    "sim-go2-world": "dimos.simulation.go2_sim.world.SimGo2World",
-    "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
 }
 
 
