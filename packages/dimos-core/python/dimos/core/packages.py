@@ -191,8 +191,29 @@ REQUIRES: dict[str, tuple[str, ...]] = {
     "dimos-simulation": ("dimos-core", "dimos-control", "dimos-mapping"),
     "dimos-teleop": ("dimos-core", "dimos-control"),
     "dimos-imitation": ("dimos-core", "dimos-control", "dimos-manipulation"),
-    **{robot: ("dimos-core", *CAPABILITIES) for robot in ROBOTS},
-    "dimos-robots": ("dimos-core", *CAPABILITIES, "dimos-arms"),
+    # A robot requires what its driver and its default blueprints need. What only a heavier
+    # blueprint needs is optional: an agent, teleoperation, the viewer.
+    "dimos-drone": ("dimos-core", "dimos-web"),  # core starts the web dashboard of drone-basic
+    "dimos-unitree": (
+        "dimos-core",
+        "dimos-control",
+        "dimos-hardware",
+        "dimos-mapping",
+        "dimos-navigation",
+        "dimos-perception",
+        "dimos-simulation",
+    ),
+    "dimos-arms": ("dimos-core", "dimos-control", "dimos-manipulation"),
+    "dimos-robots": (
+        "dimos-core",
+        "dimos-arms",
+        "dimos-control",
+        "dimos-hardware",
+        "dimos-mapping",
+        "dimos-navigation",
+        "dimos-orchestration",
+        "dimos-simulation",
+    ),
     "app": ("dimos-core", *CAPABILITIES, *ROBOTS),
 }
 
