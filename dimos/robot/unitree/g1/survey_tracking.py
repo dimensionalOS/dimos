@@ -20,7 +20,7 @@ pelvis motions matter both when pointing the scan and when measuring speed.
 Only synchronized measurements enter the fit. There is no simulator pose input.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -169,6 +169,16 @@ class SurveyOdometry:
             seed = origin + (previous_feet[support] - feet[support]) + offset
         # The four beams arrive interleaved. At 25 Hz keep half the 8000 rays.
         fix = self._survey.locate(sensor.apply(cloud[::2]), seed)
+        if self._previous is not None:
+            # With planted feet a changing arm silhouette can move an ICP
+            # solution more than the robot. Weight absolute XY corrections
+            # by distance travelled in units of one stance width. This is
+            # independent of scan rate. Use the floor fit for height.
+            stride = (feet[1] - feet[0]) - (previous_feet[1] - previous_feet[0])
+            gain = -np.expm1(-np.linalg.norm(stride) / np.linalg.norm(feet[1] - feet[0]))
+            position = fix.position.copy()
+            position[:2] = seed[:2] + gain * (position[:2] - seed[:2])
+            fix = replace(fix, position=position)
         pelvis = fix.position - offset
         if self._previous:
             dt = stamp - self._previous[0]
