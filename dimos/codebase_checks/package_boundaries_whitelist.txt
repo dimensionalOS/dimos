@@ -116,8 +116,6 @@ dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.open
 dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.openyam.blueprints.teleop
 dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.seeed_b601_dm.blueprints.basic
 dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.xarm.config
-dimos/mapping/occupancy/test_path_mask.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
-dimos/mapping/occupancy/test_path_resampling.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
 dimos/simulation/engines/test_mujoco_arm_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.unitree.g1.config
