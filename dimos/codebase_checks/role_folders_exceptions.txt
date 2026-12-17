@@ -85,7 +85,6 @@ dimos/manipulation/pick_and_place_module.py
 dimos/mapping/costmapper.py
 dimos/mapping/dim_slam/demo_dim_slam_realsense.py
 dimos/mapping/dim_slam/dim_slam.py
-dimos/mapping/experimental/blueprints.py
 dimos/mapping/experimental/mesh.py
 dimos/mapping/odometry_hist.py
 dimos/mapping/osm/demo_osm.py
