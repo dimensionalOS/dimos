@@ -1,5 +1,7 @@
 # Unitree G1
 
+To try the Unitree G1 without hardware, [choose the MuJoCo blueprint for your dimOS version](/docs/quickstart.md#simulation-mujoco). The steps below are for a physical G1 EDU.
+
 ## Requirements
 
 - Unitree G1 EDU (need SDK/SSH access)
@@ -71,7 +73,9 @@ Note: this button combination may vary based on the model of the G1
    - The robot will be super stiff now. Manually pick it up into a standing position and hold it there.
    - Press **R2 + A** (will attempt to self-balance)
 
-## 4. Start G1 teleoperation
+<a id="4-start-g1-teleoperation"></a>
+
+## 4. Arm teleoperation with a Quest headset
 
 The robot must already be standing and balancing in sport mode. Use a clear,
 level work area, keep the Unitree remote and emergency stop reachable, and use

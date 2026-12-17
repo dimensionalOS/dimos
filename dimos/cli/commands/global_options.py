@@ -20,10 +20,16 @@ import inspect
 import types
 from typing import get_args, get_origin
 
-from pydantic import ValidationError
+from pydantic import AliasChoices, ValidationError
 import typer
 
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.run_registry import adopt_workspace_pinned_domain
+
+# Subcommands that launch a stack or inspect static config rather than attaching to a running one.
+_NON_CLIENT_SUBCOMMANDS = frozenset(
+    {"run", "show-config", "host", "list", "docs", "graph", "cache", "login", "logout", "whoami"}
+)
 
 
 def create_dynamic_callback():  # type: ignore[no-untyped-def]
@@ -55,8 +61,14 @@ def create_dynamic_callback():  # type: ignore[no-untyped-def]
         else:
             actual_type = field_type
 
-        # Convert field name from snake_case to kebab-case for CLI
+        # Convert field name from snake_case to kebab-case for CLI, and expose
+        # any lowercase field-name aliases (e.g. --zenoh-domain for domain_id).
         cli_option_name = field_name.replace("_", "-")
+        cli_option_names = [f"--{cli_option_name}"]
+        if isinstance(field_info.validation_alias, AliasChoices):
+            for choice in field_info.validation_alias.choices:
+                if isinstance(choice, str) and choice.islower() and choice != field_name:
+                    cli_option_names.append(f"--{choice.replace('_', '-')}")
         help_text = field_info.description or f"Override {field_name} in GlobalConfig"
 
         # Special handling for boolean fields
@@ -79,7 +91,7 @@ def create_dynamic_callback():  # type: ignore[no-untyped-def]
                 inspect.Parameter.KEYWORD_ONLY,
                 default=typer.Option(
                     None,  # None means use the model's default if not provided
-                    f"--{cli_option_name}",
+                    *cli_option_names,
                     help=help_text,
                 ),
                 annotation=actual_type | None,
@@ -96,6 +108,8 @@ def create_dynamic_callback():  # type: ignore[no-untyped-def]
             global_config.update(**overrides)
         except ValidationError as error:
             raise typer.BadParameter(error.errors()[0]["msg"]) from error
+        if "domain_id" not in overrides and ctx.invoked_subcommand not in _NON_CLIENT_SUBCOMMANDS:
+            adopt_workspace_pinned_domain(global_config)
 
     callback.__signature__ = inspect.Signature(params)  # type: ignore[attr-defined]
 

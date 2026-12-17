@@ -586,7 +586,7 @@ class ModuleC(Module):
 
 ## Defining skills
 
-Skills are methods on a `Module` decorated with `@skill`. The agent automatically discovers all skills from launched modules at startup.
+Skills are methods on a `Module` decorated with `@skill`. To [expose them as MCP tools](/docs/usage/cli.md#dimos-mcp), include `McpServer.blueprint()` alongside the module. External clients can call the tools without `Agent.blueprint()`, which adds the built-in LLM agent.
 
 ```python session=blueprint-ex4
 from dimos.core.core import rpc

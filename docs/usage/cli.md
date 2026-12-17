@@ -234,13 +234,17 @@ directly from Python have no run-registry metadata and are shown as
 
 ### `dimos status`
 
-Show the running dimOS instance.
+Show the running dimOS instance for the active domain, or all running instances.
 
 ```bash
-dimos status
+dimos status [--all]
 ```
 
-Reads the run registry, verifies the PID is alive, and displays the run ID, PID, blueprint name, uptime, and log path. If the stack provides an MCP server, its full endpoint URL is also shown.
+| Option | Description |
+|--------|-------------|
+| `--all`, `-a` | Show all running dimOS instances across all domains |
+
+Reads the run registry, verifies each PID is alive, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown.
 
 ### `dimos stop`
 
@@ -296,8 +300,9 @@ dimos log --json | jq .event # raw JSONL, extract events
 dimos log -r 20260306-143022-a3f1-unitree-go2  # specific run
 ```
 
-`dimos log` shows the running instance. When nothing is running it shows the most recently started run,
-so the log of a stopped run or of a failed start can still be read.
+`dimos log` shows the live run in the selected domain. If there is no match, it searches the
+log directory for stopped runs and failed starts across all domains and shows the one with
+the latest start time. Use `--run` to select a specific run.
 
 All processes (main + workers) write to the same `main.jsonl`. Filter by module:
 
@@ -399,21 +404,23 @@ A successful send confirms publication, not that an agent received or processed 
 
 Interact with the running MCP server. **Requires a blueprint that includes `McpServer`**, for example `unitree-go2-agentic`. The MCP server runs at `http://localhost:9990/mcp` by default (`--mcpserver.port` / `--mcpserver.host` after the blueprint name to override; `dimos mcp` and an `Agent` in the blueprint find the endpoint themselves).
 
-To add MCP to a blueprint, include both `McpServer` (exposes skills as HTTP tools) and `Agent.blueprint()` (LLM agent that fetches tools from the server):
+To expose a module's [skills](/docs/capabilities/agents/index.md#skills) to an external MCP client, put the module and `McpServer` in the same blueprint. If you also want the built-in LLM agent, import `Agent` from `dimos.agents.agent` and add `Agent.blueprint()`.
+
+The `demo-mcp-stress-test` blueprint pairs a module with the server:
 
 ```python
-from dimos.agents.agent import Agent
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.demos.stress_test_module import StressTestModule
 
-# Example wiring (replace # -ed with your stack and skill):
-my_mcp_blueprint = autoconnect(
-    # my_robot_stack,
+demo_mcp_stress_test = autoconnect(
+    StressTestModule.blueprint(),
     McpServer.blueprint(),
-    Agent.blueprint(),
-    # my_skill_containers,
 )
 ```
+
+Run `dimos run demo-mcp-stress-test` in one terminal. In another, `dimos mcp call echo --arg message=hello` prints `hello`. See the [Python client example](/docs/capabilities/agents/index.md#mcp) for the same call.
+Running `dimos run mcp-server` alone does not load `StressTestModule` or its `echo` tool.
 
 #### `dimos mcp list-tools`
 

@@ -45,6 +45,7 @@ README = REPO_ROOT / "README.md"
 README_ASSETS = REPO_ROOT / "assets" / "readme"
 
 GITHUB_BLOB = "https://github.com/dimensionalOS/dimos/blob/main"
+GITHUB_TREE = "https://github.com/dimensionalOS/dimos/tree/main"
 
 _FENCE = re.compile(r"^(?P<indent>[ \t]*)(?P<ticks>```+|~~~+)(?P<info>[^\n]*)$")
 _LINK = re.compile(r"\]\((?P<target>/[^)\s]+)(?P<title>\s+\"[^\"]*\")?\)")
@@ -122,8 +123,10 @@ def _source_url(target: str) -> str:
     # on_files ships the readme assets, so the site serves them itself.
     if path.parts[:2] == ("assets", "readme"):
         return target
-    if (REPO_ROOT / path).exists():
-        return f"{GITHUB_BLOB}/{target.removeprefix('/')}"
+    source = REPO_ROOT / path
+    if source.exists():
+        base = GITHUB_TREE if source.is_dir() else GITHUB_BLOB
+        return f"{base}/{target.removeprefix('/')}"
     return target
 
 

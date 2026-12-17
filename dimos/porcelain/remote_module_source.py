@@ -22,8 +22,10 @@ from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleDescriptor
+from dimos.core.global_config import global_config
 from dimos.core.introspection.module.info import StreamDescriptor
 from dimos.core.rpc_client import RPCClient
+from dimos.core.run_registry import adopt_workspace_pinned_domain
 from dimos.core.stream import RemoteOut
 from dimos.core.transport import WebRTCAudioTransport, WebRTCTransport, WebRTCVideoTransport
 from dimos.porcelain.module_handle import ModuleHandle, RemoteModuleProxy
@@ -53,6 +55,7 @@ class RemoteModuleSource(ModuleSource):
         self._lock = threading.RLock()
         self._closed = False
 
+        adopt_workspace_pinned_domain(global_config)
         try:
             self._coord = CoordinatorRPC.connect(timeout=timeout)
         except TimeoutError:

@@ -461,11 +461,13 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
     }
 
 
-def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
+@pytest.mark.parametrize(("domain", "prefix"), [("", "dimos"), ("lab", "dimos-domains/lab")])
+def test_zenoh_rpcs_are_served_at_a_key(monkeypatch, domain: str, prefix: str) -> None:
+    monkeypatch.setattr(native_module_mod.global_config, "domain_id", domain)
     rpc = _launch(monkeypatch, "zenoh", StubRpcModule, instance_name="gain")["rpc"]
     assert rpc["calls"]["set_gain"] == {
         "name": "gain/set_gain",
-        "key": "dimos/rpc/gain/set_gain",
+        "key": f"{prefix}/rpc/gain/set_gain",
         "error_encoding": "dimos/rpc-exception",
     }
 

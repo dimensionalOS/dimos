@@ -361,7 +361,13 @@ pub fn plan_once(
         plan_ms = ms_since(started),
         "path planned"
     );
-    msg::build_path(&states, &ts, t0, &config.world_frame, ground.z)
+    let mut path = msg::build_path(&states, &ts, t0, &config.world_frame, ground.z);
+    // The plan's end heading is only the way it arrives, not one the goal asked for. A
+    // one-pose plan is a hold and keeps the body's heading.
+    if heading.is_none() && path.poses.len() > 1 {
+        msg::drop_end_heading(&mut path);
+    }
+    path
 }
 
 /// Owns the replan cadence and the publishing, off the dispatch loop.
@@ -788,6 +794,43 @@ mod tests {
         assert!(produced.poses.len() > 1);
         let yaw = msg::heading_of(&produced).expect("a heading");
         assert!((yaw - FRAC_PI_2).abs() < 1e-9, "yaw={yaw}");
+    }
+
+    #[test]
+    fn a_position_goal_ends_the_published_path_without_a_heading() {
+        let cfg = config();
+        let produced = plan_once(
+            &cfg,
+            &fixture(),
+            model(&cfg).as_ref(),
+            &[],
+            (0.0, 0.0, 0.0),
+            &[[3.0, 0.0]],
+            None,
+            &Plane::flat(0.0),
+            None,
+        );
+        assert!(produced.poses.len() > 1);
+        assert_eq!(msg::heading_of(&produced), None);
+    }
+
+    #[test]
+    fn a_one_pose_plan_for_a_position_goal_keeps_the_bodys_heading() {
+        // the body already stands in the goal's cell, so the plan is a hold
+        let cfg = config();
+        let produced = plan_once(
+            &cfg,
+            &fixture(),
+            model(&cfg).as_ref(),
+            &[],
+            (2.97, 0.02, 1.0),
+            &[[3.0, 0.0]],
+            None,
+            &Plane::flat(0.0),
+            None,
+        );
+        assert_eq!(produced.poses.len(), 1);
+        assert!(msg::heading_of(&produced).is_some());
     }
 
     #[test]

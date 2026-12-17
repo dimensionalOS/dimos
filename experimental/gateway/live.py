@@ -95,17 +95,68 @@ def run_transport(entry: RunEntry) -> str | None:
     return environment.get("DIMOS_TRANSPORT")
 
 
+def _last_flag_value(argv: list[str], flags: tuple[str, ...]) -> str | None:
+    """The last `--flag=value` or `--flag value` for any flag in *flags*."""
+    found = None
+    for index, arg in enumerate(argv):
+        for flag in flags:
+            if arg.startswith(flag + "="):
+                found = arg.partition("=")[2]
+                break
+            if arg == flag and index + 1 < len(argv):
+                found = argv[index + 1]
+                break
+    return found
+
+
+def run_domain_id(entry: RunEntry) -> str | None:
+    """The domain ID a run uses: its registry entry, overrides, CLI flags, launch, env, or cwd."""
+    from dimos.core.domain_id import default_domain_id
+    from experimental.gateway.launches import current_launch
+
+    if entry.domain_id is not None:
+        return str(entry.domain_id)
+    for key in ("domain_id", "zenoh_domain"):
+        if key in entry.config_overrides and entry.config_overrides[key] is not None:
+            return str(entry.config_overrides[key])
+    domain = _last_flag_value(list(entry.original_argv), ("--domain-id", "--zenoh-domain"))
+    if domain is not None:
+        return domain
+    launch = current_launch() or {}
+    if int(launch.get("pid") or -1) == entry.pid:
+        launch_global = launch.get("config", {}).get("global", {})
+        for key in ("domain_id", "zenoh_domain"):
+            if key in launch_global and launch_global[key] is not None:
+                return str(launch_global[key])
+    try:
+        process = psutil.Process(entry.pid)
+        environment: dict[str, str] = process.environ()
+        for env_key in ("DIMOS_DOMAIN_ID", "DOMAIN_ID", "ZENOH_DOMAIN"):
+            if env_key in environment:
+                return environment[env_key]
+        cwd = entry.cwd or process.cwd()
+        return default_domain_id(cwd)
+    except psutil.Error:
+        if entry.cwd:
+            return default_domain_id(entry.cwd)
+        return None
+
+
 def connect_dimos() -> Any:
-    """`Dimos.connect()` on the transport the active run uses, since connect finds the coordinator on the gateway's
-    own GlobalConfig transport."""
+    """`Dimos.connect()` on the transport and domain the active run uses, since connect finds the
+    coordinator on the gateway's own GlobalConfig."""
     from dimos.core.global_config import GlobalConfig, global_config
     from dimos.core.run_registry import get_most_recent
     from dimos.porcelain.dimos import Dimos
 
     entry = get_most_recent(alive_only=True)
     transport = run_transport(entry) if entry is not None else None
-    # TODO(core): Dimos.connect could take a transport= instead of reading the process-wide GlobalConfig
-    global_config.update(transport=transport or GlobalConfig().transport)
+    domain_id = run_domain_id(entry) if entry is not None else None
+    # TODO(core): Dimos.connect could take transport/domain_id instead of reading the process-wide GlobalConfig
+    global_config.update(
+        transport=transport or GlobalConfig().transport,
+        domain_id=domain_id if domain_id is not None else GlobalConfig().domain_id,
+    )
     return Dimos.connect()
 
 

@@ -20,7 +20,7 @@ import threading
 from typing import Any
 
 from dimos.core.global_config import global_config
-from dimos.core.transport_factory import transport_topic
+from dimos.core.transport_factory import transport_topic, zenoh_prefix
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.protocol import DimosMsg
 from dimos.protocol.pubsub.impl.lcmpubsub import LCMPubSubBase, Topic
@@ -48,7 +48,9 @@ class LcmSpy:
     def __init__(self) -> None:
         zenoh = global_config.transport == "zenoh"
         self._bus = ZenohPubSubBase() if zenoh else LCMPubSubBase()
-        self._everything = ZenohTopic("dimos/**") if zenoh else ZenohTopic(re.compile(".*"))
+        self._everything = (
+            ZenohTopic(f"{zenoh_prefix()}**") if zenoh else ZenohTopic(re.compile(".*"))
+        )
         self.messages = {}
         self._messages_lock = threading.Lock()
         self._saved_topics = {}

@@ -138,6 +138,7 @@ export class DimosConnection {
   private readonly link: Status<LinkStatus>;
   readonly status: Live<LinkStatus>;
   private readonly options: ConnectionOptions;
+  private url: URL;
   private readonly eventListeners = new Set<(event: HarnessEvent) => void>();
   private readonly harnessStatusListeners = new Set<() => void>();
   private attemptInFlight: Attempt | null = null;
@@ -153,6 +154,7 @@ export class DimosConnection {
 
   constructor(options: ConnectionOptions) {
     this.options = options;
+    this.url = options.url;
     this.link = new Status<LinkStatus>({ state: "connecting", attempt: 0, lastError: null }, options.report);
     this.status = this.link;
   }
@@ -176,13 +178,19 @@ export class DimosConnection {
     this.connect(0, null);
   }
 
-  /** Runtime readiness makes a pending reconnect worth trying immediately. */
-  retryNow(): void {
+  /** A restarted run may be listening on a different port, even while the old endpoint answers. */
+  retryNow(url: URL = this.url): void {
+    if (this.closed) return;
     const status = this.link.value;
-    if (this.closed || status.state !== "down" || this.attemptInFlight !== null) return;
+    if (url.href !== this.url.href) {
+      this.url = url;
+      const previous = this.current ?? this.attemptInFlight?.client;
+      this.current = null;
+      previous?.close().catch(() => undefined);
+    } else if (status.state !== "down" || this.attemptInFlight !== null) return;
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    this.connect(0, status.error);
+    this.connect(0, status.state === "down" ? status.error : "McpServer endpoint changed");
   }
 
   /**
@@ -289,20 +297,20 @@ export class DimosConnection {
   }
 
   private connect(attempt: number, lastError: unknown): void {
-    this.setStatus({ state: "connecting", attempt, lastError: lastError === null ? null : String(lastError) });
     const client = new McpClient({ name: "dimos-agent", version: "1" });
     this.attemptInFlight = {
       client,
       settled: this.attempt(client, attempt).finally(() => {
-        this.attemptInFlight = null;
+        if (this.attemptInFlight?.client === client) this.attemptInFlight = null;
       }),
     };
+    this.setStatus({ state: "connecting", attempt, lastError: lastError === null ? null : String(lastError) });
   }
 
   private async attempt(client: McpClient, attempt: number): Promise<void> {
     const watcher = watchEventStream((error) => this.rebuild(client, error));
     const transport = new StreamableHttpTransport({
-      url: this.options.url,
+      url: this.url,
       fetch: watcher.fetch,
       reconnect: { maxRetries: Number.POSITIVE_INFINITY },
     });
@@ -354,7 +362,7 @@ export class DimosConnection {
     });
     try {
       const initialized = await Promise.race([ready, expiry, this.closing]);
-      if (this.closed || initialized === "closed") {
+      if (this.closed || initialized === "closed" || this.attemptInFlight?.client !== client) {
         await client.close();
         return;
       }
@@ -363,7 +371,7 @@ export class DimosConnection {
       this.setStatus({ state: "up", since: epochMs(Date.now()), server: initialized.serverInfo.name });
     } catch (error) {
       await client.close().catch(() => undefined);
-      if (this.closed) return;
+      if (this.closed || this.attemptInFlight?.client !== client) return;
       this.retryAfterBackoff(attempt, error);
     } finally {
       clearTimeout(deadline);
