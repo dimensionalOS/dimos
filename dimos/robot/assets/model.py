@@ -597,10 +597,16 @@ class RobotModel:
             raise ValueError("Joint position limits must be finite")
         if lower > upper:
             raise ValueError(f"Joint position limits are inverted: {lower} > {upper}")
+        # A renamed joint exists only on the materialized view, as for velocity limits.
+        view = (
+            RobotModel(_source_path=self._source_path, _base_model=self)
+            if self._renamed_joints
+            else self
+        )
         return replace(
-            self,
+            view,
             _joint_position_limits=(
-                *self._joint_position_limits,
+                *view._joint_position_limits,
                 _JointPositionLimits(name, lower, upper),
             ),
         )

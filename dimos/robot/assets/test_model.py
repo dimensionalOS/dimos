@@ -343,6 +343,21 @@ def test_with_planar_base_rejects_duplicate_application(tmp_path: Path) -> None:
         model.with_planar_base(_planar_base())
 
 
+def test_position_limits_apply_to_renamed_joint(tmp_path: Path) -> None:
+    urdf = tmp_path / "robot.urdf"
+    urdf.write_text(
+        "<robot name='r'><link name='arm'/><link name='hand'/>"
+        "<joint name='roll' type='revolute'><parent link='arm'/><child link='hand'/>"
+        "<limit lower='-2' upper='2' effort='25' velocity='37'/></joint></robot>"
+    )
+    motor = robot_model.RobotModel.from_file(urdf).with_renamed_joints({"roll": "g1/wrist"})
+    simulated = motor.with_joint_position_limits("g1/wrist", lower=-1.9, upper=1.9)
+    joint = simulated.load().get_joint("g1/wrist")
+    assert joint is not None
+    assert (joint.lower, joint.upper, joint.effort, joint.velocity) == (-1.9, 1.9, 25, 37)
+    assert motor.load().joints[0].upper == 2
+
+
 def test_with_joint_position_limits_preserves_model_content(tmp_path: Path) -> None:
     urdf = tmp_path / "robot.urdf"
     urdf.write_text(
