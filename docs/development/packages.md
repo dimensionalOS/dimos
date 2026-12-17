@@ -350,6 +350,9 @@ fixture from the `conftest.py` of another package. The
   plans for the arm of `plain_arm_config()` in `dimos/manipulation/_manipulation_test_helpers.py`,
   and control calibrates the robots of `dimos/control/calibration/_toy_arm.py`. A test of what
   a real arm deploys belongs to the arms.
+- A test that runs an agent on a recorded conversation uses `agent_runner()` of
+  `dimos/agents/_agent_test_helpers.py`, as the Unitree skills do. The recording sits in a
+  `fixtures/` folder next to the test.
 - The map also names the test of a file that core owns inside the folder of another
   package, such as `dimos.agents.test_annotation`. Without that line the test belongs to the
   package of the folder.
