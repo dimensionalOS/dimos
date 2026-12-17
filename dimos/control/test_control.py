@@ -162,7 +162,7 @@ class TestJointStateSnapshot:
 
 
 @pytest.fixture
-def make_coordinator() -> Iterator[Callable[..., ControlCoordinator]]:
+def make_coordinator(stub_cards) -> Iterator[Callable[..., ControlCoordinator]]:
     """Factory for real coordinators, all stopped on teardown."""
     coordinators: list[ControlCoordinator] = []
 
@@ -185,7 +185,7 @@ class _EEFTwistCoordinator(ControlCoordinator):
 
 
 class TestControlCoordinatorLifecycle:
-    def test_start_subscribes_ee_twist_only_for_eef_twist_tasks(self, make_coordinator, mocker):
+    def test_start_subscribes_ee_twist_only_for_ee_twist_tasks(self, make_coordinator, mocker):
         mocker.patch("dimos.core.module.Module.start")
         mocker.patch("dimos.control.coordinator.TickLoop")
 
@@ -196,22 +196,22 @@ class TestControlCoordinatorLifecycle:
             coordinator.start()
             return coordinator, subscribe
 
-        _, eef_twist_subscribe = start_coordinator(
+        _, ee_twist_subscribe = start_coordinator(
             [
                 TaskConfig(
                     name="eef",
-                    type="eef_twist",
+                    type="stub_ee_twist",
                     joint_names=["arm/joint1"],
                     params={"model_path": "fake"},
                 )
             ]
         )
-        _, non_eef_twist_subscribe = start_coordinator(
+        _, non_ee_twist_subscribe = start_coordinator(
             [TaskConfig(name="traj", type="trajectory", joint_names=["arm/joint1"])]
         )
 
-        eef_twist_subscribe.assert_called_once()
-        non_eef_twist_subscribe.assert_not_called()
+        ee_twist_subscribe.assert_called_once()
+        non_ee_twist_subscribe.assert_not_called()
 
     def test_stop_unsubscribes_ee_twist_subscription(self, make_coordinator, mocker):
         coordinator = make_coordinator()
@@ -249,7 +249,7 @@ class TestControlCoordinatorLifecycle:
                 pass
 
             def on_twist_command(self, msg: Any, t_now: float) -> None:
-                # The g1_groot_wbc card binds twist_command; add_task now
+                # The stub_policy card binds twist_command; add_task now
                 # resolves handlers at registration, so the stub needs it.
                 pass
 
@@ -260,8 +260,8 @@ class TestControlCoordinatorLifecycle:
         coordinator = make_coordinator()
         task = ResettableTask()
 
-        # reset_runtime_state is card-gated; g1_groot_wbc declares it.
-        assert coordinator.add_task(task, task_type="g1_groot_wbc")
+        # reset_runtime_state is card-gated; stub_policy declares it.
+        assert coordinator.add_task(task, task_type="stub_policy")
 
         assert coordinator.reset_runtime_state(reactivate=True) == {"resettable": True}
         assert task.reset_reactivate_args == [True]

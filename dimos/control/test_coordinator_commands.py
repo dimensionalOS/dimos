@@ -20,8 +20,8 @@ card refactor can prove it preserves them. Tasks that declare their
 commands (via ``task_type``) keep the exact same observable outcomes
 after the refactor; only the mechanism underneath changes.
 
-The stubs are registered under real declaring task types
-(``trajectory`` for execute/cancel/get_state, ``g1_groot_wbc`` for
+The stubs are registered under declaring task types
+(``trajectory`` for execute/cancel/get_state, ``stub_policy`` for
 arm/disarm/set_dry_run) so the same tests stay green before and after
 the command table exists.
 """
@@ -51,7 +51,7 @@ class CommandRecordingTask(BaseControlTask):
     """Stub task recording every command invocation.
 
     Carries the trajectory-task commands (execute/cancel/get_state),
-    the g1 arming commands (arm/disarm/set_dry_run), plus an undeclared
+    the arming commands of a policy (arm/disarm/set_dry_run), plus an undeclared
     ``record_time`` used to pin the ``t_now`` auto-injection contract.
     """
 
@@ -80,7 +80,7 @@ class CommandRecordingTask(BaseControlTask):
         pass
 
     # Card-consumed streams: add_task resolves handlers at registration,
-    # so a stub registered under servo / g1_groot_wbc must carry them.
+    # so a stub registered under servo / stub_policy must carry them.
     def on_joint_command(self, msg: Any, t_now: float) -> None:
         pass
 
@@ -101,7 +101,7 @@ class CommandRecordingTask(BaseControlTask):
     def get_state(self) -> str:
         return self._state
 
-    # g1 arming commands
+    # Arming commands
     def arm(self, ramp_seconds: float | None = None) -> bool:
         self.armed = True
         self.arm_calls.append(ramp_seconds)
@@ -135,7 +135,7 @@ def _trajectory() -> JointTrajectory:
 
 
 @pytest.fixture
-def coordinator(mocker) -> Iterator[ControlCoordinator]:
+def coordinator(mocker, stub_cards) -> Iterator[ControlCoordinator]:
     """A coordinator with the tick loop stubbed; never started (RPCs are pure)."""
     mocker.patch("dimos.control.coordinator.TickLoop")
     coord = ControlCoordinator(publish_joint_state=False)
@@ -182,8 +182,8 @@ class TestTaskInvoke:
 
 class TestActivationFanOut:
     def test_set_activated_arms_then_disarms_declaring_task(self, coordinator):
-        task = CommandRecordingTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = CommandRecordingTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
 
         coordinator.set_activated(True)
         assert task.armed is True
@@ -192,8 +192,8 @@ class TestActivationFanOut:
         assert task.armed is False
 
     def test_set_dry_run_reaches_declaring_task(self, coordinator):
-        task = CommandRecordingTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = CommandRecordingTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
 
         coordinator.set_dry_run(True)
         assert task.dry_run is True
@@ -202,23 +202,23 @@ class TestActivationFanOut:
         assert task.dry_run is False
 
     def test_reset_runtime_state_reaches_declaring_task(self, coordinator):
-        task = CommandRecordingTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = CommandRecordingTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
 
-        assert coordinator.reset_runtime_state(reactivate=True) == {"g1": True}
+        assert coordinator.reset_runtime_state(reactivate=True) == {"policy": True}
         assert task.reset_calls == [True]
 
     def test_reset_runtime_state_defaults_reactivate_to_none(self, coordinator):
-        task = CommandRecordingTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = CommandRecordingTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
 
-        assert coordinator.reset_runtime_state() == {"g1": True}
+        assert coordinator.reset_runtime_state() == {"policy": True}
         assert task.reset_calls == [None]
 
     def test_restart_keeps_declared_commands_reachable(self, coordinator):
         # add_task() skips known names, so a table cleared on stop() never rebuilds.
-        task = CommandRecordingTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = CommandRecordingTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
 
         coordinator.start()
         coordinator.stop()
@@ -264,11 +264,11 @@ class TestValidatedDispatch:
         assert task.executed is None
 
     def test_defaulted_param_can_be_omitted(self, coordinator):
-        task = CommandRecordingTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = CommandRecordingTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
 
         # arm(ramp_seconds=None) — the defaulted param may be omitted entirely.
-        assert coordinator.task_invoke("g1", "arm", {}) is True
+        assert coordinator.task_invoke("policy", "arm", {}) is True
         assert task.armed is True
         assert task.arm_calls == [None]
 
@@ -293,19 +293,19 @@ class TestValidatedDispatch:
         assert "execute" in str(excinfo.value)  # the error points at the right name
 
     def test_reset_runtime_state_covers_declaring_tasks_only(self, coordinator):
-        declaring = CommandRecordingTask("g1")
-        coordinator.add_task(declaring, task_type="g1_groot_wbc")
+        declaring = CommandRecordingTask("policy")
+        coordinator.add_task(declaring, task_type="stub_policy")
         # Bare add: has reset_runtime_state() but declares no commands.
         bare = CommandRecordingTask("bare")
         coordinator.add_task(bare)
 
-        assert coordinator.reset_runtime_state(reactivate=False) == {"g1": True}
+        assert coordinator.reset_runtime_state(reactivate=False) == {"policy": True}
         assert declaring.reset_calls == [False]
         assert bare.reset_calls == []
 
     def test_shims_reach_only_declaring_tasks(self, coordinator):
-        declaring = CommandRecordingTask("g1")
-        coordinator.add_task(declaring, task_type="g1_groot_wbc")
+        declaring = CommandRecordingTask("policy")
+        coordinator.add_task(declaring, task_type="stub_policy")
         # Bare add: has arm()/disarm()/set_dry_run() but declares no commands.
         bare = CommandRecordingTask("bare")
         coordinator.add_task(bare)
@@ -348,11 +348,11 @@ class TestDescribeTask:
     def test_unknown_task_returns_none(self, coordinator):
         assert coordinator.describe_task("nope") is None
 
-    def test_g1_reports_twist_stream_and_reset_command(self, coordinator):
-        task = CommandRecordingTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+    def test_policy_reports_twist_stream_and_reset_command(self, coordinator):
+        task = CommandRecordingTask("policy")
+        coordinator.add_task(task, task_type="stub_policy")
 
-        desc = coordinator.describe_task("g1")
+        desc = coordinator.describe_task("policy")
 
         assert ("twist_command", "broadcast") in desc["streams"]
         assert "reset_runtime_state" in desc["commands"]
