@@ -47,17 +47,19 @@ from dimos.evals.constants import (
     NO_DIMOS_GUIDANCE,
     PASSTHROUGH_ENV,
     PROVIDERS,
-    RAW_MAX_ANGULAR_RPS,
-    RAW_MAX_CMD_S,
-    RAW_MAX_EE_ANGULAR_RPS,
-    RAW_MAX_EE_LINEAR_MPS,
-    RAW_MAX_LINEAR_MPS,
 )
 from dimos.evals.environments.base import Environment
 from dimos.evals.types import (
     EndedBy,
     RunningEnvironment,
     Trajectory,
+)
+from dimos.robot.raw_robot_bridge_constants import (
+    RAW_MAX_ANGULAR_RPS,
+    RAW_MAX_CMD_S,
+    RAW_MAX_EE_ANGULAR_RPS,
+    RAW_MAX_EE_LINEAR_MPS,
+    RAW_MAX_LINEAR_MPS,
 )
 
 if TYPE_CHECKING:
