@@ -38,7 +38,7 @@ from dimos.evals.environments.g1_packing import (
     _scale_pad_friction,
     _supports_confirmed,
 )
-from dimos.evals.environments.lib.g1_plant import DEX1_PADS
+from dimos.evals.environments.lib.g1_plant import DEX1_PADS, simulated_joint_model
 from dimos.evals.environments.lib.packing_score import (
     PackingBodies,
     _DriveAudit,
@@ -64,10 +64,24 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
-from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.config import G1_JOINT_MODEL, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.motion_reference import JOINT_NAMES
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingSite
 from dimos.robot.unitree.g1.survey_tracking import SurveyReading
+from dimos.robot.unitree.sim_assets import g1_usd
+
+
+def test_both_policies_command_ranges_common_to_the_g1_and_simulated_body() -> None:
+    motor = {j.name: j for j in G1_JOINT_MODEL.load().joints}
+    usd = {j.name: j for j in g1_usd().joints}
+    simulated = {j.name: j for j in simulated_joint_model().load().joints}
+    for cmd, asset in zip(G1_JOINT_NAMES, JOINT_NAMES, strict=True):
+        a, b, joint = motor[cmd], usd[asset], simulated[cmd]
+        assert a.lower is not None and b.lower is not None
+        assert a.upper is not None and b.upper is not None
+        assert joint.lower == max(a.lower, b.lower)
+        assert joint.upper == min(a.upper, b.upper)
+        assert (joint.velocity, joint.effort) == (a.velocity, a.effort)
 
 
 def example() -> PackingConfig:

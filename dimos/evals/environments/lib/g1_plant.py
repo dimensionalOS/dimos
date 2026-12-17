@@ -35,16 +35,18 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import RobotModel, UsdModel
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
     _robot,
     unitree_g1_sonic_wbc,
 )
 from dimos.robot.unitree.g1.body_sim import G1BodySim
-from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.config import G1_JOINT_MODEL, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.motion_reference import JOINT_NAMES, KEYPOINT_NAMES
+from dimos.robot.unitree.g1.plant import model15_usd
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import WorkspaceMounts
+from dimos.robot.unitree.sim_assets import g1_usd
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobotSpec, meeting
 from dimos.sim2.module import SimModule
@@ -451,22 +453,58 @@ class SurveyedPlant:
     control: BlueprintAtom
 
 
-def surveyed_assembly() -> tuple[tuple[BlueprintAtom, ...], BlueprintAtom]:
+def simulated_joint_model(plant: Literal["standard", "model15"] = "standard") -> RobotModel:
+    """Declare the travel shared by the low-level URDF and the simulated G1.
+
+    The wrist limits in the USD were rounded before conversion to degrees.
+    Use the installed asset in fresh runs and raw-sensor replay alike. PD
+    conversion then carries excess position demand as feedforward effort.
+    """
+    body_model = g1_usd()
+    if plant == "model15":
+        body_model = model15_usd(body_model)
+    usd = {joint.name: joint for joint in body_model.joints}
+    urdf = {joint.name: joint for joint in G1_JOINT_MODEL.load().joints}
+    model = G1_JOINT_MODEL
+    for name, joint in zip(G1_JOINT_NAMES, JOINT_NAMES, strict=True):
+        motor, body = urdf[name], usd[joint]
+        assert motor.lower is not None and motor.upper is not None
+        assert body.lower is not None and body.upper is not None
+        model = model.with_joint_position_limits(
+            name, lower=max(motor.lower, body.lower), upper=min(motor.upper, body.upper)
+        )
+    return model
+
+
+def surveyed_assembly(
+    *, plant: Literal["standard", "model15"] = "standard"
+) -> tuple[tuple[BlueprintAtom, ...], BlueprintAtom]:
     """Resolve the installed G1 model and controller, without starting either."""
     blueprint = _robot(simulation=True, policy="sonic", scene=SurveyedRoom).solidify()
     coordinator = next(
         atom for atom in blueprint.blueprints if issubclass(atom.module, G1MotorCoordinator)
     )
+    declaration = next(c for c in coordinator.kwargs["connections"] if c.source == "g1")
+    declaration.model = simulated_joint_model(plant)
     return tuple(blueprint.blueprints), coordinator
 
 
-def surveyed_plant(resources: ExitStack, config: SimSceneConfig) -> SurveyedPlant:
+def surveyed_plant(
+    resources: ExitStack,
+    config: SimSceneConfig,
+    *,
+    plant: Literal["standard", "model15"] = "standard",
+) -> SurveyedPlant:
     """Compose the reviewed room and all attachments, without starting any controller."""
-    atoms, coordinator = surveyed_assembly()
+    atoms, coordinator = surveyed_assembly(plant=plant)
     parts: list[HardwareModule] = []
     for atom in atoms:
         if issubclass(atom.module, HardwareModule):
-            options = {"usd": config.usd} if atom.module is SurveyedRoom else {}
+            options: dict[str, Any] = {}
+            if atom.module is SurveyedRoom:
+                options["usd"] = config.usd
+            if issubclass(atom.module, G1BodySim):
+                options["plant"] = plant
             part = atom.module(**{**atom.kwargs, **options})
             resources.callback(part.stop)
             parts.append(part)
