@@ -38,7 +38,7 @@ from dimos.navigation.local_planner.profile import (
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype
 
-    from dimos.visualization.rerun.bridge import RerunMulti
+    from dimos.visualization.rerun.renderer import RerunMulti
 
 # Lift the box off the floor so it does not z-fight the surface points.
 _Z_LIFT = 0.02

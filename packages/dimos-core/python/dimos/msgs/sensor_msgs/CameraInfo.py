@@ -19,7 +19,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from dimos.visualization.rerun.bridge import RerunData
+    from dimos.visualization.rerun.renderer import RerunData
 
 # Import LCM types
 import numpy as np

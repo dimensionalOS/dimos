@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import field
-import functools
 from operator import attrgetter
 import os
 import signal
@@ -30,11 +29,9 @@ import time
 from typing import (
     TYPE_CHECKING,
     Any,
-    NamedTuple,
     Protocol,
     TypeAlias,
     TypeGuard,
-    TypeVar,
     cast,
     get_args,
     runtime_checkable,
@@ -72,6 +69,13 @@ from dimos.visualization.rerun.constants import (
     RerunOpenOption,
 )
 from dimos.visualization.rerun.init import rerun_init, spawn_viewer
+from dimos.visualization.rerun.renderer import (
+    RerunData,
+    RerunEntry,
+    RerunMulti,
+    VisualOverride,
+    is_keyed_by_seq,
+)
 from dimos.visualization.rerun.spec import RerunWebSocketServerSpec
 
 if TYPE_CHECKING:
@@ -98,67 +102,12 @@ if TYPE_CHECKING:
 
 logger = setup_logger()
 
-
-class RerunEntry(NamedTuple):
-    """One entity to log. Static entries survive the viewer's memory limit."""
-
-    path: str
-    archetype: Archetype
-    static: bool = False
-
-
-RerunMulti: TypeAlias = "list[tuple[str, Archetype] | RerunEntry]"
-RerunData: TypeAlias = "Archetype | RerunMulti"
-
-# A region cell packed into a header seq: i in the high half, j in the low half,
-# both signed 16 bit. pack_cell in mls_planner/rust/src/region_viz.rs owns this
-# layout, the ray tracer copies it.
-CELL_SHIFT = 16
-CELL_MASK = 0xFFFF
-CELL_SIGN = 0x8000
-
-
-def region_entity(base: str, seq: int) -> str:
-    """The entity of the region cell a native packed into a header seq."""
-    i = seq >> CELL_SHIFT
-    j = ((seq & CELL_MASK) ^ CELL_SIGN) - CELL_SIGN
-    return f"{base}/{i}_{j}"
-
-
 if TYPE_CHECKING:
     BlueprintFactory: TypeAlias = Callable[[], "Blueprint"]
-    # A renderer for an entity, or None to hide it.
-    VisualOverride: TypeAlias = Callable[[Any], "RerunData | None"] | None
 else:
     # Pydantic evaluates Config's annotations at runtime, so keep rerun types
     # out of them - importing rerun here would defeat the lazy import below.
     BlueprintFactory = Callable[..., Any]
-    VisualOverride = Callable[..., Any] | None
-
-
-@runtime_checkable
-class KeyedRenderer(Protocol):
-    """A renderer whose entities are keyed by the message's header seq."""
-
-    keyed_by_seq: bool
-
-    def __call__(self, *args: object, **kwargs: object) -> object: ...
-
-
-RendererT = TypeVar("RendererT", bound=Callable[..., object])
-
-
-def keyed_by_seq(renderer: RendererT) -> RendererT:
-    """Mark a renderer whose topic carries one message per seq, delivered latest per seq."""
-    renderer.keyed_by_seq = True  # type: ignore[attr-defined]
-    return renderer
-
-
-def is_keyed_by_seq(renderer: object) -> bool:
-    """Whether a renderer, or the function under a partial, is marked keyed."""
-    while isinstance(renderer, functools.partial):
-        renderer = renderer.func
-    return isinstance(renderer, KeyedRenderer) and renderer.keyed_by_seq
 
 
 def is_rerun_multi(data: Any) -> TypeGuard[RerunMulti]:

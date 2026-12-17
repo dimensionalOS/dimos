@@ -31,7 +31,7 @@ from dimos.navigation.global_planner import viz
 from dimos.navigation.global_planner.mls_planner.viz import render_surface_region
 from dimos.navigation.spec import NO_HEADING, cancel_goal
 from dimos.protocol.encode.cbor import decode, encode
-from dimos.visualization.rerun.bridge import RerunEntry, is_keyed_by_seq
+from dimos.visualization.rerun.renderer import RerunEntry, is_keyed_by_seq
 
 
 def test_a_cancel_goal_is_not_drawn() -> None:

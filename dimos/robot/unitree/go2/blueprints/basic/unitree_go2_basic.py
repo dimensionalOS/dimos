@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
     from dimos.msgs.std_msgs.Float32 import Float32
-    from dimos.visualization.rerun.bridge import RerunData, RerunMulti
+    from dimos.visualization.rerun.renderer import RerunData, RerunMulti
 
 
 def _convert_camera_info(camera_info: CameraInfo) -> RerunData:
