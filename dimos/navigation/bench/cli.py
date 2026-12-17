@@ -36,6 +36,8 @@ from rich.progress import (
 )
 import typer
 
+from dimos.core.packages import MissingPackageError, name_missing_package
+
 if TYPE_CHECKING:
     from dimos.navigation.bench.runner import Keep, Progress, Report
     from dimos.navigation.bench.suite import Split
@@ -43,6 +45,17 @@ if TYPE_CHECKING:
 DEFAULT_SUITE = "v1"
 
 app = typer.Typer(help="Closed-loop navigation benchmark in the simulated world.")
+
+
+@app.callback()
+def require_simulation() -> None:
+    """Every command needs the simulation. Say so before one fails on the import of mujoco."""
+    try:
+        with name_missing_package("nav-bench"):
+            import dimos.simulation.scenes.procedural  # noqa: F401
+    except MissingPackageError as error:
+        typer.echo(error, err=True)
+        raise typer.Exit(1) from error
 
 
 def seeds_of(text: str) -> tuple[int, ...]:
