@@ -15,7 +15,6 @@
 import platform
 import runpy
 import sys
-from types import ModuleType
 from typing import Any, cast, get_type_hints
 
 import pytest
@@ -25,12 +24,6 @@ if sys.platform == "linux" and platform.machine() == "aarch64":
     pytest.importorskip(
         "yourdfpy", reason="yourdfpy is unavailable in the Linux ARM test environment"
     )
-
-
-pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
-pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
 
 from dimos.control.connection.connection_module import ConnectionModule
 from dimos.control.connection.mock_joint_connection import MockJointConnection
@@ -48,32 +41,12 @@ from dimos.manipulation.manipulation_module import (
     ManipulationModuleConfig,
 )
 from dimos.manipulation.visualization.viser.config import ViserVisualizationConfig
+from dimos.robot.all_blueprints import all_blueprints
+from dimos.robot.manipulators._blueprint_test_helpers import registered_blueprint
 from dimos.robot.manipulators.xarm import config as xarm_config
-from dimos.robot.manipulators.xarm.blueprints import basic, teleop
-from dimos.robot.manipulators.xarm.blueprints.basic import xarm7_planner_coordinator
-from dimos.robot.manipulators.xarm.blueprints.grasp import xarm_grasp
-from dimos.robot.manipulators.xarm.blueprints.simulation import xarm_perception_sim
-from dimos.robot.manipulators.xarm.blueprints.teleop import (
-    coordinator_teleop_xarm6,
-    coordinator_teleop_xarm7,
-    keyboard_teleop_xarm6,
-    keyboard_teleop_xarm7,
-    xarm6_teleop,
-    xarm7_teleop,
-)
+from dimos.robot.manipulators.xarm.blueprints import basic
 from dimos.robot.manipulators.xarm.connection import XArmConfig, XArmConnection
 from dimos.robot.urdf_manager import UrdfManager
-from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
-from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
-
-_GRIPPER_BLUEPRINTS = [
-    keyboard_teleop_xarm6.solidify(),
-    keyboard_teleop_xarm7.solidify(),
-    coordinator_teleop_xarm6.solidify(),
-    coordinator_teleop_xarm7.solidify(),
-    xarm7_planner_coordinator.solidify(),
-    xarm_perception_sim.solidify(),
-]
 
 
 def _coordinator_tasks(blueprint: Blueprint) -> list[TaskConfig]:
@@ -86,17 +59,14 @@ def _coordinator_tasks(blueprint: Blueprint) -> list[TaskConfig]:
 
 
 @pytest.mark.parametrize(
-    "blueprint",
-    [
-        keyboard_teleop_xarm6.solidify(),
-        keyboard_teleop_xarm7.solidify(),
-        xarm_grasp.solidify(),
-        xarm_perception_sim.solidify(),
-    ],
+    "name",
+    ["keyboard-teleop-xarm6", "keyboard-teleop-xarm7", "xarm-grasp", "xarm-perception-sim"],
 )
-def test_xarm_roboplan_blueprints_use_compatible_visualization(blueprint: Blueprint) -> None:
+def test_xarm_roboplan_blueprints_use_compatible_visualization(name: str) -> None:
     manipulation = next(
-        atom for atom in blueprint.blueprints if issubclass(atom.module, ManipulationModule)
+        atom
+        for atom in registered_blueprint(name).blueprints
+        if issubclass(atom.module, ManipulationModule)
     )
     config = ManipulationModuleConfig.model_validate(manipulation.kwargs)
 
@@ -105,62 +75,75 @@ def test_xarm_roboplan_blueprints_use_compatible_visualization(blueprint: Bluepr
     assert config.visualization.requires_world_visualization is False
 
 
-@pytest.mark.parametrize("blueprint", _GRIPPER_BLUEPRINTS)
-def test_gripper_has_dedicated_task(blueprint: Blueprint) -> None:
-    tasks = _coordinator_tasks(blueprint)
+@pytest.mark.parametrize(
+    "name",
+    [
+        "keyboard-teleop-xarm6",
+        "keyboard-teleop-xarm7",
+        "coordinator-teleop-xarm6",
+        "coordinator-teleop-xarm7",
+        "xarm7-planner-coordinator",
+        "xarm-perception-sim",
+    ],
+)
+def test_gripper_has_dedicated_task(name: str) -> None:
+    tasks = _coordinator_tasks(registered_blueprint(name))
     gripper = next(task for task in tasks if task.type == "gripper")
 
     assert (gripper.name, gripper.joint_names) == ("arm_gripper", ["arm/drive_joint"])
 
 
 @pytest.mark.parametrize(
-    "blueprint",
-    [
-        coordinator_teleop_xarm6.solidify(),
-        coordinator_teleop_xarm7.solidify(),
-        xarm7_planner_coordinator.solidify(),
-    ],
+    "name", ["coordinator-teleop-xarm6", "coordinator-teleop-xarm7", "xarm7-planner-coordinator"]
 )
-def test_trajectory_accepts_gripper(blueprint: Blueprint) -> None:
-    trajectory = next(task for task in _coordinator_tasks(blueprint) if task.type == "trajectory")
+def test_trajectory_accepts_gripper(name: str) -> None:
+    tasks = _coordinator_tasks(registered_blueprint(name))
+    trajectory = next(task for task in tasks if task.type == "trajectory")
 
     assert "arm/drive_joint" in trajectory.joint_names
 
 
-# The blueprints that run their arm and its gripper in MuJoCo under --simulation.
-_SIM_BLUEPRINTS: dict[str, ModuleType] = {
-    "keyboard_teleop_xarm6": teleop,
-    "keyboard_teleop_xarm7": teleop,
-    "coordinator_teleop_xarm6": teleop,
-    "coordinator_teleop_xarm7": teleop,
-    "coordinator_xarm6": basic,
-}
+def _under_simulation(name: str, monkeypatch: pytest.MonkeyPatch) -> Blueprint:
+    """A registered blueprint as its file builds it under ``--simulation``.
 
-
-def _under_simulation(module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """What the module defines when it is built under ``--simulation``.
-
-    Blueprints are built at import, so this runs the module's source again and
+    Blueprints are built at import, so this runs the source of the file again and
     leaves the imported module as it is. Plain strings stand in for the scenes,
     because building a sim blueprint from an ``LfsPath`` downloads the scene.
     """
+    registered_blueprint(name)
+    path, variable = all_blueprints[name].split(":")
     monkeypatch.setattr(global_config, "simulation", "mujoco")
     monkeypatch.setattr(basic, "SIMULATED", True)
     monkeypatch.setattr(xarm_config, "XARM6_SIM_PATH", "xarm6/scene.xml")
     monkeypatch.setattr(xarm_config, "XARM7_SIM_PATH", "xarm7/scene.xml")
-    # teleop builds its connections with the imported basic, which already holds the LfsPaths.
+    # The other files build their connections with the imported basic, which already holds
+    # the LfsPaths.
     monkeypatch.setattr(
         basic, "XARM_SIM_SCENES", {"xarm6": "xarm6/scene.xml", "xarm7": "xarm7/scene.xml"}
     )
-    assert module.__file__ is not None
-    return runpy.run_path(module.__file__)
+    source = sys.modules[path].__file__
+    assert source is not None
+    return autoconnect(runpy.run_path(source)[variable]).solidify()
 
 
-@pytest.mark.parametrize("name", _SIM_BLUEPRINTS)
+@pytest.mark.parametrize(
+    "name",
+    [
+        "keyboard-teleop-xarm6",
+        "keyboard-teleop-xarm7",
+        "coordinator-teleop-xarm6",
+        "coordinator-teleop-xarm7",
+        "coordinator-xarm6",
+    ],
+)
 def test_simulation_runs_the_arm_and_gripper_in_mujoco(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    blueprint = autoconnect(_under_simulation(_SIM_BLUEPRINTS[name], monkeypatch)[name]).solidify()
+    pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
+    from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
+    from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
+
+    blueprint = _under_simulation(name, monkeypatch)
     connection = next(atom for atom in blueprint.blueprints if atom.module is MujocoArmConnection)
     sim = next(atom for atom in blueprint.blueprints if atom.module is MujocoSimModule)
 
@@ -180,7 +163,7 @@ def test_simulation_runs_the_arm_and_gripper_in_mujoco(
 def test_arm_choice_runs_the_real_arm_or_a_mock_with_its_joints(
     choices: dict[str, str], connection: type[ConnectionModule], overrides: dict[str, Any]
 ) -> None:
-    blueprint = keyboard_teleop_xarm7.solidify(choices=choices)
+    blueprint = registered_blueprint("coordinator-teleop-xarm7", choices)
     parsed = BlueprintConfigParser(blueprint).parse(environ={}, overrides=overrides)
     coordinator = next(
         atom for atom in blueprint.blueprints if issubclass(atom.module, ControlCoordinator)
@@ -201,8 +184,9 @@ def test_arm_choice_runs_the_real_arm_or_a_mock_with_its_joints(
     ]
 
 
-@pytest.mark.parametrize("blueprint", [xarm6_teleop.solidify(), xarm7_teleop.solidify()])
-def test_connection_blueprint_shares_the_contract_declaration(blueprint: Blueprint) -> None:
+@pytest.mark.parametrize("name", ["xarm6-teleop", "xarm7-teleop"])
+def test_connection_blueprint_shares_the_contract_declaration(name: str) -> None:
+    blueprint = registered_blueprint(name)
     parsed = BlueprintConfigParser(blueprint).parse(
         environ={}, overrides={"xarmconnection": {"ip": "192.0.2.1"}}
     )

@@ -16,18 +16,13 @@ from typing import Any, cast, get_type_hints
 
 import pytest
 
-pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
-
 from dimos.control.connection.connection_module import ConnectionModule
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.contract.limits import limits
 from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint
-from dimos.robot.manipulators.piper.blueprints.teleop import (
-    coordinator_teleop_piper,
-    keyboard_teleop_piper,
-)
+from dimos.robot.manipulators._blueprint_test_helpers import registered_blueprint
 from dimos.robot.manipulators.piper.connection import PiperConnection
 
 
@@ -50,7 +45,7 @@ def _coordinator_tasks(blueprint: Blueprint) -> list[TaskConfig]:
 def test_arm_choice_runs_the_real_arm_or_a_mock_with_its_joints(
     choices: dict[str, str], connection: type[ConnectionModule], overrides: dict[str, Any]
 ) -> None:
-    blueprint = coordinator_teleop_piper.solidify(choices=choices)
+    blueprint = registered_blueprint("coordinator-teleop-piper", choices)
     parsed = BlueprintConfigParser(blueprint).parse(environ={}, overrides=overrides)
     coordinator = next(
         atom for atom in blueprint.blueprints if issubclass(atom.module, ControlCoordinator)
@@ -68,13 +63,9 @@ def test_arm_choice_runs_the_real_arm_or_a_mock_with_its_joints(
     assert blueprint.remapping_map[(arm.name, "position_command")] == "arm_position_command"
 
 
-@pytest.mark.parametrize(
-    "blueprint", [keyboard_teleop_piper.solidify(), coordinator_teleop_piper.solidify()]
-)
-def test_trajectory_accepts_gripper_and_gripper_has_dedicated_task(
-    blueprint: Blueprint,
-) -> None:
-    tasks = _coordinator_tasks(blueprint)
+@pytest.mark.parametrize("name", ["keyboard-teleop-piper", "coordinator-teleop-piper"])
+def test_trajectory_accepts_gripper_and_gripper_has_dedicated_task(name: str) -> None:
+    tasks = _coordinator_tasks(registered_blueprint(name))
     trajectory = next(task for task in tasks if task.type == "trajectory")
     gripper = next(task for task in tasks if task.type == "gripper")
 

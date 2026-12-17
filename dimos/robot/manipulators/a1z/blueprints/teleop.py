@@ -32,7 +32,6 @@ from dimos.robot.manipulators.a1z.connection import A1ZConnection
 from dimos.robot.manipulators.common.coordinators import ArmTwistCoordinator
 from dimos.robot.manipulators.common.topics import EEF_TWIST_TASK_NAME
 from dimos.robot.urdf_manager import UrdfManager
-from dimos.teleop.keyboard.keyboard_teleop_module import KeyboardTeleopModule
 
 
 class A1ZTwistCoordinator(ArmTwistCoordinator):
@@ -148,13 +147,6 @@ def _teleop(
 a1z_teleop = _teleop(A1ZTwistCoordinator, _eef_twist_task(), "right_gripper_command").remappings(
     _remaps(A1ZTwistCoordinator)
 )
-# From the keyboard, in a pygame window.
-a1z_keyboard_teleop = _teleop(
-    A1ZKeyboardCoordinator,
-    _eef_twist_task(),
-    "gripper_command",
-    KeyboardTeleopModule.blueprint(),
-).remappings(_remaps(A1ZKeyboardCoordinator))
 # From a VR headset's left controller; teleop_webxr_a1z adds the WebXR module.
 coordinator_teleop_a1z = _teleop(
     A1ZWebXRCoordinator, _webxr_task(), "left_gripper_command"
