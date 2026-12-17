@@ -157,6 +157,7 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
                 assert got["lidar"].frame_id == "world"
                 np.testing.assert_array_equal(got["lidar"].points_f32(), [[1, 2, 3]])
                 assert got["camera_info"].frame_id == "test_robot/camera_optical"
+                assert got["camera_info"].width == DimSimConnection.camera_info_static.width
                 assert {t.child_frame_id for t in got["tf"].transforms} == {
                     f"test_robot/{n}" for n in ("base_link", "camera_link", "camera_optical")
                 }
