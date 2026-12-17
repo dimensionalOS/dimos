@@ -44,7 +44,8 @@ for _, path in python_files():
     if owner(module) not in installed:
         # Now an import of it fails, as for a missing package.
         sys.modules[module] = None
-global_config.update(viewer="none")
+# The real robot without a viewer, also when the environment of the developer says otherwise.
+global_config.update(viewer="none", simulation="", replay=False)
 for module in blueprints:
     importlib.import_module(module)
 """
