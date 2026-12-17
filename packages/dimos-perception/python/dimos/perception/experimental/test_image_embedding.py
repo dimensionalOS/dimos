@@ -19,6 +19,10 @@ import json
 import numpy as np
 import pytest
 
+pytest.importorskip(
+    "tokenizers", reason="the extra spatial-memory of dimos-perception is not installed"
+)
+
 from dimos.perception.experimental.image_embedding import (
     ImageEmbeddingProvider,
     _pixel_values,

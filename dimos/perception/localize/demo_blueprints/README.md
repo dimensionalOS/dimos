@@ -8,7 +8,7 @@ development without a robot.
 | `go2-localize` | Go2 camera, lidar, tf | `unitree-go2` navigation stack with `PerceptionLocalize` on the lidar and MCP |
 | `xarm-feed` + `xarm-localize-live` | depth camera, tf | `PerceptionLocalize` with in-memory memory, the feed in a second process |
 
-`PerceptionLocalize` in `../module.py` is the module a robot blueprint
+`PerceptionLocalize` in `dimos/perception/localize/module.py` is the module a robot blueprint
 takes. It consumes `color_image`, `camera_info`, `tf`, and the geometry its
 `geometry` config names: `depth_image` aligned to the colour camera, or
 `lidar`. It keeps bounded sensor history in RAM, embeds the colour feed as it
@@ -127,7 +127,7 @@ blueprint only for the xArm.
 
 ## The two skills
 
-Agents calling them over MCP: [`../SKILL.md`](../SKILL.md) covers windows,
+Agents calling them over MCP: [`SKILL.md`](/packages/dimos-perception/python/dimos/perception/localize/SKILL.md) covers windows,
 watching labels on a schedule, narrowing a position and per-call params.
 
 `state()` says ready or not, and what the module is doing if not. Until it

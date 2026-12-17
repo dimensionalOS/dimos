@@ -25,7 +25,9 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.perception.depth2depth_cloud import module
 from dimos.perception.depth2depth_cloud.module import Depth2DepthCloudConfig
 
-RUST_MODULE = DIMOS_PROJECT_ROOT / "dimos/perception/depth2depth_cloud/rust/src/module.rs"
+RUST_MODULE = (
+    DIMOS_PROJECT_ROOT / "packages/dimos-perception/crates/dimos-depth2depth-cloud/src/module.rs"
+)
 
 
 def test_every_field_the_rust_config_requires_is_sent():

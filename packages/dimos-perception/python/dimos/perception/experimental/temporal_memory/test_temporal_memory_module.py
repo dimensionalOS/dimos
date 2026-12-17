@@ -423,6 +423,9 @@ class TestEntityMarkers:
         tm.stop()
 
     def test_markers_to_rerun(self) -> None:
+        pytest.importorskip(
+            "dimos.registry.visualization", reason="dimos-visualization is not installed"
+        )
         from dimos.msgs.visualization_msgs.EntityMarkers import EntityMarkers, Marker
 
         markers = EntityMarkers(

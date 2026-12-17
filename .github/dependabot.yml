@@ -34,6 +34,7 @@ updates:
       - dependency-name: "dimos-hardware"
       - dependency-name: "dimos-mapping"
       - dependency-name: "dimos-orchestration"
+      - dependency-name: "dimos-perception"
       - dependency-name: "dimos-visualization"
     schedule:
       interval: "daily"

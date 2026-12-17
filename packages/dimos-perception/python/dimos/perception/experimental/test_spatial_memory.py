@@ -21,6 +21,10 @@ import numpy as np
 import pytest
 from reactivex import from_iterable, of, operators as ops
 
+pytest.importorskip(
+    "tokenizers", reason="the extra spatial-memory of dimos-perception is not installed"
+)
+
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.perception.experimental.spatial_perception import SpatialMemory
 from dimos.utils.data import get_data
