@@ -33,6 +33,11 @@ class Reach(WristCorrection):
         self.offset = np.zeros(3)
         self.pelvis = Rotation.identity()
 
+    def continue_from(self, correction: WristCorrection) -> None:
+        """Keep the live translation and rotation filters when the reach starts after a step."""
+        self.translation = correction.translation
+        self.rotation = correction.rotation
+
     def apply(
         self,
         config: WristFeedback,

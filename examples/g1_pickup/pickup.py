@@ -122,6 +122,7 @@ class PickupPilot(_Pilot):
         ):
             self.control.reach.hand = program.hand
             if self.control.actor is not None or self.control.schedule is not None:
+                self.control.reach.continue_from(program.wrist_correction)
                 program.wrist_correction = self.control.reach
         self.control.request(len(self.traces), tr, self.head, self.feedback.site.source.height)
         self.traces.append(tr)
