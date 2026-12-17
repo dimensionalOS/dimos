@@ -17,19 +17,24 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 import math
 from pathlib import Path
 import re
 import threading
 import time
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 import numpy as np
-from reactivex import Observable, operators as ops
+import reactivex as rx
+from reactivex import Observable, abc, operators as ops
 from scipy.spatial.transform import Rotation, Slerp
 
+from dimos.core.stream import Out
 from dimos.mapping.relocalization.cloud_relocalizer import RelocalizeConfig
 from dimos.mapping.relocalization.fiducial_relocalizer import Sighting
+from dimos.memory.cli.dataset import open_store
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -38,6 +43,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
 from dimos.msgs.sensor_msgs.PointCloud2 import FLAG_NAMES, PointCloud2
 from dimos.msgs.std_msgs.Header import Header
+from dimos.msgs.std_msgs.String import String
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import InteractiveMarkerUpdate, pose_of
@@ -47,6 +53,8 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.reactive import backpressure
 
 logger = setup_logger()
+
+T = TypeVar("T")
 
 RECORDING_SUFFIXES = (".db", ".mcap")
 
@@ -163,10 +171,41 @@ DEFAULT_MAP_FRAME = "map"
 
 
 class MapSource(NamedTuple):
-    """The map in use: its recording, and which cloud in it. Everything else about the map is found from these."""
+    """The map in use, as PremapModule tells the modules that estimate where it is."""
 
-    path: str
+    # The map's recording, and which cloud in it. Everything else about the map is found from these.
+    # No path: no map is in use
+    path: str | None
     cloud_stream: str
+    # The odometry frame, which no fix moves: where live clouds and sightings are kept
+    live_frame: str
+
+
+class ResolvedMap(NamedTuple):
+    """The streams and frame of one map in a recording."""
+
+    cloud_stream: str
+    map_frame: str
+    locations_stream: str
+    fiducials_stream: str
+
+
+# Seconds between asks for the map source until it arrives
+MAP_SOURCE_ASK_S = 1.0
+
+
+def ask_for_map_source(request: Out[String], until: Callable[[], bool]) -> abc.DisposableBase:
+    """Publish on *request* every MAP_SOURCE_ASK_S until *until* says the map source has arrived."""
+    return (
+        rx.timer(0.0, MAP_SOURCE_ASK_S)
+        .pipe(ops.take_while(lambda _: not until()))
+        .subscribe(lambda _: request.publish(String("")))
+    )
+
+
+def at_most_every(interval_s: float) -> list[Callable[[Observable[T]], Observable[T]]]:
+    """Operators that let one value through per *interval_s*, none at 0."""
+    return [ops.throttle_first(interval_s)] if interval_s > 0 else []
 
 
 VALID_MAP_NAMES = re.compile(rf"^{re.escape(DEFAULT_MAP_FRAME)}_(?P<name>.+)_cloud$")
@@ -199,8 +238,8 @@ def map_names(streams: list[str]) -> dict[str, str]:
     return found
 
 
-def resolve_map(streams: list[str], wanted: str | None) -> tuple[str, str, str, str]:
-    """(cloud stream, map frame, locations stream, fiducials stream); *wanted* overrides the lone ``map/<name>/cloud``."""
+def resolve_map(streams: list[str], wanted: str | None) -> ResolvedMap:
+    """The map *wanted* names by its cloud stream, or the recording's only ``map/<name>/cloud``."""
     named = map_names(streams)
     if wanted is not None:
         name = next((n for n, s in named.items() if stream_key(s) == stream_key(wanted)), None)
@@ -209,7 +248,7 @@ def resolve_map(streams: list[str], wanted: str | None) -> tuple[str, str, str, 
                 raise ValueError(
                     f"the recording has no {wanted!r} stream, it holds {sorted(streams)}"
                 )
-            return wanted, wanted.lstrip("/"), OVERRIDE_LOCATIONS, OVERRIDE_FIDUCIALS
+            return ResolvedMap(wanted, wanted.lstrip("/"), OVERRIDE_LOCATIONS, OVERRIDE_FIDUCIALS)
     elif len(named) == 1:
         name = next(iter(named))
     elif not named:
@@ -222,7 +261,7 @@ def resolve_map(streams: list[str], wanted: str | None) -> tuple[str, str, str, 
             "pass cloud_stream to say which"
         )
     frame = named_map_frame(name)
-    return named[name], frame, f"{frame}/named_locations", map_fiducials_stream(name)
+    return ResolvedMap(named[name], frame, f"{frame}/named_locations", map_fiducials_stream(name))
 
 
 def load_premap(map_file: str, stream: str | None = None) -> PointCloud2:
@@ -231,13 +270,11 @@ def load_premap(map_file: str, stream: str | None = None) -> PointCloud2:
         raise ValueError(
             f"map_file {map_file!r} must be a {' or '.join(RECORDING_SUFFIXES)} recording"
         )
-    from dimos.memory.cli.dataset import open_store
-
     path = resolve_named_path(map_file, Path(map_file).suffix)
     with open_store(path, decode_metadata=True) as store:
         streams = store.list_streams()
         if stream is None:
-            stream, *_ = resolve_map(streams, None)
+            stream = resolve_map(streams, None).cloud_stream
         name = find_stream(streams, stream)
         if name is None:
             raise ValueError(f"{path} has no {stream!r} stream, have {streams}")
@@ -257,8 +294,6 @@ def fix_error(fix: Transform, recorded: Transform) -> tuple[float, float]:
 
 def load_locations(path: str, stream: str) -> dict[str, PoseStamped]:
     """The last locations snapshot in a .db or .mcap, or none if the stream is absent."""
-    from dimos.memory.cli.dataset import open_store
-
     if not Path(path).exists():
         logger.warning(f"named locations file {path} does not exist yet, starting with none")
         return {}
@@ -285,8 +320,6 @@ def tag_pose(detection: Detection3D, frame_id: str) -> Transform:
 
 def load_fiducials(path: str, stream: str) -> dict[str, Transform]:
     """Tag id to its pose in the map, from the last tag map in a .db or .mcap, or none if the stream is absent."""
-    from dimos.memory.cli.dataset import open_store
-
     with open_store(path, decode_metadata=True) as store:
         name = find_stream(store.list_streams(), stream)
         if name is None:
@@ -298,13 +331,12 @@ def load_fiducials(path: str, stream: str) -> dict[str, Transform]:
 
 
 def source_fiducials(source: MapSource) -> dict[str, Transform]:
-    """Tag id to its pose in the map *source* names, none when that map has no tags."""
-    from dimos.memory.cli.dataset import open_store
-
+    """Tag id to its pose in the map *source* names, none when there is no map or it has no tags."""
+    if source.path is None:
+        return {}
     with open_store(source.path, decode_metadata=True) as store:
         streams = store.list_streams()
-    *_, fiducials_stream = resolve_map(streams, source.cloud_stream)
-    return load_fiducials(source.path, fiducials_stream)
+    return load_fiducials(source.path, resolve_map(streams, source.cloud_stream).fiducials_stream)
 
 
 def sightings_of(
@@ -331,8 +363,6 @@ def save_fiducials(
     path: str, stream: str, tag_map: dict[str, Transform], sizes: dict[str, float]
 ) -> None:
     """Append *tag_map* (tag id to its pose in the map, with each tag's side in *sizes*) to a map .db."""
-    from dimos.memory.store.sqlite import SqliteStore
-
     stamp = time.time()
     frame_id = next(iter(tag_map.values())).frame_id
     header = Header(stamp, frame_id)

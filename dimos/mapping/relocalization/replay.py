@@ -152,12 +152,13 @@ def replay(
         started = time.monotonic()
         fix_attempt = relocalizer.attempt(obs.data.pointcloud, world_frame, MAP_FRAME)
         busy_until = obs.ts + time.monotonic() - started
-        attempts.append(ReplayAttempt(obs.ts - t0, fix_attempt.result.fitness, fix_attempt.fix))
+        found = None if fix_attempt.fix is None else fix_attempt.fix.transform
+        attempts.append(ReplayAttempt(obs.ts - t0, fix_attempt.result.fitness, found))
         rr.log(FITNESS_SERIES, rr.Scalars(fix_attempt.result.fitness))
         _print_attempt(attempts[-1], recorded)
-        if fix_attempt.fix is None:
+        if found is None:
             continue
-        fix, fix_ts = fix_attempt.fix, obs.ts
+        fix, fix_ts = found, obs.ts
         stop_at = obs.ts + after_s
         log_loaded_map(premap.transform(fix).points_f32())
         if recorded is not None:

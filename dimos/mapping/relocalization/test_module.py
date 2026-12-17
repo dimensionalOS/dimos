@@ -14,26 +14,23 @@
 
 import asyncio
 import math
+import threading
+import time
 from types import SimpleNamespace
-from typing import get_type_hints
 
 import numpy as np
 import pytest
+from reactivex import Subject
 
-from dimos.core.stream import In
+from dimos.mapping.relocalization import utils
 from dimos.mapping.relocalization.fusion import RelocalizationEstimate, pose_message, read_pose
 from dimos.mapping.relocalization.module import PremapModule
-from dimos.mapping.relocalization.utils import MapSource
-from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.mapping.relocalization.utils import MapSource, ask_for_map_source
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.std_msgs.String import String
-from dimos.msgs.vision_msgs.Detection3D import Detection3D
-from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 
 
 @pytest.fixture
@@ -120,18 +117,6 @@ def test_saved_premap_flags_survive_loading(module, tmp_path):
     np.testing.assert_array_equal(on_the_bus.flags_u32(), flags)
 
 
-def test_dual_strategy_merges_ports():
-    class FakeImpl(PremapModule):
-        detections: In[Detection3DArray]
-
-    class Dual(FakeImpl):
-        pass
-
-    hints = get_type_hints(Dual)
-    assert {"tf", "lidar", "loaded_map", "detections"} <= hints.keys()
-    assert Dual.blueprint() is not None
-
-
 def test_a_map_file_that_is_not_a_recording_is_refused():
     from dimos.mapping.relocalization.utils import load_premap
 
@@ -178,7 +163,7 @@ def test_tf_goes_out_at_start_with_every_scan_at_its_stamp_and_on_every_fix(modu
     """world -> map is on tf from the start; each scan carries it stamped like the scan, for stamped lookups."""
     from reactivex import Subject
 
-    m = module(map_frame="premap")
+    m = module(map_frame="premap", live_frame="map")
     sent, scans = [], Subject()
     m.tf = SimpleNamespace(publish=sent.append)
     m.lidar = SimpleNamespace(observable=lambda: scans)
@@ -207,7 +192,7 @@ def _fix(x, yaw_deg=0.0, frame_id="world", child_frame_id="premap"):
 
 
 def test_the_premap_is_placed_once_and_later_fixes_move_world_to_map(module):
-    m = module(map_frame="premap")
+    m = module(map_frame="premap", live_frame="map")
     sent = []
     m.tf = SimpleNamespace(publish=sent.append)
 
@@ -230,23 +215,6 @@ def test_the_premap_is_placed_once_and_later_fixes_move_world_to_map(module):
     np.testing.assert_allclose(chain.to_matrix(), _fix(2.0, 90.0).to_matrix(), atol=1e-9)
 
 
-def _tags(poses, frame_id, ts):
-    """Tag id -> its pose in *frame_id*, as the detector publishes them."""
-    header = Header(ts, frame_id)
-    detections = [
-        Detection3D(
-            header=header,
-            id=tag_id,
-            bbox=BoundingBox3D(
-                center=Pose(position=tf.translation, orientation=tf.rotation),
-                size=Vector3(0.16, 0.16, 0.0),
-            ),
-        )
-        for tag_id, tf in poses.items()
-    ]
-    return Detection3DArray(header=header, detections=detections, detections_length=len(detections))
-
-
 def _estimate(x, sigma_m, ts, frame_id="map", sigma_deg=1.0):
     """The premap *x* along *frame_id*, as a relocalization source publishes it."""
     covariance = np.diag([sigma_m**2] * 3 + [math.radians(sigma_deg) ** 2])
@@ -267,25 +235,62 @@ def _without_a_bus(m, tf=lambda parent, child: None):
 
 
 def test_estimates_are_fused_into_the_fix_and_a_far_one_is_rejected(module):
-    m = module(map_frame="premap", fix_smoothing_s=2.0)
+    m = module(map_frame="premap", live_frame="map", fix_smoothing_s=2.0)
     published = _without_a_bus(m)
 
     # The first estimate is the fix, whole
-    asyncio.run(m.handle_relocalization_estimate(_estimate(2.0, sigma_m=0.5, ts=100.0)))
+    m._on_estimate(_estimate(2.0, sigma_m=0.5, ts=100.0))
     np.testing.assert_allclose(m._map_fix.translation.x, 2.0, atol=1e-9)
     # A far tighter one, a time constant later, is taken over the loose fix and eased in 1 - 1/e of the way
-    asyncio.run(m.handle_relocalization_estimate(_estimate(3.0, sigma_m=0.05, ts=102.0)))
+    m._on_estimate(_estimate(3.0, sigma_m=0.05, ts=102.0))
     eased = 3.0 - math.exp(-1.0)
     np.testing.assert_allclose(m._map_fix.translation.x, eased, atol=1e-3)
     # One far outside what the fix allows changes nothing
-    asyncio.run(m.handle_relocalization_estimate(_estimate(10.0, sigma_m=0.05, ts=103.0)))
+    m._on_estimate(_estimate(10.0, sigma_m=0.05, ts=103.0))
     np.testing.assert_allclose(m._map_fix.translation.x, eased, atol=1e-3)
 
-    assert len(published) == 2
+    # The fix goes back after every estimate, the rejected one too
+    assert len(published) == 3
     live_to_map, covariance = read_pose(published[-1], "premap")
-    assert (live_to_map.frame_id, live_to_map.ts) == ("map", 102.0)
+    assert (live_to_map.frame_id, live_to_map.ts) == ("map", 103.0)
     np.testing.assert_allclose(live_to_map.translation.x, eased, atol=1e-3)
     np.testing.assert_allclose(math.sqrt(covariance[0, 0]), 0.05, atol=1e-3)
+
+
+def test_estimates_given_in_the_odometry_frame_do_not_walk_the_fix(module):
+    """world_frame is the odometry frame here, as on a robot with no frame between odometry and the world."""
+    m = module(world_frame="odom", map_frame="map/v1", fix_smoothing_s=0.0)
+    published = _without_a_bus(m)
+    m._on_estimate(_estimate(2.3, sigma_m=0.5, ts=100.0, frame_id="odom"))
+    for i in range(10):
+        m._on_estimate(_estimate(2.0, sigma_m=0.05, ts=101.0 + i, frame_id="odom"))
+    for sent in published[1:]:
+        np.testing.assert_allclose(read_pose(sent, "map/v1")[0].translation.x, 2.0, atol=1e-3)
+    np.testing.assert_allclose(m.fix.translation.x, 2.0, atol=1e-3)
+
+
+def test_estimates_that_arrive_together_are_all_fused_in_order(module):
+    m = module()
+    _without_a_bus(m)
+    arriving = Subject()
+    m.relocalization_estimate = SimpleNamespace(pure_observable=lambda: arriving)
+    fused, release = [], threading.Event()
+    add = m.fusion.add
+
+    def slow(estimate, robot_xy):
+        fused.append(estimate.stamp)
+        release.wait(5.0)
+        return add(estimate, robot_xy)
+
+    m.fusion.add = slow
+    m._start_fusing()
+    for ts in (100.0, 100.5, 100.6):
+        arriving.on_next(_estimate(2.0, sigma_m=0.5, ts=ts, frame_id="world"))
+    release.set()
+    deadline = time.monotonic() + 5.0
+    while len(fused) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert fused == [100.0, 100.5, 100.6]
 
 
 def test_an_estimate_in_the_robot_frame_is_placed_by_tf_at_its_stamp(module):
@@ -298,10 +303,10 @@ def test_an_estimate_in_the_robot_frame_is_placed_by_tf_at_its_stamp(module):
 
     # The map 4 m behind the robot, sure to 1 cm there and 1 deg in yaw
     from_robot = _estimate(-4.0, sigma_m=0.01, ts=50.0, frame_id="base_link")
-    asyncio.run(m.handle_relocalization_estimate(from_robot))
+    m._on_estimate(from_robot)
     assert m.fix is None
     known["world", "base_link"] = robot
-    asyncio.run(m.handle_relocalization_estimate(from_robot))
+    m._on_estimate(from_robot)
     np.testing.assert_allclose(m.fix.translation.to_numpy(), 0.0, atol=1e-9)
     # At the world origin that yaw is 4 m away, so the fix is looser sideways
     sideways = math.sqrt(m.fusion.fix.covariance[1, 1])
@@ -316,11 +321,27 @@ def test_the_map_source_is_resent_when_asked(module, tmp_path):
         store.stream("map_v1_cloud", PointCloud2).append(
             PointCloud2.from_numpy(np.zeros((5, 3), dtype=np.float32), timestamp=0.0), ts=0.0
         )
-    m = module()
+    m = module(live_frame="map")
     sent = []
     m.map_source = SimpleNamespace(publish=sent.append)
     asyncio.run(m.handle_map_source_request(String("")))
+    # Asked before the map file is read: no answer yet, so the askers keep asking
     assert sent == []
     m._resolve_map(str(path))
     asyncio.run(m.handle_map_source_request(String("")))
-    assert sent == [MapSource(str(path), "map_v1_cloud")]
+    assert sent == [MapSource(str(path), "map_v1_cloud", "map")]
+
+
+def test_the_map_source_is_asked_for_until_it_arrives(monkeypatch):
+    monkeypatch.setattr(utils, "MAP_SOURCE_ASK_S", 0.01)
+    asked, arrived = [], threading.Event()
+    asking = ask_for_map_source(SimpleNamespace(publish=asked.append), arrived.is_set)
+    deadline = time.monotonic() + 5.0
+    while len(asked) < 3 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    arrived.set()
+    time.sleep(0.05)
+    stopped_at = len(asked)
+    time.sleep(0.1)
+    asking.dispose()
+    assert stopped_at >= 3 and len(asked) == stopped_at

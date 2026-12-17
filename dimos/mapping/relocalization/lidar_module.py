@@ -16,7 +16,7 @@
 
 Loads the premap from the map file ``PremapModule`` names and publishes each accepted match as
 a ``relocalization_estimate``: the map's pose in the live cloud's frame, with its covariance.
-The first match searches the whole premap; with ``relocalize_once`` off every later one
+The first match searches the whole premap. With ``relocalize_once`` off every later one
 refines the fused fix by ICP.
 """
 
@@ -27,8 +27,8 @@ import time
 from typing import Any, Literal, cast
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field
-import reactivex as rx
 from reactivex import Observable, Subject, operators as ops
 
 from dimos.core.core import rpc
@@ -43,11 +43,18 @@ from dimos.mapping.relocalization.fusion import (
     Matrix,
     RelocalizationEstimate,
     pose_message,
-    pose_of,
     read_pose,
-    seen_from,
+    reexpressed,
 )
-from dimos.mapping.relocalization.utils import LiveMap, MapSource, load_premap, moved, window
+from dimos.mapping.relocalization.utils import (
+    LiveMap,
+    MapSource,
+    ask_for_map_source,
+    at_most_every,
+    load_premap,
+    moved,
+    window,
+)
 from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import PoseWithCovarianceStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -59,14 +66,9 @@ from dimos.utils.reactive import backpressure
 
 logger = setup_logger()
 
-# Seconds between asks for the map source until it arrives
-_MAP_SOURCE_ASK_S = 1.0
-
 
 class Config(ModuleConfig):
-    # Frame the live cloud is kept in, the odometry frame no fix moves
-    live_frame: str = "world"
-    # Stop attempting once there is a fix; otherwise every later attempt refines the fused
+    # Stop attempting once there is a fix. Otherwise every later attempt refines the fused
     # fix by ICP alone, and with local_map matches only its non-premap voxels (needs the premap bit)
     relocalize_once: bool = True
     # Live cloud to match against the premap: the ray tracer's local_map, or a window of lidar scans
@@ -81,17 +83,17 @@ class Config(ModuleConfig):
     lidar_live_map: bool = False
     # relocalize_once off, local_map or lidar_live_map: the kept live map's voxel edge (m)
     live_voxel_m: float = 0.1
-    # ... match kept live points within this xy distance (m) of the robot; 0 matches them all
+    # ... match kept live points within this xy distance (m) of the robot, 0 matches them all
     match_radius_m: float = 30.0
-    # ... lidar_live_map: attempt once each of these frames added a scan (one attempt per rig sweep); empty: every scan
+    # ... lidar_live_map: attempt once each of these frames added a scan (one attempt per rig sweep), every scan when empty
     attempt_after_frames: list[str] = []
-    # ... and only on every Nth such sweep (a count, not a timer); 1 attempts on every one
+    # ... and only on every Nth such sweep (a count, not a timer), 1 attempts on every one
     attempt_every_sweeps: int = Field(default=1, ge=1)
     # ... a frame that has added no scan for this long (s) no longer holds the attempts back: one live lidar still paces them
     silent_frame_after_s: float = Field(default=3.0, gt=0)
     # ... lidar: a scan's tf must be stamped within this of the scan (s)
     scan_tf_tolerance_s: float = 0.1
-    # Refused ICP refinements in a row before searching the whole premap again; 0 never does
+    # Refused ICP refinements in a row before searching the whole premap again, 0 never does
     global_after_refusals: int = 3
     # Least time (s) from one match's start to the next, 0 matches back to back
     match_interval_s: float = 1.0
@@ -100,13 +102,7 @@ class Config(ModuleConfig):
 
 
 class LidarRelocalization(Module):
-    """Matches live lidar against the premap and publishes where that puts the map.
-
-    With ``relocalize_once`` off and ``live_cloud="local_map"`` it matches its own map of
-    local_map's live (non-premap) voxels, so the premap never confirms itself, and with
-    ``live_cloud="lidar"`` the preset's window of scans (or, with ``lidar_live_map``, its own map of
-    the scans, attempted once per sweep of ``attempt_after_frames``).
-    """
+    """Matches live lidar against the premap and publishes where that puts the map."""
 
     config: Config
     tf: In[TFMessage]
@@ -122,7 +118,10 @@ class LidarRelocalization(Module):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self._has_map_source = False
         self._map_frame: str | None = None
+        # The odometry frame live clouds are kept in, as the map source names it
+        self._live_frame = ""
         self._relocalizer: CloudRelocalizer | None = None
         # The fused fix as PremapModule last published it
         self._fix: PoseWithCovarianceStamped | None = None
@@ -136,9 +135,9 @@ class LidarRelocalization(Module):
         # Stamp of the newest cloud in the kept live map
         self._live_stamp = 0.0
         # lidar_live_map: scans placed since the last fold, and the frames that have joined the live map since the last attempt
-        self._scans: list[np.ndarray] = []
+        self._scans: list[NDArray[np.float32]] = []
         self._frames_since_attempt: set[str] = set()
-        # when each listed frame last added a scan (monotonic s); a frame never heard counts from the module's start
+        # when each listed frame last added a scan (monotonic s), counted from the module's start for a frame never heard
         self._started_s = time.monotonic()
         self._frame_seen_s: dict[str, float] = {}
         self._sweeps_since_attempt = 0
@@ -149,54 +148,53 @@ class LidarRelocalization(Module):
     def start(self) -> None:
         super().start()
         self.register_disposable(
-            rx.timer(0.0, _MAP_SOURCE_ASK_S)
-            .pipe(ops.take_while(lambda _: self._relocalizer is None))
-            .subscribe(lambda _: self.map_source_request.publish(String("")))
+            ask_for_map_source(self.map_source_request, lambda: self._has_map_source)
         )
 
     async def handle_map_source(self, source: MapSource) -> None:
-        if self._relocalizer is not None:
+        if self._has_map_source:
+            return
+        self._has_map_source = True
+        if source.path is None:
+            logger.info("relocalize lidar: off, no map is in use")
             return
         premap = load_premap(source.path, source.cloud_stream)
-        self._map_frame = premap.frame_id
+        self._map_frame, self._live_frame = premap.frame_id, source.live_frame
         # Premap preprocessing is the dominant cost, paid once here.
         self._relocalizer = CloudRelocalizer(premap.pointcloud, self.config.relocalize)
-        logger.info(f"relocalize lidar: premap loaded, {len(premap)} points")
+        logger.info("relocalize lidar: premap loaded", n_pts=len(premap))
         self._start_matching()
 
     async def handle_relocalization_fix(self, fix: PoseWithCovarianceStamped) -> None:
         self._fix = fix
 
     def _start_matching(self) -> None:
-        interval = self.config.match_interval_s
-        throttle = [ops.throttle_first(interval)] if interval > 0 else []
         self.register_disposable(
             self._clouds()
             .pipe(
                 ops.filter(lambda _: not (self._fix is not None and self.config.relocalize_once)),
                 ops.do_action(self._log_point_count_change),
                 ops.filter(self._has_enough_points),
-                *throttle,
+                *at_most_every(self.config.match_interval_s),
             )
             .subscribe(self._relocalize)
         )
 
     def _clouds(self) -> Observable[PointCloud2]:
         """The live cloud to match, on one worker: each attempt takes the latest cloud the moment the last one ends, those between are dropped."""
-        scans = self.lidar.observable()  # type: ignore[no-untyped-call]
-        local_maps = self.local_map.observable()  # type: ignore[no-untyped-call]
+        scans = self.lidar.observable()
+        local_maps = self.local_map.observable()
         if self.config.relocalize_once:
             if self.config.live_cloud == "lidar":
                 return window(scans, self.config.relocalize)
             return backpressure(local_maps)
         if self.config.live_cloud == "lidar" and not self.config.lidar_live_map:
-            # Each scan is placed by the tf at its stamp as it lands
             placed = scans.pipe(
                 ops.map(self._place_scan), ops.filter(lambda scan: scan is not None)
             )
             return window(cast("Observable[PointCloud2]", placed), self.config.relocalize)
         if self.config.live_cloud == "lidar":
-            # Each scan is placed by the tf at its stamp as it lands; those placed during a fold go in the next one
+            # Scans placed during a fold go in the next one
             self.register_disposable(
                 backpressure(scans.pipe(ops.filter(self._on_scan))).subscribe(
                     lambda _: self._keep_scans()
@@ -209,31 +207,31 @@ class LidarRelocalization(Module):
 
     def _live_cloud(self) -> PointCloud2:
         """The kept live map near the robot, stamped with the newest cloud in it."""
-        cloud = self.live.cloud(self.config.live_frame, self._center, self.config.match_radius_m)
+        cloud = self.live.cloud(self._live_frame, self._center, self.config.match_radius_m)
         cloud.ts = self._live_stamp
         return cloud
 
     def _scan_to_live(self, scan: PointCloud2) -> Transform | None:
-        """The tf from *scan*'s frame to the live frame at its stamp; None (with a warning) when there is none."""
+        """The tf from *scan*'s frame to the live frame at its stamp, None (with a warning) when there is none."""
         to_live = self.tfbuffer.get(
-            self.config.live_frame, scan.frame_id, scan.ts, self.config.scan_tf_tolerance_s
+            self._live_frame, scan.frame_id, scan.ts, self.config.scan_tf_tolerance_s
         )
         if to_live is None:
             logger.warning(
-                f"scan skipped: no transform from {scan.frame_id!r} to {self.config.live_frame!r} at its stamp"
+                f"scan skipped: no transform from {scan.frame_id!r} to {self._live_frame!r} at its stamp"
             )
         return to_live
 
     def _place_scan(self, scan: PointCloud2) -> PointCloud2 | None:
-        """*scan* in the live frame; None when it has no tf at its stamp."""
+        """*scan* in the live frame, None when it has no tf at its stamp."""
         to_live = self._scan_to_live(scan)
         if to_live is None:
             return None
         points = moved(scan.points_f32().reshape(-1, 3), to_live)
-        return PointCloud2.from_numpy(points, frame_id=self.config.live_frame, timestamp=scan.ts)
+        return PointCloud2.from_numpy(points, frame_id=self._live_frame, timestamp=scan.ts)
 
     def _on_scan(self, scan: PointCloud2) -> bool:
-        """lidar_live_map: place *scan* in the live frame for the next fold; False when it has no tf at its stamp."""
+        """lidar_live_map: place *scan* in the live frame for the next fold. False when it has no tf at its stamp."""
         to_live = self._scan_to_live(scan)
         if to_live is None:
             return False
@@ -271,10 +269,10 @@ class LidarRelocalization(Module):
                 self._live_changed.on_next(None)
 
     def _on_local_map(self, cloud: PointCloud2) -> None:
-        to_live = self.tfbuffer.get(self.config.live_frame, cloud.frame_id)
+        to_live = self.tfbuffer.get(self._live_frame, cloud.frame_id)
         if to_live is None:
             logger.warning(
-                f"local_map skipped: no transform from {cloud.frame_id!r} to {self.config.live_frame!r}"
+                f"local_map skipped: no transform from {cloud.frame_id!r} to {self._live_frame!r}"
             )
             return
         self.live.fold(cloud, to_live)
@@ -290,7 +288,7 @@ class LidarRelocalization(Module):
         self._live_changed.on_next(None)
 
     def _log_point_count_change(self, msg: PointCloud2) -> None:
-        """Log when live clouds drop under min_local_points and when they reach it again; warn once if they stay under past the grace."""
+        """Log when live clouds drop under min_local_points and when they reach it again, and warn once if they stay under past the grace."""
         fields = {"n_pts": len(msg), "min_local_points": self.config.min_local_points}
         if self._has_enough_points(msg):
             if self._sparse_since is not None:
@@ -318,14 +316,14 @@ class LidarRelocalization(Module):
         )
         return not matches_live_map or len(msg) >= self.config.min_local_points
 
-    def _start(self, frame: str) -> tuple[Transform, Matrix] | None:
+    def _icp_start(self, frame: str) -> tuple[Transform, Matrix] | None:
         """The fused fix as ``frame -> map`` with its covariance, None without a transform to *frame*."""
         assert self._fix is not None and self._map_frame is not None
         live_to_map, covariance = read_pose(self._fix, self._map_frame)
         to_live = self.tfbuffer.get(frame, live_to_map.frame_id)
         if to_live is None:
             return None
-        return to_live + live_to_map, seen_from(covariance, pose_of(to_live))
+        return reexpressed(live_to_map, covariance, to_live)
 
     def _relocalize(self, msg: PointCloud2) -> None:
         assert self._relocalizer is not None and self._map_frame is not None
@@ -334,10 +332,11 @@ class LidarRelocalization(Module):
         lost = n_global > 0 and self._refusals >= n_global
         start = None
         if not self.config.relocalize_once and not lost and self._fix is not None:
-            start = self._start(msg.frame_id)
+            start = self._icp_start(msg.frame_id)
             if start is None:
                 logger.warning(
-                    f"relocalize skipped: no transform from the cloud's frame {msg.frame_id!r} to the fix"
+                    "relocalize skipped: no transform from the cloud's frame to the fix",
+                    frame=msg.frame_id,
                 )
                 return
         try:
@@ -349,22 +348,27 @@ class LidarRelocalization(Module):
             return
         self.relocalization_strength.publish(Float32(float(attempt.result.fitness)))
         dt = time.monotonic() - t0
-        if attempt.fix is None or attempt.covariance is None:
+        if attempt.fix is None:
             self._refusals += 1
             logger.info(
-                f"relocalize lidar: refused after {dt:.1f}s n_pts={len(msg)} "
-                f"(below fitness_threshold={self.config.relocalize.fitness_threshold})"
+                "relocalize lidar: refused, below the fitness threshold",
+                time_cost_s=round(dt, 1),
+                n_pts=len(msg),
+                fitness_threshold=self.config.relocalize.fitness_threshold,
             )
             if n_global > 0 and self._refusals == n_global and self._fix is not None:
                 logger.warning(
-                    f"relocalize: {n_global} refusals in a row, searching the whole premap again"
+                    "relocalize: refusals in a row, searching the whole premap again",
+                    refusals=n_global,
                 )
             return
         self._refusals = 0
-        logger.info(f"relocalize lidar: time_cost={dt:.1f}s n_pts={len(msg)}")
-        attempt.fix.ts = msg.ts
+        logger.info("relocalize lidar: accepted", time_cost_s=round(dt, 1), n_pts=len(msg))
+        attempt.fix.transform.ts = msg.ts
+        pose = pose_message(attempt.fix.transform, attempt.fix.covariance)
+        if self._fix is None:
+            # PremapModule takes a first estimate whole, so it is the fix until the fused one comes back
+            self._fix = pose
         self.relocalization_estimate.publish(
-            RelocalizationEstimate(
-                pose_message(attempt.fix, attempt.covariance), self.config.wrong_place_chance
-            )
+            RelocalizationEstimate(pose, self.config.wrong_place_chance)
         )

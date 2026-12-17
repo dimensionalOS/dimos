@@ -23,7 +23,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import reactivex as rx
 from reactivex import operators as ops
 
 from dimos.core.core import rpc
@@ -31,7 +30,13 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig, FiducialRelocalizer
 from dimos.mapping.relocalization.fusion import RelocalizationEstimate, pose_message
-from dimos.mapping.relocalization.utils import MapSource, sightings_of, source_fiducials
+from dimos.mapping.relocalization.utils import (
+    MapSource,
+    ask_for_map_source,
+    at_most_every,
+    sightings_of,
+    source_fiducials,
+)
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
@@ -39,13 +44,8 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# Seconds between asks for the map source until it arrives
-_MAP_SOURCE_ASK_S = 1.0
-
 
 class Config(ModuleConfig):
-    # Frame sightings are kept in, the odometry frame no fix moves
-    live_frame: str = "world"
     # Least time (s) from one solve to the next, 0 solves on every detections message
     solve_interval_s: float = 1.0
     # Chance (0-1) that a solve is in the wrong place altogether: a tag id names its place
@@ -66,7 +66,9 @@ class FiducialRelocalization(Module):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._has_tag_map = False
+        self._has_map_source = False
+        # The odometry frame sightings are kept in, as the map source names it
+        self._live_frame = ""
         self._fiducials: FiducialRelocalizer | None = None
         # Frames with tags since the last solve, and those of them with no tf at their stamp
         self._tag_frames = 0
@@ -76,26 +78,26 @@ class FiducialRelocalization(Module):
     def start(self) -> None:
         super().start()
         self.register_disposable(
-            rx.timer(0.0, _MAP_SOURCE_ASK_S)
-            .pipe(ops.take_while(lambda _: not self._has_tag_map))
-            .subscribe(lambda _: self.map_source_request.publish(String("")))
+            ask_for_map_source(self.map_source_request, lambda: self._has_map_source)
         )
 
     async def handle_map_source(self, source: MapSource) -> None:
-        if self._has_tag_map:
+        if self._has_map_source:
             return
-        self._has_tag_map = True
+        self._has_map_source = True
+        self._live_frame = source.live_frame
         tags = source_fiducials(source)
         if not tags:
             logger.info("relocalize tags: off, the map has no tags")
             return
-        logger.info(f"relocalize tags: on, the map has tags {sorted(tags)}")
+        logger.info("relocalize tags: on", tags=sorted(tags))
         self._fiducials = FiducialRelocalizer(tags, self.config.fiducials)
-        interval = self.config.solve_interval_s
-        throttle = [ops.throttle_first(interval)] if interval > 0 else []
         self.register_disposable(
-            self.detections.observable()  # type: ignore[no-untyped-call]
-            .pipe(ops.do_action(self._on_detections), *throttle)
+            self.detections.observable()
+            .pipe(
+                ops.do_action(self._on_detections),
+                *at_most_every(self.config.solve_interval_s),
+            )
             .subscribe(self._solve)
         )
 
@@ -106,7 +108,7 @@ class FiducialRelocalization(Module):
             return
         self._tag_frames += 1
         found = sightings_of(
-            msg, self.tfbuffer, self.config.live_frame, self.config.fiducials.tf_tolerance_s
+            msg, self.tfbuffer, self._live_frame, self.config.fiducials.tf_tolerance_s
         )
         if found is None:
             self._tag_frames_without_tf += 1
@@ -120,16 +122,18 @@ class FiducialRelocalization(Module):
         self._tag_frames = self._tag_frames_without_tf = 0
         if without_tf:
             logger.warning(
-                f"tags: {without_tf} of {frames} frames skipped, no transform from "
-                f"{msg.frame_id!r} to {self.config.live_frame!r} at their stamp"
+                "tags: frames skipped, no transform to the live frame at their stamp",
+                skipped=without_tf,
+                frames=frames,
+                frame=msg.frame_id,
+                live_frame=self._live_frame,
             )
-        live_to_map = self._fiducials.solve()
-        covariance = self._fiducials.covariance
-        if live_to_map is None or covariance is None:
+        solved = self._fiducials.solve()
+        if solved is None:
             return
-        logger.info(f"relocalize tags: tags={self._fiducials.used}")
+        logger.info("relocalize tags: solved", tags=solved.used)
         self.relocalization_estimate.publish(
             RelocalizationEstimate(
-                pose_message(live_to_map, covariance), self.config.wrong_place_chance
+                pose_message(solved.transform, solved.covariance), self.config.wrong_place_chance
             )
         )

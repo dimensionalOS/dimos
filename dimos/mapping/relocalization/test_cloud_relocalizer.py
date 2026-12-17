@@ -45,7 +45,7 @@ def _sigmas(premap, live):
         np.diag([0.2**2, 0.2**2, 0.05**2, math.radians(2.0) ** 2]),
     )
     assert attempt.fix is not None
-    return np.sqrt(np.diag(attempt.covariance))
+    return np.sqrt(np.diag(attempt.fix.covariance))
 
 
 def test_the_covariance_is_wide_only_where_the_surroundings_do_not_hold_the_match():
@@ -123,7 +123,7 @@ def test_a_near_fix_is_refined_by_icp_alone():
     rng = np.random.default_rng(0)
     room = _room(rng)
     relocalizer = CloudRelocalizer(PointCloud2.from_numpy(room).pointcloud, MID360)
-    # The live world sits 0.3 m and 3 deg off the map; the current fix is off by that much.
+    # The live world sits 0.3 m and 3 deg off the map, and the current fix is off by that much.
     truth = Transform(
         translation=Vector3(0.3, -0.2, 0.0),
         rotation=Quaternion.from_euler(Vector3(0.0, 0.0, np.radians(3.0))),
@@ -133,7 +133,7 @@ def test_a_near_fix_is_refined_by_icp_alone():
     world_room = (truth.to_matrix() @ np.c_[room, np.ones(len(room))].T).T[:, :3]
     live = PointCloud2.from_numpy(world_room.astype(np.float32)).pointcloud
     near = Transform(frame_id="world", child_frame_id="map")
-    fix = relocalizer.attempt(live, "world", "map", near).fix
+    fix = relocalizer.attempt(live, "world", "map", near).fix.transform
     assert fix is not None
     assert (fix.translation - truth.translation).length() < 0.05
 
@@ -145,3 +145,29 @@ def test_from_matrix_inverse_matches_linalg_inv():
     tf = Transform.from_matrix(T, frame_id="map", child_frame_id="world").inverse()
     assert (tf.frame_id, tf.child_frame_id) == ("world", "map")
     np.testing.assert_allclose(tf.to_matrix(), np.linalg.inv(T), atol=1e-9)
+
+
+def test_a_start_tighter_than_icp_reaches_is_not_rerun(monkeypatch):
+    rng = np.random.default_rng(0)
+    room = _surfaces(
+        rng,
+        [
+            lambda u, v: [u * 12, v * 2, 0],
+            lambda u, v: [u * 12, 0, v * 3],
+            lambda u, v: [u * 12, 2, v * 3],
+            lambda u, v: [0, u * 2, v * 3],
+            lambda u, v: [12, u * 2, v * 3],
+        ],
+    )
+    relocalizer = CloudRelocalizer(PointCloud2.from_numpy(room).pointcloud, MID360)
+    runs = []
+    refine = relocalizer._refine
+    monkeypatch.setattr(relocalizer, "_refine", lambda *args: runs.append(1) or refine(*args))
+    start = Transform(frame_id="world", child_frame_id="map")
+    live = PointCloud2.from_numpy(room).pointcloud
+    tight = np.diag([0.02**2, 0.02**2, 0.02**2, math.radians(0.1) ** 2])
+    assert relocalizer.attempt(live, "world", "map", start, tight).fix is not None
+    assert len(runs) == 1
+    loose = np.diag([0.2**2, 0.2**2, 0.05**2, math.radians(2.0) ** 2])
+    relocalizer.attempt(live, "world", "map", start, loose)
+    assert len(runs) == 1 + 9

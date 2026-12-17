@@ -81,7 +81,7 @@ relocalize_mid360 = autoconnect(
     ),
     # Scans are recorded in the sensor frame, so match the mapper's registered local map.
     PremapModule.blueprint(world_frame=WORLD),
-    LidarRelocalization.blueprint(live_frame=WORLD, live_cloud="local_map"),
+    LidarRelocalization.blueprint(live_cloud="local_map"),
     vis_module(
         global_config.viewer,
         {"visual_override": {"world/loaded_map": _fine_points}, "blueprint": _view},

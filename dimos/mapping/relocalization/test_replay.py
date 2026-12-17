@@ -26,7 +26,7 @@ pytest.importorskip("dimos_voxel_ray_tracing")
 
 from dimos.mapping.ray_tracing.utils.loaded_map import LOADED_MAP_STREAM
 from dimos.mapping.relocalization import replay as replay_module
-from dimos.mapping.relocalization.cloud_relocalizer import PRESETS, RelocAttempt
+from dimos.mapping.relocalization.cloud_relocalizer import PRESETS, MapFix, RelocAttempt
 from dimos.mapping.relocalization.replay import recorded_fix, replay, write_loaded_map
 from dimos.mapping.relocalization.utils import fix_error
 from dimos.memory.store.sqlite import SqliteStore
@@ -96,7 +96,7 @@ def test_replay_starts_each_attempt_once_the_last_one_ends_and_stops_after_the_f
     fix = _fix(90.0, x=1.0)
     attempts = [
         RelocAttempt(None, SimpleNamespace(fitness=0.2)),
-        RelocAttempt(fix, SimpleNamespace(fitness=0.9)),
+        RelocAttempt(MapFix(fix, np.eye(4)), SimpleNamespace(fitness=0.9)),
     ]
     relocalizer_class = mocker.patch.object(replay_module, "CloudRelocalizer", autospec=True)
     attempt = relocalizer_class.return_value.attempt

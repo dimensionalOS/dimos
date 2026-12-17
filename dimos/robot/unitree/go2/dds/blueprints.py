@@ -86,7 +86,7 @@ _go2_nav_stack = autoconnect(
     mid360_for_pointlio(),
     _go2_nav,
     PremapModule.blueprint(world_frame="odom"),
-    LidarRelocalization.blueprint(live_frame="odom", live_cloud="local_map", relocalize=MID360_NAV),
+    LidarRelocalization.blueprint(live_cloud="local_map", relocalize=MID360_NAV),
     PointLio.blueprint(),
 )
 

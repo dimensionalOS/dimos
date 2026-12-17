@@ -162,8 +162,8 @@ def _accumulate(
 
 def _tag_map(
     detections: Stream[Detection3DArray], tf_buf: StreamTF, world: str, graph: PoseGraph
-) -> tuple[dict[str, Transform], dict[str, float], list[str]]:
-    """Each tag's pose in the PGO map from every sighting of it, each tag's side, and every tag id seen."""
+) -> tuple[dict[str, Transform], dict[str, float]]:
+    """Each tag's pose in the PGO map from every sighting of it, and the side of every tag seen."""
     from dimos.mapping.relocalization.fiducial_relocalizer import (
         FiducialConfig,
         Sighting,
@@ -185,7 +185,7 @@ def _tag_map(
         sightings += [s._replace(live_to_tag=correction + s.live_to_tag) for s in found]
         for detection in msg.detections[: msg.detections_length]:
             sizes[detection.id] = detection.bbox.size.x
-    return build_tag_map(sightings, config), sizes, sorted(sizes)
+    return build_tag_map(sightings, config), sizes
 
 
 def _world_frames(
@@ -767,13 +767,13 @@ def main(
             f"use with run relocalize-mid360 --map-file {out_path.name}"
         )
         if graph is not None and tf_buf is not None and detections_stream in store.streams:
-            tag_map, sizes, seen_tags = _tag_map(
+            tag_map, sizes = _tag_map(
                 window.apply(store.stream(detections_stream, Detection3DArray)),
                 tf_buf,
                 world,
                 graph,
             )
-            left_out = [tag_id for tag_id in seen_tags if tag_id not in tag_map]
+            left_out = [tag_id for tag_id in sorted(sizes) if tag_id not in tag_map]
             print(f"tags: placed {sorted(tag_map)}, left out {left_out} (too few or unsteady)")
             if tag_map:
                 for pose in tag_map.values():

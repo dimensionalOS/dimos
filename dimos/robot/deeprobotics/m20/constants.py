@@ -31,6 +31,9 @@ PLANNING_HEIGHT_M = 0.65
 # Seconds without a new cmd_vel before velocity is zeroed (the vendor bridge's watchdog).
 CMD_VEL_TIMEOUT_S = 0.4
 
+# Side of the black square of the tag36h11 tags placed on site
+TAG_SIZE_M = 0.10
+
 # The robot's body frame, the vendor URDF's root
 BASE_FRAME = "base_link"
 # dimSLAM's odometry frame (base_link hangs off it)

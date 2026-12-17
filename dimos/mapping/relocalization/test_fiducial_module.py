@@ -1,0 +1,87 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import asyncio
+from types import SimpleNamespace
+
+import numpy as np
+from reactivex import Subject
+
+from dimos.mapping.relocalization.fiducial_module import FiducialRelocalization
+from dimos.mapping.relocalization.fusion import read_pose
+from dimos.mapping.relocalization.utils import MapSource, save_fiducials
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Header import Header
+from dimos.msgs.vision_msgs.Detection3D import Detection3D
+from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
+
+
+def _detections(tag_id, in_camera, ts):
+    """One tag at *in_camera*, as the detector publishes it."""
+    header = Header(ts, "camera")
+    tag = Detection3D(
+        header=header,
+        id=tag_id,
+        bbox=BoundingBox3D(
+            center=Pose(position=in_camera.translation, orientation=in_camera.rotation),
+            size=Vector3(0.1, 0.1, 0.0),
+        ),
+    )
+    return Detection3DArray(header=header, detections=[tag], detections_length=1)
+
+
+def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(tmp_path):
+    tag = Transform(translation=Vector3(-0.9, 0.3, 0.4), frame_id="map/v1", child_frame_id="tag_25")
+    path = tmp_path / "tagged.db"
+    with SqliteStore(path=str(path)) as store:
+        store.stream("map_v1_cloud", PointCloud2).append(
+            PointCloud2.from_numpy(np.zeros((5, 3), dtype=np.float32), timestamp=0.0), ts=0.0
+        )
+    save_fiducials(str(path), "map/v1/fiducials", {"25": tag}, {"25": 0.1})
+
+    m = FiducialRelocalization(solve_interval_s=0.0)
+    published, detections = [], Subject()
+    m.relocalization_estimate = SimpleNamespace(publish=published.append)
+    m.detections = SimpleNamespace(observable=lambda: detections)
+    camera = Transform(translation=Vector3(0.5, 0.0, 0.0), frame_id="odom", child_frame_id="camera")
+    m._tf = SimpleNamespace(
+        get=lambda parent, child, *_, **__: camera
+        if (parent, child) == ("odom", "camera")
+        else None,
+        dispose=lambda: None,
+    )
+    asyncio.run(m.handle_map_source(MapSource(str(path), "map_v1_cloud", "odom")))
+
+    # The premap sits 2 m along the odometry frame, and the camera sees the tag from there
+    odom_to_map = Transform(
+        translation=Vector3(2.0, 0.0, 0.0), frame_id="odom", child_frame_id="map/v1"
+    )
+    seen = camera.inverse() + odom_to_map + tag
+    for frame in range(20):
+        detections.on_next(_detections("25", seen, 100.0 + frame / 30.0))
+    m.dispose()
+
+    # Nothing until the tag has been seen 15 times, then an estimate with every frame
+    assert len(published) == 6
+    estimate = published[-1]
+    assert estimate.wrong_place_chance == 0.001
+    odom_to_premap, covariance = read_pose(estimate.pose, "map/v1")
+    assert odom_to_premap.frame_id == "odom"
+    np.testing.assert_allclose(odom_to_premap.translation.to_numpy(), [2.0, 0.0, 0.0], atol=1e-6)
+    assert 0.03 <= np.sqrt(covariance[0, 0]) < 0.06

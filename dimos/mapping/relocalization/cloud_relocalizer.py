@@ -33,7 +33,14 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
-from dimos.mapping.relocalization.fusion import Matrix, motion_between, pose_of, seen_from
+from dimos.mapping.relocalization.fusion import (
+    Matrix,
+    motion_between,
+    seen_from,
+    transform_of,
+    xyz_yaw,
+    yaw_rotation,
+)
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.protocol.service.spec import BaseConfig
 from dimos.utils.logging_config import setup_logger
@@ -65,13 +72,19 @@ class _Alignment(NamedTuple):
     target: PointCloud
 
 
-class RelocAttempt(NamedTuple):
-    """One decided attempt: the ``world -> map`` fix if accepted, and what it was scored on."""
+class MapFix(NamedTuple):
+    """A ``world -> map`` fix and how sure it is."""
 
-    fix: Transform | None
+    transform: Transform
+    # Over x, y, z, yaw: a turn about the world frame's origin, then a shift
+    covariance: Matrix
+
+
+class RelocAttempt(NamedTuple):
+    """One decided attempt: the fix if accepted, and what it was scored on."""
+
+    fix: MapFix | None
     result: RegistrationResult
-    # Of the fix as x, y, z, yaw: a turn about the world frame's origin, then a shift
-    covariance: Matrix | None = None
 
 
 class RelocalizeConfig(BaseConfig):
@@ -111,7 +124,8 @@ class RelocalizeConfig(BaseConfig):
     # a shift (m) and a turn about the cloud's middle (deg)
     shared_error_m: float = 0.05
     shared_yaw_error_deg: float = 0.3
-    # A refinement's covariance also takes the spread of ICP rerun from 8 starts across the start's own covariance
+    # A refinement's covariance also takes the spread of ICP rerun from 8 starts across the start's own covariance,
+    # when those starts are further off than ICP's widest stage reaches
     spread_starts: bool = True
     # OpenMP threads one align may use (Open3D's RANSAC / ICP / FPFH); 0 keeps OpenMP's default, every core
     threads: int = 0
@@ -200,13 +214,19 @@ class CloudRelocalizer:
         """
         return self._align(local_map, initial).result
 
-    def _refine(self, source: PointCloud, coarse_T: np.ndarray) -> _Alignment:
-        """Point-to-plane ICP from wide to narrow, so a distant guess is still reachable."""
+    def _refine(
+        self, source: PointCloud, coarse_T: Matrix, target: PointCloud | None = None
+    ) -> _Alignment:
+        """Point-to-plane ICP from wide to narrow, so a distant guess is still reachable.
+
+        *target* is the premap around the source when the caller already has it.
+        """
         import open3d as o3d
 
         cfg = self.config
         reg = o3d.pipelines.registration
-        target = self._near(source, coarse_T)
+        if target is None:
+            target = self._near(source, coarse_T)
         result = None
         for stage in reversed(range(max(cfg.icp_stages, 1))):
             result = reg.registration_icp(
@@ -220,7 +240,7 @@ class CloudRelocalizer:
             coarse_T = result.transformation
         return _Alignment(result, source, target)
 
-    def _align(self, local_map: PointCloud, initial: np.ndarray | None) -> _Alignment:
+    def _align(self, local_map: PointCloud, initial: Matrix | None) -> _Alignment:
         import open3d as o3d
 
         cfg = self.config
@@ -256,11 +276,7 @@ class CloudRelocalizer:
         return max(scored, key=lambda aligned: aligned.result.fitness)
 
     def _match_covariance(self, aligned: _Alignment) -> Matrix:
-        """Covariance of the map's pose in the live cloud's frame, from the matched points' normals.
-
-        Point noise shrinks with the number of pairs, the shared error does not, and a direction no normal
-        faces comes out wide from the point noise alone.
-        """
+        """Covariance of the map's pose in the live cloud's frame, from the matched points' normals."""
         cfg = self.config
         pairs = np.asarray(aligned.result.correspondence_set)
         placement = np.asarray(aligned.result.transformation)
@@ -279,36 +295,46 @@ class CloudRelocalizer:
         )
         in_map = cfg.point_noise_m**2 * inverse + held @ shared @ held.T
         to_live = np.eye(4)
-        yaw = math.atan2(placement[1, 0], placement[0, 0])
-        to_live[:2, :2] = [[math.cos(yaw), math.sin(yaw)], [-math.sin(yaw), math.cos(yaw)]]
+        to_live[:3, :3] = yaw_rotation(-math.atan2(placement[1, 0], placement[0, 0]))
         covariance: Matrix = to_live @ in_map @ to_live.T
         return covariance
 
     def _start_spread(
-        self, aligned: _Alignment, initial: np.ndarray, initial_covariance: Matrix
+        self, aligned: _Alignment, initial: Matrix, initial_covariance: Matrix
     ) -> Matrix:
-        """Spread of the map's pose over ICP reruns from starts across *initial_covariance*, about the result."""
+        """Spread of the map's pose over ICP reruns from starts across *initial_covariance*, about the result.
+
+        No reruns, and no spread, when every start moves the cloud less than the widest ICP stage reaches.
+        """
+        cfg = self.config
         values, vectors = np.linalg.eigh(initial_covariance)
         root = vectors * np.sqrt(np.maximum(values, 0.0) * len(values))
-        found = pose_of(Transform.from_matrix(np.linalg.inv(aligned.result.transformation)))
+        motions = [sign * column for column in root.T for sign in (1.0, -1.0)]
+        points = np.asarray(aligned.source.points)
+        turned = np.column_stack([-points[:, 1], points[:, 0], np.zeros(len(points))])
+        moved = max(
+            float(np.linalg.norm(motion[:3] + motion[3] * turned, axis=1).max())
+            for motion in motions
+        )
+        if moved <= cfg.voxel_fine * cfg.icp_dist_factor * 2 ** (max(cfg.icp_stages, 1) - 1):
+            return np.zeros((4, 4))
+        target = aligned.target if moved <= _ICP_MARGIN_M else None
+        found = xyz_yaw(Transform.from_matrix(np.linalg.inv(aligned.result.transformation)))
         spread = np.zeros((4, 4))
-        for column in root.T:
-            for motion in (column, -column):
-                start = np.eye(4)
-                c, s = math.cos(motion[3]), math.sin(motion[3])
-                start[:2, :2] = [[c, -s], [s, c]]
-                start[:3, 3] = motion[:3]
-                rerun = self._refine(aligned.source, initial @ np.linalg.inv(start)).result
-                landed = pose_of(Transform.from_matrix(np.linalg.inv(rerun.transformation)))
-                off = motion_between(found, landed)
-                spread += np.outer(off, off)
-        return spread / (2 * len(values))
+        for motion in motions:
+            start = transform_of(motion, "", "", 0.0).to_matrix()
+            rerun = self._refine(aligned.source, initial @ np.linalg.inv(start), target).result
+            landed = xyz_yaw(Transform.from_matrix(np.linalg.inv(rerun.transformation)))
+            off = motion_between(found, landed)
+            spread += np.outer(off, off)
+        return spread / len(motions)
 
     def relocalize(
         self, local_map: PointCloud, world_frame: str, map_frame: str
     ) -> Transform | None:
         """The ``world_frame -> map_frame`` transform, or ``None`` when nothing was good enough."""
-        return self.attempt(local_map, world_frame, map_frame).fix
+        fix = self.attempt(local_map, world_frame, map_frame).fix
+        return None if fix is None else fix.transform
 
     def attempt(
         self,
@@ -335,7 +361,7 @@ class CloudRelocalizer:
         placement = Transform.from_matrix(
             np.asarray(result.transformation), frame_id=map_frame, child_frame_id=world_frame
         )
-        return RelocAttempt(placement.inverse(), result, covariance)
+        return RelocAttempt(MapFix(placement.inverse(), covariance), result)
 
 
 @functools.cache

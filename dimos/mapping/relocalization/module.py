@@ -16,9 +16,9 @@
 
 Loads the premap, tells the modules that estimate where it is which map file is in use, and
 fuses their ``relocalization_estimate`` messages into the one fix on tf. An estimate is the
-map's pose in any tf frame with a covariance (``fusion.py``); ``lidar_module.py`` and
+map's pose in any tf frame with a covariance (``fusion.py``). ``lidar_module.py`` and
 ``fiducial_module.py`` publish them, each loading what it needs from the map file.
-Named locations live in the ``map`` frame; ``named_locations`` carries the whole list both ways
+Named locations live in the ``map`` frame, and ``named_locations`` carries the whole list both ways
 (last writer wins). They persist only in the map file, so edits made without a recording are lost.
 """
 
@@ -33,6 +33,7 @@ import uuid
 
 import reactivex as rx
 from reactivex import Subject, operators as ops
+from reactivex.scheduler import EventLoopScheduler
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
@@ -44,10 +45,10 @@ from dimos.mapping.relocalization.fusion import (
     Outcome,
     RelocalizationEstimate,
     pose_message,
-    pose_of,
     read_pose,
-    seen_from,
+    reexpressed,
     transform_of,
+    xyz_yaw,
 )
 from dimos.mapping.relocalization.utils import (
     DEFAULT_MAP_FRAME,
@@ -67,7 +68,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
     InteractiveMarkerUpdate,
     named_pose,
-    pose_of as location_pose,
+    pose_of,
 )
 from dimos.utils.data import resolve_named_path
 from dimos.utils.logging_config import setup_logger
@@ -98,6 +99,9 @@ class Config(ModuleConfig):
     world_frame: str = "world"
     # Frame for the loaded premap; None: the frame its stream names
     map_frame: str | None = None
+    # The odometry frame when it is a child of world_frame, one this module moves (world -> live_frame) with each
+    # fix so the placed premap stays put. None: world_frame is itself the odometry frame, and fixes move the premap
+    live_frame: str | None = None
     # No map_file: this run's world frame is the map
     new_map: bool = False
     # The robot's frame, where odometry drift loosens the fix
@@ -113,7 +117,7 @@ class PremapModule(Module):
     """Loads the premap, keeps its named locations, and places it in the live world frame.
 
     The first fix places the premap in the ray tracer. Every later estimate is fused into the
-    fix and only moves ``world -> map``.
+    fix, which with a ``live_frame`` only moves ``world -> live_frame``.
     world_frame must be the frame the ray tracer maps in.
     """
 
@@ -135,10 +139,11 @@ class PremapModule(Module):
         super().__init__(**kwargs)
         self.fixes: Subject[Transform] = Subject()
         self.premap: PointCloud2 | None = None
+        # Known once start() has read the map file, or found there is none
         self.source: MapSource | None = None
         # The last accepted world_frame -> map fix; split, where the first one placed the premap for good
         self.fix: Transform | None = None
-        # Split: the latest map -> premap fix, which world -> map follows
+        # Split: the latest live -> premap fix, which world -> live follows
         self._map_fix: Transform | None = None
         self.fusion = EstimateFusion(self.config.fusion)
         self._lock = threading.Lock()
@@ -162,6 +167,8 @@ class PremapModule(Module):
         # Clients connected before start() would otherwise never hear the list
         self.named_locations.publish(self.locations_snapshot())
         if not self.config.map_file:
+            self.source = MapSource(None, "", self._live_frame)
+            self.map_source.publish(self.source)
             if self.config.new_map:
                 logger.info("Relocalization: new map, this run's world frame is the map frame")
                 self.submit(self._identity(), "new map")
@@ -169,30 +176,38 @@ class PremapModule(Module):
                 logger.info("Relocalization module disabled (no map_file configured)")
             return
         self._load_premap(self.config.map_file)
-        logger.info(f"Relocalization module started: map_file={self.config.map_file!r}")
+        logger.info("Relocalization module started", map_file=self.config.map_file)
+        self._start_fusing()
         assert self.source is not None
         self.map_source.publish(self.source)
 
+    def _start_fusing(self) -> None:
+        """Fuse every estimate, one at a time in the order they arrive."""
+        one_at_a_time = EventLoopScheduler()
+        self.register_disposable(one_at_a_time)
+        self.register_disposable(
+            self.relocalization_estimate.pure_observable()
+            .pipe(ops.observe_on(one_at_a_time))
+            .subscribe(self._on_estimate)
+        )
+
     async def handle_map_source_request(self, _: String) -> None:
-        """Resend the map source; zenoh keeps no history for late subscribers."""
+        """Resend the map source, since zenoh keeps no history for late subscribers."""
         if self.source is not None:
             self.map_source.publish(self.source)
 
-    async def handle_relocalization_estimate(self, sent: RelocalizationEstimate) -> None:
+    def _on_estimate(self, sent: RelocalizationEstimate) -> None:
         msg = sent.pose
-        map_in_frame, covariance = read_pose(msg, self.map_frame)
         live_to_frame = self._live_to(msg.frame_id, msg.ts)
         if live_to_frame is None:
             logger.warning(
-                f"estimate skipped: no transform from {msg.frame_id!r} to {self._live_frame!r} at its stamp"
+                "estimate skipped: no transform to its frame at its stamp",
+                frame=msg.frame_id,
+                live_frame=self._live_frame,
             )
             return
-        estimate = Estimate(
-            msg.ts,
-            pose_of(live_to_frame + map_in_frame),
-            seen_from(covariance, pose_of(live_to_frame)),
-            sent.wrong_place_chance,
-        )
+        in_live, covariance = reexpressed(*read_pose(msg, self.map_frame), live_to_frame)
+        estimate = Estimate(msg.ts, xyz_yaw(in_live), covariance, sent.wrong_place_chance)
         with self._lock:
             outcome = self.fusion.add(estimate, self._robot_xy())
             fused = self.fusion.fix
@@ -203,14 +218,15 @@ class PremapModule(Module):
                 frame=msg.frame_id,
                 wrong_place_chance=sent.wrong_place_chance,
             )
-            return
-        tf = transform_of(fused.pose, self._live_frame, self.map_frame, fused.stamp)
-        if self._split:
-            tf = self._world_to_map() + tf
-        if outcome is Outcome.FUSED:
-            tf = self._smoothed(tf, msg.ts)
-        self._fix_ts = msg.ts
-        self.submit(tf, outcome.value)
+        else:
+            tf = transform_of(fused.pose, self._live_frame, self.map_frame, fused.stamp)
+            if self._split:
+                tf = self._world_to_live() + tf
+            if outcome is Outcome.FUSED:
+                tf = self._smoothed(tf, msg.ts)
+            self._fix_ts = msg.ts
+            self.submit(tf, outcome.value)
+        # Sent after a rejection too, so the source learns the fix it was measured against
         live_to_map = self._map_fix if self._split else self.fix
         assert live_to_map is not None
         self.relocalization_fix.publish(
@@ -219,7 +235,7 @@ class PremapModule(Module):
 
     def _live_to(self, frame: str, ts: float) -> Transform | None:
         """``live frame -> frame`` at *ts*, from our own fix for the frames it places."""
-        if frame in (self._live_frame, self.config.world_frame, DEFAULT_MAP_FRAME):
+        if frame in (self._live_frame, self.config.world_frame):
             return self.frame_to(self._live_frame, frame)
         return self.tfbuffer.get(
             self._live_frame, frame, ts, self.config.estimate_tf_tolerance_s, warn=False
@@ -257,18 +273,18 @@ class PremapModule(Module):
 
     @property
     def _split(self) -> bool:
-        """Odometry is in map, a frame apart from world and the premap: world -> map and world -> premap."""
-        return DEFAULT_MAP_FRAME not in (self.config.world_frame, self.map_frame)
+        """Odometry is in a frame under world: fixes move world -> live_frame and leave the placed premap where it is."""
+        return self._live_frame != self.config.world_frame
 
     @property
     def _live_frame(self) -> str:
-        """Split: live voxels are kept in map, the odometry frame no fix moves, so they never go stale."""
-        return DEFAULT_MAP_FRAME if self._split else self.config.world_frame
+        """The odometry frame, which no fix moves, so live clouds and sightings kept in it never go stale."""
+        return self.config.live_frame or self.config.world_frame
 
-    def _world_to_map(self) -> Transform:
-        """world -> map: identity until the first fix, then whatever puts the latest map -> premap fix on the placed premap."""
+    def _world_to_live(self) -> Transform:
+        """world -> live: identity until the first fix, then whatever puts the latest live -> premap fix on the placed premap."""
         if self.fix is None or self._map_fix is None:
-            return Transform(frame_id=self.config.world_frame, child_frame_id=DEFAULT_MAP_FRAME)
+            return Transform(frame_id=self.config.world_frame, child_frame_id=self._live_frame)
         return self.fix + self._map_fix.inverse()
 
     @property
@@ -284,10 +300,10 @@ class PremapModule(Module):
         path = resolve_named_path(map_file, Path(map_file).suffix)
         with open_store(path, decode_metadata=True) as store:
             streams = store.list_streams()
-        self._cloud_stream, self._map_frame, self._locations_stream, _ = resolve_map(
-            streams, self.config.cloud_stream
-        )
-        self.source = MapSource(str(path), self._cloud_stream)
+        resolved = resolve_map(streams, self.config.cloud_stream)
+        self._cloud_stream, self._map_frame = resolved.cloud_stream, resolved.map_frame
+        self._locations_stream = resolved.locations_stream
+        self.source = MapSource(str(path), self._cloud_stream, self._live_frame)
         logger.info(
             "map chosen",
             stream=self._cloud_stream,
@@ -302,16 +318,16 @@ class PremapModule(Module):
         premap.frame_id = self.map_frame
         self.premap = premap
 
-        # Only the first fix places the premap, once: split, later ones move world -> map instead.
+        # Only the first fix places the premap, once: split, later ones move world -> live instead.
         self.register_disposable(
             self.fixes.pipe(ops.take(1)).subscribe(lambda _: self.loaded_map.publish(premap))
         )
 
     def publish_tf(self, ts: float | None = None) -> None:
-        """Split: world -> map always, world -> premap once placed. Otherwise world -> premap once fixed. Stamped *ts*, or now."""
+        """Split: world -> live always, world -> premap once placed. Otherwise world -> premap once fixed. Stamped *ts*, or now."""
         stamp = time.time() if ts is None else ts
         if self._split:
-            edges = [self._world_to_map()] + ([self.fix] if self.fix is not None else [])
+            edges = [self._world_to_live()] + ([self.fix] if self.fix is not None else [])
             self.tf.publish(TFMessage(*(_stamped(edge, stamp) for edge in edges)))
         elif self.fix is not None:
             self.tf.publish(TFMessage(_stamped(self.fix, stamp)))
@@ -332,8 +348,8 @@ class PremapModule(Module):
             yaw_deg=round(yaw_deg(tf), 1),
         )
         if self._split:
-            # tf is world -> premap under the current world -> map; keep its map -> premap part
-            self._map_fix = self._world_to_map().inverse() + tf
+            # tf is world -> premap under the current world -> live, so keep its live -> premap part
+            self._map_fix = self._world_to_live().inverse() + tf
             if self.fix is None:
                 self.fix = tf
         else:
@@ -357,7 +373,7 @@ class PremapModule(Module):
     async def handle_named_locations(self, published: InteractiveMarkerUpdate) -> None:
         locations: dict[str, PoseStamped] = {}
         for named in published.poses:
-            pose = self.reexpress(location_pose(named), self.map_frame)
+            pose = self.reexpress(pose_of(named), self.map_frame)
             if pose is None:
                 # The publisher waits on an echo
                 logger.warning(
@@ -388,10 +404,10 @@ class PremapModule(Module):
             return self.fix
         if self.fix is not None and (frame, child) == (map_frame, world):
             return self.fix.inverse()
-        if self._split and (frame, child) == (world, DEFAULT_MAP_FRAME):
-            return self._world_to_map()
-        if self._split and (frame, child) == (DEFAULT_MAP_FRAME, world):
-            return self._world_to_map().inverse()
+        if self._split and (frame, child) == (world, self._live_frame):
+            return self._world_to_live()
+        if self._split and (frame, child) == (self._live_frame, world):
+            return self._world_to_live().inverse()
         return self.tfbuffer.get(frame, child)
 
     def reexpress(self, pose: PoseStamped, frame: str) -> PoseStamped | None:

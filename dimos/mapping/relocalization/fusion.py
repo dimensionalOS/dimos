@@ -19,7 +19,7 @@ that it is in the wrong place altogether.
 The covariance is of a small motion made in that frame: a turn about its origin, then a shift.
 Estimates that agree are fused by covariance intersection, so repeated errors never make the
 fix more certain than its best estimate. Of two that disagree, the one less likely to be in the
-wrong place is kept. Pure computation; ``module.py`` is the runtime.
+wrong place is kept. Pure computation, with ``module.py`` as the runtime.
 
     fusion = EstimateFusion(FusionConfig())
     outcome = fusion.add(Estimate(stamp, pose, covariance, wrong_place_chance), robot_xy)
@@ -91,12 +91,13 @@ class Outcome(Enum):
     REPLACED = "replaced"
 
 
-def _rz(yaw: float) -> Matrix:
+def yaw_rotation(yaw: float) -> Matrix:
+    """The 3x3 rotation by *yaw* about z."""
     c, s = math.cos(yaw), math.sin(yaw)
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
-def pose_of(tf: Transform) -> Vector:
+def xyz_yaw(tf: Transform) -> Vector:
     """A transform's x, y, z and yaw."""
     return np.array([*tf.translation.to_numpy(), tf.rotation.euler.z], dtype=np.float64)
 
@@ -113,13 +114,13 @@ def transform_of(pose: Vector, frame_id: str, child_frame_id: str, ts: float) ->
 
 def shifted(pose: Vector, motion: Vector) -> Vector:
     """*pose* after *motion*: a turn about the frame's origin, then a shift."""
-    return np.array([*(_rz(motion[3]) @ pose[:3] + motion[:3]), pose[3] + motion[3]])
+    return np.array([*(yaw_rotation(motion[3]) @ pose[:3] + motion[:3]), pose[3] + motion[3]])
 
 
 def motion_between(start: Vector, end: Vector) -> Vector:
     """The motion that takes *start* to *end*."""
     turn = math.remainder(end[3] - start[3], math.tau)
-    return np.array([*(end[:3] - _rz(turn) @ start[:3]), turn])
+    return np.array([*(end[:3] - yaw_rotation(turn) @ start[:3]), turn])
 
 
 def seen_from(covariance: Matrix, frame_in_other: Vector) -> Matrix:
@@ -129,10 +130,17 @@ def seen_from(covariance: Matrix, frame_in_other: Vector) -> Matrix:
     """
     x, y = frame_in_other[0], frame_in_other[1]
     adjoint = np.eye(4)
-    adjoint[:3, :3] = _rz(frame_in_other[3])
+    adjoint[:3, :3] = yaw_rotation(frame_in_other[3])
     adjoint[:3, 3] = [y, -x, 0.0]
     moved: Matrix = adjoint @ covariance @ adjoint.T
     return moved
+
+
+def reexpressed(
+    map_in_frame: Transform, covariance: Matrix, to_frame: Transform
+) -> tuple[Transform, Matrix]:
+    """A map pose and its covariance given in one frame, in the frame *to_frame* leads from."""
+    return to_frame + map_in_frame, seen_from(covariance, xyz_yaw(to_frame))
 
 
 def pose_message(map_in_frame: Transform, covariance: Matrix) -> PoseWithCovarianceStamped:

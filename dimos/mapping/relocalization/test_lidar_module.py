@@ -23,7 +23,7 @@ from reactivex import Subject
 from reactivex.scheduler import ImmediateScheduler
 
 from dimos.mapping.relocalization import lidar_module
-from dimos.mapping.relocalization.cloud_relocalizer import MID360, RelocAttempt
+from dimos.mapping.relocalization.cloud_relocalizer import MID360, MapFix, RelocAttempt
 from dimos.mapping.relocalization.fusion import pose_message, read_pose
 from dimos.mapping.relocalization.lidar_module import LidarRelocalization
 from dimos.mapping.relocalization.utils import LiveMap, MapSource, window
@@ -39,8 +39,9 @@ def module():
     """Build a real module (and dispose it)."""
     built = []
 
-    def build(**config):
+    def build(live_frame="world", **config):
         m = LidarRelocalization(**config)
+        m._live_frame = live_frame
         built.append(m)
         return m
 
@@ -101,12 +102,40 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch, tmp_path
         # Synchronous, so the attempts land before the assert and no worker thread is left behind
         clouds = Subject()
         m._clouds = lambda clouds=clouds: clouds
-        asyncio.run(m.handle_map_source(MapSource(str(path), "map_v1_cloud")))
+        asyncio.run(m.handle_map_source(MapSource(str(path), "map_v1_cloud", "world")))
         asyncio.run(m.handle_relocalization_fix(pose_message(tf, np.eye(4))))
         clouds.on_next(cloud)
     assert attempts == [tf]
     # Refused or not, every attempt's fitness goes out
     assert [s.data for s in strengths] == [0.5]
+
+
+def test_with_no_map_in_use_nothing_is_matched_and_the_asking_stops(module):
+    m = module()
+    asyncio.run(m.handle_map_source(MapSource(None, "", "world")))
+    assert m._has_map_source and m._relocalizer is None
+
+
+def test_relocalize_once_does_not_search_again_before_the_fused_fix_comes_back(module):
+    m = module(live_cloud="lidar", relocalize_once=True, match_interval_s=0.0)
+    published = estimates(m)
+    m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
+    attempts = []
+
+    class FakeRelocalizer:
+        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None, initial_covariance=None):
+            attempts.append(initial_fix)
+            return RelocAttempt(MapFix(_fix(2.0), np.eye(4)), SimpleNamespace(fitness=0.9))
+
+    m._relocalizer, m._map_frame = FakeRelocalizer(), "premap"
+    clouds = Subject()
+    m._clouds = lambda: clouds
+    m._start_matching()
+    cloud = PointCloud2.from_numpy(np.zeros((1, 3), dtype=np.float32))
+    clouds.on_next(cloud)
+    clouds.on_next(cloud)
+    assert attempts == [None]
+    assert len(published) == 1
 
 
 @pytest.fixture
@@ -146,7 +175,7 @@ def test_the_match_runs_on_the_latest_window_of_scans_once_the_last_match_ends(i
     release.set()
     wait_for(lambda: len(matched) == 2)
     disposable.dispose()
-    # The second match holds the *last* three scans; the windows at 2 and 3 never ran.
+    # The second match holds the last three scans, and the windows at 2 and 3 never ran.
     assert [sorted(set(c.points_f32()[:, 0])) for c in matched] == [[0.0, 1.0], [2.0, 3.0, 4.0]]
 
 
@@ -242,7 +271,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(module, imme
         send(x)
     release.set()
     wait_for(lambda: len(seen) == 2)
-    # Scans placed 1 m along by odometry; the second match takes only the latest window
+    # Scans placed 1 m along by odometry, and the second match takes only the latest window
     assert seen == [[2.0, 3.0], [5.0, 6.0]]
 
 
@@ -329,7 +358,7 @@ def test_a_cloud_in_the_map_frame_is_refined_into_an_estimate_in_that_frame(modu
             found = Transform(
                 translation=Vector3(2.4, 0.0, 0.0), frame_id=cloud_frame, child_frame_id=map_frame
             )
-            return RelocAttempt(found, SimpleNamespace(fitness=0.9), covariance)
+            return RelocAttempt(MapFix(found, covariance), SimpleNamespace(fitness=0.9))
 
     m._relocalizer, m._map_frame = FakeRelocalizer(), "premap"
     points = np.zeros((3, 3), dtype=np.float32)
@@ -357,8 +386,8 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
     class FakeRelocalizer:
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None, initial_covariance=None):
             seen.append(initial_fix is None)
-            found = right if initial_fix is None else None
-            return RelocAttempt(found, SimpleNamespace(fitness=0.1), np.eye(4))
+            found = MapFix(right, np.eye(4)) if initial_fix is None else None
+            return RelocAttempt(found, SimpleNamespace(fitness=0.1))
 
     m._relocalizer, m._map_frame = FakeRelocalizer(), "premap"
     cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map")
