@@ -31,6 +31,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
         mode: [library, dev]
+        flakes: ['on']
+        include:
+          # an existing Nix whose configuration leaves flakes off
+          - { os: ubuntu-latest, mode: library, flakes: 'off' }
+          - { os: ubuntu-latest, mode: dev, flakes: 'off' }
+    name: install (${{ matrix.os }}, ${{ matrix.mode }}${{ matrix.flakes == 'off' && ', flakes off' || '' }})
     runs-on: ${{ matrix.os }}
     environment: cachix
     timeout-minutes: 300
@@ -47,6 +53,7 @@ jobs:
             http-connections = 50
             extra-substituters = https://dimensionalos.cachix.org
             extra-trusted-public-keys = dimensionalos.cachix.org-1:20ynj6TjpoD3qTxkdNoeHtgs2G2pNvgAq1EQYLTHJXI=
+            ${{ matrix.flakes == 'off' && 'experimental-features =' || '' }}
           INPUT_SET_AS_TRUSTED_USER: "true"
         run: bash docker/ros/install-nix.sh
       - name: Authenticate Cachix
