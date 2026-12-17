@@ -27,8 +27,8 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.navigation.go2.loop_closure.utils.markers_rrd import main as standalone_main
 from dimos.robot.unitree.go2.cli.map_replay_marker import main
+from dimos.robot.unitree.go2.loop_closure.markers_rrd import main as standalone_main
 
 
 @pytest.fixture
