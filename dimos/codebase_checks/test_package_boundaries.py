@@ -231,9 +231,12 @@ def test_package_boundaries() -> None:
     whitelist = {
         line for line in WHITELIST.read_text().splitlines() if line and not line.startswith("#")
     }
-    for line in sorted(actual - whitelist):
+    new = sorted(actual - whitelist)
+    for line in new:
         path, target = line.split(" -> ")
         source = owner(module_name(Path(path)))
         errors.append(f"{line} ({source} does not require {owner(target)})")
+    if new:
+        errors.append(f"Only an optional import (rule 9) can be added to {WHITELIST.name}.")
     errors.extend(f"Stale whitelist entry: {line}" for line in sorted(whitelist - actual))
     assert not errors, "\n".join(["", *errors, "See docs/development/packages.md."])
