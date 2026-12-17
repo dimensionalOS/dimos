@@ -51,7 +51,6 @@ dimos/navigation/bench/snapshot.py -> dimos.simulation.scenes.mjcf
 dimos/navigation/bench/snapshot.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/snapshot.py -> dimos.simulation.sim_world.world
 dimos/navigation/bench/suite.py -> dimos.simulation.scenes.procedural
-dimos/navigation/global_planner/mls_planner/utils/plan_rrd.py -> dimos.robot.unitree.go2.constants
 dimos/perception/detection/module2D.py -> dimos.perception.detection.detectors.dfine
 dimos/perception/detection/module3D.py -> dimos.models.vl.qwen
 dimos/perception/experimental/perceive_loop_skill.py -> dimos.models.vl.create

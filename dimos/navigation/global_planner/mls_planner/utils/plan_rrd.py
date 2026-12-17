@@ -17,6 +17,9 @@
 Pass one or more --config clearance,buffer,weight to overlay each as a colored path.
 A loaded_map stream in the recording seeds the mapper at its timestamp, one region
 per frame, and each planner ingests every region as it lands.
+
+The size of the robot and the height of its base default to those of a Unitree Go2. Pass
+--robot-height, --robot-length, --robot-width and --start-z-offset for another robot.
 """
 
 from __future__ import annotations
@@ -53,12 +56,6 @@ from dimos.navigation.global_planner.viz import (
     path_strip,
     robot_body_box,
     robot_clearance,
-)
-from dimos.robot.unitree.go2.constants import (
-    BASE_LINK_HEIGHT,
-    ROBOT_HEIGHT,
-    ROBOT_LENGTH,
-    ROBOT_WIDTH,
 )
 from dimos.utils.data import resolve_named_path
 from dimos.utils.executable import find_executable
@@ -497,7 +494,7 @@ def main(
         "base_link", "--base-frame", help="Frame whose tf pose is the planning start"
     ),
     start_z_offset: float = typer.Option(
-        BASE_LINK_HEIGHT,
+        0.287,
         "--start-z-offset",
         help="Height of the base frame above the ground; subtracted from the start pose z",
     ),
@@ -529,7 +526,13 @@ def main(
         "0 emits all, higher drops isolated returns",
     ),
     robot_height: float = typer.Option(
-        ROBOT_HEIGHT, "--robot-height", help="Robot height, ground to tallest point / lidar (m)"
+        0.6, "--robot-height", help="Robot height, ground to tallest point / lidar (m)"
+    ),
+    robot_length: float = typer.Option(
+        0.6858, "--robot-length", help="Length of the drawn robot body (m)"
+    ),
+    robot_width: float = typer.Option(
+        0.3175, "--robot-width", help="Width of the drawn robot body (m)"
     ),
     max_overhead: float = typer.Option(
         2.0, "--max-overhead", help="Ignore surface more than this far above the sensor (m)"
@@ -682,7 +685,7 @@ def main(
 
         rr.log("world/goal", goal_point(goal), static=True)
         rr.log(
-            "world/robot_body", robot_body_box(ROBOT_LENGTH, ROBOT_WIDTH, robot_height), static=True
+            "world/robot_body", robot_body_box(robot_length, robot_width, robot_height), static=True
         )
         rr.log(
             "world/robot_body/clearance", robot_clearance(robot_height, wall_clearance), static=True
