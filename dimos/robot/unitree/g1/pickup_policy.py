@@ -62,6 +62,7 @@ class PickupPolicy:
         self.last: Tensor | None = None
         self.command = PickupCommand()
         self.stamp = -float("inf")
+        self.narrowest = float("inf")
         self.decisions = 0
 
     def depth(self, z: Tensor, ts: float) -> None:
@@ -71,6 +72,7 @@ class PickupPolicy:
         self.last = None
         self.command = PickupCommand(opening=opening)
         self.stamp = -float("inf")
+        self.narrowest = float("inf")
         self.decisions = 0
 
     def step(
@@ -96,12 +98,18 @@ class PickupPolicy:
                     cmd.xy,
                 )
                 hand = program.feedback._fresh_hands(now)[program.hand]
+                # Once the jaws have passed each other without gripping, a
+                # reopening cannot be evidence of a newly held bottle.
+                shaft = float(hand.position[0])
+                if program.phase == "close":
+                    self.narrowest = min(self.narrowest, shaft)
+                    shaft = self.narrowest
                 state = np.array(
                     [
                         [
                             progress,
                             program._pickup_opening,
-                            hand.position[0],
+                            shaft,
                             hand.effort[0],
                             float(program.phase == "close"),
                         ]

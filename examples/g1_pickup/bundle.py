@@ -24,7 +24,7 @@ import tempfile
 
 from dimos.autoresearch.artifact import RuntimeRequirements, digest, open_candidate, pack_candidate
 
-RUNTIME = "examples.g1_pickup/v2"
+RUNTIME = "examples.g1_pickup/v3"
 CONTRACT = b"""Left Dex1. SONIC packing in Sim2 at 50 Hz. Source table in calibrated odometry.
 During lower every tenth tick after computing the nominal reference, predict the
 horizontal displacement for the next command in odometry X,Y, centimeters.
@@ -35,7 +35,8 @@ roll, pitch minus 33 deg, yaw in 0.1 rad, height above .093 m in dm, previous XY
 First history duplicated. Proprioception control sees zero crop.
 Original action float32[1,2] smoothed at 50 Hz with gain .2 and held through lift.
 The adaptive graph also receives grasp float32[1,5] containing segment progress,
-available aperture, measured shaft radians and effort, and close-stage flag.
+available aperture, measured shaft radians (minimum seen on this closure while
+closing), current effort, and close-stage flag.
 Every 200 ms during lower and close it emits command float32[1,4] in XY cm,
 signed descent time ratio and normalized jaw opening. Approach is measured.
 The learner operates only in simulated left-hand pickups. No hardware binding.

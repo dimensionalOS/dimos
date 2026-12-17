@@ -148,7 +148,14 @@ def test_grasp_consumes_each_camera_sample_once_and_resets_history(mocker: Mocke
     policy.depth(np.zeros((3, 3), dtype="f"), 1.2)
     policy.step(program, 1.2, actual, reference, 0.0)
     assert session.run.call_args.args[1]["grasp"][0, -1] == 1.0
+    hand = program.feedback._fresh_hands.return_value[0]
+    for stamp, shaft in [(1.4, 1.8), (1.6, 2.4), (1.8, 4.0)]:
+        hand.position[0] = shaft
+        policy.depth(np.zeros((3, 3), dtype="f"), stamp)
+        policy.step(program, stamp, actual, reference, 0.7)
+        np.testing.assert_allclose(session.run.call_args.args[1]["grasp"][0, 2], 1.8)
     policy.reset(0.88)
+    assert np.isinf(policy.narrowest)
     assert policy.last is None and policy.decisions == 0
     assert policy.command.opening == 0.88
     np.testing.assert_array_equal(policy.command.offset, np.zeros(3))
