@@ -46,7 +46,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.spec import perception
 
-# iVox local-map neighbor stencil. rust/src/module.rs maps the strings to
+# iVox local-map neighbor stencil. The crate's src/module.rs maps the strings to
 # Point-LIO's int codes.
 IvoxNearbyType = Literal["center", "nearby6", "nearby18", "nearby26"]
 
@@ -57,9 +57,9 @@ class PointLioConfig(NativeModuleConfig):
     # frame_id_prefix too: the module composes the namespaced frame itself,
     # since it publishes odometry and tf without going back through Python.
     base_fields: frozenset[str] = frozenset({"frame_id", "frame_id_prefix"})
-    source_dir: str | None = "dimos/hardware/sensors/lidar/pointlio/rust"
+    source_dir: str | None = "packages/dimos-hardware/crates/dimos-pointlio"
     executable: str = "result/bin/pointlio_native"
-    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-pointlio"
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-pointlio"
 
     # Odometry is published as frame_id (fixed) -> sensor_frame_id (moving sensor),
     # and also broadcast on TF. The point cloud is stamped with sensor_frame_id
@@ -82,7 +82,7 @@ class PointLioConfig(NativeModuleConfig):
         ),
     )
 
-    # Point-LIO tuning (read in rust/src/module.rs).
+    # Point-LIO tuning (read in the crate's src/module.rs).
     # common
     con_frame: bool = False
     con_frame_num: int = 1

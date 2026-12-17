@@ -111,6 +111,7 @@ classifiers = [
 dependencies = [
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
+    "dimos-hardware==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-orchestration==0.1.0",
     "dimos-visualization==0.1.0",
@@ -345,9 +346,8 @@ drone = [
     "pymavlink"
 ]
 
-# Luxonis OAK cameras (dimos/hardware/sensors/camera/oak/).
 oak = [
-    "depthai>=3.11,<4",
+    "depthai", # Luxonis OAK cameras (dimos-hardware[oak])
 ]
 
 dds = [
@@ -572,6 +572,7 @@ members = ["packages/*/python"]
 [tool.uv.sources]
 dimos-control = { workspace = true }
 dimos-core = { workspace = true }
+dimos-hardware = { workspace = true }
 dimos-mapping = { workspace = true }
 dimos-orchestration = { workspace = true }
 dimos-visualization = { workspace = true }
@@ -752,6 +753,7 @@ mypy_path = [
     "stubs/",
     "packages/dimos-control/python",
     "packages/dimos-core/python",
+    "packages/dimos-hardware/python",
     "packages/dimos-mapping/python",
     "packages/dimos-orchestration/python",
     "packages/dimos-visualization/python",

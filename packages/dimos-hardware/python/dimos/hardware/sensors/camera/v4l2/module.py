@@ -33,14 +33,14 @@ from dimos.utils.nvidia_env import l4t_release
 
 
 class V4L2CameraConfig(NativeModuleConfig):
-    source_dir: str | None = "dimos/hardware/sensors/camera/v4l2/rust"
+    source_dir: str | None = "packages/dimos-hardware/crates/dimos-v4l2-camera"
     executable: str = "result/bin/v4l2_camera"
     # The default uses software JPEG. A Jetson builds the hardware path for its L4T release.
-    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-v4l2-camera"
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-v4l2-camera"
     # CI discovers both hardware JPEG builds from these literal commands.
     alternate_builds: ClassVar[tuple[str, ...]] = (
-        "nix build -L -f ../../../../../../native/rust dimos-v4l2-camera.l4t-r36",
-        "nix build -L -f ../../../../../../native/rust dimos-v4l2-camera.l4t-r39",
+        "nix build -L -f ../../../../native/rust dimos-v4l2-camera.l4t-r36",
+        "nix build -L -f ../../../../native/rust dimos-v4l2-camera.l4t-r39",
     )
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})

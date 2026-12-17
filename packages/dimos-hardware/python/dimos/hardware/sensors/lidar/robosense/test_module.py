@@ -15,7 +15,6 @@
 """The python config and the rust struct/registry agree field for field."""
 
 import json
-from pathlib import Path
 import sys
 
 from pydantic import ValidationError
@@ -30,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import threading
 from types import SimpleNamespace
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.sensors.lidar.robosense.module import (
     PYTHON_ONLY_FIELDS,
@@ -39,7 +39,7 @@ from dimos.hardware.sensors.lidar.robosense.module import (
     soft_reset,
 )
 
-_RUST_DIR = Path(__file__).parent / "rust"
+_RUST_DIR = DIMOS_PROJECT_ROOT / "packages/dimos-hardware/crates/dimos-robosense"
 
 
 def _wire_fields() -> set[str]:
