@@ -17,8 +17,6 @@
 
 all_blueprints: dict[str, str] = {
     "coordinator-basic": "dimos.control.blueprints.basic:coordinator_basic",
-    "coordinator-flowbase": "dimos.control.blueprints.mobile:coordinator_flowbase",
-    "coordinator-flowbase-keyboard-teleop": "dimos.control.blueprints.mobile:coordinator_flowbase_keyboard_teleop",
     "coordinator-mobile-manip-mock": "dimos.control.blueprints.mobile:coordinator_mobile_manip_mock",
     "coordinator-mock-twist-base": "dimos.control.blueprints.mobile:coordinator_mock_twist_base",
 }
@@ -28,7 +26,6 @@ all_modules: dict[str, str] = {
     "benchmarker": "dimos.control.benchmarking.benchmark.Benchmarker",
     "calibration-module": "dimos.control.calibration.module.CalibrationModule",
     "control-coordinator": "dimos.control.coordinator.ControlCoordinator",
-    "flow-base-coordinator": "dimos.control.blueprints.mobile.FlowBaseCoordinator",
     "path-following-coordinator": "dimos.control.path_following_coordinator.PathFollowingCoordinator",
 }
 
