@@ -454,7 +454,20 @@ class SonicPackingTask(G1SonicWBCTask):
             # route of the stance centre without adding a second pelvis sway.
             goal = ahead.positions[0, 2:4, :2].mean(axis=0)
             feet = actual.positions[2:4, :2].mean(axis=0)
-            self._steer(policy, actual, goal - feet, facing, update is not None)
+            # The velocity of the reference stance over the preview
+            # interval anticipates the next stride through the turn.
+            feedforward = None
+            if lead and policy.drive_feedforward:
+                route = (goal - points[2:4, :2].mean(axis=0)) * CONTROL_RATE / lead
+                feedforward = policy.drive_feedforward * route
+            self._steer(
+                policy,
+                actual,
+                goal - feet,
+                facing,
+                update is not None,
+                feedforward=feedforward,
+            )
             # Finish with the gait's double-support hold. Continuing to
             # command the moving pelvis during the hold induces another step.
             if now - self._start_time >= policy.walk.walking_seconds:
@@ -491,6 +504,7 @@ class SonicPackingTask(G1SonicWBCTask):
         reset: bool,
         *,
         integral_gain: float = 0.0,
+        feedforward: FloatArray | None = None,
     ) -> None:
         """Follow one survey-frame route in the planner's integrated heading frame."""
         feet = actual.positions[2:4, :2].mean(axis=0)
@@ -510,7 +524,10 @@ class SonicPackingTask(G1SonicWBCTask):
         self._integral += integral_gain * correction / CONTROL_RATE
         yaw = Rotation.from_quat(actual.orientations[0], scalar_first=True).as_euler("xyz")[2]
         to_planner = Rotation.from_euler("z", -(yaw + self._policy.planner_yaw_offset))
-        velocity = to_planner.apply([*(policy.drive_gain * correction + self._integral), 0.0])
+        command = policy.drive_gain * correction + self._integral
+        if feedforward is not None:
+            command += feedforward
+        velocity = to_planner.apply([*command, 0.0])
         self.drive[:2] = np.clip(velocity[:2], -0.45, 0.45)
         self.drive[2] = np.clip(2 * (to_planner * facing).as_euler("xyz")[2], -1.0, 1.0)
 

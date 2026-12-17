@@ -624,3 +624,16 @@ def test_approach_accumulates_a_stalled_stride_and_resets_at_the_next_target(
     assert task.drive[1] > stalled[1]
     task._steer(policy, pose, delta, heading, True, integral_gain=1.3)
     np.testing.assert_allclose(task.drive, initial)
+
+
+def test_route_velocity_is_rotated_into_planner_heading_only_on_the_carry(
+    packing_task: SonicPackingTask,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(packing_task, "_pipeline", Mock(planner_yaw_offset=np.pi / 2))
+    facing = Rotation.from_euler("z", np.pi / 2)
+    pose = standing()
+    packing_task._steer(POLICY, pose, np.zeros(2), facing, True, feedforward=np.array([0.21, 0.09]))
+    np.testing.assert_allclose(packing_task.drive, [0.09, -0.21, 0.0], atol=1e-10)
+    packing_task._steer(POLICY, pose, np.zeros(2), facing, True)
+    np.testing.assert_allclose(packing_task.drive, 0, atol=1e-10)

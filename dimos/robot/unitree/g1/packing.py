@@ -235,6 +235,7 @@ class PackingCandidate(BaseModel):
     upright_deg: float = 2.0
     pickup_roll_deg: float = 0.0
     pickup_spread_m: float = 0.0
+    drive_feedforward: float = 0.0
     drive_preview_s: float = 0.5
     drive_gain: float = 1.6
     approach_integral_gain: float = Field(default=0.0, ge=0)
@@ -995,21 +996,18 @@ class PackingProgram(PoseProgram):
                 )
                 return
             residual = site.goal_xy_m - center
-            if self.phase in ("carry", "center"):
+            if self.phase == "carry":
+                # Center above the table before descending. Use the first
+                # stroke to take out excess height and horizontal error,
+                # then measure again from the new posture.
+                self._placement = self.policy.landing_gain * residual
+                self._descent = max(0.0, gap - self.policy.descent_m)
+                return
+            if self.phase == "center":
                 if not 0.025 <= gap <= 0.16 or np.linalg.norm(residual) > 0.095:
                     raise ValueError("Tote is outside the visual set-down range")
-                # Translate and change the lean above the destination first.
-                # Measure the rim again from that stance before descending.
-                self._placement = self.policy.landing_gain * residual
-                if self.phase == "carry":
-                    self._descent = 0.0
-                    return
-                self._placement += self.policy.landing_bias_m
-                # A lighter load rides higher in the same pinch. Use the actual rim
-                # height on arrival to take out that difference before release.
-                self._descent = min(
-                    0.15, self.policy.descent_m + float(np.clip(gap - 0.096, 0, 0.018))
-                )
+                self._placement = self.policy.landing_gain * residual + self.policy.landing_bias_m
+                self._descent = gap + self.policy.descent_m - 0.096
             elif not -0.008 <= gap <= 0.023 or np.linalg.norm(residual) > 0.036:
                 raise ValueError("Tote is not close enough to the observed landing to open")
 
@@ -1021,9 +1019,9 @@ class PackingProgram(PoseProgram):
             measured.positions[self.hand] = observed.positions[self.hand]
             measured.orientations[self.hand] = observed.orientations[self.hand]
             observed = measured
-        if self.phase == "tote_lower":
-            # The pinch axis was set above the tote. Align the centers
-            # between the pads without twisting the jaws against the lip.
+        if self.phase in ("tote_over", "tote_lower"):
+            # Keep the planned pinch axes. Register the centers between
+            # both pads on approach and again before closing on the lip.
             # A wrist angle error displaces the grip by the difference
             # between the two 154 mm tool offsets.
             tool = [_STROKE_M, 0.0, 0.0]

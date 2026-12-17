@@ -1052,3 +1052,37 @@ def test_post_step_reach_depends_on_bottle_and_slot_not_distance_to_mark() -> No
     farther = _approaching(0.0, -0.15, 0.081)
     move = PackingApproach.plan(inputs, 10.13, True, farther, require_inventory=True)
     assert [s.name for s in move.stages] == ["steady", "align"]
+
+
+def test_high_loaded_arrival_uses_fresh_rim_height_for_both_strokes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = PackingActions(POLICY, "1" * 64, PackingFeedback(SITE))
+    for stamp in (10, 10.12):
+        owner.feedback.count(stamp, observed(stamp, full=True))
+    program = owner.prepare(DELIVER, 10.14, standing())
+    assert isinstance(program, PackingProgram)
+    goal = SITE.goal_xy_m
+    readings = iter(
+        [(goal + np.array([0.055, -0.032]), 0.180), (goal + np.array([0.018, 0.006]), 0.102)]
+    )
+    monkeypatch.setattr(owner.feedback, "clearance", lambda now: next(readings))
+
+    def stroke(phase: str) -> np.ndarray:
+        program.index = next(i for i, s in enumerate(program.stages) if s.name == phase)
+        program._check_effect(11.0)
+        return program.placement_shift
+
+    np.testing.assert_allclose(
+        stroke("carry"),
+        [0.055 * POLICY.landing_gain, -0.032 * POLICY.landing_gain, POLICY.descent_m - 0.18],
+    )
+    dx, dy = POLICY.landing_bias_m
+    np.testing.assert_allclose(
+        stroke("center"),
+        [
+            0.018 * POLICY.landing_gain - dx,
+            0.006 * POLICY.landing_gain - dy,
+            0.096 - 0.102 - POLICY.descent_m,
+        ],
+    )
