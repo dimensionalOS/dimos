@@ -16,8 +16,6 @@
 # Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
 all_blueprints: dict[str, str] = {
-    "demo-dim-slam-realsense": "dimos.mapping.dim_slam.demo_dim_slam_realsense:demo_dim_slam_realsense",
-    "demo-osm": "dimos.mapping.osm.demo_osm:demo_osm",
     "relocalize-mid360": "dimos.mapping.relocalization.blueprints:relocalize_mid360",
 }
 
