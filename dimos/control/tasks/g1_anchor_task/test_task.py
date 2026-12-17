@@ -164,7 +164,11 @@ def test_planner_heading_is_relative_to_the_initial_orientation() -> None:
                 planner.step((0.0, 0.0, 0.0))
             for _ in range(47):
                 motion = planner.step((0.3, 0.0, 0.35))
-            assert 0.0 < planner.command_yaw <= 0.35 * 47 / 50
+            # PlannerTurnInput uses two 100 Hz filter samples per 50 Hz command.
+            expected = 0.35 * 0.01 * sum(1 - 0.7**i for i in range(1, 95))
+            assert planner.command_yaw == pytest.approx(expected)
+            planner.step((0.0, 0.0, 0.0))
+            assert planner.command_yaw == pytest.approx(expected)
             return motion
 
     baseline, rotated = turn(0.0), turn(2.7)

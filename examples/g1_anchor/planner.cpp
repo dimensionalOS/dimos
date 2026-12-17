@@ -14,6 +14,7 @@
 #include "locomotion_planner_motionbricks.hpp"
 #include "sparse_observation.hpp"
 #include "planner_foot_separation.hpp"
+#include "input_interface/planner_turn_input.hpp"
 using json = nlohmann::json;
 int main(int argc, char** argv) {
   if (argc != 3) {
@@ -52,10 +53,11 @@ int main(int argc, char** argv) {
   constexpr double planner_dt = dt * planner_stride;
   int frame = 0, tick = 0;
   float interval = 0;
-  MovementState last;
+  MovementState last(0, {}, {1, 0, 0}, -1, -1);
   // InitializeContext starts every clip facing +X. The policy aligns
   // that heading to the IMU once when it first sees a sparse window.
-  double yaw = 0, rate = 0;
+  double yaw = 0;
+  PlannerTurnInput turn;
   std::string line;
   std::getline(std::cin, line);
   for (; std::getline(std::cin, line); ++tick) {
@@ -64,14 +66,12 @@ int main(int argc, char** argv) {
     double speed = std::hypot(cmd[0], cmd[1]);
     int mode = speed > 0 ? 1 : 0;
     auto& t = cfg.tuning;
-    // Command shaping follows the limits in the released tuning file.
-    const double max_rate = mode == 0 && t.command_inplace_yaw_rate_rad_s > 0
-                                ? t.command_inplace_yaw_rate_rad_s
-                                : t.command_yaw_rate_rad_s;
-    double requested = std::clamp(cmd[2], -max_rate, max_rate);
-    double delta = t.command_yaw_acceleration_rad_s2 * dt;
-    rate = delta > 0 ? std::clamp(requested, rate - delta, rate + delta) : requested;
-    yaw += rate * dt;
+    // PlannerKeys maps a full stick to 2 rad/s. Twist is already in
+    // SI units, so invert that scale and keep the requested linear speed.
+    // MotionBricks applies its own limits when it generates a turn.
+    if (cmd[2] == 0) turn.Reset();
+    yaw += turn.Step(cmd[2] / 2., dt);
+    if (!mode) speed = -1;  // Archon's idle command
     double c = std::cos(yaw), s = std::sin(yaw);
     std::array<double, 3> facing = {c, s, 0};
     std::array<double, 3> movement{};
