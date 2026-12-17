@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
+
+pytest.importorskip("torch", reason="the extra mesh of dimos-mapping is not installed")
+
 import torch
 
 from dimos.mapping.experimental.simplify import EdgeCollapse, PlaneSnap, boundary

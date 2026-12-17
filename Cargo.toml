@@ -13,9 +13,6 @@ members = [
     "dimos/hardware/sensors/lidar/pointlio/rust",
     "dimos/hardware/sensors/lidar/robosense/rust",
     "dimos/hardware/sensors/lidar/virtual_mid360",
-    "dimos/mapping/dim_slam/rust",
-    "dimos/mapping/ray_tracing/rust",
-    "dimos/mapping/ray_tracing/rust/py",
     "dimos/navigation/global_planner/mls_planner/rust",
     "dimos/navigation/global_planner/mls_planner/rust/py",
     "dimos/navigation/local_planner/rust",
@@ -35,6 +32,9 @@ members = [
     "packages/dimos-core/crates/dimos-module-macros",
     "packages/dimos-core/crates/dimos-usd",
     "packages/dimos-core/crates/usd-body-mask",
+    "packages/dimos-mapping/crates/dim-slam-module",
+    "packages/dimos-mapping/crates/dimos-voxel-ray-tracing",
+    "packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py",
 ]
 
 # A dependency two or more crates share has its version here.
