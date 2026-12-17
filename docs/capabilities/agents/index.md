@@ -1,4 +1,6 @@
-# Agents
+# Agents and MCP
+
+<a id="agents"></a>
 
 Use `McpServer` to expose `@skill` methods on dimOS modules as Model Context Protocol (MCP) tools, with or without the built-in `Agent`.
 
@@ -8,7 +10,9 @@ To integrate with a running system, see the [Python agent runtime](/docs/usage/a
 
 ## Architecture
 
-The built-in agent runs as a native dimOS module. Its skills can read camera images, query spatial memory, and control the robot.
+The built-in agent runs as a dimOS module. It calls tools to request a camera frame, query spatial memory or give a navigation goal. The robot's controllers handle motion.
+
+For example, the [`observe()` skill](/docs/capabilities/agents/vision.md) reads one frame from the camera stream when called. The model gets an image, not the continuous feed. The default [Zenoh transport](/docs/usage/transports/index.md#choosing-a-backend) does not require ROS 2.
 
 <details>
 <summary>Pikchr</summary>
@@ -127,6 +131,8 @@ class MySkillContainer(Module):
 ## MCP
 
 External clients and the built-in agent can share one MCP server.
+
+On `main`, open both terminals in the same directory for the demo below. This keeps them in the same default [domain](/docs/usage/transports/index.md). After the demo starts, run `dimos status` there and use the reported MCP URL if it differs from the default. In dimOS 0.0.16.post1, `dimos status` does not show the URL.
 
 * `McpServer` exposes methods annotated with `@skill` as MCP tools over Streamable HTTP at `http://localhost:9990/mcp` by default. External MCP clients can connect directly without running `Agent`.
 * `Agent` has a LangGraph LLM which calls MCP tools from `McpServer`.

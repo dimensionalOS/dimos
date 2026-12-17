@@ -49,9 +49,9 @@ _VOXEL = 0.08
 def _yaws(msg: Path) -> list[float]:
     """Each pose's heading. A pose with no heading takes the heading before it, 0 at the start."""
     yaws, yaw = [], 0.0
-    for p in msg.poses:
-        if not p.orientation.is_zero():
-            yaw = p.yaw
+    for pose in msg.poses:
+        if not pose.orientation.is_zero():
+            yaw = pose.yaw
         yaws.append(yaw)
     return yaws
 

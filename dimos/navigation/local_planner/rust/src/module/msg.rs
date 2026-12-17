@@ -33,8 +33,8 @@ pub fn heading_of(path: &Path) -> Option<f64> {
     has_heading(q).then(|| yaw_of(q))
 }
 
-fn has_heading(q: &Quaternion) -> bool {
-    !(q.x == 0.0 && q.y == 0.0 && q.z == 0.0 && q.w == 0.0)
+fn has_heading(orientation: &Quaternion) -> bool {
+    !(orientation.x == 0.0 && orientation.y == 0.0 && orientation.z == 0.0 && orientation.w == 0.0)
 }
 
 /// Clears the heading of the path's last pose, for a goal that is only a position.
