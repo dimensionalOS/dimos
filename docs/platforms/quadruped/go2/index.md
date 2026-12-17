@@ -16,10 +16,9 @@ Use dimOS to map and navigate on a Unitree Go2 without ROS. The `unitree-go2-age
 | `dimos run unitree-go2` | Full navigation stack |
 | `dimos run unitree-go2-agentic` | Navigation + LLM agent + MCP tool access ([Python blueprint](/dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic.py)) |
 | `dimos run unitree-go2-agentic-ollama` | Agent with local Ollama models |
-| `dimos run unitree-go2-spatial` | Navigation + `SpatialMemory` |
-| `dimos run unitree-go2-temporal-memory` | Go2 agent + `TemporalMemory` |
+| `dimos run unitree-go2-spatial` | Navigation + spatial memory |
 | `dimos run unitree-go2-detection` | Navigation + object detection |
-| `dimos --record run unitree-go2` | Navigation + record eligible streams to `recordings/<run-id>/memory.db` ([Recording](/docs/usage/recording.md)) |
+| `dimos --record run unitree-go2` | Navigation + record every stream to `recordings/<run-id>/memory.db` ([Recording](/docs/usage/recording.md)) |
 | `dimos run unitree-go2-memory` | Navigation + record `lidar`, `odom`, `color_image` and `camera_info` to SQLite (disabled during replay) |
 | `dimos --record run unitree-go2-joystick-record` | Teleop from the local keyboard window + record `joystick`, `cmd_vel` and every sensor; no mapper, viewer capped at 2 GB |
 | `dimos run unitree-go2 --map-file=<map>` | Navigation on a saved map (`<map>.map.db`) |
