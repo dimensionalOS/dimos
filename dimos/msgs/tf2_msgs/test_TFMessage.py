@@ -139,3 +139,55 @@ def test_tfmessage_lcm_encode_decode() -> None:
     assert ts2.child_frame_id == "target"
     assert ts2.transform.rotation.z == 0.707
     assert ts2.transform.rotation.w == 0.707
+
+
+def test_a_frame_with_two_parents_is_drawn_once_from_the_world_without_flipping() -> None:
+    import rerun as rr
+
+    from dimos.msgs.tf2_msgs.TFMessage import TfFrameTree
+
+    tree = TfFrameTree()
+    world_map = Transform(translation=Vector3(1, 0, 0), frame_id="world", child_frame_id="map")
+    map_body = Transform(
+        translation=Vector3(10, 0, 0), frame_id="map", child_frame_id="M20/base_link"
+    )
+    top_body = Transform(
+        translation=Vector3(0, 0, 0.5), frame_id="M20", child_frame_id="M20/base_link"
+    )
+    body_leg = Transform(
+        translation=Vector3(0, 1, 0), frame_id="M20/base_link", child_frame_id="M20/leg"
+    )
+
+    TFMessage(top_body, body_leg).to_rerun(tree)
+    logged = []
+    for _ in range(3):
+        for msg in (TFMessage(world_map, map_body), TFMessage(top_body, body_leg)):
+            logged.append(msg.to_rerun(tree))
+            logged.append(dict(tree.placements()))
+
+    # every placement after the first round is the same: the body under map, the top prim under the body
+    assert all(placements == logged[1] for placements in logged[1::2])
+    assert logged[1]["M20/base_link"] == "world/tf/world/map/M20\\/base_link"
+    assert logged[1]["M20"] == "world/tf/world/map/M20\\/base_link/M20"
+    # the body's link is map -> body every time, and M20 -> body is logged inverted onto the top prim's link
+    for entries in logged[2::4]:
+        transforms = {
+            path: archetype for path, archetype in entries if isinstance(archetype, rr.Transform3D)
+        }
+        top = transforms["tf_links/M20"]
+        assert top.parent_frame.pa_array.to_pylist() == ["tf#/M20/base_link"]
+        assert top.translation.pa_array.to_pylist() == [[0.0, 0.0, -0.5]]
+        assert "tf_links/M20\\/base_link" not in transforms
+    for entries in logged[0::4]:
+        (body,) = [a for p, a in entries if p == "tf_links/M20\\/base_link"]
+        assert body.parent_frame.pa_array.to_pylist() == ["tf#/map"]
+
+
+def test_an_edge_making_a_second_path_is_left_off_the_drawn_tree() -> None:
+    from dimos.msgs.tf2_msgs.TFMessage import TfFrameTree
+
+    tree = TfFrameTree()
+    edges = [("world", "a"), ("a", "b"), ("world", "b")]
+    entries = TFMessage(*(Transform(frame_id=p, child_frame_id=c) for p, c in edges)).to_rerun(tree)
+    assert [tree.drawn_edge(p, c) is None for p, c in edges].count(True) == 1
+    assert sorted(path for path, _ in entries) == ["tf_links/a", "tf_links/b"]
