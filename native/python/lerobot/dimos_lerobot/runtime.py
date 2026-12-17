@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from threading import Condition, Event, RLock, Thread, current_thread
 import time
 from typing import Any
@@ -42,6 +43,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
 )
 from dimos.core.core import rpc
 from dimos.imitation.policy.lerobot.module import (
+    POLICY_IMAGE_STREAMS,
     LeRobotPolicyModule,
     RolloutStatus,
 )
@@ -54,7 +56,7 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-_IMAGE_FEATURE = "observation.images.wrist"
+_IMAGE_PREFIX = "observation.images."
 _STATE_FEATURE = "observation.state"
 _ACTION_FEATURE = "action"
 
@@ -95,6 +97,7 @@ class _LoadedPolicy:
     use_amp: bool
     chunk_size: int | None
     n_action_steps: int
+    image_features: tuple[str, ...]
     action_lower: NDArray[np.float32]
     action_upper: NDArray[np.float32]
 
@@ -105,7 +108,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     _lock: RLock
     _observation_changed: Condition
     _loaded_policy: _LoadedPolicy | None
-    _latest_image: tuple[NDArray[np.uint8], float] | None
+    _latest_images: dict[str, tuple[NDArray[np.uint8], float]]
     _latest_joint_state: JointState | None
     _stop_event: Event
     _thread: Thread | None
@@ -121,7 +124,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         self._lock = RLock()
         self._observation_changed = Condition(self._lock)
         self._loaded_policy = None
-        self._latest_image = None
+        self._latest_images = {}
         self._latest_joint_state = None
         self._stop_event = Event()
         self._thread = None
@@ -136,7 +139,10 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     @rpc
     def start(self) -> None:
         super().start()
-        self.register_disposable(Disposable(self.color_image.subscribe(self._on_color_image)))
+        for stream, feature in POLICY_IMAGE_STREAMS.items():
+            self.register_disposable(
+                Disposable(getattr(self, stream).subscribe(partial(self._on_image, feature)))
+            )
         self.register_disposable(
             Disposable(self.coordinator_joint_state.subscribe(self._on_joint_state))
         )
@@ -265,7 +271,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             "stop_error": self._stop_error,
         }
 
-    def _on_color_image(self, image: Image) -> None:
+    def _on_image(self, feature: str, image: Image) -> None:
         if image.format != ImageFormat.RGB or image.data.dtype != np.uint8:
             logger.warning("Ignoring non-uint8 RGB policy image", image=str(image))
             return
@@ -278,7 +284,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             )
             return
         with self._lock:
-            self._latest_image = (np.ascontiguousarray(image.data), image.ts)
+            self._latest_images[feature] = (np.ascontiguousarray(image.data), image.ts)
 
     def _on_joint_state(self, state: JointState) -> None:
         with self._observation_changed:
@@ -305,17 +311,28 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
 
     def _snapshot_observation(
         self, now: float
-    ) -> tuple[NDArray[np.uint8], NDArray[np.float32], float]:
-        if self._latest_image is None:
+    ) -> tuple[dict[str, NDArray[np.uint8]], NDArray[np.float32], float]:
+        features = (
+            self._loaded_policy.image_features
+            if self._loaded_policy is not None
+            else tuple(self._latest_images)
+        )
+        if not features:
             raise RuntimeError("no camera image has been received")
+        missing_images = [name for name in features if name not in self._latest_images]
+        if missing_images:
+            raise RuntimeError(f"no camera image has been received for {missing_images}")
         if self._latest_joint_state is None:
             raise RuntimeError("no coordinator joint state has been received")
 
-        image, image_ts = self._latest_image
         state = self._latest_joint_state
         max_age = self.config.max_observation_age_s
-        if now - image_ts > max_age:
-            raise RuntimeError(f"camera image is stale by {now - image_ts:.2f}s")
+        images: dict[str, NDArray[np.uint8]] = {}
+        for name in features:
+            image, image_ts = self._latest_images[name]
+            if now - image_ts > max_age:
+                raise RuntimeError(f"camera image is stale by {now - image_ts:.2f}s: {name}")
+            images[name] = image.copy()
         if now - state.ts > max_age:
             raise RuntimeError(f"joint state is stale by {now - state.ts:.2f}s")
 
@@ -329,7 +346,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         )
         if not np.all(np.isfinite(vector)):
             raise RuntimeError("joint state contains non-finite positions")
-        return image.copy(), vector, state.ts
+        return images, vector, state.ts
 
     def _load_policy(self) -> _LoadedPolicy:
         register_third_party_plugins()
@@ -339,7 +356,8 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         if policy_config.device is None:
             raise RuntimeError("LeRobot did not resolve an inference device")
 
-        self._validate_features(policy_config)
+        image_features = self._validate_features(policy_config)
+        self._apply_action_horizon(policy_config)
         device = torch.device(policy_config.device)
         if device.type == "cuda" and not torch.cuda.is_available():
             raise RuntimeError(
@@ -365,18 +383,33 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             use_amp=bool(policy_config.use_amp),
             chunk_size=_optional_int_attribute(policy_config, "chunk_size"),
             n_action_steps=_positive_int_attribute(policy_config, "n_action_steps"),
+            image_features=image_features,
             action_lower=action_lower,
             action_upper=action_upper,
         )
 
-    def _validate_features(self, policy_config: PreTrainedConfig) -> None:
+    def _apply_action_horizon(self, policy_config: PreTrainedConfig) -> None:
+        horizon = self.config.action_horizon
+        if horizon is None:
+            return
+        chunk_size = _optional_int_attribute(policy_config, "chunk_size")
+        if chunk_size is not None and horizon > chunk_size:
+            raise ValueError(f"action_horizon {horizon} exceeds the policy chunk_size {chunk_size}")
+        policy_config.n_action_steps = horizon
+
+    def _validate_features(self, policy_config: PreTrainedConfig) -> tuple[str, ...]:
         inputs = policy_config.input_features or {}
         outputs = policy_config.output_features or {}
-        missing = {_IMAGE_FEATURE, _STATE_FEATURE} - set(inputs)
-        if missing:
+        image_features = tuple(sorted(name for name in inputs if name.startswith(_IMAGE_PREFIX)))
+        if not image_features:
+            raise ValueError("Policy has no observation.images.* input feature")
+        if _STATE_FEATURE not in inputs:
+            raise ValueError(f"Policy has no {_STATE_FEATURE!r} input feature")
+        unsupported = sorted(set(image_features) - set(POLICY_IMAGE_STREAMS.values()))
+        if unsupported:
             raise ValueError(
-                "Policy is incompatible with the DimOS single-camera runtime; "
-                f"missing input features: {sorted(missing)}"
+                f"Policy image features have no DimOS input stream: {unsupported}; "
+                f"supported: {sorted(POLICY_IMAGE_STREAMS.values())}"
             )
         if _ACTION_FEATURE not in outputs:
             raise ValueError(f"Policy has no {_ACTION_FEATURE!r} output feature")
@@ -384,14 +417,16 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             raise ValueError("Policies using temporal ensembling are not supported")
 
         state_shape = tuple(inputs[_STATE_FEATURE].shape)
-        image_shape = tuple(inputs[_IMAGE_FEATURE].shape)
         action_shape = tuple(outputs[_ACTION_FEATURE].shape)
         joint_count = len(self.config.joint_names)
         expected_image_shape = (3, self.config.image_height, self.config.image_width)
-        if image_shape != expected_image_shape:
-            raise ValueError(
-                f"Policy image shape {image_shape} does not match {expected_image_shape}"
-            )
+        for name in image_features:
+            image_shape = tuple(inputs[name].shape)
+            if image_shape != expected_image_shape:
+                raise ValueError(
+                    f"Policy image shape {image_shape} of {name} does not match "
+                    f"{expected_image_shape}"
+                )
         if not state_shape or state_shape[0] != joint_count:
             raise ValueError(
                 f"Policy state dimension {state_shape} does not match {joint_count} configured joints"
@@ -400,17 +435,18 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             raise ValueError(
                 f"Policy action dimension {action_shape} does not match {joint_count} configured joints"
             )
+        return image_features
 
     def _predict(
         self,
         loaded_policy: _LoadedPolicy,
-        image: NDArray[np.uint8],
+        images: dict[str, NDArray[np.uint8]],
         state: NDArray[np.float32],
         *,
         task: str,
     ) -> NDArray[np.float32]:
         observation: RawObservation = {
-            _IMAGE_FEATURE: image,
+            **images,
             _STATE_FEATURE: state,
         }
         with (
@@ -445,9 +481,9 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
 
             while not self._stop_event.is_set():
                 with self._lock:
-                    image, state, state_ts = self._snapshot_observation(time.time())
+                    images, state, state_ts = self._snapshot_observation(time.time())
                     task = self._task
-                action_chunk = self._predict(loaded_policy, image, state, task=task)
+                action_chunk = self._predict(loaded_policy, images, state, task=task)
                 expected_width = len(self.config.joint_names)
                 if action_chunk.ndim != 3 or action_chunk.shape[0] != 1:
                     raise RuntimeError(

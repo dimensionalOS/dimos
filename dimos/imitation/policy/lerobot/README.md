@@ -6,7 +6,9 @@ subprocess. Its LeRobot, Transformers, Torch, and NumPy versions live in the
 
 The host contract subscribes to:
 
-- `color_image: Image`
+- `color_image: Image` (`observation.images.wrist`)
+- `overhead_color_image`, `left_wrist_color_image`, `right_wrist_color_image: Image`
+  (`observation.images.overhead`, `.left_wrist`, `.right_wrist`)
 - `coordinator_joint_state: JointState`
 - `button_pressed: Buttons`
 - `teleop_buttons: Buttons`
@@ -44,7 +46,10 @@ restarting; releasing a grip alone never resumes the policy.
 
 The runtime calls LeRobot's `predict_action_chunk()`, postprocesses the entire
 chunk, clips every action dimension to the checkpoint's recorded data range,
-and executes its first `n_action_steps` at the configured `fps`. Trajectory execution uses the coordinator's existing start-position and velocity handling. Configure `fps` to
+and executes its first `n_action_steps` at the configured `fps`. Every
+`observation.images.*` feature of the checkpoint needs a live frame newer than
+`max_observation_age_s`. `action_horizon` replaces the checkpoint's `n_action_steps`
+(at most `chunk_size`). Trajectory execution uses the coordinator's existing start-position and velocity handling. Configure `fps` to
 match the action frequency used by the training dataset.
 
 Current limitation: this contract assumes every postprocessed action is an

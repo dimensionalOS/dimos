@@ -37,6 +37,13 @@ from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.spec.utils import Spec
 from dimos.teleop.webxr.controller_types import BUTTON_ALIASES, Buttons
 
+POLICY_IMAGE_STREAMS = {
+    "color_image": "observation.images.wrist",
+    "overhead_color_image": "observation.images.overhead",
+    "left_wrist_color_image": "observation.images.left_wrist",
+    "right_wrist_color_image": "observation.images.right_wrist",
+}
+
 
 class PolicyControlSpec(Spec, Protocol):
     """Coordinator operations used by policy rollout."""
@@ -88,6 +95,7 @@ class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
     image_width: int = Field(default=640, gt=0)
     image_height: int = Field(default=480, gt=0)
     max_observation_age_s: float = Field(default=0.5, gt=0)
+    action_horizon: int | None = Field(default=None, gt=0)
     rollout_button: str = "A"
 
     @field_validator("policy_path")
@@ -114,13 +122,22 @@ class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
 
 
 class LeRobotPolicyModule(IsolatedPythonModule):
-    """Convert live image and joint-state observations into joint targets."""
+    """Convert live image and joint-state observations into joint targets.
+
+    Each image input feeds the checkpoint feature named in ``POLICY_IMAGE_STREAMS``; the
+    checkpoint's ``observation.images.*`` features decide which inputs must be live.
+    ``action_horizon`` replaces the checkpoint's ``n_action_steps``: how many actions of each
+    predicted chunk run before the policy sees the robot again.
+    """
 
     project_dir = "native/python/lerobot"
     implementation = "dimos_lerobot.runtime:LeRobotPolicyRuntime"
     config: LeRobotPolicyModuleConfig
 
     color_image: In[Image]
+    overhead_color_image: In[Image]
+    left_wrist_color_image: In[Image]
+    right_wrist_color_image: In[Image]
     coordinator_joint_state: In[JointState]
     button_pressed: In[Buttons]
     teleop_buttons: In[Buttons]

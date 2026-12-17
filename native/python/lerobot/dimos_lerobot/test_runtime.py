@@ -40,6 +40,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionResult,
     TrajectoryExecutionStatus,
 )
+from dimos.imitation.policy.lerobot.module import POLICY_IMAGE_STREAMS
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.rpc.pubsubrpc import LCMRPC
@@ -47,6 +48,11 @@ from dimos.teleop.webxr.controller_types import Buttons
 from dimos.utils.testing.waiting import wait_until
 
 JOINTS = [f"test_arm/joint{i}" for i in range(1, 5)]
+WRIST = "observation.images.wrist"
+DUAL_CAMERAS = {
+    stream: POLICY_IMAGE_STREAMS[stream]
+    for stream in ("overhead_color_image", "left_wrist_color_image", "right_wrist_color_image")
+}
 
 
 class FakeFeature:
@@ -134,6 +140,7 @@ class RuntimeFactory(Protocol):
         policy: FakePolicy,
         *,
         device: str | None = None,
+        **config: Any,
     ) -> tuple[LeRobotPolicyRuntime, Any]: ...
 
 
@@ -150,6 +157,7 @@ def make_runtime(mocker: pytest_mock.MockerFixture) -> Iterator[RuntimeFactory]:
         policy: FakePolicy,
         *,
         device: str | None = None,
+        **config: Any,
     ) -> tuple[LeRobotPolicyRuntime, Any]:
         def load_config(_path: str) -> FakeUpstreamConfig:
             policy.config_load_count += 1
@@ -189,15 +197,18 @@ def make_runtime(mocker: pytest_mock.MockerFixture) -> Iterator[RuntimeFactory]:
         mocker.patch.object(policy_runtime, "register_third_party_plugins")
 
         module = LeRobotPolicyRuntime(
-            _isolated_python_runtime=True,
-            policy_path="checkpoint/default",
-            task="pick up the test object",
-            device=device,
-            joint_names=JOINTS,
-            fps=50.0,
-            robot_type="test_arm",
-            image_width=5,
-            image_height=4,
+            **{
+                "_isolated_python_runtime": True,
+                "policy_path": "checkpoint/default",
+                "task": "pick up the test object",
+                "device": device,
+                "joint_names": JOINTS,
+                "fps": 50.0,
+                "robot_type": "test_arm",
+                "image_width": 5,
+                "image_height": 4,
+                **config,
+            }
         )
         control = mocker.MagicMock()
         control.execute_trajectory.return_value = TrajectoryExecutionResult(
@@ -234,7 +245,7 @@ def _provide_observation(
     rgb[..., 2] = 30
     values = positions or [float(i) / 10 for i in range(len(JOINTS))]
     timestamp = time.time() if ts is None else ts
-    module._on_color_image(Image(data=rgb, format=ImageFormat.RGB, ts=timestamp))
+    module._on_image(WRIST, Image(data=rgb, format=ImageFormat.RGB, ts=timestamp))
     module._on_joint_state(JointState(ts=timestamp, name=JOINTS, position=values))
     return rgb, values, timestamp
 
@@ -267,7 +278,7 @@ def test_policy_predicts_and_executes_one_native_joint_chunk(make_runtime: Runti
     np.testing.assert_allclose(trajectory.points[2].positions, actions[1])
     assert policy.batch is not None
     assert policy.batch["task"] == "pick up the test object"
-    image = policy.batch["observation.images.wrist"]
+    image = policy.batch[WRIST]
     assert isinstance(image, Tensor)
     np.testing.assert_array_equal(image.squeeze(0).numpy(), rgb)
     assert policy.postprocessor.calls
@@ -548,11 +559,21 @@ def test_trajectory_rejection_cancels_and_latches_rollout_off(
         ),
         (
             lambda config: setattr(
-                config.input_features["observation.images.wrist"],
+                config.input_features[WRIST],
                 "shape",
                 (3, 8, 8),
             ),
             "Policy image shape",
+        ),
+        (
+            lambda config: config.input_features.pop(WRIST),
+            "no observation.images.* input feature",
+        ),
+        (
+            lambda config: config.input_features.update(
+                {"observation.images.side": FakeFeature((3, 4, 5))}
+            ),
+            "no DimOS input stream: ['observation.images.side']",
         ),
     ],
 )
@@ -671,8 +692,9 @@ def test_preflight_rejects_invalid_live_joints(
     policy = FakePolicy(_action_chunk())
     module, control = make_runtime(policy)
     timestamp = time.time()
-    module._on_color_image(
-        Image(data=np.zeros((4, 5, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=timestamp)
+    module._on_image(
+        WRIST,
+        Image(data=np.zeros((4, 5, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=timestamp),
     )
     module._on_joint_state(JointState(ts=timestamp, name=names, position=positions))
 
@@ -698,7 +720,7 @@ def test_preflight_requires_exact_live_rgb_contract(
     policy = FakePolicy(_action_chunk())
     module, control = make_runtime(policy)
     timestamp = time.time()
-    module._on_color_image(Image(data=image, format=image_format, ts=timestamp))
+    module._on_image(WRIST, Image(data=image, format=image_format, ts=timestamp))
     module._on_joint_state(JointState(ts=timestamp, name=JOINTS, position=[0.0] * len(JOINTS)))
 
     status = module.preflight_rollout()
@@ -834,3 +856,135 @@ def test_a_checkpoint_config_on_disk_loads(tmp_path: Path) -> None:
     assert loaded.type == "act"
     assert loaded.input_features is not None
     assert loaded.input_features["observation.state"].shape == (7,)
+
+
+def _use_dual_cameras(policy: FakePolicy) -> None:
+    features = policy.upstream_config.input_features
+    features.pop(WRIST)
+    features.update({feature: FakeFeature((3, 4, 5)) for feature in DUAL_CAMERAS.values()})
+
+
+def _provide_camera(module: LeRobotPolicyRuntime, stream: str, value: int, ts: float) -> None:
+    rgb = np.full((4, 5, 3), value, dtype=np.uint8)
+    module._on_image(POLICY_IMAGE_STREAMS[stream], Image(data=rgb, format=ImageFormat.RGB, ts=ts))
+
+
+def test_three_camera_checkpoint_gets_each_stream_under_its_feature(
+    make_runtime: RuntimeFactory,
+) -> None:
+    policy = FakePolicy(_action_chunk(), n_action_steps=2)
+    _use_dual_cameras(policy)
+    module, control = make_runtime(policy)
+    timestamp = time.time()
+    for value, stream in enumerate(DUAL_CAMERAS, start=1):
+        _provide_camera(module, stream, value, timestamp)
+    module._on_joint_state(JointState(ts=timestamp, name=JOINTS, position=[0.0] * len(JOINTS)))
+
+    _preflight(module)
+    module.start_rollout()
+    wait_until(lambda: control.execute_trajectory.call_count >= 1, timeout=1.0)
+    module.stop_rollout()
+
+    assert DUAL_CAMERAS == {
+        "overhead_color_image": "observation.images.overhead",
+        "left_wrist_color_image": "observation.images.left_wrist",
+        "right_wrist_color_image": "observation.images.right_wrist",
+    }
+    assert policy.batch is not None
+    assert WRIST not in policy.batch
+    for value, feature in enumerate(DUAL_CAMERAS.values(), start=1):
+        image = policy.batch[feature]
+        assert isinstance(image, Tensor)
+        assert image.shape == (1, 4, 5, 3)
+        assert bool(torch.all(image == value))
+
+
+def test_three_camera_checkpoint_needs_every_camera_fresh(make_runtime: RuntimeFactory) -> None:
+    policy = FakePolicy(_action_chunk())
+    _use_dual_cameras(policy)
+    module, control = make_runtime(policy)
+    now = time.time()
+    _provide_camera(module, "overhead_color_image", 1, now)
+    _provide_camera(module, "left_wrist_color_image", 2, now)
+    module._on_joint_state(JointState(ts=now, name=JOINTS, position=[0.0] * len(JOINTS)))
+
+    missing = module.preflight_rollout()
+    _provide_camera(module, "right_wrist_color_image", 3, now - 5.0)
+    stale = module.preflight_rollout()
+    _provide_camera(module, "right_wrist_color_image", 3, time.time())
+    ready = module.preflight_rollout()
+
+    assert missing["policy_ready"] is False
+    assert "no camera image has been received for ['observation.images.right_wrist']" in (
+        missing["last_error"] or ""
+    )
+    assert stale["policy_ready"] is False
+    assert "camera image is stale" in (stale["last_error"] or "")
+    assert "observation.images.right_wrist" in (stale["last_error"] or "")
+    assert (ready["policy_ready"], ready["observations_ready"]) == (True, True)
+    control.execute_trajectory.assert_not_called()
+
+
+def test_action_horizon_replaces_the_checkpoint_n_action_steps(
+    make_runtime: RuntimeFactory,
+) -> None:
+    actions = _action_chunk()
+    policy = FakePolicy(actions, n_action_steps=3)
+    module, control = make_runtime(policy, action_horizon=1)
+    _provide_observation(module)
+
+    _preflight(module)
+    module.start_rollout()
+    wait_until(lambda: control.execute_trajectory.call_count >= 1, timeout=1.0)
+    module.stop_rollout()
+
+    trajectory = control.execute_trajectory.call_args_list[0].args[0]
+    assert policy.upstream_config.n_action_steps == 1
+    assert len(trajectory.points) == 2
+    np.testing.assert_allclose(trajectory.points[1].positions, actions[0])
+
+
+def test_action_horizon_longer_than_the_chunk_is_rejected(make_runtime: RuntimeFactory) -> None:
+    policy = FakePolicy(_action_chunk())
+    module, control = make_runtime(policy, action_horizon=4)
+    _provide_observation(module)
+
+    status = module.preflight_rollout()
+
+    assert status["policy_ready"] is False
+    assert "action_horizon 4 exceeds the policy chunk_size 3" in (status["last_error"] or "")
+    control.execute_trajectory.assert_not_called()
+
+
+def test_dual_openyam_checkpoint_config_on_disk_validates(
+    tmp_path: Path, make_runtime: RuntimeFactory
+) -> None:
+    image = {"type": "VISUAL", "shape": [3, 480, 640]}
+    config = {
+        "type": "act",
+        "input_features": {
+            "observation.images.left_wrist": image,
+            "observation.images.overhead": image,
+            "observation.images.right_wrist": image,
+            "observation.state": {"type": "STATE", "shape": [14]},
+        },
+        "output_features": {"action": {"type": "ACTION", "shape": [14]}},
+        "chunk_size": 100,
+        "n_action_steps": 100,
+        "device": "cpu",
+    }
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    loaded = PreTrainedConfig.from_pretrained(tmp_path)
+    module, _control = make_runtime(
+        FakePolicy(_action_chunk()),
+        joint_names=[f"arm/joint{i}" for i in range(14)],
+        image_width=640,
+        image_height=480,
+        action_horizon=25,
+    )
+
+    features = module._validate_features(loaded)
+    module._apply_action_horizon(loaded)
+
+    assert features == tuple(sorted(DUAL_CAMERAS.values()))
+    assert loaded.n_action_steps == 25
