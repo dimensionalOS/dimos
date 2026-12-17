@@ -130,7 +130,7 @@ that move.
 
 ## The packages
 
-| Package | Owns, of today's `dimos/` | May import, besides core | Main weight |
+| Package | Owns, of today's `dimos/` | Requires, besides core | Main weight |
 |---|---|---|---|
 | `dimos-core` | `core`, `protocol`, `msgs`, `messages`, `types`, `utils`, `spec`, `memory`, `porcelain`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, shared contracts and helpers listed in the map | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
 | `dimos-visualization` | `visualization`, including the Rerun bridge, its websocket server, the URDF loader | None | rerun-sdk, dimos-viewer |
@@ -147,10 +147,10 @@ that move.
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, whisper |
 | `dimos-teleop` | `teleop` | control | fastapi, pygame |
 | `dimos-imitation` | `imitation` | control, manipulation | h5py |
-| `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | any capability | Unitree SDKs |
-| `dimos-drone` | `robot/drone` | any capability | pymavlink |
-| `dimos-arms` | `robot/manipulators`, `robot/raw_robot_bridge.py` | any capability | xArm, Piper and CAN SDKs |
-| `dimos-robots` | the rest of `robot/` without the FlowBase keyboard blueprint, the two simulations of the M20 in `simulation` | any capability, arms | |
+| `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation, perception, simulation | Unitree SDKs |
+| `dimos-drone` | `robot/drone` | web | pymavlink |
+| `dimos-arms` | `robot/manipulators`, `robot/raw_robot_bridge.py` | control, manipulation | xArm, Piper and CAN SDKs |
+| `dimos-robots` | the rest of `robot/` without the FlowBase keyboard blueprint, the two simulations of the M20 in `simulation` | arms, control, hardware, mapping, navigation, orchestration, simulation | |
 | `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway, the blueprints and demos that join packages, such as the five `habitat-*` blueprints in `simulation` and `coordinator-flowbase-keyboard-teleop` in `robot/flowbase` | everything | |
 
 The [package map](/packages/dimos-core/python/dimos/core/packages.py) lists the exact module prefixes,
@@ -161,6 +161,34 @@ dotted prefix wins. For example, mapping owns `dimos.mapping` and core owns
 The application is never published. Its blueprints come with a checkout or the AppImage, and
 `dimos run` does not know them where only published packages are installed. A page that tells
 users to run such a blueprint should say so next to the command.
+
+## What a robot package requires
+
+A robot package requires what its driver and its default blueprints need. So
+`pip install dimos-unitree` gives a robot that connects and a blueprint that runs. The
+packages of a heavier blueprint are optional (rule 9), and there is no extra for them
+(rule 8). Such a blueprint names the package to install, one at a time:
+
+```
+blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
+```
+
+| Package | Default blueprints | Optional packages |
+|---|---|---|
+| `dimos-drone` | `drone-basic` | agents, models |
+| `dimos-unitree` | `unitree-go2-basic`, `unitree-go2`, `unitree-g1` (with the DDS extra) | agents, imitation, manipulation, models, orchestration, teleop, visualization, web |
+| `dimos-arms` | the coordinators without teleoperation, such as `coordinator-xarm7` and `openyam-planner-coordinator` | agents, hardware, imitation, simulation, teleop, visualization |
+| `dimos-robots` | `alfred-nav`, `m20`, `r1pro-coordinator` | visualization |
+
+- The viewer is optional for every package. With `--viewer none` the default blueprints load
+  without it.
+- `dimos-drone` requires `dimos-web`, although none of its files imports it: `drone-basic` has
+  core start the web dashboard.
+- A driver file imports an optional package inside the function that needs it. At the top of
+  the file, the import would make the whole driver optional.
+- A [test](/dimos/codebase_checks/test_robot_requirements.py) loads the default blueprints
+  without the packages that the robot does not require. When it fails, make the import lazy or
+  require the package.
 
 ## Checking changes
 
