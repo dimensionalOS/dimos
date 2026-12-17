@@ -328,6 +328,9 @@ fixture from the `conftest.py` of another package. The
   the sibling is not installed. Skip above the first import that needs it, and name the
   registry file of the sibling. That file is there exactly when the package is:
   `pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")`.
+- A test that goes over every registered blueprint belongs to the application, such as
+  `dimos.robot.test_all_blueprints`. A test that starts a blueprint by name belongs to the
+  package of that blueprint or to one above it.
 - A demo or a test that joins packages can keep its path too. The map then names the package
   that owns it, such as the application for `dimos.mapping.osm.demo_osm`.
 - A test that only needs some robot or some arm does not import a real one. Manipulation
