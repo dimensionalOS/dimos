@@ -33,9 +33,6 @@ dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsen
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.blueprints
 dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.headset_feed
 dimos/mapping/dim_slam/demo_dim_slam_realsense.py -> dimos.hardware.sensors.camera.realsense.camera
-dimos/mapping/experimental/blueprints.py -> dimos.navigation.global_planner.mls_planner.viz
-dimos/mapping/experimental/blueprints.py -> dimos.robot.unitree.go2.dds.blueprints
-dimos/mapping/experimental/blueprints.py -> dimos.robot.unitree.go2.nav_3d_config
 dimos/mapping/osm/demo_osm.py -> dimos.agents.agent
 dimos/mapping/osm/demo_osm.py -> dimos.agents.mcp.mcp_server
 dimos/mapping/osm/demo_osm.py -> dimos.agents.skills.demo_robot

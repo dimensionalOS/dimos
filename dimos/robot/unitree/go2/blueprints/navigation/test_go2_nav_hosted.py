@@ -15,7 +15,7 @@
 
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
-from dimos.mapping.experimental.blueprints import go2_nav_hosted
+from dimos.robot.unitree.go2.blueprints.navigation.go2_nav_hosted import go2_nav_hosted
 
 
 def test_go2_hosted_splits_robot_mesher_and_viewer() -> None:

@@ -18,8 +18,6 @@
 all_blueprints: dict[str, str] = {
     "demo-dim-slam-realsense": "dimos.mapping.dim_slam.demo_dim_slam_realsense:demo_dim_slam_realsense",
     "demo-osm": "dimos.mapping.osm.demo_osm:demo_osm",
-    "go2-nav-hosted": "dimos.mapping.experimental.blueprints:go2_nav_hosted",
-    "go2-nav-viewer-mesh": "dimos.mapping.experimental.blueprints:go2_nav_viewer_mesh",
     "relocalize-mid360": "dimos.mapping.relocalization.blueprints:relocalize_mid360",
 }
 
