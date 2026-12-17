@@ -18,6 +18,9 @@ import math
 
 import numpy as np
 from numpy.typing import NDArray
+import pytest
+
+pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
 
 from dimos.navigation.bench.ground_truth import Difficulty
 from dimos.navigation.bench.snapshot import (

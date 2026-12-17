@@ -15,6 +15,9 @@
 from functools import partial
 
 import numpy as np
+import pytest
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
 
 from dimos.msgs.nav_msgs.LineSegments3D import LineSegments3D
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2

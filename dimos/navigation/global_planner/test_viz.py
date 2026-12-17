@@ -16,6 +16,10 @@ from functools import partial
 from typing import cast
 
 import numpy as np
+import pytest
+
+pytest.importorskip("dimos.registry.visualization", reason="dimos-visualization is not installed")
+
 import rerun as rr
 
 from dimos.mapping.ray_tracing.viz import render_map_region

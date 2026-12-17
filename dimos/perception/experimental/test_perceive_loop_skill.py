@@ -20,6 +20,8 @@ from threading import Event
 
 import pytest
 
+pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
+
 from dimos.perception.experimental import perceive_loop_skill as skill_module
 from dimos.perception.experimental.perceive_loop_skill import PerceiveLoopSkill
 
