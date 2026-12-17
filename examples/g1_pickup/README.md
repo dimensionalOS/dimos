@@ -3,16 +3,15 @@
 This [packing](../../docs/usage/g1-packing.md) experiment starts the G1 at its
 floor mark with five bottles in a tote and one on the table. It ends at the
 transition from lifting the loose bottle to moving it. Each trial runs the
-existing Sim2 packing pilot from standing. The learned part corrects the left
-Dex1 wrist in the horizontal plane. The packing program still finds the bottle,
-chooses the approach, descends, closes and lifts. SONIC owns whole-body control.
+existing Sim2 packing pilot from standing. The adaptive policy requests a left wrist correction, a signed
+descent rate and a jaw opening. The packing program locates the bottle, selects
+a stance and controls the transition into lift. SONIC tracks the whole body.
 
-The example uses the normal DimOS candidate archive and packing measurements.
-Its observation, reference change, collector, training objective and score live
-here. There are no new fields on a module, hardware settings, training packages
-in DimOS or changes to the operator blueprint. The pilot and audit APIs used by
-this example are internal. Use a matching DimOS revision. This is stepped
-simulation, separate from the live routine and from the two-hand carry study.
+The example owns training, perturbations and scoring. DimOS owns the robot
+observations and commands in `dimos/robot/unitree/g1/pickup_{observation,policy}.py`.
+The same policy runs in the stepped pilot and, optionally, in the surveyed
+room simulation. The generic DimOS learning and candidate interfaces are unchanged.
+The pilot and audit APIs are internal. Use a matching DimOS revision and wheel.
 
 ## Try a frozen candidate
 
@@ -24,8 +23,8 @@ and `R` for an experiment directory. The private China Office case and weights
 are kept outside git.
 
 ```bash
-"$D" "$X/pickup.py" "$R" test03 "$R/chosen/base.zip" "$R/before.npz"
-"$D" "$X/pickup.py" "$R" test03 "$R/chosen/vision.zip" "$R/after.npz"
+"$D" "$X/pickup.py" "$R" fresh06 "$R/chosen/vision.zip" "$R/before.npz"
+"$D" "$X/pickup.py" "$R" fresh06 "$R/chosen/adaptive.zip" "$R/after.npz"
 ```
 
 Each invocation prints an independent score and records the same raw streams.
@@ -41,9 +40,36 @@ paired wins, paired losses and a two-sided exact sign test on discordant pairs.
 Report maximum horizontal bottle displacement during descent separately among
 episodes entering that phase. Keep evaluation criteria out of the controller.
 
+## Adaptive pickup
+
+The v3 candidate contains a packing archive, an ONNX graph and the observation
+contract. Set `main/controlcoordinator.pickup_onnx` to the graph alongside its
+matching `packing_bundle` and `packing_sha256` for the installed SONIC blueprint
+with `backend=mujoco`, `scene=packing` and `policy=sonic`. Omitting the graph keeps
+the ordinary packing controller. `packing_status` reports its digest and received
+depth frame count. Only the simulated left hand uses this path. The real backend
+does not offer this action. The benchmark stops at the transition into transfer.
+
+The actor uses one registered depth patch plus two wrist tracking samples.
+Five more inputs describe path progress, available opening, shaft position,
+effort and whether the gripper is closing. During closure the shaft input is the
+narrowest position measured at a policy decision in that squeeze. Reopening an
+empty hand would otherwise change the observation back to “close”. The minimum
+resets for each descent. The recovery command can back up along the approach,
+recenter before contact, or reopen after an empty squeeze. It cannot search
+for a fallen bottle or initiate another pickup after a failed close.
+
+A negative rate rewinds only the primary descent spline. Observation timestamps
+and the 50 Hz controller keep advancing. Track-level refinements keep their
+own timing. The filtered XY request is held during lift and blended out on
+transfer. The ordinary handoff still requires measured width and effort.
+The extra output layer is supervised imitation of a geometry teacher with
+synthetic aim changes and jaw feedback on training histories. It is not a
+grasp policy learned on hardware.
+
 ## What runs where
 
-* `pickup.py` samples the native 640 × 480 head depth at 5 Hz. `observation.py`
+* `pickup.py` samples the native 640 × 480 head depth at 5 Hz. `pickup_observation.py`
   uses the camera transform, estimated torso pose, measured wrist FK and the
   registered table height. Each 64 × 64 cell grid covers 160 mm around the
   measured pinch. The second input holds two samples of tracking error,
@@ -66,7 +92,7 @@ episodes entering that phase. Keep evaluation criteria out of the controller.
   predicts wrist and object motion. `train.py` first imitates the teacher
   and then differentiates through three 200 ms steps, penalizing misalignment,
   premature movement, tilt and abrupt requests. Imagined observations translate
-  the recorded depth patch with gradients stopped. Real evaluation renders
+  the recorded depth patch with gradients stopped. Stepped evaluation renders
   fresh camera frames at every sample. This adaptation omits Dexify's human
   retargeting and critic and SuperVisualMimic's terrain environment.
 * The matched `proprio` actor is trained and evaluated with the new depth patch
@@ -92,11 +118,12 @@ uv venv --python 3.12 "$T/venv"
 L="$T/venv/bin/python"
 uv pip install --python "$L" -r "$X/requirements-training.txt"
 learn_pickup() {
-    PYTHONPATH="$T/svm/src:$T/dexify:$X" TORCH_COMPILE_DISABLE=1 \
+    PYTHONPATH="$T/svm/src:$T/dexify:$X:$X/../.." TORCH_COMPILE_DISABLE=1 \
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 "$L" "$@"
 }
 learn_pickup "$X/train.py" "$R" "$R/first" --initial --world 320 --warm 350 --updates 105
 learn_pickup "$X/train.py" "$R" "$R/second" --world 600 --warm 560 --updates 190
+learn_pickup "$X/train_grasp.py" "$R" "$R/second/vision.onnx" "$R/second/adaptive.onnx"
 ```
 
 Each fit writes `vision.onnx`, `proprio.onnx`, the learned dynamics and a fit
@@ -137,7 +164,7 @@ learn_pickup "$X/contact.py" "$MODEL" /world/Handling/Amber02 "$R/input/field.pt
 
 To create a candidate use the installed environment with `X` on the module
 path. For the untrained `base` and `shift` collectors only `base.zip` is
-required in the assets. The other methods are `vision`, `proprio` and `fixed`.
+required in the assets. The other methods are `vision`, `proprio`, `adaptive` and `fixed`.
 
 ```bash
 PYTHONPATH="$X" "$D" - "$R" "$(git -C "$X" rev-parse HEAD)" <<'PY'
@@ -145,8 +172,16 @@ from pathlib import Path
 import sys
 from bundle import package
 root = Path(sys.argv[1])
-for method in ("base", "shift", "vision", "proprio", "fixed"):
+for method in ("base", "shift", "vision", "proprio", "fixed", "adaptive"):
     package(root, root / "second", method, root / f"{method}.zip", sys.argv[2])
 PY
 "$D" "$X/pickup.py" "$R" practice24 "$R/shift.zip" "$R/runs/shift24.npz"
 ```
+
+To apply an impulse after the first lower command, include `dv` (m/s along
+world Y) and `during_lower` (control ticks) in an environment row. The physics
+harness alone reads these. A model comparison with this perturbation tests
+correction during descent. Use separate post-contact trials to assess recovery.
+The stepped actor gets a fresh synthetic depth image every tenth tick. The live
+subscriber uses acquisition time. The stepped experiment does not test camera
+dropouts, network delay, the Desktop/WebXR inputs or hardware timing.

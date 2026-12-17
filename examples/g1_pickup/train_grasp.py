@@ -159,7 +159,10 @@ def export(actor: Grasp, source: Path, destination: Path) -> None:
     session = ort.InferenceSession(str(destination), providers=["CPUExecutionProvider"])
     rng = np.random.default_rng(42)
     for _ in range(10):
-        inputs = {x.name: rng.normal(size=x.shape).astype("f") for x in session.get_inputs()}
+        inputs = {
+            name: rng.normal(size=shape).astype("f")
+            for name, shape in {"depth": (1, 64, 64), "history": (1, 2, 9), "grasp": (1, 5)}.items()
+        }
         first, actual = session.run(None, inputs)
         expected = actor(
             torch.from_numpy(first),
