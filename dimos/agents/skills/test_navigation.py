@@ -19,7 +19,6 @@ from langchain_core.messages import HumanMessage
 import pytest
 
 pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
-pytest.importorskip("dimos.registry.navigation", reason="dimos-navigation is not installed")
 
 from dimos.agents.skills import navigation
 from dimos.agents.skills.navigation import NavigationSkillContainer
