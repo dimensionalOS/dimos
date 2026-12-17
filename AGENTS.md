@@ -127,6 +127,17 @@ packages/dimos-core/         # The dimos-core package
     ├── registry/core.py         # Core's auto-generated list (DO NOT EDIT MANUALLY)
     ├── robot/all_blueprints.py  # Merged view of the per-package lists in dimos/registry/
     └── agents/annotation.py     # @skill decorator. Core owns a few files in other packages' folders
+packages/dimos-<name>/       # The other packages that have moved. Each has only the folders it needs
+├── docs/                    # The pages about the package
+├── crates/                  # Its Rust crates
+└── python/dimos/            # One of these folders, and the package's list
+    ├── control/                 # Control loop, its tasks, calibration of arms
+    ├── hardware/                # Camera, lidar, IMU and controller drivers
+    ├── mapping/                 # Voxel maps, cost maps, SLAM, relocalization
+    ├── orchestration/           # Orchestrator, runs a workflow file
+    ├── perception/              # Markers, tracking, 3D localization, spatial memory
+    ├── visualization/rerun/     # Rerun bridge
+    └── registry/<name>.py       # Auto-generated list (DO NOT EDIT MANUALLY)
 dimos/                       # The packages that have not moved yet
 ├── registry/                # Auto-generated blueprint, module and CLI command lists, one file per package (DO NOT EDIT MANUALLY)
 ├── robot/
@@ -146,8 +157,7 @@ dimos/                       # The packages that have not moved yet
 │   ├── mcp/                 # McpServer, McpAdapter
 │   └── skills/              # NavigationSkillContainer, SpeakSkill, etc.
 ├── navigation/              # Path planning, frontier exploration
-├── perception/              # Object detection, tracking, memory
-└── visualization/rerun/     # Rerun bridge
+└── perception/detection/detectors/  # Object detectors that run a model
 docs/                        # The pages about no single package, and of the packages that have not moved yet
 ├── development/testing.md   # Fast/slow tests, pytest usage
 └── capabilities/agents/     # Agent system documentation
@@ -157,7 +167,7 @@ docs/                        # The pages about no single package, and of the pac
 
 ## Where new code goes
 
-A new file goes below a folder named after what it defines. `dimos/<name>/` is the folder of its package, such as `dimos/mapping/`.
+A new file goes below a folder named after what it defines. `dimos/<name>/` is the folder of its package, such as `dimos/mapping/`. When the package is in `packages/`, that folder is `packages/dimos-<name>/python/dimos/<name>/`.
 
 | The file defines | It goes in |
 |---|---|
@@ -419,7 +429,7 @@ CI asserts the files are current. If one is stale, CI fails. Externally packaged
 
 ### Adding a CLI command
 
-A command is a file in the `subcommands/` folder of the package it belongs to. `dimos/mapping/subcommands/map.py` is `dimos map`, and `dimos/robot/unitree/subcommands/hardware/g1.py` is `dimos hardware g1`. The file defines `main`, a command function, or `app`, a Typer app. Add the file, then run the generator above. Do not register it in `packages/dimos-core/python/dimos/cli/dimos.py`: that file holds only the commands of core, and a test fails on anything else. See [CLI commands](/docs/development/packages.md#cli-commands).
+A command is a file in the `subcommands/` folder of the package it belongs to. `packages/dimos-mapping/python/dimos/mapping/subcommands/map.py` is `dimos map`, and `dimos/robot/unitree/subcommands/hardware/g1.py` is `dimos hardware g1`. The file defines `main`, a command function, or `app`, a Typer app. Add the file, then run the generator above. Do not register it in `packages/dimos-core/python/dimos/cli/dimos.py`: that file holds only the commands of core, and a test fails on anything else. See [CLI commands](/docs/development/packages.md#cli-commands).
 
 ---
 
