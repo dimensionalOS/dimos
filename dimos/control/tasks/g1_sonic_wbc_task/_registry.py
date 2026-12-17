@@ -51,3 +51,13 @@ TASK_EXPOSES: dict[str, list[str]] = {
         "reset_runtime_state",
     ],
 }
+
+# Keep the normal policy's input graph unchanged for independent hands.
+TASK_FACTORIES["g1_sonic_wbc_dex1"] = "dimos.control.tasks.g1_sonic_wbc_task.packing:create_task"
+TASK_CONSUMES["g1_sonic_wbc_dex1"] = {
+    **TASK_CONSUMES["g1_sonic_wbc"],
+    "g1_odom": ("on_odometry", "broadcast"),
+    "left_gripper_command": ("on_left_gripper", "broadcast"),
+    "right_gripper_command": ("on_right_gripper", "broadcast"),
+}
+TASK_EXPOSES["g1_sonic_wbc_dex1"] = TASK_EXPOSES["g1_sonic_wbc"]

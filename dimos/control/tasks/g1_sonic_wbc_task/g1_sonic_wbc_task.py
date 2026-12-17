@@ -295,7 +295,9 @@ class G1SonicWBCTask(BaseControlTask):
                 targets[arms.index(name)] = position
             self.set_upper_body(targets.tolist())
 
-    def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
+    def compute(
+        self, state: CoordinatorState
+    ) -> JointCommandOutput | list[JointCommandOutput] | None:
         with self._control_lock:
             if not self._active or self.fault_reason is not None:
                 return None
