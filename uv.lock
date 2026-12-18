@@ -83,6 +83,7 @@ members = [
     "dimos-perception",
     "dimos-simulation",
     "dimos-teleop",
+    "dimos-unitree",
     "dimos-visualization",
     "dimos-web",
 ]
@@ -2512,8 +2513,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "annotation-protocol" },
-    { name = "bleak" },
-    { name = "cryptography" },
     { name = "dimos-agents" },
     { name = "dimos-astar" },
     { name = "dimos-control" },
@@ -2528,6 +2527,7 @@ dependencies = [
     { name = "dimos-perception" },
     { name = "dimos-simulation" },
     { name = "dimos-teleop" },
+    { name = "dimos-unitree" },
     { name = "dimos-web" },
     { name = "eclipse-zenoh" },
     { name = "fastapi" },
@@ -2559,7 +2559,6 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "starlette" },
-    { name = "structlog" },
     { name = "textual" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "typer" },
@@ -2579,7 +2578,6 @@ all = [
     { name = "dimos-models" },
     { name = "dimos-visualization" },
     { name = "faster-whisper" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "ipykernel" },
     { name = "manifold3d" },
     { name = "mujoco" },
@@ -2595,7 +2593,6 @@ all = [
     { name = "rerun-sdk" },
     { name = "tokenizers" },
     { name = "trimesh" },
-    { name = "unitree-webrtc-connect" },
     { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
     { name = "viser", extra = ["urdf"] },
@@ -2663,9 +2660,6 @@ manipulation = [
     { name = "xarm-python-sdk" },
     { name = "yourdfpy" },
 ]
-mapping = [
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
-]
 misc = [
     { name = "ipykernel" },
     { name = "portal" },
@@ -2700,29 +2694,6 @@ spot = [
     { name = "bosdyn-api" },
     { name = "bosdyn-client" },
     { name = "bosdyn-core" },
-]
-unitree = [
-    { name = "chromadb" },
-    { name = "dimos-models" },
-    { name = "dimos-visualization" },
-    { name = "faster-whisper" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
-    { name = "rerun-sdk" },
-    { name = "tokenizers" },
-    { name = "unitree-webrtc-connect" },
-]
-unitree-dds = [
-    { name = "chromadb" },
-    { name = "cyclonedds" },
-    { name = "dimos-models" },
-    { name = "dimos-visualization" },
-    { name = "faster-whisper" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
-    { name = "mcap" },
-    { name = "rerun-sdk" },
-    { name = "tokenizers" },
-    { name = "unitree-sdk2py-dimos" },
-    { name = "unitree-webrtc-connect" },
 ]
 visualization = [
     { name = "dimos-visualization" },
@@ -2833,7 +2804,7 @@ tests = [
     { name = "click" },
     { name = "coverage" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "dimos", extra = ["apriltag", "cpu", "learning", "mapping", "perception", "visualization", "webrtc"] },
+    { name = "dimos", extra = ["apriltag", "cpu", "learning", "perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen" },
     { name = "httpx" },
     { name = "langchain" },
@@ -2868,7 +2839,6 @@ tests = [
     { name = "tqdm" },
     { name = "traitlets" },
     { name = "transformers", extra = ["torch"] },
-    { name = "unitree-webrtc-connect" },
     { name = "watchdog" },
     { name = "xacro" },
 ]
@@ -2879,7 +2849,7 @@ tests-self-hosted = [
     { name = "coverage" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "dim-odom" },
-    { name = "dimos", extra = ["apriltag", "cpu", "learning", "manipulation", "mapping", "misc", "perception", "unitree", "visualization", "webrtc", "yolo"] },
+    { name = "dimos", extra = ["apriltag", "cpu", "learning", "manipulation", "misc", "perception", "visualization", "webrtc", "yolo"] },
     { name = "dimos-cdrgen" },
     { name = "empy" },
     { name = "httpx" },
@@ -2888,7 +2858,6 @@ tests-self-hosted = [
     { name = "langchain-openai" },
     { name = "lark" },
     { name = "maturin" },
-    { name = "mcap" },
     { name = "md-babel-py" },
     { name = "ollama" },
     { name = "pexpect", marker = "sys_platform != 'win32'" },
@@ -2917,7 +2886,6 @@ tests-self-hosted = [
     { name = "tqdm" },
     { name = "traitlets" },
     { name = "transformers", extra = ["torch"] },
-    { name = "unitree-webrtc-connect" },
     { name = "watchdog" },
     { name = "xacro" },
 ]
@@ -2928,24 +2896,19 @@ requires-dist = [
     { name = "aiortc", marker = "extra == 'webrtc'", specifier = ">=1.14.0" },
     { name = "annotation-protocol", specifier = ">=1.4.0" },
     { name = "av", marker = "extra == 'webrtc'", specifier = ">=16.1" },
-    { name = "bleak", specifier = ">=3.0.2" },
     { name = "bosdyn-api", marker = "extra == 'spot'", specifier = ">=4.0.0" },
     { name = "bosdyn-client", marker = "extra == 'spot'", specifier = ">=4.0.0" },
     { name = "bosdyn-core", marker = "extra == 'spot'", specifier = ">=4.0.0" },
     { name = "can-motor-control", marker = "extra == 'control'", specifier = "==0.0.12" },
     { name = "chromadb", marker = "extra == 'perception'" },
     { name = "clip-anytorch", marker = "extra == 'yolo'", specifier = ">=2.6" },
-    { name = "cryptography", specifier = ">=46.0.5" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
-    { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
     { name = "depthai", marker = "extra == 'oak'" },
-    { name = "dimos", extras = ["apriltag", "cuda", "manipulation", "misc", "oak", "scene", "unitree", "webrtc"], marker = "extra == 'all'" },
-    { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'" },
+    { name = "dimos", extras = ["apriltag", "cuda", "manipulation", "misc", "oak", "scene", "webrtc"], marker = "extra == 'all'" },
     { name = "dimos", extras = ["control"], marker = "extra == 'planning'" },
     { name = "dimos", extras = ["perception"], marker = "extra == 'yolo'" },
     { name = "dimos", extras = ["perception", "visualization"], marker = "extra == 'base'" },
     { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
-    { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
     { name = "dimos-agents", editable = "packages/dimos-agents/python" },
     { name = "dimos-astar", directory = "packages/dimos-astar/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
@@ -2961,6 +2924,7 @@ requires-dist = [
     { name = "dimos-perception", editable = "packages/dimos-perception/python" },
     { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
     { name = "dimos-teleop", editable = "packages/dimos-teleop/python" },
+    { name = "dimos-unitree", editable = "packages/dimos-unitree/python" },
     { name = "dimos-visualization", marker = "extra == 'visualization'", editable = "packages/dimos-visualization/python" },
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "eclipse-zenoh" },
@@ -2969,7 +2933,6 @@ requires-dist = [
     { name = "filelock" },
     { name = "ftservo-python-sdk", marker = "extra == 'leader-teleop'" },
     { name = "gitpython" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'mapping') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')", specifier = ">=4.3a1.post1" },
     { name = "ipykernel", marker = "extra == 'misc'" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "jsonlines", specifier = ">=4,<5" },
@@ -2978,7 +2941,6 @@ requires-dist = [
     { name = "lazy-loader" },
     { name = "lcm" },
     { name = "manifold3d", marker = "extra == 'apriltag'" },
-    { name = "mcap", marker = "extra == 'unitree-dds'", specifier = ">=1.2.0" },
     { name = "mujoco", marker = "extra == 'sim'" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "extra == 'cpu'" },
@@ -3010,7 +2972,6 @@ requires-dist = [
     { name = "scipy" },
     { name = "setuptools", marker = "extra == 'yolo'", specifier = "<82" },
     { name = "starlette" },
-    { name = "structlog" },
     { name = "textual" },
     { name = "tokenizers", marker = "extra == 'perception'" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
@@ -3018,8 +2979,6 @@ requires-dist = [
     { name = "typer" },
     { name = "typing-extensions" },
     { name = "ultralytics", marker = "extra == 'yolo'", specifier = ">=8.3.70" },
-    { name = "unitree-sdk2py-dimos", marker = "extra == 'unitree-dds'", specifier = ">=1.0.4" },
-    { name = "unitree-webrtc-connect", marker = "extra == 'unitree'", specifier = ">=2.1.2" },
     { name = "usd-core", marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'scene'", specifier = ">=26.11" },
     { name = "usd-core", marker = "(platform_machine != 'aarch64' and extra == 'scene') or (sys_platform != 'linux' and extra == 'scene')", specifier = ">=23.11" },
     { name = "uvicorn" },
@@ -3030,7 +2989,7 @@ requires-dist = [
     { name = "xarm-python-sdk", marker = "extra == 'control'", specifier = ">=1.17.0" },
     { name = "yourdfpy", marker = "extra == 'planning'" },
 ]
-provides-extras = ["misc", "spot", "visualization", "learning", "perception", "yolo", "unitree", "unitree-dds", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "oak", "dds", "webrtc", "base", "apriltag", "scene", "all"]
+provides-extras = ["misc", "spot", "visualization", "learning", "perception", "yolo", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "oak", "dds", "webrtc", "base", "apriltag", "scene", "all"]
 
 [package.metadata.requires-dev]
 autofix = [{ name = "ruff", specifier = "==0.14.3" }]
@@ -3117,7 +3076,7 @@ tests = [
     { name = "click", specifier = ">=8.3" },
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
-    { name = "dimos", extras = ["apriltag", "mapping", "cpu", "learning"] },
+    { name = "dimos", extras = ["apriltag", "cpu", "learning"] },
     { name = "dimos", extras = ["perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "httpx" },
@@ -3153,7 +3112,6 @@ tests = [
     { name = "tqdm", specifier = ">=4.67" },
     { name = "traitlets", specifier = ">=5.14" },
     { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
-    { name = "unitree-webrtc-connect", specifier = ">=2.1.2" },
     { name = "watchdog", specifier = ">=3.0.0" },
     { name = "xacro" },
 ]
@@ -3164,8 +3122,8 @@ tests-self-hosted = [
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
     { name = "dim-odom", specifier = ">=0.4.1" },
-    { name = "dimos", extras = ["apriltag", "mapping", "cpu", "learning"] },
-    { name = "dimos", extras = ["manipulation", "misc", "unitree", "yolo"] },
+    { name = "dimos", extras = ["apriltag", "cpu", "learning"] },
+    { name = "dimos", extras = ["manipulation", "misc", "yolo"] },
     { name = "dimos", extras = ["perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "empy", specifier = ">=4" },
@@ -3175,7 +3133,6 @@ tests-self-hosted = [
     { name = "langchain-openai", specifier = ">=1,<2" },
     { name = "lark", specifier = ">=1.1.1" },
     { name = "maturin", specifier = ">=1.7" },
-    { name = "mcap", specifier = ">=1.2.0" },
     { name = "md-babel-py", specifier = ">=1.4.0" },
     { name = "ollama", specifier = ">=0.6.0" },
     { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
@@ -3204,7 +3161,6 @@ tests-self-hosted = [
     { name = "tqdm", specifier = ">=4.67" },
     { name = "traitlets", specifier = ">=5.14" },
     { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
-    { name = "unitree-webrtc-connect", specifier = ">=2.1.2" },
     { name = "watchdog", specifier = ">=3.0.0" },
     { name = "xacro" },
 ]
@@ -4015,6 +3971,89 @@ requires-dist = [
     { name = "scipy" },
     { name = "uvicorn", specifier = ">=0.34.0" },
 ]
+
+[[package]]
+name = "dimos-unitree"
+version = "0.1.0"
+source = { editable = "packages/dimos-unitree/python" }
+dependencies = [
+    { name = "aiortc" },
+    { name = "av" },
+    { name = "bleak" },
+    { name = "cryptography" },
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "dimos-hardware" },
+    { name = "dimos-mapping" },
+    { name = "dimos-navigation", extra = ["pgo"] },
+    { name = "dimos-perception" },
+    { name = "dimos-simulation" },
+    { name = "lcm" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pygame-ce" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "unitree-webrtc-connect" },
+]
+
+[package.optional-dependencies]
+dds = [
+    { name = "cyclonedds" },
+    { name = "unitree-sdk2py-dimos" },
+]
+onnx = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-unitree", extra = ["onnx"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiortc", specifier = ">=1.14.0" },
+    { name = "av", specifier = ">=16.1" },
+    { name = "bleak", specifier = ">=3.0.2" },
+    { name = "cryptography", specifier = ">=46.0.5" },
+    { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-navigation", extras = ["pgo"], editable = "packages/dimos-navigation/python" },
+    { name = "dimos-perception", editable = "packages/dimos-perception/python" },
+    { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
+    { name = "lcm" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pygame-ce", specifier = ">=2.5.5" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "unitree-sdk2py-dimos", marker = "extra == 'dds'", specifier = ">=1.0.4" },
+    { name = "unitree-webrtc-connect", specifier = ">=2.1.2" },
+]
+provides-extras = ["dds", "onnx"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-unitree", extras = ["onnx"], editable = "packages/dimos-unitree/python" }]
 
 [[package]]
 name = "dimos-viewer"

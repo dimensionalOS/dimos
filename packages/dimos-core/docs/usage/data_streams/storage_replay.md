@@ -176,7 +176,7 @@ finally:
 
 ## Usage: Replay Instead of Hardware
 
-[`Go2Replay`](/dimos/robot/unitree/go2/replay.py) stands in for the robot by playing a recorded dataset from the memory store. With replay on, `GO2Connection.blueprint()` gives a `Go2Replay` instead, which runs the full perception pipeline against recorded data:
+[`Go2Replay`](/packages/dimos-unitree/python/dimos/robot/unitree/go2/replay.py) stands in for the robot by playing a recorded dataset from the memory store. With replay on, `GO2Connection.blueprint()` gives a `Go2Replay` instead, which runs the full perception pipeline against recorded data:
 
 ```bash skip
 dimos --replay run unitree-go2

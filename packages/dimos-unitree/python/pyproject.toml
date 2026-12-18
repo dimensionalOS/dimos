@@ -1,0 +1,141 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dimos-unitree"
+version = "0.1.0"
+description = "The Unitree Go2 and G1 for DimOS: drivers, simulation, navigation blueprints and skills"
+readme = "README.md"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+authors = [
+    {name = "Dimensional Team", email = "build@dimensionalOS.com"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
+# A package that this one requires sets the range of a library that it imports too. Such a
+# library is named here without one.
+dependencies = [
+    "dimos-control==0.1.0",
+    "dimos-core==0.1.0",
+    "dimos-hardware==0.1.0",
+    "dimos-mapping==0.1.0",
+    # With GTSAM: unitree-go2 runs the loop closure, and its mapper imports GTSAM when it
+    # starts.
+    "dimos-navigation[pgo]==0.1.0",
+    "dimos-perception==0.1.0",
+    "dimos-simulation==0.1.0",
+    # The audio and video tracks of the Go2 (connection.py). unitree-webrtc-connect brings
+    # aiortc and with it PyAV. The ranges are the ones dimOS needs.
+    "aiortc>=1.14.0",
+    "av>=16.1", # also the H264 video of the Go2 over DDS (go2/dds/video.py)
+    "bleak>=3.0.2", # the Wi-Fi setup of a Go2 over Bluetooth (go2/cli/ble.py)
+    "cryptography>=46.0.5", # go2/cli/ble.py
+    "lcm",
+    "numpy",
+    # The markers of dimos-core.
+    "open3d-unofficial-arm; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
+    "open3d; platform_system != 'Linux' or platform_machine != 'aarch64' or python_version >= '3.13'",
+    "opencv-contrib-python",
+    "psutil",
+    "pydantic",
+    "pygame-ce>=2.5.5", # the window of the keyboard teleop (keyboard_teleop.py)
+    "reactivex",
+    "scipy",
+    "typer",
+    "typing_extensions",
+    "unitree-webrtc-connect>=2.1.2",
+]
+
+[project.optional-dependencies]
+# The G1 and the Go2 over DDS with the SDK of Unitree. cyclonedds has no wheel for every
+# Python and then builds against the CycloneDDS C library.
+dds = [
+    # 1.0.4 is the first release whose messages match the robots' under cyclonedds 11.
+    "unitree-sdk2py-dimos>=1.0.4",
+    "cyclonedds>=11.1.0",
+]
+# The whole-body policy of the G1 (control/tasks/g1_groot_wbc_task) and the learned gaits of
+# the simulated Go2 (simulation/go2_sim). Not a requirement: onnxruntime and onnxruntime-gpu
+# install the same files, and the application picks one.
+onnx = [
+    "onnxruntime>=1.21",
+]
+
+[dependency-groups]
+tests = [
+    "dimos-unitree[onnx]==0.1.0",
+]
+
+[project.urls]
+Homepage = "https://dimensional.org"
+Documentation = "https://docs.dimensional.org/"
+Repository = "https://github.com/dimensionalOS/dimos"
+Issues = "https://github.com/dimensionalOS/dimos/issues"
+
+[tool.hatch.build.targets.wheel]
+# By file type: a data file that code loads needs its type here. They are the models of the
+# robots, the calibrations of their cameras and the workflow of a patrol.
+include = [
+    "dimos/**/*.py",
+    "dimos/**/blueprints/**/*.toml",
+    "dimos/**/*.urdf",
+    "dimos/**/*.xml",
+    "dimos/**/*.yaml",
+]
+exclude = ["**/test_*.py", "**/conftest.py"]
+
+[tool.hatch.build.targets.sdist]
+# The recorded answers of a model that a test replays stay in the repository.
+exclude = ["dimos/robot/unitree/fixtures"]
+
+[tool.deptry]
+known_first_party = ["dimos"]
+
+[tool.deptry.per_rule_ignores]
+# deptry takes every dimos.* module for this package.
+DEP002 = [
+    "dimos-control",
+    "dimos-core",
+    "dimos-hardware",
+    "dimos-mapping",
+    "dimos-navigation",
+    "dimos-perception",
+    "dimos-simulation",
+    # No file imports it: unitree_sdk2py talks DDS with it, and the range is the one the
+    # messages of the robots need.
+    "cyclonedds",
+]
+# Ignore both codes, so that what is installed cannot change the result.
+# - The test tools of the root project, which the tests run with.
+# - rerun comes with the viewer, dimos-visualization, which is optional.
+# - pink comes with dimos-manipulation, which owns the solver that g1/teleop_ik.py extends.
+DEP001 = ["pytest", "pytest_mock", "rerun", "pink"]
+# And tests write recordings with the mcap of dimos-core, read its log with structlog and
+# patch the mujoco of dimos-simulation. One builds the messages of an agent with the
+# LangChain of dimos-agents.
+DEP003 = [
+    "pytest",
+    "pytest_mock",
+    "rerun",
+    "pink",
+    "mcap",
+    "structlog",
+    "mujoco",
+    "langchain_core",
+]
+
+[tool.deptry.package_module_name_map]
+# Keys match dependency spelling, including case, in this deptry release.
+# Explicit mappings also work when an optional dependency is not installed.
+open3d-unofficial-arm = "open3d"
+opencv-contrib-python = "cv2"
+pygame-ce = "pygame"
+unitree-sdk2py-dimos = "unitree_sdk2py"
+unitree-webrtc-connect = "unitree_webrtc_connect"

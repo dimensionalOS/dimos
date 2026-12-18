@@ -4,7 +4,7 @@ Ask a local vision-language model about the live camera view on a Unitree Go2. T
 
 ## How the agent gets a frame
 
-The [`unitree-go2-agentic-ollama` blueprint](/dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic_ollama.py) connects the [built-in skills](/dimos/robot/unitree/go2/blueprints/agentic/_common_agentic.py) to `McpServer` and an `Agent` configured with `ollama:qwen3-vl:8b`. The model runs on the Ollama host, not necessarily on the robot.
+The [`unitree-go2-agentic-ollama` blueprint](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic_ollama.py) connects the [built-in skills](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/agentic/_common_agentic.py) to `McpServer` and an `Agent` configured with `ollama:qwen3-vl:8b`. The model runs on the Ollama host, not necessarily on the robot.
 
 When the agent calls [`observe()`](/packages/dimos-agents/python/dimos/agents/skills/observe_skill.py), `ObserveSkill` waits for the next frame on `color_image`. It returns one image, not a video stream. If no frame arrives within five seconds, the skill raises `TimeoutError`.
 

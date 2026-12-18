@@ -23,7 +23,7 @@ dimos run unitree-go2-agentic --robot-ip 192.168.123.161  # real Go2 hardware
 
 # --- G1 humanoid ---
 dimos --simulation run unitree-g1   # G1 in MuJoCo sim (GR00T whole-body control)
-dimos run unitree-g1                # real G1 hardware (on the G1, needs unitree-dds extra)
+dimos run unitree-g1                # real G1 hardware (on the G1, needs the dds extra of dimos-unitree)
 
 # --- Inspect & control ---
 dimos status
@@ -90,7 +90,7 @@ unitree_go2_agentic = autoconnect(
 )
 ```
 
-Reference: `dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic.py`
+Reference: `packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic.py`
 
 ---
 
@@ -151,6 +151,10 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     │   ├── camera_module.py            # DJI video stream
     │   ├── drone_tracking_module.py    # Visual object tracking
     │   └── drone_visual_servoing_controller.py  # Visual servoing
+    ├── robot/unitree/           # dimos-unitree. Unitree robot implementations (Go2, G1)
+    │   ├── unitree_skill_container.py  # Go2 @skill methods
+    │   ├── go2/                     # Go2 blueprints and connection
+    │   └── g1/                      # G1 blueprints, connection, sim, skills
     ├── simulation/              # MuJoCo worlds, simulated sensors, procedural scenes
     ├── teleop/                  # WebXR, phone, keyboard and hosted teleoperation
     ├── visualization/rerun/     # Rerun bridge
@@ -158,11 +162,7 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     └── registry/<name>.py       # Auto-generated list (DO NOT EDIT MANUALLY)
 dimos/                       # The packages that have not moved yet
 ├── registry/                # Auto-generated blueprint, module and CLI command lists, one file per package (DO NOT EDIT MANUALLY)
-└── robot/
-    └── unitree/             # Unitree robot implementations (Go2, G1)
-        ├── unitree_skill_container.py  # Go2 @skill methods
-        ├── go2/             # Go2 blueprints and connection
-        └── g1/              # G1 blueprints, connection, sim, skills
+└── robot/                   # The arms (manipulators/) and the other robots
 docs/                        # The pages about no single package, and of the packages that have not moved yet
 └── development/testing.md   # Fast/slow tests, pytest usage
 ```
@@ -433,7 +433,7 @@ CI asserts the files are current. If one is stale, CI fails. Externally packaged
 
 ### Adding a CLI command
 
-A command is a file in the `subcommands/` folder of the package it belongs to. `packages/dimos-mapping/python/dimos/mapping/subcommands/map.py` is `dimos map`, and `dimos/robot/unitree/subcommands/hardware/g1.py` is `dimos hardware g1`. The file defines `main`, a command function, or `app`, a Typer app. Add the file, then run the generator above. Do not register it in `packages/dimos-core/python/dimos/cli/dimos.py`: that file holds only the commands of core, and a test fails on anything else. See [CLI commands](/docs/development/packages.md#cli-commands).
+A command is a file in the `subcommands/` folder of the package it belongs to. `packages/dimos-mapping/python/dimos/mapping/subcommands/map.py` is `dimos map`, and `packages/dimos-unitree/python/dimos/robot/unitree/subcommands/hardware/g1.py` is `dimos hardware g1`. The file defines `main`, a command function, or `app`, a Typer app. Add the file, then run the generator above. Do not register it in `packages/dimos-core/python/dimos/cli/dimos.py`: that file holds only the commands of core, and a test fails on anything else. See [CLI commands](/docs/development/packages.md#cli-commands).
 
 ---
 

@@ -18,7 +18,7 @@ Expected result: the G1 walks to the clicked point, and its arms follow the cont
 
 ## 10.3 G1 navigation and arm teleop on hardware
 
-Needs a G1 in sport mode with dimos installed on it, its Mid-360 and RealSense, and a Quest headset, set up per the [G1 guide](../../docs/platforms/humanoid/g1/index.md).
+Needs a G1 in sport mode with dimos installed on it, its Mid-360 and RealSense, and a Quest headset, set up per the [G1 guide](../../packages/dimos-unitree/docs/platforms/humanoid/g1/index.md).
 
 ```bash
 # On the G1:

@@ -2,7 +2,7 @@
 
 Build a 3D LiDAR map on a Unitree Go2 without ROS. Save and extend the map across runs, or relocalize against an existing map without changing it.
 
-Start with [Go2 setup](/docs/platforms/quadruped/go2/setup.md) or try the [navigation stack without a robot](/docs/platforms/quadruped/go2/simulation.md) using a recording or MuJoCo simulation.
+Start with [Go2 setup](/packages/dimos-unitree/docs/platforms/quadruped/go2/setup.md) or try the [navigation stack without a robot](/packages/dimos-unitree/docs/platforms/quadruped/go2/simulation.md) using a recording or MuJoCo simulation.
 
 ## Real time mapping
 

@@ -50,7 +50,7 @@ class H264Decoder(Transformer[CompressedVideo, Image]):
     def __call__(
         self, upstream: Iterator[Observation[CompressedVideo]]
     ) -> Iterator[Observation[Image]]:
-        import av  # optional dep (go2/unitree extra)
+        import av  # here: only decoding needs PyAV, which loads FFmpeg
 
         decoder = av.codec.CodecContext.create("h264", "r")
         last: Observation[CompressedVideo] | None = None

@@ -19,13 +19,13 @@ env "${lfs_auth[@]}" git lfs pull
 unset lfs_auth
 
 # Every group and extra, except:
-# - dds and unitree-dds: cyclonedds has no wheel for Python 3.14 (the tests group
-#   leaves it out there too), and building it needs the CycloneDDS C library;
+# - dds: cyclonedds has no wheel for Python 3.14 (the tests group leaves it out
+#   there too), and building it needs the CycloneDDS C library;
 # - onnxruntime, which the tests group brings: onnxruntime-gpu (the cuda extra)
 #   ships the same module, and with both installed either can overwrite the
 #   other's files. So nothing may sync after this: a plain `uv run` syncs the
 #   default groups and would put onnxruntime back.
-uv sync --frozen --all-groups --all-extras --no-extra dds --no-extra unitree-dds \
+uv sync --frozen --all-groups --all-extras --no-extra dds \
   --no-install-package onnxruntime
 export UV_NO_SYNC=1
 

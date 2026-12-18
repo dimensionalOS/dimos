@@ -8,9 +8,6 @@ members = [
     "dimos/robot/deeprobotics/m20/controller/rust",
     "dimos/robot/deeprobotics/m20/ctrlmcu/rust",
     "dimos/robot/galaxea/r1pro/floor_prior/rust",
-    "dimos/robot/unitree/go2/dds/rust",
-    "dimos/robot/unitree/go2/dds/rust/vendor/cyclonedds-rs",
-    "dimos/robot/unitree/go2/dds/rust/vendor/cyclonedds-sys",
     "examples/native-modules/rust",
     "packages/dimos-core/crates/dimos-hardware-loader",
     "packages/dimos-core/crates/dimos-memory-recorder",
@@ -35,6 +32,9 @@ members = [
     "packages/dimos-navigation/crates/dimos-trajectory-follower",
     "packages/dimos-perception/crates/dimos-depth2depth-cloud",
     "packages/dimos-perception/crates/dimos-fiducial-detector",
+    "packages/dimos-unitree/crates/dimos-go2-dds",
+    "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-rs",
+    "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-sys",
 ]
 
 # A dependency two or more crates share has its version here.

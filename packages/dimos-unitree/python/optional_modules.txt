@@ -1,0 +1,42 @@
+# The modules of dimos-unitree that do not import with only what dimos-unitree declares, each
+# with the module it misses. Every other module of the wheel has to import.
+#
+# onnxruntime is in the extra `onnx`. The whole-body policy of the G1 runs on it, and so do
+# the learned gaits of the Go2 in the simulated world.
+dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task onnxruntime
+dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot onnxruntime
+dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc onnxruntime
+dimos.robot.unitree.g1.manip_config onnxruntime
+dimos.robot.unitree.go2.blueprints.basic.go2_sim onnxruntime
+dimos.robot.unitree.go2.blueprints.navigation.go2_sim_nav onnxruntime
+dimos.robot.unitree.go2.blueprints.navigation.go2_sim_nav_episode onnxruntime
+dimos.simulation.go2_sim.world onnxruntime
+# unitree_sdk2py is in the extra `dds`. The G1 itself is driven with it.
+dimos.robot.unitree.g1.blueprints.basic.unitree_g1_onboard unitree_sdk2py
+dimos.robot.unitree.g1.blueprints.unitree_g1 unitree_sdk2py
+dimos.robot.unitree.g1.debug.demo_arrow_control unitree_sdk2py
+dimos.robot.unitree.g1.debug.demo_arrow_control_cmd_vel unitree_sdk2py
+dimos.robot.unitree.g1.effectors.high_level.dds_sdk unitree_sdk2py
+# The rest needs a package that dimos-unitree does not require: dimos.agents.* belongs to
+# dimos-agents, dimos.imitation.* to dimos-imitation, dimos.models.* to dimos-models,
+# dimos.orchestration to dimos-orchestration, dimos.teleop.* to dimos-teleop and
+# dimos.web.* to dimos-web. pink comes with dimos-manipulation.
+dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop dimos.imitation.collection.episode_monitor
+dimos.robot.unitree.g1.teleop_ik pink
+dimos.robot.unitree.go2.blueprints.agentic._common_agentic dimos.agents.skills
+dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_agentic dimos.agents.agent
+dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_agentic_cockpit dimos.agents.voice_input
+dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_agentic_huggingface dimos.agents.agent
+dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_agentic_ollama dimos.agents.agent
+dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_security dimos.agents.agent
+dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_temporal_memory dimos.agents.agent
+dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_typesafe dimos.agents.typesafe
+dimos.robot.unitree.go2.blueprints.navigation.go2_sim_patrol dimos.orchestration
+dimos.robot.unitree.go2.blueprints.smart.go2_localize dimos.agents.mcp.mcp_server
+dimos.robot.unitree.go2.blueprints.smart.unitree_go2_cockpit dimos.web.cockpit
+dimos.robot.unitree.go2.blueprints.smart.unitree_go2_spatial dimos.models.vl.create
+dimos.robot.unitree.go2.blueprints.smart.unitree_go2_vlm_stream dimos.agents.testing
+dimos.robot.unitree.go2.blueprints.teleop_hosted dimos.teleop.hosted
+dimos.robot.unitree.go2.blueprints.teleop_phone dimos.teleop.phone
+dimos.robot.unitree.go2.blueprints.teleop_webxr dimos.teleop.webxr.extensions
+dimos.robot.unitree.go2.modules.go2_command dimos.teleop.hosted

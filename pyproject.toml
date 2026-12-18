@@ -62,7 +62,6 @@ exclude = [
 "dimos" = [
     "agents/node_modules/**",
     "agents/dist/**",
-    "robot/unitree/fixtures/**",
     "web/websocket_vis/node_modules/**",
 ]
 
@@ -114,6 +113,7 @@ dependencies = [
     "dimos-perception==0.1.0",
     "dimos-simulation==0.1.0",
     "dimos-teleop==0.1.0",
+    "dimos-unitree==0.1.0",
     "dimos-web==0.1.0",
     # A member sets the range of a library that it imports too. Such a library is named here
     # without one.
@@ -137,8 +137,6 @@ dependencies = [
     "typing_extensions",
     "tomli; python_version < '3.11'", # tomllib fallback (simulation/m20_policy_sim/config.py)
     "GitPython",
-    # Logging
-    "structlog",
     # Core Msgs
     "opencv-contrib-python",
     "Pillow",
@@ -152,8 +150,6 @@ dependencies = [
     "rich",
     "protobuf>=6.33.5,<7",
     "psutil",
-    "bleak>=3.0.2",
-    "cryptography>=46.0.5",
     # The web server of the gateway
     "fastapi",
     "starlette", # the gateway (experimental/gateway/app.py)
@@ -223,19 +219,6 @@ yolo = [
     "setuptools<82",
 ]
 
-unitree = [
-    "dimos[base,mapping]",
-    "unitree-webrtc-connect>=2.1.2",
-]
-
-unitree-dds = [
-    "dimos[unitree]",
-    # 1.0.4 is the first release whose messages match the robots' under cyclonedds 11.
-    "unitree-sdk2py-dimos>=1.0.4",
-    "cyclonedds>=11.1.0",
-    "mcap>=1.2.0",  # decode Go2 DDS mcap recordings (go2 dds store)
-]
-
 # Coordinators, arm hardware adapters, and keyboard/Cartesian control.
 control = [
     "piper-sdk",
@@ -278,15 +261,6 @@ sim = [
     "pygame-ce",
 ]
 
-mapping = [
-    # PGO for reloc premap, the extra `pgo` of dimos-navigation. The line is repeated here
-    # and not taken from there: the gateway finds this extra by the name of the library.
-    # Jeff's https://github.com/jeff-hykin/gtsam-extended
-    # TODO(PY311): drop the marker. gtsam-extended has no cp310 wheels beyond
-    # macOS arm64 (cp310 Linux x86_64 is missing in every release).
-    "gtsam-extended>=4.3a1.post1; python_full_version >= '3.11' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
-]
-
 # NOTE: jetson-jp6-cuda126 extra is disabled due to 404 errors from wheel URLs
 # The pypi.jetson-ai-lab.io URLs are currently unavailable. Update with working URLs when available.
 # jetson-jp6-cuda126 = [
@@ -317,7 +291,7 @@ base = [
     "faster-whisper", # speech to text of the agents (dimos-agents[whisper])
 ]
 
-# All extras except dds and unitree-dds (which require special system setup).
+# All extras except dds (which requires special system setup).
 apriltag = [
     # dimos apriltag (dimos-perception[apriltag])
     "reportlab",
@@ -333,7 +307,7 @@ scene = [
 ]
 
 all = [
-    "dimos[apriltag,cuda,manipulation,misc,oak,scene,unitree,webrtc]",
+    "dimos[apriltag,cuda,manipulation,misc,oak,scene,webrtc]",
 ]
 
 [dependency-groups]
@@ -398,9 +372,8 @@ tests = [
 
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
-    "dimos[apriltag,mapping,cpu,learning]",
+    "dimos[apriltag,cpu,learning]",
     "python-can>=4",
-    "unitree-webrtc-connect>=2.1.2",
     # DDS tests. Not on Linux arm64 or Python 3.14: no wheels there, so it needs CycloneDDS
     # built from source (packages/dimos-core/docs/usage/transports/dds.md).
     "cyclonedds>=11.1.0; python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
@@ -449,9 +422,7 @@ lint = [
 # GPU, ROS-dependent integration tests, simulation).
 tests-self-hosted = [
     {include-group = "tests"},
-    "dimos[manipulation,misc,unitree,yolo]",
-    # go2 dds store tests decode mcap (pure-Python).
-    "mcap>=1.2.0",
+    "dimos[manipulation,misc,yolo]",
     "dim-odom>=0.4.1",
     # Needed for ROS Lyrical's generated message modules
     "empy>=4",
@@ -522,6 +493,7 @@ dimos-orchestration = { workspace = true }
 dimos-perception = { workspace = true }
 dimos-simulation = { workspace = true }
 dimos-teleop = { workspace = true }
+dimos-unitree = { workspace = true }
 dimos-visualization = { workspace = true }
 dimos-web = { workspace = true }
 # CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
@@ -695,6 +667,7 @@ mypy_path = [
     "packages/dimos-perception/python",
     "packages/dimos-simulation/python",
     "packages/dimos-teleop/python",
+    "packages/dimos-unitree/python",
     "packages/dimos-visualization/python",
     "packages/dimos-web/python",
 ]

@@ -25,7 +25,7 @@ as ``MID360__LIDAR_IP``. Point-LIO reads the driver's cloud and IMU streams. Run
 for a timestamped ``recordings/`` folder::
 
     export MID360__LIDAR_IP=192.168.1.171
-    uv run python dimos/robot/unitree/go2/blueprints/basic/unitree_go2_mid360_record.py
+    uv run python packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/basic/unitree_go2_mid360_record.py
 """
 
 import os

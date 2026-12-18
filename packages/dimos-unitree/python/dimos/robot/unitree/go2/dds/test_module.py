@@ -13,13 +13,14 @@
 # limitations under the License.
 
 import json
-from pathlib import Path
 import re
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.robot.unitree.go2.dds.module import GO2DDSConfig
 
-RUST_MODULE = Path(__file__).parent / "rust" / "src" / "module.rs"
-RUST_FIXTURE = Path(__file__).parent / "rust" / "tests" / "config.json"
+CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-unitree/crates/dimos-go2-dds"
+RUST_MODULE = CRATE / "src" / "module.rs"
+RUST_FIXTURE = CRATE / "tests" / "config.json"
 
 
 def test_config_fields_match_the_rust_struct():

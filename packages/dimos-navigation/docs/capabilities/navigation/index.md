@@ -13,7 +13,7 @@ The Go2 navigation stack uses a simple **column-carving voxel map** strategy: ea
 
 `unitree-go2` closes loops live with pose-graph optimization (PGO). `unitree-go2-map` also keeps a map across runs, relocalizing against it and saving what it learns.
 
-For hardware setup, simulation, and the full blueprint list, see the [Go2 platform guide](/docs/platforms/quadruped/go2/index.md).
+For hardware setup, simulation, and the full blueprint list, see the [Go2 platform guide](/packages/dimos-unitree/docs/platforms/quadruped/go2/index.md).
 
 ## Generic
 

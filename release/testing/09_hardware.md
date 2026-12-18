@@ -1,6 +1,6 @@
 # 9. Hardware checks
 
-The Go2 checks require a connected robot and room to perform the described movements. Agentic checks need the configured credentials. Audio checks need a microphone and speakers. The camera checks need a webcam, a RealSense and a Luxonis OAK-D. Follow the [Go2 setup guide](../../docs/platforms/quadruped/go2/index.md) and the shared setup in the release testing plan.
+The Go2 checks require a connected robot and room to perform the described movements. Agentic checks need the configured credentials. Audio checks need a microphone and speakers. The camera checks need a webcam, a RealSense and a Luxonis OAK-D. Follow the [Go2 setup guide](../../packages/dimos-unitree/docs/platforms/quadruped/go2/index.md) and the shared setup in the release testing plan.
 
 Run each foreground blueprint separately. Use another terminal for commands that interact with it, and stop it before moving to the next check.
 

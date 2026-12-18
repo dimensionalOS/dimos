@@ -178,7 +178,7 @@ class G1WholeBodyConnection(ConnectionModule):
         self._stop_event.clear()
         self._state_received_at = float("-inf")
         self._mode_machine_verified = False
-        # Lazy SDK imports - file must import cleanly outside the [unitree-dds] extra.
+        # Lazy SDK imports - file must import cleanly without the extra `dds` of dimos-unitree.
         from unitree_sdk2py.core.channel import (
             ChannelFactoryInitialize,
             ChannelPublisher,

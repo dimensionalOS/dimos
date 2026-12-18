@@ -43,7 +43,7 @@ text "Twist" italic at (M4.x, Nav.s.y - 0.45in)
 
 ## Pipeline Steps
 
-### 1. LiDAR Frame ([`GO2Connection`](/dimos/robot/unitree/go2/connection.py))
+### 1. LiDAR Frame ([`GO2Connection`](/packages/dimos-unitree/python/dimos/robot/unitree/go2/connection.py))
 
 We do not connect to the LiDAR directly. Instead we use Unitree's WebRTC client via [legion's webrtc driver](https://github.com/legion1581/unitree_webrtc_connect), which streams a heavily preprocessed 5cm voxel grid rather than raw point cloud data. This lets us support stock, unjailbroken Go2 Air and Pro models out of the box.
 
@@ -160,7 +160,7 @@ Goal candidates are filtered through a safe mask, which is the free-space region
 
 ## Blueprint Composition
 
-The navigation stack is composed in the [`unitree_go2`](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py) blueprint:
+The navigation stack is composed in the [`unitree_go2`](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py) blueprint:
 
 ```python skip fold output=assets/go2_blueprint.svg
 from dimos.core.coordination.blueprints import autoconnect

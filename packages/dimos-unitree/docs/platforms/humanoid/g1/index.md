@@ -230,7 +230,7 @@ This usually means port `3030` wasn't forwarded. The `3030:localhost:3030` in th
 #### Viewer Crashing
 
 If the viewer keeps crashing for you, there are two options for now:
-1. On the G1 (ssh connection) change `_MAX_HZ` (inside `dimos/robot/unitree/g1/blueprints/basic/unitree_g1_vis.py`) to a lower number, like 20 or 15
+1. On the G1 (ssh connection) change `_MAX_HZ` (inside `packages/dimos-unitree/python/dimos/robot/unitree/g1/blueprints/basic/unitree_g1_vis.py`) to a lower number, like 20 or 15
 2. Get more RAM
 
 

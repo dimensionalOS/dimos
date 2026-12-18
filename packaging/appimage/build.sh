@@ -29,7 +29,7 @@ readonly RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/downloa
 
 ARCH="$(uname -m)"
 readonly ARCH
-# Both builds omit dds and unitree-dds (CycloneDDS C build dependency) and yolo (AGPL).
+# Both builds omit dds and the SDK of Unitree for DDS (CycloneDDS C build dependency) and yolo (AGPL).
 # The image must stay below MAX_IMAGE_MB.
 case "$ARCH" in
   x86_64)
@@ -51,7 +51,7 @@ case "$ARCH" in
     # The image only runs on a Thor with JetPack 7.2, so the file is named after it.
     readonly TARGET_NAME="thor"
     # The all extra includes scene, whose usd-core dependency has no ARM wheel.
-    readonly EXTRAS="apriltag cuda manipulation misc unitree webrtc learning"
+    readonly EXTRAS="apriltag cuda manipulation misc webrtc learning"
     readonly TARGET_UBUNTU=24.04
     readonly MAX_IMAGE_MB=2700
     readonly LDCONFIG_TAG="AArch64"
