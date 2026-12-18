@@ -2,7 +2,7 @@
 
 The guided `install.sh` script sets up a machine for dimOS. [What to install](/docs/installation/packages.md) compares it with the AppImage and the `dimos-*` packages.
 
-The script It installs system dependencies, uv, Python, and dimOS into a project virtual environment (or a source checkout for contributors). Run it from a terminal:
+It installs system dependencies, uv, Python, and dimOS into a project virtual environment (or a source checkout for contributors). Run it from a terminal:
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
