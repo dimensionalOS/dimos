@@ -31,7 +31,7 @@ Marked web_browser: excluded from the default suite (needs the
 `browser-tests` dependency group and the LFS dataset; the browser binaries
 auto-install on first run); the CI `web` job runs it against a
 freshly-built cockpit dist. Locally:
-`uv run --group browser-tests pytest -m web_browser dimos/e2e_tests/test_cockpit_browser.py`.
+`uv run --group browser-tests pytest -m web_browser packages/app/python/dimos/e2e_tests/test_cockpit_browser.py`.
 """
 
 from collections.abc import Callable, Iterator

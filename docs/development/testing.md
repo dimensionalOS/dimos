@@ -79,7 +79,7 @@ This includes slow agent and MCP-style integration tests in addition to slower t
 When writing or debugging a specific self-hosted test, override `-m` yourself to run it:
 
 ```bash
-pytest -m self_hosted dimos/path/to/test_something.py
+pytest -m self_hosted packages/dimos-core/python/dimos/path/to/test_something.py
 ```
 
 ## Testing on a fresh Ubuntu install
@@ -98,12 +98,12 @@ The root run skips a folder with its own `pyproject.toml`, such as the projects 
 
 ## Writing tests
 
-Test files live next to the code they test. If you have `dimos/core/pubsub.py`, its tests go in `dimos/core/test_pubsub.py`.
+Test files live next to the code they test. If you have `packages/dimos-core/python/dimos/core/pubsub.py`, its tests go in `test_pubsub.py` next to it.
 
 When writing tests you probably want to limit the run to whatever tests you're writing:
 
 ```bash
-pytest -sv dimos/core/test_my_code.py
+pytest -sv packages/dimos-core/python/dimos/core/test_my_code.py
 ```
 
 ### Fixtures
@@ -188,10 +188,10 @@ and document their direct invocation. Do not use pytest as a manual script runne
 We have a few markers in use now.
 
 * `self_hosted`: used to mark tests that need the self-hosted runner (large datasets, ROS, CUDA, heavy deps).
-* `self_hosted_large`: the end-to-end tests (DimSim, the rest of `dimos/e2e_tests/`) and other tests that need the large self-hosted runner.
-* `web_browser`: the Playwright tests of the cockpit and the web SDK in `dimos/e2e_tests/` (see [Development](/packages/dimos-web/docs/web/development.md#tests)).
+* `self_hosted_large`: the end-to-end tests (DimSim, the rest of `packages/app/python/dimos/e2e_tests/`) and other tests that need the large self-hosted runner.
+* `web_browser`: the Playwright tests of the cockpit and the web SDK in `packages/app/python/dimos/e2e_tests/` (see [Development](/packages/dimos-web/docs/web/development.md#tests)).
 
-`self_hosted_large` and `web_browser` tests do not run on pull requests. The `e2e` workflow runs them once a day on `main`; start it by hand on a branch (`workflow_dispatch`) to check a change before merging. Every test module under `dimos/e2e_tests/` must carry one of the two markers; `dimos/codebase_checks/test_e2e_tests_marked.py` enforces that.
+`self_hosted_large` and `web_browser` tests do not run on pull requests. The `e2e` workflow runs them once a day on `main`; start it by hand on a branch (`workflow_dispatch`) to check a change before merging. Every test module under `packages/app/python/dimos/e2e_tests/` must carry one of the two markers; `packages/app/python/dimos/codebase_checks/test_e2e_tests_marked.py` enforces that.
 
 ## Test a checkout locally
 

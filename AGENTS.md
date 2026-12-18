@@ -105,7 +105,7 @@ packages/dimos-core/         # The dimos-core package
 │   └── usage/cli.md             # CLI usage, adding blueprints
 ├── msgs/                    # Message definitions (.lcm), the source of dimos.msgs.raw
 ├── crates/                  # Rust module SDK and memory recorder
-└── python/dimos/            # Imported as dimos.*, like the files of dimos/ below
+└── python/dimos/            # Imported as dimos.*, like the files of every package
     ├── core/                    # Module system, blueprints, workers, transports
     │   ├── module.py            # Module base class, In/Out streams
     │   ├── core.py              # @rpc decorator
@@ -127,7 +127,7 @@ packages/dimos-core/         # The dimos-core package
     ├── registry/core.py         # Core's auto-generated list (DO NOT EDIT MANUALLY)
     ├── robot/all_blueprints.py  # Merged view of the per-package lists in dimos/registry/
     └── agents/annotation.py     # @skill decorator. Core owns a few files in other packages' folders
-packages/dimos-<name>/       # The other packages that have moved. Each has only the folders it needs
+packages/dimos-<name>/       # The other public packages. Each has only the folders it needs
 ├── docs/                    # The pages about the package
 ├── crates/                  # Its Rust crates
 └── python/dimos/            # One of these folders, and the package's list
@@ -162,20 +162,25 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     ├── visualization/rerun/     # Rerun bridge
     ├── web/                     # cockpit() and the relay bridge. The relay itself is web/ at the root
     └── registry/<name>.py       # Auto-generated list (DO NOT EDIT MANUALLY)
-dimos/                       # The application, which has not moved yet
-├── registry/app.py          # Its auto-generated list (DO NOT EDIT MANUALLY)
-├── codebase_checks/         # The checks on the repository: package boundaries, layout, role folders
-├── cloud/  evals/  e2e_tests/  experimental/
-└── robot/                   # The registry generator and the tests that go over every blueprint
-docs/                        # The pages about no single package, and of the application
+packages/app/                # The application: private, requires every package. `uv sync` and the AppImage install it
+├── docs/                    # The pages about the gateway, the evals, the cloud data and the Spot
+└── python/
+    ├── dimos/                   # Imported as dimos.*
+    │   ├── registry/app.py          # Its auto-generated list (DO NOT EDIT MANUALLY)
+    │   ├── codebase_checks/         # The checks on the repository: package boundaries, layout, role folders
+    │   ├── cloud/  evals/  e2e_tests/  experimental/
+    │   └── robot/                   # The registry generator and the tests that go over every blueprint
+    └── experimental/gateway/    # The gateway that dimOS Desktop talks to
+docs/                        # The pages about no single package
 └── development/testing.md   # Fast/slow tests, pytest usage
+pyproject.toml               # The workspace root: no code, only the dev groups, the resolver settings and the tool config
 ```
 
 ---
 
 ## Where new code goes
 
-A new file goes below a folder named after what it defines. `dimos/<name>/` is the folder of its package, such as `dimos/mapping/`. When the package is in `packages/`, that folder is `packages/dimos-<name>/python/dimos/<name>/`.
+A new file goes below a folder named after what it defines. `dimos/<name>/` is the folder of its package below `packages/dimos-<name>/python/`, such as `packages/dimos-mapping/python/dimos/mapping/`. The root has no `dimos/` folder: a file there is read by nothing, and a check fails it.
 
 | The file defines | It goes in |
 |---|---|
@@ -187,7 +192,7 @@ A new file goes below a folder named after what it defines. `dimos/<name>/` is t
 - Most existing files are older than this rule and stay where they are. Do not take their place as the model for a new file.
 - Helpers, algorithms and types have no role folder. A test sits next to its code.
 - Do not make a role folder next to a file of its name, such as `blueprints/` next to `blueprints.py`. Python imports the file, not the folder. The check names the folder to use.
-- `pytest dimos/codebase_checks/test_role_folders.py` fails a new file that breaks the rule. Do not add the file to `role_folders_exceptions.txt`.
+- `pytest packages/app/python/dimos/codebase_checks/test_role_folders.py` fails a new file that breaks the rule. Do not add the file to `role_folders_exceptions.txt`.
 - Details: [role folders](/docs/development/packages.md#role-folders).
 
 ---
@@ -250,7 +255,7 @@ if __name__ == "__main__":
     ModuleCoordinator.build(my_blueprint).loop()
 ```
 
-For in-repo DimOS blueprints, expose a module-level variable in a file below a `blueprints/` folder for `dimos run` to find it and add it to the built-in registry by running `pytest dimos/robot/test_all_blueprints_generation.py`. External packages should not edit the files in `dimos/registry/`; expose runnable blueprints through installed Python package entry points in the `dimos.blueprints` group.
+For in-repo DimOS blueprints, expose a module-level variable in a file below a `blueprints/` folder for `dimos run` to find it and add it to the built-in registry by running `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py`. External packages should not edit the files in `dimos/registry/`; expose runnable blueprints through installed Python package entry points in the `dimos.blueprints` group.
 
 ### GlobalConfig
 
@@ -263,7 +268,7 @@ Shared runtime config. Values cascade: defaults → blueprint → JSON config �
 - **LCMTransport**: Opt-in legacy backend. Multicast UDP.
 - **pLCMTransport**: CBOR-encoded LCM for Python values without an LCM form.
 - **ROSTransport**: ROS topic bridge — interop with ROS nodes (`packages/dimos-core/python/dimos/core/transport.py`).
-- **DDSTransport**: DDS pub/sub. `DDS_AVAILABLE` reports whether cyclonedds is installed, and cyclonedds is imported only when a `DDSTransport` is constructed. Install with `uv sync --extra dds --inexact` (`packages/dimos-core/python/dimos/protocol/pubsub/impl/ddspubsub.py`).
+- **DDSTransport**: DDS pub/sub. `DDS_AVAILABLE` reports whether cyclonedds is installed, and cyclonedds is imported only when a `DDSTransport` is constructed. Install with `uv sync --package dimos-core --extra dds --inexact` (`packages/dimos-core/python/dimos/protocol/pubsub/impl/ddspubsub.py`).
 
 ---
 
@@ -406,7 +411,7 @@ uv run pytest packages/dimos-core/python/dimos/core/coordination/test_blueprints
 uv run mypy
 ```
 
-`uv run pytest` excludes the `self_hosted` marker. CI runs `self_hosted`-marked tests on the self-hosted runner only. End-to-end tests (`dimos/e2e_tests/`, markers `web_browser` and `self_hosted_large`) run once a day in the `e2e` workflow, not per PR. See `docs/development/testing.md`.
+`uv run pytest` excludes the `self_hosted` marker. CI runs `self_hosted`-marked tests on the self-hosted runner only. End-to-end tests (`packages/app/python/dimos/e2e_tests/`, markers `web_browser` and `self_hosted_large`) run once a day in the `e2e` workflow, not per PR. See `docs/development/testing.md`.
 
 ---
 
@@ -427,10 +432,10 @@ Code style rules:
 
 ## `dimos/registry/` is auto-generated
 
-`dimos/registry/<package>.py` is generated by `test_all_blueprints_generation.py`, one file for each [package](/docs/development/packages.md) that owns in-repo built-in blueprints, modules or CLI commands. The file of a package that has moved sits in that package: core's is `packages/dimos-core/python/dimos/registry/core.py`. `dimos.robot.all_blueprints` merges the files, so read `all_blueprints`, `all_modules` and `all_commands` from there. After adding or renaming built-in blueprints or command files:
+`dimos/registry/<package>.py` is generated by `test_all_blueprints_generation.py`, one file for each [package](/docs/development/packages.md) that owns in-repo built-in blueprints, modules or CLI commands. The file sits in its package: core's is `packages/dimos-core/python/dimos/registry/core.py`. `dimos.robot.all_blueprints` merges the files, so read `all_blueprints`, `all_modules` and `all_commands` from there. After adding or renaming built-in blueprints or command files:
 
 ```bash
-pytest dimos/robot/test_all_blueprints_generation.py
+pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py
 ```
 
 CI asserts the files are current. If one is stale, CI fails. Externally packaged blueprints are discovered from installed `dimos.blueprints` entry points and do not require regenerating these files.

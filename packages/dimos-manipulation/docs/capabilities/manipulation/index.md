@@ -299,11 +299,11 @@ hardware use.
 Start with the [official installer](/docs/installation/index.md). In a checkout, `uv sync`
 installs the coordinators, the arm SDKs, the RoboPlan and Drake planners, Viser, the
 agents and the MuJoCo simulation. They are requirements of `dimos-arms`,
-`dimos-manipulation`, `dimos-agents` and `dimos-simulation`. Perception (including EdgeTAM)
-and the viewer come with the `base` extra, and ONNX Runtime with `cpu` or `cuda`:
+`dimos-manipulation`, `dimos-agents` and `dimos-simulation`. Perception (including EdgeTAM),
+the viewer and ONNX Runtime come with it too:
 
 ```bash
-uv sync --extra base --extra cpu --inexact
+uv sync
 ```
 
 Add `--no-default-groups` to omit contributor test dependencies. The `--inexact` flag

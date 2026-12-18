@@ -31,7 +31,7 @@ cockpit e2e's restart case, so module scope is safe and saves ~2 min/start).
 Marked web_browser: excluded from the default suite (needs the
 `browser-tests` dependency group, Playwright browsers and the LFS dataset).
 Locally:
-`uv run --group browser-tests pytest -m web_browser dimos/e2e_tests/test_sdk_browser.py`.
+`uv run --group browser-tests pytest -m web_browser packages/app/python/dimos/e2e_tests/test_sdk_browser.py`.
 """
 
 from collections.abc import Iterator

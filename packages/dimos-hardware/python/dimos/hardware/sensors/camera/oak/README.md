@@ -2,10 +2,9 @@
 
 `OakCamera` (`camera.py`) streams an OAK-D camera through DepthAI v3: `color_image`, `depth_image` aligned to colour, `camera_info`, `depth_camera_info`, `tf` (`camera_link` down to `camera_color_optical_frame`) and, with `enable_pointcloud`, `pointcloud`.
 
-Install the SDK with the `oak` extra, and on Linux let your user open the camera (the rule from the Luxonis install docs; replug the camera afterwards):
+The SDK is the `oak` extra of `dimos-hardware`, which a checkout installs with `uv sync`. On Linux let your user open the camera (the rule from the Luxonis install docs; replug the camera afterwards):
 
 ```bash skip
-uv sync --extra oak --inexact
 echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="03e7", MODE="0666"' | sudo tee /etc/udev/rules.d/80-movidius.rules
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```

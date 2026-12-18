@@ -147,7 +147,7 @@ For an in-repository dimOS blueprint, define a module-level `Blueprint` or
 registry:
 
 ```bash
-pytest dimos/robot/test_all_blueprints_generation.py
+pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py
 ```
 
 This regenerates `dimos/registry/<package>.py`, the list of the
@@ -398,7 +398,7 @@ Device-code sign-in for the hosted platform; `dimos logout` and `dimos whoami` m
 
 ### `dimos data`
 
-Upload recordings (or any file) to hosted storage and pull them back. See [Cloud data](/docs/usage/cloud_data.md).
+Upload recordings (or any file) to hosted storage and pull them back. See [Cloud data](/packages/app/docs/usage/cloud_data.md).
 
 | Subcommand | Description |
 |------------|-------------|
@@ -553,7 +553,7 @@ dimos rerun-bridge --help
 
 A command is a file in the `subcommands/` folder of its package, such as
 `dimos/mapping/subcommands/map.py` for `dimos map`. Add the file and regenerate the
-registry with `pytest dimos/robot/test_all_blueprints_generation.py`. See
+registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py`. See
 [CLI commands](/docs/development/packages.md#cli-commands).
 
 ## File Locations

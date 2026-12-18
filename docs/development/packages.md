@@ -1,10 +1,10 @@
 # Python package boundaries
 
-The repository is a uv workspace. Twenty packages are members of it, each in its own
-folder below `packages/`: core, agents, arms, astar, control, drone, hardware, imitation,
-manipulation, mapping, models, navigation, orchestration, perception, robots, simulation,
-teleop, unitree, visualization and web. The application still sits in the root tree,
-`dimos/`.
+The repository is a uv workspace. Its members each have a folder below `packages/`. Twenty
+are public: core, agents, arms, astar, control, drone, hardware, imitation, manipulation,
+mapping, models, navigation, orchestration, perception, robots, simulation, teleop, unitree,
+visualization and web. The twenty-first is the application, `packages/app/`, which is
+private. The root holds no Python code.
 The following rules and table describe the planned distributions. The boundary test applies
 the map to the current checkout.
 
@@ -55,7 +55,7 @@ the map to the current checkout.
 14. Generated code is not committed. The message classes are written when a package is built
     or installed.
 
-The [layout check](/dimos/codebase_checks/test_package_layout.py) enforces rules 11 and 12
+The [layout check](/packages/app/python/dimos/codebase_checks/test_package_layout.py) enforces rules 11 and 12
 for everything below `packages/`. The [role folder check](#role-folders) enforces rule 13
 for every file that is added.
 
@@ -87,9 +87,9 @@ a page is on the site at its path below this folder. See
 ## Role folders
 
 New code goes below a folder named after what it defines (rule 13). The
-[role folder check](/dimos/codebase_checks/test_role_folders.py) fails a file that defines
+[role folder check](/packages/app/python/dimos/codebase_checks/test_role_folders.py) fails a file that defines
 one of these anywhere else. Run it with
-`uv run pytest dimos/codebase_checks/test_role_folders.py`.
+`uv run pytest packages/app/python/dimos/codebase_checks/test_role_folders.py`.
 
 | What a file defines | Folder | What counts |
 |---|---|---|
@@ -118,7 +118,7 @@ existing `blueprints.py` has to move into `dimos/memory/blueprints/` first.
 - `msgs/` holds generated classes, so the check has nothing to read there.
 
 Files that are older than the rule stay where they are. The
-[list of exceptions](/dimos/codebase_checks/role_folders_exceptions.txt) names each one by
+[list of exceptions](/packages/app/python/dimos/codebase_checks/role_folders_exceptions.txt) names each one by
 its path as imported, such as `dimos/mapping/costmapper.py`. The list is exact both ways,
 so it only shrinks:
 
@@ -210,19 +210,19 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 Run the check and inspect the files and outstanding imports of a package with
 
 ```bash
-uv run pytest dimos/codebase_checks/test_package_boundaries.py
+uv run pytest packages/app/python/dimos/codebase_checks/test_package_boundaries.py
 uv run python -m dimos.codebase_checks.package_boundaries mapping
 uv run python -m dimos.codebase_checks.package_boundaries mapping --files
 uv run python -m dimos.codebase_checks.package_boundaries mapping --shared
 ```
 
-The check reads the Python files under `dimos/`, `packages/*/python/dimos/` and
-`experimental/gateway/` that git does not ignore.
+The check reads the Python files under `packages/*/python/dimos/` and
+`packages/app/python/experimental/gateway/` that git does not ignore.
 It counts runtime imports, including imports inside functions, and skips imports
 guarded by `TYPE_CHECKING`. A package can
 import any sibling it requires directly or transitively. Only an optional import (rule 9)
 may cross a boundary beyond that, and each needs a line with the file and the imported module
-in the [whitelist](/dimos/codebase_checks/package_boundaries_whitelist.txt).
+in the [whitelist](/packages/app/python/dimos/codebase_checks/package_boundaries_whitelist.txt).
 Remove the line when its last matching import disappears. An import that is not optional gets
 no line. Fix it in one of these ways:
 
@@ -250,9 +250,10 @@ what the capability needs. The Go2 publishes the calibration of its camera, and 
 follows a person reads it from that stream.
 
 The check also knows where a package lives. A member, `packages/<package>/python/`, holds
-only files of its package. Once a member holds a file of a line of the map, the root tree
-holds no file of that line. A file that a pull request adds to the old place fails with the
-path to move it to.
+only files of its package. The root holds none: before the packages, the code sat in
+`dimos/` and `experimental/gateway/` of the root. A pull request from then adds its files
+there without a conflict, and nothing reads them. Such a file fails with the path to move it
+to.
 
 To import an optional sibling, put the import inside the function that needs it and wrap it
 in `name_missing_package()` from the package map. When the sibling is not installed, the
@@ -273,39 +274,45 @@ top of a file, `# isort: split` between the two keeps ruff from sorting them.
 
 ## The workspace
 
-The root `pyproject.toml` lists the members, `packages/*/python`, and is itself the `dimos`
-project, which holds everything that has not moved yet. It carries the classifier
-`Private :: Do Not Upload`: the `dimos` project on PyPI stays at its last release.
+The root `pyproject.toml` lists the members, `packages/*/python`. Its own project,
+`workspace`, is never built and holds no code. It requires the application, so `uv sync`
+installs the complete system. The root also holds the dev groups, the `[tool.uv]` resolver
+settings and the tool configuration.
+
+The application, `packages/app/`, requires every package. It carries the classifier
+`Private :: Do Not Upload`, and the `dimos` project on PyPI stays at its last release.
 
 - uv installs every member in editable mode, except `dimos-astar`. Run `uv sync` after
   pulling a change that adds a member.
 - `dimos-astar` is installed as a wheel, because it is compiled: `uv sync` builds the
   extension and puts it into the environment, not into the source folder. It builds again
   when the C++ file, its stub, the `setup.py` or the `pyproject.toml` of the package changes.
-  The build needs a C++ compiler. A checkout from before the package existed still has the
-  extension in `dimos/navigation/go2/replanning_a_star/`, as a file that git ignores. Delete
-  it: a Python that starts in the repository root takes that copy first.
-- The root requires every member but two. `dimos-visualization` is optional for every
-  package (rule 9). It comes with the extra `visualization` of the root. Without it a robot
-  runs headless, and Rerun opens no port. `dimos-models` comes with the extra `perception`.
-  Without it an install holds no PyTorch, which is 7 GB with its CUDA libraries on Linux
-  x86_64 and does not build in the Nix packages `go2` and `sim`. The extra `base` and the
-  `tests` group include both.
-- Every member has the version of the root, and a member that requires another pins it
-  exactly, as in `dimos-core==0.1.0`. A test checks both.
+  The build needs a C++ compiler.
+- A checkout from before the packages still has a `dimos/` folder in the root, with what git
+  ignores there: a built extension, `__pycache__`. Nothing reads it. Core leaves the folder
+  out of the `dimos` namespace, and you can delete it.
+- `uv sync` installs every package, also `dimos-visualization` and `dimos-models`, which no
+  other package requires (rule 9). For less, sync one package:
+  `uv sync --package dimos-unitree`. That environment has no viewer, so a robot runs
+  headless and Rerun opens no port, and no PyTorch, which is 7 GB with its CUDA libraries on
+  Linux x86_64. The Nix packages `go2` and `sim` are made this way.
+- The application has six extras, each a real choice: `cpu` and `cuda` for the build of ONNX
+  Runtime, `dds` and `scene` for libraries that lack a wheel on some platform, `spot` for
+  the SDK of the Spot, and `yolo`, whose licence is AGPL-3.0. Add one with
+  `uv sync --package app --extra cuda --inexact`. The root has no extras.
+- Every member has the same version, and a member that requires another pins it exactly, as
+  in `dimos-core==0.1.0`. A test checks both. The root has no version of its own.
 - Only the root `pyproject.toml` configures pytest, mypy, ruff and coverage.
 - An optional backend of a package is an extra of it, such as `dimos-core[dds]`. A module
   that does not import without one is listed in `optional_modules.txt` next to the
   `pyproject.toml`, with the module it misses.
-- In a checkout, the extras of the root install most of these backends:
-  `uv sync --extra oak --inexact`. Others, such as the one that tunes the relocalization,
-  come with `uv sync --package dimos-mapping --extra tune --inexact`.
+- In a checkout, the application requires most of these backends, so `uv sync` installs
+  them. Others, such as the one that tunes the relocalization, come with
+  `uv sync --package dimos-mapping --extra tune --inexact`.
 - A member declares what its own files import. deptry checks each tree against the
-  `pyproject.toml` of its own project. One run over all trees against the root's list would
-  report what a member declares as missing:
+  `pyproject.toml` of its own project:
 
 ```bash
-uv run deptry dimos --config pyproject.toml
 uv run deptry packages/dimos-core/python/dimos --config packages/dimos-core/python/pyproject.toml
 ```
 
@@ -411,12 +418,9 @@ Without `UV_PROJECT_ENVIRONMENT` the sync removes every other package from your 
   the whole workspace.
 - The job has the dataset download limit of the `tests` job. A test that needs a large
   dataset fails in both.
-- The job deletes the root tree `dimos/` from its checkout before the tests. With the tree
-  on disk, as after the commands above, a test still cannot import it, because it is not
-  installed. But a subprocess that a test starts in the repository root with `python -c` or
-  `python -m` can, because Python puts the current folder on its path. A test can also read
-  a file of another package by its path. To find those, run the commands in a spare clone
-  and delete `dimos/` there.
+- A test cannot import a package that is not installed. It can still read a file of
+  another package by its path. To find those, run the commands in a spare clone and delete
+  the folders of the other packages there.
 
 ## Tests
 
@@ -471,7 +475,7 @@ or `app.py`. The generator gives every name to the package that owns its file by
 Run it after adding or renaming a blueprint, a module or a command file:
 
 ```bash
-uv run pytest dimos/robot/test_all_blueprints_generation.py
+uv run pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py
 ```
 
 - Read the registry from `dimos.robot.all_blueprints`. It lists the folder and merges the
@@ -520,18 +524,18 @@ of the package's registry file. No other file changes.
 
 ## Finding the code
 
-The code will sit in one `dimos/` folder per package, `packages/<package>/python/dimos/`,
-so no code may assume where that folder is.
+The code sits in one `dimos/` folder per package, `packages/<package>/python/dimos/`, so no
+code may assume where that folder is.
 
 - The repository root is `DIMOS_PROJECT_ROOT` from `dimos.constants`. Do not compute it from
   the `__file__` of the package or from `Path(__file__).parents[N]`. A path that stays inside
   the file's own package is fine.
-- Crates, message definitions and docs will sit next to the Python project, not in it. A
+- Crates, message definitions and docs sit next to the Python project, not in it. A
   Python file that reaches one of them names it from `DIMOS_PROJECT_ROOT`, never by a path
   relative to itself.
 - A file of the `dimos` package can be in any folder of `dimos.__path__`. Look in each.
 - A check that walks the tree takes its files from
-  [`dimos/codebase_checks/sources.py`](/dimos/codebase_checks/sources.py). Whitelists and
+  [`dimos/codebase_checks/sources.py`](/packages/app/python/dimos/codebase_checks/sources.py). Whitelists and
   messages name a file by its path as imported, such as `dimos/core/module.py`. That path
   does not change when the file moves to another package folder.
 - The scripts in `bin/` cannot import dimOS. Each repeats the list of folders from that file.

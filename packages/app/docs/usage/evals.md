@@ -37,7 +37,7 @@ Every runner invocation writes one `~/.local/state/dimos/evals/run-*/` directory
 | `<case_id>/raw/NNN-request.json`, `NNN-response.json` | the exact payload sent to and received from the provider for every call |
 
 To generate deterministic image questions from recordings, see
-[Visual Question Answering](/docs/usage/vqa.md).
+[Visual Question Answering](/packages/app/docs/usage/vqa.md).
 
 ## Baseline without dimOS versus dimcode + dimOS
 
@@ -307,7 +307,7 @@ To run your cases through the CLI, put them in an importable module with
 
 ## Agents
 
-Agents live in `dimos/evals/agents/`, one per file. `--agent` takes the
+Agents live in `packages/app/python/dimos/evals/agents/`, one per file. `--agent` takes the
 module path; `--set field=value` sets an agent option, e.g.
 `--set frames_per_stream=16` for `QuestionAnswer`. In Python, pass the same
 options to the constructor: `QuestionAnswer(frames_per_stream=16)`.
@@ -566,7 +566,7 @@ XARMCONNECTION__IP=192.168.1.185 dimos evals run dimos.evals.suites.hardware_xar
   from the eval image, one per invocation, any number side by side on one
   host. The command returns once the container has started, so its exit
   status says nothing about the eval. Setup, GPU rendering and an EC2 runbook
-  are in [`evals-docker.md`](/docs/usage/evals-docker.md).
+  are in [`evals-docker.md`](/packages/app/docs/usage/evals-docker.md).
 - **Python**: `EvalRunner().run(SUITE, agent, tags=frozenset({"encoding"}))`
 - **pytest**: suites are importable lists. Use
   `@pytest.mark.parametrize("case", SUITE)` and assert on `passed`

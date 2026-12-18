@@ -32,15 +32,12 @@ in that pane; until then the wrist cameras log and retry.
   explicitly rather than relying on direnv:
 
   ```bash
-  uv sync --python /usr/bin/python3.10 --python-preference only-system \
-          --no-default-groups --extra base --extra cpu
-  uv pip install python-socketio         # runtime dep of the viewer, only declared in the lint group
+  uv sync --python /usr/bin/python3.10 --python-preference only-system --no-default-groups
   ```
 
-  `--all-extras` does not work on the robot's arm64 board: the `scene` extra
-  needs `usd-core` (x86_64/macOS wheels only) and `mapping` needs
-  `gtsam-extended` (arm64 Linux wheels start at cp311). `mapping` is also
-  reachable through `unitree` and `all`, so excluding it by name is not enough.
+  The `scene` extra of the application does not work on the robot's arm64 board:
+  `usd-core` has no wheel for Python 3.10 there. `gtsam-extended` has none either (its
+  arm64 Linux wheels start at cp311), and the sync leaves it out by itself.
 - The planning model fetches the vendor URDF from the pinned upstream repo.
 
 ## Blueprints

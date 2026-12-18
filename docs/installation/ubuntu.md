@@ -60,11 +60,11 @@ uv run dimos --help
 ```sh skip
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/dimensionalOS/dimos.git
 cd dimos
-uv sync --locked --python 3.14 --extra base --extra cpu --group tests --group lint
+uv sync --locked --python 3.14 --group tests --group lint
 source .venv/bin/activate
 uv run --no-sync dimos --help
 ```
 
-Library mode selects CPU PyTorch wheels. On Linux x86_64 with a CUDA-capable GPU, use `--torch-backend cu128` for library mode or replace `--extra cpu` with `--extra cuda` to add GPU inference dependencies in developer mode.
+Library mode selects CPU PyTorch wheels. On Linux x86_64 with a CUDA-capable GPU, use `--torch-backend cu128` for library mode. In developer mode, add the GPU inference dependencies with `uv sync --locked --inexact --package app --extra cuda`.
 
-Developer installs use the locked PyTorch build. On Linux x86_64 it includes CUDA libraries and also supports CPU execution without an NVIDIA GPU. Selecting `cpu` skips optional CUDA extras; it does not select a CPU-only PyTorch wheel. Use `uv run --no-sync` to use the installed environment, and repeat your selected extras when running `uv sync`.
+Developer installs use the locked PyTorch build. On Linux x86_64 it includes CUDA libraries and also supports CPU execution without an NVIDIA GPU. Leaving out `cuda` skips the optional CUDA libraries. It does not select a CPU-only PyTorch wheel. Use `uv run --no-sync` to use the installed environment. A plain `uv sync` removes what an extra installed, so run the command of the extra again after it.
