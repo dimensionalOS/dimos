@@ -330,7 +330,11 @@ def _remove_write_permission(tree: Path) -> None:
     for directory, _, filenames in os.walk(tree):
         for path in (Path(directory), *(Path(directory, filename) for filename in filenames)):
             if not path.is_symlink():
-                path.chmod(path.stat().st_mode & ~0o222)
+                _make_read_only(path)
+
+
+def _make_read_only(path: Path) -> None:
+    path.chmod(path.stat().st_mode & ~0o222)
 
 
 def _remove_tree(tree: Path) -> None:
@@ -425,8 +429,12 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         staging.mkdir()
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(staging, filter="data")
+        # macOS refuses to move a directory that has lost its own write permission, so the top one loses it after the move.
+        top_mode = staging.stat().st_mode
         _remove_write_permission(staging)
+        staging.chmod(top_mode)
         staging.rename(store / reference_hash)
+        _make_read_only(store / reference_hash)
     finally:
         archive.unlink(missing_ok=True)
         _remove_tree(staging)
