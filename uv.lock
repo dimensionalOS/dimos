@@ -72,6 +72,7 @@ members = [
     "dimos-astar",
     "dimos-control",
     "dimos-core",
+    "dimos-drone",
     "dimos-hardware",
     "dimos-imitation",
     "dimos-manipulation",
@@ -2517,6 +2518,7 @@ dependencies = [
     { name = "dimos-astar" },
     { name = "dimos-control" },
     { name = "dimos-core" },
+    { name = "dimos-drone" },
     { name = "dimos-hardware" },
     { name = "dimos-imitation" },
     { name = "dimos-manipulation" },
@@ -2588,7 +2590,6 @@ all = [
     { name = "piper-sdk" },
     { name = "portal" },
     { name = "pygame-ce" },
-    { name = "pymavlink" },
     { name = "python-can" },
     { name = "reportlab" },
     { name = "rerun-sdk" },
@@ -2635,9 +2636,6 @@ cuda = [
 ]
 dds = [
     { name = "cyclonedds" },
-]
-drone = [
-    { name = "pymavlink" },
 ]
 leader-teleop = [
     { name = "ftservo-python-sdk" },
@@ -2835,7 +2833,7 @@ tests = [
     { name = "click" },
     { name = "coverage" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "mapping", "perception", "visualization", "webrtc"] },
+    { name = "dimos", extra = ["apriltag", "cpu", "learning", "mapping", "perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen" },
     { name = "httpx" },
     { name = "langchain" },
@@ -2881,7 +2879,7 @@ tests-self-hosted = [
     { name = "coverage" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "dim-odom" },
-    { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "manipulation", "mapping", "misc", "perception", "unitree", "visualization", "webrtc", "yolo"] },
+    { name = "dimos", extra = ["apriltag", "cpu", "learning", "manipulation", "mapping", "misc", "perception", "unitree", "visualization", "webrtc", "yolo"] },
     { name = "dimos-cdrgen" },
     { name = "empy" },
     { name = "httpx" },
@@ -2941,7 +2939,7 @@ requires-dist = [
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
     { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
     { name = "depthai", marker = "extra == 'oak'" },
-    { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "oak", "scene", "unitree", "webrtc"], marker = "extra == 'all'" },
+    { name = "dimos", extras = ["apriltag", "cuda", "manipulation", "misc", "oak", "scene", "unitree", "webrtc"], marker = "extra == 'all'" },
     { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'" },
     { name = "dimos", extras = ["control"], marker = "extra == 'planning'" },
     { name = "dimos", extras = ["perception"], marker = "extra == 'yolo'" },
@@ -2952,6 +2950,7 @@ requires-dist = [
     { name = "dimos-astar", directory = "packages/dimos-astar/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-drone", editable = "packages/dimos-drone/python" },
     { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
     { name = "dimos-imitation", editable = "packages/dimos-imitation/python" },
     { name = "dimos-manipulation", editable = "packages/dimos-manipulation/python" },
@@ -3001,7 +3000,6 @@ requires-dist = [
     { name = "pydantic-settings" },
     { name = "pygame-ce", marker = "extra == 'control'" },
     { name = "pygame-ce", marker = "extra == 'sim'" },
-    { name = "pymavlink", marker = "extra == 'drone'" },
     { name = "python-can", marker = "extra == 'control'", specifier = ">=4" },
     { name = "pyyaml" },
     { name = "reactivex" },
@@ -3032,7 +3030,7 @@ requires-dist = [
     { name = "xarm-python-sdk", marker = "extra == 'control'", specifier = ">=1.17.0" },
     { name = "yourdfpy", marker = "extra == 'planning'" },
 ]
-provides-extras = ["misc", "spot", "visualization", "learning", "perception", "yolo", "unitree", "unitree-dds", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "drone", "oak", "dds", "webrtc", "base", "apriltag", "scene", "all"]
+provides-extras = ["misc", "spot", "visualization", "learning", "perception", "yolo", "unitree", "unitree-dds", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "oak", "dds", "webrtc", "base", "apriltag", "scene", "all"]
 
 [package.metadata.requires-dev]
 autofix = [{ name = "ruff", specifier = "==0.14.3" }]
@@ -3119,7 +3117,7 @@ tests = [
     { name = "click", specifier = ">=8.3" },
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
-    { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"] },
+    { name = "dimos", extras = ["apriltag", "mapping", "cpu", "learning"] },
     { name = "dimos", extras = ["perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "httpx" },
@@ -3166,7 +3164,7 @@ tests-self-hosted = [
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
     { name = "dim-odom", specifier = ">=0.4.1" },
-    { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"] },
+    { name = "dimos", extras = ["apriltag", "mapping", "cpu", "learning"] },
     { name = "dimos", extras = ["manipulation", "misc", "unitree", "yolo"] },
     { name = "dimos", extras = ["perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
@@ -3481,6 +3479,30 @@ provides-extras = ["dds", "webrtc", "xacro", "usd"]
 tests = [
     { name = "dimos-core", extras = ["webrtc", "usd", "xacro"], editable = "packages/dimos-core/python" },
     { name = "huggingface-hub" },
+]
+
+[[package]]
+name = "dimos-drone"
+version = "0.1.0"
+source = { editable = "packages/dimos-drone/python" }
+dependencies = [
+    { name = "dimos-core" },
+    { name = "dimos-web" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "opencv-contrib-python" },
+    { name = "pymavlink" },
+    { name = "reactivex" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-web", editable = "packages/dimos-web/python" },
+    { name = "numpy" },
+    { name = "opencv-contrib-python" },
+    { name = "pymavlink" },
+    { name = "reactivex" },
 ]
 
 [[package]]

@@ -146,6 +146,11 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     ├── navigation/              # Path planning, path following, frontier exploration
     ├── orchestration/           # Orchestrator, runs a workflow file
     ├── perception/              # Markers, tracking, 3D localization, spatial memory. dimos-models has the detectors here
+    ├── robot/drone/             # dimos-drone. Drone implementations (MAVLink + DJI)
+    │   ├── connection_module.py        # MAVLink connection
+    │   ├── camera_module.py            # DJI video stream
+    │   ├── drone_tracking_module.py    # Visual object tracking
+    │   └── drone_visual_servoing_controller.py  # Visual servoing
     ├── simulation/              # MuJoCo worlds, simulated sensors, procedural scenes
     ├── teleop/                  # WebXR, phone, keyboard and hosted teleoperation
     ├── visualization/rerun/     # Rerun bridge
@@ -154,15 +159,10 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
 dimos/                       # The packages that have not moved yet
 ├── registry/                # Auto-generated blueprint, module and CLI command lists, one file per package (DO NOT EDIT MANUALLY)
 └── robot/
-    ├── unitree/             # Unitree robot implementations (Go2, G1)
-    │   ├── unitree_skill_container.py  # Go2 @skill methods
-    │   ├── go2/             # Go2 blueprints and connection
-    │   └── g1/              # G1 blueprints, connection, sim, skills
-    └── drone/               # Drone implementations (MAVLink + DJI)
-        ├── connection_module.py        # MAVLink connection
-        ├── camera_module.py            # DJI video stream
-        ├── drone_tracking_module.py    # Visual object tracking
-        └── drone_visual_servoing_controller.py  # Visual servoing
+    └── unitree/             # Unitree robot implementations (Go2, G1)
+        ├── unitree_skill_container.py  # Go2 @skill methods
+        ├── go2/             # Go2 blueprints and connection
+        └── g1/              # G1 blueprints, connection, sim, skills
 docs/                        # The pages about no single package, and of the packages that have not moved yet
 └── development/testing.md   # Fast/slow tests, pytest usage
 ```

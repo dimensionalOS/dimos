@@ -33,6 +33,7 @@ updates:
       - dependency-name: "dimos-astar"
       - dependency-name: "dimos-control"
       - dependency-name: "dimos-core"
+      - dependency-name: "dimos-drone"
       - dependency-name: "dimos-hardware"
       - dependency-name: "dimos-imitation"
       - dependency-name: "dimos-manipulation"

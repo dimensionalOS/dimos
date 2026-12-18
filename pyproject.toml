@@ -104,6 +104,7 @@ dependencies = [
     "dimos-astar==0.1.0",
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
+    "dimos-drone==0.1.0",
     "dimos-hardware==0.1.0",
     "dimos-imitation==0.1.0",
     "dimos-manipulation==0.1.0",
@@ -296,10 +297,6 @@ mapping = [
 #     "xformers @ https://pypi.jetson-ai-lab.io/jp6/cu126/+f/.../xformers-0.0.33-cp39-abi3-linux_aarch64.whl ; platform_machine == 'aarch64' and sys_platform == 'linux'",
 # ]
 
-drone = [
-    "pymavlink"
-]
-
 oak = [
     "depthai", # Luxonis OAK cameras (dimos-hardware[oak])
 ]
@@ -336,7 +333,7 @@ scene = [
 ]
 
 all = [
-    "dimos[apriltag,cuda,drone,manipulation,misc,oak,scene,unitree,webrtc]",
+    "dimos[apriltag,cuda,manipulation,misc,oak,scene,unitree,webrtc]",
 ]
 
 [dependency-groups]
@@ -401,7 +398,7 @@ tests = [
 
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
-    "dimos[apriltag,mapping,drone,cpu,learning]",
+    "dimos[apriltag,mapping,cpu,learning]",
     "python-can>=4",
     "unitree-webrtc-connect>=2.1.2",
     # DDS tests. Not on Linux arm64 or Python 3.14: no wheels there, so it needs CycloneDDS
@@ -514,6 +511,7 @@ dimos-agents = { workspace = true }
 dimos-astar = { workspace = true, editable = false }
 dimos-control = { workspace = true }
 dimos-core = { workspace = true }
+dimos-drone = { workspace = true }
 dimos-hardware = { workspace = true }
 dimos-imitation = { workspace = true }
 dimos-manipulation = { workspace = true }
@@ -686,6 +684,7 @@ mypy_path = [
     "packages/dimos-astar/python",
     "packages/dimos-control/python",
     "packages/dimos-core/python",
+    "packages/dimos-drone/python",
     "packages/dimos-hardware/python",
     "packages/dimos-imitation/python",
     "packages/dimos-manipulation/python",
