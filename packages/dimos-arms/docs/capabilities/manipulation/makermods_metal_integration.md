@@ -18,7 +18,7 @@ The existing main entry names are retained: `coordinator-makermods-metal`,
 control without a planner is also available as `makermods-metal-connection-control`.
 
 Mock feedback echoes accepted joint positions. It does not simulate dynamics,
-gripper contact, or calibration. See the [connection test runbook](/docs/capabilities/manipulation/damiao-connections.md)
+gripper contact, or calibration. See the [connection test runbook](/packages/dimos-arms/docs/capabilities/manipulation/damiao-connections.md)
 for repository setup, command checks, and deadman checks.
 
 ## Select native hardware

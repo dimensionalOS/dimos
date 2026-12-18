@@ -67,7 +67,8 @@ def list_devices() -> None:
             import can_motor_control
         except ImportError as exc:
             typer.echo(
-                "gs_usb discovery needs the control extra: uv sync --extra control", err=True
+                "gs_usb discovery needs can-motor-control: pip install can-motor-control",
+                err=True,
             )
             raise typer.Exit(1) from exc
         try:

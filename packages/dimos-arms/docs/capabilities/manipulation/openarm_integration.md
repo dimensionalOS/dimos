@@ -76,7 +76,7 @@ there is no atomic transaction across both buses.
 | `openarm-planner-coordinator` | bimanual planner, connection, and coordinator |
 | `teleop-webxr-openarm` | bimanual WebXR task, independent grippers, planner, and Viser |
 | `openarm-connection-control` | connection and coordinator with trajectory and gripper tasks |
-| `teleop-openarm-mini`, `-leader`, `-follower` | Feetech leader arms driving both arms and jaws, see [OpenArm Mini Teleop](/docs/capabilities/manipulation/openarm_mini_teleop.md) |
+| `teleop-openarm-mini`, `-leader`, `-follower` | Feetech leader arms driving both arms and jaws, see [OpenArm Mini Teleop](/packages/dimos-arms/docs/capabilities/manipulation/openarm_mini_teleop.md) |
 | `openarm-mini-collection`, `openarm-mini-follower-collection` | the leader stack plus the collection recorder and three cameras |
 
 ## WebXR controls and safety
@@ -110,8 +110,8 @@ firmware behavior or confirm that every motor supplied fresh feedback.
 ## Validation
 
 ```bash
-uv run pytest dimos/robot/manipulators/openarm \
-    dimos/robot/manipulators/damiao/test_damiao_connection.py \
+uv run pytest packages/dimos-arms/python/dimos/robot/manipulators/openarm \
+    packages/dimos-arms/python/dimos/robot/manipulators/damiao/test_damiao_connection.py \
     packages/dimos-control/python/dimos/control/test_coordinator_connections.py
 ```
 

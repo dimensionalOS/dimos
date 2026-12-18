@@ -2,7 +2,7 @@
 
 The reBot B601-DM is a six-axis arm with a motorized parallel gripper, driven by
 seven Damiao motors. dimOS runs it on a direct
-[`ConnectionModule`](/docs/capabilities/manipulation/damiao-connections.md) that
+[`ConnectionModule`](/packages/dimos-arms/docs/capabilities/manipulation/damiao-connections.md) that
 owns the
 [`can-motor-control`](https://github.com/dimensionalOS/can-motor-control)
 robot, through the Damiao USB-CAN bridge shipped with the arm or any SocketCAN

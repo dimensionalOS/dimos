@@ -27,23 +27,23 @@ dimos run keyboard-teleop-xarm7 --choice arm=mock  # XArm7 7-DOF, mock arm
 
 The Galaxea A1Z runs only on the real arm, through `A1ZConnection`:
 `dimos run a1z-keyboard-teleop --a1zconnection.can-port a1zcan`. See the
-[A1Z guide](/docs/capabilities/manipulation/a1z.md) for its other blueprints.
+[A1Z guide](/packages/dimos-arms/docs/capabilities/manipulation/a1z.md) for its other blueprints.
 
 The A-750 also runs only on the real arm, through `A750Connection`:
 `dimos run keyboard-teleop-a750 --a750connection.device-path /dev/ttyACM0`. See the
-[A-750 guide](/docs/capabilities/manipulation/a750.md).
+[A-750 guide](/packages/dimos-arms/docs/capabilities/manipulation/a750.md).
 
 YAM and OpenArm now use direct connection modules. The coordinator sends joint
 commands over streams; the connection owns the complete native robot and CAN
 lifecycle. Deployed joints use the `arm/` namespace. Gripper openings use 0 closed
 to 1 open and remain separate from angular arm coordinates. Physical startup
-calibrates the grippers. See [connection testing and CAN selection](/docs/capabilities/manipulation/damiao-connections.md)
+calibrates the grippers. See [connection testing and CAN selection](/packages/dimos-arms/docs/capabilities/manipulation/damiao-connections.md)
 for mock checks, explicit selectors, planner/teleop entries, and hardware acceptance.
 
 [Calibrating a Damiao arm](/packages/dimos-manipulation/docs/capabilities/manipulation/arm_calibration.md) measures gravity, gains and
 drift for OpenYAM, Metal, B601-DM and OpenArm arms: `dimos run <robot>-calibrate`, driven from `dimos shell`.
 
-[MakerMods Metal](/docs/capabilities/manipulation/makermods_metal_integration.md) covers the single- and dual-arm
+[MakerMods Metal](/packages/dimos-arms/docs/capabilities/manipulation/makermods_metal_integration.md) covers the single- and dual-arm
 connections, CAN selectors, and configurable mounting geometry.
 
 Open the Viser URL printed in the terminal (default `http://127.0.0.1:8095`) to see the robot.
@@ -440,7 +440,7 @@ telemetry snapshots.
 dimos run xarm-grasp-agent --xarmconnection.ip <ip>
 ```
 
-For a simulation walkthrough, see [Agentic xArm simulation](/docs/capabilities/manipulation/agentic.md).
+For a simulation walkthrough, see [Agentic xArm simulation](/packages/dimos-arms/docs/capabilities/manipulation/agentic.md).
 
 ## Architecture
 
@@ -460,7 +460,7 @@ KeyboardTeleopModule ──→ ControlCoordinator ──→ ManipulationModule
 
 A manipulation stack that plans around a camera-built voxel map adds
 `manipulation_mapping()` from
-[`common/blueprints.py`](/dimos/robot/manipulators/common/blueprints.py) (self
+[`common/blueprints.py`](/packages/dimos-arms/python/dimos/robot/manipulators/common/blueprints.py) (self
 filter, voxel mapper, `PointCloudBoxFilter`), which feeds `ManipulationModule`'s
 `voxel_map` input.
 
@@ -517,19 +517,19 @@ planner is locked for its whole native call.
 | `xarm7-planner-coordinator` | XArm7 planner with coordinator integration |
 | `dual-xarm6-planner-coordinator` | Dual XArm6 planning with mock coordinator hardware |
 | `r1pro-planar-preview` | R1 Pro planar-base, torso, and bimanual planning preview with fake hardware |
-| [`xarm-grasp`](/docs/capabilities/manipulation/xarm-grasp.md) | XArm7 grasping stack, on hardware or in MuJoCo |
+| [`xarm-grasp`](/packages/dimos-arms/docs/capabilities/manipulation/xarm-grasp.md) | XArm7 grasping stack, on hardware or in MuJoCo |
 | `xarm-grasp-agent` | The grasping stack + LLM agent |
 | `xarm-perception-sim` | XArm7 simulation perception stack |
-| [`xarm-perception-sim-agent`](/docs/capabilities/manipulation/agentic.md) | XArm7 simulation perception stack + LLM agent |
+| [`xarm-perception-sim-agent`](/packages/dimos-arms/docs/capabilities/manipulation/agentic.md) | XArm7 simulation perception stack + LLM agent |
 
 ## Supported Robots
 
 | Robot | DOF | Teleop | Planning | Perception |
 |-------|-----|--------|----------|------------|
-| [A-750](/docs/capabilities/manipulation/a750.md) | 6 | Y | Y | N |
-| [Galaxea A1Z](/docs/capabilities/manipulation/a1z.md) | 6 | Y | Y | N |
+| [A-750](/packages/dimos-arms/docs/capabilities/manipulation/a750.md) | 6 | Y | Y | N |
+| [Galaxea A1Z](/packages/dimos-arms/docs/capabilities/manipulation/a1z.md) | 6 | Y | Y | N |
 | Piper | 6 | Y | Y | N |
-| [Seeed reBot B601-DM](/docs/capabilities/manipulation/seeed_b601_dm_integration.md) | 6 | Y | Y | N |
+| [Seeed reBot B601-DM](/packages/dimos-arms/docs/capabilities/manipulation/seeed_b601_dm_integration.md) | 6 | Y | Y | N |
 | XArm6 | 6 | Y | Y | N |
 | XArm7 | 7 | Y | Y | Y |
 
@@ -542,13 +542,13 @@ planner is locked for its whole native call.
 | File | Description |
 |------|-------------|
 | [`manipulation_module.py`](/packages/dimos-manipulation/python/dimos/manipulation/manipulation_module.py) | Main module (RPC interface, state machine) |
-| [`robot/manipulators/common/blueprints.py`](/dimos/robot/manipulators/common/blueprints.py) | Shared planner and mapping helpers |
-| [`robot/manipulators/a750/config.py`](/dimos/robot/manipulators/a750/config.py) | A-750 model and coordinator connection config |
-| [`robot/manipulators/a750/blueprints/teleop.py`](/dimos/robot/manipulators/a750/blueprints/teleop.py) | A-750 keyboard teleop blueprint |
-| [`robot/manipulators/piper/blueprints/basic.py`](/dimos/robot/manipulators/piper/blueprints/basic.py) | Piper coordinator blueprint |
-| [`robot/manipulators/piper/blueprints/teleop.py`](/dimos/robot/manipulators/piper/blueprints/teleop.py) | Piper teleop blueprints |
-| [`robot/manipulators/xarm/blueprints/basic.py`](/dimos/robot/manipulators/xarm/blueprints/basic.py) | XArm coordinator and planner blueprints |
-| [`robot/manipulators/xarm/blueprints/grasp.py`](/dimos/robot/manipulators/xarm/blueprints/grasp.py) | XArm grasping blueprints, hardware or MuJoCo |
+| [`robot/manipulators/common/blueprints.py`](/packages/dimos-arms/python/dimos/robot/manipulators/common/blueprints.py) | Shared planner and mapping helpers |
+| [`robot/manipulators/a750/config.py`](/packages/dimos-arms/python/dimos/robot/manipulators/a750/config.py) | A-750 model and coordinator connection config |
+| [`robot/manipulators/a750/blueprints/teleop.py`](/packages/dimos-arms/python/dimos/robot/manipulators/a750/blueprints/teleop.py) | A-750 keyboard teleop blueprint |
+| [`robot/manipulators/piper/blueprints/basic.py`](/packages/dimos-arms/python/dimos/robot/manipulators/piper/blueprints/basic.py) | Piper coordinator blueprint |
+| [`robot/manipulators/piper/blueprints/teleop.py`](/packages/dimos-arms/python/dimos/robot/manipulators/piper/blueprints/teleop.py) | Piper teleop blueprints |
+| [`robot/manipulators/xarm/blueprints/basic.py`](/packages/dimos-arms/python/dimos/robot/manipulators/xarm/blueprints/basic.py) | XArm coordinator and planner blueprints |
+| [`robot/manipulators/xarm/blueprints/grasp.py`](/packages/dimos-arms/python/dimos/robot/manipulators/xarm/blueprints/grasp.py) | XArm grasping blueprints, hardware or MuJoCo |
 | [`teleop/keyboard/keyboard_teleop_module.py`](/packages/dimos-teleop/python/dimos/teleop/keyboard/keyboard_teleop_module.py) | Keyboard teleop module |
 | [`planning/world/drake_world.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/world/drake_world.py) | Drake physics backend |
 | [`planning/world/roboplan_world.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/world/roboplan_world.py) | RoboPlan scene, state, and collision backend |

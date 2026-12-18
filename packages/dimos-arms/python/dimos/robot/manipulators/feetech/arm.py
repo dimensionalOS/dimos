@@ -34,7 +34,6 @@ from dimos.robot.manipulators.feetech.calibration import (
 )
 from dimos.robot.manipulators.feetech.robot import FeetechRobot
 
-FEETECH_EXTRA = "leader-teleop"
 FEETECH_COMM_SUCCESS = 0
 _FEETECH_ENCODER_TICKS = FEETECH_POSITION_SPAN + 1
 
@@ -47,7 +46,8 @@ def missing_dependency_error() -> FeetechDependencyError:
     """The error for a missing Feetech SDK, with the install command."""
     return FeetechDependencyError(
         "Feetech motors need the Feetech SDK. Install it with "
-        f"`uv sync --extra {FEETECH_EXTRA}`, or `pip install 'dimos[{FEETECH_EXTRA}]'`."
+        "`pip install 'dimos-arms[feetech]'`, or in a checkout with "
+        "`uv sync --package dimos-arms --extra feetech --inexact`."
     )
 
 

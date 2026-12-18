@@ -204,7 +204,7 @@
         };
         # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests + lint
         devEnvs = {
-          default = py.devEnv "dev" { dimos = [ "apriltag" "manipulation" "misc" "scene" "webrtc" "cpu" "sim" "tests" "lint" ]; };
+          default = py.devEnv "dev" { dimos = [ "apriltag" "base" "misc" "scene" "webrtc" "cpu" "sim" "tests" "lint" ]; };
           core = py.devEnv "core" { dimos = [ ]; };
           sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;

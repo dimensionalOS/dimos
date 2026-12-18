@@ -9,7 +9,7 @@ Each leader motor names the follower joint it drives and that joint's limits
 so the connection publishes the followers' joint targets and jaw openings
 directly. The follower is the dual OpenYAM
 connection described in
-[connection testing and CAN selection](/docs/capabilities/manipulation/damiao-connections.md).
+[connection testing and CAN selection](/packages/dimos-arms/docs/capabilities/manipulation/damiao-connections.md).
 
 ## Install
 
@@ -65,7 +65,7 @@ With the trigger servos removed, `dual-openyam-joycon-leader-teleop` reads only
 joint_1 to joint_6 per leader (`DualOpenYamLeaderArmConnection`) and a Joy-Con
 per side drives the jaws and a pause. The buttons, the pause behaviour and the
 Bluetooth pairing are the same as for the
-[OpenArm Mini](/docs/capabilities/manipulation/openarm_mini_teleop.md#joy-cons-in-place-of-the-triggers):
+[OpenArm Mini](/packages/dimos-arms/docs/capabilities/manipulation/openarm_mini_teleop.md#joy-cons-in-place-of-the-triggers):
 ZL / ZR held close the left / right jaw, plus pauses and resumes following.
 Pair each Joy-Con once with `packages/dimos-hardware/python/dimos/hardware/controllers/joycon/pair_joycon.sh L` (then `R`).
 

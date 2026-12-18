@@ -40,13 +40,13 @@ uv run dimos run keyboard-teleop-xarm7
 * Repeat the keyboard check with `keyboard-teleop-xarm6` and `keyboard-teleop-lite6`.
 * `keyboard-teleop-piper` has no mock; run it in MuJoCo as `uv run dimos --simulation run keyboard-teleop-piper` and repeat the keyboard check.
 * The OpenYAM and OpenArm blueprints are mocks only under `--simulation`. Run them as `uv run dimos --simulation run <blueprint>`. Do the keyboard check with `keyboard-teleop-openyam` and `keyboard-teleop-openyam-planner`, and the planner check with `openyam-planner-coordinator`, `dual-openyam-planner-coordinator` and `openarm-planner-coordinator`. Add `--visualization.backend viser` to `keyboard-teleop-openyam-planner` and the three planner blueprints. The OpenArm arms start stretched straight down, so drag the target up.
-* `keyboard-teleop-a750` has no mock. It needs the real A-750 and its `a750_control` binding, see the [A-750 guide](../../docs/capabilities/manipulation/a750.md). Run it as `uv run dimos run keyboard-teleop-a750 --a750connection.device-path /dev/ttyACM0` and repeat the keyboard check.
+* `keyboard-teleop-a750` has no mock. It needs the real A-750 and its `a750_control` binding, see the [A-750 guide](../../packages/dimos-arms/docs/capabilities/manipulation/a750.md). Run it as `uv run dimos run keyboard-teleop-a750 --a750connection.device-path /dev/ttyACM0` and repeat the keyboard check.
 
 Expected result: each blueprint starts without an arm and the model moves in Viser.
 
 ## 3.3 xArm pick and place in MuJoCo
 
-The first run pulls the scene and the detector weights. A scan on CPU takes a minute or two. See [xArm grasping](../../docs/capabilities/manipulation/xarm-grasp.md).
+The first run pulls the scene and the detector weights. A scan on CPU takes a minute or two. See [xArm grasping](../../packages/dimos-arms/docs/capabilities/manipulation/xarm-grasp.md).
 
 ```bash
 uv run dimos --simulation run xarm-grasp
@@ -88,7 +88,7 @@ Expected result: the scan includes a verified can, the pick returns "Pick comple
 
 ## 3.4 Agentic xArm in MuJoCo
 
-Needs the agent credentials and a CUDA or MPS GPU, see [Agentic xArm simulation](../../docs/capabilities/manipulation/agentic.md).
+Needs the agent credentials and a CUDA or MPS GPU, see [Agentic xArm simulation](../../packages/dimos-arms/docs/capabilities/manipulation/agentic.md).
 
 ```bash
 uv run dimos run xarm-perception-sim-agent
@@ -149,7 +149,7 @@ Expected result: each plan succeeds and the mock robot ends at each executed tar
 
 ## 3.8 Galaxea A1Z on hardware
 
-Needs the A1Z on the CAN interface `a1zcan` (`dimos hardware a1z configure-can`) and its SDK; see the [A1Z guide](../../docs/capabilities/manipulation/a1z.md). Support the arm and clear its workspace: it moves home after it starts and before it stops.
+Needs the A1Z on the CAN interface `a1zcan` (`dimos hardware a1z configure-can`) and its SDK; see the [A1Z guide](../../packages/dimos-arms/docs/capabilities/manipulation/a1z.md). Support the arm and clear its workspace: it moves home after it starts and before it stops.
 
 ```bash
 uv run dimos run a1z-keyboard-teleop --a1zconnection.can-port a1zcan

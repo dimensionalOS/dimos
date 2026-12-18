@@ -42,10 +42,10 @@ robot can float a joint. `set_config(patch, save=False)` takes
 From a current checkout, run:
 
 ```bash
-uv run pytest dimos/robot/manipulators/damiao/test_damiao_connection.py \
-    dimos/robot/manipulators/damiao/test_damiao_native.py \
-    dimos/robot/manipulators/damiao/test_damiao_startup.py \
-    dimos/robot/manipulators/damiao/test_damiao_model.py
+uv run pytest packages/dimos-arms/python/dimos/robot/manipulators/damiao/test_damiao_connection.py \
+    packages/dimos-arms/python/dimos/robot/manipulators/damiao/test_damiao_native.py \
+    packages/dimos-arms/python/dimos/robot/manipulators/damiao/test_damiao_startup.py \
+    packages/dimos-arms/python/dimos/robot/manipulators/damiao/test_damiao_model.py
 ```
 
 These tests use authored URDF fixtures and fake native APIs. They cover partial
@@ -56,9 +56,9 @@ open physical CAN interfaces.
 Run the migrated robot compositions as well:
 
 ```bash
-uv run pytest dimos/robot/manipulators/openyam \
-    dimos/robot/manipulators/dual_openyam \
-    dimos/robot/manipulators/openarm
+uv run pytest packages/dimos-arms/python/dimos/robot/manipulators/openyam \
+    packages/dimos-arms/python/dimos/robot/manipulators/dual_openyam \
+    packages/dimos-arms/python/dimos/robot/manipulators/openarm
 ```
 
 The default test filter excludes hardware-runner and native-recorder tests.
