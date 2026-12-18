@@ -42,10 +42,10 @@ Use `--mode dev --project-dir ./dimos` for a source checkout.
 
 | Mode | `--extras` selects | Default |
 | --- | --- | --- |
-| Library | Extras of the release, such as `base,unitree`. See [dependency tiers](/docs/requirements.md#dependency-tiers) | Every robot and feature |
+| Library | Extras of the release, such as `base,unitree`. See [dependency tiers](/docs/requirements.md#dependency-tiers) | What you pick in the two menus. Without prompts, every item of both. `spot` and `unitree-dds` are in neither menu, so name them |
 | Developer | Extras of the application: `cuda`, `dds`, `scene`, `spot`, `yolo`. Everything else is always installed. See [the whole system](/docs/installation/packages.md#the-whole-system) | `cuda` with an NVIDIA GPU on Linux x86_64, and `scene` where it has a wheel |
 
-Developer mode still accepts the names of the release, such as `base,unitree`. They add nothing there.
+Developer mode still accepts the names of the release. Two of them add an SDK that stays optional in a checkout: `unitree-dds` installs `dimos-unitree[dds]`, and `leader-teleop` installs `dimos-arms[feetech]`. The others, such as `base,unitree`, add nothing there.
 
 `--skip-tests` skips replay only (installation verification still runs). `--no-sysctl` skips network tuning and the locked-memory limit. These commands can install system packages on your host.
 

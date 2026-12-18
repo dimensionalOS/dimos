@@ -140,7 +140,7 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/packages/dimos-web/
 | `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agent using a local LLM (needs Ollama running via `ollama serve`) |
 
-A checkout runs all of these. dimOS 0.0.16.post1 needs its `oak` extra for the OAK-D and its `manipulation` extra for the xArm7.
+A checkout runs all of these. dimOS 0.0.16.post1 has no `oak-camera-vis`. For the xArm7 it needs its `manipulation` extra, and the command takes no `--choice`.
 
 To learn how blueprints are composed, or to write your own, see the [blueprints guide](/packages/dimos-core/docs/usage/blueprints.md).
 
