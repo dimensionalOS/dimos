@@ -17,7 +17,6 @@ Opens Rerun 3D visualization. Watch the Go2 map and navigate an office in real t
 ## MuJoCo Simulation
 
 ```bash
-# The installer's default extras include sim.
 dimos --simulation run unitree-go2
 ```
 

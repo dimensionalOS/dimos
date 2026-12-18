@@ -848,8 +848,8 @@ checkout_extra() {
     if [[ ! -f "$dir/packages/$package/python/pyproject.toml" ]]; then echo "$extra"; return; fi
     case "$extra" in
         unitree|manipulation) echo base ;;
-        unitree-dds) echo base; warn "the SDK of Unitree for DDS: uv sync --inexact --package dimos-unitree --extra dds" ;;
-        leader-teleop) warn "the SDK of the Feetech servos: uv sync --inexact --package dimos-arms --extra feetech" ;;
+        unitree-dds) echo base; warn "the SDK of Unitree for DDS: uv sync --package dimos-unitree --extra dds --inexact" ;;
+        leader-teleop) warn "the SDK of the Feetech servos: uv sync --package dimos-arms --extra feetech --inexact" ;;
     esac
 }
 
