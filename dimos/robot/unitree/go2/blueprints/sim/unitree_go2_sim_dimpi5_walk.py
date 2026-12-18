@@ -29,11 +29,10 @@ from dimos.packages.sim2.protocols.sim import on_mount
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 from dimos.robot.unitree.go2.blueprints.navigation.go2_nav import (
     BODY_DILATE_M,
-    WALL_CLEARANCE_M,
-    planner_viz_hz,
+    _mls_planner,
     viz_sweep_cells,
 )
-from dimos.robot.unitree.go2.nav_3d_config import ray_tracing_config, voxel_size
+from dimos.robot.unitree.go2.nav_3d_config import ray_tracing_config
 from dimos.robot.unitree.go2.webrtc_sim import Go2WebRtcSim
 from dimos.visualization.vis_module import vis_module
 
@@ -98,23 +97,17 @@ _nav = autoconnect(
             update={"viz_sweep_cells": viz_sweep_cells, "world_frame": ODOM_FRAME}
         ).model_dump(exclude_unset=True)
     ),
+    # go2_nav's planner, as it tunes it, on these frames.
     MLSPlannerNative.blueprint(
-        world_frame=ODOM_FRAME,
-        base_frame=BODY_FRAME,
-        voxel_size=voxel_size,
-        robot_height=0.4,
-        surface_closing_radius=0.4,
-        wall_clearance_m=WALL_CLEARANCE_M,
-        wall_buffer_m=0.2,
-        wall_buffer_weight=20.0,
-        step_threshold_m=0.16,
-        step_penalty_weight=4.0,
-        viz_publish_hz=planner_viz_hz,
-        viz_sweep_cells=viz_sweep_cells,
+        **{
+            **_mls_planner.blueprints[0].kwargs,
+            "world_frame": ODOM_FRAME,
+            "base_frame": BODY_FRAME,
+        }
     ).remappings(
         [
-            (MLSPlannerNative, "global_map", "global_map_unused"),
-            (MLSPlannerNative, "path", "planner_path"),
+            (MLSPlannerNative, stream, renamed)
+            for (_, stream), renamed in _mls_planner.remapping_map.items()
         ]
     ),
     LocalPlannerNative.blueprint(

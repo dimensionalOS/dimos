@@ -12,19 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Turn a Point-LIO run in a memory2 .db (its odometry and clouds) into a sim2 environment USD.
-
-The map is the clouds in the odom frame, voxelized; occupied voxels are merged greedily into
-boxes (each a collider the sim lidars and cameras see), colored by height. Spawn points sit on
-the ground under the recorded path: one for the robot at the path's start, and one per
-pedestrian, whose route is a stretch of the path (a place a person really walked).
-
-How the dimpi5_walk environment was made from a lite_recorder .mcap:
-    python -m dimos.packages.sim2.utils.lidar_imu_subset rec.mcap rec_lidar_imu.mcap
-    (convert it to a memory2 rec.db, and replay its livox_lidar and livox_imu through PointLio,
-    writing PointLio's odometry and lidar back in as lio_odometry and lio_lidar)
-    python -m dimos.packages.sim2.utils.map_environment rec.db out/ --from-m 0 --to-m 60
-"""
+"""Turn a Point-LIO run in a memory2 .db (lio_odometry, lio_lidar) into a sim2 environment USD: the map as boxes, spawn points on the walked path; see main() for how dimpi5_walk was made."""
 
 import argparse
 import json
@@ -180,6 +168,7 @@ SPAWN = """        def Xform "{name}" (
 
 
 def main() -> None:
+    # dimpi5_walk: lidar_imu_subset.py on the .mcap, made a memory2 .db and replayed through PointLio (lidar_raw, imu_raw -> lio_odometry, lio_lidar), then this with --from-m 0 --to-m 60.
     parser = argparse.ArgumentParser()
     parser.add_argument("db", type=Path)
     parser.add_argument("out", type=Path)
