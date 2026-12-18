@@ -189,6 +189,9 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
   without a viewer.
 - `unitree-go2` needs the extra `pgo` of navigation. Its mapper imports gtsam when it starts,
   also with loop closure off.
+- `unitree-g1` with `--simulation` needs the extra `onnx` of `dimos-unitree` and
+  `dimos-manipulation`: the simulated robot runs the whole-body policy and the coordinator
+  of the arm teleoperation. The package check loads it with that install.
 - `dimos-drone` requires `dimos-web`, although none of its files imports it: `drone-basic` has
   core start the web dashboard.
 - A driver file imports an optional package inside the function that needs it. At the top of
@@ -352,7 +355,9 @@ machine does not disturb it.
 6. It runs the smoke test of the package with the Python of that environment. The test is
    the file `smoke.py` next to the `pyproject.toml`, such as
    [`packages/dimos-core/python/smoke.py`](/packages/dimos-core/python/smoke.py). Every
-   public package has one.
+   public package has one. A package can have a second one for an install that its README
+   names with more than the package, such as `smoke_g1_simulation.py` of `dimos-unitree`.
+   `MORE_SMOKE_TESTS` in the script names the file and what pip adds for it.
 7. With `--previous <wheel-files.json>` it compares the wheels with those of the last
    release (rule 10). A file that left a wheel may only sit in a wheel that requires its
    old owner on every platform and without an extra. The job takes the lists from the
