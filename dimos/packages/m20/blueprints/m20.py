@@ -87,6 +87,7 @@ from dimos.packages.m20.utils.usd import (
 )
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
 from dimos.packages.sim2.protocols.environments import OFFICE_555
+from dimos.packages.sim2.protocols.scene import Environment
 from dimos.packages.sim2.protocols.sim import on_mount
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 from dimos.visualization.vis_module import vis_module
@@ -452,10 +453,8 @@ _m20_real = autoconnect(
 )
 
 
-# The sim twins of the real modules above, each on the same M20 mount, under the scene mount the M20 spawns on.
+# The sim twins of the real modules above, each on the same M20 mount, under the scene mount the M20 spawns on (office 555's main unless a blueprint names another).
 _SPAWN = OFFICE_555.mounts.main
-# Office 555's root prim: the tf root its spawn points hang from.
-_SCENE_FRAME = _SPAWN.frame.partition("/")[0]
 
 
 def _airy_sim(mount: Mount) -> Blueprint:
@@ -492,14 +491,10 @@ def _camera_sim(mount: Mount) -> Blueprint:
     )
 
 
-# The controller twin's body link, as the sim's nav stack names it.
-_SIM_BODY = f"{_SPAWN.name}/{constants.base_frame}"
-
-
-def _controller_sim() -> Blueprint:
+def _controller_sim(spawn: Mount) -> Blueprint:
     """The controller's twin on the spawn point (the M20's body and its walking policy on the Yesense twin's imu), its map frame on the mount and the SLAM module estimating map -> its body link, as dimSLAM does on the robot."""
     return M20ControllerSim.blueprint(
-        attached_to=_SPAWN.name, odom_frame=constants.map_frame, slam_frame=M20_BODY
+        attached_to=spawn.name, odom_frame=constants.map_frame, slam_frame=M20_BODY
     ).remappings([(M20ControllerSim, "joint_state", "coordinator_joint_state")])
 
 
@@ -524,47 +519,52 @@ _SIM_SLAM = ChoiceAtom(
     },
 )
 
-_m20_sim = autoconnect(
-    vis_module(viewer_backend=global_config.viewer),
-    MujocoSim.blueprint(env=OFFICE_555),
-    on_mount(
-        autoconnect(
-            _controller_sim(),
-            _SIM_SLAM,
-            _airy_sim(M20_MOUNTS.front_lidar),
-            _airy_sim(M20_MOUNTS.rear_lidar),
-            on_mount(
-                # on the world clock with the joint states the controller's policy balances on: a lagging world drops none
-                M20YesenseImuSim.blueprint(
-                    attached_to=M20_MOUNTS.imu.name, stamp_tolerance=2 * constants.airy_sweep_s
+
+def m20_sim(env: Environment = OFFICE_555, spawn: Mount = _SPAWN) -> Blueprint:
+    """The M20's sim twins on ``spawn`` in ``env``, with the robot's navigation stack to a clicked goal."""
+    return autoconnect(
+        vis_module(viewer_backend=global_config.viewer),
+        MujocoSim.blueprint(env=env),
+        on_mount(
+            autoconnect(
+                _controller_sim(spawn),
+                _SIM_SLAM,
+                _airy_sim(M20_MOUNTS.front_lidar),
+                _airy_sim(M20_MOUNTS.rear_lidar),
+                on_mount(
+                    # on the world clock with the joint states the controller's policy balances on: a lagging world drops none
+                    M20YesenseImuSim.blueprint(
+                        attached_to=M20_MOUNTS.imu.name, stamp_tolerance=2 * constants.airy_sweep_s
+                    ),
+                    M20_MOUNTS.imu,
+                    shared={"imu", "imu_rpy"},
                 ),
-                M20_MOUNTS.imu,
-                shared={"imu", "imu_rpy"},
+                _camera_sim(M20_MOUNTS.front_camera),
+                _camera_sim(M20_MOUNTS.rear_camera),
+                M20CtrlMcuSim.blueprint(),
             ),
-            _camera_sim(M20_MOUNTS.front_camera),
-            _camera_sim(M20_MOUNTS.rear_camera),
-            M20CtrlMcuSim.blueprint(),
+            spawn,
+            shared={"cmd_vel", "slam_odom", "deskewed_cloud", "coordinator_joint_state", "lidar"},
         ),
-        _SPAWN,
-        shared={"cmd_vel", "slam_odom", "deskewed_cloud", "coordinator_joint_state", "lidar"},
-    ),
-    m20_nav_stack(
-        lidar="deskewed_cloud",
-        # the Airy twins already cast only the points the ray tracer would keep, so it thins no further
-        pre_trace_subsample=1,
-        # no premap to seed the planner's graph, so it plans on the whole live map
-        planner_map="global",
-        # the scene's root holds every spawn point, as world holds the robot's map
-        world_frame=_SCENE_FRAME,
-        odom_frame=f"{_SPAWN.name}/{constants.map_frame}",
-        base_frame=_SIM_BODY,
-    ),
-)
+        m20_nav_stack(
+            lidar="deskewed_cloud",
+            # the Airy twins already cast only the points the ray tracer would keep, so it thins no further
+            pre_trace_subsample=1,
+            # no premap to seed the planner's graph, so it plans on the whole live map
+            planner_map="global",
+            # the scene's root holds every spawn point, as world holds the robot's map
+            world_frame=spawn.frame.partition("/")[0],
+            odom_frame=f"{spawn.name}/{constants.map_frame}",
+            # the controller twin's body link
+            base_frame=f"{spawn.name}/{constants.base_frame}",
+        ),
+    )
+
 
 m20 = autoconnect(
     ChoiceAtom(
         name="M20Mode",
         default="real",
-        choices={"real": _m20_real, "sim": _m20_sim},
+        choices={"real": _m20_real, "sim": m20_sim()},
     )
 )
