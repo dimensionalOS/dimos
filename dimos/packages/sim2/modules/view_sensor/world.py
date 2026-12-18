@@ -129,6 +129,30 @@ def _add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
         )
 
 
+def _exclude_self_contacts(spec: mujoco.MjSpec, layer: Path) -> None:
+    """No contacts between two bodies of an articulation that turned its self collisions off (newton:selfCollisionEnabled), which MuJoCo's USD reader drops. A body MuJoCo named by prim path."""
+    if layer.suffix.lower() not in USD_SUFFIXES:
+        return
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(str(layer))
+    roots = [
+        str(prim.GetPath())
+        for prim in stage.Traverse()
+        if (enabled := prim.GetAttribute("newton:selfCollisionEnabled")) and enabled.Get() is False
+    ]
+    for root in roots:
+        bodies = [
+            body.name
+            for body in spec.bodies
+            if body.name == root or body.name.startswith(f"{root}/")
+        ]
+        for index, first in enumerate(bodies):
+            for second in bodies[index + 1 :]:
+                spec.add_exclude(bodyname1=first, bodyname2=second)
+
+
 def compile_world(
     scene: Path, simulated: Iterable[SimulatedRobot] = (), ids: Iterable[str] | None = None
 ) -> mujoco.MjSpec:
@@ -142,6 +166,7 @@ def compile_world(
     _apply_sliding_friction(world, Path(scene))
     _drop_spawn_volumes(world, Path(scene))
     _add_named_sites(world, Path(scene))
+    _exclude_self_contacts(world, Path(scene))
     shorten(world, ids=owners)
     for robot in robots:
         standing = resolved(

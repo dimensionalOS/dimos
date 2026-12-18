@@ -1,0 +1,98 @@
+#usda 1.0
+(
+    defaultPrim = "arm_table"
+    doc = "A workbench for a table-mounted arm: a 1.2 m by 0.8 m table 0.75 m high on a 4 m floor, a cube to reach for, and one spawn point, arm, on the tabletop."
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "arm_table" (
+    kind = "component"
+)
+{
+    def Scope "Geometry"
+    {
+        def Cube "floor" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.55, 0.5, 0.45)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (0, 0, -0.05)
+            float3 xformOp:scale = (4, 4, 0.1)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "table" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.4, 0.28, 0.18)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (0.3, 0, 0.375)
+            float3 xformOp:scale = (1.2, 0.8, 0.75)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def Scope "Props"
+    {
+        def Cube "cube" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        )
+        {
+            float physics:mass = 0.05
+            color3f[] primvars:displayColor = [(0.85, 0.25, 0.2)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (0.35, 0.15, 0.775)
+            float3 xformOp:scale = (0.05, 0.05, 0.05)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def DistantLight "sun"
+    {
+        float inputs:angle = 1
+        float inputs:intensity = 3
+        float3 xformOp:rotateXYZ = (40, 20, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 1
+    }
+
+    def Scope "spawns"
+    {
+        def Xform "arm" (
+            prepend apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (0, 0, 0.75)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 1
+                double3 xformOp:translate = (0, 0, 0.4)
+                float3 xformOp:scale = (1.4, 1.4, 0.8)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+    }
+}
+
+def PhysicsScene "PhysicsScene"
+{
+    vector3f physics:gravityDirection = (0, 0, -1)
+    float physics:gravityMagnitude = 9.81
+}
