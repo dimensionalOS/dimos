@@ -53,6 +53,8 @@ def get_assets() -> dict[str, bytes]:
     menagerie = get_data("5d19265c8aefb6e80b92b803ae164f18/mujoco_menagerie")
     _update_assets(assets, menagerie / "unitree_go1" / "assets")
     _update_assets(assets, menagerie / "unitree_g1" / "assets")
+    # The 29-DOF G1 WBC MJCF includes hand meshes absent from Menagerie's G1.
+    _update_assets(assets, get_data("g1_urdf/meshes"), "*.STL")
 
     return assets
 

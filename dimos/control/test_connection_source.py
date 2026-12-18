@@ -61,6 +61,21 @@ ARM_MODEL = model_of((J1, -1.0, 1.0), (J2, -1.0, 1.0), ("other/joint1", -1.0, 1.
 GRIPPER_MODEL = model_of((J1, -1.0, 1.0), (GRIPPER, 0.0, 0.1))
 
 
+def test_explicit_mounted_imu_frame_is_required_without_changing_logical_source():
+    declaration = ConnectionConfig(
+        source="arm",
+        model=ARM_MODEL,
+        joint_commands={J1: (Interface.POSITION,)},
+        imu_frame="scene/robot/pelvis",
+    )
+    source = ConnectionSource(declaration, ["position_command"], ["joint_state", "imu"], 1.0)
+    source.on_message("imu", Imu(frame_id="arm/imu"))
+    assert "imu" in source.unreported()
+    source.on_message("imu", Imu(frame_id="scene/robot/pelvis", orientation=Quaternion(0, 0, 0, 1)))
+    assert source.read_sensors()["arm/imu"]["qw"] == 1.0
+    assert "imu" not in source.unreported()
+
+
 def arm(
     commands: Collection[str] = ("position_command", "velocity_command"),
     readings: Collection[str] = ("joint_state",),

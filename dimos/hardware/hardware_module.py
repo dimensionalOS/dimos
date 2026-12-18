@@ -487,7 +487,8 @@ class HardwareModule(TfModule):
 
     async def _republish_static_tf(self) -> None:
         while True:
-            self.tfbuffer.publish(*self.static_transforms(ts=time.time()))
+            # Broadcasting hardware frames needs no TF lookup subscription or history.
+            self.tf.publish(TFMessage(*self.static_transforms(ts=time.time())))
             await asyncio.sleep(1 / self.config.static_tf_rate_hz)
 
     def provide_hardware_files(self) -> None:
