@@ -203,6 +203,21 @@ class ContextualSkills(Orchestrator):
             return self._preview(key, routine, context)
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
+    def pick(self, target: str, revision: str) -> str:
+        """Pick up and hold an offered object. Use target and revision from list_actions. Returns a run ID. Check list_actions for the measured grasp."""
+        return self._single("pick", Action(verb="pick", target=target), revision)
+
+    @skill(uses=[CAP_MOVEMENT], lifecycle="background")
+    def carry(self, target: str, revision: str) -> str:
+        """Move a held object to an offered destination while maintaining the grasp. Use target and revision from list_actions. Check the returned run ID there for arrival."""
+        return self._single("carry", Action(verb="carry", target=target), revision)
+
+    @skill(uses=[CAP_MOVEMENT], lifecycle="background")
+    def place(self, target: str, revision: str) -> str:
+        """Set down and release a held object. Use target and revision from list_actions. Check the returned run ID there for measured completion."""
+        return self._single("place", Action(verb="place", target=target), revision)
+
+    @skill(uses=[CAP_MOVEMENT], lifecycle="background")
     def run_action(
         self,
         verb: str,
@@ -212,9 +227,21 @@ class ContextualSkills(Orchestrator):
         menu_time_ms: int | None = None,
     ) -> str:
         """Start one available action using the verb, target and revision from list_actions. Returns a run ID. Check list_actions for measured completion."""
+        return self._single(
+            "run_action", Action(verb=verb, target=target), revision, request_id, menu_time_ms
+        )
+
+    def _single(
+        self,
+        tool: str,
+        action: Action,
+        revision: str,
+        request_id: str | None = None,
+        menu_time_ms: int | None = None,
+    ) -> str:
         return self._begin(
-            "run_action",
-            Routine(name="Single action", steps=(Action(verb=verb, target=target),)),
+            tool,
+            Routine(name="Single action", steps=(action,)),
             revision,
             request_id,
             menu_time_ms,

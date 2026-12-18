@@ -74,12 +74,23 @@ class FixtureArm:
                     )
                     for obj in self.objects
                 ),
+                *(
+                    ActionOffer(
+                        verb=verb,
+                        target="part",
+                        label="Pick",
+                        object_name="Part",
+                        requires=("empty",),
+                        produces="loaded",
+                    )
+                    for verb in ("grasp", "pick")
+                ),
                 ActionOffer(
-                    verb="grasp",
-                    target="part",
-                    label="Pick",
-                    object_name="Part",
-                    requires=("empty",),
+                    verb="carry",
+                    target="shelf",
+                    label="Carry",
+                    object_name="Shelf",
+                    requires=("loaded",),
                     produces="loaded",
                 ),
                 ActionOffer(
@@ -123,7 +134,7 @@ class FixtureArm:
 
     def observe(self, success: bool = True) -> None:
         assert self.last
-        if success:
+        if success and self.last.action.verb != "carry":
             self.state = "loaded" if self.state == "empty" else "empty"
         self.last = self.last.model_copy(
             update={"state": "succeeded" if success else "failed", "detail": "measured"}
@@ -148,6 +159,27 @@ def state(skills: ContextualSkills) -> dict[str, Any]:
     run = skills.interaction_state()["run"]
     assert isinstance(run, dict)
     return run
+
+
+def test_manipulation_skills_share_provider_and_measured_receipts(
+    owner: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, arm = owner
+    with pytest.raises(ValueError, match="requires loaded"):
+        skills.carry("shelf", "r0")
+    for step, (call, target) in enumerate(
+        ((skills.pick, "part"), (skills.carry, "shelf"), (skills.place, "bin"))
+    ):
+        revision = f"r{step}"
+        run = call(target, revision)
+        wait_until(lambda: arm.last is not None and arm.last.state == "running", timeout=2)
+        assert arm.calls[-1] == Action(verb=call.__name__, target=target)
+        assert state(skills)["id"] == run and state(skills)["results"] == []
+        arm.observe()
+        wait_until(lambda: state(skills)["state"] == "succeeded", timeout=2)
+        assert arm.last and state(skills)["results"] == [arm.last.model_dump(mode="json")]
+    with pytest.raises(ValueError, match="expired"):
+        skills.pick("part", "r0")
 
 
 def test_order_validation_and_persistence_without_starting(
