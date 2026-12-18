@@ -14564,6 +14564,25 @@ docs = [
     { name = "mkdocs-redirects", marker = "python_full_version >= '3.11'" },
     { name = "mkdocstrings", extra = ["python"], marker = "python_full_version >= '3.11'" },
 ]
+gateway = [
+    { name = "dimos-core" },
+    { name = "dimos-web" },
+    { name = "eclipse-zenoh" },
+    { name = "fastapi" },
+    { name = "keyring" },
+    { name = "packaging" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "requests" },
+    { name = "starlette" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
+    { name = "watchfiles" },
+]
 lint = [
     { name = "aiortc" },
     { name = "app" },
@@ -14727,6 +14746,25 @@ docs = [
     { name = "mkdocs-minify-plugin", marker = "python_full_version >= '3.11'", specifier = ">=0.8.0" },
     { name = "mkdocs-redirects", marker = "python_full_version >= '3.11'", specifier = ">=1.2.3" },
     { name = "mkdocstrings", extras = ["python"], marker = "python_full_version >= '3.11'", specifier = "==1.0.7" },
+]
+gateway = [
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-web", editable = "packages/dimos-web/python" },
+    { name = "eclipse-zenoh" },
+    { name = "fastapi" },
+    { name = "keyring", specifier = ">=25,<26" },
+    { name = "packaging" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "requests" },
+    { name = "starlette" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
+    { name = "watchfiles", specifier = ">=1.0" },
 ]
 lint = [
     { name = "aiortc", specifier = ">=1.14.0" },
