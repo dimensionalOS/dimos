@@ -159,7 +159,9 @@ dependencies = [
     "starlette", # the gateway (experimental/gateway/app.py)
     "uvicorn",
     "watchfiles>=1.0", # the file watchers of the gateway
-    "jinja2", # the report of a navigation benchmark (dimos-navigation[bench])
+    # The report of a navigation benchmark. The range is repeated here: it is in the extra
+    # `bench` of dimos-navigation, which the root does not take, because it holds MuJoCo.
+    "jinja2>=3.1.6",
     "openevals>=0.1", # eval scorers, LLM-as-judge and others (evals)
 ]
 
@@ -295,8 +297,12 @@ sim = [
 ]
 
 mapping = [
-    # The pose graph of the loop closure (dimos-navigation[pgo]), with the marker it has there.
-    "gtsam-extended; python_full_version >= '3.11' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # PGO for reloc premap, the extra `pgo` of dimos-navigation. The line is repeated here
+    # and not taken from there: the gateway finds this extra by the name of the library.
+    # Jeff's https://github.com/jeff-hykin/gtsam-extended
+    # TODO(PY311): drop the marker. gtsam-extended has no cp310 wheels beyond
+    # macOS arm64 (cp310 Linux x86_64 is missing in every release).
+    "gtsam-extended>=4.3a1.post1; python_full_version >= '3.11' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
 ]
 
 # NOTE: jetson-jp6-cuda126 extra is disabled due to 404 errors from wheel URLs
