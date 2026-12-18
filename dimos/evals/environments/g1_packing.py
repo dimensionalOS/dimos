@@ -33,6 +33,7 @@ from typing_extensions import Self
 
 from dimos.autoresearch.artifact import digest
 from dimos.constants import STATE_DIR
+from dimos.control.calibration.dynamics import DynamicsCalibration
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.g1_plant import (
@@ -90,6 +91,9 @@ class PackingConfig(EnvironmentConfig):
     output_root: Path = STATE_DIR / "evals" / "packing"
     agent_artifacts: tuple[str, ...] = ("manifest", "metrics", "model", "initial", "recording")
     plant: Literal["standard", "model15"] = "standard"
+    calibration: dict[str, DynamicsCalibration] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
     site: PackingSite
     bodies: PackingBodies
     scene: Path
@@ -368,6 +372,7 @@ class PackingRun(RunningEnvironment):
             "config": self.settings.model_dump(mode="json"),
             "velocity_bounds": velocity_command_bounds(self.plant.control).tolist(),
             "candidate_sha256": candidate_sha256,
+            "calibration_sha256": {k: v.revision for k, v in self.settings.calibration.items()},
             "controller": "anchor_1_release_v0" if anchor else "sonic_v1_1",
             "initial_sha256": digest(self.artifacts["initial"]),
             "versions": {
@@ -408,7 +413,12 @@ class PackingEnvironment(Environment):
             raise ValueError("Packing cannot launch live modules or MCP")
         cfg = self.config
         room = reviewed_usd(cfg.scene, cfg.site.scene_sha256)
-        plant = surveyed_plant(self._resources, SimSceneConfig(usd=room), plant=cfg.plant)
+        plant = surveyed_plant(
+            self._resources,
+            SimSceneConfig(usd=room),
+            plant=cfg.plant,
+            calibration=cfg.calibration,
+        )
         _stage(plant, cfg)
         cfg.output_root.mkdir(exist_ok=True, parents=True)
         directory = Path(tempfile.mkdtemp(prefix="packing-", dir=cfg.output_root))

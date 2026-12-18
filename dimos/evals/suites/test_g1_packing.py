@@ -22,6 +22,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import numpy as np
+
 import pytest
 
 mujoco = pytest.importorskip("mujoco")
@@ -29,6 +30,7 @@ pytest.importorskip("pxr")
 
 from dimos.autoresearch.artifact import digest
 from dimos.autoresearch.session import TrialRecord
+from dimos.control.calibration.dynamics import DynamicsCalibration, JointValue
 from dimos.control.tasks.g1_anchor_task.profile import MODEL_FILES
 from dimos.evals.agents.g1_packing import _at_receiver, _Delivery, _restore_clock
 from dimos.evals.environments.g1_packing import (
@@ -130,6 +132,23 @@ def example() -> PackingConfig:
 def plan(**delta: Any) -> bytes:
     row = example().model_dump(mode="json")
     return json.dumps({"dev": [row], "heldout": [{**row, **delta}]}).encode()
+
+
+def test_packing_cases_roundtrip_the_selected_dynamics_revision() -> None:
+    profile = DynamicsCalibration(
+        schema_version=1,
+        unit="fixture",
+        model_sha256="a" * 64,
+        fit_sha256=("b" * 64,),
+        values=(JointValue(joint="right_elbow_joint", property="damping", value=0.5),),
+    )
+    assert "calibration" not in example().model_dump()
+    first = load_cases(
+        plan(calibration={"main": profile.model_dump(mode="json")}, tote_mass_scale=0.93)
+    )[1]
+    assert isinstance(first.environment, PackingEnvironment)
+    assert first.environment.config.calibration["main"].revision == profile.revision
+    assert first.id != load_cases(plan(tote_mass_scale=0.93))[1].id
 
 
 def test_case_id_pins_variation_but_not_storage_or_recorder() -> None:

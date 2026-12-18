@@ -14,6 +14,7 @@
 
 """G1 apartment and surveyed-room compositions owned by the isolated eval lifecycle."""
 
+from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
@@ -26,6 +27,7 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial.transform import Rotation
 
+from dimos.control.calibration.dynamics import DynamicsCalibration
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import limits as command_limits
 from dimos.core.coordination.blueprints import BlueprintAtom
@@ -494,6 +496,7 @@ def surveyed_plant(
     config: SimSceneConfig,
     *,
     plant: Literal["standard", "model15"] = "standard",
+    calibration: Mapping[str, DynamicsCalibration] | None = None,
 ) -> SurveyedPlant:
     """Compose the reviewed room and all attachments, without starting any controller."""
     atoms, coordinator = surveyed_assembly(plant=plant)
@@ -510,7 +513,7 @@ def surveyed_plant(
             parts.append(part)
     world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
     robots = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
-    backend = MujocoBackend(world, robots)
+    backend = MujocoBackend(world, robots, calibration=calibration)
     resources.callback(backend.close)
     return SurveyedPlant(world, tuple(parts), backend, coordinator)
 
