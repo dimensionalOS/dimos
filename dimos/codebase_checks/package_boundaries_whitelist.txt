@@ -206,8 +206,8 @@ dimos/robot/unitree/go2/blueprints/navigation/test_go2_sim_patrol.py -> dimos.or
 dimos/robot/unitree/go2/blueprints/navigation/test_go2_sim_patrol.py -> dimos.orchestration.plain
 dimos/robot/unitree/go2/blueprints/smart/go2_localize.py -> dimos.agents.mcp.mcp_server
 dimos/robot/unitree/go2/blueprints/smart/unitree_go2_cockpit.py -> dimos.web.cockpit
-dimos/robot/unitree/go2/blueprints/smart/unitree_go2_vlm_stream_test.py -> dimos.agents.testing.vlm_stream_tester
-dimos/robot/unitree/go2/blueprints/smart/unitree_go2_vlm_stream_test.py -> dimos.agents.vlm_agent
+dimos/robot/unitree/go2/blueprints/smart/unitree_go2_vlm_stream.py -> dimos.agents.testing.vlm_stream_tester
+dimos/robot/unitree/go2/blueprints/smart/unitree_go2_vlm_stream.py -> dimos.agents.vlm_agent
 dimos/robot/unitree/go2/blueprints/teleop_hosted.py -> dimos.teleop.hosted.camera_mux
 dimos/robot/unitree/go2/blueprints/teleop_hosted.py -> dimos.teleop.hosted.hosted_stats
 dimos/robot/unitree/go2/blueprints/teleop_hosted.py -> dimos.teleop.hosted.map_compress
