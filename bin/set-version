@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Set the version of every package of the workspace.
+
+    bin/set-version <version>
+
+Writes the version and the pins on the other packages into every pyproject.toml below
+packages/, the application included, and into server.json. Then runs `uv lock`. The root
+has no version and stays as it is.
+
+Stdlib only, so it runs on a bare `python3` like the other bin/ scripts.
+"""
+
+import argparse
+from pathlib import Path
+import re
+import subprocess
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+NAME = re.compile(r'^name = "([^"]+)"$', re.MULTILINE)
+VERSION = re.compile(r'^version = "[^"]+"$', re.MULTILINE)
+
+
+def set_project(text: str, members: set[str], version: str) -> str:
+    """The text of a pyproject.toml of a member with the new version and the new pins.
+
+    A pin on a package that is no member stays, such as dimos-cdrgen.
+    """
+    text, count = VERSION.subn(f'version = "{version}"', text, count=1)
+    if count != 1:
+        raise ValueError('no line `version = "..."`')
+    names = "|".join(re.escape(name) for name in sorted(members))
+    pin = re.compile(rf'(?<=")((?:{names})(?:\[[^\]"]*\])?==)[^";, ]+')
+    return pin.sub(rf"\g<1>{version}", text)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("version", help="such as 0.1.1")
+    version = parser.parse_args().version
+
+    projects = sorted(REPO_ROOT.glob("packages/*/python/pyproject.toml"))
+    texts = {path: path.read_text() for path in projects}
+    members = {NAME.search(text).group(1) for text in texts.values()}
+    for path, text in texts.items():
+        path.write_text(set_project(text, members, version))
+
+    # The entry of the MCP Registry: its own version and the one of dimos-agents.
+    server = REPO_ROOT / "server.json"
+    server.write_text(re.sub(r'"version": "[^"]+"', f'"version": "{version}"', server.read_text()))
+
+    subprocess.run(["uv", "lock"], cwd=REPO_ROOT, check=True)
+
+
+if __name__ == "__main__":
+    main()
