@@ -122,6 +122,30 @@ tests-self-hosted = [
     "empy>=4",
     "lark>=1.1.1",
 ]
+# The environment of the copy of dimos that dimOS Desktop keeps for the gateway (`setup:` in
+# dimos.yaml): `uv sync --frozen --only-group gateway`. The gateway runs from its folder,
+# packages/app/python, so the application is not installed, and neither is a package that the
+# gateway does not import. A package sets the range of a library that it imports too. Such a
+# library is named here without one.
+gateway = [
+    "dimos-core",
+    "dimos-web", # the SDK decoder of the messages (experimental/gateway/msgs.py)
+    "eclipse-zenoh",
+    "fastapi",
+    "keyring>=25,<26", # the token of the cloud (dimos/cloud/auth.py)
+    "packaging",
+    "psutil",
+    "pydantic",
+    "pydantic-settings",
+    "pyyaml",
+    "requests",
+    "starlette",
+    "tomli; python_version < '3.11'",
+    "typer",
+    "typing_extensions",
+    "uvicorn",
+    "watchfiles>=1.0",
+]
 docs = [
     "mkdocstrings[python]==1.0.7",
     "mkdocs-awesome-nav>=3.3.0",
