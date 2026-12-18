@@ -93,8 +93,9 @@ class PackingActions:
                 actual,
                 after=after,
                 require_inventory=previous.recovery is not None,
+                policy=self.candidate,
             )
-        return PackingApproach.plan(self.feedback, now, loading, actual)
+        return PackingApproach.plan(self.feedback, now, loading, actual, policy=self.candidate)
 
     @property
     def stopped(self) -> PackingProgram | PackingRecovery | None:

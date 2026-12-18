@@ -459,6 +459,9 @@ class PackingControl(ABC):
                     wrists, wrist_quat = program.wrist_correction.apply(
                         response, measured, wrists, wrist_quat
                     )
+                if program.phase == "lower" and program.wrist_led and program.policy.reach_actor:
+                    fraction = (now - self._start_time) / self._trajectory.duration
+                    wrists[program.hand] += inv.apply(program.approach_arc(fraction))
                 if attitude is not None:
                     wrists, wrist_quat = attitude.trim(program.phase, progress, wrists, wrist_quat)
                 if program.phase == "carry" and program.carry_pitch is not None:

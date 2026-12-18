@@ -1629,3 +1629,69 @@ def test_deep_transfer_passes_the_near_shoulder_before_setting_down(side: int) -
     assert poses["move"][2] > poses["set"][2]
     np.testing.assert_allclose(poses["set"], poses["release"])
     np.testing.assert_allclose(poses["lower"], poses["close"])
+
+
+def _learned_program() -> PackingCandidate:
+    # Fixed displacements make a frame, sign or phase error immediately visible.
+    return PackingCandidate.model_validate(
+        {
+            **POLICY.model_dump(),
+            "wrist_descent_s": 2.5,
+            "reach_actor": dict(
+                approach=[[0, 0], [0, 0], [0.8, 0.1]],
+                alignment=[[0, 0.006], [0, -0.008]],
+                reach=[[0, 0, 0]] * 6 + [[0.003, 0.004, 0.005]],
+                release=[[[0.002, 0.003], [0.004, 0.005]], [[0.006, 0.007], [0.008, 0.009]]],
+            ),
+        }
+    )
+
+
+def test_reach_scores_choose_between_feasible_stances() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, _relocated(t, (0.0, 0.0), (-0.545, 0.24)))
+    pose = standing()
+    policy = _learned_program()
+    assert PackingApproach.plan(inputs, 10.13, True, pose).stages
+    fast = PackingApproach.plan(inputs, 10.13, True, pose, policy=policy)
+    assert fast.stock is not None and not fast.stages
+    for actual in (_approaching(0.3, 0.0, 0.0), _approaching(0.0, -0.18, 0.0)):
+        assert PackingApproach.plan(inputs, 10.13, True, actual, policy=policy).stages
+
+
+@pytest.mark.parametrize("hand", [0, 1])
+def test_pregrasp_is_mirrored_and_seating_leaves_xy_to_the_eye(hand: int) -> None:
+    s = 2 * hand - 1
+    stock = packing.Stock(
+        np.array([-0.455, 0.0, 0.75]),
+        np.array([-0.49, 0.24 * s, 0.75]),
+        pocket=(0.0387, 0.084 * s, 0.007),
+    )
+    plan = PackingApproach(True, stock.tote, stock, ())
+    policy = _learned_program()
+    program = PackingProgram(policy, PackingFeedback(SITE), plan, standing())
+    # Survey X and Y are reversed in odometry.
+    assert policy.reach_actor is not None
+    np.testing.assert_allclose(
+        program._reach_offset(policy.reach_actor), [-0.003, -0.004 * s, 0.005]
+    )
+    np.testing.assert_allclose(program.approach_arc(0.0), np.zeros(3))
+    np.testing.assert_allclose(
+        program.approach_arc(0.425), [0.0, 0.008 if hand else -0.006, 0.0], atol=1e-12
+    )
+    np.testing.assert_allclose(program.approach_arc(1.0), np.zeros(3), atol=1e-12)
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "set")
+    goal = program.stages[program.index].target
+    old = packing._stages(SITE, POLICY, stock, standing())[program.index].target
+    np.testing.assert_allclose(
+        goal.positions[hand] - old.positions[hand], [-0.011, 0.003 * s, 0.016]
+    )
+    program._target = goal
+    measured = KeypointPoses(goal.positions[:2].copy(), goal.orientations[:2].copy())
+    measured.positions[hand] += [0.02, -0.015, 0.01]
+    update = program._refine(4.0, measured)
+    np.testing.assert_allclose(
+        update.target.positions[hand] - goal.positions[hand], [0.0, 0.0, -0.0077], atol=1e-10
+    )
+    np.testing.assert_allclose(update.target.orientations, goal.orientations)
