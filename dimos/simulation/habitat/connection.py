@@ -36,7 +36,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.simulation.habitat.constants import HABITAT_ROOT, HM3D_EXAMPLE_DATASET_CONFIG
-from dimos.simulation.habitat.server import HabitatProp
+from dimos.simulation.habitat.server import HabitatProp, HabitatServer
 
 
 def _default_scene_dataset_config(config: dict[str, Any]) -> str:
@@ -56,7 +56,7 @@ class HabitatConnectionConfig(NativeModuleConfig):
     # habitat-sim is python 3.9 conda-only, so it runs in its own env under
     # target/habitat (outside the package tree); the wrapper is the build sentinel.
     source_dir: str | None = "dimos/simulation/habitat/nix"
-    executable: str = "../../../../target/habitat/habitat-native"
+    executable: str = "../../../../target/habitat/habitat-server"
     build_command: str | None = "nix develop path:. -c ./install.sh"
     stdin_config: bool = True
     log_format: LogFormat = LogFormat.TEXT
@@ -98,6 +98,7 @@ class HabitatConnection(NativeModule):
     """Drive a Habitat scene with Twist; publish what a depth robot would see."""
 
     config: HabitatConnectionConfig
+    process_class = HabitatServer
 
     cmd_vel: In[Twist]
 

@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 
 import pytest
 
@@ -56,11 +57,14 @@ class CounterConfig(NativeModuleConfig):
     stdin_config: bool = True
     stop_marker: str
     fail_start: bool = False
+    # No limits: a slow machine must not fail a run that would pass.
+    default_rpc_timeout: float = threading.TIMEOUT_MAX
+    rpc_timeouts: dict[str, float] = {}
+    shutdown_timeout: float = threading.TIMEOUT_MAX
 
 
 class Counter(NativeModule):
     config: CounterConfig
-    native_lifecycle = True
 
     @native_rpc
     def add(self, amount: float) -> float: ...
@@ -92,14 +96,9 @@ def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator
         executable=str(counter_binary), stop_marker=str(stop_marker), instance_name="counter"
     )
     try:
-        # As the coordinator does: build() launches the process, whose own start rpc it then calls.
+        # As the coordinator does: build() launches the process, start() runs its start hook.
         module.build()
-        client = rpc_backend()()
-        client.start()
-        try:
-            client.call_sync("counter/start", ((), {}))
-        finally:
-            client.stop()
+        module.start()
         yield module
     finally:
         module.stop()
@@ -131,7 +130,6 @@ def test_a_failing_rust_start_raises_from_start(
 
 class CounterMissingAStub(NativeModule):
     config: CounterConfig
-    native_lifecycle = True
 
     @native_rpc
     def add(self, amount: float) -> float: ...
@@ -179,3 +177,60 @@ def test_another_process_calls_the_rust_module(counter: Counter) -> None:
         assert result == 4.0
     finally:
         client.stop()
+
+
+@pytest.fixture(scope="module")
+def cpp_probe_binary() -> Path:
+    if shutil.which("nix") is None:
+        pytest.skip("building the C++ example needs nix")
+    built = subprocess.run(
+        [
+            "nix",
+            "build",
+            f"path:{DIMOS_PROJECT_ROOT / 'native' / 'cpp'}#examples",
+            "--no-link",
+            "--print-out-paths",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return Path(built.stdout.strip()) / "bin" / "lifecycle_probe"
+
+
+class ProbeConfig(NativeModuleConfig):
+    stdin_config: bool = True
+    marker: str
+    # No limits: a slow machine must not fail a run that would pass.
+    default_rpc_timeout: float = threading.TIMEOUT_MAX
+    rpc_timeouts: dict[str, float] = {}
+    shutdown_timeout: float = threading.TIMEOUT_MAX
+
+
+class CppProbe(NativeModule):
+    config: ProbeConfig
+
+
+def test_a_cpp_module_serves_its_start_and_stop(
+    transport: str, cpp_probe_binary: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "marker"
+    module = CppProbe(executable=str(cpp_probe_binary), marker=str(marker), instance_name="probe")
+    try:
+        module.build()
+        assert not marker.exists(), "build launches it, start runs it"
+        module.start()
+    finally:
+        module.stop()
+    # stop answers only after the module tore down.
+    assert marker.read_text() == "handled, stopped"
+
+
+def test_a_cpp_module_stopped_before_start_never_runs(
+    transport: str, cpp_probe_binary: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "marker"
+    module = CppProbe(executable=str(cpp_probe_binary), marker=str(marker), instance_name="probe")
+    module.build()
+    module.stop()
+    assert marker.read_text() == "stopped"

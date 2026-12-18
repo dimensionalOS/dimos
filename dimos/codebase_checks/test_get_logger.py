@@ -32,6 +32,8 @@ IGNORED_DIRS = {
 
 # Lines that match the pattern but are legitimate uses.
 WHITELIST = [
+    # Runs in a native module's own python, which can't import dimos.
+    ("dimos/native_python/process.py", "logger = logging.getLogger(__name__)"),
     ("dimos/utils/logging_config.py", "logger_obj = logging.getLogger(logger_name)"),
     ("dimos/utils/logging_config.py", "stdlib_logger = logging.getLogger(name)"),
     ("dimos/core/coordination/python_worker.py", "lg = logging.getLogger(name)"),
