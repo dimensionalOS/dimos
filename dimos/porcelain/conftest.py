@@ -15,12 +15,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
+from dimos.core import run_registry
 from dimos.core.demos.stress_test_module import StressTestModule
 from dimos.porcelain.dimos import Dimos
 from dimos.porcelain.remote_module_source import RemoteModuleSource
+
+
+@pytest.fixture(autouse=True)
+def isolated_run_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A live run in the real registry would pin these tests' domain and zenoh session to it."""
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
 
 
 def _connect_in_process() -> Dimos:

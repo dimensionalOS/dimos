@@ -88,6 +88,12 @@ class RunModuleWithStream(Module):
     odom: Out[PoseStamped]
 
 
+@pytest.fixture(autouse=True)
+def isolated_run_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A live run in the real registry would pin these tests' domain and zenoh session to it."""
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+
+
 def _attached(entry: Any, file_name: str = "memory.mcap") -> RecorderEntry:
     """A recorder as start_recorder leaves it: listed in the run's log folder."""
     log = Path(entry.log_dir) / f"recorder-{Path(file_name).stem}.log"

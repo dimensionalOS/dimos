@@ -17,6 +17,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import importlib
 import inspect
+from pathlib import Path
 import socket
 import threading
 from typing import Protocol
@@ -497,3 +498,62 @@ def test_get_stream_subscribes_when_module_class_is_unavailable(
         module.messages  # noqa: B018
     with pytest.raises(AttributeError, match="missing"):
         module.get_stream("missing")
+
+
+def test_each_connect_takes_the_hosted_runs_saved_session_afresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from dimos.core import run_registry
+    from dimos.core.global_config import global_config
+    from dimos.core.run_registry import RunEntry
+    from dimos.experimental.memory.rust_cli_recorder import RunZenoh, save_run_zenoh
+    from dimos.porcelain.remote_module_source import _adopt_hosted_run_session
+    from dimos.protocol.service.zenohservice import ZenohConfig
+
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    # Put back afterwards, the explicit set last: adopting changes this process's config.
+    monkeypatch.setattr(
+        global_config, "__pydantic_fields_set__", set(global_config.model_fields_set)
+    )
+    adopted = ("zenoh_mode", "zenoh_connect", "zenoh_multicast", "zenoh_scouting", "zenoh_shm")
+    for field in ("transport", "domain_id", "robot_ip", "robot_ips", *adopted):
+        monkeypatch.setattr(global_config, field, getattr(global_config, field))
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    monkeypatch.setattr(global_config, "domain_id", "moved-1")
+    global_config.model_fields_set.difference_update({"robot_ip", "robot_ips", *adopted})
+
+    def host_run_at(router: str, shm: bool) -> None:
+        entry = RunEntry(
+            run_id="moved-1",
+            pid=os.getpid(),
+            blueprint="adder",
+            started_at="",
+            log_dir=str(tmp_path / "log"),
+            domain_id="moved-1",
+            cwd=os.getcwd(),
+        )
+        session = ZenohConfig(mode="client", connect=[router], multicast=False, shm=shm)
+        save_run_zenoh(entry, RunZenoh("dimos-domains/moved-1/", session.to_wire()))
+        entry.save()
+
+    host_run_at("tcp/10.0.0.1:7447", shm=False)
+    _adopt_hosted_run_session()
+    assert (global_config.zenoh_mode, global_config.zenoh_connect) == (
+        "client",
+        "tcp/10.0.0.1:7447",
+    )
+    assert global_config.zenoh_shm is False
+
+    # The run moved to another Host: the next connect follows it.
+    host_run_at("tcp/10.0.0.2:7447", shm=True)
+    _adopt_hosted_run_session()
+    assert global_config.zenoh_connect == "tcp/10.0.0.2:7447"
+    assert global_config.zenoh_shm is True
+
+    # A robot IP names where to connect, so the run's router is not adopted.
+    monkeypatch.setattr(global_config, "robot_ip", "10.0.0.9")
+    _adopt_hosted_run_session()
+    assert global_config.zenoh_mode == GlobalConfig.model_fields["zenoh_mode"].default
+    assert global_config.zenoh_connect == GlobalConfig.model_fields["zenoh_connect"].default

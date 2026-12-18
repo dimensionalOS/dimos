@@ -178,7 +178,12 @@ class HostDaemon:
         """Reap exited fragments; stop a run whose blueprint root has been gone for the grace period."""
         with self._lock:
             self._refresh_locked()
-            run_ids = [r for r, d in self._deployments.items() if d.state == "running"]
+            # A starting one too: the elected board's start waits on the run until it is served.
+            run_ids = [
+                run_id
+                for run_id, deployment in self._deployments.items()
+                if deployment.state in ("starting", "running")
+            ]
         for run_id in run_ids:
             if self._root_alive(run_id):
                 lost.pop(run_id, None)
@@ -339,6 +344,9 @@ class HostDaemon:
             if not ready.poll(self.config.startup_timeout):
                 return f"Deployment startup timed out after {self.config.startup_timeout}s"
             started, error = ready.recv()
+            if started is None:
+                # The elected board started; its wait for the other boards ends with them, or when the run stops.
+                started, error = ready.recv()
             return None if started else error or "Deployment failed during startup"
         except EOFError:
             return "Deployment process exited before reporting startup status"
@@ -437,17 +445,32 @@ def _run_fragment(
             def on_ready(coordinator: ModuleCoordinator) -> None:
                 if boards is not None:
                     boards.mark_ready()
-                if payload.serves_coordinator:
-                    # Outside clients reach the run once every board's modules ran their discovery hooks.
-                    assert isinstance(coordinator, HostedModuleCoordinator)
-                    coordinator.serve_run()
-                ready.send((True, None))
+                if not payload.serves_coordinator:
+                    ready.send((True, None))
+                    return
+                assert isinstance(coordinator, HostedModuleCoordinator)
+                # Its own startup is done: the Host's startup limit ends here, and recording starts now.
+                ready.send((None, None))
+                threading.Thread(
+                    target=report_run_served, args=(coordinator,), name="serve-run", daemon=True
+                ).start()
+
+            def report_run_served(coordinator: HostedModuleCoordinator) -> None:
+                # Outside clients reach the run once every board's modules ran their discovery hooks.
+                try:
+                    error = coordinator.serve_run()
+                except Exception as exc:
+                    # Still answered, so the Host's start never waits on a report that will not come.
+                    error = f"Serving the run's Coordinator failed: {exc}"
+                with contextlib.suppress(OSError):
+                    ready.send((error is None, error))
 
             run_coordinator(
                 payload.blueprint,
                 config,
                 run_id=fragment.run_id,
                 log_dir=log_dir,
+                # Its own name keeps fragments off the run's shared Coordinator name.
                 rpc_name=run_coordinator_rpc_name(fragment.run_id, fragment.host_id),
                 module_rpc_namespace=run_module_rpc_namespace(fragment.run_id, fragment.host_id),
                 remote_module_refs=remote_module_refs,

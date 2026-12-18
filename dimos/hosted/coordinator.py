@@ -161,25 +161,44 @@ class HostedModuleCoordinator(ModuleCoordinator):
         super().__init__(*args, **kwargs)
         self._run_ready = threading.Event()
         self._run_service: CoordinatorRPC | None = None
+        # Held while serving or withdrawing the run's Coordinator, so a stop never misses one served late.
+        self._run_service_lock = threading.Lock()
 
-    def serve_run(self) -> None:
-        """Answer ``Coordinator`` for the whole run once every other board is ready, unless shut down first."""
+    def serve_run(self) -> str | None:
+        """Answer ``Coordinator`` for the whole run once every other board is ready; else say why not."""
         boards = type(self).boards
-        if boards is not None:
-            boards.when_all_ready(self._run_ready.set)
+        if boards is not None and global_config.serve_coordinator_rpc:
+            all_ready = threading.Event()
+
+            def on_all_ready() -> None:
+                all_ready.set()
+                self._run_ready.set()
+
+            boards.when_all_ready(on_all_ready)
+            forget = [boards.when_gone(host, self._run_ready.set) for host in boards.other_host_ids]
             self._run_ready.wait()
-        if not self._shutdown_event.is_set():
+            for forget_one in forget:
+                forget_one()
+            if not all_ready.is_set() and not self._shutdown_event.is_set():
+                return "A board left the run before it was ready"
+        with self._run_service_lock:
+            if self._shutdown_event.is_set():
+                return "Stopped before every board was ready"
             self._run_service = _serve_run_coordinator(self)
+        return None
 
     def shutdown(self, *, requesting_module: str | None = None) -> None:
         super().shutdown(requesting_module=requesting_module)
         self._run_ready.set()
 
     def stop(self) -> None:
-        # Outside clients lose the run's Coordinator before its workers stop.
-        if self._run_service is not None:
-            self._run_service.stop()
-            self._run_service = None
+        # Outside clients lose the run's Coordinator before its workers stop; one not yet served never is.
+        with self._run_service_lock:
+            self._shutdown_event.set()
+            if self._run_service is not None:
+                self._run_service.stop()
+                self._run_service = None
+        self._run_ready.set()
         super().stop()
 
     def start(self) -> None:
@@ -254,12 +273,30 @@ class HostedModuleCoordinator(ModuleCoordinator):
         self._remote_streams = streams
 
 
+class RunCoordinatorListings:
+    """The run's public ``Coordinator``: listings only, since one board cannot stop or change the whole run."""
+
+    def __init__(self, coordinator: ModuleCoordinator) -> None:
+        # Served by attribute name, so each RPC is an attribute here too.
+        self.ping = coordinator.ping
+        self.list_modules = coordinator.list_modules
+        self.list_streams = coordinator.list_streams
+
+    @property
+    def rpcs(self) -> dict[str, Callable[..., Any]]:
+        return {
+            "ping": self.ping,
+            "list_modules": self.list_modules,
+            "list_streams": self.list_streams,
+        }
+
+
 def _serve_run_coordinator(coordinator: ModuleCoordinator) -> CoordinatorRPC | None:
     """Answer ``Coordinator`` for the whole run, unless off or another stack owns the name."""
     if not global_config.serve_coordinator_rpc:
         return None
     try:
-        return CoordinatorRPC.serve(coordinator)
+        return CoordinatorRPC.serve(RunCoordinatorListings(coordinator))
     except RuntimeError as error:
         logger.warning(f"hosted run: not serving Coordinator: {error}")
         return None
