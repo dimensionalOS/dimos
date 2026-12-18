@@ -18,11 +18,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+import errno
+from functools import cache
 import getpass
+from ipaddress import IPv4Address, IPv6Address, ip_address
 import re
 import socket
 import subprocess
 import time
+
+import psutil
 
 from dimos.hosted import machine
 from dimos.hosted.config import HostConfig
@@ -64,32 +69,224 @@ def _identity() -> str | None:
     return None if machine.load_host_id() else "empty Host identity"
 
 
-def port_free(host: str, port: int) -> bool:
+def port_free(host: str, port: int, kind: int = socket.SOCK_STREAM) -> bool:
+    """Return False only for contention. Other bind errors cannot establish an owner."""
     bind_host = host.strip("[]") or "0.0.0.0"
-    with socket.socket(socket.AF_INET6 if ":" in bind_host else socket.AF_INET) as probe:
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
+    with socket.socket(family, kind) as probe:
+        if kind == socket.SOCK_STREAM:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind((bind_host, port))
-        except OSError:
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
             return False
     return True
 
 
+def _listeners(port: str) -> str:
+    """A failed lookup cannot establish ownership, even if it produced partial output."""
+    try:
+        result = subprocess.run(
+            ["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True
+        )
+    except (OSError, UnicodeError):
+        return ""
+    if result.returncode or (result.stderr or "").strip():
+        return ""
+    return result.stdout or ""
+
+
+def _listener_owner(rows: str, host: str, port: str, iface: str | None) -> str | None:
+    """Name a process only when all matching listeners identify the same owner."""
+    address, _, zone = host.strip("[]").partition("%")
+    if zone and iface and zone != iface:
+        return None
+    scope = iface or zone
+    owners: set[tuple[str, str]] = set()
+    try:
+        target = ip_address(address)
+        for row in rows.splitlines():
+            fields = row.split(maxsplit=5)
+            if len(fields) < 5 or fields[0] != "LISTEN":
+                return None
+            local, _, number = fields[3].rpartition(":")
+            if number != port:
+                continue
+            # Keep the device in e.g. 0.0.0.0%eth0:7447. A bare * has no known family.
+            addr, _, device = local.partition("%")
+            listener = ip_address(addr.strip("[]"))
+            if listener.version != target.version:
+                continue
+            if listener != target and not (listener.is_unspecified or target.is_unspecified):
+                continue
+            if device and device.removesuffix("]") != scope:
+                if not scope:
+                    return None
+                continue
+            if len(fields) < 6:
+                return None
+            users = re.fullmatch(r"users:\(\((.+)\)\)", fields[5])
+            if not users:
+                return None
+            for entry in users[1].split("),("):
+                owner = re.fullmatch(r'"([^"]+)",pid=(\d+),fd=\d+', entry)
+                if not owner:
+                    return None
+                owners.add((owner[1], owner[2]))
+    except ValueError:
+        return None
+    if len(owners) != 1:
+        return None
+    name, pid = owners.pop()
+    return f"{name} (pid {pid})"
+
+
+def _parse_listener(endpoint: str) -> tuple[str, str, int, str | None]:
+    address, _, options = endpoint.partition("#")
+    protocol, _, locator = address.partition("/")
+    host, _, port = locator.rpartition(":")
+    iface = dict(option.partition("=")[::2] for option in options.split(";") if option).get("iface")
+    return protocol, host or "0.0.0.0", int(port), iface
+
+
+def _listener_addresses(host: str, kind: int) -> list[str]:
+    """Use the same numeric targets for coverage and bind, even for a multi-address name."""
+    try:
+        ip_address(host.strip("[]"))
+        return [host]
+    except ValueError:
+        pass
+    targets: list[str] = []
+    for info in socket.getaddrinfo(host, None, type=kind):
+        address = info[4]
+        target = str(address[0])
+        if len(address) == 4 and address[3]:
+            target += f"%{address[3]}"
+        if target not in targets:
+            targets.append(target)
+    if not targets:
+        raise ValueError(f"no addresses for {host}")
+    return targets
+
+
 def _port() -> str | None:
-    """The daemon is the machine's router on its port; anything else there blocks it."""
-    first = HostConfig().listen_endpoints[0].partition("#")[0]
-    host, _, port = first.partition("/")[2].rpartition(":")
+    """Check each configured address the running local Host does not already serve."""
+    endpoints = HostConfig().listen_endpoints
+    if not endpoints:
+        return "Host needs a listen endpoint"
     local = machine.local_host()
-    if local is not None and any(e.partition("#")[0].endswith(f":{port}") for e in local.listen):
-        return None
-    if port_free(host, int(port)):
-        return None
-    out = subprocess.run(
-        ["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True
-    ).stdout
-    owner = re.search(r'users:\(\("([^"]+)",pid=(\d+)', out)
-    who = f"{owner.group(1)} (pid {owner.group(2)})" if owner else "another user's process"
-    return f"port {port} is held by {who}, not a dimos Host"
+    owned = local.listen if local else ()
+    owned_ports: set[int] = set()
+    listeners: dict[tuple[str, int], list[tuple[str, str | None]]] = {}
+    for endpoint in owned:
+        try:
+            protocol, host, number, iface = _parse_listener(endpoint)
+        except ValueError:
+            continue
+        if 0 < number <= 65535:
+            owned_ports.add(number)
+            listeners.setdefault((protocol, number), []).append((host, iface))
+
+    @cache
+    def interfaces() -> dict[str, set[IPv4Address | IPv6Address]] | str:
+        # Share one snapshot (including a failed lookup) across all targets in this check.
+        try:
+            return {
+                name: {
+                    ip_address(addr.address)
+                    for addr in addresses
+                    if addr.family in (socket.AF_INET, socket.AF_INET6)
+                }
+                for name, addresses in psutil.net_if_addrs().items()
+            }
+        except (OSError, ValueError, psutil.Error) as error:
+            return str(error)
+
+    addresses_for = cache(_listener_addresses)
+
+    def covers(host: str, device: str | None, target: str, iface: str | None, kind: int) -> bool:
+        try:
+            # A recorded name with several addresses does not tell us which one was bound.
+            (resolved,) = addresses_for(host, kind)
+            listener = ip_address(resolved.strip("[]"))
+            address = ip_address(target.strip("[]"))
+        except (OSError, ValueError):
+            return False
+        if listener.version != address.version:
+            return False
+        # A bracketed literal and a target expanded from #iface name the same zone.
+        zone = address.scope_id if isinstance(address, IPv6Address) else None
+        scope = device or iface or zone
+        if (iface and iface != scope) or (zone and zone != scope):
+            return False
+        if listener != address and not listener.is_unspecified:
+            return False
+        if not scope and (listener == address or address.is_loopback):
+            return True
+        local_addresses = interfaces()
+        if isinstance(local_addresses, str):
+            return False
+        if scope:
+            return address in local_addresses.get(scope, ())
+        return any(address in addresses for addresses in local_addresses.values())
+
+    snapshots: dict[str, str] = {}
+    problems = []
+    for endpoint in endpoints:
+        if endpoint in owned:
+            continue
+        try:
+            protocol, host, number, iface = _parse_listener(endpoint)
+            port = str(number)
+            kind = {"tcp": socket.SOCK_STREAM, "udp": socket.SOCK_DGRAM}.get(protocol)
+            if kind is None:
+                raise ValueError(f"unsupported protocol {protocol!r}")
+            if iface and host in ("0.0.0.0", "[::]", "::"):
+                # Unlike a client dialing one address, the router listens on the whole interface.
+                version = ip_address(host.strip("[]")).version
+                local_addresses = interfaces()
+                if isinstance(local_addresses, str):
+                    raise ValueError(local_addresses)
+                hosts = sorted(
+                    str(addr) for addr in local_addresses.get(iface, ()) if addr.version == version
+                )
+                if not hosts:
+                    raise ValueError(
+                        f"Interface {iface!r} has no IPv{version} address to reach this Host on"
+                    )
+            else:
+                hosts = addresses_for(host, kind)
+        except (OSError, ValueError) as error:
+            problems.append(f"{endpoint}: {error}")
+            continue
+        for target in hosts:
+            if any(
+                covers(listener, device, target, iface, kind)
+                for listener, device in listeners.get((protocol, number), ())
+            ):
+                continue
+            try:
+                if port_free(target, number, kind):
+                    continue
+            except (OSError, ValueError, OverflowError) as error:
+                if isinstance(error, OSError) and error.errno == errno.EADDRNOTAVAIL:
+                    problems.append(f"address {target} unavailable for port {port}: {error}")
+                else:
+                    problems.append(f"cannot bind port {port} on {target}: {error}")
+                continue
+            # A port-only lookup can name this Host on another address.
+            owner = None
+            if number not in owned_ports and protocol == "tcp":
+                if port not in snapshots:
+                    snapshots[port] = _listeners(port)
+                owner = _listener_owner(snapshots[port], target, port, iface)
+            if owner:
+                problems.append(f"port {port} on {target} is held by {owner}")
+            else:
+                problems.append(f"port {port} is in use on {target}")
+    return ", ".join(problems) or None
 
 
 def _revision() -> str | None:
