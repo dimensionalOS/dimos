@@ -89,3 +89,26 @@ def test_six_loose_bottles_then_transfer() -> None:
         ("carry", "desk"),
         ("place", "desk"),
     ]
+
+
+def test_empty_start_loading_and_delivery_are_scored_separately(site: PackingSite) -> None:
+    poses = np.zeros((5, 7, 7))
+    poses[:, :, :4] = [-0.75, 0, 0.7, 1]
+    poses[0, 1:, 1] = 0.3
+    poses[1, 6, 1] = 0.3
+    poses[4, :, 0] = 0.75
+    forces = np.zeros((5, int(_Force.COUNT)))
+    forces[:4, _Force.TOTE_SOURCE] = 10
+    forces[1:, _Force.BOTTOM : _Force.OTHER_BODY] = 1
+    forces[2, _Force.ROBOT_LOAD] = 1
+    forces[3, _Force.BOTTOM] = 0
+    forces[4, _Force.TOTE_DESTINATION] = 10
+    held = delivery(site, poses[:3], forces[:3], 0.002)
+    assert held["source_released_peak"] == 5
+    assert not held["delivered"]
+    loose = delivery(site, poses, forces, 0.002)
+    assert loose["source_released_peak"] == 6
+    assert loose["source_floor_peak"] == 5
+    assert loose["empty_start_delivered"]
+    staged = delivery(site, poses[1:], forces[1:], 0.002)
+    assert staged["delivered"] and not staged["empty_start_delivered"]

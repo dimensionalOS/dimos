@@ -65,6 +65,12 @@ def delivery(
         & (local[:, :, 2] > -0.003)
         & (local[:, :, 2] < site.tote_m[2])
     )
+    # Report what the physical run achieved independently of the camera
+    # receipts. A bottle hovering over the tote earns no loading credit.
+    counts = inside.sum(axis=1)
+    released = forces[:, _Force.ROBOT_LOAD] == 0
+    at_source = (forces[:, _Force.TOTE_SOURCE] >= 1.0) & released
+    floor_contact = forces[:, _Force.BOTTOM : _Force.OTHER_BODY] > 0
     desk = site.destination
     supported = (
         (forces[:, _Force.TOTE_DESTINATION] >= 1.0)
@@ -73,9 +79,13 @@ def delivery(
         & (tote[:, 1] >= desk.y[0])
         & (tote[:, 1] <= desk.y[1])
     )
-    arrived = supported & (inside.sum(axis=1) == 6)
-    complete = arrived & (forces[:, _Force.ROBOT_LOAD] == 0)
+    arrived = supported & (counts == 6)
+    complete = arrived & released
     return {
+        "initial_bottles_inside": int(counts[0]),
+        "source_released_peak": int(counts[at_source].max(initial=0)),
+        "source_floor_peak": int((inside & floor_contact)[at_source].sum(axis=1).max(initial=0)),
+        "empty_start_delivered": bool(counts[0] == 0 and complete[-1]),
         "delivered": bool(complete[-1]),
         "arrived": bool(arrived[-1]),
         "continuous_s": float(np.logical_and.accumulate(complete[::-1]).sum() * dt),
