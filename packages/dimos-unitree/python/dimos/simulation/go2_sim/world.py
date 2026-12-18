@@ -18,7 +18,9 @@
 from __future__ import annotations
 
 from functools import partial
+from importlib.util import find_spec
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -99,6 +101,18 @@ class SimGo2World(SimWorld):
 
     config: SimGo2WorldConfig
     rig = GO2
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        # A start that fails in a worker stops the whole coordinator. A .bin policy runs
+        # without ONNX Runtime.
+        policy = kwargs.get("policy")
+        needs_onnx = policy is None or Path(policy).suffix == ".onnx"
+        if needs_onnx and find_spec("onnxruntime") is None:
+            raise ImportError(
+                "The learned gait of the simulated Go2 needs ONNX Runtime: "
+                "pip install 'dimos-unitree[onnx]'"
+            )
 
     @rpc
     def start(self) -> None:

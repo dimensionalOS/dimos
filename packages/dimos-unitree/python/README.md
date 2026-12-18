@@ -14,8 +14,9 @@ with its extra `pgo`, `dimos-perception` and `dimos-simulation`.
 - `dimos-unitree[dds]` adds the SDK of Unitree and CycloneDDS, which `unitree-g1` needs on the
   robot. cyclonedds has no wheel for every Python, and then it builds against the CycloneDDS
   C library.
-- `dimos-unitree[onnx]` adds ONNX Runtime for the whole-body policy of the G1. Install
-  `onnxruntime-gpu` in its place for an NVIDIA GPU.
+- `dimos-unitree[onnx]` adds ONNX Runtime for the whole-body policy of the G1 and the
+  learned gait of the simulated Go2. Install `onnxruntime-gpu` in its place for an NVIDIA
+  GPU.
 - A heavier blueprint needs more packages, such as `dimos-agents` for
   `unitree-go2-agentic`. The error names the one that is missing.
 - The SDK for WebRTC requires `pyaudio`, which pip compiles on Linux. It needs the PortAudio

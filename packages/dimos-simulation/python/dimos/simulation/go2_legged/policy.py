@@ -24,7 +24,6 @@ from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
-import onnxruntime as ort
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.utils.data import get_data
@@ -80,6 +79,10 @@ class OnnxGo2Policy:
     clip_act = 100.0
 
     def __init__(self, path: Path) -> None:
+        # Not at the top of the file: onnxruntime is the extra `onnx`, and the types of this
+        # file serve robots that run without it.
+        import onnxruntime as ort
+
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1

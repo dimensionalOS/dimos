@@ -20,7 +20,6 @@ from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
-import onnxruntime as ort
 
 from dimos.robot.deeprobotics.m20.model import M20_POLICY
 from dimos.simulation.go2_legged.policy import Proprioception
@@ -44,6 +43,10 @@ class M20Policy:
     joint_velocity_scale = 0.05
 
     def __init__(self, path: Path) -> None:
+        # Not at the top of the file: onnxruntime is the extra `onnx`, and the m20 blueprint
+        # imports this file also for the real robot.
+        import onnxruntime as ort
+
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
