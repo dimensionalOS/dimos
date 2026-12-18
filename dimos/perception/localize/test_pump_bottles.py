@@ -249,6 +249,17 @@ def test_tilted_pump_is_measured_below_its_tip(heading: float) -> None:
     assert not pump_tops(paddle[:, -10:], BENCH)
 
 
+def test_camera_cut_through_collar_requires_visible_shoulder() -> None:
+    x, y = np.meshgrid(np.linspace(-0.017, 0.017, 19), np.linspace(0.006, -0.006, 9))
+    collar = np.stack((x, y, BENCH.height + 0.155 + y * 0.75), axis=-1).astype(np.float32)
+    shoulder = np.stack((1.7 * x, y, np.full_like(x, BENCH.height + 0.134)), axis=-1)
+    clipped = np.vstack([collar, shoulder.astype(np.float32)])
+
+    np.testing.assert_allclose(pump_tops(clipped, BENCH), [(0.0, 0.0)], atol=0.001)
+    assert not pump_tops(collar, BENCH)
+    assert not pump_tops(np.vstack([np.zeros_like(clipped[:1]), clipped]), BENCH)
+
+
 def test_touching_pump_levers_have_separate_measured_necks() -> None:
     def patch(x: float, z: float, size: float) -> NDArray[np.float32]:
         a, b = np.meshgrid(
@@ -261,6 +272,12 @@ def test_touching_pump_levers_have_separate_measured_necks() -> None:
     assert len(pump_tops(np.concatenate(heads + necks), BENCH)) == 2
     assert not pump_tops(np.concatenate(necks), BENCH)
     assert not pump_tops(np.concatenate(heads), BENCH)
+
+    # The taller lever crosses the stem bisector by one row of ten pixels.
+    # Its tip must not eclipse the lower neighbour's entire visible paddle.
+    heads[0][:, :, 2] += 0.009
+    heads[1][0, :, 2] += 0.009
+    assert len(pump_tops(np.concatenate(heads + [neck[::2] for neck in necks]), BENCH)) == 2
 
 
 @pytest.mark.parametrize("pitch", [-24, -18, -12, 9, 18, 24])

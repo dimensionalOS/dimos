@@ -79,7 +79,7 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
     # completely separate. Partition a shared crown about observed necks,
     # then test the dimensions of each crown independently.
     stem_z = bench.height + 0.162
-    clusters: list[Cloud] = []
+    clusters: list[tuple[NDArray[np.int64], bool]] = []
     for group in components(bins):
         if len(group) < 20:
             continue
@@ -93,25 +93,39 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
         if len(stems) > 1:
             xy = points_in_group[:, None, :2]
             nearest = np.linalg.norm(xy - np.array(stems), axis=2).argmin(axis=1)
-            clusters.extend(points_in_group[nearest == i] for i in range(len(stems)))
+            clusters.extend((group[nearest == i], True) for i in range(len(stems)))
         else:
-            clusters.append(points_in_group)
+            clusters.append((group, False))
     result: list[XY] = []
-    for cluster in clusters:
-        if len(cluster) < 20:
+    top_row = mask[0].sum()
+    for indices, shared in clusters:
+        if len(indices) < 20:
             continue
+        cluster = visible[indices]
         top = float(np.percentile(cluster[:, 2], 97))
+        if not 0.158 < top - bench.height < 0.189:
+            continue
         cap_z = top - 0.005
         crown = cluster[cluster[:, 2] > cap_z]
-        if not 0.158 < top - bench.height < 0.189 or len(crown) < 12:
+        if len(crown) < 12 and not shared:
             continue
         center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
-        # A tilted paddle can leave only its tip in the top slice. Measure
-        # its length above the stem without including the wider collar.
-        if max(sides) <= 0.026 and cap_z > stem_z:
-            paddle = cluster[cluster[:, 2] > stem_z]
-            center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(paddle[:, :2]))
-        if 0.026 < max(sides) < 0.055 and 0.011 < min(sides) < 0.030:
+        # A tilted paddle or the tip of a touching neighbour can leave a
+        # short top slice. Measure the full paddle above the stem.
+        if cap_z > stem_z and (len(crown) < 12 or max(sides) <= 0.026):
+            crown = cluster[cluster[:, 2] > stem_z]
+            center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
+        elif top < stem_z and np.any(indices < top_row):
+            # The image boundary cuts through the collar. Pair its full
+            # visible depth with a bottle-width shoulder below it.
+            crown = cluster
+            center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
+            shoulder = points[(z > bench.height + 0.120) & (z < bench.height + 0.140), :2]
+            radius = np.linalg.norm(shoulder - center, axis=1)
+            shoulder = shoulder[radius <= MAX_BOTTLE_WIDTH_M / 2]
+            if not len(shoulder) or max(cv2.minAreaRect(shoulder)[1]) < 0.042:
+                continue
+        if len(crown) >= 12 and 0.026 < max(sides) < 0.055 and 0.011 < min(sides) < 0.030:
             result.append((float(center[0]), float(center[1])))
     return tuple(result)
 
