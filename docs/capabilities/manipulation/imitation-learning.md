@@ -17,6 +17,7 @@ train from saved data.
 | Working Quest teleoperation, with one or two OpenYAM arms | [Collect demonstrations with Quest](/docs/capabilities/manipulation/learning/guides/collect-with-quest.md) | Saved demonstrations |
 | An existing dimOS recording | [Prepare and inspect a recording](/docs/capabilities/manipulation/learning/guides/prepare-and-inspect-data.md) | A checked, viewable LeRobot dataset |
 | A compatible pretrained checkpoint | [Run a compatible checkpoint](/docs/capabilities/manipulation/learning/guides/run-a-checkpoint.md) | Explicit policy start and stop controls |
+| Online human-in-the-loop learning in minutes | [Live Imitation guide](/dimos/imitation/live/README.md) | Live collection, online/offline training, fine-tuning, and smooth rollout |
 | A robot in your own Python package | [Add a collection blueprint](/docs/capabilities/manipulation/learning/guides/add-a-collection-blueprint.md) | Typed recording inputs and discoverable Blueprint |
 
 ## Look up the contracts
