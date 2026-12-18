@@ -57,7 +57,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/capabilities/agents/index.md"><img src="assets/readme/agentic_control.gif" alt="Agents" width="100%"></a>
+      <a href="packages/dimos-agents/docs/capabilities/agents/index.md"><img src="assets/readme/agentic_control.gif" alt="Agents" width="100%"></a>
     </td>
     <td align="center" width="50%">
       <a href="packages/dimos-core/docs/capabilities/memory/index.md"><img src="assets/readme/spatial_memory.gif" alt="Spatial Memory" width="100%"></a>
@@ -65,7 +65,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
   </tr>
   <tr>
     <td align="center" width="50%">
-      <h3><a href="docs/capabilities/agents/index.md">Agentive Control, MCP</a></h3>
+      <h3><a href="packages/dimos-agents/docs/capabilities/agents/index.md">Agentive Control, MCP</a></h3>
       <a href="https://x.com/stash_pomichter/status/2015912688854200322">Watch video</a>
     </td>
     <td align="center" width="50%">
@@ -240,9 +240,7 @@ dimos stop                                # Shut down
 
 > Full CLI reference: [CLI Reference](packages/dimos-core/docs/usage/cli.md)
 >
-> Connect a coding agent (Claude Code, Codex, Cursor, …): [dimos/agents/mcp/README.md](dimos/agents/mcp/README.md)
-
-<!-- mcp-name: io.github.dimensionalOS/dimos -->
+> Connect a coding agent (Claude Code, Codex, Cursor, …): [MCP server README](packages/dimos-agents/python/dimos/agents/mcp/README.md)
 
 # dimTELE: Remote Teleop
 
@@ -352,7 +350,7 @@ if __name__ == "__main__":
     ModuleCoordinator.build(blueprint).loop()
 ```
 
-For a camera example with a local model, see [Visual questions on a Unitree Go2](docs/capabilities/agents/vision.md).
+For a camera example with a local model, see [Visual questions on a Unitree Go2](packages/dimos-agents/docs/capabilities/agents/vision.md).
 
 ## Library API
 

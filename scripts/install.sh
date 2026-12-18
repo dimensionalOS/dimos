@@ -857,7 +857,11 @@ do_install_dev() {
     local -a extras=()
     local extra
     IFS=',' read -r -a extras <<< "$EXTRAS"
-    for extra in "${extras[@]}"; do sync_args+=(--extra "$extra"); done
+    for extra in "${extras[@]}"; do
+        # A checkout always has the agents and the web packages. Only the release on PyPI has these extras.
+        case "$extra" in agents|web) continue;; esac
+        sync_args+=(--extra "$extra")
+    done
     info "Developer installs use locked PyTorch builds; Linux x86_64 includes CUDA libraries even for CPU use."
     dim "will run: uv sync ${sync_args[*]}"
     if ! prompt_confirm "Install dependencies now?" yes; then INSTALL_DEPS=0; return; fi

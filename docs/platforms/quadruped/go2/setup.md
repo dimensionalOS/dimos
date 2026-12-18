@@ -105,7 +105,7 @@ Click on the map in the Rerun viewer to set navigation goals.
 
 ## Agentic Control
 
-The `unitree-go2-agentic` blueprint runs an LLM agent and exposes [robot skills over MCP](/docs/capabilities/agents/index.md#mcp). To try it without a robot, start with the [MuJoCo example](/docs/quickstart.md#llm-agent). For a real Go2:
+The `unitree-go2-agentic` blueprint runs an LLM agent and exposes [robot skills over MCP](/packages/dimos-agents/docs/capabilities/agents/index.md#mcp). To try it without a robot, start with the [MuJoCo example](/docs/quickstart.md#llm-agent). For a real Go2:
 
 ```bash
 export OPENAI_API_KEY=<YOUR_KEY>

@@ -14,15 +14,7 @@ include dimos/robot/galaxea/r1pro/vendor_setup.sh
 
 # --- Exclusions (must come after the includes above so they win) ---
 # Test fixtures must never ship.
-recursive-exclude dimos/agents/fixtures *
-recursive-exclude dimos/agents/mcp/fixtures *
 recursive-exclude dimos/robot/unitree/fixtures *
-
-# The on-robot agent's Node package runs from a checkout, never from the package.
-prune dimos/agents/node_modules
-prune dimos/agents/dist
-exclude dimos/agents/package.json dimos/agents/package-lock.json
-exclude dimos/agents/tsconfig.json dimos/agents/.prettierrc.json
 
 # Exclude development files
 exclude .gitignore

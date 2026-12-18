@@ -863,7 +863,7 @@ jobs:
       contents: read  # For checkout
     defaults:
       run:
-        working-directory: dimos/agents
+        working-directory: packages/dimos-agents/python/dimos/agents
 
     steps:
       - name: Checkout
@@ -873,7 +873,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: dimos/agents/package-lock.json
+          cache-dependency-path: packages/dimos-agents/python/dimos/agents/package-lock.json
       - name: Install
         run: npm ci
       - name: Typecheck

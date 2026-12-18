@@ -96,7 +96,7 @@ dimos run unitree-go2
 
 ### LLM agent
 
-The `unitree-go2-agentic` blueprint pairs the built-in `Agent` with `McpServer` for natural-language control. Set `OPENAI_API_KEY` for the default model or [choose another provider or a local model](/docs/capabilities/agents/index.md#models). To test skills without an LLM or robot, try the [standalone MCP example](/docs/capabilities/agents/index.md#mcp) instead.
+The `unitree-go2-agentic` blueprint pairs the built-in `Agent` with `McpServer` for natural-language control. Set `OPENAI_API_KEY` for the default model or [choose another provider or a local model](/packages/dimos-agents/docs/capabilities/agents/index.md#models). To test skills without an LLM or robot, try the [standalone MCP example](/packages/dimos-agents/docs/capabilities/agents/index.md#mcp) instead.
 
 ```bash
 export OPENAI_API_KEY=<YOUR_KEY>
@@ -111,7 +111,7 @@ dimos mcp list-tools
 dimos mcp call move_to --arg x=0.5 --arg relative=true
 ```
 
-To connect a coding agent such as Claude Code, Codex, or Cursor to those skills, see the [MCP server README](/dimos/agents/mcp/README.md).
+To connect a coding agent such as Claude Code, Codex, or Cursor to those skills, see the [MCP server README](/packages/dimos-agents/python/dimos/agents/mcp/README.md).
 
 Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`. The full command reference is in the [CLI guide](/packages/dimos-core/docs/usage/cli.md).
 
@@ -146,7 +146,7 @@ To learn how blueprints are composed, or to write your own, see the [blueprints 
 
 <div class="grid cards" markdown>
 
--   [**Add an LLM agent**](/docs/capabilities/agents/index.md)
+-   [**Add an LLM agent**](/packages/dimos-agents/docs/capabilities/agents/index.md)
 
     Natural language control, agent configuration, and MCP-exposed skills.
 

@@ -1,6 +1,6 @@
 # 7. Agents, perception and evals
 
-Agent checks need the configured LLM credentials. Most run on replay data or in simulation. See the [agent docs](../../docs/capabilities/agents/index.md).
+Agent checks need the configured LLM credentials. Most run on replay data or in simulation. See the [agent docs](../../packages/dimos-agents/docs/capabilities/agents/index.md).
 
 ## 7.1 Local LLM backends and request tracing
 

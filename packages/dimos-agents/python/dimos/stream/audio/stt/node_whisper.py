@@ -69,7 +69,7 @@ class WhisperNode(AbstractAudioConsumer, AbstractTextEmitter):
             raise ImportError(
                 "No whisper backend found. "
                 "Install faster-whisper (pip install faster-whisper) "
-                "or openai-whisper (pip install dimos[agents])."
+                "or openai-whisper (pip install openai-whisper)."
             )
         else:
             self.modelopts = modelopts

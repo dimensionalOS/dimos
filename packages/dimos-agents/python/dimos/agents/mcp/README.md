@@ -68,9 +68,9 @@ It opens a browser window. Select **Streamable HTTP**, set **URL** to `http://lo
 
 `server.json` in the repository root describes this server for the [MCP Registry](https://registry.modelcontextprotocol.io/): the `dimos-agents` package on PyPI, started as `uvx dimos-agents run mcp-server` and reached over Streamable HTTP at `http://localhost:9990/mcp`.
 
-`McpServer` moves to `dimos-agents` in the split into packages. Publish `server.json` to the registry only after `dimos-agents` is on PyPI in the version the file names (see the registry's [publishing guide](https://modelcontextprotocol.io/registry/quickstart)). Keep both versions in `server.json` equal to the version in `pyproject.toml`.
+`McpServer` is part of `dimos-agents`. Publish `server.json` to the registry only after `dimos-agents` is on PyPI in the version the file names (see the registry's [publishing guide](https://modelcontextprotocol.io/registry/quickstart)). Keep both versions in `server.json` equal to the version in `pyproject.toml`.
 
-Two things have to be true of `dimos-agents` by then:
+Two things of `dimos-agents` make that work, and a test checks both:
 
-- The registry checks that the PyPI package belongs to this server by finding `mcp-name: io.github.dimensionalOS/dimos` in the README that PyPI publishes. The root `README.md` carries that line in an HTML comment until the README of `dimos-agents` takes it over.
-- `uvx` runs the command named like the package. The `dimos` command belongs to `dimos-core`, so `dimos-agents` needs a command of its own name.
+- The registry checks that the PyPI package belongs to this server by finding `mcp-name: io.github.dimensionalOS/dimos` in the README that PyPI publishes. The README of `dimos-agents` carries that line in an HTML comment.
+- `uvx` runs the command named like the package. The `dimos` command belongs to `dimos-core`, so `dimos-agents` has a command of its own name, which is the same program.
