@@ -135,11 +135,11 @@ class RecorderBinaryConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/experimental/memory/transport_recorder"
 
 
-def check_mcap_recording(g: GlobalConfig = global_config) -> None:
+def check_mcap_recording(run_config: GlobalConfig = global_config) -> None:
     """Raise ``ValueError`` when the run is on a transport the recorder can't record."""
-    if g.transport != "zenoh":
+    if run_config.transport != "zenoh":
         raise ValueError(
-            f"--record mcap records zenoh, not {g.transport}: use --transport zenoh, "
+            f"--record mcap records zenoh, not {run_config.transport}: use --transport zenoh, "
             "or --record sqlite"
         )
 
@@ -187,7 +187,9 @@ def prepare_rust_recorder() -> Path:
     return executable
 
 
-def recorded_stream_names(blueprint: Blueprint, g: GlobalConfig = global_config) -> set[str]:
+def recorded_stream_names(
+    blueprint: Blueprint, run_config: GlobalConfig = global_config
+) -> set[str]:
     """The stream names ``--record-topics`` can select: a pinned LCM or zenoh stream's topic, else its own name."""
     from dimos.core.coordination.module_coordinator import stream_name_types
     from dimos.core.stream import TransportSpec
@@ -208,7 +210,8 @@ def recorded_stream_names(blueprint: Blueprint, g: GlobalConfig = global_config)
                 names.add(stream_name(name))
         elif type(pinned) in (LCMTransport, ZenohTransport, pLCMTransport, pZenohTransport):
             topic: str = pinned.topic if isinstance(pinned.topic, str) else pinned.topic.topic
-            prefix = next((p for p in (zenoh_prefix(g), "dimos/") if topic.startswith(p)), "")
+            prefixes = (zenoh_prefix(run_config), "dimos/")
+            prefix = next((start for start in prefixes if topic.startswith(start)), "")
             names.add(stream_name(topic.removeprefix(prefix)))
     return names
 
@@ -230,7 +233,9 @@ def run_zenoh(entry: RunEntry) -> RunZenoh | None:
 
 def run_recorders(entry: RunEntry) -> list[RecorderEntry]:
     """Every recorder started for the run, oldest first, finished ones too."""
-    entries = sorted(Path(entry.log_dir).glob("recorder-*.json"), key=lambda p: p.stat().st_mtime)
+    entries = sorted(
+        Path(entry.log_dir).glob("recorder-*.json"), key=lambda path: path.stat().st_mtime
+    )
     return [RecorderEntry(**json.loads(path.read_text())) for path in entries]
 
 
@@ -298,6 +303,7 @@ def start_recorder(
         )
     assert process.stdin is not None and process.stdout is not None
     recorder.pid = process.pid
+    partial = recorder.entry_file.with_suffix(".tmp")
     try:
         try:
             process.stdin.write(json.dumps(settings).encode() + b"\n")
@@ -312,15 +318,15 @@ def start_recorder(
             raise RecorderStartError(
                 f"Rust recorder exited with status {process.wait()} before it was ready, see {log}"
             )
+        # Written beside it and renamed, so a reader of the run's entries never sees half of one.
+        partial.write_text(json.dumps(asdict(recorder)))
+        partial.replace(recorder.entry_file)
     except BaseException:
-        # Nothing else knows of the recorder yet, so an interrupted start stops it here.
+        # Nothing else knows of the recorder until its entry is in place, so a failed start stops it here.
         process.kill()
         process.wait()
+        partial.unlink(missing_ok=True)
         raise
-    # Written beside it and renamed, so a reader of the run's entries never sees half of one.
-    partial = recorder.entry_file.with_suffix(".tmp")
-    partial.write_text(json.dumps(asdict(recorder)))
-    partial.replace(recorder.entry_file)
     threading.Thread(
         target=_watch, args=(process, recorder), daemon=True, name="rust-recorder"
     ).start()

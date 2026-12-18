@@ -500,7 +500,10 @@ fn fnmatch_glob(glob: &str) -> String {
         match chars[at] {
             '*' => {
                 read.push('*');
-                at += chars[at..].iter().take_while(|c| **c == '*').count();
+                at += chars[at..]
+                    .iter()
+                    .take_while(|character| **character == '*')
+                    .count();
             }
             '[' => {
                 // A set may be negated, and its first member may be a closing bracket.
@@ -509,7 +512,7 @@ fn fnmatch_glob(glob: &str) -> String {
                 members += usize::from(chars.get(members) == Some(&']'));
                 let closed = chars
                     .get(members..)
-                    .and_then(|rest| rest.iter().position(|c| *c == ']'));
+                    .and_then(|rest| rest.iter().position(|character| *character == ']'));
                 match closed {
                     Some(length) => {
                         let end = members + length + 1;
@@ -546,7 +549,10 @@ fn topic(key: &str, key_prefix: &str) -> String {
 fn lcm_message_name(key: &str) -> Option<&str> {
     let (_, name) = key.rsplit_once('/')?;
     let (package, message) = name.split_once('.')?;
-    let is_word = |word: &str| word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let is_word = |word: &str| {
+        word.chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    };
     let named = package.starts_with(|c: char| c.is_ascii_lowercase())
         && message.starts_with(|c: char| c.is_ascii_uppercase())
         && is_word(package)

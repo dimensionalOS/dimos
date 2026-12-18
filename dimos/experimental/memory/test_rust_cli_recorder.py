@@ -204,6 +204,19 @@ def test_an_interrupted_start_leaves_no_recorder_running(
     assert launched.spy_return.returncode == -signal.SIGKILL
 
 
+def test_a_start_interrupted_as_it_publishes_its_entry_leaves_no_recorder(
+    tmp_path: Path, start: Callable[[], RecorderEntry], mocker: MockerFixture
+) -> None:
+    launched = mocker.spy(subprocess, "Popen")
+    mocker.patch.object(Path, "replace", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        start()
+
+    assert launched.spy_return.returncode == -signal.SIGKILL
+    assert not list(tmp_path.rglob("recorder-*.tmp"))
+
+
 def test_start_never_overwrites_a_recording(
     tmp_path: Path, fake_recorder: Path, start: Callable[[], RecorderEntry]
 ) -> None:
