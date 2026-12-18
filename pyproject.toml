@@ -2,7 +2,6 @@
 requires = [
     "setuptools>=77.0.3",
     "wheel",
-    "pybind11>=2.12",
     "tomli>=2.0; python_version < '3.11'",
 ]
 build-backend = "setuptools.build_meta"
@@ -102,6 +101,7 @@ classifiers = [
 
 dependencies = [
     "dimos-agents==0.1.0",
+    "dimos-astar==0.1.0",
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "dimos-hardware==0.1.0",
@@ -486,8 +486,6 @@ tests-self-hosted = [
     "dimos[manipulation,misc,unitree,yolo]",
     # go2 dds store tests decode mcap (pure-Python).
     "mcap>=1.2.0",
-    # Needed to compile the in-tree extensions.
-    "pybind11>=2.12",
     "dim-odom>=0.4.1",
     # Needed for ROS Lyrical's generated message modules
     "empy>=4",
@@ -542,6 +540,9 @@ members = ["packages/*/python"]
 
 [tool.uv.sources]
 dimos-agents = { workspace = true }
+# A wheel, not an editable install: that would build the extension into the source folder,
+# and uv would not build it again after the file is cleaned away.
+dimos-astar = { workspace = true, editable = false }
 dimos-control = { workspace = true }
 dimos-core = { workspace = true }
 dimos-hardware = { workspace = true }
@@ -718,6 +719,7 @@ files = ["dimos/", "packages/*/python/dimos/", "experimental/gateway/"]
 mypy_path = [
     "stubs/",
     "packages/dimos-agents/python",
+    "packages/dimos-astar/python",
     "packages/dimos-control/python",
     "packages/dimos-core/python",
     "packages/dimos-hardware/python",
