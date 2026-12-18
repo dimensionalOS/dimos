@@ -170,6 +170,15 @@ def test_lift_estimate_requires_the_rim_and_synchronized_support() -> None:
         blue_rim_clearance(tracker, BENCH, rgb, depth, camera)
 
 
+def test_missing_rail_inside_the_image_is_not_a_cropped_tote() -> None:
+    rgb, depth, camera = observation(0, gap=0.096)
+    # Keep one full long rail with the two adjacent half rails. The opposite
+    # side should be visible from overhead. The missing half is unexplained.
+    rgb.data[: int(LENS.cy)] = 0
+    with pytest.raises(ValueError, match="rim dimensions"):
+        blue_rim_clearance(RimTracker(LENS, SIZE, [BENCH]), BENCH, rgb, depth, camera)
+
+
 def test_registered_depth_filter_preserves_holes_units_and_steps() -> None:
     raw = np.full((40, 60), 750, dtype=np.uint16)
     raw[:, 30:] = 955
@@ -225,6 +234,19 @@ def test_partial_neck_at_image_edge_does_not_replace_a_body_measurement() -> Non
     depth.data[:5, 310:330] = 0.54
     with pytest.raises(ValueError, match="shoulder is occluded"):
         inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
+
+
+@pytest.mark.parametrize("heading", [0.0, 0.8, -1.7])
+def test_tilted_pump_is_measured_below_its_tip(heading: float) -> None:
+    # A 40 mm paddle leaning with the bottle drops 12 mm from tip to stem.
+    # A horizontal 5 mm slice sees only a short patch of the paddle.
+    x, y = np.meshgrid(np.linspace(-0.02, 0.02, 21), np.linspace(-0.01, 0.01, 11))
+    paddle = np.stack((x, y, 0.174 + 0.30 * x), axis=-1)
+    paddle = (paddle @ Rotation.from_euler("z", heading).as_matrix().T).astype(np.float32)
+    paddle += np.array([0.04, -0.07, BENCH.height], dtype=np.float32)
+
+    np.testing.assert_allclose(pump_tops(paddle, BENCH), [(0.04, -0.07)], atol=0.001)
+    assert not pump_tops(paddle[:, -10:], BENCH)
 
 
 def test_touching_pump_levers_have_separate_measured_necks() -> None:

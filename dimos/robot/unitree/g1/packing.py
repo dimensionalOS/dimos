@@ -75,6 +75,7 @@ HAND_MAX_AGE_S = 0.08
 _CROSS_INSERT = np.array([-0.025, -0.080, 0.007])
 # Physical pocket centers in the rim frame. The two wrist references
 # above were fitted at the near and far ends of the same negative-Y row.
+_TOTE_BASE_M = (0.261, 0.1585)  # reviewed six-pocket tote floor, inset from the lip
 _COLUMN_M = 0.0387
 _ROW_M = 0.084
 _TRACKING_S = 0.43
@@ -531,7 +532,7 @@ def _rim_registration(
 
 
 def _vacancy(stock: Stock, packed: FloatArray) -> Stock:
-    """Reserve each pump's nearest cell, including crowns that have tilted off center."""
+    """Keep each wrist on its own side, then fit the final bottle into the widest gap."""
     side = _ROW_M if stock.hand else -_ROW_M
     # A front bottle can obstruct the wrist on its way to a deeper one.
     # On the last load there is no later reach to keep clear.
@@ -542,21 +543,40 @@ def _vacancy(stock: Stock, packed: FloatArray) -> Stock:
     ).as_matrix()[:2, :2]
     cost = np.sum((local[:, None] - np.asarray(cells)) ** 2, axis=2)
     occupied = cost.argmin(axis=1)
+    best: Stock | None = None
+    best_gap = 0.0
     for index, (x, y) in enumerate(cells):
         if index in occupied:
             continue
-        # A pump can settle between two nominal points. Center the middle
-        # insertion between its measured neighbours, preserving the same
-        # clearance test against every pump and the original row ordering.
         center = y
-        if y == 0:
+        if y and stock.loose_count == 1:
+            # A neighboring bottle can settle toward this end of the tote.
+            # Move only as far as needed to clear it, leaving half a bottle
+            # inside the end of the reviewed 261 mm usable floor.
+            middle = local[occupied == cells.index((x, 0.0)), 1]
+            if middle.size:
+                outer = float(np.max(np.sign(y) * middle)) + MAX_BOTTLE_WIDTH_M
+                limit = (_TOTE_BASE_M[0] - MAX_BOTTLE_WIDTH_M) / 2
+                center = float(np.copysign(np.clip(outer, _ROW_M, limit), y))
+        elif not y:
             left = local[occupied == cells.index((x, -_ROW_M)), 1]
             right = local[occupied == cells.index((x, _ROW_M)), 1]
             if left.size and right.size:
                 center = float(np.clip((left.max() + right.min()) / 2, -_ROW_M / 2, _ROW_M / 2))
-        if np.all(np.linalg.norm(local - [x, center], axis=1) >= 0.045):
-            return replace(stock, pocket=(x, y, 0.007), row_shift_m=center - y)
-    raise ValueError("No visible vacant insertion pocket")
+        # Two crowns can map to the same middle cell. Compare the actual
+        # space at both ends rather than accepting the first unassigned cell.
+        distances = np.linalg.norm(local - [x, center], axis=1)
+        gap = float(np.min(distances, initial=MAX_BOTTLE_WIDTH_M))
+        if gap >= 0.045 and gap > best_gap:
+            best_gap = gap
+            best = replace(stock, pocket=(x, y, 0.007), row_shift_m=center - y)
+            # With more bottles waiting, crossing the tote trades a short
+            # transfer for two long reaches with opposing wrists.
+            if stock.loose_count != 1:
+                return best
+    if best is None:
+        raise ValueError("No visible vacant insertion pocket")
+    return best
 
 
 class InventoryOccludedError(ValueError):
@@ -730,7 +750,7 @@ class PackingFeedback:
         depth = filter_depth(depth)
         tracker = RimTracker(lens, self.site.tote_m, [bench], depth_bias_m=depth_bias_m)
         if phase in ("hold", "carry", "center", "place"):
-            clearance = blue_rim_clearance(tracker, bench, rgb, depth, camera)
+            clearance = blue_rim_clearance(tracker, bench, rgb, depth, camera, base_m=_TOTE_BASE_M)
             self.gap(captured, clearance)
             return clearance
         observed = inventory(tracker, bench, depth, camera)
@@ -754,21 +774,32 @@ class PackingFeedback:
 
     def gap(self, captured: float, view: RimClearance) -> None:
         if not np.isfinite(
-            [captured, view.ts, *view.center, *view.rim_to_base_m, view.gap_m, view.spread_m]
+            [
+                captured,
+                view.ts,
+                *view.center,
+                *view.rim_to_base_m,
+                view.gap_m,
+                view.spread_m,
+                view.base_drop_m,
+            ]
         ).all() or (
             self._rims and (captured <= self._rims[-1][0] or view.ts <= self._rims[-1][1].ts)
         ):
             raise ValueError("Invalid or repeated visual clearance measurement")
         self._rims.append((captured, view))
 
-    def clearance(self, now: float, *, at_grip: bool = False) -> tuple[FloatArray, float]:
+    def clearance(
+        self, now: float, *, at_grip: bool = False, landing: bool = False
+    ) -> tuple[FloatArray, float]:
         recent = [r for t, r in self._rims if 0 <= now - t <= 0.36 and 0 <= r.spread_m <= 0.023]
         if len(recent) < 2:
             raise ValueError("Need two fresh depths on the rim and worktop")
         # Plan the turn around the measured grip. At the receiver, center the
         # footprint that will contact the table, even when the tote is tilted.
         centers = [r.center if at_grip else r.base_center for r in recent]
-        return np.median(centers, axis=0), float(np.median([r.gap_m for r in recent]))
+        gaps = [r.gap_m - r.base_drop_m if landing else r.gap_m for r in recent]
+        return np.median(centers, axis=0), float(np.median(gaps))
 
     def source_loaded(self, now: float) -> bool:
         """A new session may start at a bench with all six bottles already packed."""
@@ -1514,7 +1545,7 @@ class PackingProgram(PoseProgram):
             # Load can come off a jaw as the worktop takes the weight. Keep
             # requiring fresh motor telemetry and recheck both depths until open.
             if self.phase == "place" and self.reference_end - now <= 0.3:
-                center, gap = self.feedback.clearance(now)
+                center, gap = self.feedback.clearance(now, landing=True)
                 if -0.006 <= gap <= 0.016 and self._on_target(center, 0.025):
                     return
             raise ValueError(f"{self.phase}: lost blocked jaw and closing effort")
@@ -1560,7 +1591,10 @@ class PackingProgram(PoseProgram):
                 )
                 self.verified = True
         elif self.phase in ("hold", "carry", "center", "place"):
-            center, gap = self.feedback.clearance(now, at_grip=self.phase == "hold")
+            if self.phase == "place":
+                center, gap = self.feedback.clearance(now, landing=True)
+            else:
+                center, gap = self.feedback.clearance(now, at_grip=self.phase == "hold")
             site = self.feedback.site
             if self.phase == "hold":
                 if not 0.08 <= gap <= 0.20:
@@ -1698,18 +1732,21 @@ class PackingProgram(PoseProgram):
 
     @property
     def placement_shift(self) -> FloatArray:
-        """Displacement from the observed arrival rim to its landing, in odometry."""
+        """Increment from the current grasp for this stroke, in odometry."""
         return np.array([-self._placement[0], -self._placement[1], -self._descent])
 
     def _place(self, stage: PoseStage) -> ReferenceUpdate:
         if self._feet is None or self._arrival is None:
             raise ValueError("No arrival stance for set-down")
-        pos = self._arrival.positions.copy()
-        # The survey and odometry frames differ by a half turn.
-        pos[:2] += self.placement_shift
-        if stage.name in ("withdraw", "rest"):
+        # Match the wrist controller, which starts each measured stroke at
+        # the previous grasp. Keep the final pose through opening.
+        start = self._arrival if stage.name == "center" else self._target
+        pos = start.positions.copy()
+        if stage.name in ("center", "place"):
+            pos[:2] += self.placement_shift
+        elif stage.name == "withdraw":
             pos[:2, 2] += 0.179
-        self._target = KeypointPoses(pos, self._arrival.orientations.copy())
+        self._target = KeypointPoses(pos, start.orientations.copy())
         return ReferenceUpdate(self._target, stage.duration, walk=self._feet)
 
     def step(
@@ -1763,6 +1800,18 @@ class PackingProgram(PoseProgram):
             if not guided and self._refinements < _CORRECTIONS.get(self.phase, 0):
                 return self._refine(now, observed_wrists)
             try:
+                if self.phase == "place" and not self._refinements:
+                    # The torso settles under load. Close the measured air gap
+                    # with both hands still gripping, then reobserve the desk.
+                    center, gap = self.feedback.clearance(now, landing=True)
+                    if gap > 0 and self._on_target(center, 0.036):
+                        self._placement.fill(0)
+                        self._descent = gap
+                        self._refinements += 1
+                        self.wait_reason = None
+                        stage = self.stages[self.index]
+                        self.reference_end = now + stage.duration
+                        return replace(self._place(stage), correction=True)
                 self._check_effect(now)
                 self.wait_reason = None
                 if self.recovery:

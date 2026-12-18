@@ -163,10 +163,10 @@ class RimTracker:
         self.stride = max(1, lens.width // 320)
         v, u = np.mgrid[0 : lens.height : self.stride, 0 : lens.width : self.stride]
         uv = np.stack((u, v), axis=-1).astype(np.float32)
-        k = np.array([[lens.fx, 0, lens.cx], [0, lens.fy, lens.cy], [0, 0, 1]])
-        rays = cv2.undistortPoints(uv.reshape(-1, 1, 2), k, np.asarray(lens.distortion)).reshape(
-            uv.shape
-        )
+        self.k = np.array([[lens.fx, 0, lens.cx], [0, lens.fy, lens.cy], [0, 0, 1]])
+        rays = cv2.undistortPoints(
+            uv.reshape(-1, 1, 2), self.k, np.asarray(lens.distortion)
+        ).reshape(uv.shape)
         self.rays: Cloud = np.dstack((rays, np.ones_like(u, dtype=np.float32)))
         self.last: Array | None = None
         self.stamp: float | None = None
@@ -224,8 +224,11 @@ class RimTracker:
         depth: Cloud,
         region: NDArray[np.bool_],
         visible: NDArray[np.bool_],
-    ) -> tuple[Array, Array]:
-        """Measure the lip and base centers in the plane of a held container."""
+        camera: Cloud,
+        *,
+        base_m: tuple[float, float] | None = None,
+    ) -> tuple[Array, Array, float]:
+        """Measure lip and base centers and the height from the lowest corner to the center."""
         # The table is no longer a slope prior. Use local depth tangents to
         # seed the same plane estimator as a tracked rim. Grippers and the
         # visible floor inside the container must not bias a global slope.
@@ -247,11 +250,67 @@ class RimTracker:
         # Recover boundary pixels only where depth agrees with the plane.
         local = points[region] @ basis
         outline = local[abs(local[:, 2] - offset) < 0.0025, :2]
-        center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(outline, np.float32))
-        if np.max(np.abs(sorted(sides, reverse=True) - self.size[:2])) > 0.025:
+        lip, axes = self._raised_lip(outline, basis, offset, camera)
+        floor = self.size[:2] if base_m is None else np.asarray(base_m)
+        drop = abs(basis[2, :2] @ axes) @ (floor / 2)
+        return lip, lip - self.size[2] * basis[:, 2], float(drop)
+
+    def _raised_lip(
+        self, outline: Array, basis: Array, offset: float, camera: Cloud
+    ) -> tuple[Array, Array]:
+        """Recover a missing long edge only when it projects outside the optical frame."""
+        center, sides, angle = cv2.minAreaRect(np.ascontiguousarray(outline, np.float32))
+        complete = np.max(np.abs(sorted(sides, reverse=True) - self.size[:2])) <= 0.025
+        if complete:
+            yaw = angle if sides[0] > sides[1] else angle + 90
+            axes = Rotation.from_euler("z", yaw, degrees=True).as_matrix()[:2, :2]
+            midpoint = np.array(center)
+            width = min(sides)
+        else:
+            axes = self._cropped_axes(outline)
+            xy = outline @ axes
+            midpoint = axes @ ((xy.max(axis=0) + xy.min(axis=0)) / 2)
+            width = np.ptp(xy[:, 1])
+        lip: Array = basis @ np.array([*midpoint, offset])
+        if width < self.size[1]:
+            # The observed rail has more support than the missing one.
+            side = np.sign((outline.mean(axis=0) - midpoint) @ axes[:, 1])
+            across = -side * (basis[:, :2] @ axes[:, 1])
+            far = lip + (self.size[1] - width / 2) * across
+            optical = (far - camera[:3, 3]) @ camera[:3, :3]
+            pixel, _ = cv2.projectPoints(
+                optical, np.zeros(3), np.zeros(3), self.k, np.asarray(self.lens.distortion)
+            )
+            u, v = pixel.ravel()
+            if not (0 <= u < self.lens.width and 0 <= v < self.lens.height):
+                lip += (self.size[1] - width) / 2 * across
+            elif not complete:
+                raise ValueError("Visible rim dimensions disagree with the reviewed tote")
+        return lip, axes
+
+    def _cropped_axes(self, outline: Array) -> Array:
+        # A cropped L has a diagonal minimum-area box. Fit the known rectangle
+        # to its actual edges, using the full span of the visible long rail.
+        hull = cv2.convexHull(np.ascontiguousarray(outline, np.float32)).reshape(-1, 2)
+        along = np.roll(hull, -1, axis=0) - hull
+        along /= np.linalg.norm(along, axis=1, keepdims=True)
+        axes = np.stack((along, along[:, ::-1] * [-1, 1]), axis=2)
+        projected = hull @ axes
+        lo, hi = projected.min(axis=1), projected.max(axis=1)
+        length, width = (hi - lo).T
+        candidates = (abs(length - self.size[0]) <= 0.025) & (width < self.size[1])
+        if not candidates.any():
             raise ValueError("Visible rim dimensions disagree with the reviewed tote")
-        lip: Array = basis @ np.array([*center, offset])
-        return lip, lip - self.size[2] * basis[:, 2]
+        axes = axes[candidates]
+        centers = ((lo + hi) / 2)[candidates]
+        xy = outline @ axes
+        near = np.sign(xy[:, :, 1].mean(axis=1) - centers[:, 1])
+        centers[:, 1] -= near * (self.size[1] - width[candidates]) / 2
+        # Minimize observed distance to the four sides, not the area of
+        # the enclosing box, which rewards the missing part of the lip.
+        distance = (abs(xy - centers[:, None]) - self.size[:2] / 2).max(axis=2)
+        best = int(abs(distance).mean(axis=1).argmin())
+        return np.asarray(axes[best], dtype=np.float64)
 
     def _fit(self, image: Cloud, depth: Cloud, prior: Array) -> Array:
         """Fit plane normal first, then yaw and translation within that plane."""

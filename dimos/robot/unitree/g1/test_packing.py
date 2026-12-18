@@ -1416,6 +1416,51 @@ def test_high_loaded_arrival_uses_fresh_rim_height_for_both_strokes(
     )
 
 
+def test_receiver_closes_the_observed_corner_gap_once_before_opening() -> None:
+    feedback = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        feedback.count(t, observed(t, full=True))
+    policy = POLICY.model_copy(update={"landing_bias_m": (0.012, -0.009)})
+    owner = PackingActions(policy, "1" * 64, feedback)
+    pose = standing()
+    program = owner.prepare(PICK_TOTE, 10.13, pose)
+    assert isinstance(program, PackingProgram)
+    run = ProgramExecution(program, "workspace", 10.13, owner.digest)
+    owner.execution = run
+    now = _until_choice(run, pose)
+    owner.prepare(CARRY, now, pose)
+    now = _until_choice(run, pose)
+    owner.prepare(PLACE_TOTE, now, pose)
+
+    def next_stroke(gap: float, drop: float) -> None:
+        nonlocal now
+        while run.running:
+            now += 0.05
+            feedback.hands(now, motor(now, "left", 1.2, -0.31), motor(now, "right", 1.2, -0.31))
+            if program.needs_camera:
+                feedback.gap(now, RimClearance(now, SITE.goal_xy_m, gap, 0.002, base_drop_m=drop))
+            update = run.advance(now, pose)
+            if update:
+                pose.positions[[4, 5, 1]] = update.target.positions
+                pose.orientations[[4, 5, 1]] = update.target.orientations
+                return
+        pytest.fail(f"Run ended before the next landing stroke: {run.reason}")
+
+    next_stroke(0.08, 0.0)
+    first = pose.positions[4:6].copy()
+    previous = KeypointPoses(pose.positions.copy(), pose.orientations.copy())
+    next_stroke(0.028, 0.016)
+    assert program.phase == "place" and program.openings == (0.0, 0.0)
+    segment = packing_control._grasp_segment(previous, program, 2.2, Rotation.identity())
+    expected = first - [0, 0, 0.012]
+    np.testing.assert_allclose(segment.window(segment.duration, [0]).positions[0, 4:6], expected)
+    np.testing.assert_allclose(pose.positions[4:6], expected)
+
+    next_stroke(0.026, 0.026)
+    assert program.phase == "tote_release" and program.opening == 1.0
+    np.testing.assert_allclose(pose.positions[4:6], expected)
+
+
 def test_wrist_feedback_rotates_about_the_measured_pad_center() -> None:
     measured = standing()
     target = Rotation.from_euler("y", [[10], [-10]], degrees=True)

@@ -23,11 +23,55 @@ from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.fiducial.registration import CameraIntrinsics
+from dimos.perception.localize.pump_bottles import blue_rim_clearance
 from dimos.perception.localize.rim import RimTracker
 
 BENCH = WorkSurface("bench", (-0.8, 0.8), (-0.6, 0.6), 0.73, ("+x",))
 LENS = CameraIntrinsics(width=640, height=480, fx=410, fy=410, cx=320, cy=240)
 SIZE = (0.30, 0.20, 0.15)
+
+
+@pytest.mark.parametrize("yaw", [-91, -84])
+def test_tilted_landing_with_far_rail_above_the_frame(yaw: int) -> None:
+    # One short rail is behind the hand, the far rail above the camera.
+    # The visible outline is an L. Its minimum-area box cuts diagonally
+    # through the missing side, moving the inferred center off the desk.
+    angle = np.deg2rad(64)
+    c, s = np.cos(angle), np.sin(angle)
+    pose = np.eye(4)
+    pose[:3, :3] = [[0, -s, c], [-1, 0, 0], [0, -c, -s]]
+    pose[:3, 3] = [-0.38, 0, BENCH.height + 0.465]
+    camera = Transform.from_matrix(pose, frame_id="map", child_frame_id="head", ts=1.0)
+    v, u = np.indices((LENS.height, LENS.width))
+    rays = (
+        np.stack(((u - LENS.cx) / LENS.fx, (v - LENS.cy) / LENS.fy, np.ones_like(u)), axis=-1)
+        @ pose[:3, :3].T
+    )
+    base_m = (0.26, 0.16)
+    turn = Rotation.from_euler("ZYX", [yaw, -8, -4], degrees=True).as_matrix()
+    drop = abs(turn[2, :2]) @ np.array(base_m) / 2
+    origin = (pose[:3, 3] - [0, 0, BENCH.height + drop]) @ turn
+    directions = rays @ turn
+    z = (SIZE[2] - origin[2]) / directions[..., 2]
+    a = origin[0] + directions[..., 0] * z
+    b = origin[1] + directions[..., 1] * z
+    lip = (abs(a) < 0.15) & (abs(b) < 0.1) & ((a < -0.134) | (abs(b) > 0.085))
+    desk = (BENCH.height - pose[2, 3]) / rays[..., 2]
+    rgb = np.zeros((*lip.shape, 3), dtype=np.uint8)
+    rgb[lip] = [25, 80, 155]
+
+    reading = blue_rim_clearance(
+        RimTracker(LENS, SIZE, [BENCH]),
+        BENCH,
+        Image(rgb, ImageFormat.RGB, "head", 1.0),
+        Image(np.where(lip, z, desk).astype(np.float32), ImageFormat.DEPTH, "head", 1.0),
+        camera,
+        base_m=base_m,
+    )
+
+    np.testing.assert_allclose(reading.base_center, [0, 0], atol=0.003)
+    assert reading.gap_m == pytest.approx(drop, abs=0.001)
+    assert reading.gap_m - reading.base_drop_m == pytest.approx(0, abs=0.001)
 
 
 def capture(

@@ -78,12 +78,13 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
     # Two pump levers can touch even when the stems below them are
     # completely separate. Partition a shared crown about observed necks,
     # then test the dimensions of each crown independently.
+    stem_z = bench.height + 0.162
     clusters: list[Cloud] = []
     for group in components(bins):
         if len(group) < 20:
             continue
         points_in_group = visible[group]
-        lower = group[points_in_group[:, 2] < bench.height + 0.162]
+        lower = group[points_in_group[:, 2] < stem_z]
         stems = [
             visible[lower[index], :2].mean(axis=0)
             for index in components(bins[lower])
@@ -100,10 +101,16 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
         if len(cluster) < 20:
             continue
         top = float(np.percentile(cluster[:, 2], 97))
-        crown = cluster[cluster[:, 2] > top - 0.005]
+        cap_z = top - 0.005
+        crown = cluster[cluster[:, 2] > cap_z]
         if not 0.158 < top - bench.height < 0.189 or len(crown) < 12:
             continue
         center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
+        # A tilted paddle can leave only its tip in the top slice. Measure
+        # its length above the stem without including the wider collar.
+        if max(sides) <= 0.026 and cap_z > stem_z:
+            paddle = cluster[cluster[:, 2] > stem_z]
+            center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(paddle[:, :2]))
         if 0.026 < max(sides) < 0.055 and 0.011 < min(sides) < 0.030:
             result.append((float(center[0]), float(center[1])))
     return tuple(result)
@@ -279,6 +286,7 @@ class RimClearance:
     gap_m: float
     spread_m: float
     rim_to_base_m: XY = (0.0, 0.0)
+    base_drop_m: float = 0.0  # center to lowest corner of the observed tilted footprint
 
     @property
     def base_center(self) -> XY:
@@ -286,7 +294,13 @@ class RimClearance:
 
 
 def blue_rim_clearance(
-    tracker: RimTracker, bench: WorkSurface, rgb: Image, depth: Image, camera: Transform
+    tracker: RimTracker,
+    bench: WorkSurface,
+    rgb: Image,
+    depth: Image,
+    camera: Transform,
+    *,
+    base_m: XY | None = None,
 ) -> RimClearance:
     """Measure a blue tote held over the bench when hands occlude both short edges.
 
@@ -325,7 +339,9 @@ def blue_rim_clearance(
     sample = points[visible]
     if len(sample) < 120:
         raise ValueError("Insufficient visible blue rim")
-    center, base = tracker.raised_base(points, optical[..., 2], region, visible)
+    center, base, drop = tracker.raised_base(
+        points, optical[..., 2], region, visible, matrix, base_m=base_m
+    )
     inside = span_y & (x > bench.x[0]) & (x < bench.x[1])
     outside = (abs(x - center[0]) > tracker.size[1] / 2 + 0.036) | (
         abs(y - center[1]) > tracker.size[0] / 2 + 0.04
@@ -339,4 +355,5 @@ def blue_rim_clearance(
         float(gap),
         float(peak - high),
         (float(base[0] - center[0]), float(base[1] - center[1])),
+        drop,
     )
