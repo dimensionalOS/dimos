@@ -52,9 +52,16 @@ def _default_scene_dataset_config(config: dict[str, Any]) -> str:
     return str(executable.parent / dataset)
 
 
+# The wrapper that install.sh writes starts the file this variable names.
+SERVER_VARIABLE = "DIMOS_HABITAT_SERVER"
+
+
 def _server_env() -> dict[str, str]:
     # server.py runs in Habitat's own Python and imports the generated messages from here.
-    return {"DIMOS_MSGS_PATH": os.pathsep.join(dimos.msgs.__path__)}
+    return {
+        "DIMOS_MSGS_PATH": os.pathsep.join(dimos.msgs.__path__),
+        SERVER_VARIABLE: str(Path(__file__).with_name("server.py")),
+    }
 
 
 class HabitatConnectionConfig(NativeModuleConfig):
@@ -117,3 +124,17 @@ class HabitatConnection(NativeModule):
     tf: Out[TFMessage]
     semantic_image: Out[Image]
     objects: Out[Detection3DArray]
+
+    def _maybe_build(self) -> None:
+        # An older wrapper holds the path that server.py had when it was built, and starts
+        # nothing after the file has moved. Without the wrapper the build runs again. It
+        # keeps the environment and the scenes.
+        wrapper = Path(self._executable)
+        if (
+            self.config.build_command is not None
+            and self.config.prebuilt_executable() is None
+            and wrapper.is_file()
+            and SERVER_VARIABLE.encode() not in wrapper.read_bytes()
+        ):
+            wrapper.unlink()
+        super()._maybe_build()

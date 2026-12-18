@@ -28,8 +28,9 @@ fi
 cat > habitat-native <<WRAP
 #!/bin/sh
 # NativeModule appends CLI args after the executable, so the script path cannot
-# go in extra_args.
-exec "$OUT/env/bin/python" "$HERE/../server.py" "\$@"
+# go in extra_args. HabitatConnection names the script in DIMOS_HABITAT_SERVER:
+# a path written here goes stale when the code moves.
+exec "$OUT/env/bin/python" "\$DIMOS_HABITAT_SERVER" "\$@"
 WRAP
 chmod +x habitat-native
 echo "built: $OUT/habitat-native"
