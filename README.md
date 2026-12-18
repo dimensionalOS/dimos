@@ -216,12 +216,12 @@ dimos run unitree-go2
 | `dimos --replay run drone-basic` | Drone video + telemetry replay |
 | `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay) |
 | `dimos run demo-camera` | Webcam demo — no hardware needed |
-| `dimos run keyboard-teleop-xarm7` | Keyboard teleop with mock xArm7 |
+| `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agentic with local LLM (requires [Ollama](https://ollama.com) + `ollama serve`) |
 
 To search recorded frames by text and see where the camera was, follow the [Go2 recording search example](packages/dimos-core/docs/capabilities/memory/index.md).
 
-A checkout runs all of these. dimOS 0.0.16.post1 from PyPI needs its `drone` extra for the drone replays and its `manipulation` extra for the xArm7. See [what to install](docs/installation/packages.md).
+A checkout runs all of these. dimOS 0.0.16.post1 from PyPI needs its `drone` extra for the drone replays and its `manipulation` extra for the xArm7. There the xArm7 command takes no `--choice`. See [what to install](docs/installation/packages.md).
 
 > Full blueprint docs: [Blueprints](packages/dimos-core/docs/usage/blueprints.md)
 

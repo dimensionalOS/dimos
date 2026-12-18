@@ -55,7 +55,6 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 | `unitree` | Unitree Go2 / G1 support | unitree-webrtc-connect | No |
 | `unitree-dds` | Unitree DDS bridge (superset of 'unitree') | unitree-sdk2py, cyclonedds | No |
 | `drone` | DJI Tello / MAVLink drones | pymavlink | No |
-| `oak` | Luxonis OAK depth cameras | depthai | No |
 | `manipulation` | Arm planning + control | Drake, piper-sdk, xarm-sdk | No |
 | `mapping` | GTSAM-backed pose graph optimization (relocalization) | gtsam-extended | No |
 | `cuda` | GPU inference and mesh generation | onnxruntime-gpu, warp-lang | **Yes** |
@@ -63,13 +62,12 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 | `misc` | Extra models, embeddings, hardware SDKs | edgetam, timm, xarm-sdk | Varies |
 | `base` | Standard stack (agents + web + perception + visualization) | langchain, fastapi, rerun-sdk | Varies |
 | `dds` | DDS transport (CycloneDDS) | cyclonedds | No |
-| `yolo` | YOLO detectors. Opt-in, see below | ultralytics, lap, clip-anytorch | Optional |
 
 ### YOLO is opt-in
 
 The detection modules use [D-FINE](https://huggingface.co/ustc-community/dfine-small-coco) by default. Its code and its weights have an Apache-2.0 licence.
 
-The YOLO detectors (`Yolo2DDetector`, `YoloPersonDetector`, `Yoloe2DDetector`) need [Ultralytics](https://github.com/ultralytics/ultralytics). Ultralytics and its model weights are licensed under AGPL-3.0, so dimOS does not ship them. `uv sync` does not install them. Install the `yolo` extra of `dimos-models` yourself. In a checkout:
+The YOLO detectors (`Yolo2DDetector`, `YoloPersonDetector`, `Yoloe2DDetector`) need [Ultralytics](https://github.com/ultralytics/ultralytics). Ultralytics and its model weights are licensed under AGPL-3.0, so dimOS does not ship them. `uv sync` does not install them. dimOS 0.0.16.post1 is the exception: its `perception` extra installs Ultralytics. Install the `yolo` extra of `dimos-models` yourself. In a checkout:
 
 ```sh skip
 uv sync --package dimos-models --extra yolo --inexact

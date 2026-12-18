@@ -14,11 +14,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import sys
 
 import pytest
 import typer
 
+from dimos import DIMOS_PROJECT_ROOT
 from dimos.core import packages
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
 from dimos.core.packages import MODULE_OWNERS, MissingPackageError
@@ -104,6 +106,17 @@ def test_a_checkout_names_the_sync_of_the_missing_package(
         match="needs dimos-test-sibling: uv sync --package dimos-test-sibling --inexact",
     ):
         get_by_name("test-robot")
+
+
+def test_outside_the_checkout_the_sync_names_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(packages, "IS_CHECKOUT", True)
+    monkeypatch.chdir(tmp_path)
+
+    assert packages.install_command("dimos-mapping") == (
+        f"uv sync --project {DIMOS_PROJECT_ROOT} --package dimos-mapping --inexact"
+    )
 
 
 @pytest.mark.parametrize(

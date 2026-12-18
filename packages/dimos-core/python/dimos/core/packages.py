@@ -18,8 +18,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
+from pathlib import Path
+import shlex
 
-from dimos import IS_CHECKOUT
+from dimos import DIMOS_PROJECT_ROOT, IS_CHECKOUT
 
 # Every package lists its blueprints and modules in a file of this folder, named after it.
 REGISTRY = "dimos.registry"
@@ -265,10 +267,15 @@ def install_command(package: str) -> str:
 
     A plain `uv sync` of a checkout installs every package. Only a sync of one package
     leaves others out, so the command adds the missing one and keeps the rest as it is.
+    uv finds the checkout from the working directory, so from outside the checkout the
+    command names it.
     """
-    if IS_CHECKOUT:
+    if not IS_CHECKOUT:
+        return f"pip install {package}"
+    if Path.cwd().is_relative_to(DIMOS_PROJECT_ROOT):
         return f"uv sync --package {package} --inexact"
-    return f"pip install {package}"
+    project = shlex.quote(str(DIMOS_PROJECT_ROOT))
+    return f"uv sync --project {project} --package {package} --inexact"
 
 
 class MissingPackageError(ModuleNotFoundError):
