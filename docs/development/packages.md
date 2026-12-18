@@ -297,7 +297,8 @@ The application, `packages/app/`, requires every package. It carries the classif
   other package requires (rule 9). For less, sync one package:
   `uv sync --package dimos-unitree`. That environment has no viewer, so a robot runs
   headless and Rerun opens no port, and no PyTorch, which is 7 GB with its CUDA libraries on
-  Linux x86_64. The Nix packages `go2` and `sim` are made this way.
+  Linux x86_64. The Nix packages `go2` and `sim` are made this way. The Nix package `dimos`
+  holds every package but those two.
 - The application has six extras, each a real choice: `cpu` and `cuda` for the build of ONNX
   Runtime, `dds` and `scene` for libraries that lack a wheel on some platform, `spot` for
   the SDK of the Spot, and `yolo`, whose licence is AGPL-3.0. Add one with
