@@ -142,7 +142,7 @@ def _wrapped(angle: float) -> float:
 
 
 class PedestrianSim(SimSensor):
-    """A person the world moves along ``route`` from the mount it stands on: it turns toward each waypoint, walks there at ``speed``, slows as it arrives, and stands ``pause`` s at each end; walls and robots in its way stop it, and it walks no way around them."""
+    """A person the world moves along ``route`` from the mount it stands on: it turns toward each waypoint, walks there at ``speed``, slows as it arrives, and stands ``pause`` s at each end; it touches nothing (sensors see it; walls, the ground and robots don't stop it), so a robot has to sense it to keep clear."""
 
     config: PedestrianSimConfig
     world_actions: Out[WorldAction]

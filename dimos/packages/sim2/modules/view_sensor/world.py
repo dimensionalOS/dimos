@@ -73,6 +73,39 @@ def _apply_sliding_friction(spec: mujoco.MjSpec, layer: Path) -> None:
         geom.friction = (wanted, geom.friction[1], geom.friction[2])
 
 
+def _contact_bits(layer: Path) -> dict[str, tuple[int, int]]:
+    """(contype, conaffinity) per collider prim path that declares them (mjc:contype, mjc:conaffinity), which MuJoCo's USD reader drops."""
+    if layer.suffix.lower() not in USD_SUFFIXES:
+        return {}
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(str(layer))
+    bits: dict[str, tuple[int, int]] = {}
+    for prim in stage.Traverse():
+        contype, conaffinity = (
+            prim.GetAttribute("mjc:contype"),
+            prim.GetAttribute("mjc:conaffinity"),
+        )
+        if contype.HasAuthoredValue() or conaffinity.HasAuthoredValue():
+            bits[str(prim.GetPath())] = (
+                int(contype.Get()) if contype.HasAuthoredValue() else 1,
+                int(conaffinity.Get()) if conaffinity.HasAuthoredValue() else 1,
+            )
+    return bits
+
+
+def _apply_contact_bits(spec: mujoco.MjSpec, layer: Path) -> None:
+    """Give every geom the contact bits its layer declares (0 and 0: one that touches nothing, which rays and cameras still see). A geom MuJoCo named by prim path."""
+    bits = _contact_bits(layer)
+    if not bits:
+        return
+    for geom in spec.geoms:
+        wanted = bits.get(geom.name)
+        if wanted is not None:
+            geom.contype, geom.conaffinity = wanted
+
+
 def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
     """Leave out the spawn points' volumes: guides for what fits a spot, which neither collide nor render."""
     if layer.suffix.lower() not in USD_SUFFIXES:
@@ -140,6 +173,7 @@ def compile_world(
 
     world = mujoco.MjSpec.from_file(str(scene))
     _apply_sliding_friction(world, Path(scene))
+    _apply_contact_bits(world, Path(scene))
     _drop_spawn_volumes(world, Path(scene))
     _add_named_sites(world, Path(scene))
     shorten(world, ids=owners)

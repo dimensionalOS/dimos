@@ -84,7 +84,10 @@ class Renders:
     ) -> NDArray[np.uint8]:
         """`camera`'s image of `data` (lights placed by mj_camlight); `dimmer` < 1 scales every light, sky left out; `direct` False: ambient and emission only."""
         if (width, height) not in self._renderers:
-            renderer = mujoco.Renderer(self.model, height, width)
+            # Room for every geom (and the sites and lights drawn with them): MuJoCo's default 10000 leaves the rest of a big scene out of the picture.
+            renderer = mujoco.Renderer(
+                self.model, height, width, max_geom=max(10_000, 2 * self.model.ngeom)
+            )
             flags = renderer.scene.flags
             flags[mujoco.mjtRndFlag.mjRND_SHADOW] = int(self._quality.shadows)
             flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = int(self._quality.reflections)

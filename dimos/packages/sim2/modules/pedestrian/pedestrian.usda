@@ -85,6 +85,9 @@ def Xform "pedestrian" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
             )
             {
+                # Touches nothing (rays and cameras still see it): a walker passes over uneven ground, and a robot has to sense it to keep clear.
+                int mjc:conaffinity = 0
+                int mjc:contype = 0
                 color3f[] primvars:displayColor = [(0.18, 0.2, 0.28)] (
                     interpolation = "constant"
                 )
@@ -99,6 +102,9 @@ def Xform "pedestrian" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
             )
             {
+                # Touches nothing (rays and cameras still see it): a walker passes over uneven ground, and a robot has to sense it to keep clear.
+                int mjc:conaffinity = 0
+                int mjc:contype = 0
                 color3f[] primvars:displayColor = [(0.18, 0.2, 0.28)] (
                     interpolation = "constant"
                 )
@@ -114,6 +120,9 @@ def Xform "pedestrian" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
             )
             {
+                # Touches nothing (rays and cameras still see it): a walker passes over uneven ground, and a robot has to sense it to keep clear.
+                int mjc:conaffinity = 0
+                int mjc:contype = 0
                 color3f[] primvars:displayColor = [(0.25, 0.45, 0.7)] (
                     interpolation = "constant"
                 )
@@ -127,6 +136,9 @@ def Xform "pedestrian" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
             )
             {
+                # Touches nothing (rays and cameras still see it): a walker passes over uneven ground, and a robot has to sense it to keep clear.
+                int mjc:conaffinity = 0
+                int mjc:contype = 0
                 color3f[] primvars:displayColor = [(0.87, 0.67, 0.53)] (
                     interpolation = "constant"
                 )
