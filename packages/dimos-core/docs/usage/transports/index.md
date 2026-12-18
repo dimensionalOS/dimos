@@ -173,7 +173,7 @@ See [Blueprints](/packages/dimos-core/docs/usage/blueprints.md) for the blueprin
 
 Zenoh is the default and does not require ROS 2. To publish selected streams to ROS 2, use
 `.transports()` on the blueprint. For example, the
-[`unitree-go2-ros` blueprint](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_ros.py)
+[`unitree-go2-ros` blueprint](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_ros.py)
 uses `ROSTransport` for `lidar`, `global_map`, `odom` and `color_image` so you can view
 those topics in RViz2. Other streams keep their existing transports.
 

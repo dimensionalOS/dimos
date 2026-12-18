@@ -20,7 +20,7 @@ from dimos.core.global_config import global_config
 if global_config.simulation and global_config.simulation != "mujoco":
     raise ValueError("unitree-g1 only supports --simulation mujoco")
 
-# imports are branched because the hardware stack needs the optional unitree-dds extra
+# imports are branched because the hardware stack needs the extra `dds` of dimos-unitree
 if global_config.simulation == "mujoco":
     from dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc import (
         unitree_g1_groot_wbc as _g1_stack,

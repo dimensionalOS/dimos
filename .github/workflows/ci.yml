@@ -435,6 +435,12 @@ jobs:
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install system dependencies
+        # The headers of PortAudio are for pyaudio, which the SDK of Unitree requires and
+        # which has no wheel.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends portaudio19-dev
       - name: Install lint dependencies
         run: uv sync --only-group lint --frozen
       - name: Check declared dependencies
@@ -511,10 +517,11 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
       - name: Install system dependencies
-        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio.
+        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio. Its
+        # headers are for pyaudio, which the SDK of Unitree requires and which has no wheel.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1 libportaudio2
+          sudo apt-get install -y --no-install-recommends libegl1 portaudio19-dev
       - name: Cache pip's downloads
         # Core's dependencies are 2 GB installed.
         uses: actions/cache@v6.1.0
@@ -592,10 +599,11 @@ jobs:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Install system dependencies
-        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio.
+        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio. Its
+        # headers are for pyaudio, which the SDK of Unitree requires and which has no wheel.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1 libportaudio2
+          sudo apt-get install -y --no-install-recommends libegl1 portaudio19-dev
       - name: Install the package
         # `tests` is a default group of the workspace, so this includes the `tests` group of
         # the package when it has one.
@@ -1427,7 +1435,7 @@ jobs:
           height_cost_occupancy(PointCloud2.from_numpy(points, timestamp=1.0))
           "
       - name: Run the replay under cgroup accounting
-        run: uv run pytest -m '' --no-cov dimos/robot/unitree/go2/test_replay_benchmark.py
+        run: uv run pytest -m '' --no-cov packages/dimos-unitree/python/dimos/robot/unitree/go2/test_replay_benchmark.py
         env:
           DIMOS_BENCH_METRICS: benchmark.json
           DIMOS_BENCH_PERF_EVENTS: instructions:u

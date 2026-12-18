@@ -204,13 +204,13 @@
         };
         # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests + lint
         devEnvs = {
-          default = py.devEnv "dev" { dimos = [ "apriltag" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" "lint" ]; };
+          default = py.devEnv "dev" { dimos = [ "apriltag" "manipulation" "misc" "scene" "webrtc" "cpu" "sim" "tests" "lint" ]; };
           core = py.devEnv "core" { dimos = [ ]; };
           sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;
         };
-        # the `unitree` extra minus its `base` (perception, rerun, speech to text), small enough for the browser
-        go2Spec = { dimos = [ "sim" "cpu" "mapping" ]; unitree-webrtc-connect = [ ]; };
+        # without the `base` extra (perception, rerun, speech to text), small enough for the browser
+        go2Spec = { dimos = [ "sim" "cpu" ]; };
 
         # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each data archive is its own store path
         # archives: the sha256 of each archive's .tar.gz by its name; the first 32 digits are the hash in the code's get_data("<hash>/<name>")

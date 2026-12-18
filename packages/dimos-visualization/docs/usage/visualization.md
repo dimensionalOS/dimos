@@ -132,7 +132,7 @@ This happens on lower-end hardware (NUC, older laptops) with large maps.
 
 ### Increase Voxel Size
 
-Edit [`dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py`](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py):
+Edit [`dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py`](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py):
 
 ```python skip
 # Before (high detail, slower on large maps): voxel_size defaults to 0.05, 5cm voxels

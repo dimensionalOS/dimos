@@ -38,7 +38,7 @@ Two notices can replace the grid. "Waiting for a robot to register" means no rob
 
 ## Describe the layout in Python
 
-`cockpit()` returns a blueprint. Compose it onto a robot with `autoconnect`, the same way you add any module. This is [`unitree_go2_cockpit.py`](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_cockpit.py#L20):
+`cockpit()` returns a blueprint. Compose it onto a robot with `autoconnect`, the same way you add any module. This is [`unitree_go2_cockpit.py`](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_cockpit.py#L20):
 
 ```python skip
 from dimos.core.coordination.blueprints import autoconnect
@@ -299,4 +299,4 @@ The reason to have this distinction (cheap/expensive) is because you normally wa
 - `unitree-go2-cockpit`: the Go2 navigation stack with video, the 3D voxel map, an interactive map (goal clicks, path, cancel) and teleop.
 - `unitree-go2-agentic-cockpit`: the same plus the agent chat with push-to-talk, a full-page camera tab and the stats tab.
 
-They are [`unitree_go2_cockpit.py`](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_cockpit.py) and [`unitree_go2_agentic_cockpit.py`](/dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic_cockpit.py).
+They are [`unitree_go2_cockpit.py`](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_cockpit.py) and [`unitree_go2_agentic_cockpit.py`](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic_cockpit.py).
