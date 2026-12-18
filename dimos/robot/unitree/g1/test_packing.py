@@ -32,7 +32,7 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.orchestration.action_routine import Routine
 from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance
-from dimos.robot.unitree.g1 import packing_control
+from dimos.robot.unitree.g1 import packing, packing_control
 from dimos.robot.unitree.g1.body_reference import BodyState
 from dimos.robot.unitree.g1.carry import (
     ACTION_STRIDE,
@@ -1610,3 +1610,22 @@ def test_direct_reach_from_parked_wrists_retains_raise_for_low_hands(side: int) 
     low = actions.prepare(LOAD, 10.13, pose)
     assert isinstance(low, PackingProgram)
     assert low.stages[0].name == "raise"
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_deep_transfer_passes_the_near_shoulder_before_setting_down(side: int) -> None:
+    policy = POLICY.model_copy(update={"wrist_descent_s": 2.5})
+    stock = packing.Stock(
+        tote=np.array([-0.455, 0.0, SITE.source.height]),
+        bottle=np.array([-0.566, side * 0.22, SITE.source.height]),
+        pocket=(0.0387, side * 0.084, 0.007),
+        packed_count=4,
+        loose_count=2,
+    )
+    stages = {s.name: s for s in packing._stages(SITE, policy, stock, standing())}
+    poses = {name: SITE.frame.task(s.target).positions[stock.hand] for name, s in stages.items()}
+    assert stages["lower"].duration == pytest.approx(2.5)
+    assert poses["move"][0] > poses["set"][0]
+    assert poses["move"][2] > poses["set"][2]
+    np.testing.assert_allclose(poses["set"], poses["release"])
+    np.testing.assert_allclose(poses["lower"], poses["close"])

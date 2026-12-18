@@ -1120,22 +1120,24 @@ def _stages(
         # bottle. On the near side the hand can approach along the open pocket.
         height_m = 0.27 if stock.hand else policy.bottle_lift_m
         seat_m = 0.027
+        front = stock.pocket is not None and stock.pocket[0] > 0
         if stock.pocket:
-            # At the outer rows the fingers open towards the wall. Leave
-            # enough space between the two shoulders for the center drop.
-            x, y, _ = stock.pocket
+            # Offsets are relative to the measured pocket, in the surveyed
+            # approach frame. On the near column the wrist pitches the base
+            # towards the packed row. Leave space for both opening fingers.
+            _, y, _ = stock.pocket
             if y:
                 slot[1] += np.sign(y) * 0.018
-                if x > 0:
-                    seat_m = 0.070
-                    slot[:2] += [0.0, -0.013] if stock.hand else [-0.007, 0.0]
+                if front:
+                    seat_m = 0.078 if stock.hand else 0.070
+                    slot[:2] += [0.021, -0.004] if stock.hand else [-0.002, -0.015]
             else:
-                # The finger pads must clear both adjacent pump shoulders.
+                # The center pocket sits between two pump shoulders.
                 # A shorter transfer also avoids folding the right elbow.
-                slot[:2] += [
-                    0.004 if x < 0 else (-0.008 if stock.hand else 0.010),
-                    0.022 if stock.hand else -0.022,
-                ]
+                if front:
+                    slot[:2] += [0.021, 0.014] if stock.hand else [0.039, -0.030]
+                else:
+                    slot[:2] += [0.004, 0.022 if stock.hand else -0.022]
                 height_m = 0.24
                 seat_m = 0.093
         # Beyond the rim, the G1 reaches the pump collar before its
@@ -1164,6 +1166,9 @@ def _stages(
                 face = Rotation.from_euler("z", stock.bottle_yaw)
                 attitude, tool = face * wrist, face.apply(reach)
             hands = np.array([base + tool + np.array([0, 0, height]), spare])
+            if rear and front and key == "move":
+                # Cross the shoulder of the previous bottle before descending.
+                hands[0, 0] += 0.015
             if descent and not stock.hand and key in ("lower", "close"):
                 # The left finger sweeps under the pump lever while pitching
                 # down. Center on the near face until the pads close.
@@ -1173,7 +1178,7 @@ def _stages(
         # Either wrist can occlude the adjacent pump in the head
         # camera. Park both hands outside the rim before recounting.
         parked = torso + np.array([[-0.202, -0.293, 0.159], [-0.202, 0.293, 0.159]])
-        if stock.pocket and stock.pocket[0] > 0:
+        if front:
             parked[:, 2] += 0.024
         add("retract", parked, Rotation.concatenate([ready, ready]), 2.8, True)
     else:
