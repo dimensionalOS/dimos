@@ -21,7 +21,6 @@ from typing import Any
 import pytest
 
 from dimos.core.core import rpc
-from dimos.core.module import Module
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.deeprobotics.m20.controller.module import (
     CHARGE_CHARGING,
@@ -30,16 +29,13 @@ from dimos.robot.deeprobotics.m20.controller.module import (
     CHARGE_EXITING,
     CHARGE_IDLE,
     CHARGE_ON_DOCK,
-    M20ControllerApi,
+    M20Controller,
     dock_failure,
 )
-from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClientConfig
 
 
-class FakeController(M20ControllerApi, Module):
+class FakeController(M20Controller):
     """The ports in memory; `on_dock_cmd` scripts the charger states the controller would report."""
-
-    config: M20ControllerClientConfig
 
     @rpc
     def start(self) -> None:
@@ -49,6 +45,12 @@ class FakeController(M20ControllerApi, Module):
         self.on_dock_cmd: Callable[[str], list[int]] = lambda _: []
         super().start()
         self.goal.publish = self.goals.append  # type: ignore[method-assign]
+
+    def _prepare_native(self, *, force: bool = False) -> None:
+        pass  # no binary: the fake answers in place of the Rust process
+
+    def _launch(self, cmd: list[str], stdin_blob: bytes | None) -> None:
+        pass
 
     def _can_sequence(self, what: str) -> bool:
         return True

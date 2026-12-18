@@ -325,7 +325,6 @@ all_modules = {
     "le-robot-policy-module": "dimos.imitation.policy.lerobot.module.LeRobotPolicyModule",
     "local-planner-native": "dimos.navigation.local_planner.native.LocalPlannerNative",
     "m20-controller": "dimos.robot.deeprobotics.m20.controller.module.M20Controller",
-    "m20-controller-client": "dimos.robot.deeprobotics.m20.controller.service.M20ControllerClient",
     "m20-ctrl-mcu": "dimos.robot.deeprobotics.m20.ctrlmcu.module.M20CtrlMcu",
     "m20-dock-detector": "dimos.robot.deeprobotics.m20.controller.dock_detector.M20DockDetector",
     "manipulation-localize": "dimos.manipulation.manipulation_localize.ManipulationLocalize",
