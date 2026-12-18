@@ -18,8 +18,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 from functools import partial
+from importlib.util import find_spec
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -174,6 +176,15 @@ class SimM20World(SimWorld):
 
     config: SimM20WorldConfig
     rig = M20_RIG
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        # A start that fails in a worker stops the whole coordinator.
+        if find_spec("onnxruntime") is None:
+            raise ImportError(
+                "The walking policy of the simulated M20 needs ONNX Runtime: "
+                "pip install 'dimos-robots[onnx]'"
+            )
 
     @rpc
     def start(self) -> None:
