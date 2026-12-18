@@ -14,7 +14,7 @@ connection described in
 ## Install
 
 ```bash
-uv sync --extra manipulation --extra leader-teleop --inexact
+uv sync --package dimos-arms --extra feetech --inexact
 ```
 
 ## Calibration
