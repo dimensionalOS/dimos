@@ -17,7 +17,6 @@ import socket
 import subprocess
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
 from dimos.core.global_config import global_config
@@ -28,18 +27,8 @@ class TeleopWebServer:
     """The HTTPS server the phone and WebXR teleop modules put their routes on."""
 
     def __init__(self, port: int, host: str | None = None) -> None:
-        self.app = FastAPI()
+        self.app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
         self._server: uvicorn.Server | None = None
-
-        # Add CORS middleware with more permissive settings for development
-        self.app.add_middleware(
-            CORSMiddleware,
-            allow_origins=["*"],  # More permissive for development
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-            expose_headers=["*"],
-        )
 
         self.port = port
         self.host = host if host is not None else global_config.listen_host
