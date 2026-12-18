@@ -43,7 +43,7 @@ from dimos.core.transport_factory import make_transport
 from dimos.evals.agents.agent_adapter import AgentAdapter, _Turn
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.agents.blind import BLIND_BLOCK, Blind
-from dimos.evals.agents.dimos_agent import DimosAgentAdapter
+from dimos.evals.agents.dimcode import DimcodeAdapter
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.agents.pi import PiAdapter
 from dimos.evals.agents.question_answer import QuestionAnswer
@@ -413,17 +413,17 @@ def test_agent_preflight_mismatches(dataset: str) -> None:
 @pytest.mark.parametrize(
     ("agent", "environment", "added"),
     [
-        (DimosAgentAdapter(), DimSimEnvironment(blueprint=["unitree-go2"]), ("mcp-server",)),
+        (DimcodeAdapter(), DimSimEnvironment(blueprint=["unitree-go2"]), ("mcp-server",)),
         (
             AgentAdapter(modules=("agent",)),
             DimSimEnvironment(blueprint=["unitree-go2"]),
             ("agent", "mcp-server"),
         ),
         (PiAdapter(), DimSimEnvironment(blueprint=["unitree-go2"]), ()),
-        (DimosAgentAdapter(), _sim(), ()),
+        (DimcodeAdapter(), _sim(), ()),
         (AgentAdapter(modules=("agent",)), _sim(), ("agent",)),
     ],
-    ids=["dimos-agent", "mcp-client", "pi", "suite-mcp", "suite-mcp-client"],
+    ids=["dimcode", "mcp-client", "pi", "suite-mcp", "suite-mcp-client"],
 )
 def test_the_environment_adds_mcp_server_for_agents_that_need_it(
     agent: EvalSubject, environment: LiveEnvironment, added: tuple[str, ...]
@@ -438,7 +438,7 @@ def test_attaching_an_agent_that_needs_mcp_requires_a_running_mcp_server(
     mocker.patch("dimos.evals.environments.live.attached_mcp_url", return_value="")
     env = DimSimEnvironment(blueprint=["unitree-go2"], attach=True)
     with pytest.raises(RuntimeError, match="serving MCP"):
-        env.preflight(DimosAgentAdapter())
+        env.preflight(DimcodeAdapter())
 
 
 def test_a_blueprint_with_mcp_server_fails_without_its_mcp_url(
@@ -868,7 +868,6 @@ def test_suites_and_agents_importable() -> None:
         "agent_adapter",
         "pi",
         "dimcode",
-        "dimos_agent",
         "policy",
     }
     required = {"dimos.evals.agents.policy": ["policy_path=unused", 'joint_names=["j0"]']}
@@ -901,6 +900,10 @@ def test_load_agent_is_the_module_plus_set_overrides() -> None:
         load_agent("dimos.evals.agents.agent_adapter", ["modules=mcp-server agent"])
     with pytest.raises(ValidationError, match="frames_per_stream"):
         load_agent("dimos.evals.agents.question_answer", ["frames_per_stream=0"])
+
+
+def test_load_agent_accepts_dimcodes_former_module_name() -> None:
+    assert isinstance(load_agent("dimos.evals.agents.dimos_agent"), DimcodeAdapter)
 
 
 def _write_trace_pair(trace_dir: Path, seq: int, *, response: bool = True) -> None:

@@ -37,7 +37,7 @@ same objects.
 
 A factory picks its variant from `grantOf(principal)`. A terminal on the 0600 socket is a `terminal` principal, and its
 grant is `owner`. A `page` principal carries an `owner` or `viewer` grant from its token, but no listener creates one
-yet. The conversation object also lowers the variant to the role the client asks for. `dimos agent --view` attaches
+yet. The conversation object also lowers the variant to the role the client asks for. `dimcode --view` attaches
 read-only that way.
 
 ### What a factory declares
@@ -127,7 +127,7 @@ Each served object implements one contract from shared/protocol. Clients hold th
 | [inventory.ts](/dimos/agents/gateway/server/objects/inventory.ts)       | `serveInventory`    | `InventoryContract`    | `{}`                     | viewer        | `inventory` from the store                     | none                                           |
 
 `serveLifecycle` serves the gateway process's identity and its one action, `stop`. `LifecycleContract` is frozen at
-version 1, so `dimos agent status` and `stopGateway` in cli/process.ts work against a gateway of any build.
+version 1, so `dimcode status` and `stopGateway` in cli/process.ts work against a gateway of any build.
 
 `serveGateway` forwards every `GatewayState` member from the store. It adds `loginFlow`, fed from
 `deps.logins.of(principal)`, so only the terminal that started a login sees its prompts. The object lingers 30 s after

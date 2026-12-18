@@ -5,7 +5,7 @@ export function parseDimosInstall(env: NodeJS.ProcessEnv): DimosInstall {
   const read = (name: string): string => {
     const value = env[name];
     if (value === undefined || value === "")
-      throw new Error(`${name} is not set; \`dimos agent\` sets it before starting the gateway`);
+      throw new Error(`${name} is not set; \`dimcode\` sets it before starting the gateway`);
     return value;
   };
   return {

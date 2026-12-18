@@ -33,8 +33,8 @@ export function refusalText(refusal: Refusal): string {
       return "The gateway connection dropped during this; it may or may not have happened.";
     case "other_build":
       return refusal.gatewayBuild === null
-        ? "The gateway runs another build; restart it with `dimos agent stop`, or with `systemctl --user restart dimos-agent.service` when it runs as the service."
-        : `The gateway runs another build (${refusal.gatewayBuild}); restart it with \`dimos agent stop\`, or with \`systemctl --user restart dimos-agent.service\` when it runs as the service.`;
+        ? "The gateway runs another build; restart it with `dimcode stop`, or with `systemctl --user restart dimos-agent.service` when it runs as the service."
+        : `The gateway runs another build (${refusal.gatewayBuild}); restart it with \`dimcode stop\`, or with \`systemctl --user restart dimos-agent.service\` when it runs as the service.`;
     case "stopping":
       return "The gateway is stopping.";
   }

@@ -17,7 +17,7 @@ async function home(t: { after(fn: () => Promise<void>): void }) {
 const AUTH =
   '{"openai-codex":{"type":"oauth","access":"fixture-access","refresh":"fixture-refresh","expires":1,"accountId":"a"}}';
 
-test("dimcode's credentials and settings are copied once and the originals are only read", async (t) => {
+test("the old dimcode's credentials and settings are copied once and the originals are only read", async (t) => {
   const paths = await home(t);
   const settings =
     '{"theme":"light","defaultProvider":"openai-codex","defaultModel":"gpt-5.6-luna","defaultThinkingLevel":"high"}';

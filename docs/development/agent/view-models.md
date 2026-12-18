@@ -2,7 +2,7 @@
 
 A view model is a pure function from the values a frontend holds, the cells of its gateway and conversation references
 and the time, to what it shows: chat rows, footer fields, switcher lines, status lines, job lanes and stream cards. The
-terminal calls these functions each time it draws, and `dimos agent conversations` and `dimos agent status` print the
+terminal calls these functions each time it draws, and `dimcode conversations` and `dimcode status` print the
 same rows, so a person reads the same words in every frontend and a sentence or a threshold changes in one place. A view
 model takes its values and the time as arguments and returns plain rows, so the terminal recomputes on every draw and a
 CLI command computes once. Each function is imported from the file that defines it. The folder is browser code and
@@ -71,7 +71,7 @@ export function draw(gateway: Ref<typeof GatewayContract>, state: Ref<typeof Con
 ## Usage
 
 **List the conversations.** `switcherRows` orders roots newest first with their forks under them and gives each a state,
-its unread and waiting counts and a `Level`. `dimos agent conversations` prints `switcherLine` of each row, and the
+its unread and waiting counts and a `Level`. `dimcode conversations` prints `switcherLine` of each row, and the
 terminal's Ctrl+O switcher draws the same rows.
 
 ```ts
@@ -118,7 +118,7 @@ console.log(rates.get(camera)?.hz, rateLevel(rates.get(camera), epochMs(32_000))
 | `selectables`, `editText`                                                | [conversation/history.ts](/dimos/agents/shared/view-models/conversation/history.ts)                                                   | The user and assistant items the arrow keys select for an edit or a summary, and the text an edit starts from.                                                                                 |
 | `noticesOf`, `footerOf`                                                  | [conversation/notices.ts](/dimos/agents/shared/view-models/conversation/notices.ts), [conversation/footer.ts](/dimos/agents/shared/view-models/conversation/footer.ts) | Delivered notices and notices in the ordinary input queue, and the footer: model, thinking, running, queued counts, cost and the context left with its level, warn under 25 % and critical under 10 %.               |
 | `switcherRows`, `switcherLine`                                           | [gateway/switcher.ts](/dimos/agents/shared/view-models/gateway/switcher.ts)                                                           | The conversations as the switcher and the CLI list them.                                                                                                                                       |
-| `linkSegments`, `runSegment`, `connectionSegment`, `statusText`          | [gateway/link.ts](/dimos/agents/shared/view-models/gateway/link.ts), [connection.ts](/dimos/agents/shared/view-models/connection.ts), [status.ts](/dimos/agents/shared/view-models/status.ts)           | The dimOS link, the run file and this client's own link as status segments, and `dimos agent status` as lines. `statusText` is the one view model that takes references.                       |
+| `linkSegments`, `runSegment`, `connectionSegment`, `statusText`          | [gateway/link.ts](/dimos/agents/shared/view-models/gateway/link.ts), [connection.ts](/dimos/agents/shared/view-models/connection.ts), [status.ts](/dimos/agents/shared/view-models/status.ts)           | The dimOS link, the run file and this client's own link as status segments, and `dimcode status` as lines. `statusText` is the one view model that takes references.                           |
 | `jobLanes(jobs, from, to)`                                               | [jobs/timeline.ts](/dimos/agents/shared/view-models/jobs/timeline.ts)                                                                 | One lane per job with its past runs and next due times inside the window.                                                                                                                      |
 | `sidebarGroups`, `allStreamGroups`, `systemGroups`, `pictureOf`          | [streams/cards.ts](/dimos/agents/shared/view-models/streams/cards.ts), [streams/kind.ts](/dimos/agents/shared/view-models/streams/kind.ts)                             | Stream cards grouped by the modules a conversation owns, by every module, or by the system's own streams, and whether a type is an image, a cloud or a grid.        |
 | `ratesOf`, `rateLevel`                                                 | [streams/rates.ts](/dimos/agents/shared/view-models/streams/rates.ts)                                                                 | The SDK's received rate and age, and the resulting freshness level.                                                                                                |

@@ -31,7 +31,7 @@ from dimos.agents.llm_trace import request_path, response_path
 from dimos.evals.agents import pi
 from dimos.evals.agents.agent_adapter import AgentAdapter
 from dimos.evals.agents.blind import Blind
-from dimos.evals.agents.dimos_agent import DimosAgentAdapter
+from dimos.evals.agents.dimcode import DimcodeAdapter
 from dimos.evals.agents.lib.pi_config import Provider, RunPaths, RuntimeConfig
 from dimos.evals.agents.lib.pi_to_atif import PiToAtif
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
@@ -297,7 +297,7 @@ def test_pi_offline_setting_reaches_subprocess(
     assert env.get("PI_OFFLINE") == offline
 
 
-@pytest.mark.parametrize("adapter", [PiAdapter, DimosAgentAdapter])
+@pytest.mark.parametrize("adapter", [PiAdapter, DimcodeAdapter])
 @pytest.mark.parametrize("library_path", [None, "/opt/native/lib:/opt/vendor/lib:/usr/local/lib"])
 def test_native_library_path_reaches_eval_subprocess(
     tmp_path: Path,

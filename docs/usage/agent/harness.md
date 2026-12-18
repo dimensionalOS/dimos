@@ -5,7 +5,7 @@ jobs, and keeps every step in one SQLite store, so it works with no terminal att
 after a restart. `openAgent` returns an `Agent` whose members start conversations, submit input, fork history, operate
 modules and jobs, and report the dimOS link. The gateway opens it once per process and serves those members as the
 objects in [Agent gateway](/docs/usage/agent/gateway.md). The entry is `openAgent` in [main.ts](/dimos/agents/harness/main.ts).
-[Python agent runtime](/docs/usage/agent/runtime.md) is the Python half, HarnessRuntime, which `dimos agent load` puts into the running dimOS
+[Python agent runtime](/docs/usage/agent/runtime.md) is the Python half, HarnessRuntime, which `dimcode load` puts into the running dimOS
 system and which the harness reaches over MCP.
 
 Source: [dimos/agents/harness/](/dimos/agents/harness/). TypeScript examples use `#dimos/agents/...` package subpaths.

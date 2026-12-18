@@ -13,14 +13,14 @@ import { runStop } from "#dimos/agents/cli/commands/stop.ts";
 import { runVersion } from "#dimos/agents/cli/commands/version.ts";
 import { ensureGateway } from "#dimos/agents/cli/process.ts";
 
-const USAGE = `dimos agent [--profile NAME | --conversation ID] [--view] [--cwd DIR] open a terminal (a new conversation without --conversation)
-dimos agent run [--profile NAME | --conversation ID] [--cwd DIR] [--json] PROMPT submit one input and print the answer, as JSON lines with --json
-dimos agent sdk OPERATION [CONVERSATION_ID]                       read a JSON request from stdin and print the reply
-dimos agent profile-inputs DIRECTORY                              print the files needed to stage a profile in an eval
-dimos agent conversations                                         list conversations, newest first
-dimos agent gateway [--daemon]                                    run the gateway, in the background with --daemon
-dimos agent status [--json]                                       the gateway, DimOS, conversations, modules, jobs, streams
-dimos agent stop | version`;
+const USAGE = `dimcode [--profile NAME | --conversation ID] [--view] [--cwd DIR]            open a terminal (a new conversation without --conversation)
+dimcode run [--profile NAME | --conversation ID] [--cwd DIR] [--json] PROMPT submit one input and print the answer, as JSON lines with --json
+dimcode sdk OPERATION [CONVERSATION_ID]                                      read a JSON request from stdin and print the reply
+dimcode profile-inputs DIRECTORY                                             print the files needed to stage a profile in an eval
+dimcode conversations                                                        list conversations, newest first
+dimcode gateway [--daemon]                                                   run the gateway, in the background with --daemon
+dimcode status [--json]                                                      the gateway, DimOS, conversations, modules, jobs, streams
+dimcode stop | version`;
 
 const commands: ReadonlyMap<string, Command> = new Map([
   ["sdk", runSdk],
@@ -49,7 +49,7 @@ function conversationId(value: string | undefined): ConversationId | null {
 async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<number> {
   const major = Number(process.versions.node.split(".")[0]);
   if (major !== 24 && major !== 26) {
-    process.stderr.write(`dimos agent needs Node 24 or 26; this is ${process.version}.\n`);
+    process.stderr.write(`dimcode needs Node 24 or 26; this is ${process.version}.\n`);
     return 1;
   }
   const { values, positionals } = parseArgs({

@@ -172,10 +172,10 @@ await runGateway({
 });
 ```
 
-`dimos agent gateway` runs the same `runGateway(launch)` from [main.ts](/dimos/agents/gateway/main.ts), with the install that
+`dimcode gateway` runs the same `runGateway(launch)` from [main.ts](/dimos/agents/gateway/main.ts), with the install that
 `parseDimosInstall` in [config/environment.ts](/dimos/agents/gateway/config/environment.ts) reads from the variables it sets, and the systemd
 user service runs that command on a robot. It exits 1 when serving fails or the process crashes, after writing the error to
-`gateway.log`, so the service restarts it. `dimos agent`, `run` and `conversations` spawn it detached when nothing
+`gateway.log`, so the service restarts it. `dimcode`, `run` and `conversations` spawn it detached when nothing
 answers the socket. `agentPaths(env)` in [config/paths.ts](/dimos/agents/gateway/config/paths.ts) gives the socket path and every other file
 the gateway owns. `buildInfo()` in [config/build.ts](/dimos/agents/gateway/config/build.ts) is the build a client compares against. The rest
 of this folder is the daemon's own machinery: the socket server and the retry cache in [server/](/dimos/agents/gateway/server/), who a

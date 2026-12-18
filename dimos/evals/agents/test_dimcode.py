@@ -12,130 +12,213 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Exercise gateway disconnects and malformed packets through a real subprocess/socket."""
-
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
-import socket
-import sys
-import time
+import subprocess
 
-from pydantic import JsonValue
 import pytest
 
+from dimos.agents.llm_trace import request_path, response_path
+from dimos.cli.environment import DOTENV_KEYS_ENV
+from dimos.evals.agents import pi
 from dimos.evals.agents.dimcode import DimcodeAdapter
-from dimos.evals.agents.lib import pi_config
-from dimos.evals.agents.lib.pi_config import (
-    Prompt,
-    SessionSettings,
-    Shutdown,
-    ToolPolicyState,
-    gateway_request,
+from dimos.evals.agents.lib.pi_config import RunPaths
+from dimos.evals.environments.dataset import Dataset
+from dimos.evals.types import RunningEnvironment, ToolCall
+
+
+@pytest.mark.parametrize(
+    "option,value",
+    [
+        ("allowed_tools", ("bash",)),
+        ("no_dimos", True),
+        ("skills", ("robot.md",)),
+        ("excluded_keywords", ("dimos",)),
+        ("max_tool_seconds", 1),
+    ],
 )
-from dimos.evals.types import RunningEnvironment
+def test_unsupported_tool_restrictions_are_rejected(option, value):
+    with pytest.raises(ValueError, match=f"does not support {option}"):
+        DimcodeAdapter(**{option: value})
 
 
-def serve_gateway() -> None:
-    """Small protocol peer for transport failures; native startup is tested separately."""
-    config = Path(os.environ["DIMCODE_HOME"])
-    settings = SessionSettings.model_validate_json((config / "settings.json").read_text())
-    assert settings.default_provider == "anthropic"
-    assert settings.default_thinking_level == "medium"
-    ready = ToolPolicyState(tools=DimcodeAdapter.default_tools, unknown=())
-    (config / "extensions/runtime-ready.json").write_text(ready.model_dump_json())
-    raw = Path.cwd() / "raw"
-    raw.mkdir(exist_ok=True)
-    (raw / "000-request.json").write_text("{}")
-    (raw / "000-response.json").write_text('{"body":{"id":"msg_1"}}')
-    with socket.socket(socket.AF_UNIX) as server:
-        server.bind(str(Path(os.environ["XDG_RUNTIME_DIR"]) / "dimcode.sock"))
-        server.listen(1)
-        conn, _ = server.accept()
-        with conn, conn.makefile("rb") as stream:
-
-            def send(packet: dict[str, JsonValue]) -> None:
-                conn.sendall((json.dumps(packet) + "\n").encode())
-
-            for line in stream:
-                packet = gateway_request.validate_json(line)
-                command = packet.command
-                if isinstance(command, Shutdown):
-                    break
-                if isinstance(command, Prompt):
-                    # Events may precede the prompt acknowledgement.
-                    send(
-                        {
-                            "type": "event",
-                            "event": {
-                                "type": "message_end",
-                                "message": {
-                                    "role": "assistant",
-                                    "responseId": "msg_1",
-                                    "model": "claude-fable-5-1",
-                                    "content": [{"type": "text", "text": "42"}],
-                                    "usage": {"input": 10, "output": 2, "cost": {"total": 0.1}},
-                                },
-                            },
-                        }
-                    )
-                    if "disconnect" in command.message:
-                        break
-                    if "malformed" in command.message:
-                        send({"type": "event", "event": "not-an-event"})
-                        break
-                    send({"type": "event", "event": {"type": "idle"}})
-                    time.sleep(0.05)  # a slow gateway acks after the adapter has seen idle
-                send({"type": "response", "id": packet.id, "data": None})
-
-
-@pytest.mark.parametrize("mode", ["answer", "disconnect", "malformed"])
-def test_gateway_failure_preserves_completed_steps(tmp_path: Path, mode: str) -> None:
-    cli = tmp_path / "fake-dimcode"
-    cli.write_text(
-        f"#!{sys.executable}\n"
-        "from dimos.evals.agents.test_dimcode import serve_gateway\n"
-        "serve_gateway()\n"
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_preflight_checks_the_agent_installation(mocker, monkeypatch, returncode):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    mocker.patch("dimos.evals.agents.dimcode.shutil.which", return_value="/test/bin/dimos")
+    version = mocker.patch(
+        "dimos.evals.agents.dimcode.subprocess.run",
+        return_value=subprocess.CompletedProcess([], returncode, stderr="agent build failed"),
     )
-    cli.chmod(0o755)
-    case_dir = tmp_path / "case"
-    case_dir.mkdir()
-    agent = DimcodeAdapter(cli=str(cli), provider="anthropic", model="claude-fable-5-1")
-    result = agent.run(
-        mode,
-        RunningEnvironment(mcp_url="", streams=(), artifacts={}),
-        case_dir,
-        timeout_s=10,
+    agent = DimcodeAdapter()
+    expected = (
+        pytest.raises(RuntimeError, match="agent build failed") if returncode else nullcontext()
     )
+
+    with expected:
+        agent.preflight(Dataset("unused"))
+
+    version.assert_called_once_with(
+        ["/test/bin/dimos", "agent", "version"], capture_output=True, text=True
+    )
+
+
+@pytest.mark.parametrize("outcome", ["done", "unanswered"])
+def test_run_records_tool_results_and_reports_unanswered_cases(
+    mocker, monkeypatch, tmp_path, outcome
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv(DOTENV_KEYS_ENV, json.dumps(["OPENAI_API_KEY", "XDG_CONFIG_HOME"]))
+    mocker.patch.object(pi, "model_trace_proxy", return_value=nullcontext("http://trace.test"))
+    mocker.patch.object(pi, "kill_run_processes")
+    listing = mocker.patch.object(pi, "tool_listing")
+    mocker.patch("dimos.evals.agents.dimcode.shutil.which", return_value="/test/bin/dimos")
+    spawn = mocker.patch.object(pi.subprocess, "Popen")
+    process = spawn.return_value.__enter__.return_value
+    process.returncode = 0
+    assistant = {
+        "role": "assistant",
+        "responseId": "tool-response",
+        "content": [
+            {"type": "toolCall", "id": "read-1", "name": "read", "arguments": {"path": "facts.txt"}}
+        ],
+    }
+    records = [
+        {"item": {"kind": "user"}},
+        {"item": {"kind": "assistant", "message": assistant}},
+        {
+            "item": {
+                "kind": "tool_result",
+                "result": {"toolCallId": "read-1", "content": [{"type": "text", "text": "42"}]},
+            }
+        },
+        {
+            "item": {
+                "kind": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "responseId": "answer-response",
+                    "content": [{"type": "text", "text": "42"}],
+                },
+            }
+        },
+        {"outcome": {"status": outcome, "reason": "model unavailable"}},
+    ]
+    agent = DimcodeAdapter(model="test-model", thinking="low", max_output_tokens=128)
+    env = RunningEnvironment(mcp_url="http://robot.test:4321/mcp", streams=(), artifacts={})
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for seq, response_id in enumerate(("tool-response", "answer-response")):
+        request_path(raw, seq).write_text("{}")
+        response_path(raw, seq).write_text(json.dumps({"body": {"id": response_id}}))
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as incoming, os.fdopen(write_fd, "wb") as outgoing:
+        process.stdout = incoming
+        outgoing.write("\n".join(json.dumps(record) for record in records).encode())
+        outgoing.close()
+
+        result = agent.run("Read facts.txt", env, tmp_path, timeout_s=5)
+
     assert result.final_answer == "42", result.extra
-    assert result.final_metrics.total_cost_usd == 0.1
-    assert result.extra.ended_by == ("answer" if mode == "answer" else "error")
-    assert not agent._runtime_dir.exists()
-
-
-def test_dimcode_rejects_no_dimos() -> None:
-    with pytest.raises(ValueError, match="dimcode is dimOS"):
-        DimcodeAdapter(no_dimos=True, model="gpt-6-astra")
-
-
-def test_gateway_socket_survives_a_deep_cache_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    deep = tmp_path.joinpath(*["a-long-cache-directory-segment"] * 4)
-    monkeypatch.setattr(pi_config, "CACHE_DIR", deep)
-    assert len(str(deep)) > 100  # longer than any Unix socket path may be
-    cli = tmp_path / "fake-dimcode"
-    cli.write_text(
-        f"#!{sys.executable}\n"
-        "from dimos.evals.agents.test_dimcode import serve_gateway\n"
-        "serve_gateway()\n"
+    assert result.extra.ended_by == ("answer" if outcome == "done" else "error")
+    assert result.extra.error == (
+        "" if outcome == "done" else "dimcode run ended unanswered: model unavailable"
     )
-    cli.chmod(0o755)
-    case_dir = tmp_path / "case"
-    case_dir.mkdir()
-    agent = DimcodeAdapter(cli=str(cli), provider="anthropic", model="claude-fable-5-1")
-    result = agent.run(
-        "answer", RunningEnvironment(mcp_url="", streams=(), artifacts={}), case_dir, timeout_s=10
+    tool_step = result.steps[1]
+    assert tool_step.tool_calls == (
+        ToolCall(tool_call_id="read-1", function_name="read", arguments={"path": "facts.txt"}),
     )
-    assert result.final_answer == "42", result.extra
-    assert not agent._runtime_dir.exists()
+    assert tool_step.observation.results[0].content == "42"
+    listing.assert_not_called()
+
+    paths = RunPaths.for_run(tmp_path)
+    command = spawn.call_args.args[0]
+    assert command == [
+        "/test/bin/dimos",
+        "agent",
+        "run",
+        "--json",
+        "--profile",
+        "general",
+        "--cwd",
+        str(tmp_path),
+        (tmp_path / "system-prompt.txt").read_text() + "\n\nRead facts.txt",
+    ]
+    process_env = spawn.call_args.kwargs["env"]
+    assert json.loads(process_env[DOTENV_KEYS_ENV]) == ["OPENAI_API_KEY"]
+    assert {
+        name: process_env[name]
+        for name in ("MCPSERVER__HOST", "MCPSERVER__PORT", "DIMOS_EVAL_API_KEY")
+    } == {
+        "MCPSERVER__HOST": "robot.test",
+        "MCPSERVER__PORT": "4321",
+        "DIMOS_EVAL_API_KEY": "test-key",
+    }
+    assert process_env["XDG_CONFIG_HOME"] == str(paths.config)
+    assert process_env["XDG_DATA_HOME"] == str(tmp_path / "agent-data")
+    assert process_env["XDG_STATE_HOME"] == str(tmp_path / "agent-state")
+    assert process_env["XDG_CACHE_HOME"] == str(paths.cache)
+    config = paths.config / "dimos" / "agent"
+    assert json.loads((config / "config.json").read_text()) == {
+        "model": {"provider": "openai", "modelId": "test-model"},
+        "thinkingLevel": "low",
+    }
+    assert json.loads((config / "models.json").read_text()) == {
+        "providers": {
+            "openai": {
+                "baseUrl": "http://trace.test",
+                "apiKey": "$DIMOS_EVAL_API_KEY",
+                "modelOverrides": {"test-model": {"maxTokens": 128}},
+            }
+        },
+    }
+    process.terminate.assert_called_once()
+    assert not Path(process_env["XDG_RUNTIME_DIR"]).exists()
+
+
+def test_its_own_mcp_server_gives_the_agent_dimos_md_not_a_tool_list(tmp_path, mocker):
+    listing = mocker.patch("dimos.evals.agents.pi.tool_listing")
+    run_dir = tmp_path / "case"
+    run_dir.mkdir()
+    env = RunningEnvironment(
+        mcp_url="http://127.0.0.1:9990/mcp", streams=(), artifacts={}, python_guide="# Python API"
+    )
+    prompt = DimcodeAdapter()._prepare_case(env, run_dir)
+    assert f"- robot: {run_dir / 'DIMOS.md'}" in prompt
+    assert "dimos mcp call" not in prompt
+    listing.assert_not_called()
+
+
+def test_custom_profile_uses_a_working_copy_and_keeps_its_starting_inputs(tmp_path, mocker):
+    source = tmp_path / "config/agent/profiles/my-sorter"
+    source.mkdir(parents=True)
+    manifest = "Starting instructions."
+    (source / "SKILL.md").write_text(manifest)
+    skill = tmp_path / "data/agent/skills/colors"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: wrapper-colors\ndescription: Colors\n---\n")
+    (skill / "helper.py").write_text("colors = []\n")
+    paths = RunPaths.for_run(tmp_path / "case")
+    env = RunningEnvironment(mcp_url="", streams=(), artifacts={})
+
+    spec = {"id": "stable-sorter-id", "directory": str(source), "userSkills": [str(skill)]}
+    resolve = mocker.patch(
+        "subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(spec))
+    )
+    agent = DimcodeAdapter(profile="my-sorter")
+    agent._configure(env, paths, "http://trace.test")
+    command = agent._build_pi_command("sort", "", paths)
+    working = paths.config / "dimos/agent"
+    (working / "profiles/my-sorter/SKILL.md").write_text("trial edits")
+
+    assert command[command.index("--profile") + 1] == "stable-sorter-id"
+    assert (source / "SKILL.md").read_text() == manifest
+    assert (paths.workspace / "profile-input/profiles/my-sorter/SKILL.md").read_text() == manifest
+    assert (
+        paths.workspace / "agent-data/dimos/agent/skills/colors/helper.py"
+    ).read_text() == "colors = []\n"
+    resolve.assert_called_once_with(
+        ["dimos", "agent", "profile-inputs", "--", "my-sorter"], capture_output=True, text=True
+    )

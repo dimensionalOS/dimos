@@ -1,7 +1,7 @@
 # Terminal application
 
-`dimos/agents/frontends/tui/` contains the terminal, the pi-tui application that `dimos agent` opens on one conversation.
-`dimos agent` starts the gateway when none runs, then [cli/commands/tui.ts](/dimos/agents/cli/commands/tui.ts) calls
+`dimos/agents/frontends/tui/` contains the terminal, the pi-tui application that `dimcode` opens on one conversation.
+`dimcode` starts the gateway when none runs, then [cli/commands/tui.ts](/dimos/agents/cli/commands/tui.ts) calls
 `runTerminal` from [main.ts](/dimos/agents/frontends/tui/main.ts). The terminal reaches the gateway only through the [SDK](/docs/usage/agent/sdk.md). It turns served state
 into rows with [view models](/docs/development/agent/view-models.md) and previews media with
 [shared/render/](/docs/development/agent/render.md). [The terminal](/docs/usage/agent.md#the-terminal) in
@@ -461,4 +461,4 @@ shared/render/.
 - The [view models](/docs/development/agent/view-models.md) build the rows the terminal draws.
 - The [protocol](/docs/development/agent/protocol.md) defines the contracts and actions the terminal calls.
 - [Media rendering](/docs/development/agent/render.md) prepares every preview the panels show.
-- The [CLI](/docs/usage/agent/cli.md) explains how `dimos agent` reaches `runTerminal`.
+- The [CLI](/docs/usage/agent/cli.md) explains how `dimcode` reaches `runTerminal`.

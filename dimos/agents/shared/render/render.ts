@@ -13,7 +13,7 @@ import { clipRenderer } from "#dimos/agents/shared/render/clip.ts";
 import { imageRenderer } from "#dimos/agents/shared/render/image.ts";
 import { pointsRenderer } from "#dimos/agents/shared/render/points.ts";
 
-/** Tried in this order; the first that accepts a file renders it. A frame index wins over a cloud, as in dimcode. */
+/** Tried in this order; the first that accepts a file renders it. A frame index wins over a cloud. */
 const RENDERERS = [clipRenderer, pointsRenderer, imageRenderer] as const;
 
 async function rendererFor(source: SourceFile): Promise<(typeof RENDERERS)[number] | null> {

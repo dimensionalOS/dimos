@@ -47,7 +47,7 @@ class SetupScreen {
     this.tui.addChild(new DynamicBorder(accent));
     this.tui.addChild(
       new Text(
-        `${accent("dimos agent setup")}\n${muted("A model provider, its login and a default model. Run /login later to change them.")}`,
+        `${accent("dimcode setup")}\n${muted("A model provider, its login and a default model. Run /login later to change them.")}`,
         1,
         1,
       ),
