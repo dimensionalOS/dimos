@@ -45,7 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 | Extra | What it adds | Key packages | GPU? |
 |-------|-------------|--------------|------|
 | *(core)* | Transport, streams, CLI, blueprints, occupancy maps | lcm, numpy, scipy, opencv, open3d, numba, Pinocchio, typer, textual | No |
-| `agents` | LLM agent, speech, tool use. Only in the release on PyPI, a checkout always has them | langchain, openai, ollama, faster-whisper | No |
+| `agents` | LLM agent, speech, tool use. Only in the release on PyPI. A checkout always has the agent, and speech to text comes with `base` | langchain, openai, ollama, faster-whisper | No |
 | `perception` | Object detection, VLMs, tracking | transformers, edgetam, moondream | **Yes** |
 | `visualization` | Rerun viewer + bridge | rerun-sdk, dimos-viewer | No |
 | `web` | FastAPI web interface, audio. Only in the release on PyPI, a checkout always has them | fastapi, uvicorn, av | No |

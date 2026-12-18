@@ -334,6 +334,16 @@ def test_stop_disposes_transcripts_still_in_flight(
     assert h.texts == []
 
 
+def test_a_missing_backend_is_named_before_any_worker_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(voice_input_module, "WHISPER_BACKENDS", ("json",))
+    VoiceInput.check_dependencies()
+    monkeypatch.setattr(voice_input_module, "WHISPER_BACKENDS", ("no_such_backend",))
+    with pytest.raises(ImportError, match=r"pip install 'dimos-agents\[whisper\]'"):
+        VoiceInput.check_dependencies()
+
+
 def test_pipeline_build_failure_fails_start(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken_pipeline() -> None:
         raise RuntimeError("no whisper backend")

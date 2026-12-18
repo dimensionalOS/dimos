@@ -68,7 +68,7 @@ class WhisperNode(AbstractAudioConsumer, AbstractTextEmitter):
         elif whisper is None:
             raise ImportError(
                 "No whisper backend found. "
-                "Install faster-whisper (pip install faster-whisper) "
+                "Install faster-whisper (pip install 'dimos-agents[whisper]') "
                 "or openai-whisper (pip install openai-whisper)."
             )
         else:

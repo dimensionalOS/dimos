@@ -323,6 +323,7 @@ webrtc = [
 
 base = [
     "dimos[perception,visualization]",
+    "faster-whisper", # speech to text of the agents (dimos-agents[whisper])
 ]
 
 # All extras except dds and unitree-dds (which require special system setup).
