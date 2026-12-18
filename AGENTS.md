@@ -156,15 +156,18 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     │   ├── unitree_skill_container.py  # Go2 @skill methods
     │   ├── go2/                     # Go2 blueprints and connection
     │   └── g1/                      # G1 blueprints, connection, sim, skills
+    ├── robot/<other>/           # dimos-robots: deeprobotics/ (M20), galaxea/ (R1 Pro), diy/ (Alfred), flowbase/, assembly/
     ├── simulation/              # MuJoCo worlds, simulated sensors, procedural scenes
     ├── teleop/                  # WebXR, phone, keyboard and hosted teleoperation
     ├── visualization/rerun/     # Rerun bridge
     ├── web/                     # cockpit() and the relay bridge. The relay itself is web/ at the root
     └── registry/<name>.py       # Auto-generated list (DO NOT EDIT MANUALLY)
-dimos/                       # The packages that have not moved yet
-├── registry/                # Auto-generated blueprint, module and CLI command lists, one file per package (DO NOT EDIT MANUALLY)
-└── robot/                   # The other robots: the M20, the R1 Pro, Alfred, the FlowBase
-docs/                        # The pages about no single package, and of the packages that have not moved yet
+dimos/                       # The application, which has not moved yet
+├── registry/app.py          # Its auto-generated list (DO NOT EDIT MANUALLY)
+├── codebase_checks/         # The checks on the repository: package boundaries, layout, role folders
+├── cloud/  evals/  e2e_tests/  experimental/
+└── robot/                   # The registry generator and the tests that go over every blueprint
+docs/                        # The pages about no single package, and of the application
 └── development/testing.md   # Fast/slow tests, pytest usage
 ```
 

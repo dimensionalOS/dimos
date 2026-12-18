@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The controller as an AOS service that outlives runs (rust/service), its launch.json writer, and a run's client."""
+"""The controller as an AOS service that outlives runs (service/ in its crate), its launch.json writer, and a run's client."""
 
 from __future__ import annotations
 

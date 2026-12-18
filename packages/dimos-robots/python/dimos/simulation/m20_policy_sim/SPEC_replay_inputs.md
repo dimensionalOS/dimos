@@ -3,7 +3,7 @@
 What every replay and sim test seeds from vendor logs, captures or fits, by category: (a) a sensor or bus input the
 live controller also receives (fine); (b) vendor internal state; (c) a constant fitted to the recording; (d) a timing
 alignment chosen to match the vendor. (b)-(d) are replay-only inputs: each row says what the live controller does
-instead. Line numbers are as of 2026-11-24; R = `dimos/robot/deeprobotics/m20/controller/rust`, D = `src/dock/docking.rs`,
+instead. Line numbers are as of 2026-11-24; R = `packages/dimos-robots/crates/dimos-m20-controller`, D = `src/dock/docking.rs`,
 V = `src/dock/vendor.rs`, VL = `src/dock/vendor_log.rs`.
 
 ## Status of the six that hid live behaviour

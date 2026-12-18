@@ -195,22 +195,22 @@
           inherit python pythonSet workspace;
 
           # dimos installed into a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
-          env = (pythonSet.mkVirtualEnv "dimos-env" { dimos = [ "sim" "cpu" ]; }).overrideAttrs (old: {
+          env = (pythonSet.mkVirtualEnv "dimos-env" { dimos = [ "cpu" ]; }).overrideAttrs (old: {
             meta = (old.meta or { }) // { mainProgram = "dimos"; };
           });
 
           # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
           devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
         };
-        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests + lint
+        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + tests + lint
         devEnvs = {
-          default = py.devEnv "dev" { dimos = [ "apriltag" "base" "misc" "scene" "webrtc" "cpu" "sim" "tests" "lint" ]; };
+          default = py.devEnv "dev" { dimos = [ "apriltag" "base" "misc" "scene" "webrtc" "cpu" "tests" "lint" ]; };
           core = py.devEnv "core" { dimos = [ ]; };
-          sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
+          sim = py.devEnv "sim" { dimos = [ "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;
         };
         # without the `base` extra (perception, rerun, speech to text), small enough for the browser
-        go2Spec = { dimos = [ "sim" "cpu" ]; };
+        go2Spec = { dimos = [ "cpu" ]; };
 
         # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each data archive is its own store path
         # archives: the sha256 of each archive's .tar.gz by its name; the first 32 digits are the hash in the code's get_data("<hash>/<name>")

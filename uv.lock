@@ -82,6 +82,7 @@ members = [
     "dimos-navigation",
     "dimos-orchestration",
     "dimos-perception",
+    "dimos-robots",
     "dimos-simulation",
     "dimos-teleop",
     "dimos-unitree",
@@ -2527,28 +2528,25 @@ dependencies = [
     { name = "dimos-navigation" },
     { name = "dimos-orchestration" },
     { name = "dimos-perception" },
+    { name = "dimos-robots" },
     { name = "dimos-simulation" },
     { name = "dimos-teleop" },
     { name = "dimos-unitree" },
     { name = "dimos-web" },
     { name = "eclipse-zenoh" },
     { name = "fastapi" },
-    { name = "filelock" },
-    { name = "gitpython" },
     { name = "jinja2" },
     { name = "jsonlines" },
     { name = "keyring" },
     { name = "lazy-loader" },
     { name = "lcm" },
+    { name = "mujoco" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
-    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
     { name = "opencv-contrib-python" },
     { name = "openevals" },
     { name = "packaging" },
     { name = "pillow" },
-    { name = "pin" },
     { name = "protobuf" },
     { name = "psutil" },
     { name = "pydantic" },
@@ -2582,13 +2580,10 @@ all = [
     { name = "faster-whisper" },
     { name = "ipykernel" },
     { name = "manifold3d" },
-    { name = "mujoco" },
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "onnxruntime-gpu", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and platform_machine == 'x86_64'" },
     { name = "onnxruntime-gpu", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'x86_64'" },
-    { name = "portal" },
-    { name = "pygame-ce" },
     { name = "reportlab" },
     { name = "rerun-sdk" },
     { name = "tokenizers" },
@@ -2622,13 +2617,8 @@ cuda = [
 dds = [
     { name = "cyclonedds" },
 ]
-learning = [
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "pandas", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
 misc = [
     { name = "ipykernel" },
-    { name = "portal" },
 ]
 oak = [
     { name = "depthai" },
@@ -2641,10 +2631,6 @@ perception = [
 scene = [
     { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
-]
-sim = [
-    { name = "mujoco" },
-    { name = "pygame-ce" },
 ]
 spot = [
     { name = "bosdyn-api" },
@@ -2754,7 +2740,7 @@ tests = [
     { name = "click" },
     { name = "coverage" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "dimos", extra = ["apriltag", "cpu", "learning", "perception", "visualization", "webrtc"] },
+    { name = "dimos", extra = ["apriltag", "cpu", "perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen" },
     { name = "httpx" },
     { name = "langchain" },
@@ -2796,7 +2782,7 @@ tests-self-hosted = [
     { name = "coverage" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "dim-odom" },
-    { name = "dimos", extra = ["apriltag", "base", "cpu", "learning", "misc", "perception", "sim", "visualization", "webrtc", "yolo"] },
+    { name = "dimos", extra = ["apriltag", "base", "cpu", "misc", "perception", "visualization", "webrtc", "yolo"] },
     { name = "dimos-cdrgen" },
     { name = "empy" },
     { name = "httpx" },
@@ -2848,7 +2834,7 @@ requires-dist = [
     { name = "clip-anytorch", marker = "extra == 'yolo'", specifier = ">=2.6" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
     { name = "depthai", marker = "extra == 'oak'" },
-    { name = "dimos", extras = ["apriltag", "base", "cpu", "cuda", "misc", "oak", "scene", "sim", "webrtc"], marker = "extra == 'all'" },
+    { name = "dimos", extras = ["apriltag", "base", "cpu", "cuda", "misc", "oak", "scene", "webrtc"], marker = "extra == 'all'" },
     { name = "dimos", extras = ["perception"], marker = "extra == 'yolo'" },
     { name = "dimos", extras = ["perception", "visualization"], marker = "extra == 'base'" },
     { name = "dimos-agents", editable = "packages/dimos-agents/python" },
@@ -2865,6 +2851,7 @@ requires-dist = [
     { name = "dimos-navigation", editable = "packages/dimos-navigation/python" },
     { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
     { name = "dimos-perception", editable = "packages/dimos-perception/python" },
+    { name = "dimos-robots", editable = "packages/dimos-robots/python" },
     { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
     { name = "dimos-teleop", editable = "packages/dimos-teleop/python" },
     { name = "dimos-unitree", editable = "packages/dimos-unitree/python" },
@@ -2873,8 +2860,6 @@ requires-dist = [
     { name = "eclipse-zenoh" },
     { name = "fastapi" },
     { name = "faster-whisper", marker = "extra == 'base'" },
-    { name = "filelock" },
-    { name = "gitpython" },
     { name = "ipykernel", marker = "extra == 'misc'" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "jsonlines", specifier = ">=4,<5" },
@@ -2883,24 +2868,18 @@ requires-dist = [
     { name = "lazy-loader" },
     { name = "lcm" },
     { name = "manifold3d", marker = "extra == 'apriltag'" },
-    { name = "mujoco", marker = "extra == 'sim'" },
+    { name = "mujoco" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "extra == 'cpu'" },
     { name = "onnxruntime-gpu", marker = "platform_machine == 'x86_64' and extra == 'cuda'", specifier = ">=1.21" },
-    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
-    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
     { name = "opencv-contrib-python" },
     { name = "openevals", specifier = ">=0.1" },
     { name = "packaging" },
-    { name = "pandas", marker = "extra == 'learning'" },
     { name = "pillow" },
-    { name = "pin" },
-    { name = "portal", marker = "extra == 'misc'" },
     { name = "protobuf", specifier = ">=6.33.5,<7" },
     { name = "psutil" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
-    { name = "pygame-ce", marker = "extra == 'sim'" },
     { name = "pyyaml" },
     { name = "reactivex" },
     { name = "reportlab", marker = "extra == 'apriltag'" },
@@ -2925,7 +2904,7 @@ requires-dist = [
     { name = "watchfiles", specifier = ">=1.0" },
     { name = "yourdfpy" },
 ]
-provides-extras = ["misc", "spot", "visualization", "learning", "perception", "yolo", "cpu", "cuda", "sim", "oak", "dds", "webrtc", "base", "apriltag", "scene", "all"]
+provides-extras = ["misc", "spot", "visualization", "perception", "yolo", "cpu", "cuda", "oak", "dds", "webrtc", "base", "apriltag", "scene", "all"]
 
 [package.metadata.requires-dev]
 autofix = [{ name = "ruff", specifier = "==0.14.3" }]
@@ -3006,7 +2985,7 @@ tests = [
     { name = "click", specifier = ">=8.3" },
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
-    { name = "dimos", extras = ["apriltag", "cpu", "learning"] },
+    { name = "dimos", extras = ["apriltag", "cpu"] },
     { name = "dimos", extras = ["perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "httpx" },
@@ -3049,8 +3028,8 @@ tests-self-hosted = [
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
     { name = "dim-odom", specifier = ">=0.4.1" },
-    { name = "dimos", extras = ["apriltag", "cpu", "learning"] },
-    { name = "dimos", extras = ["base", "misc", "sim", "yolo"] },
+    { name = "dimos", extras = ["apriltag", "cpu"] },
+    { name = "dimos", extras = ["base", "misc", "yolo"] },
     { name = "dimos", extras = ["perception", "visualization", "webrtc"] },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "empy", specifier = ">=4" },
@@ -3860,6 +3839,78 @@ provides-extras = ["apriltag", "spatial-memory"]
 
 [package.metadata.requires-dev]
 tests = [{ name = "dimos-perception", extras = ["apriltag"], editable = "packages/dimos-perception/python" }]
+
+[[package]]
+name = "dimos-robots"
+version = "0.1.0"
+source = { editable = "packages/dimos-robots/python" }
+dependencies = [
+    { name = "dimos-arms" },
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "dimos-hardware" },
+    { name = "dimos-mapping" },
+    { name = "dimos-navigation" },
+    { name = "dimos-orchestration" },
+    { name = "dimos-simulation" },
+    { name = "eclipse-zenoh" },
+    { name = "filelock" },
+    { name = "gitpython" },
+    { name = "mujoco" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "opencv-contrib-python" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pandas", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "portal" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+]
+
+[package.optional-dependencies]
+onnx = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-robots", extra = ["onnx"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-arms", editable = "packages/dimos-arms/python" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-navigation", editable = "packages/dimos-navigation/python" },
+    { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
+    { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
+    { name = "eclipse-zenoh" },
+    { name = "filelock" },
+    { name = "gitpython" },
+    { name = "mujoco" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
+    { name = "opencv-contrib-python" },
+    { name = "pandas" },
+    { name = "portal" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+]
+provides-extras = ["onnx"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-robots", extras = ["onnx"], editable = "packages/dimos-robots/python" }]
 
 [[package]]
 name = "dimos-simulation"

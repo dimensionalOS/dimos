@@ -43,6 +43,7 @@ updates:
       - dependency-name: "dimos-navigation"
       - dependency-name: "dimos-orchestration"
       - dependency-name: "dimos-perception"
+      - dependency-name: "dimos-robots"
       - dependency-name: "dimos-simulation"
       - dependency-name: "dimos-teleop"
       - dependency-name: "dimos-unitree"
