@@ -27,6 +27,7 @@ from dimos.packages.sim2.modules.view_sensor.lights import (
     render_settings,
     sky_bytes,
 )
+from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -181,16 +182,9 @@ def srgb_bytes(linear: NDArray[np.float32]) -> NDArray[np.uint8]:
     return encoded
 
 
-_AGX = Path(__file__).parent / "assets" / "agx_base_srgb.npz"
-
-
 def agx_tables() -> Path:
     """The .npz of Blender's "AgX Base sRGB" LUT (lut: 57^3 [r, g, b] -> Rec.1886 code value at 16 bits), its Linear Rec.709 -> E-Gamut matrix (rec709_to_egamut) and lg2 range (log2_range)."""
-    from dimos.utils.usd_utils.lfs import pull_lfs_files
-
-    # A clone that skips LFS smudging has the LUT as a pointer.
-    pull_lfs_files([_AGX])
-    return _AGX
+    return get_data("58f60b60ee51aecd98e0c2b35233dd5f/agx_base_srgb.npz")
 
 
 @functools.cache

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Write openyam.usda and meshes/*.usdc from dim_description's OpenYAM MJCF: python -m dimos.packages.openyam_sim.assets.make_usd"""
+"""Write data/openyam_usd (openyam.usda and meshes/*.usdc) from dim_description's OpenYAM MJCF, to publish with bin/data-push: python -m dimos.packages.openyam_sim.make_usd"""
 
 from pathlib import Path
 import shutil
@@ -31,7 +31,7 @@ from dimos.robot.manipulators.openyam.config import (
 )
 from dimos.robot.manipulators.openyam.joints import OPENYAM_ARM_JOINTS
 
-ASSETS = Path(__file__).parent
+ASSETS = Path("data") / "openyam_usd"
 MJCF = OPENYAM_PACKAGE / "openyam_single.mjcf.xml"
 ROOT = "/OpenYAM"
 # dim_description's joint names -> the names the real arm's joint_state carries.
@@ -156,7 +156,7 @@ def main() -> None:
 
     meshes = ASSETS / "meshes"
     shutil.rmtree(meshes, ignore_errors=True)
-    meshes.mkdir()
+    meshes.mkdir(parents=True)
     for prim in [p for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)]:
         # The mesh's geom names it: .../arm_link_2/arm_link_2_collision/Mesh -> arm_link_2_collision.
         name = prim.GetParent().GetName()

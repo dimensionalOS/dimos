@@ -14,8 +14,6 @@
 
 """A simulated OpenYAM arm: position_command in and joint_state out, named as the real arm's connection names them, its base welded to the mount it stands on."""
 
-from pathlib import Path
-
 from pydantic import Field
 
 from dimos.core.core import rpc
@@ -23,8 +21,10 @@ from dimos.packages.sim2.modules.body.module import SimBody, SimBodyConfig
 from dimos.packages.sim2.protocols.sim import SimulatedRobot
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.manipulators.openyam.joints import OPENYAM_ARM_JOINTS, OPENYAM_GRIPPER_JOINT
+from dimos.utils.data import LfsPath
 
-OPENYAM_USD = Path(__file__).parent / "assets" / "openyam.usda"
+# Its meshes and the USD naming them, one archive in the data bucket fetched when first read.
+OPENYAM_USD = LfsPath("1fe39e617b948e783187a3fd90647812/openyam_usd/openyam.usda")
 # The robot name the real arm's connection puts in front of every joint (its ConnectionConfig.source).
 OPENYAM_SOURCE = OPENYAM_GRIPPER_JOINT.partition("/")[0]
 # Its base, the root link; named here so building a blueprint needs no USD read.

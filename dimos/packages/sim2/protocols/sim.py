@@ -56,7 +56,6 @@ from dimos.robot.assets.model import UsdModel
 from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
-from dimos.utils.usd_utils.lfs import pull_model_assets
 
 # The world on the wire: observations a backend writes and every reader mirrors.
 
@@ -743,7 +742,6 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
     from dimos.packages.sim2.protocols.scene import check_spawn_fits, overlay_usds
     from dimos.utils.usd_utils.frames import world_frame_prims
     from dimos.utils.usd_utils.layers import usd_moved_under
-    from dimos.utils.usd_utils.lfs import pull_usd_assets
     from dimos.utils.usd_utils.pxr import open_stage
 
     roots = [usd for usd, attached_to in described if attached_to is None]
@@ -752,8 +750,6 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
             f"a simulated world needs exactly one unmounted HardwareModule (the scene "
             f"everything else mounts onto), and this blueprint has {len(roots)}"
         )
-    # Before any stage is opened on them: a stage opens every layer they reference, such as a scene's hulls.
-    pull_usd_assets(usd for usd, _ in described)
     # A part's namespace is its mount's tf frame, which some part already placed has, so parents go first.
     prims = world_frame_prims(open_stage(roots[0]))
     waiting = [(usd, frame) for usd, frame in described if frame is not None]
@@ -798,12 +794,6 @@ class SimSensor(SimHardware):
     def attach(cls, mount: Mount, **kwargs: Any) -> "Blueprint":
         """This sensor on ``mount``, as HardwareModule.attach puts it, still reaching the one simulated world."""
         return on_mount(cls.blueprint(**kwargs, attached_to=mount.name), mount)
-
-    @rpc
-    def start(self) -> None:
-        # Before anything opens its stage, which opens every mesh layer it references.
-        pull_model_assets(self.config.usd)
-        super().start()
 
     @property
     def frame_id(self) -> str:

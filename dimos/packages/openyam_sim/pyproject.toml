@@ -19,7 +19,7 @@ where = ["../../.."]
 include = ["dimos.packages.openyam_sim*"]
 
 [tool.setuptools.package-data]
-"dimos.packages.openyam_sim" = ["assets/*.usda", "assets/meshes/*.usdc", "environments/*.usda"]
+"dimos.packages.openyam_sim" = ["environments/*.usda"]
 
 [project.entry-points."dimos.blueprints"]
 openyam-sim = "dimos.packages.openyam_sim.blueprints:openyam_sim"
