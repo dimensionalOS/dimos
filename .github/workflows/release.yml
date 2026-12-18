@@ -13,6 +13,17 @@ on:
           Publish only to TestPyPI.
           This is used to test the workflow itself, do NOT install dimos from TestPyPI.
           TestPyPI is highly vulnerable to supply chain attacks.
+      resume:
+        type: boolean
+        default: false
+        description: >-
+          Continue a release whose upload stopped half way: accept that packages of this
+          version are on PyPI already. Run it on the commit of the first run.
+      build-only:
+        type: boolean
+        default: false
+        description: >-
+          Build and check the files and publish nothing. Runs on any branch.
 
 concurrency:
   group: release-${{ github.ref }}
@@ -30,63 +41,78 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Verify the project is not private
-        shell: python3 {0}
-        run: |
-          import sys
-          import tomllib
-
-          with open("pyproject.toml", "rb") as file:
-              classifiers = tomllib.load(file)["project"]["classifiers"]
-          if "Private :: Do Not Upload" in classifiers:
-              print(
-                  "::error file=pyproject.toml::Releases are paused. The root project is private "
-                  "and requires workspace members that are not on PyPI. dimos stays at its last "
-                  "release."
-              )
-              sys.exit(1)
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
-        with:
-          enable-cache: true
-          prune-cache: true
       - name: Verify dispatched from a release/* branch
+        if: ${{ ! inputs.build-only }}
         run: |
           branch="${GITHUB_REF#refs/heads/}"
           if [[ "$branch" != release/* ]]; then
             echo "::error::release.yml must be dispatched from a release/* branch (got: $branch)"
             exit 1
           fi
-      - name: Read project version
+      - name: Read the version of dimos-core and compare the other packages with it
         id: read-version
+        shell: python3 {0}
         run: |
-          version=$(uv version --short --frozen)
-          if [[ -z "$version" ]]; then
-            echo "::error::could not read project version via uv"
+          import os
+          from pathlib import Path
+          import sys
+          import tomllib
+
+          def version(project):
+              return tomllib.loads(project.read_text())["project"]["version"]
+
+          core = version(Path("packages/dimos-core/python/pyproject.toml"))
+          wrong = False
+          # The application too: bin/set-version writes one version into every member.
+          for project in sorted(Path("packages").glob("*/python/pyproject.toml")):
+              if version(project) != core:
+                  print(f"::error file={project}::version {version(project)}, dimos-core is {core}")
+                  wrong = True
+          if wrong:
+              sys.exit("Set every version with bin/set-version.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={core}\n")
+          print(f"Releasing version: {core}")
+      - name: Verify version not already on PyPI
+        if: ${{ ! inputs.build-only }}
+        env:
+          VERSION: ${{ steps.read-version.outputs.version }}
+          RESUME: ${{ inputs.resume }}
+        run: |
+          found=0
+          for folder in packages/dimos-*/; do
+            package=$(basename "$folder")
+            http_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              "https://pypi.org/pypi/${package}/${VERSION}/json" 2>/dev/null || true)
+            case "$http_code" in
+              200) echo "::warning::${package} ${VERSION} is on PyPI"; found=1 ;;
+              404) echo "ok: ${package} ${VERSION} not on PyPI" ;;
+              *)   echo "::error::PyPI version check of ${package} failed (HTTP code: '${http_code}')"; exit 2 ;;
+            esac
+          done
+          if [[ "$found" == 1 && "$RESUME" != true ]]; then
+            echo "::error::Packages of ${VERSION} already exist on PyPI. To continue the upload of this version, run again with resume."
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Releasing version: $version"
-      - name: Verify version not already on PyPI
-        run: |
-          version="${{ steps.read-version.outputs.version }}"
-          http_code=$(curl -sS -o /dev/null -w '%{http_code}' \
-            "https://pypi.org/pypi/dimos/${version}/json" 2>/dev/null || true)
-          case "$http_code" in
-            200) echo "::error::dimos ${version} already exists on PyPI"; exit 1 ;;
-            404) echo "ok: ${version} not on PyPI" ;;
-            *)   echo "::error::PyPI version check failed (HTTP code: '${http_code}')"; exit 2 ;;
-          esac
       - name: Verify tag does not exist
+        if: ${{ ! inputs.build-only }}
         run: |
           if git ls-remote --tags origin "refs/tags/v${{ steps.read-version.outputs.version }}" | grep -q .; then
             echo "::error::Tag v${{ steps.read-version.outputs.version }} already exists"
             exit 1
           fi
 
-  build-sdist:
+  build-packages:
+    # The sdist and the wheel of every public package, the folders packages/dimos-*/, built
+    # and checked as the `packages` job of CI does. The application is never built here.
     needs: validate
+    timeout-minutes: 60
     runs-on: ubuntu-latest
+    env:
+      # The hash of the go2_short.db dataset that core's smoke test replays, as in the code's reference.
+      GO2_SHORT_HASH: 8a19846a0adf5755815fd039492c0255
+      # The runner's Python does not include sqlite extensions.
+      UV_PYTHON_PREFERENCE: only-managed
     permissions:
       contents: read       # For checkout
       id-token: write      # For attest-build-provenance's OIDC sigstore signing
@@ -94,26 +120,57 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - name: Fetch the LFS files that a wheel holds
+        # The meshes of the M20, in the wheel of dimos-robots. Fetched by path: `lfs: true` on
+        # the checkout would also pull the docs media and the DimSim scenes.
+        run: git lfs pull --include="packages/*/python/**" --exclude=""
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
+      - name: Install system dependencies
+        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio. Its
+        # headers are for pyaudio, which the SDK of Unitree requires and which has no wheel.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 portaudio19-dev
+      - name: Cache the replay dataset
+        uses: actions/cache@v6.1.0
         with:
-          enable-cache: true
-          prune-cache: true
-      - name: Build sdist
-        run: uv build --sdist
-      - name: Check sdist contents
-        run: python3 .github/scripts/check_sdist.py dist/*.tar.gz
+          path: ~/.cache/dimos/data/${{ env.GO2_SHORT_HASH }}
+          key: dimos-data-${{ env.GO2_SHORT_HASH }}
+      - name: Build the cockpit and the SDK  # the wheel of dimos-web holds them
+        uses: ./.github/actions/build-cockpit
+      - name: Build and check the packages
+        # The environments get the Python that runs the script, the one of .python-version.
+        run: uv run --no-project python bin/check-packages dist
+      - name: Take out what is not published
+        # The check compiled this wheel of dimos-astar for the CPU of the runner, and PyPI
+        # refuses its linux_x86_64 tag. build-astar-wheels makes the wheels of that package.
+        run: |
+          rm dist/dimos_astar-*.whl
+          mv dist/wheel-files.json .
       - name: Attestation
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: 'dist/*.tar.gz'
-      - name: Upload sdist
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.whl
+      - name: Upload the packages
         uses: actions/upload-artifact@v7
         with:
-          name: sdist
-          path: dist/*.tar.gz
+          name: dist-packages
+          path: |
+            dist/*.tar.gz
+            dist/*.whl
+      - name: Upload the file lists
+        # An asset of the GitHub release. The `packages` job of CI compares with it.
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheel-files
+          path: wheel-files.json
 
-  build-wheels:
+  build-astar-wheels:
+    # dimos-astar is the only package with compiled code. Its sdist is the fallback, and an
+    # install from it needs a compiler.
     needs: validate
     strategy:
       fail-fast: false
@@ -121,7 +178,7 @@ jobs:
         include:
           - { os: ubuntu-latest,    arch: x86_64 }
           - { os: ubuntu-24.04-arm, arch: aarch64 }
-          - { os: macos-latest,         arch: arm64 }
+          - { os: macos-latest,     arch: arm64 }
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read       # For checkout
@@ -129,25 +186,25 @@ jobs:
       attestations: write  # For uploading the SLSA build-provenance attestation
     env:
       CIBW_ARCHS: ${{ matrix.arch }}
-      # Skip musllinux (Alpine) — Pinocchio's build ecosystem (pin/coal/cmeel-*)
-      # is glibc-only; cmeel-assimp >= 6.0.5 has no musllinux wheels.
-      CIBW_SKIP: "*-musllinux_*"
-      # TODO(PY312): Raise to 2_39.
+      # One wheel per Python version: no musllinux (Alpine) and no free-threaded build.
+      # The image and the musllinux skip are from when this wheel held all of dimos.
+      # dimos-astar requires only NumPy, so both could be relaxed.
+      CIBW_SKIP: "*-musllinux_* cp3??t-*"
       CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
       CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_34
-      # Imports the A* extension of the installed wheel.
-      CIBW_TEST_COMMAND: "python {project}/.github/scripts/wheel_smoke.py"
+      # Runs a search with the extension of the installed wheel.
+      CIBW_TEST_COMMAND: "python {package}/smoke.py"
       # cibuildwheel's macOS CPython 3.10 is python.org's last installer (3.10.11), which
       # requires-python rejects. Build that wheel but skip its install test.
-      # The manylinux wheels are tested in the next job instead. Otherwise we hit dependency
-      # conflicts between open3d and manylinux versions.
-      CIBW_TEST_SKIP: "cp310-macosx_* *-manylinux_*"
+      CIBW_TEST_SKIP: "cp310-macosx_*"
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Build wheels
         uses: pypa/cibuildwheel@v4.2.1
+        with:
+          package-dir: packages/dimos-astar/python
       - name: Attestation
         uses: actions/attest-build-provenance@v4
         with:
@@ -155,94 +212,191 @@ jobs:
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
-          name: wheels-${{ matrix.os }}-${{ matrix.arch }}
+          name: dist-astar-${{ matrix.os }}-${{ matrix.arch }}
           path: wheelhouse/*.whl
 
-  smoke-wheels:
-    needs: build-wheels
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-        include:
-          - { os: ubuntu-latest,    arch: x86_64 }
-          - { os: ubuntu-24.04-arm, arch: aarch64 }
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read  # For checkout
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Download wheels
-        uses: actions/download-artifact@v8
-        with:
-          name: wheels-${{ matrix.os }}-${{ matrix.arch }}
-          path: wheelhouse
-      - name: Smoke-test the wheel
-        uses: ./.github/actions/smoke-wheel
-        with:
-          python-version: ${{ matrix.python-version }}
-
-  publish-testpypi:
-    if: ${{ inputs.dry-run }}
-    needs: [validate, build-sdist, build-wheels, smoke-wheels]
+  publish:
+    # To TestPyPI on a dry run, to PyPI otherwise. One step per project, dimos-core first:
+    # every other package requires it. A step skips the files that the index already holds,
+    # so a run that stopped half way can be started again.
+    if: ${{ ! inputs.build-only }}
+    needs: [validate, build-packages, build-astar-wheels]
     runs-on: ubuntu-latest
     environment:
-      name: testpypi
-      url: https://test.pypi.org/project/dimos/${{ needs.validate.outputs.version }}/
+      name: ${{ inputs.dry-run && 'testpypi' || 'pypi' }}
+      url: ${{ inputs.dry-run && 'https://test.pypi.org' || 'https://pypi.org' }}/project/dimos-core/${{ needs.validate.outputs.version }}/
     permissions:
-      id-token: write      # For pypi-publish's OIDC trusted-publisher exchange (TestPyPI)
+      id-token: write      # For pypi-publish's OIDC trusted-publisher exchange
       attestations: write  # For PEP 740 attestations attached to each uploaded file
+    env:
+      REPOSITORY_URL: ${{ inputs.dry-run && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}
     steps:
-      - name: Download wheels/sdist
+      - name: Download wheels/sdists
         uses: actions/download-artifact@v8
         with:
-          path: dist
+          pattern: dist-*
+          path: files
           merge-multiple: true
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
       - name: Install twine
         run: uv tool install twine
       - name: Validate distributions
-        run: twine check dist/*
-      - name: Publish to TestPyPI
+        run: twine check files/*
+      - name: Sort the files into one folder per project
+        # dimos_core-0.1.0-py3-none-any.whl and dimos_core-0.1.0.tar.gz go to dist/dimos-core.
+        run: |
+          for file in files/*; do
+            name=$(basename "$file")
+            project=${name%%-*}
+            mkdir -p "dist/${project//_/-}"
+            mv "$file" "dist/${project//_/-}/"
+          done
+          ls -R dist
+      - name: Publish dimos-core
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/dimos-core
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-agents
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-agents
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-arms
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-arms
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-astar
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-astar
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-control
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-control
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-drone
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-drone
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-hardware
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-hardware
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-imitation
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-imitation
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-manipulation
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-manipulation
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-mapping
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-mapping
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-models
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-models
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-navigation
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-navigation
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-orchestration
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-orchestration
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-perception
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-perception
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-robots
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-robots
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-simulation
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-simulation
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-teleop
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-teleop
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-unitree
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-unitree
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-visualization
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-visualization
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
+      - name: Publish dimos-web
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-web
+          repository-url: ${{ env.REPOSITORY_URL }}
           attestations: true
           skip-existing: true
 
-  publish-pypi:
-    if: ${{ ! inputs.dry-run }}
-    needs: [validate, build-sdist, build-wheels, smoke-wheels]
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/project/dimos/${{ needs.validate.outputs.version }}/
-    permissions:
-      id-token: write      # For pypi-publish's OIDC trusted-publisher exchange (PyPI)
-      attestations: write  # For PEP 740 attestations attached to each uploaded file
-    steps:
-      - name: Download wheels/sdist
-        uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
-      - name: Install twine
-        run: uv tool install twine
-      - name: Validate distributions
-        run: twine check dist/*
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          attestations: true
-
   tag-and-release:
     if: ${{ ! inputs.dry-run }}
-    needs: [validate, publish-pypi]
+    needs: [validate, publish]
     runs-on: ubuntu-latest
     environment: release-tag
     permissions:

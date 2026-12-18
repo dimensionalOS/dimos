@@ -358,7 +358,7 @@ EOF
   # The navigation modules use Zenoh shared-memory pools.
   docker run --rm --init --network none --shm-size=1g --ulimit memlock=-1 \
     -v "$APPDIR:/app:ro" -v "$HERE:/packaging:ro" \
-    -v "$REPO/.github/scripts/wheel_smoke.py:/wheel_smoke.py:ro" \
+    -v "$REPO/packages/dimos-astar/python/smoke.py:/astar_smoke.py:ro" \
     -v "$REPO/packages/dimos-web/python/smoke.py:/web_smoke.py:ro" dimos-appimage-check \
     bash /packaging/check_target.sh
 }
