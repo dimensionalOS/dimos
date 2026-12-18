@@ -33,9 +33,12 @@ OFFICE_555 = Environment(
     LfsPath("9c3b99a59493ea0053b4963bef2f62a2/office_555_usd/scene.usda"), "office_555/spawns/main"
 )
 
-# A 60 m stretch of a street walked with a Livox Mid-360 (dimpi5's lite_recorder, 2026-12-18), its Point-LIO map as boxes, one archive in the data bucket: spawn points `robot` at the walk's start and `walker_0`..`walker_3` along it, each with room for a person.
-DIMPI5_WALK = Environment(
-    LfsPath("3d03089794311d2c2c813de36bb0ba54/dimpi5_walk/scene.usda"),
-    "dimpi5_walk/spawns/robot",
-    *(f"dimpi5_walk/spawns/walker_{n}" for n in range(4)),
-)
+# The loop dimpi5 walked around two blocks with a Livox Mid-360 (lite_recorder, 2026-12-18, 1.4 km; Point-LIO, loop-closed in the Map Editor) as primitives, coarse to fine: its ground as 24 sloped slabs, and the N biggest things standing on it (up to 3 m) as boxes and cylinders, N = 0, 10, 100 or 1000; one archive in the data bucket. Spawn points `robot` at the walk's start and `walker_0`..`walker_3` along it, each with room for a person.
+DIMPI5_LOOP = {
+    shapes: Environment(
+        LfsPath(f"53d77b99132923a1226bdb01184d149b/dimpi5_loop_shapes/shapes_{shapes}/scene.usda"),
+        "dimpi5_loop/spawns/robot",
+        *(f"dimpi5_loop/spawns/walker_{n}" for n in range(4)),
+    )
+    for shapes in (0, 10, 100, 1000)
+}
