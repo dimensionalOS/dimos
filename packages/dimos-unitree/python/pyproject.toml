@@ -43,6 +43,10 @@ dependencies = [
     "open3d-unofficial-arm; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
     "open3d; platform_system != 'Linux' or platform_machine != 'aarch64' or python_version >= '3.13'",
     "opencv-contrib-python",
+    # No file imports it under this name. unitree-webrtc-connect asks for it without a range,
+    # and it installs the same cv2 folder as the contrib build above. Without the cap pip
+    # takes OpenCV 5 for it, over the 4.x that dimos-core requires.
+    "opencv-python<5",
     "psutil",
     "pydantic",
     "pygame-ce>=2.5.5", # the window of the keyboard teleop (keyboard_teleop.py)
@@ -111,6 +115,8 @@ DEP002 = [
     # No file imports it: unitree_sdk2py talks DDS with it, and the range is the one the
     # messages of the robots need.
     "cyclonedds",
+    # Only capped here, see the dependencies.
+    "opencv-python",
 ]
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
