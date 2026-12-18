@@ -135,7 +135,7 @@ On `main`, open both terminals in the same directory for the demo below. This ke
 
 The [v0.0.16 example](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/demos/stress_test_blueprint.py#L20-L27) pairs `StressTestModule` with `McpServer`. It uses no robot hardware or LLM. Its [integration test](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/test_mcp_integration.py#L149-L153) calls `ping` and checks that it returns `"pong"`.
 
-Use the `agents` and `web` extras (both included in `base`). No API key is needed. `dimos list` hides demos, so run this one by name:
+It needs `dimos-agents`. No API key is needed. `dimos list` hides demos, so run this one by name:
 
 ```bash
 dimos run demo-mcp-stress-test
