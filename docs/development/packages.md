@@ -290,7 +290,9 @@ The application, `packages/app/`, requires every package. It carries the classif
   The build needs a C++ compiler.
 - A checkout from before the packages still has a `dimos/` folder in the root, with what git
   ignores there: a built extension, `__pycache__`. Nothing reads it. Core leaves the folder
-  out of the `dimos` namespace, and you can delete it.
+  out of the `dimos` namespace, and you can delete it. Delete `dimos.egg-info` and `build/`
+  in the root too. They are from the time when the root was a package, and with the first
+  a Python that starts in the root still finds a distribution called `dimos`.
 - `uv sync` installs every package, also `dimos-visualization` and `dimos-models`, which no
   other package requires (rule 9). For less, sync one package:
   `uv sync --package dimos-unitree`. That environment has no viewer, so a robot runs
