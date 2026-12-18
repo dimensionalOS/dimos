@@ -143,6 +143,7 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     ├── navigation/              # Path planning, path following, frontier exploration
     ├── orchestration/           # Orchestrator, runs a workflow file
     ├── perception/              # Markers, tracking, 3D localization, spatial memory
+    ├── simulation/              # MuJoCo worlds, simulated sensors, procedural scenes
     ├── visualization/rerun/     # Rerun bridge
     ├── web/                     # cockpit() and the relay bridge. The relay itself is web/ at the root
     └── registry/<name>.py       # Auto-generated list (DO NOT EDIT MANUALLY)

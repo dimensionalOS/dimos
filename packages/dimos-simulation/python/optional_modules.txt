@@ -1,0 +1,9 @@
+# The modules of dimos-simulation that do not import with only what dimos-simulation declares,
+# each with the module it misses. Every other module of the wheel has to import. onnxruntime
+# is in the extra `onnx`: the policies of the Go2 run on it, and the three other modules import
+# a policy.
+dimos.simulation.go2_legged.policy onnxruntime
+dimos.simulation.go2_legged.robot onnxruntime
+dimos.simulation.mujoco.model onnxruntime
+dimos.simulation.mujoco.mujoco_process onnxruntime
+dimos.simulation.mujoco.policy onnxruntime

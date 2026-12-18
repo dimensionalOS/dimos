@@ -3,7 +3,7 @@
 FROM ubuntu:26.04
 
 # Keep in sync with packages/dimos-core/python/dimos/utils/deno.py (DENO_VERSION) and
-# dimos/simulation/dimsim/deno_utils.py (playwright version).
+# packages/dimos-simulation/python/dimos/simulation/dimsim/deno_utils.py (playwright version).
 ARG DENO_VERSION=v2.9.8
 ARG PLAYWRIGHT_VERSION=1.61.0
 ARG PYTHON_VERSION=3.14
@@ -74,7 +74,7 @@ RUN cd misc/DimSim \
 # with micromamba in place of its nix shell.
 RUN curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
         | tar -xj -C /usr/local/bin --strip-components=1 bin/micromamba \
-    && bash dimos/simulation/habitat/nix/install.sh \
+    && bash packages/dimos-simulation/python/dimos/simulation/habitat/nix/install.sh \
     && MAMBA_ROOT_PREFIX=/app/target/habitat/mm micromamba clean -a -y
 
 ENV PATH="/app/.venv/bin:${PATH}" \

@@ -62,8 +62,8 @@ class HabitatConnectionConfig(NativeModuleConfig):
 
     # habitat-sim is python 3.9 conda-only, so it runs in its own env under
     # target/habitat (outside the package tree); the wrapper is the build sentinel.
-    source_dir: str | None = "dimos/simulation/habitat/nix"
-    executable: str = "../../../../target/habitat/habitat-native"
+    source_dir: str | None = "packages/dimos-simulation/python/dimos/simulation/habitat/nix"
+    executable: str = "../../../../../../../target/habitat/habitat-native"
     build_command: str | None = "nix develop path:. -c ./install.sh"
     stdin_config: bool = True
     log_format: LogFormat = LogFormat.TEXT

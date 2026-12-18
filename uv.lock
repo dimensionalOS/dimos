@@ -77,6 +77,7 @@ members = [
     "dimos-navigation",
     "dimos-orchestration",
     "dimos-perception",
+    "dimos-simulation",
     "dimos-visualization",
     "dimos-web",
 ]
@@ -2518,6 +2519,7 @@ dependencies = [
     { name = "dimos-navigation" },
     { name = "dimos-orchestration" },
     { name = "dimos-perception" },
+    { name = "dimos-simulation" },
     { name = "dimos-web" },
     { name = "eclipse-zenoh" },
     { name = "fastapi" },
@@ -2558,7 +2560,6 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "uvicorn" },
     { name = "watchfiles" },
-    { name = "websocket-client" },
 ]
 
 [package.optional-dependencies]
@@ -2936,9 +2937,7 @@ tests = [
     { name = "langchain-openai" },
     { name = "maturin" },
     { name = "md-babel-py" },
-    { name = "mjcf-to-urdf" },
     { name = "moondream" },
-    { name = "mujoco" },
     { name = "ollama" },
     { name = "openai" },
     { name = "pexpect", marker = "sys_platform != 'win32'" },
@@ -2997,9 +2996,7 @@ tests-self-hosted = [
     { name = "maturin" },
     { name = "mcap" },
     { name = "md-babel-py" },
-    { name = "mjcf-to-urdf" },
     { name = "moondream" },
-    { name = "mujoco" },
     { name = "ollama" },
     { name = "openai" },
     { name = "pexpect", marker = "sys_platform != 'win32'" },
@@ -3071,6 +3068,7 @@ requires-dist = [
     { name = "dimos-navigation", editable = "packages/dimos-navigation/python" },
     { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
     { name = "dimos-perception", editable = "packages/dimos-perception/python" },
+    { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
     { name = "dimos-visualization", marker = "extra == 'visualization'", editable = "packages/dimos-visualization/python" },
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "drake", marker = "python_full_version >= '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = ">=1.47.0" },
@@ -3099,9 +3097,9 @@ requires-dist = [
     { name = "manifold3d", marker = "extra == 'apriltag'" },
     { name = "mcap", marker = "extra == 'learning'", specifier = ">=1.2" },
     { name = "mcap", marker = "extra == 'unitree-dds'", specifier = ">=1.2.0" },
-    { name = "mjcf-to-urdf", marker = "extra == 'sim'", specifier = ">=0.1.1" },
+    { name = "mjcf-to-urdf", marker = "extra == 'sim'" },
     { name = "moondream", marker = "extra == 'perception'" },
-    { name = "mujoco", marker = "extra == 'sim'", specifier = ">=3.3.4" },
+    { name = "mujoco", marker = "extra == 'sim'" },
     { name = "numpy" },
     { name = "omegaconf", marker = "extra == 'perception'", specifier = ">=2.3.0" },
     { name = "onnxruntime", marker = "extra == 'cpu'" },
@@ -3160,7 +3158,6 @@ requires-dist = [
     { name = "viser", extras = ["urdf"], marker = "extra == 'planning'", specifier = ">=1.0.29" },
     { name = "warp-lang", marker = "extra == 'cuda'" },
     { name = "watchfiles", specifier = ">=1.0" },
-    { name = "websocket-client", specifier = ">=1.8" },
     { name = "xacro", marker = "extra == 'control'" },
     { name = "xarm-python-sdk", marker = "extra == 'control'", specifier = ">=1.17.0" },
     { name = "yourdfpy", marker = "extra == 'planning'" },
@@ -3279,9 +3276,7 @@ tests = [
     { name = "langchain-openai", specifier = ">=1,<2" },
     { name = "maturin", specifier = ">=1.7" },
     { name = "md-babel-py", specifier = ">=1.4.0" },
-    { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
     { name = "moondream" },
-    { name = "mujoco", specifier = ">=3.3.4" },
     { name = "ollama", specifier = ">=0.6.0" },
     { name = "openai" },
     { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
@@ -3342,9 +3337,7 @@ tests-self-hosted = [
     { name = "maturin", specifier = ">=1.7" },
     { name = "mcap", specifier = ">=1.2.0" },
     { name = "md-babel-py", specifier = ">=1.4.0" },
-    { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
     { name = "moondream" },
-    { name = "mujoco", specifier = ">=3.3.4" },
     { name = "ollama", specifier = ">=0.6.0" },
     { name = "openai" },
     { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
@@ -3908,6 +3901,61 @@ provides-extras = ["apriltag", "spatial-memory"]
 
 [package.metadata.requires-dev]
 tests = [{ name = "dimos-perception", extras = ["apriltag"], editable = "packages/dimos-perception/python" }]
+
+[[package]]
+name = "dimos-simulation"
+version = "0.1.0"
+source = { editable = "packages/dimos-simulation/python" }
+dependencies = [
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "dimos-mapping" },
+    { name = "eclipse-zenoh" },
+    { name = "mjcf-to-urdf" },
+    { name = "mujoco" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typing-extensions" },
+    { name = "websocket-client" },
+]
+
+[package.optional-dependencies]
+onnx = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-simulation", extra = ["onnx"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "eclipse-zenoh" },
+    { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
+    { name = "mujoco", specifier = ">=3.3.4" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "typing-extensions" },
+    { name = "websocket-client", specifier = ">=1.8" },
+]
+provides-extras = ["onnx"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-simulation", extras = ["onnx"], editable = "packages/dimos-simulation/python" }]
 
 [[package]]
 name = "dimos-viewer"
