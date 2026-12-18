@@ -837,9 +837,19 @@ do_install_library() {
 # package of an extra always installs it and has no root extra of that name. Then `unitree`
 # and `manipulation` are only `base`, which they also stood for, and the two SDKs that stayed
 # optional are extras of their package. A checkout from before the package still has the
-# extra.
+# extra. A checkout with the application, packages/app, has no root extra at all: a plain
+# sync installs everything, and the few choices left are extras of the application.
 checkout_extras() {
     local dir="$1" extra="$2" package
+    if [[ -f "$dir/packages/app/python/pyproject.toml" ]]; then
+        case "$extra" in
+            unitree-dds) echo dimos-unitree:dds ;;
+            leader-teleop) echo dimos-arms:feetech ;;
+            agents|apriltag|base|control|drone|learning|manipulation|mapping|misc|oak|perception|planning|sim|unitree|visualization|web|webrtc) ;;
+            *) echo "app:$extra" ;;
+        esac
+        return
+    fi
     case "$extra" in
         agents|drone|web) package="dimos-$extra" ;;
         unitree|unitree-dds|mapping) package=dimos-unitree ;;
@@ -1080,7 +1090,7 @@ print_quickstart() {
         printf "    %s# MuJoCo simulation%s\n    dimos --simulation run unitree-go2\n\n" "$DIM" "$RESET"
     fi
     if [[ "$INSTALL_MODE" == "dev" ]]; then
-        printf "    %s# tests%s\n    uv run --no-sync pytest\n\n    %s# type check%s\n    uv run --no-sync mypy dimos\n\n" "$DIM" "$RESET" "$DIM" "$RESET"
+        printf "    %s# tests%s\n    uv run --no-sync pytest\n\n    %s# type check%s\n    uv run --no-sync mypy\n\n" "$DIM" "$RESET" "$DIM" "$RESET"
     fi
     if [[ "$USE_NIX" == "1" ]]; then
         printf "  %s⚠%s open a %snew terminal%s first, then run 'nix develop' before working with DimOS\n" "$YELLOW" "$RESET" "$BOLD" "$RESET"
