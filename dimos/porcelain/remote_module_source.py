@@ -56,6 +56,7 @@ class RemoteModuleSource(ModuleSource):
         self._closed = False
 
         adopt_workspace_pinned_domain(global_config)
+        _adopt_hosted_run_session()
         try:
             self._coord = CoordinatorRPC.connect(timeout=timeout)
         except TimeoutError:
@@ -235,3 +236,62 @@ class RemoteModuleSource(ModuleSource):
             self._coord.stop()
         except Exception:
             pass
+
+
+def _adopt_hosted_run_session() -> None:
+    """Reach a hosted run in this domain through its Host's router, unless zenoh was set explicitly."""
+    from dimos.core.run_registry import get_most_recent
+    from dimos.experimental.memory.rust_cli_recorder import run_zenoh
+
+    adoptable = [
+        field for field in _RUN_SESSION_FIELDS if field not in global_config.model_fields_set
+    ]
+    # Defaults first, so a run that moved or ended is looked up afresh on every connect.
+    _set_unpinned(
+        {
+            field: type(global_config).model_fields[field].get_default(call_default_factory=True)
+            for field in adoptable
+        }
+    )
+    # Robot IPs name routers to dial too, so they count as choosing the routing explicitly.
+    if global_config.transport != "zenoh" or global_config.model_fields_set & {
+        "zenoh_mode",
+        "zenoh_connect",
+        "robot_ip",
+        "robot_ips",
+    }:
+        return
+    entry = get_most_recent(domain_id=global_config.domain_id)
+    # A hosted run's domain is its run ID; its modules answer only through the Hosts' routers.
+    if entry is None or entry.domain_id != entry.run_id:
+        return
+    saved = run_zenoh(entry)
+    if saved is None or saved.session.get("mode") != "client":
+        return
+    connect = saved.session["connect"]
+    assert isinstance(connect, list)
+    session = {
+        "zenoh_mode": "client",
+        "zenoh_connect": ",".join(connect),
+        "zenoh_multicast": False,
+        "zenoh_scouting": False,
+        # The run's session leaves shm out only when it is off.
+        "zenoh_shm": saved.session.get("shm", True),
+    }
+    _set_unpinned({field: value for field, value in session.items() if field in adoptable})
+
+
+_RUN_SESSION_FIELDS = (
+    "zenoh_mode",
+    "zenoh_connect",
+    "zenoh_multicast",
+    "zenoh_scouting",
+    "zenoh_shm",
+)
+
+
+def _set_unpinned(values: Mapping[str, object]) -> None:
+    """Set config fields without marking them explicit, so the next connect resolves them again."""
+    for field, value in values.items():
+        setattr(global_config, field, value)
+        global_config.model_fields_set.discard(field)

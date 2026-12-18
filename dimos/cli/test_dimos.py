@@ -50,6 +50,7 @@ from dimos.experimental.memory.rust_cli_recorder import RecorderEntry
 from dimos.hosted.machine import HostRecord
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.protocol.service.zenohservice import ZenohSessionPool
 from dimos.robot import external_blueprints as external
 import dimos.robot.get_all_blueprints as get_all_blueprints
 from dimos.robot.get_all_blueprints import get_by_name_or_exit
@@ -85,6 +86,12 @@ class RunModuleB(Module):
 
 class RunModuleWithStream(Module):
     odom: Out[PoseStamped]
+
+
+@pytest.fixture(autouse=True)
+def isolated_run_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A live run in the real registry would pin these tests' domain and zenoh session to it."""
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
 
 
 def _attached(entry: Any, file_name: str = "memory.mcap") -> RecorderEntry:
@@ -786,6 +793,32 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     assert reached.key_prefix == "dimos-domains/test-alpha/"
     assert reached.session["mode"] == "client"
     assert reached.session["connect"] == [recorded_from]
+
+
+def test_hosted_run_root_session_takes_the_blueprints_zenoh_settings(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        get_all_blueprints,
+        "get_by_name_or_exit",
+        return_value=RunModuleA.blueprint()
+        .hosted(host="robot-host")
+        .global_config(zenoh_shm=False),
+    )
+    mocker.patch("dimos.hosted.machine.local_host", return_value=None)
+    mocker.patch("signal.signal")
+    opened: list[Any] = []
+
+    def acquire(config: Any) -> None:
+        opened.append(config)
+        raise RuntimeError("no router in this test")
+
+    mocker.patch.object(ZenohSessionPool, "acquire", side_effect=acquire)
+
+    result = CliRunner().invoke(main, ["--zenoh-connect", "tcp/127.0.0.1:7447", "run", "alpha"])
+
+    assert result.exit_code == 1, result.output
+    assert [config.shm for config in opened] == [False]
 
 
 @pytest.mark.parametrize(

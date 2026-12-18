@@ -37,6 +37,7 @@ from dimos.constants import LOG_DIR
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.daemon import run_coordinator
 from dimos.hosted.config import HostConfig
+from dimos.hosted.coordinator import HostedModuleCoordinator, RunBoards
 from dimos.hosted.fragment import HostFragment
 from dimos.hosted.protocol import (
     HOST_CONTROL_RPC_NAME,
@@ -50,13 +51,19 @@ from dimos.hosted.protocol import (
     run_module_rpc_namespace,
 )
 from dimos.hosted.tags import as_tags, live_tags
-from dimos.protocol.service.zenohservice import ZenohSessionPool, split_csv
+from dimos.protocol.service.zenohservice import (
+    ZenohConfig,
+    ZenohSessionPool,
+    default_session_pool,
+    split_csv,
+)
 from dimos.utils.logging_config import set_run_log_dir, setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
 
 if TYPE_CHECKING:
     import zenoh
 
+    from dimos.core.coordination.module_coordinator import ModuleCoordinator
     from dimos.protocol.rpc.zenohrpc import ZenohRPC
 
 logger = setup_logger()
@@ -171,7 +178,12 @@ class HostDaemon:
         """Reap exited fragments; stop a run whose blueprint root has been gone for the grace period."""
         with self._lock:
             self._refresh_locked()
-            run_ids = [r for r, d in self._deployments.items() if d.state == "running"]
+            # A starting one too: the elected board's start waits on the run until it is served.
+            run_ids = [
+                run_id
+                for run_id, deployment in self._deployments.items()
+                if deployment.state in ("starting", "running")
+            ]
         for run_id in run_ids:
             if self._root_alive(run_id):
                 lost.pop(run_id, None)
@@ -332,6 +344,9 @@ class HostDaemon:
             if not ready.poll(self.config.startup_timeout):
                 return f"Deployment startup timed out after {self.config.startup_timeout}s"
             started, error = ready.recv()
+            if started is None:
+                # The elected board started; its wait for the other boards ends with them, or when the run stops.
+                started, error = ready.recv()
             return None if started else error or "Deployment failed during startup"
         except EOFError:
             return "Deployment process exited before reporting startup status"
@@ -425,16 +440,45 @@ def _run_fragment(
             overrides=payload.overrides,
             global_overrides={**(payload.global_overrides or {}), **_pins(fragment.run_id, router)},
         )
-        run_coordinator(
-            payload.blueprint,
-            config,
-            run_id=fragment.run_id,
-            log_dir=log_dir,
-            rpc_name=run_coordinator_rpc_name(fragment.run_id, fragment.host_id),
-            module_rpc_namespace=run_module_rpc_namespace(fragment.run_id, fragment.host_id),
-            remote_module_refs=remote_module_refs,
-            on_ready=lambda _: ready.send((True, None)),
-        )
+        with _run_boards(fragment.run_id, fragment.host_id, payload.other_host_ids) as boards:
+
+            def on_ready(coordinator: ModuleCoordinator) -> None:
+                if boards is not None:
+                    boards.mark_ready()
+                if not payload.serves_coordinator:
+                    ready.send((True, None))
+                    return
+                assert isinstance(coordinator, HostedModuleCoordinator)
+                # Its own startup is done: the Host's startup limit ends here, and recording starts now.
+                ready.send((None, None))
+                threading.Thread(
+                    target=report_run_served, args=(coordinator,), name="serve-run", daemon=True
+                ).start()
+
+            def report_run_served(coordinator: HostedModuleCoordinator) -> None:
+                # Outside clients reach the run once every board's modules ran their discovery hooks.
+                try:
+                    error = coordinator.serve_run()
+                except Exception as exc:
+                    # Still answered, so the Host's start never waits on a report that will not come.
+                    error = f"Serving the run's Coordinator failed: {exc}"
+                with contextlib.suppress(OSError):
+                    ready.send((error is None, error))
+
+            run_coordinator(
+                payload.blueprint,
+                config,
+                run_id=fragment.run_id,
+                log_dir=log_dir,
+                # Its own name keeps fragments off the run's shared Coordinator name.
+                rpc_name=run_coordinator_rpc_name(fragment.run_id, fragment.host_id),
+                module_rpc_namespace=run_module_rpc_namespace(fragment.run_id, fragment.host_id),
+                remote_module_refs=remote_module_refs,
+                on_ready=on_ready,
+                coordinator_class=HostedModuleCoordinator.for_fragment(
+                    payload.remote_modules, boards
+                ),
+            )
     except Exception as exc:
         with contextlib.suppress(OSError):
             ready.send((False, str(exc)))
@@ -446,6 +490,21 @@ def _run_fragment(
         sys.stderr.flush()
         # ponytail: fixed grace for the tee thread to publish the last lines.
         time.sleep(0.3)
+
+
+@contextmanager
+def _run_boards(
+    run_id: str, host_id: str, other_host_ids: tuple[str, ...]
+) -> Iterator[RunBoards | None]:
+    """The run's other fragments, for discovery to wait on and to stop asking once they leave."""
+    if not other_host_ids:
+        yield None
+        return
+    boards = RunBoards(run_id, host_id, other_host_ids)
+    try:
+        yield boards
+    finally:
+        boards.close()
 
 
 def _pins(run_id: str, router: str | None) -> dict[str, Any]:
@@ -460,8 +519,6 @@ def _pins(run_id: str, router: str | None) -> dict[str, Any]:
 
 def _publish_output(key: str, router: str) -> None:
     """Tee stdout and stderr, inherited by every worker, onto ``key``; the original still gets all."""
-    from dimos.protocol.service.zenohservice import ZenohConfig, default_session_pool
-
     session = default_session_pool.acquire(
         ZenohConfig(mode="client", connect=[router], multicast=False, scouting=False)
     )

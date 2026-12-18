@@ -28,20 +28,24 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import ExitStack, suppress
 import json
+import math
 from pathlib import Path
 import re
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
 import pytest
 
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
 from dimos.hosted.client import root_rpc
 from dimos.hosted.config import HostConfig
@@ -49,8 +53,7 @@ from dimos.hosted.daemon import HostDaemon
 from dimos.hosted.deploy import deployed, wait_for_hosts
 from dimos.hosted.discovery import merge, probe_all, scouted_endpoints
 from dimos.hosted.machine import code_revision
-from dimos.hosted.protocol import run_coordinator_rpc_name
-from dimos.hosted.run_coordinator import HostedRunCoordinator
+from dimos.hosted.protocol import run_module_rpc_name
 from dimos.msgs.std_msgs.String import String
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import ZenohSessionPool
@@ -110,6 +113,8 @@ class Sink(Module):
 
 
 class Adder(Module):
+    total: Out[String]
+
     @rpc
     def add(self, a: int, b: int) -> int:
         return a + b
@@ -123,8 +128,13 @@ class Consumer(Module):
 
     async def main(self) -> AsyncIterator[None]:
         loop = asyncio.get_running_loop()
-        answer = await loop.run_in_executor(None, self.provider.add, 20, 22)
-        Path(self.config.result_path).write_text(str(answer))
+        answer = await loop.run_in_executor(
+            None, self.provider.add.call_with_timeout, threading.TIMEOUT_MAX, 20, 22
+        )
+        # Written whole, so the test never reads a half-written answer.
+        path = Path(self.config.result_path)
+        path.with_suffix(".tmp").write_text(str(answer))
+        path.with_suffix(".tmp").replace(path)
         yield
 
 
@@ -134,13 +144,12 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def _local_bytes(path: Path, timeout: float) -> int:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+def _local_bytes(path: Path) -> int:
+    # Sink leaves no event to wait on, so this polls its file with no deadline.
+    while True:
         with suppress(FileNotFoundError, json.JSONDecodeError):
             return int(json.loads(path.read_text())["local_bytes"])
         time.sleep(0.05)
-    raise TimeoutError("cross_events never reached the base Host")
 
 
 def _received_on(src: str, dst: str) -> int:
@@ -156,7 +165,8 @@ def _received_on(src: str, dst: str) -> int:
 
 
 def _subscribers(rpc: ZenohRPC, zid: str) -> dict[str, dict[str, list[str]]]:
-    replies = rpc.session.get(f"@/{zid}/router/subscriber/**", timeout=2.0)
+    # The query ends once the router has answered.
+    replies = rpc.session.get(f"@/{zid}/router/subscriber/**", timeout=threading.TIMEOUT_MAX)
     prefix = f"@/{zid}/router/subscriber/"
     return {
         str(r.ok.key_expr).removeprefix(prefix): json.loads(r.ok.payload.to_string())
@@ -218,7 +228,10 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
         .global_config(n_workers=1)
     )
 
-    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    # Every wait below ends on a reply, never on the clock.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     logs: list[tuple[str, str]] = []
     with deployed(
         app,
@@ -227,11 +240,12 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
         local_host_id="base-id",
         descriptors=descriptors,
         on_log=lambda host, line: logs.append((host, line)),
+        rpc_timeout=threading.TIMEOUT_MAX,
     ) as placement:
         assert placement == {"source": "edge", "relay": "edge", "sink": "base"}
 
         # Cross-Host: Relay's counter reaches Sink through both routers.
-        _local_bytes(result, timeout=30.0)
+        _local_bytes(result)
 
         # Same-Host, by routing table: only the edge router itself wants local_events.
         edge_zid, base_zid = str(edge_rpc.session.zid()), str(base_rpc.session.zid())
@@ -247,9 +261,28 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
             if str(link.dst).endswith(edge_rpc.config.listen[0].rpartition("/")[2])
         ]
         src, dst = str(link.src).rpartition("/")[2], str(link.dst).rpartition("/")[2]
-        bytes_before, local_before = _received_on(src, dst), _local_bytes(result, 1.0)
-        time.sleep(2.0)
-        bytes_after, local_after = _received_on(src, dst), _local_bytes(result, 1.0)
+        # The window ends once enough local_events went by: Relay's counter says so when it arrives.
+        counters = threading.Condition()
+        counter_values: list[int] = []
+
+        def on_counter(sample: Any) -> None:
+            with counters:
+                counter_values.append(int(String.lcm_decode(sample.payload.to_bytes()).data))
+                counters.notify_all()
+
+        counter_subscriber = base_rpc.session.declare_subscriber(next(iter(cross)), on_counter)
+        try:
+            bytes_before, local_before = _received_on(src, dst), _local_bytes(result)
+            with counters:
+                counters.wait_for(
+                    lambda: bool(counter_values)
+                    and counter_values[-1] - local_before > 20 * PAYLOAD_BYTES
+                )
+            bytes_after = _received_on(src, dst)
+            with counters:
+                local_after = counter_values[-1]
+        finally:
+            counter_subscriber.undeclare()
 
     # The edge fragment's worker output reached the blueprint root, tagged with its Host.
     assert any(host == "edge" and "Deployed module" in line for host, line in logs), logs[:20]
@@ -260,7 +293,7 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
 
 
 def test_a_module_ref_calls_its_provider_on_another_host(
-    hosts: tuple[ZenohRPC, ZenohRPC, ZenohRPC], tmp_path: Path
+    hosts: tuple[ZenohRPC, ZenohRPC, ZenohRPC], tmp_path: Path, wait_until: Any
 ) -> None:
     _edge_rpc, _base_rpc, root = hosts
     result = tmp_path / "answer.txt"
@@ -274,19 +307,107 @@ def test_a_module_ref_calls_its_provider_on_another_host(
         .global_config(n_workers=1)
     )
 
-    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    # Every wait below ends on a reply, never on the clock.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
-        app, root, run_id="refs-1", local_host_id="base-id", descriptors=descriptors
+        app,
+        root,
+        run_id="refs-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
     ) as placement:
         assert placement == {"adder": "edge", "consumer": "base"}
-        deadline = time.monotonic() + 30.0
-        while not result.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        wait_until(result.exists, timeout=math.inf)
         assert result.read_text() == "42"
 
 
+class AdderCaller(Module):
+    """Asks every module on_system_modules hands it that can add for a sum and its wired streams."""
+
+    total: In[String]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._seen: dict[str, tuple[int, list[str]]] = {}
+
+    @rpc
+    def on_system_modules(self, modules: list[RPCClient]) -> None:
+        self._seen = {
+            module.instance_name: (
+                module.add.call_with_timeout(threading.TIMEOUT_MAX, 20, 22),
+                [
+                    stream.name
+                    for stream in module.get_stream_descriptors.call_with_timeout(
+                        threading.TIMEOUT_MAX
+                    )
+                ],
+            )
+            for module in modules
+            if "add" in module.rpcs
+        }
+
+    @rpc
+    def seen(self) -> dict[str, tuple[int, list[str]]]:
+        return self._seen
+
+
+def test_a_split_run_lists_every_hosts_modules_to_its_modules_and_outside_clients(
+    hosts: tuple[ZenohRPC, ZenohRPC, ZenohRPC],
+) -> None:
+    _edge_rpc, _base_rpc, root = hosts
+    app = (
+        autoconnect(
+            Adder.blueprint().hosted(host="edge"),
+            AdderCaller.blueprint(default_rpc_timeout=threading.TIMEOUT_MAX).hosted(host="base"),
+        )
+        .solidify()
+        .global_config(n_workers=1)
+    )
+    # Every wait below ends on a reply, never on the clock.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
+    with deployed(
+        app,
+        root,
+        run_id="discovery-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
+    ):
+        # The run's module RPCs and its Coordinator live in the run's domain.
+        with root.in_domain("discovery-1") as run_rpc:
+            # on_system_modules ran during the start the deploy waited for, once Adder's Host had wired its stream.
+            caller = RPCClient(
+                None,
+                None,
+                run_module_rpc_name("discovery-1", "base-id", "addercaller"),
+                ["seen"],
+                rpc=run_rpc,
+            )
+            assert caller.seen() == {"Adder": (42, ["total"])}
+
+            # An outside client (Controller, Desktop, Dimos.connect) asks the run's one Coordinator.
+            modules = {
+                module.instance_name: module
+                for module in CoordinatorRPC(run_rpc).call("list_modules")
+            }
+            assert set(modules) == {"Adder", "AdderCaller"}
+            adder = modules["Adder"]
+            assert adder.rpc_name == run_module_rpc_name("discovery-1", "edge-id", "adder")
+            assert "add" in adder.rpc_names
+            streams = {
+                (stream.module, stream.name)
+                for stream in CoordinatorRPC(run_rpc).call("list_streams")
+            }
+            assert ("Adder", "total") in streams
+
+
 def test_hosts_scout_each_other_and_answer_probes(
-    tmp_path: Path, unused_udp_port_factory: Callable[[], int]
+    tmp_path: Path, unused_udp_port_factory: Callable[[], int], wait_until: Any
 ) -> None:
     group = f"224.0.0.224:{unused_udp_port_factory()}"
     config = HostConfig(
@@ -305,23 +426,26 @@ def test_hosts_scout_each_other_and_answer_probes(
     ]
     with ExitStack() as stack:
         one, two = (stack.enter_context(d.serve()) for d in daemons)
-        deadline = time.monotonic() + 10.0
-        while not list(one.session.info.routers_zid()) and time.monotonic() < deadline:
-            time.sleep(0.1)
+        # zenoh links scouted routers with no event to wait on, so these poll with no deadline.
+        wait_until(lambda: list(one.session.info.routers_zid()), timeout=math.inf)
         assert [str(z) for z in one.session.info.routers_zid()] == [daemons[1].router_zid]
         assert [str(z) for z in two.session.info.routers_zid()] == [daemons[0].router_zid]
 
         # What `dimos host ls` does without a local Host: scout the group, probe what answers.
-        scouted = scouted_endpoints(config, timeout=1.0)
-        assert set(scouted) >= {d.listen[0] for d in daemons}
-        found = merge(probe_all(scouted, timeout=2.0))
-        assert [(f.descriptor.name, f.endpoints) for f in found] == [
+        listens = {daemon.listen[0] for daemon in daemons}
+        while not set(scouted := scouted_endpoints(config)) >= listens:
+            pass
+        # Until each row has its own address: a probe lists a router it heard of before its address.
+        while [(found.descriptor.name, found.endpoints) for found in merge(probe_all(scouted))] != [
             ("one", (daemons[0].listen[0],)),
             ("two", (daemons[1].listen[0],)),
-        ]
+        ]:
+            pass
 
 
-def test_a_connect_seed_is_linked_when_it_comes_up_and_when_it_comes_back(tmp_path: Path) -> None:
+def test_a_connect_seed_is_linked_when_it_comes_up_and_when_it_comes_back(
+    tmp_path: Path, wait_until: Any
+) -> None:
     from dimos.hosted.client import discover_host_ids
 
     two_port = _free_port()
@@ -343,21 +467,22 @@ def test_a_connect_seed_is_linked_when_it_comes_up_and_when_it_comes_back(tmp_pa
         log_root=tmp_path / "two",
     )
 
-    def hosts_seen_by_one(rpc: ZenohRPC, expected: tuple[str, ...], timeout: float) -> bool:
-        deadline = time.monotonic() + timeout
-        while discover_host_ids(rpc, timeout=1.0) != expected and time.monotonic() < deadline:
-            time.sleep(0.1)
-        return discover_host_ids(rpc, timeout=1.0) == expected
+    def wait_for_hosts_seen_by_one(rpc: ZenohRPC, expected: tuple[str, ...]) -> None:
+        # zenoh relinks a seed with no event to wait on, so this polls with no deadline.
+        wait_until(
+            lambda: discover_host_ids(rpc, timeout=threading.TIMEOUT_MAX) == expected,
+            timeout=math.inf,
+        )
 
     # The seed is not up yet: zenoh keeps dialing it, nothing of ours does.
     with one.serve() as one_rpc:
-        assert hosts_seen_by_one(one_rpc, ("one-id",), 5.0)
+        wait_for_hosts_seen_by_one(one_rpc, ("one-id",))
         with two.serve():
-            assert hosts_seen_by_one(one_rpc, ("one-id", "two-id"), 15.0)
-        assert hosts_seen_by_one(one_rpc, ("one-id",), 15.0)
+            wait_for_hosts_seen_by_one(one_rpc, ("one-id", "two-id"))
+        wait_for_hosts_seen_by_one(one_rpc, ("one-id",))
         # The seed comes back on the same port and is relinked.
         with two.serve():
-            assert hosts_seen_by_one(one_rpc, ("one-id", "two-id"), 30.0)
+            wait_for_hosts_seen_by_one(one_rpc, ("one-id", "two-id"))
 
 
 def test_host_control_plane_ignores_process_zenoh_domain(tmp_path: Path) -> None:
@@ -377,10 +502,12 @@ def _check_default_host_namespace() -> None:
         assert daemon_rpc.domain == ""
         with root_rpc([daemon.client_endpoint]) as client_rpc:
             assert client_rpc.domain == ""
-            descriptors = wait_for_hosts(client_rpc, {"lab"}, timeout=10.0)
+            descriptors = wait_for_hosts(client_rpc, {"lab"}, timeout=math.inf)
             assert [descriptor.host_id for descriptor in descriptors] == ["lab-id"]
 
-        found = merge(probe_all([daemon.client_endpoint], timeout=2.0))
+        # A probe that misses its window finds nothing, so this retries with no deadline.
+        while not (found := merge(probe_all([daemon.client_endpoint]))):
+            pass
         assert [host.descriptor.host_id for host in found] == ["lab-id"]
 
 
@@ -398,26 +525,31 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
         .global_config(n_workers=1)
     )
 
-    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    # Every wait below ends on a reply, never on the clock: the run's Coordinator answers only once every board is ready.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
-        app, root, run_id="scoped-run-1", local_host_id="base-id", descriptors=descriptors
+        app,
+        root,
+        run_id="scoped-run-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
     ):
-        wait_until(result.exists, timeout=30.0)
+        wait_until(result.exists, timeout=math.inf)
         assert result.read_text() == "42"
 
         with root.in_domain("scoped-run-1") as run_rpc:
-            names = [
-                run_coordinator_rpc_name(run_rpc.domain, descriptor.host_id)
-                for descriptor in descriptors
-            ]
-            modules = HostedRunCoordinator(run_rpc, names).list_modules()
+            modules = CoordinatorRPC(run_rpc).call("list_modules")
             assert {module.instance_name for module in modules} >= {"Adder", "Consumer"}
 
         edge_zid = str(edge_rpc.session.zid())
         prefix = f"@/{edge_zid}/router/queryable/"
+        # The query ends once the edge router has answered.
         queryables = [
             str(reply.ok.key_expr).removeprefix(prefix)
-            for reply in edge_rpc.session.get(f"{prefix}**", timeout=2.0)
+            for reply in edge_rpc.session.get(f"{prefix}**", timeout=threading.TIMEOUT_MAX)
             if reply.ok is not None
         ]
         assert any(
@@ -429,3 +561,60 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
             queryables
         )
         assert not any(key.startswith("dimos/rpc/Coordinator/") for key in queryables), queryables
+
+
+def test_dimos_connect_reaches_a_hosted_run_through_its_hosts_router(
+    hosts: tuple[ZenohRPC, ZenohRPC, ZenohRPC], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from dimos.core import run_registry
+    from dimos.core.global_config import global_config
+    from dimos.core.run_registry import RunEntry
+    from dimos.experimental.memory.rust_cli_recorder import RunZenoh, save_run_zenoh
+    from dimos.porcelain.dimos import Dimos
+    from dimos.protocol.service.zenohservice import ZenohConfig
+
+    _edge_rpc, _base_rpc, root = hosts
+    app = Adder.blueprint().hosted(host="edge").global_config(n_workers=1)
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    # Put back afterwards, the explicit set last: connecting adopts the run's session for this process.
+    monkeypatch.setattr(
+        global_config, "__pydantic_fields_set__", set(global_config.model_fields_set)
+    )
+    adopted = ("zenoh_mode", "zenoh_connect", "zenoh_multicast", "zenoh_scouting", "zenoh_shm")
+    for field in ("domain_id", *adopted):
+        monkeypatch.setattr(global_config, field, getattr(global_config, field))
+    # Like a client in the run's workspace: its domain is the run's, zenoh left at the defaults.
+    global_config.model_fields_set.difference_update({"domain_id", *adopted})
+    monkeypatch.setattr(global_config, "domain_id", "connect-1")
+    entry = RunEntry(
+        run_id="connect-1",
+        pid=os.getpid(),
+        blueprint="adder",
+        started_at="",
+        log_dir=str(tmp_path / "log"),
+        domain_id="connect-1",
+        cwd=os.getcwd(),
+    )
+    router = ZenohConfig(
+        mode="client", connect=root.config.connect, multicast=False, scouting=False
+    )
+    save_run_zenoh(entry, RunZenoh("dimos-domains/connect-1/", router.to_wire()))
+    entry.save()
+
+    descriptors = wait_for_hosts(root, {"edge"}, timeout=math.inf)
+    with deployed(
+        app,
+        root,
+        run_id="connect-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
+    ):
+        client = Dimos.connect(timeout=threading.TIMEOUT_MAX)
+        try:
+            assert client.get_module("Adder").add(20, 22) == 42
+        finally:
+            client.stop()

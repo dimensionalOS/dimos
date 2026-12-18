@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from dataclasses import replace
+import math
 import multiprocessing
 from pathlib import Path
 import subprocess
@@ -24,14 +25,19 @@ import psutil
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.rpc_client import RPCClient
 from dimos.hosted.config import HostConfig
-from dimos.hosted.daemon import HostDaemon, _run_fragment, _terminate
+from dimos.hosted.coordinator import HostedModuleCoordinator, RunBoards, _streams_until_gone
+from dimos.hosted.daemon import HostDaemon, _run_boards, _run_fragment, _terminate
 from dimos.hosted.fragment import (
     HostFragment,
     PythonFragmentPayload,
     RemoteModuleReference,
 )
+from dimos.hosted.protocol import run_module_rpc_name
+from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import LOOPBACK_INTERFACE
 
 
@@ -369,6 +375,13 @@ def test_run_fragment_passes_remote_module_targets_to_coordinator(
 ) -> None:
     blueprint = RemoteConsumer.blueprint()
     rpc_name = "runs/run-1/hosts/host-a/modules/remoteprovider"
+    remote_provider = ModuleDescriptor(
+        class_name="RemoteProvider",
+        qualified_path=f"{__name__}.RemoteProvider",
+        rpc_names=list(RemoteProvider.rpcs),
+        rpc_name=rpc_name,
+        instance_name="remoteprovider",
+    )
     fragment = HostFragment.create(
         run_id="run-1",
         host_id="host-b",
@@ -385,6 +398,7 @@ def test_run_fragment_passes_remote_module_targets_to_coordinator(
                     rpc_name=rpc_name,
                 ),
             ),
+            remote_modules=(remote_provider,),
         ),
     )
     run = mocker.patch("dimos.hosted.daemon.run_coordinator")
@@ -542,6 +556,39 @@ def test_a_watch_tick_reaps_an_exited_fragment(host_setup: dict[str, Any]) -> No
     assert daemon.status(fragment.run_id).error == "Deployment process exited with code 3"
 
 
+def test_a_watch_tick_stops_an_elected_board_still_waiting_once_its_root_is_gone(
+    host_setup: dict[str, Any], mocker: MockerFixture
+) -> None:
+    daemon = host_setup["daemon"]
+    fragment = host_setup["fragment"]
+    waiting_on_the_run = threading.Event()
+    terminated = threading.Event()
+
+    def recv() -> tuple[bool | None, str | None]:
+        if not waiting_on_the_run.is_set():
+            waiting_on_the_run.set()
+            return (None, None)
+        terminated.wait()
+        raise EOFError
+
+    host_setup["ready"].recv.side_effect = recv
+    host_setup["process"].terminate.side_effect = terminated.set
+    host_setup["process"].is_alive.side_effect = lambda: not terminated.is_set()
+    statuses: list[Any] = []
+    starting = threading.Thread(target=lambda: statuses.append(daemon.start(fragment)))
+    starting.start()
+    waiting_on_the_run.wait()
+    mocker.patch.object(daemon, "_root_alive", return_value=False)
+
+    # Gone since forever, so the grace period has passed.
+    daemon._watch_tick({fragment.run_id: -math.inf})
+    starting.join()
+
+    assert terminated.is_set()
+    assert statuses[0].state == "absent"
+    assert daemon.describe().active_run_ids == ()
+
+
 def test_a_run_stops_once_its_root_is_gone_across_linked_routers(
     host_setup: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -670,3 +717,342 @@ def test_a_shutdown_during_a_start_in_flight_is_prompt_and_leaves_no_fragment(
     assert outcome["status"].state == "absent"
     root.stop()
     pool.close_all()
+
+
+def test_a_fragment_starts_its_discovery_only_once_the_other_host_is_wired() -> None:
+    wired: list[str] = []
+    with (
+        _run_boards("run-wired", "host-a", ("host-b",)) as host_a,
+        _run_boards("run-wired", "host-b", ("host-a",)) as host_b,
+    ):
+        assert host_a is not None and host_b is not None
+
+        def join_host_a() -> None:
+            host_a.join()
+            wired.append("host-a passed")
+
+        joiner = threading.Thread(target=join_host_a, daemon=True)
+        joiner.start()
+        wired.append("host-b wired")
+        host_b.join()
+        joiner.join()
+    assert wired == ["host-b wired", "host-a passed"]
+
+
+def test_a_stream_list_fetch_ends_when_its_board_leaves_the_run() -> None:
+    asked, release = threading.Event(), threading.Event()
+    board = ZenohRPC()
+    board.start()
+    # The fake board's module takes the question and never answers it.
+
+    def never_answer() -> None:
+        asked.set()
+        release.wait()
+
+    board.serve_rpc(
+        never_answer,
+        run_module_rpc_name("run-leave", "host-b", "silent") + "/get_stream_descriptors",
+    )
+    client = RPCClient(
+        None,
+        None,
+        run_module_rpc_name("run-leave", "host-b", "silent"),
+        ["get_stream_descriptors"],
+    )
+    client.rpc.rpc_timeouts["get_stream_descriptors"] = threading.TIMEOUT_MAX
+    found: list[list[Any]] = []
+    try:
+        with _run_boards("run-leave", "host-a", ("host-b",)) as host_a:
+            assert host_a is not None
+            host_b = RunBoards("run-leave", "host-b", ("host-a",))
+            joiner = threading.Thread(target=host_b.join, daemon=True)
+            joiner.start()
+            host_a.join()
+            joiner.join()
+            fetch = threading.Thread(
+                target=lambda: found.append(_streams_until_gone(host_a, client, "host-b")),
+                daemon=True,
+            )
+            fetch.start()
+            asked.wait()
+            host_b.close()
+            fetch.join()
+    finally:
+        release.set()
+        client.stop_rpc_client()
+        board.stop()
+    assert found == [[]]
+
+
+def test_closing_one_board_leaves_the_other_boards_session_open() -> None:
+    left = threading.Event()
+    with _run_boards("run-close", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        host_b = RunBoards("run-close", "host-b", ("host-a",))
+        joiner = threading.Thread(target=host_b.join, daemon=True)
+        joiner.start()
+        host_a.join()
+        joiner.join()
+        host_a.when_gone("host-b", left.set)
+        host_b.close()
+        left.wait()
+        # Raises if host-b's close took the shared session down with it.
+        host_a.mark_ready()
+
+
+def test_a_board_that_left_the_run_drops_out_of_list_modules() -> None:
+    left = threading.Event()
+    remote_adder = ModuleDescriptor(
+        class_name="Adder",
+        qualified_path=f"{__name__}.Adder",
+        rpc_names=["add"],
+        rpc_name=run_module_rpc_name("run-list", "host-b", "adder"),
+        instance_name="Adder",
+    )
+    with _run_boards("run-list", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        host_b = RunBoards("run-list", "host-b", ("host-a",))
+        joiner = threading.Thread(target=host_b.join, daemon=True)
+        joiner.start()
+        host_a.join()
+        joiner.join()
+        coordinator = HostedModuleCoordinator.for_fragment([remote_adder], host_a)()
+        assert [module.instance_name for module in coordinator.list_modules()] == ["Adder"]
+        host_a.when_gone("host-b", left.set)
+        host_b.close()
+        left.wait()
+        assert coordinator.list_modules() == []
+
+
+def test_the_run_coordinator_is_served_only_once_every_other_board_is_ready() -> None:
+    order: list[str] = []
+    served = threading.Event()
+    with (
+        _run_boards("run-ready", "host-a", ("host-b",)) as host_a,
+        _run_boards("run-ready", "host-b", ("host-a",)) as host_b,
+    ):
+        assert host_a is not None and host_b is not None
+        joiner = threading.Thread(target=host_a.join, daemon=True)
+        joiner.start()
+        host_b.join()
+        joiner.join()
+        host_a.mark_ready()
+
+        def serve() -> None:
+            order.append("served")
+            served.set()
+
+        host_a.when_all_ready(serve)
+        order.append("host-b ready")
+        host_b.mark_ready()
+        served.wait()
+    assert order == ["host-b ready", "served"]
+
+
+def test_serve_run_returns_only_once_the_run_coordinator_is_served(mocker: MockerFixture) -> None:
+    order: list[str] = []
+    mocker.patch(
+        "dimos.hosted.coordinator._serve_run_coordinator",
+        side_effect=lambda _coordinator: order.append("served"),
+    )
+    with (
+        _run_boards("run-serve", "host-a", ("host-b",)) as host_a,
+        _run_boards("run-serve", "host-b", ("host-a",)) as host_b,
+    ):
+        assert host_a is not None and host_b is not None
+        joiner = threading.Thread(target=host_a.join, daemon=True)
+        joiner.start()
+        host_b.join()
+        joiner.join()
+        coordinator = HostedModuleCoordinator.for_fragment((), host_a)()
+
+        def serve_and_report() -> None:
+            coordinator.serve_run()
+            order.append("startup reported")
+
+        serving = threading.Thread(target=serve_and_report, daemon=True)
+        serving.start()
+        order.append("host-b ready")
+        host_b.mark_ready()
+        serving.join()
+    assert order == ["host-b ready", "served", "startup reported"]
+
+
+def test_a_shutdown_while_waiting_for_other_boards_serves_nothing(mocker: MockerFixture) -> None:
+    serve = mocker.patch("dimos.hosted.coordinator._serve_run_coordinator")
+    with _run_boards("run-quit", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        host_b = RunBoards("run-quit", "host-b", ("host-a",))
+        joiner = threading.Thread(target=host_b.join, daemon=True)
+        joiner.start()
+        host_a.join()
+        joiner.join()
+        coordinator = HostedModuleCoordinator.for_fragment((), host_a)()
+        outcome: list[str | None] = []
+        serving = threading.Thread(
+            target=lambda: outcome.append(coordinator.serve_run()), daemon=True
+        )
+        serving.start()
+        coordinator.shutdown()
+        serving.join()
+        host_b.close()
+    # Reported as a failed start, never as started.
+    assert outcome == ["Stopped before every board was ready"]
+    serve.assert_not_called()
+
+
+def test_stopping_withdraws_the_run_coordinator_before_the_workers(mocker: MockerFixture) -> None:
+    order: list[str] = []
+    service = mocker.MagicMock()
+    service.stop.side_effect = lambda: order.append("run coordinator withdrawn")
+    mocker.patch("dimos.hosted.coordinator._serve_run_coordinator", return_value=service)
+    mocker.patch(
+        "dimos.core.coordination.module_coordinator.ModuleCoordinator.stop",
+        side_effect=lambda: order.append("workers stopped"),
+    )
+    coordinator = HostedModuleCoordinator.for_fragment((), None)()
+    coordinator.serve_run()
+    coordinator.stop()
+    assert order == ["run coordinator withdrawn", "workers stopped"]
+
+
+def test_the_elected_boards_start_waits_past_its_own_startup_for_the_runs_result(
+    host_setup: dict[str, Any],
+) -> None:
+    ready = host_setup["ready"]
+    ready.recv.side_effect = [(None, None), (False, "A board left the run before it was ready")]
+
+    status = host_setup["daemon"].start(host_setup["fragment"])
+
+    assert status.state == "failed"
+    assert status.error == "A board left the run before it was ready"
+    # Only its own startup is under the Host's limit.
+    ready.poll.assert_called_once()
+
+
+def test_the_elected_board_reports_started_first_and_the_run_once_served(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    fragment = HostFragment.create(
+        run_id="run-1",
+        host_id="host-1",
+        revision="revision-1",
+        payload=PythonFragmentPayload(blueprint=DaemonModule.blueprint(), serves_coordinator=True),
+    )
+    run = mocker.patch("dimos.hosted.daemon.run_coordinator")
+    mocker.patch("dimos.hosted.daemon.set_run_log_dir")
+    sent: list[Any] = []
+    reported = threading.Event()
+
+    def send(message: Any) -> None:
+        sent.append(message)
+        if len(sent) == 2:
+            reported.set()
+
+    others_ready = threading.Event()
+
+    def serve_run() -> str:
+        others_ready.wait()
+        return "Stopped before every board was ready"
+
+    ready = mocker.MagicMock()
+    ready.send.side_effect = send
+    coordinator = mocker.MagicMock(spec=HostedModuleCoordinator)
+    coordinator.serve_run.side_effect = serve_run
+    _run_fragment(fragment, tmp_path, ready)
+
+    # Returns while the other boards are still getting ready, so recording starts now.
+    run.call_args.kwargs["on_ready"](coordinator)
+    assert sent == [(None, None)]
+    others_ready.set()
+    reported.wait()
+
+    assert sent == [(None, None), (False, "Stopped before every board was ready")]
+
+
+def test_the_elected_board_reports_a_run_it_failed_to_serve(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    fragment = HostFragment.create(
+        run_id="run-1",
+        host_id="host-1",
+        revision="revision-1",
+        payload=PythonFragmentPayload(blueprint=DaemonModule.blueprint(), serves_coordinator=True),
+    )
+    run = mocker.patch("dimos.hosted.daemon.run_coordinator")
+    mocker.patch("dimos.hosted.daemon.set_run_log_dir")
+    sent: list[Any] = []
+    reported = threading.Event()
+
+    def send(message: Any) -> None:
+        sent.append(message)
+        if len(sent) == 2:
+            reported.set()
+
+    ready = mocker.MagicMock()
+    ready.send.side_effect = send
+    coordinator = mocker.MagicMock(spec=HostedModuleCoordinator)
+    coordinator.serve_run.side_effect = RuntimeError("no router")
+    _run_fragment(fragment, tmp_path, ready)
+
+    run.call_args.kwargs["on_ready"](coordinator)
+    reported.wait()
+
+    assert sent == [(None, None), (False, "Serving the run's Coordinator failed: no router")]
+
+
+def test_with_coordinator_rpc_off_serve_run_does_not_wait_for_the_other_boards(
+    mocker: MockerFixture,
+) -> None:
+    from dimos.core.global_config import global_config
+
+    mocker.patch.object(global_config, "serve_coordinator_rpc", False)
+    host_b = RunBoards("run-off", "host-b", ("host-a",))
+    with _run_boards("run-off", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        try:
+            joiner = threading.Thread(target=host_b.join, daemon=True)
+            joiner.start()
+            host_a.join()
+            joiner.join()
+            coordinator = HostedModuleCoordinator.for_fragment((), host_a)()
+            # host-b never says it is ready.
+            assert coordinator.serve_run() is None
+        finally:
+            host_b.close()
+
+
+def test_a_board_leaving_before_it_is_ready_ends_the_wait_with_an_error(
+    mocker: MockerFixture,
+) -> None:
+    serve = mocker.patch("dimos.hosted.coordinator._serve_run_coordinator")
+    host_b = RunBoards("run-gone", "host-b", ("host-a",))
+    with _run_boards("run-gone", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        joiner = threading.Thread(target=host_b.join, daemon=True)
+        joiner.start()
+        host_a.join()
+        joiner.join()
+        coordinator = HostedModuleCoordinator.for_fragment((), host_a)()
+        outcome: list[str | None] = []
+        serving = threading.Thread(
+            target=lambda: outcome.append(coordinator.serve_run()), daemon=True
+        )
+        serving.start()
+        host_b.close()
+        serving.join()
+    assert outcome == ["A board left the run before it was ready"]
+    serve.assert_not_called()
+
+
+def test_the_runs_coordinator_offers_listings_only(mocker: MockerFixture) -> None:
+    from dimos.hosted.coordinator import _serve_run_coordinator
+
+    serve = mocker.patch("dimos.hosted.coordinator.CoordinatorRPC.serve")
+    coordinator = HostedModuleCoordinator.for_fragment((), None)()
+
+    _serve_run_coordinator(coordinator)
+
+    (served,) = serve.call_args.args
+    assert set(served.rpcs) == {"ping", "list_modules", "list_streams"}
+    assert served.ping() == "pong"
