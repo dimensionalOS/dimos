@@ -63,6 +63,25 @@ from experimental.gateway.introspect import (
 from experimental.gateway.launches import module_flags
 
 
+def test_a_failed_import_names_the_dimos_package_or_the_library(
+    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # dimos-models is installed here. Make it look as in an install without the extra.
+    mocker.patch("dimos.core.packages.installed_version", return_value=None)
+    mocker.patch("dimos.core.packages.find_spec", return_value=None)
+    models = ModuleNotFoundError("No module named 'dimos.models'", name="dimos.models.vl.create")
+    assert introspect.missing_module(models) == "dimos-models"
+
+    failed_load = RuntimeError("the blueprint did not load")
+    failed_load.__cause__ = ModuleNotFoundError("No module named 'xarm'", name="xarm.wrapper")
+    assert introspect.missing_module(failed_load) == "xarm"
+    assert introspect.missing_module(ValueError("no import failed")) is None
+
+    # A checkout from before the packages has no map of them.
+    monkeypatch.setitem(sys.modules, "dimos.core.packages", None)
+    assert introspect.missing_module(models) == "dimos"
+
+
 def test_spec_topic_reads_lcm_and_zenoh_specs() -> None:
     assert spec_topic(LCMTransport.spec("/cmd_vel", Twist)) == "/cmd_vel"
     assert (
