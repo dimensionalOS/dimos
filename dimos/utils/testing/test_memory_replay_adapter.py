@@ -49,6 +49,12 @@ def test_find_closest_seek_uses_earliest_source_timestamp(replay: MemoryReplayAd
     assert replay.find_closest_seek(0.005) == 0
 
 
+def test_find_closest_returns_the_nearest_frame_not_the_first_recorded(
+    replay: MemoryReplayAdapter[int],
+) -> None:
+    assert replay.find_closest(10.011, tolerance=0.05) == 2
+
+
 def test_replay_does_not_change_the_recording(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
