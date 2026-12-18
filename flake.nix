@@ -207,7 +207,7 @@
           sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;
         };
-        # the `unitree` extra minus its `base` (perception, rerun), small enough for the browser
+        # the `unitree` extra minus its `base` (perception, rerun, speech to text), small enough for the browser
         go2Spec = { dimos = [ "sim" "cpu" "mapping" ]; unitree-webrtc-connect = [ ]; };
 
         # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each data archive is its own store path

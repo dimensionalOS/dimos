@@ -145,7 +145,7 @@ that move.
 | `dimos-orchestration` | `orchestration`: the `Orchestrator` module and the engine that runs a workflow file | None | cel-expr-python |
 | `dimos-simulation` | `simulation` without the Habitat blueprints, the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
 | `dimos-manipulation` | `manipulation`, the IK tasks and the teleop coordinator of `control`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser, pink |
-| `dimos-agents` | `agents`, `stream` | web | langchain, openai, faster-whisper |
+| `dimos-agents` | `agents`, `stream` | web | langchain, openai, faster-whisper (extra `whisper`) |
 | `dimos-teleop` | `teleop` | control | fastapi, pygame |
 | `dimos-imitation` | `imitation` | control, manipulation | h5py |
 | `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation with its extra `pgo`, perception, simulation | Unitree SDKs |
@@ -326,8 +326,10 @@ machine does not disturb it.
    `dimos.protocol.pubsub.impl.ddspubsub cyclonedds`. A listed module that imports fails
    the check too, so the list stays true. A library that only the system has, as `gi`
    often is, counts as missing.
-5. No install holds a model library or a robot SDK, and only the one of
-   `dimos-visualization` holds the viewer.
+5. No install holds a model library, a robot SDK or a build of ONNX Runtime, and only the
+   one of `dimos-visualization` holds the viewer. `onnxruntime` and `onnxruntime-gpu` install
+   the same files, so a package offers what needs one as an extra, such as
+   `dimos-agents[whisper]`.
 6. It runs the smoke test of the package with the Python of that environment. The test is
    the file `smoke.py` next to the `pyproject.toml`, such as
    [`packages/dimos-core/python/smoke.py`](/packages/dimos-core/python/smoke.py). Every

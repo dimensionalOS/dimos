@@ -27,7 +27,6 @@ dependencies = [
     "av>=16.1", # the audio of a browser (stream/audio/decode.py)
     "click", # the arguments that dimos agent passes on. typer brings it and sets its range
     "fastapi>=0.115.6", # McpServer
-    "faster-whisper>=1.0.0", # speech to text (stream/audio/stt/node_whisper.py)
     "httpx>=0.28", # the trace of the requests to a model (agents/llm_trace.py)
     "langchain>=1.2.11,<2",
     "langchain-core",
@@ -56,6 +55,14 @@ dependencies = [
     "typer",
     "typing_extensions",
     "uvicorn",
+]
+
+[project.optional-dependencies]
+whisper = [
+    # Speech to text, for VoiceInput (stream/audio/stt/node_whisper.py). Not a requirement:
+    # it requires onnxruntime, which installs the same files as onnxruntime-gpu, and the
+    # application picks one of the two.
+    "faster-whisper>=1.0.0",
 ]
 
 # dimos-agents is the command that an MCP client runs: `uvx dimos-agents run mcp-server`.
