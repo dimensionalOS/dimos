@@ -511,10 +511,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
       - name: Install system dependencies
-        # open3d links libEGL.so.1.
+        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1
+          sudo apt-get install -y --no-install-recommends libegl1 libportaudio2
       - name: Cache pip's downloads
         # Core's dependencies are 2 GB installed.
         uses: actions/cache@v6.1.0
@@ -591,10 +591,10 @@ jobs:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Install system dependencies
-        # open3d links libEGL.so.1.
+        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1
+          sudo apt-get install -y --no-install-recommends libegl1 libportaudio2
       - name: Install the package
         # `tests` is a default group of the workspace, so this includes the `tests` group of
         # the package when it has one.
