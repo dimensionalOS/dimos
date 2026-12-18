@@ -279,10 +279,12 @@ project, which holds everything that has not moved yet. It carries the classifie
   The build needs a C++ compiler. A checkout from before the package existed still has the
   extension in `dimos/navigation/go2/replanning_a_star/`, as a file that git ignores. Delete
   it: a Python that starts in the repository root takes that copy first.
-- The root requires every member but `dimos-visualization`, which is optional for every
-  package (rule 9). It comes with the extra `visualization` of the root, which the extra
-  `base` and the `tests` group include. Without it a robot runs headless, and Rerun opens
-  no port.
+- The root requires every member but two. `dimos-visualization` is optional for every
+  package (rule 9). It comes with the extra `visualization` of the root. Without it a robot
+  runs headless, and Rerun opens no port. `dimos-models` comes with the extra `perception`.
+  Without it an install holds no PyTorch, which is 7 GB with its CUDA libraries on Linux
+  x86_64 and does not build in the Nix packages `go2` and `sim`. The extra `base` and the
+  `tests` group include both.
 - Every member has the version of the root, and a member that requires another pins it
   exactly, as in `dimos-core==0.1.0`. A test checks both.
 - Only the root `pyproject.toml` configures pytest, mypy, ruff and coverage.
