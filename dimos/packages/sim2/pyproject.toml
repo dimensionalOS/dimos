@@ -22,6 +22,7 @@ include = ["dimos.packages.sim2", "dimos.packages.sim2.protocols*", "dimos.packa
 [tool.setuptools.package-data]
 "dimos.packages.sim2.protocols" = ["schema/*"]
 "dimos.packages.sim2.messages.world_msgs" = ["*.lcm"]
+"dimos.packages.sim2.environments.dimpi5_walk" = ["*.usda"]
 "dimos.packages.sim2.environments.dimsim_room" = ["*.usda"]
 "dimos.packages.sim2.environments.logistics" = ["*.usda"]
 

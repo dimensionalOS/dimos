@@ -33,9 +33,9 @@ OFFICE_555 = Environment(
     LfsPath("9c3b99a59493ea0053b4963bef2f62a2/office_555_usd/scene.usda"), "office_555/spawns/main"
 )
 
-# A 60 m stretch of a street walked with a Livox Mid-360 (dimpi5's lite_recorder, 2026-12-18), its Point-LIO map as 0.2 m boxes: spawn points `robot` at the walk's start and `walker_0`..`walker_3` along it, each with room for a person.
+# A 60 m stretch of a street walked with a Livox Mid-360 (dimpi5's lite_recorder, 2026-12-18), its Point-LIO map as boxes (in Git LFS): spawn points `robot` at the walk's start and `walker_0`..`walker_3` along it, each with room for a person.
 DIMPI5_WALK = Environment(
-    LfsPath("dimpi5_walk/scene.usda"),
+    _FILES / "dimpi5_walk" / "scene.usda",
     "dimpi5_walk/spawns/robot",
     *(f"dimpi5_walk/spawns/walker_{n}" for n in range(4)),
 )

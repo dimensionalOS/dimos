@@ -37,3 +37,5 @@ misc/DimSim/public/sims/*.json filter=lfs diff=lfs merge=lfs -text
 misc/DimSim/public/embodiment/*.glb filter=lfs diff=lfs merge=lfs -text
 misc/DimSim/scenes/**/*.glb filter=lfs diff=lfs merge=lfs -text
 misc/DimSim/scenes/**/*.gltf filter=lfs diff=lfs merge=lfs -text
+# The dimpi5 walk's map: 14 MB of boxes, too big for plain git.
+dimos/packages/sim2/environments/dimpi5_walk/*.usda filter=lfs diff=lfs merge=lfs -text
