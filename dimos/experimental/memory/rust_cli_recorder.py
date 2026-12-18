@@ -72,10 +72,6 @@ class RecorderConfig(BaseModel):
         default=0,
         description="zstd worker threads; 0 compresses on the writer thread, so the recorder never takes a CPU per core",
     )
-    max_recorded_bytes: int | None = Field(
-        default=None,
-        description="Payload bytes after which the recorder finishes its file; None records until stopped",
-    )
     log_level: str = Field(
         default="info", description="Rust log level of the recorder's log, unless RUST_LOG is set"
     )

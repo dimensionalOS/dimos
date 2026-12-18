@@ -76,8 +76,7 @@ It holds at most 512 MiB of messages between zenoh and the file. Past that it
 drops messages and counts the drops per stream, so it never slows the run. Its
 log is `logs/<run-id>/recorder-memory.log`, with a warning when it drops and a
 health line every minute (memory, messages written and dropped per stream, lag
-and file size). With `max_recorded_bytes` set, it finishes the file once it has
-taken that many bytes of messages. These limits and periods are fields of `RecorderConfig` in
+and file size). These limits and periods are fields of `RecorderConfig` in
 `dimos/experimental/memory/rust_cli_recorder.py`.
 
 ### Recording a running instance

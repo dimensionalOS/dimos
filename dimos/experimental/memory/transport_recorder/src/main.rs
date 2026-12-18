@@ -55,8 +55,6 @@ struct Config {
     chunk_bytes: u64,
     zstd_level: u32,
     compression_threads: u32,
-    /// The most payload bytes the file takes before the recorder finishes it. None records until stopped.
-    max_recorded_bytes: Option<u64>,
     /// How often it checks whether the watched process is still there.
     watch_period_s: f64,
     /// How often it logs its health.
@@ -149,7 +147,6 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         chunk_bytes: config.chunk_bytes,
         zstd_level: config.zstd_level,
         compression_threads: config.compression_threads,
-        max_recorded_bytes: config.max_recorded_bytes,
     };
     let drop_warning_period = Duration::from_secs_f64(config.drop_warning_period_s);
     let _lock = hold_lock(&config.lock)?;
@@ -157,7 +154,7 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         &config.output,
         options,
     )?)));
-    let stopped_taking = Arc::new(Notify::new());
+    let writer_failed = Arc::new(Notify::new());
     // Before the ready line, which says that a signal now finishes the file.
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut sigint = signal(SignalKind::interrupt())?;
@@ -165,13 +162,12 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
     let session = open_session(&config.session).await?;
     let key_expr = format!("{}**", config.key_prefix);
     let subscriber = {
-        let (recording, stopped_taking) = (Arc::clone(&recording), Arc::clone(&stopped_taking));
+        let (recording, writer_failed) = (Arc::clone(&recording), Arc::clone(&writer_failed));
         session
             .declare_subscriber(&key_expr)
             .callback(move |sample| {
-                if let Err(error) = record(&recording, &sample, &selection, drop_warning_period) {
-                    warn_throttled!(drop_warning_period, %error, "the recorder takes no more messages");
-                    stopped_taking.notify_one();
+                if record(&recording, &sample, &selection, drop_warning_period).is_err() {
+                    writer_failed.notify_one();
                 }
             })
             .await?
@@ -192,7 +188,7 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         _ = sigterm.recv() => "SIGTERM",
         _ = sigint.recv() => "SIGINT",
         () = exited(config.watch_pid, Duration::from_secs_f64(config.watch_period_s)) => "the watched process exited",
-        () = stopped_taking.notified() => "the writer stopped or the file took its most bytes",
+        () = writer_failed.notified() => "the writer stopped",
     };
     write_state(&config.state, "finishing")?;
     info!(reason, "finishing the recording");
@@ -243,7 +239,7 @@ fn write_state(path: &Path, state: &str) -> io::Result<()> {
     fs::rename(&written, path)
 }
 
-/// Hand one sample to the recorder. An error when the recorder takes no more messages.
+/// Hand one sample to the recorder. An error when the recorder's writer has stopped.
 fn record(
     recording: &Recording,
     sample: &Sample,
