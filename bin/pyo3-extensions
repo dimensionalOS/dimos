@@ -27,8 +27,8 @@ else:
     import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
-PACKAGE_DIRS = ["dimos", ":(glob)packages/*/python/dimos/**"]
+# The folders whose files are imported as dimos.*, as in packages/app/python/dimos/codebase_checks/sources.py.
+PACKAGE_DIRS = [":(glob)packages/*/python/dimos/**"]
 
 
 def _tracked(pattern: str) -> list[str]:

@@ -20,8 +20,14 @@ import pytest
 
 from dimos.codebase_checks import package_boundaries
 from dimos.codebase_checks.import_paths import module_name
-from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, misplaced, shared
-from dimos.codebase_checks.sources import python_files
+from dimos.codebase_checks.package_boundaries import (
+    WHITELIST,
+    crossings,
+    left_behind,
+    misplaced,
+    shared,
+)
+from dimos.codebase_checks.sources import old_place_files, python_files
 from dimos.core import packages
 from dimos.core.packages import owner
 
@@ -209,24 +215,14 @@ def test_shared(make_files: MakeFiles) -> None:
     "files, expected",
     [
         pytest.param(
-            ["packages/core/python/dimos/core/module.py", "dimos/core/new.py"],
-            ["dimos/core/new.py: move it to packages/core/python/dimos/core/new.py"],
-            id="a new file in the old place of moved code",
-        ),
-        pytest.param(
-            ["packages/core/python/dimos/core/module.py", "dimos/core/sub/new.py"],
-            ["dimos/core/sub/new.py: move it to packages/core/python/dimos/core/sub/new.py"],
-            id="a new folder in the old place of moved code",
-        ),
-        pytest.param(
-            ["packages/core/python/dimos/core/module.py", "dimos/mapping/models/grid.py"],
+            ["packages/core/python/dimos/core/module.py"],
             [],
-            id="a line of the map that has not moved yet",
+            id="a file in its package",
         ),
         pytest.param(
-            ["packages/core/python/dimos/core/module.py", "dimos/mapping/voxels.py"],
+            ["packages/core/python/dimos/mapping/models/grid.py"],
             [],
-            id="a package without a member",
+            id="a file that the map takes out of its folder",
         ),
         pytest.param(
             ["packages/core/python/dimos/mapping/voxels.py"],
@@ -240,18 +236,38 @@ def test_misplaced(
 ) -> None:
     monkeypatch.setattr(packages, "MODULE_OWNERS", OWNERS)
     # A member's files are imported from the path below packages/<package>/python.
-    sources = [
-        (
-            tmp_path / file,
-            Path(*Path(file).parts[3:]) if file.startswith("packages/") else Path(file),
-        )
-        for file in files
-    ]
+    sources = [(tmp_path / file, Path(*Path(file).parts[3:])) for file in files]
     assert misplaced(sources, tmp_path) == expected
 
 
+@pytest.mark.parametrize(
+    "file, expected",
+    [
+        pytest.param(
+            "dimos/core/sub/new.py",
+            "dimos/core/sub/new.py: move it to packages/core/python/dimos/core/sub/new.py",
+            id="a Python file",
+        ),
+        pytest.param(
+            "dimos/mapping/models/grid.yaml",
+            "dimos/mapping/models/grid.yaml: move it to "
+            "packages/core/python/dimos/mapping/models/grid.yaml",
+            id="a data file",
+        ),
+        pytest.param(
+            "dimos/lights/blink.py",
+            "dimos/lights/blink.py: move it to a package",
+            id="a folder that no package owns",
+        ),
+    ],
+)
+def test_left_behind(file: str, expected: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(packages, "MODULE_OWNERS", OWNERS)
+    assert left_behind([Path(file)]) == [expected]
+
+
 def test_files_sit_in_their_package() -> None:
-    errors = misplaced(python_files())
+    errors = misplaced(python_files()) + left_behind(old_place_files())
     assert not errors, "\n".join(["", *errors, "See docs/development/packages.md."])
 
 
