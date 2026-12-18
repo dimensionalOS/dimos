@@ -15,6 +15,8 @@ needs `dimos-core` and `dimos-web`.
   an MCP client can start the server with `uvx dimos-agents run mcp-server`.
 - A skill that wraps another package names it when that package is missing, such as
   `dimos-models` for the navigation skills.
+- `SpeakSkill` plays through sounddevice. On Linux that needs the PortAudio library of the
+  system, `libportaudio2` on Ubuntu.
 - The on-robot agent behind `dimos agent` is a Node program. It runs from a checkout of the
   repository, and a wheel does not hold it.
 
