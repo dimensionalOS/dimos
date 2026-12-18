@@ -274,10 +274,10 @@ project, which holds everything that has not moved yet. It carries the classifie
   pulling a change that adds a member.
 - `dimos-astar` is installed as a wheel, because it is compiled: `uv sync` builds the
   extension and puts it into the environment, not into the source folder. It builds again
-  when the C++ file, the `setup.py` or the `pyproject.toml` of the package changes. The build
-  needs a C++ compiler. A checkout from before the package existed still has the extension
-  in `dimos/navigation/go2/replanning_a_star/`, as a file that git ignores. Delete it: a
-  Python that starts in the repository root takes that copy first.
+  when the C++ file, its stub, the `setup.py` or the `pyproject.toml` of the package changes.
+  The build needs a C++ compiler. A checkout from before the package existed still has the
+  extension in `dimos/navigation/go2/replanning_a_star/`, as a file that git ignores. Delete
+  it: a Python that starts in the repository root takes that copy first.
 - The root requires every member but `dimos-visualization`, which is optional for every
   package (rule 9). It comes with the extra `visualization` of the root, which the extra
   `base` and the `tests` group include. Without it a robot runs headless, and Rerun opens
