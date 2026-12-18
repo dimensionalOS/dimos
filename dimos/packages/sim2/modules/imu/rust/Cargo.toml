@@ -1,0 +1,49 @@
+[package]
+name = "dimos-sim2-imu"
+version = "0.1.0"
+edition = "2021"
+description = "A simulated IMU without a world of its own: it mirrors the body it rides from the world's frames and reads it at its rate"
+license = "Apache-2.0"
+
+[lib]
+name = "sim2_imu"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sim2_imu"
+path = "src/bin/sim2_imu.rs"
+
+[[bin]]
+name = "sim2_imu_angles"
+path = "src/bin/sim2_imu_angles.rs"
+
+[package.metadata.dimos.module.sim2_imu]
+path = "sim2_imu::module::SimImu"
+python = "dimos.packages.sim2.modules.imu.module:SimImu"
+
+[package.metadata.dimos.module.sim2_imu.inputs]
+world_observations = "world_msgs.WorldObservations"
+
+[package.metadata.dimos.module.sim2_imu.outputs]
+imu = "sensor_msgs.Imu"
+
+[package.metadata.dimos.module.sim2_imu_angles]
+path = "sim2_imu::module::SimImuAngles"
+python = "dimos.packages.sim2.modules.imu.module:SimImuAngles"
+
+[package.metadata.dimos.module.sim2_imu_angles.inputs]
+world_observations = "world_msgs.WorldObservations"
+
+[package.metadata.dimos.module.sim2_imu_angles.outputs]
+imu = "sensor_msgs.Imu"
+imu_rpy = "geometry_msgs.Vector3"
+
+[dependencies]
+ciborium = "0.2"
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+dimos-sim2 = { version = "=0.1.0", path = "../../.." }
+serde = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }

@@ -1,0 +1,61 @@
+[package]
+name = "dimos-sim2-camera"
+version = "0.1.0"
+edition = "2021"
+description = "sim2's simulated cameras as native modules: the world's USD drawn with wgpu (shadowed, textured, tone mapped) at a mount the world's observations pose, no MuJoCo of their own"
+license = "Apache-2.0"
+
+[lib]
+name = "sim2_camera"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sim2_camera"
+path = "src/bin/sim2_camera.rs"
+
+[[bin]]
+name = "sim2_h264_camera"
+path = "src/bin/sim2_h264_camera.rs"
+
+[package.metadata.dimos.module.sim2_camera]
+path = "sim2_camera::color::SimCamera"
+python = "dimos.packages.sim2.modules.camera.module:SimCamera"
+
+[package.metadata.dimos.module.sim2_camera.inputs]
+world_observations = "world_msgs.WorldObservations"
+
+[package.metadata.dimos.module.sim2_camera.outputs]
+color_image = "sensor_msgs.Image"
+camera_info = "sensor_msgs.CameraInfo"
+
+[package.metadata.dimos.module.sim2_h264_camera]
+path = "sim2_camera::h264::H264CameraSim"
+python = "dimos.packages.sim2.modules.camera.h264:H264CameraSim"
+
+[package.metadata.dimos.module.sim2_h264_camera.inputs]
+world_observations = "world_msgs.WorldObservations"
+
+[package.metadata.dimos.module.sim2_h264_camera.outputs]
+video = "foxglove_msgs.CompressedVideo"
+camera_info = "sensor_msgs.CameraInfo"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+ciborium = "0.2"
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+dimos-sim2-livox = { version = "=0.1.0", path = "../../livox/rust" }
+dimos-sim2 = { version = "=0.1.0", path = "../../.." }
+glam = "0.30"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+openh264 = "0.9"
+openusd = { workspace = true }
+openusd-schemas = { workspace = true, features = ["geom", "lux", "shade"] }
+pollster = "0.4"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+wgpu = "25"
+zip = { version = "9", default-features = false, features = ["deflate"] }
