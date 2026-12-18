@@ -33,7 +33,7 @@ in that pane; until then the wrist cameras log and retry.
 
   ```bash
   uv sync --python /usr/bin/python3.10 --python-preference only-system \
-          --no-default-groups --extra base --extra manipulation --extra cpu
+          --no-default-groups --extra base --extra cpu
   uv pip install python-socketio         # runtime dep of the viewer, only declared in the lint group
   ```
 
