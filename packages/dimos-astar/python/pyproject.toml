@@ -1,0 +1,56 @@
+[build-system]
+requires = [
+    "setuptools>=77.0.3",
+    "pybind11>=2.12",
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dimos-astar"
+version = "0.1.0"
+description = "The A* search of DimOS navigation, compiled from C++"
+readme = "README.md"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+authors = [
+    {name = "Dimensional Team", email = "build@dimensionalOS.com"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: C++",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
+dependencies = [
+    "numpy>=1.26.4", # the grid that the search takes. The range of dimos-core
+]
+
+[project.urls]
+Homepage = "https://dimensional.org"
+Documentation = "https://docs.dimensional.org/"
+Repository = "https://github.com/dimensionalOS/dimos"
+Issues = "https://github.com/dimensionalOS/dimos/issues"
+
+[tool.setuptools]
+# The folder holds no Python file. It is named here for the stub of the extension, which
+# setup.py builds.
+packages = ["dimos.navigation.go2.replanning_a_star"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"dimos.navigation.go2.replanning_a_star" = ["*.pyi"]
+
+[tool.uv]
+# The workspace installs this member as a wheel, not in editable mode (the sources of the
+# root pyproject.toml). uv builds the wheel again when one of these files changes.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "dimos/**/*.cpp" },
+]
+
+[tool.deptry.per_rule_ignores]
+# No Python file imports NumPy here. The extension takes its arrays.
+DEP002 = ["numpy"]

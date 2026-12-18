@@ -94,6 +94,7 @@ MODULE_OWNERS = {
     "dimos.navigation.bench.test_runner": "dimos-unitree",
     "dimos.navigation.bench.test_scorer": "dimos-unitree",
     "dimos.navigation.go2.replanning_a_star.controllers": "dimos-core",
+    "dimos.navigation.go2.replanning_a_star.min_cost_astar_ext": "dimos-astar",
     "dimos.navigation.go2.replanning_a_star.path_distancer": "dimos-core",
     "dimos.navigation.go2.replanning_a_star.spec": "dimos-core",
     "dimos.navigation.spec": "dimos-core",
@@ -184,9 +185,11 @@ ROBOTS = ("dimos-unitree", "dimos-arms", "dimos-drone", "dimos-robots")
 
 REQUIRES: dict[str, tuple[str, ...]] = {
     "dimos-core": (),
+    # The compiled A* search. It holds no Python file and needs no other package.
+    "dimos-astar": (),
     **{capability: ("dimos-core",) for capability in CAPABILITIES},
     "dimos-agents": ("dimos-core", "dimos-web"),
-    "dimos-navigation": ("dimos-core", "dimos-mapping"),
+    "dimos-navigation": ("dimos-core", "dimos-mapping", "dimos-astar"),
     "dimos-manipulation": ("dimos-core", "dimos-control", "dimos-perception", "dimos-mapping"),
     "dimos-simulation": ("dimos-core", "dimos-control", "dimos-mapping"),
     "dimos-teleop": ("dimos-core", "dimos-control"),

@@ -50,6 +50,7 @@ explicit_package_bases = true
 mypy_path = [
     "../../..",
     "../../../packages/dimos-agents/python",
+    "../../../packages/dimos-astar/python",
     "../../../packages/dimos-control/python",
     "../../../packages/dimos-core/python",
     "../../../packages/dimos-hardware/python",
