@@ -538,7 +538,9 @@ class M20ControllerApi(CompositeResource):
             with self._status_changed:
                 self._charge_job = None
                 self._status_changed.notify_all()
-            self._send("dock_cmd", String("undock"))
+            # in the error state an undock would back the robot off the dock, a stop only goes idle
+            command = "cancel" if self._charger() == CHARGE_ERROR else "undock"
+            self._send("dock_cmd", String(command))
         elif self._charge_busy():
             logger.info("M20 stop_movement left the robot to the docking sequence")
         else:
@@ -592,6 +594,21 @@ class M20ControllerApi(CompositeResource):
             logger.warning("M20 dropped velocity while docking or on the dock, cancelling the goal")
             self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
 
+    def _clear_charge_error(self) -> bool:
+        """A failed dock / undock's error state left with a stop (charge_manager's command 2), standing only."""
+        with self._state_lock:
+            state, error = self._status.get("state"), self._dock_state.get("error_code")
+        if self._charger() != CHARGE_ERROR or state != "RlControl":
+            return False
+        logger.info(f"M20 clears the charge error ({error}) left by a failed dock or undock")
+        self._send("dock_cmd", String("cancel"))
+        # the same wait as for the robot to accept a dock command; a stop ends it
+        self._wait_status(
+            lambda _: self._charger() == CHARGE_IDLE or self._charge_job != "dock",
+            self.config.dock_start_timeout_s,
+        )
+        return self._charger() == CHARGE_IDLE
+
     def _dock_refusal(self) -> str | None:
         status = self._charger()
         if status is None:
@@ -600,7 +617,10 @@ class M20ControllerApi(CompositeResource):
             job, state = self._charge_job, self._status.get("state")
         if job is not None:
             return f"a {job} is still running"
-        if status != CHARGE_IDLE:
+        # a failed dock / undock's error is cleared once the dock job is reserved, standing only
+        if status == CHARGE_ERROR and state != "RlControl":
+            return "its charge status is error and the robot is not standing ready to walk"
+        if status not in (CHARGE_IDLE, CHARGE_ERROR):
             return f"its charge status is {CHARGE_LABELS.get(status, status)}"
         if state != "RlControl":
             return "the robot is not standing ready to walk"
@@ -637,6 +657,10 @@ class M20ControllerApi(CompositeResource):
 
     def _watch_dock(self) -> tuple[str | None, bool]:
         """The dock's failure (None: charging), and whether to resume navigation after it."""
+        if self._charger() == CHARGE_ERROR and not self._clear_charge_error():
+            if self._charge_job != "dock":
+                return "Docking cancelled before it started.", False
+            return "Not docking: the charge error did not clear.", False
         # the settle lets an undock cancel the dock before it starts
         if self._wait_status(lambda _: self._charge_job != "dock", self.config.dock_settle_s):
             return "Docking cancelled before it started.", False
@@ -668,7 +692,9 @@ class M20ControllerApi(CompositeResource):
             if status in (CHARGE_ENTERING, CHARGE_ON_DOCK):
                 self._send("dock_cmd", String("cancel"))
             detail = "" if error is None else f" ({error})"
-            return f"Docking failed: {failure}{detail}.", True
+            # an error left standing is cleared (else navigation waits for an idle that never comes)
+            resume = status != CHARGE_ERROR or self._clear_charge_error()
+            return f"Docking failed: {failure}{detail}.", resume
 
     def _resume_navigation(self) -> str:
         """Navigation mode back once the robot is idle (idle switches it to Basic)."""
