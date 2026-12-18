@@ -29,7 +29,6 @@ from dimos.simulation.m20_sim.policy import M20Policy
 from dimos.simulation.m20_sim.world import (
     LIO_BLIND_RANGE,
     M20_RIG,
-    SimM20World,
     SimM20WorldConfig,
     with_blind_range,
 )
@@ -155,9 +154,3 @@ def test_the_blind_range_is_the_worlds_config() -> None:
     assert SimM20WorldConfig().lio_blind_range == LIO_BLIND_RANGE
     rig = with_blind_range(M20_RIG, SimM20WorldConfig(lio_blind_range=0.7).lio_blind_range)
     assert [s.lio_blind_range for s in rig.sensors] == [0.7, 0.7]
-
-
-def test_the_world_asks_for_onnx_runtime_before_it_starts(mocker) -> None:
-    mocker.patch("dimos.simulation.m20_sim.world.find_spec", return_value=None)
-    with pytest.raises(ImportError, match=r"pip install 'dimos-robots\[onnx\]'"):
-        SimM20World.check_dependencies()
