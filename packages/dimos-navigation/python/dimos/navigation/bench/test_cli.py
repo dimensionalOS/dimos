@@ -22,6 +22,7 @@ from dimos.core.packages import MissingPackageError
 from dimos.navigation.bench.cli import DEFAULT_BLUEPRINT, app
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.robot.get_all_blueprints import get_module_by_name
+from dimos.visualization.rerun.constants import missing_viewer
 
 NEEDS_SIMULATION = "needs dimos-simulation: pip install dimos-simulation"
 
@@ -50,6 +51,15 @@ def test_the_episode_driver_without_the_simulation(
     with pytest.raises(MissingPackageError) as error:
         get_module_by_name("episode-driver")
     assert str(error.value) == f"module episode-driver {NEEDS_SIMULATION}"
+
+
+def test_a_run_without_the_viewer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    pytest.importorskip("dimos.registry.simulation")
+    monkeypatch.setitem(sys.modules, "rerun", None)
+
+    result = CliRunner().invoke(app, ["run", "--suite", str(tmp_path)])
+    assert result.exit_code == 1
+    assert result.output == f"nav-bench run needs {missing_viewer()}\n"
 
 
 def test_only_the_default_blueprint_needs_unitree(
