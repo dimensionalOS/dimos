@@ -1,8 +1,8 @@
 # Imitation learning
 
-See [Collection profiles](/dimos/imitation/collection/README.md) for the recording contract, feature fields and executable custom-robot examples.
+See [Collection profiles](/packages/dimos-imitation/python/dimos/imitation/collection/README.md) for the recording contract, feature fields and executable custom-robot examples.
 
-See [Imitation Learning for Manipulation](../../docs/capabilities/manipulation/imitation-learning.md)
+See [Imitation Learning for Manipulation](/packages/dimos-imitation/docs/capabilities/manipulation/imitation-learning.md)
 for collection, custom profiles, dataset preparation, and existing LeRobot rollout.
 
 - `collection/profile.py`: typed source streams and dataset feature projections.
@@ -32,4 +32,4 @@ Collection recordings store JSON text directly with the event `ts`; MCAP carries
 its JSON Schema. Data preparation validates documents before extracting episode
 boundaries. No generated EpisodeStatus message or LCM fork changes are required.
 
-See the [offline alignment guide](/dimos/imitation/dataprep/README.md) and [isolated LeRobot exporter](/dimos/imitation/dataprep/README.md#lerobot-export) for the dataset contract.
+See the [offline alignment guide](/packages/dimos-imitation/python/dimos/imitation/dataprep/README.md) and [isolated LeRobot exporter](/packages/dimos-imitation/python/dimos/imitation/dataprep/README.md#lerobot-export) for the dataset contract.

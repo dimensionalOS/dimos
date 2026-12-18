@@ -30,7 +30,7 @@ To finish, select **Stop stack…**, support the arm, and confirm shutdown.
 The panel is not a deadman switch: lost connectivity does not guarantee stopping
 motion. Use `dimos stop` if the panel is unavailable.
 
-See the [LeRobot module contract](/dimos/imitation/policy/lerobot/README.md)
+See the [LeRobot module contract](/packages/dimos-imitation/python/dimos/imitation/policy/lerobot/README.md)
 for checkpoint and control requirements. Rollout uses the existing single-arm,
 single-camera contract with absolute joint targets in the hardware's native
 coordinates. A prepared dataset does not establish checkpoint compatibility

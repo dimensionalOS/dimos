@@ -61,7 +61,7 @@ substitute measured state for missing commands.
 
 Use a new output path when the target directory already exists. For source
 semantics, alignment defaults, and export keys, see
-[Recordings and profiles](/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md).
+[Recordings and profiles](/packages/dimos-imitation/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md).
 
 Preparation imports recorded message types. Prepare trusted recordings and
 install custom message packages in the conversion environment.

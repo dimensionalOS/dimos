@@ -90,6 +90,6 @@ conversion configuration.
 project. `run_dataprep(config)` supports HDF5 output. Native MCAP and SQLite
 recording preserve asynchronous streams; LeRobot conversion is a separate step.
 
-See [offline preparation and export](/dimos/imitation/dataprep/README.md)
-for API details and [collection examples](/dimos/imitation/collection/README.md)
+See [offline preparation and export](/packages/dimos-imitation/python/dimos/imitation/dataprep/README.md)
+for API details and [collection examples](/packages/dimos-imitation/python/dimos/imitation/collection/README.md)
 for typed source wiring.

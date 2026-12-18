@@ -53,7 +53,7 @@ joint order. Preparation output metadata overrides saved metadata.
 
 Feature keys name configured projections. LeRobot export applies fixed policy-facing
 names; HDF5 preserves the configured keys. The saved export sidecar records the
-computed mapping. See the [LeRobot export rules](/dimos/imitation/dataprep/README.md#lerobot-export). `stream` identifies a typed recorder input.
+computed mapping. See the [LeRobot export rules](/packages/dimos-imitation/python/dimos/imitation/dataprep/README.md#lerobot-export). `stream` identifies a typed recorder input.
 `names` specifies joint order even when incoming JointState messages use another
 order. Several projections can share a raw stream, which the recorder captures
 once. Shared projections must agree on message class and source semantics.
@@ -166,8 +166,8 @@ Preparation reads the saved schema, including resolved recorded stream names, an
 does not import the current robot configuration. Existing schemas with top-level
 `name` and `robot_type` remain readable.
 
-See [offline alignment](/dimos/imitation/dataprep/README.md) and
-[the isolated LeRobot exporter](/dimos/imitation/dataprep/README.md#lerobot-export).
+See [offline alignment](/packages/dimos-imitation/python/dimos/imitation/dataprep/README.md) and
+[the isolated LeRobot exporter](/packages/dimos-imitation/python/dimos/imitation/dataprep/README.md#lerobot-export).
 
 ## Run the profile-to-dataset E2E
 

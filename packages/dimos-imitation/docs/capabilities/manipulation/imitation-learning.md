@@ -13,15 +13,15 @@ train from saved data.
 
 | Your starting point | Guide | Result |
 | --- | --- | --- |
-| First time, with one OpenYAM arm and a wrist camera | [Collect demonstrations and train an OpenYAM policy](/docs/capabilities/manipulation/learning/tutorials/openyam-hand-teaching.md) | A recording, LeRobot dataset, and training outputs |
-| Working Quest teleoperation, with one or two OpenYAM arms | [Collect demonstrations with Quest](/docs/capabilities/manipulation/learning/guides/collect-with-quest.md) | Saved demonstrations |
-| An existing dimOS recording | [Prepare and inspect a recording](/docs/capabilities/manipulation/learning/guides/prepare-and-inspect-data.md) | A checked, viewable LeRobot dataset |
-| A compatible pretrained checkpoint | [Run a compatible checkpoint](/docs/capabilities/manipulation/learning/guides/run-a-checkpoint.md) | Explicit policy start and stop controls |
-| A robot in your own Python package | [Add a collection blueprint](/docs/capabilities/manipulation/learning/guides/add-a-collection-blueprint.md) | Typed recording inputs and discoverable Blueprint |
+| First time, with one OpenYAM arm and a wrist camera | [Collect demonstrations and train an OpenYAM policy](/packages/dimos-imitation/docs/capabilities/manipulation/learning/tutorials/openyam-hand-teaching.md) | A recording, LeRobot dataset, and training outputs |
+| Working Quest teleoperation, with one or two OpenYAM arms | [Collect demonstrations with Quest](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/collect-with-quest.md) | Saved demonstrations |
+| An existing dimOS recording | [Prepare and inspect a recording](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/prepare-and-inspect-data.md) | A checked, viewable LeRobot dataset |
+| A compatible pretrained checkpoint | [Run a compatible checkpoint](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/run-a-checkpoint.md) | Explicit policy start and stop controls |
+| A robot in your own Python package | [Add a collection blueprint](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/add-a-collection-blueprint.md) | Typed recording inputs and discoverable Blueprint |
 
 ## Look up the contracts
 
-[Recordings and profiles](/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md) describes
+[Recordings and profiles](/packages/dimos-imitation/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md) describes
 recording directories, feature declarations, action semantics, alignment, and
 LeRobot export keys. The [CLI reference](/packages/dimos-core/docs/usage/cli.md#dimos-imitation)
 lists the operator and offline commands.

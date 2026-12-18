@@ -19,7 +19,7 @@ the recorder captures that source once.
 
 ## 2. Compose the recording stack
 
-Follow the executable [collection API examples](/dimos/imitation/collection/README.md)
+Follow the executable [collection API examples](/packages/dimos-imitation/python/dimos/imitation/collection/README.md)
 to declare a profile. Compose the recorder before producers in `autoconnect()`
 so it stops after them. Include your robot, camera producers, and an
 `EpisodeMonitorModule.blueprint(instance_name="episodes")` supplying status.
@@ -61,4 +61,4 @@ can implement the same typed RPCs instead of subclassing our episode monitor.
 Exactly one implementation must match; missing or ambiguous matches are errors.
 The controller class must be importable in the client.
 
-See [Recordings and profiles](/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md) for saved schema and export semantics.
+See [Recordings and profiles](/packages/dimos-imitation/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md) for saved schema and export semantics.
