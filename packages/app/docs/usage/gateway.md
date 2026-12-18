@@ -96,7 +96,7 @@ there: it runs from `packages/app/python`. These are the `setup:` and `start:` l
 
 ```sh skip
 uv sync --frozen --only-group gateway
-cd packages/app/python && ../../../.venv/bin/python -m experimental.gateway --detach
+cd packages/app/python && "$OLDPWD/.venv/bin/python" -m experimental.gateway --detach
 ```
 
 A library that the gateway imports goes into that group too, or the copy fails where a synced checkout works.
