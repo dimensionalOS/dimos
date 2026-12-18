@@ -544,3 +544,60 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
             queryables
         )
         assert not any(key.startswith("dimos/rpc/Coordinator/") for key in queryables), queryables
+
+
+def test_dimos_connect_reaches_a_hosted_run_through_its_hosts_router(
+    hosts: tuple[ZenohRPC, ZenohRPC, ZenohRPC], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from dimos.core import run_registry
+    from dimos.core.global_config import global_config
+    from dimos.core.run_registry import RunEntry
+    from dimos.experimental.memory.rust_cli_recorder import RunZenoh, save_run_zenoh
+    from dimos.porcelain.dimos import Dimos
+    from dimos.protocol.service.zenohservice import ZenohConfig
+
+    _edge_rpc, _base_rpc, root = hosts
+    app = Adder.blueprint().hosted(host="edge").global_config(n_workers=1)
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    # Put back afterwards: connecting adopts the run's session for this process.
+    for field in ("domain_id", "zenoh_mode", "zenoh_connect", "zenoh_multicast", "zenoh_scouting"):
+        monkeypatch.setattr(global_config, field, getattr(global_config, field))
+    # Like a client in the run's workspace: its domain is the run's, zenoh left at the defaults.
+    monkeypatch.setattr(
+        global_config,
+        "__pydantic_fields_set__",
+        global_config.model_fields_set - {"domain_id", "zenoh_mode", "zenoh_connect"},
+    )
+    monkeypatch.setattr(global_config, "domain_id", "connect-1")
+    entry = RunEntry(
+        run_id="connect-1",
+        pid=os.getpid(),
+        blueprint="adder",
+        started_at="",
+        log_dir=str(tmp_path / "log"),
+        domain_id="connect-1",
+        cwd=os.getcwd(),
+    )
+    router = ZenohConfig(
+        mode="client", connect=root.config.connect, multicast=False, scouting=False
+    )
+    save_run_zenoh(entry, RunZenoh("dimos-domains/connect-1/", router.to_wire()))
+    entry.save()
+
+    descriptors = wait_for_hosts(root, {"edge"}, timeout=math.inf)
+    with deployed(
+        app,
+        root,
+        run_id="connect-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
+    ):
+        client = Dimos.connect(timeout=threading.TIMEOUT_MAX)
+        try:
+            assert client.get_module("Adder").add(20, 22) == 42
+        finally:
+            client.stop()

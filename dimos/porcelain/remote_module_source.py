@@ -56,6 +56,7 @@ class RemoteModuleSource(ModuleSource):
         self._closed = False
 
         adopt_workspace_pinned_domain(global_config)
+        _adopt_hosted_run_session()
         try:
             self._coord = CoordinatorRPC.connect(timeout=timeout)
         except TimeoutError:
@@ -235,3 +236,28 @@ class RemoteModuleSource(ModuleSource):
             self._coord.stop()
         except Exception:
             pass
+
+
+def _adopt_hosted_run_session() -> None:
+    """Reach a hosted run in this domain through its Host's router, unless zenoh was set explicitly."""
+    from dimos.core.run_registry import get_most_recent
+    from dimos.experimental.memory.rust_cli_recorder import run_zenoh
+
+    if global_config.transport != "zenoh" or global_config.model_fields_set & {
+        "zenoh_mode",
+        "zenoh_connect",
+    }:
+        return
+    entry = get_most_recent(domain_id=global_config.domain_id)
+    # A hosted run's domain is its run ID; its modules answer only through the Hosts' routers.
+    if entry is None or entry.domain_id != entry.run_id:
+        return
+    saved = run_zenoh(entry)
+    if saved is None or saved.session.get("mode") != "client":
+        return
+    global_config.update(
+        zenoh_mode="client",
+        zenoh_connect=",".join(saved.session["connect"]),  # type: ignore[arg-type]
+        zenoh_multicast=False,
+        zenoh_scouting=False,
+    )
