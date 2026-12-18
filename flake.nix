@@ -180,10 +180,12 @@
             ]
           );
 
+          # dimos-astar is compiled: an editable install would look for the extension in the checkout, where nothing builds it
+          editableMembers = lib.remove "dimos-astar" lock.manifest.members;
           # DIMOS_-prefixed so the checkout path survives dimos's env scrubbing in child processes
-          editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; };
-          # the workspace members build with hatchling, whose editable build imports editables (the root builds with setuptools)
-          editablesOverlay = final: prev: lib.genAttrs (lib.remove "dimos" lock.manifest.members) (name:
+          editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; members = editableMembers; };
+          # these members build with hatchling, whose editable build imports editables (the root builds with setuptools)
+          editablesOverlay = final: prev: lib.genAttrs (lib.remove "dimos" editableMembers) (name:
             prev.${name}.overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ final.resolveBuildSystem { editables = [ ]; };
             }));
