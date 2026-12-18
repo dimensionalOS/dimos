@@ -141,7 +141,7 @@ CUBE = """        def Cube "b{n}" (
         )
         {{
             double size = 1
-            color3f[] primvars:displayColor = [({r:.3f}, {g:.3f}, {b:.3f})]
+{contact}            color3f[] primvars:displayColor = [({r:.3f}, {g:.3f}, {b:.3f})]
             double3 xformOp:translate = ({x:.3f}, {y:.3f}, {z:.3f})
             float3 xformOp:scale = ({sx:.3f}, {sy:.3f}, {sz:.3f})
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
@@ -177,6 +177,8 @@ def main() -> None:
     parser.add_argument("--voxel", type=float, default=0.2)
     # Finer in height, so a slope is steps a legged robot's planner climbs (Go2: 0.16 m), not walls.
     parser.add_argument("--voxel-height", type=float, default=0.05)
+    # Height above the walked ground still counted as ground (curbs, uneven paving): seen by sensors, touched by nothing.
+    parser.add_argument("--ground-band", type=float, default=0.25)
     parser.add_argument("--min-hits", type=int, default=5)
     parser.add_argument("--pedestrians", type=int, default=4)
     parser.add_argument("--route-length", type=float, default=10.0)
@@ -221,6 +223,15 @@ def main() -> None:
     shift = poses[0, 1:4].copy()
     world -= shift
     poses[:, 1:4] -= shift
+    # Level: the plane through the walked path made horizontal, so a robot at a fixed height (a kinematic one) stays on the street.
+    (slope_x, slope_y, _), *_ = np.linalg.lstsq(
+        np.c_[poses[:, 1:3], np.ones(len(poses))], poses[:, 3], rcond=None
+    )
+    world[:, 2] -= slope_x * world[:, 0] + slope_y * world[:, 1]
+    poses[:, 3] -= slope_x * poses[:, 1] + slope_y * poses[:, 2]
+    print(
+        f"levelled a slope of {math.degrees(math.atan(math.hypot(slope_x, slope_y))):.1f} degrees"
+    )
     path_xy = poses[:, 1:3]
     print(f"{len(world):,} points")
     size = np.array([args.voxel, args.voxel, args.voxel_height])
@@ -230,13 +241,20 @@ def main() -> None:
 
     v = size
     low, high = origin[2] * v[2], (origin[2] + grid.shape[2]) * v[2]
+    # The ground under the walk (the sensor rode sensor_height above it); a box topping out no more than ground_band above the nearest of it is ground, which a sensor sees and nothing touches (a kinematic body slides at a fixed height over it).
+    walked = poses[:: max(1, len(poses) // 2000), 1:4] - [0.0, 0.0, args.sensor_height]
     cubes = []
     for n, (i0, j0, k0, i1, j1, k1) in enumerate(boxes):
         x0, y0, z0 = (np.array([i0, j0, k0]) + origin) * v
         x1, y1, z1 = (np.array([i1, j1, k1]) + origin) * v
         r, g, b = height_color((z0 + z1) / 2, low, high)
+        nearest = walked[np.argmin(np.hypot(*(walked[:, :2] - [(x0 + x1) / 2, (y0 + y1) / 2]).T))]
+        ground = z1 <= nearest[2] + args.ground_band
         cubes.append(
             CUBE.format(
+                contact="            int mjc:conaffinity = 0\n            int mjc:contype = 0\n"
+                if ground
+                else "",
                 n=n,
                 r=r,
                 g=g,
