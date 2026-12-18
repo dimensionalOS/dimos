@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import socket as sockets
@@ -23,6 +24,7 @@ import sys
 import typer
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.utils.usd_utils.pxr import load_pxr
 from experimental.gateway import constants, shared_config, store
 
 
@@ -59,6 +61,11 @@ def serve(
         )
     if healthy(socket_path):
         raise SystemExit(f"a dimos gateway is already answering on {socket_path}")
+    # On macOS USD's first load installs callbacks under the dyld lock
+    # and releases the GIL. Another native import on a discovery or RPC
+    # thread can then hold the GIL waiting for dyld. Initialize in serial.
+    if sys.platform == "darwin" and importlib.util.find_spec("pxr") is not None:
+        load_pxr()
     namespace = events.resolve_namespace() if zenoh else None
     bus = events.Bus()
     if namespace is not None:
