@@ -90,6 +90,17 @@ const twist = geometry_msgs.Twist.encode({ linear: { x: 0.3 }, angular: { z: 0.5
 .venv/bin/python -m experimental.gateway --port 8123   # in the foreground, also on --host (default 127.0.0.1):8123
 ```
 
+Desktop keeps its own copy of a dimos tag for the gateway, apart from the checkout it serves. The copy's environment
+holds only what the gateway imports, the `gateway` group of the root `pyproject.toml`. The gateway is not installed
+there: it runs from `packages/app/python`. These are the `setup:` and `start:` lines of `dimos.yaml`:
+
+```sh skip
+uv sync --frozen --only-group gateway
+cd packages/app/python && ../../../.venv/bin/python -m experimental.gateway --detach
+```
+
+A library that the gateway imports goes into that group too, or the copy fails where a synced checkout works.
+
 - Settings come from `DIMOS_APP` (`socket`, `recordingsDir`, `zenohNamespace`, `zenohConnect`), else `<home>/config.yaml`
   (`home` from `DIMOS_APP`, else `~/.dimos`): `dimos-gateway.socket`, `zenoh.namespace`, `zenoh.connect`,
   `zenoh.gossip`, `topics.enabled` and `recordings.dir`, read once at start: Desktop writes that file and restarts the
