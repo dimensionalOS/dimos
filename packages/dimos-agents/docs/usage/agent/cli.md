@@ -2,11 +2,11 @@
 
 `dimos agent` is the command line for the agent. Python's `dimos agent` in [agent.py](/packages/dimos-agents/python/dimos/agents/subcommands/agent.py)
 builds this package when it changed and runs `node dist/cli.js`, which [build.mjs](/packages/dimos-agents/python/dimos/agents/build.mjs) bundles from
-[main.ts](/packages/dimos-agents/python/dimos/agents/cli/main.ts). `main.ts` parses the arguments and runs one command from [commands/](/dimos/agents/cli/commands/). You come here to
+[main.ts](/packages/dimos-agents/python/dimos/agents/cli/main.ts). `main.ts` parses the arguments and runs one command from [commands/](/packages/dimos-agents/python/dimos/agents/cli/commands/). You come here to
 add a command.
 
-Source: [dimos/agents/cli/](/dimos/agents/cli/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs cli/demo_example.ts`.
+Source: [dimos/agents/cli/](/packages/dimos-agents/python/dimos/agents/cli/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs cli/demo_example.ts`.
 Remove the temporary file with `rm cli/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 

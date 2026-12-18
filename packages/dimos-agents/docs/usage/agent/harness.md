@@ -8,8 +8,8 @@ objects in [Agent gateway](/packages/dimos-agents/docs/usage/agent/gateway.md). 
 [Python agent runtime](/packages/dimos-agents/docs/usage/agent/runtime.md) is the Python half, HarnessRuntime, which `dimos agent load` puts into the running dimOS
 system and which the harness reaches over MCP.
 
-Source: [dimos/agents/harness/](/dimos/agents/harness/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs harness/demo_example.ts`.
+Source: [dimos/agents/harness/](/packages/dimos-agents/python/dimos/agents/harness/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs harness/demo_example.ts`.
 Remove the temporary file with `rm harness/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 

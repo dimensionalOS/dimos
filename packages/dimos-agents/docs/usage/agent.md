@@ -18,7 +18,7 @@ You need a dimOS checkout with its `.venv`, which `bash scripts/install.sh --mod
    dimos agent version
    ```
 
-   Every `dimos agent` command except `gateway`, `stop` and `status` first runs `npm ci` and `npm run build` in `dimos/agents` when their inputs changed, so after a pull the next command rebuilds. The first install needs network access and uses the npm installed with your Node. While a gateway runs this checkout's build, a dependency change stops with instructions instead of installing. Build once before `dimos agent service install`, because the service's `gateway` never builds.
+   Every `dimos agent` command except `gateway`, `stop` and `status` first runs `npm ci` and `npm run build` in `packages/dimos-agents/python/dimos/agents` when their inputs changed, so after a pull the next command rebuilds. The first install needs network access and uses the npm installed with your Node. While a gateway runs this checkout's build, a dependency change stops with instructions instead of installing. Build once before `dimos agent service install`, because the service's `gateway` never builds.
 
 2. Start a dimOS system. Any blueprint works. The loader adds HarnessRuntime, McpServer, and RelayBridgeModule when missing. It reuses an existing relay bridge and leaves configuration resolution to that bridge. An automatically loaded bridge uses JPEG previews and does not open a browser. No separate Zenoh bridge setup is needed.
 
@@ -153,7 +153,7 @@ Type `/skill:NAME [REQUEST]` to load a skill before the agent starts your reques
 
 Slash completion lists available skills alongside terminal commands. The harness reads the full `SKILL.md` and supplies its instructions and base directory with your request before calling the model. Your message keeps the slash text in the conversation history, followed by one loaded-skill entry. Click that entry or use `/expand` to see its contents. Unknown or unreadable skills report an error without starting a model turn.
 
-Bundled skills live in `dimos/agents/harness/skills/`. Add your own at `~/.local/share/dimos/agent/skills/NAME/SKILL.md`, with `name` and `description` in YAML frontmatter. A skill directory can also contain `scripts/`, `references/`, and `assets/`; the agent resolves their relative paths from that directory. When `XDG_DATA_HOME` is set, the user skills directory is `$XDG_DATA_HOME/dimos/agent/skills/`. Your skill replaces a bundled skill with the same name.
+Bundled skills live in `packages/dimos-agents/python/dimos/agents/harness/skills/`. Add your own at `~/.local/share/dimos/agent/skills/NAME/SKILL.md`, with `name` and `description` in YAML frontmatter. A skill directory can also contain `scripts/`, `references/`, and `assets/`; the agent resolves their relative paths from that directory. When `XDG_DATA_HOME` is set, the user skills directory is `$XDG_DATA_HOME/dimos/agent/skills/`. Your skill replaces a bundled skill with the same name.
 
 The gateway watches both skill directories. When you add, remove, or rename a skill, or edit its description, slash completion updates in connected terminals and the next model call uses the refreshed list. Each explicit invocation reads the current skill instructions.
 
@@ -205,7 +205,7 @@ A running gateway keeps the build it started with. After a rebuild, `dimos agent
 |---|---|---|
 | `~/.config/dimos/agent/` | gateway | `auth.json` and `config.json`, copied once from `~/.dimcode` when it exists |
 | `~/.config/dimos/agent/models.json` | you | Optional provider overrides in pi's `models.json` format, such as a base URL |
-| `~/.local/share/dimos/agent/skills/` | you | Your own skills, one `NAME/SKILL.md` each. The agent lists them after the bundled ones in `dimos/agents/harness/skills/`. |
+| `~/.local/share/dimos/agent/skills/` | you | Your own skills, one `NAME/SKILL.md` each. The agent lists them after the bundled ones in `packages/dimos-agents/python/dimos/agents/harness/skills/`. |
 | `~/.config/dimos/agent/profiles/` | you | Custom profile skill directories, including their Python modules |
 | `~/.config/systemd/user/dimos-agent.service` | `dimos agent service install` | The service unit |
 | `~/.local/state/dimos/agent/agent.sqlite` | gateway | Conversations, entries, tasks, submissions and documents, including jobs and the event and trajectory positions |

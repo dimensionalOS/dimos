@@ -1,14 +1,14 @@
 # Media rendering
 
-`dimos/agents/shared/render/` turns the files a tool call or an event produced, images, point-cloud JSON and frame indexes, into what the
+`packages/dimos-agents/python/dimos/agents/shared/render/` turns the files a tool call or an event produced, images, point-cloud JSON and frame indexes, into what the
 model receives and what the terminal shows. A `Rendering` is caption text for the model, one image per view, and
 `RenderDetails` whose views name the source and the preview files with their hashes. The harness renders the files
 `bash` wrote, the runtime tools returned and an event exported; the terminal reads the previews back by hash, paints
 them into cells, rotates clouds and paints live stream frames. The entry is `FileRenderer` in [render.ts](/packages/dimos-agents/python/dimos/agents/shared/render/render.ts).
 sharp is a native addon, so this folder runs in Node, in the gateway and in the terminal.
 
-Source: [dimos/agents/shared/render/](/dimos/agents/shared/render/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs shared/render/demo_example.ts`.
+Source: [dimos/agents/shared/render/](/packages/dimos-agents/python/dimos/agents/shared/render/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs shared/render/demo_example.ts`.
 Remove the temporary file with `rm shared/render/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 

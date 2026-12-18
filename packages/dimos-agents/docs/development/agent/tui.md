@@ -1,14 +1,14 @@
 # Terminal application
 
-`dimos/agents/frontends/tui/` contains the terminal, the pi-tui application that `dimos agent` opens on one conversation.
+`packages/dimos-agents/python/dimos/agents/frontends/tui/` contains the terminal, the pi-tui application that `dimos agent` opens on one conversation.
 `dimos agent` starts the gateway when none runs, then [cli/commands/tui.ts](/packages/dimos-agents/python/dimos/agents/cli/commands/tui.ts) calls
 `runTerminal` from [main.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/main.ts). The terminal reaches the gateway only through the [SDK](/packages/dimos-agents/docs/usage/agent/sdk.md). It turns served state
 into rows with [view models](/packages/dimos-agents/docs/development/agent/view-models.md) and previews media with
 [shared/render/](/packages/dimos-agents/docs/development/agent/render.md). [The terminal](/packages/dimos-agents/docs/usage/agent.md#the-terminal) in
 packages/dimos-agents/docs/usage/agent.md describes what a user sees and lists every key.
 
-Source: [dimos/agents/frontends/tui/](/dimos/agents/frontends/tui/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs frontends/tui/demo_example.ts`.
+Source: [dimos/agents/frontends/tui/](/packages/dimos-agents/python/dimos/agents/frontends/tui/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs frontends/tui/demo_example.ts`.
 Remove the temporary file with `rm frontends/tui/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 
@@ -374,7 +374,7 @@ is not an image, a point cloud or a frame index, and it only reads the original.
 amber or red for `ok`, `warn` or `critical`. Its `StatusLine` draws one row with a left text and an optional right text,
 read at each render.
 
-[conversation/](/dimos/agents/frontends/tui/conversation/) draws the chat and its controls. [transcript.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/conversation/transcript.ts) is
+[conversation/](/packages/dimos-agents/python/dimos/agents/frontends/tui/conversation/) draws the chat and its controls. [transcript.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/conversation/transcript.ts) is
 `TranscriptView`, the chat. It keeps one component per `TimelineRow` from `timelineOf`, keyed by the row, so a streamed
 reply updates one `Markdown` component and a new entry adds one. An input shows by its source, as the user's text,
 `⚡ module: text`, `⏰ job: text`, or the end of a background call. A tool result shows its card, with a `Gallery` under
@@ -391,7 +391,7 @@ screen, and `x` stops the call. input.test.ts checks that a paste submits whole,
 line, and that a secret never reaches the editor history. progress.test.ts checks that the preview keeps its picture
 while the next frame loads. The timeline and selection calculations live in shared/view-models/conversation/.
 
-[cards/](/dimos/agents/frontends/tui/cards/) is the `ToolCard` family in [base.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/cards/base.ts). The transcript makes one card per call through
+[cards/](/packages/dimos-agents/python/dimos/agents/frontends/tui/cards/) is the `ToolCard` family in [base.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/cards/base.ts). The transcript makes one card per call through
 `cardFor` and owns it. `BashCard` in bash.ts shows `$ command`, a spinner, the last 12 output lines while the command
 runs and the last 3 after. Its label names the newest uv stage line, such as `Installed 16 packages`, once that line has
 left the shown lines. A nonzero exit or an error result reads `Failed`. `PiToolCard` in [pi-tool.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/cards/pi-tool.ts)
@@ -399,7 +399,7 @@ is Pi's `ToolExecutionComponent` with Pi's own renderers for `bash`, `read`, `ed
 one-line card with its name, its state and the first line of output until `/expand`. Pi draws result images itself
 except on Warp, where `needsImageSlices()` turns them off. bash.test.ts runs a real child process through a `BashCard`.
 
-[views/](/dimos/agents/frontends/tui/views/) is the `ViewPanel` family in [base.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/views/base.ts), one panel per renderer in shared/render/.
+[views/](/packages/dimos-agents/python/dimos/agents/frontends/tui/views/) is the `ViewPanel` family in [base.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/views/base.ts), one panel per renderer in shared/render/.
 `Gallery` in [gallery.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/views/gallery.ts) is one rendering under a card or an event line. It shows a mosaic of the
 rendering's views, at most `MAX_VIEWS`, which is 6. A tab row numbers the views, and a click on a tab or `/panel N`
 opens view N in its panel. `/panel 0` returns to the overview. `/panel N` opens a panel that takes keys, such as
@@ -410,7 +410,7 @@ opens view N in its panel. `/panel 0` returns to the overview. `/panel N` opens 
 `paintCloud` from shared/render/points.ts. `ClipPanel` in [clip.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/views/clip.ts) loops a clip's saved frame PNGs at
 the source timing and never plays the GIF. clip.test.ts checks that playback never blanks between frames.
 
-[sidebar/](/dimos/agents/frontends/tui/sidebar/) draws the stream sidebar. [sidebar.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/sidebar/sidebar.ts) is `Sidebar`, `SidebarSource`, and
+[sidebar/](/packages/dimos-agents/python/dimos/agents/frontends/tui/sidebar/) draws the stream sidebar. [sidebar.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/sidebar/sidebar.ts) is `Sidebar`, `SidebarSource`, and
 `SIDEBAR_COLUMNS`, which is 40 cells with the `│ ` gutter. main.ts places `sidebar.column`, the gutter beside a
 `ScrollView`, in the layout. It passes a function that returns the shown conversation's `SidebarSource` or `null`, and
 one that returns the screen's rows, so the gutter reaches the bottom of the screen. The column lists the
@@ -429,7 +429,7 @@ Preview types come from encodings; channels without module annotations appear un
 Any other `FrameSource` can replace it.
 sidebar.test.ts drives a `Sidebar` through a real `TuiAltScreen` with an in-memory terminal and frame source.
 
-[menu/](/dimos/agents/frontends/tui/menu/) is the main menu that `/menu` opens, the `MenuTab` family in [base.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/menu/base.ts). `MenuView` in
+[menu/](/packages/dimos-agents/python/dimos/agents/frontends/tui/menu/) is the main menu that `/menu` opens, the `MenuTab` family in [base.ts](/packages/dimos-agents/python/dimos/agents/frontends/tui/menu/base.ts). `MenuView` in
 view.ts is the full-screen view main.ts opens. Left and Right switch sections. Typing filters the current list, and Up and Down select a row.
 Enter resumes a conversation or opens the actions for a module or job. Esc returns to the previous screen and
 restores the list selection and filter. The footer shows connection status and the latest action result.
@@ -445,7 +445,7 @@ restores the list selection and filter. The footer shows connection status and t
 of cells, and `axisText`, the clock labels above it. The Jobs tab uses 48 cells, one per 30 minutes. lane.test.ts checks
 both strings.
 
-[lib/](/dimos/agents/frontends/tui/lib/) is private to the terminal. `TerminalImage(image, size, changed, imageId?)` in terminal-image.ts is a
+[lib/](/packages/dimos-agents/python/dimos/agents/frontends/tui/lib/) is private to the terminal. `TerminalImage(image, size, changed, imageId?)` in terminal-image.ts is a
 component for one picture. It takes a PNG or any format sharp reads, such as the JPEG the model was sent. A terminal
 with no graphics protocol gets the picture in text cells. They are half blocks in truecolor, 256 colours or 8 colours,
 or an ASCII ramp under `NO_COLOR`, `TERM=dumb` or an unknown `TERM`. Warp with kitty graphics gets one image per cell
