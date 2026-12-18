@@ -58,26 +58,36 @@ class CompressedImage(Timestamped):
     ) -> CompressedImage:
         """Encode a raw Image.
 
-        JPEG rejects 16-bit/depth formats; PNG rejects float depth. JXL takes
-        everything: lossless for 16-bit/float data (depth must survive the wire
-        exactly), `quality` for uint8. `effort` (jxl only, 1-9) trades encode
+        JPEG rejects 16-bit and depth formats. PNG preserves uint16 depth
+        samples as GRAY16. JXL is lossless for uint16 and float32 and uses
+        `quality` for uint8. `effort` (jxl only, 1-9) trades encode
         cpu for size; defaults are pinned for camera-rate streaming.
         """
+        import numpy as np
+
         from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
         if not isinstance(image, Image):
             raise TypeError(f"from_image expects Image, got {type(image).__name__}")
         if max_width is not None:
             image, _ = image.resize_to_fit(max_width, max_width)
+        if format in ("jpeg", "png") and image.format in (
+            ImageFormat.GRAY16,
+            ImageFormat.DEPTH,
+            ImageFormat.DEPTH16,
+        ):
+            reason = f"{format.upper()} cannot encode {image.format.value}"
+            if image.dtype == np.float32:
+                raise ValueError(f"{reason}; use format='jxl'")
+            if image.dtype != np.uint16:
+                raise ValueError(f"{reason} with dtype {image.dtype}")
+            if format == "jpeg":
+                raise ValueError(f"{reason}; use format='png'")
         if format == "jpeg":
-            if image.format in (ImageFormat.GRAY16, ImageFormat.DEPTH, ImageFormat.DEPTH16):
-                raise ValueError(f"JPEG cannot encode {image.format.value}; use format='png'")
             data = image.to_jpeg_bytes(quality=quality)
         elif format == "png":
             import cv2
 
-            if image.format in (ImageFormat.DEPTH, ImageFormat.DEPTH16):
-                raise ValueError(f"PNG cannot encode {image.format.value}")
             arr = image.data if image.channels == 1 else image.to_bgr().data
             ok, buf = cv2.imencode(".png", arr)
             if not ok:
@@ -85,7 +95,6 @@ class CompressedImage(Timestamped):
             data = buf.tobytes()
         elif format == "jxl":
             import imagecodecs
-            import numpy as np
 
             # zero-copy passthrough unless channel order actually needs fixing
             if image.channels == 1 or image.format is ImageFormat.RGB:
