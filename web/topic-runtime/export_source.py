@@ -29,8 +29,8 @@ import tomllib
 
 PROJECT = Path(__file__).resolve().parent
 ROOT = PROJECT.parents[1]
-# The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
-PACKAGE_DIRS = [ROOT / "dimos", *sorted(ROOT.glob("packages/*/python/dimos"))]
+# The folders whose files are imported as dimos.*, as in packages/app/python/dimos/codebase_checks/sources.py.
+PACKAGE_DIRS = sorted(ROOT.glob("packages/*/python/dimos"))
 
 
 def export(output: Path) -> None:
