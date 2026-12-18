@@ -49,6 +49,7 @@ cache-keys = [
     { file = "pyproject.toml" },
     { file = "setup.py" },
     { file = "dimos/**/*.cpp" },
+    { file = "dimos/**/*.pyi" },
 ]
 
 [tool.deptry.per_rule_ignores]
