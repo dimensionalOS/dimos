@@ -113,4 +113,4 @@ Open `https://<host-ip>:<port>/teleop` on device. Accept the self-signed certifi
 `teleop-webxr-xarm7`, `teleop-webxr-piper` or `teleop-webxr-openarm`.
 
 - **Unitree G1:** [Teleoperate both arms with a Quest headset](/docs/platforms/humanoid/g1/index.md#4-arm-teleoperation-with-a-quest-headset) and mark recording episodes with `unitree-g1-teleop`. Keep the robot stationary.
-- **OpenYAM:** [Collect demonstrations with Quest](/docs/capabilities/manipulation/learning/guides/collect-with-quest.md).
+- **OpenYAM:** [Collect demonstrations with Quest](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/collect-with-quest.md).

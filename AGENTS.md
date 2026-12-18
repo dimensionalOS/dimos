@@ -139,6 +139,7 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     │   └── skills/                  # NavigationSkillContainer, SpeakSkill, etc.
     ├── control/                 # Control loop, its tasks, calibration of arms
     ├── hardware/                # Camera, lidar, IMU and controller drivers
+    ├── imitation/               # Demonstration recording, datasets, policies
     ├── manipulation/            # Motion planning, IK, grasping, pick and place
     ├── mapping/                 # Voxel maps, cost maps, SLAM, relocalization
     ├── navigation/              # Path planning, path following, frontier exploration

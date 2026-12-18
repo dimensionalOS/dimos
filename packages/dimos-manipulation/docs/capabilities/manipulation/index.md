@@ -6,7 +6,7 @@ the default world and native path planner.
 For typed client RPCs, see [Manipulation from Python](/packages/dimos-manipulation/docs/capabilities/manipulation/python_api.md).
 
 For demonstration collection, dataset preparation, training, and compatible
-checkpoint rollout, see [Imitation learning](/docs/capabilities/manipulation/imitation-learning.md).
+checkpoint rollout, see [Imitation learning](/packages/dimos-imitation/docs/capabilities/manipulation/imitation-learning.md).
 Start with the OpenYAM hand-teaching tutorial or choose a guide for your task.
 
 ## Quick Start

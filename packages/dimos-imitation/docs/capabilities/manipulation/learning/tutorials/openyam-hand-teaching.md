@@ -4,7 +4,7 @@ Use one OpenYAM arm and one wrist RGB camera to record a demonstration, prepare 
 LeRobot dataset, and start ACT training. Quest is not required.
 
 This tutorial ends with training outputs. Running a checkpoint is a separate
-[rollout workflow](/docs/capabilities/manipulation/learning/guides/run-a-checkpoint.md) with compatibility checks.
+[rollout workflow](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/run-a-checkpoint.md) with compatibility checks.
 The automated profile-to-dataset test uses synthetic Python recordings and real
 LeRobot conversion. It does not validate native recording, hardware, or training
 as a complete workflow.
@@ -77,7 +77,7 @@ dimos imitation inspect datasets/session-001
 
 Check that the exported episode count matches the takes you saved. Discarded
 and incomplete episodes are not exported. If validation fails, use the
-[data preparation guide](/docs/capabilities/manipulation/learning/guides/prepare-and-inspect-data.md).
+[data preparation guide](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/prepare-and-inspect-data.md).
 
 On a machine with a graphical display, open the first exported episode:
 
@@ -108,4 +108,4 @@ not establish task success or compatibility with another robot.
 
 See `dimos imitation train --help` for the installed LeRobot training options.
 To use a compatible checkpoint, continue with
-[Run a checkpoint](/docs/capabilities/manipulation/learning/guides/run-a-checkpoint.md).
+[Run a checkpoint](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/run-a-checkpoint.md).

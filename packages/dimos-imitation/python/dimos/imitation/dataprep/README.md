@@ -18,13 +18,13 @@ dimos imitation inspect /path/to/new-dataset
 Replace these paths with your recording and a new output directory. Inspection
 reports stream counts, episode status and quality using the saved schema.
 Preparation exports a LeRobot dataset. See
-[recordings and profiles](/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md)
+[recordings and profiles](/packages/dimos-imitation/docs/capabilities/manipulation/learning/reference/recordings-and-profiles.md)
 for the collection layout.
 
 For a standalone `.db` or `.mcap` file, `dimos imitation inspect /path/to/session.db`
 reports stream and episode counts. To assess quality or export HDF5, use the
 Python API with a `DataPrepConfig`. Start from
-[example_config.json](/dimos/imitation/dataprep/example_config.json), adapt its
+[example_config.json](/packages/dimos-imitation/python/dimos/imitation/dataprep/example_config.json), adapt its
 feature names and shapes, and set `source`, `output.format` and `output.path`.
 The example's action uses measured `coordinator_joint_state` snapshots. Naming
 it `joint_target` does not turn those measurements into commands.
@@ -36,7 +36,7 @@ channels; the reader environment must contain their Python message classes.
 ## Explicit features
 
 `observation` and `action` each map a distinct configured feature name to a
-`FeatureSpec` in [schema.py](/dimos/imitation/dataprep/schema.py). Each feature declares:
+`FeatureSpec` in [schema.py](/packages/dimos-imitation/python/dimos/imitation/dataprep/schema.py). Each feature declares:
 
 | Field | Meaning |
 | --- | --- |
@@ -163,7 +163,7 @@ excludes invalid saved episodes and raises an error if none remain.
 
 Use `dimos imitation prepare /path/to/recording --output /path/to/new-dataset`
 for LeRobot export from a collection directory. For a custom config or HDF5
-output, use `run_dataprep(config)` in [build.py](/dimos/imitation/dataprep/build.py):
+output, use `run_dataprep(config)` in [build.py](/packages/dimos-imitation/python/dimos/imitation/dataprep/build.py):
 
 ```python no-result
 from pathlib import Path
