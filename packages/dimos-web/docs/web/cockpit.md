@@ -10,7 +10,7 @@ Locally, add `--local-relay` to any `dimos run`. dimos starts a relay on your ma
 uv run dimos --simulation run --local-relay unitree-go2-cockpit
 ```
 
-This needs the `web` extra. A blueprint without a `cockpit(...)` call still gets a default cockpit: video, map with the robot's position, keyboard teleop. A blueprint that contains `cockpit(...)` always runs the bridge, and starts a local relay by itself when you give it no `--relay-url`. Details on the [Bridge](/packages/dimos-web/docs/web/bridge.md) page.
+This needs `dimos-web`. A blueprint without a `cockpit(...)` call still gets a default cockpit: video, map with the robot's position, keyboard teleop. A blueprint that contains `cockpit(...)` always runs the bridge, and starts a local relay by itself when you give it no `--relay-url`. Details on the [Bridge](/packages/dimos-web/docs/web/bridge.md) page.
 
 The local relay only works from a browser on the same machine. Browsers allow WebTransport only on secure pages, and `http://<lan-ip>` is not one. To reach a robot from another machine, point it at a hosted relay with `--relay-url` and open that relay's address in the browser. The page then asks for a viewer token. See [Relay](/packages/dimos-web/docs/web/relay.md) and [Relay hosting](/packages/dimos-web/docs/web/relay_hosting.md).
 
@@ -233,7 +233,7 @@ Keyboard driving. Publishes `Twist` messages on `stream`. `max_linear` (m/s) and
 
 `Chat(input="human_input", messages="agent", idle="agent_idle", audio="audio_in", *, title="")`
 
-The conversation with the robot's agent (the same streams the `humancli` tool uses). Typed text goes out on `input`, the agent's messages come back on `messages`, `idle` drives the thinking indicator, and the push-to-talk microphone sends recordings on `audio`. The blueprint needs the agent modules (the `agents` extra). The microphone button appears only on a secure page.
+The conversation with the robot's agent (the same streams the `humancli` tool uses). Typed text goes out on `input`, the agent's messages come back on `messages`, `idle` drives the thinking indicator, and the push-to-talk microphone sends recordings on `audio`. The blueprint needs the agent modules (`dimos-agents`). The microphone button appears only on a secure page.
 
 ### Stats
 
