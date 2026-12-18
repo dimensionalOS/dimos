@@ -2,6 +2,8 @@
 
 Use `dimos.memory` to search recorded camera frames by text and plot the matches on a map. Each point marks where the camera was, not where the object is now.
 
+This example searches an existing recording. In the [Go2 blueprints](/docs/platforms/quadruped/go2/index.md#available-blueprints), `unitree-go2-memory` adds a recorder that is disabled during replay.
+
 ## Open the recording
 
 Use the `perception` extra included in `base`. The first run downloads the Go2 recording and CLIP weights if needed. With [dimOS 0.0.16.post1](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/docs/capabilities/memory/index.md), omit the hash prefixes in both `get_data` calls.

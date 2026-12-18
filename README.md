@@ -210,7 +210,6 @@ dimos run unitree-go2
 | Run command | What it does |
 |-------------|-------------|
 | `dimos --replay run unitree-go2` | Quadruped navigation replay — SLAM, costmap, A* planning |
-| `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2-memory` | Quadruped temporal memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped agentic + MCP server in simulation |
 | `dimos --simulation run unitree-g1` | G1 in MuJoCo on `main` ([choose the blueprint for your version](docs/quickstart.md#simulation-mujoco)) |
 | `dimos --replay run drone-basic` | Drone video + telemetry replay (requires `dimos[drone]` extra) |
@@ -218,6 +217,8 @@ dimos run unitree-go2
 | `dimos run demo-camera` | Webcam demo — no hardware needed |
 | `dimos run keyboard-teleop-xarm7` | Keyboard teleop with mock xArm7 (requires `dimos[manipulation]` extra) |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agentic with local LLM (requires [Ollama](https://ollama.com) + `ollama serve`) |
+
+To search recorded frames by text and see where the camera was, follow the [Go2 recording search example](docs/capabilities/memory/index.md).
 
 Drone replay needs the `drone` extra even without hardware. If it is missing, run `uv pip install 'dimos[drone]'` in your active environment.
 
@@ -264,6 +265,11 @@ dimos stop                                # Shut down
 | `teleop-hosted-go2-multicam` | Adds a second RealSense, operator-selectable, mux'd into one video track |
 
 > Full guide: [dimTELE](docs/capabilities/teleoperation/hosted.md) • [WebRTC internals](dimos/teleop/hosted/README.md)
+
+For headset control and demonstration collection:
+
+- [Control a stationary Unitree G1 EDU’s arms with a Quest headset](docs/platforms/humanoid/g1/index.md#4-start-g1-teleoperation) using local WebXR, not the hosted broker. This does not control walking.
+- [Collect OpenYAM arm demonstrations for imitation learning](docs/capabilities/manipulation/imitation-learning.md) with an existing Quest teleoperation setup, then export the episodes as a LeRobot dataset.
 
 # Usage
 

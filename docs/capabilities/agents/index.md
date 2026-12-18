@@ -4,7 +4,7 @@
 
 Use `McpServer` to expose `@skill` methods on dimOS modules as Model Context Protocol (MCP) tools, with or without the built-in `Agent`.
 
-To run the built-in agent, see [The on-robot agent](/docs/usage/agent.md).
+To try the Python `Agent` in a blueprint, [run the Go2 simulation](/docs/quickstart.md#llm-agent). The separate [`dimos agent` CLI](/docs/usage/agent.md) requires a source checkout and Node.js.
 To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
 [client SDK](/docs/usage/agent/sdk.md).
 
@@ -36,10 +36,6 @@ arrow from (Agent.e.x, Agent.e.y + 0.13in) to (Skills.w.x, Skills.w.y + 0.13in) 
     "skill call (RPC)" above
 arrow from (Skills.w.x, Skills.w.y - 0.13in) to (Agent.e.x, Agent.e.y - 0.13in) \
     "result" below
-
-Streams: box "color_image  ·  odom  ·  spatial_memory" fit wid 120% ht 170% \
-    with .n at (Agent.s.x, Agent.s.y - 0.6in)
-arrow from Streams.n to Agent.s "subscribes" ljust
 
 arrow from Agent.n up 0.5in then left until even with Input.n then to Input.n \
     "agent: Out[BaseMessage]" above
