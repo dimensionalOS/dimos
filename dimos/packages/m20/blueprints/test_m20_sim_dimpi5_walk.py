@@ -91,3 +91,21 @@ def test_the_walks_map_loads_with_its_spawn_points_and_a_walker_walks_its_route_
     x_servo, y_servo = data.joint(f"{spot}/{SERVOS[0]}"), data.joint(f"{spot}/{SERVOS[1]}")
     # The ground's 0.2 m steps did not stop it: it is where the route ends.
     assert math.dist((x_servo.qpos[0], y_servo.qpos[0]), end) < 0.5
+
+
+def test_the_m20_fits_the_walks_robot_spawn_point() -> None:
+    from dimos.packages.m20.utils.usd import m20_sim_usd
+    from dimos.packages.sim2.protocols.environments import DIMPI5_WALK
+    from dimos.packages.sim2.protocols.sim import compose_usds
+    from dimos.utils.usd_utils.assets import resolve_usd_assets
+    from dimos.utils.usd_utils.layers import usd_under_namespace
+
+    spot = DIMPI5_WALK.mounts.robot.frame
+    scene, m20 = DIMPI5_WALK.usd(), m20_sim_usd()
+    # refuses a body that does not fit the spawn point's volume
+    compose_usds(
+        [
+            (resolve_usd_assets(scene.usd, str(DIMPI5_WALK.path.parent)), None),
+            (usd_under_namespace(resolve_usd_assets(m20.usd, str(m20.asset_root)), spot), spot),
+        ]
+    )

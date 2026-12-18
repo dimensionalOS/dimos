@@ -266,7 +266,8 @@ def main() -> None:
         )
         return x, y, ground
 
-    spawn_at("robot", int(np.searchsorted(along, min(2.0, total))), 1.0, 1.0)
+    # room for a robot as tall as office 555's main spawn point gives one (the M20 stands its body 1 m up)
+    spawn_at("robot", int(np.searchsorted(along, min(2.0, total))), 1.0, 2.0)
     for p in range(args.pedestrians):
         start = total * (p + 1) / (args.pedestrians + 1) - args.route_length / 2
         start = max(start, 0.0)
