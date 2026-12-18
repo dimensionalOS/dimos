@@ -12,19 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import time
+import threading
 from typing import Any
 
+import pytest
+
 from dimos.hosted.run_coordinator import HostedRunCoordinator
+
+AOS, GOS, NOS = (f"runs/r/hosts/{host}/coordinator" for host in ("aos", "gos", "nos"))
 
 
 class FakeRPC:
     """Answers `<fragment>/<method>` from a table; a missing entry times out like a silent fragment."""
 
-    def __init__(self, answers: dict[str, list[str]]) -> None:
+    def __init__(self, answers: dict[str, Any]) -> None:
         self.answers = answers
+        self.calls: list[tuple[str, Any]] = []
 
     def call_sync(self, topic: str, args: Any, rpc_timeout: float | None = None) -> tuple[Any, Any]:
+        self.calls.append((topic, args))
         if topic not in self.answers:
             raise TimeoutError(topic)
         return self.answers[topic], None
@@ -38,29 +44,91 @@ def test_lists_every_fragments_modules_and_streams_and_skips_a_silent_one() -> N
             "runs/r/hosts/gos/coordinator/list_streams": ["odom"],
         }
     )
-    names = [f"runs/r/hosts/{host}/coordinator" for host in ("aos", "gos", "nos")]
-    coordinator = HostedRunCoordinator(rpc, names)  # type: ignore[arg-type]
+    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS}, {})  # type: ignore[arg-type]
 
     assert coordinator.ping() == "pong"
     assert coordinator.list_modules() == ["controller", "imu", "planner"]
     assert coordinator.list_streams() == ["odom"]
-    assert set(coordinator.rpcs) == {"ping", "list_modules", "list_streams"}
 
 
-class SlowRPC(FakeRPC):
-    """A silent fragment that takes its whole timeout to give up, as a real one does."""
+def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
+    rpc = FakeRPC(
+        {
+            f"{AOS}/restart_module_by_name": None,
+            f"{AOS}/unload_module_by_name": None,
+            f"{AOS}/restart_module_by_class_name": None,
+        }
+    )
+    coordinator = HostedRunCoordinator(
+        rpc,  # type: ignore[arg-type]
+        {"controller": AOS, "planner": GOS},
+        {"controller": "Controller", "planner": "Planner"},
+    )
+
+    new_config = {"rate": 1}
+    coordinator.restart_module_by_name("controller", config=new_config)
+    coordinator.restart_module_by_class_name("Controller", reload_source=False)
+    coordinator.unload_module_by_name("controller")
+
+    assert rpc.calls == [
+        (
+            f"{AOS}/restart_module_by_name",
+            (["controller"], {"reload_source": True, "config": new_config}),
+        ),
+        (f"{AOS}/restart_module_by_class_name", (["Controller"], {"reload_source": False})),
+        (f"{AOS}/unload_module_by_name", (["controller"], {})),
+    ]
+    with pytest.raises(ValueError, match="not deployed"):
+        coordinator.restart_module_by_name("slam")
+
+
+def test_a_class_command_is_refused_when_the_class_runs_twice_or_not_at_all() -> None:
+    rpc = FakeRPC({})
+    coordinator = HostedRunCoordinator(
+        rpc,  # type: ignore[arg-type]
+        {"camera_a": AOS, "camera_b": GOS},
+        {"camera_a": "Camera", "camera_b": "Camera"},
+    )
+
+    with pytest.raises(ValueError, match="Multiple"):
+        coordinator.restart_module_by_class_name("Camera")
+    with pytest.raises(ValueError, match="No deployed"):
+        coordinator.unload_module_by_class_name("Lidar")
+    assert rpc.calls == []
+
+
+class BarrierRPC(FakeRPC):
+    """Holds every call until all fragments are being asked; asking them one at a time never gets past it."""
+
+    def __init__(self, answers: dict[str, Any], fragments: int) -> None:
+        super().__init__(answers)
+        self.together = threading.Barrier(fragments)
 
     def call_sync(self, topic: str, args: Any, rpc_timeout: float | None = None) -> tuple[Any, Any]:
-        if topic not in self.answers:
-            time.sleep(0.5)
+        self.together.wait()
         return super().call_sync(topic, args, rpc_timeout)
 
 
-def test_silent_fragments_are_waited_on_together_not_one_after_another() -> None:
-    rpc = SlowRPC({"runs/r/hosts/gos/coordinator/list_modules": ["planner"]})
-    names = [f"runs/r/hosts/{host}/coordinator" for host in ("aos", "gos", "nos")]
-    coordinator = HostedRunCoordinator(rpc, names)  # type: ignore[arg-type]
+def test_fragments_are_asked_together_not_one_after_another() -> None:
+    rpc = BarrierRPC({f"{GOS}/list_modules": ["planner"]}, fragments=3)
+    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS}, {})  # type: ignore[arg-type]
 
-    started = time.monotonic()
     assert coordinator.list_modules() == ["planner"]
-    assert time.monotonic() - started < 0.9  # two 0.5 s silences in sequence would take 1.0 s
+
+
+def test_a_class_command_finds_the_one_left_after_its_twin_is_unloaded() -> None:
+    rpc = FakeRPC(
+        {f"{AOS}/unload_module_by_name": None, f"{GOS}/restart_module_by_class_name": None}
+    )
+    coordinator = HostedRunCoordinator(
+        rpc,  # type: ignore[arg-type]
+        {"camera_a": AOS, "camera_b": GOS},
+        {"camera_a": "Camera", "camera_b": "Camera"},
+    )
+
+    coordinator.unload_module_by_name("camera_a")
+    coordinator.restart_module_by_class_name("Camera")
+
+    assert rpc.calls[-1][0] == f"{GOS}/restart_module_by_class_name"
+    with pytest.raises(ValueError, match="not deployed"):
+        coordinator.restart_module_by_name("camera_a")

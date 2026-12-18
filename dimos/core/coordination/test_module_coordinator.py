@@ -14,6 +14,7 @@
 
 from collections.abc import Callable
 import importlib
+import os
 import sys
 import threading
 from types import MappingProxyType
@@ -55,7 +56,7 @@ from dimos.core.module import Module
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import IO, In, Out, Stream
 from dimos.core.transport import CloudflareTransport, PubSubTransport
-from dimos.core.transport_factory import transport_topic
+from dimos.core.transport_factory import rpc_backend, transport_topic
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -231,12 +232,16 @@ class Calculator1WithPort(Calculator1):
     extra_in: In[Image]
 
 
+# Keeps a parsed config on this pytest session's own zenoh discovery group, away from live runs on the machine.
+_SESSION_ENVIRON = {"ZENOH_SCOUT_ADDR": os.environ["ZENOH_SCOUT_ADDR"]}
+
+
 def _build_without_rerun(blueprint: Blueprint | MetaBlueprint) -> ModuleCoordinator:
     """Build with a parsed viewer override so tests never spawn Rerun."""
     if isinstance(blueprint, MetaBlueprint):
         blueprint = blueprint.solidify()
     parsed = BlueprintConfigParser(blueprint).parse(
-        environ={},
+        environ=_SESSION_ENVIRON,
         overrides={"g": {"viewer": "none"}},
     )
     return ModuleCoordinator.build(blueprint, parsed)
@@ -278,7 +283,7 @@ def test_build_happy_path() -> None:
 def test_build_does_not_mutate_parsed_config(mocker) -> None:
     blueprint = ModuleA.blueprint()
     parsed = BlueprintConfigParser(blueprint).parse(
-        environ={},
+        environ=_SESSION_ENVIRON,
         overrides={"g": {"viewer": "none"}},
     )
     module_values = parsed.module_kwargs(ModuleA.name)
@@ -303,7 +308,7 @@ def test_build_does_not_mutate_parsed_config(mocker) -> None:
 def test_build_stops_the_coordinator_when_deploy_fails(mocker) -> None:
     blueprint = ModuleA.blueprint()
     parsed = BlueprintConfigParser(blueprint).parse(
-        environ={},
+        environ=_SESSION_ENVIRON,
         overrides={"g": {"viewer": "none"}},
     )
     mocker.patch.object(ModuleCoordinator, "start")
@@ -336,7 +341,7 @@ def test_duplicate_run_is_rejected_before_workers_start(mocker) -> None:
 
 def test_build_rejects_config_parsed_for_another_blueprint() -> None:
     source = ModuleA.blueprint()
-    parsed = BlueprintConfigParser(source).parse(environ={})
+    parsed = BlueprintConfigParser(source).parse(environ=_SESSION_ENVIRON)
 
     with pytest.raises(ValueError):
         ModuleCoordinator.build(ModuleC.blueprint(), parsed)
@@ -357,7 +362,7 @@ def test_deploy_preserves_constructor_only_blueprint_kwargs(mocker) -> None:
             super().__init__(**kwargs)
 
     blueprint = ConstructorOnlyModule.blueprint(resource_name="camera")
-    parsed = BlueprintConfigParser(blueprint).parse(environ={})
+    parsed = BlueprintConfigParser(blueprint).parse(environ=_SESSION_ENVIRON)
     coordinator = ModuleCoordinator(g=GlobalConfig(viewer="none"))
     deploy = mocker.patch.object(coordinator, "deploy_parallel", return_value=[])
 
@@ -869,12 +874,12 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
     rpc_name = "runs/run-1/hosts/host-a/modules/modulea"
     provider_blueprint = ModuleA.blueprint(rpc_name=rpc_name)
     provider_config = BlueprintConfigParser(provider_blueprint).parse(
-        environ={},
+        environ=_SESSION_ENVIRON,
         overrides={"g": {"n_workers": 1, "transport": "zenoh", "viewer": "none"}},
     )
     consumer_blueprint = ModuleB.blueprint()
     consumer_config = BlueprintConfigParser(consumer_blueprint).parse(
-        environ={},
+        environ=_SESSION_ENVIRON,
         overrides={"g": {"n_workers": 1, "transport": "zenoh", "viewer": "none"}},
     )
 
@@ -892,6 +897,20 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
         assert module_b is not None
         assert module_b.module_a_rpc_name() == rpc_name
         assert module_b.what_is_as_name() == "A, Module A"
+
+        consumer.restart_module("moduleb", reload_source=False)
+
+        # Its own RPC waits for the reply with no limit, so the query is retried until ModuleB answers.
+        unlimited = rpc_backend()(default_rpc_timeout=threading.TIMEOUT_MAX)
+        unlimited.start()
+        restarted = RPCClient.remote(
+            ModuleB, consumer.get_instance(ModuleB).remote_name, rpc=unlimited
+        )
+        try:
+            # The restarted ModuleB still reaches ModuleA on the other coordinator.
+            assert restarted.what_is_as_name() == "A, Module A"
+        finally:
+            unlimited.stop()
     finally:
         consumer.stop()
         provider.stop()
@@ -935,7 +954,7 @@ def test_dependency_checks_receive_resolved_config_and_skip_disabled_modules(moc
         .disabled_modules(ModuleB)
     )
     parsed = BlueprintConfigParser(blueprint).parse(
-        overrides={ModuleA.name: {"frame_id": "overridden"}}, environ={}
+        overrides={ModuleA.name: {"frame_id": "overridden"}}, environ=_SESSION_ENVIRON
     )
 
     check_module_dependencies(blueprint, parsed)
@@ -1410,7 +1429,7 @@ def test_materialize_transports_deep_merges_sparse_nested_overrides() -> None:
             "--transports.nestedtransport.credentials.client-id",
             "cli-client",
         ],
-        environ={},
+        environ=_SESSION_ENVIRON,
     )
     overrides = parsed.transport_overrides()
 

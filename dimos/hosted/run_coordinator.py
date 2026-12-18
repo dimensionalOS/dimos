@@ -17,12 +17,13 @@
 A hosted run has no single coordinator; each Host's fragment serves its own under
 ``runs/<run>/hosts/<host>/coordinator``. Clients that look for ``Coordinator`` (``Dimos.connect()``,
 Desktop's gateway, the Controller's RPC buttons) get this instead: ``list_modules`` and ``list_streams``
-gathered from every fragment. Module RPCs need nothing more, their names are global.
+gathered from every fragment, and restart and unload sent to the fragment that runs the module. Module RPCs
+need nothing more, their names are global.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
@@ -42,10 +43,15 @@ FRAGMENT_TIMEOUT_S = 2.0
 
 
 class HostedRunCoordinator:
-    """``Coordinator`` for a hosted run: ping, and the fragments' modules and streams together."""
+    """``Coordinator`` for a hosted run; ``owners`` and ``class_names`` map each module to its fragment and class."""
 
-    def __init__(self, rpc: RPCSpec, fragment_names: Iterable[str]) -> None:
-        self._fragments = [CoordinatorRPC(rpc, name) for name in fragment_names]
+    def __init__(
+        self, rpc: RPCSpec, owners: Mapping[str, str], class_names: Mapping[str, str]
+    ) -> None:
+        fragments = {name: CoordinatorRPC(rpc, name) for name in sorted(set(owners.values()))}
+        self._fragments = list(fragments.values())
+        self._owners = {module: fragments[name] for module, name in owners.items()}
+        self._class_names = dict(class_names)
 
     @property
     def rpcs(self) -> dict[str, Callable[..., Any]]:
@@ -53,6 +59,10 @@ class HostedRunCoordinator:
             "ping": self.ping,
             "list_modules": self.list_modules,
             "list_streams": self.list_streams,
+            "restart_module_by_name": self.restart_module_by_name,
+            "restart_module_by_class_name": self.restart_module_by_class_name,
+            "unload_module_by_name": self.unload_module_by_name,
+            "unload_module_by_class_name": self.unload_module_by_class_name,
         }
 
     def ping(self) -> str:
@@ -63,6 +73,44 @@ class HostedRunCoordinator:
 
     def list_streams(self) -> list[StreamDescriptor]:
         return self._gather("list_streams")
+
+    def restart_module_by_name(
+        self, name: str, *, reload_source: bool = True, config: Mapping[str, Any] | None = None
+    ) -> None:
+        self._owner(name).call(
+            "restart_module_by_name", name, reload_source=reload_source, config=config
+        )
+
+    def restart_module_by_class_name(self, class_name: str, *, reload_source: bool = True) -> None:
+        self._owner(self._module_of_class(class_name)).call(
+            "restart_module_by_class_name", class_name, reload_source=reload_source
+        )
+
+    def unload_module_by_name(self, name: str) -> None:
+        self._owner(name).call("unload_module_by_name", name)
+        self._forget(name)
+
+    def unload_module_by_class_name(self, class_name: str) -> None:
+        module = self._module_of_class(class_name)
+        self._owner(module).call("unload_module_by_class_name", class_name)
+        self._forget(module)
+
+    def _owner(self, name: str) -> CoordinatorRPC:
+        if name not in self._owners:
+            raise ValueError(f"{name!r} is not deployed")
+        return self._owners[name]
+
+    def _module_of_class(self, class_name: str) -> str:
+        modules = [module for module, name in self._class_names.items() if name == class_name]
+        if not modules:
+            raise ValueError(f"No deployed module with class name {class_name!r}")
+        if len(modules) > 1:
+            raise ValueError(f"Multiple instances of {class_name!r} are deployed")
+        return modules[0]
+
+    def _forget(self, module: str) -> None:
+        del self._owners[module]
+        self._class_names.pop(module, None)
 
     def _gather(self, method: str) -> list[Any]:
         if not self._fragments:
@@ -81,7 +129,7 @@ class HostedRunCoordinator:
 
 
 def serve_hosted_run_coordinator(
-    rpc: RPCSpec, fragment_names: Iterable[str]
+    rpc: RPCSpec, owners: Mapping[str, str], class_names: Mapping[str, str]
 ) -> CoordinatorRPC | None:
     """Publish a ``Coordinator`` over the given fragment coordinators; None (with a warning) if one already answers.
 
@@ -89,7 +137,7 @@ def serve_hosted_run_coordinator(
     session would not link to that router, which has multicast off, and every fragment would time out.
     """
     try:
-        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, fragment_names))
+        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, owners, class_names))
     except RuntimeError as error:
         logger.warning(f"hosted run: not serving Coordinator: {error}")
         return None
