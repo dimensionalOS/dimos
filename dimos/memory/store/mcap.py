@@ -28,21 +28,24 @@ has a dimos twin: the mcap embeds their schema (``_Ros2Codec``). An injected
 codec still wins where these apply.
 
 Read-only: no append, blobs, vectors, or embeddings. Payloads decode lazily on
-``obs.data``; ts, counts and sizes are cheap (counts and sizes come from the mcap index).
+``obs.data``. Without usable indexes, ordering and sizes require scanning the file.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import io
+from itertools import pairwise
 from math import inf, isfinite
 import os
+from pathlib import Path
 import re
 import shlex
-from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+from tempfile import SpooledTemporaryFile
+from typing import IO, TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
 from dimos.memory.backend import Backend
@@ -55,7 +58,13 @@ from dimos.memory.errors import InvalidDatasetError
 from dimos.memory.notifier.subject import SubjectNotifier
 from dimos.memory.observationstore.base import ObservationStore, ObservationStoreConfig
 from dimos.memory.store.base import Store, StoreConfig
-from dimos.memory.type.filter import BeforeFilter, NearFilter, StreamQuery, TimeRangeFilter
+from dimos.memory.type.filter import (
+    BeforeFilter,
+    NearFilter,
+    PredicateFilter,
+    StreamQuery,
+    TimeRangeFilter,
+)
 from dimos.memory.type.observation import Observation
 from dimos.msgs.helpers import lcm_msg_type, resolve_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -63,7 +72,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.rospubsub_conversion import get_dimos_type
 
 if TYPE_CHECKING:
-    from mcap.records import ChunkIndex, Statistics
+    from mcap.records import ChunkIndex, McapRecord, Message, MessageIndex, Statistics
     from mcap.summary import Summary
 
 
@@ -238,8 +247,63 @@ class InvalidMcapError(InvalidDatasetError):
     """The file exists and cannot be opened as an mcap store."""
 
 
-def read_summary(path: str) -> tuple[Summary, Statistics]:
-    """Read the index of the mcap at *path*, or raise :class:`InvalidMcapError`."""
+# opcode, record length
+_RECORD_PREFIX_BYTES = 1 + 8
+
+
+def _check_section_crcs(source: IO[bytes], size: int, *, validate_data: bool) -> None:
+    """SeekingReader checks only chunk CRCs. DataEnd and Footer have fixed sizes."""
+    from mcap.data_stream import ReadDataStream
+    from mcap.opcode import Opcode
+    from mcap.reader import FOOTER_SIZE
+    from mcap.records import Footer
+    from mcap.stream_reader import MAGIC_SIZE
+
+    def check(section: str, start: int, end: int, expected: int) -> None:
+        if not expected:
+            return
+        source.seek(start)
+        data = ReadDataStream(source, calculate_crc=True)
+        while data.count < end - start:
+            data.read(min(1024 * 1024, end - start - data.count))
+        if data.checksum() != expected:
+            raise InvalidMcapError(f"{source.name} failed the MCAP {section} CRC check")
+
+    source.seek(size - MAGIC_SIZE - FOOTER_SIZE + _RECORD_PREFIX_BYTES)
+    footer = Footer.read(ReadDataStream(source))
+    if not footer.summary_start:
+        return
+    # The summary CRC includes the footer up to its own uint32 field.
+    check("summary", footer.summary_start, size - MAGIC_SIZE - 4, footer.summary_crc)
+    data_end = footer.summary_start - _RECORD_PREFIX_BYTES - 4
+    source.seek(data_end)
+    record = ReadDataStream(source)
+    if record.read1() != Opcode.DATA_END or record.read8() != 4:
+        raise InvalidMcapError(f"{source.name} has a damaged MCAP DataEnd record")
+    if validate_data:
+        # A short read (even first()) cannot verify this CRC by reading just its chunks.
+        check("data section", 0, data_end, record.read4())
+
+
+def read_summary(path: str, *, validate_data: bool = False) -> tuple[Summary, Statistics]:
+    """Validate the index for codec selection. Only the store checks the entire data section."""
+    summary, statistics, _ = _read_recording(path, validate_data=validate_data)
+    return summary, statistics
+
+
+def _check_recording(source: IO[bytes], expected: os.stat_result) -> None:
+    actual = os.fstat(source.fileno())
+    if (
+        not os.path.samestat(actual, expected)
+        or actual.st_size != expected.st_size
+        or actual.st_mtime_ns != expected.st_mtime_ns
+    ):
+        raise InvalidMcapError(f"{source.name} changed after opening the recording")
+
+
+def _read_recording(
+    path: str, *, validate_data: bool
+) -> tuple[Summary, Statistics, os.stat_result]:
     from mcap.reader import FOOTER_SIZE, make_reader  # optional mcap dependency
     from mcap.writer import MCAP0_MAGIC
 
@@ -249,6 +313,7 @@ def read_summary(path: str) -> tuple[Summary, Statistics]:
     )
     magic_size = len(MCAP0_MAGIC)
     with open(path, "rb") as f:
+        identity = os.fstat(f.fileno())
         size = f.seek(0, os.SEEK_END)
         if size == 0:
             raise InvalidMcapError(f"{path} is empty")
@@ -265,9 +330,13 @@ def read_summary(path: str) -> tuple[Summary, Statistics]:
                 f"{path} has no index: it is still being recorded, or its recorder was killed "
                 f"before closing it. If the recorder is gone, {recover}"
             )
-        f.seek(0)
         try:
+            _check_section_crcs(f, size, validate_data=validate_data)
+            f.seek(0)
             summary = make_reader(f).get_summary()
+            _check_recording(f, identity)
+        except InvalidMcapError:
+            raise
         # Damaged records fail as mcap errors, bad strings, bad lengths and bad seeks
         except Exception as exc:
             raise InvalidMcapError(f"{path} has a damaged index. To repair it, {recover}") from exc
@@ -275,16 +344,55 @@ def read_summary(path: str) -> tuple[Summary, Statistics]:
         raise InvalidMcapError(
             f"{path} was written without an index (no summary section or no statistics)"
         )
-    return summary, summary.statistics
+    if summary.statistics.channel_message_counts.keys() - summary.channels.keys():
+        raise InvalidMcapError(f"{path} is missing channel definitions in the MCAP summary")
+    return summary, summary.statistics, identity
 
 
 # channel id, sequence, log time, publish time
 _MESSAGE_FIELDS_BYTES = 2 + 4 + 8 + 8
-# opcode, record length
-_RECORD_PREFIX_BYTES = 1 + 8
 
 
-def _payload_bytes(path: str) -> dict[str, int]:
+def _indexed_chunks(summary: Summary) -> list[ChunkIndex] | None:
+    """Return None for incomplete indexes. An empty list is a known empty selection."""
+    stats = summary.statistics
+    chunks = summary.chunk_indexes
+    if stats is None or len(chunks) != stats.chunk_count:
+        return None
+    # Each MessageIndex has a channel id, a byte length and (log time, offset) pairs.
+    # A chunk can have indexes for some channels and still omit messages.
+    entries_size = 0
+    for chunk in chunks:
+        if not chunk.message_index_offsets or not (
+            stats.message_start_time
+            <= chunk.message_start_time
+            <= chunk.message_end_time
+            <= stats.message_end_time
+        ):
+            return None
+        headers = len(chunk.message_index_offsets) * (_RECORD_PREFIX_BYTES + 2 + 4)
+        entries_size += chunk.message_index_length - headers
+    if entries_size != stats.message_count * (8 + 8):
+        return None
+    return sorted(chunks, key=lambda chunk: chunk.chunk_start_offset)
+
+
+def _message_indexes(source: IO[bytes], chunk: ChunkIndex) -> Iterator[MessageIndex]:
+    from mcap.data_stream import ReadDataStream
+    from mcap.opcode import Opcode
+    from mcap.records import MessageIndex
+
+    source.seek(min(chunk.message_index_offsets.values()))
+    records = ReadDataStream(io.BytesIO(source.read(chunk.message_index_length)))
+    while records.count < chunk.message_index_length:
+        opcode, length = records.read1(), records.read8()
+        if opcode == Opcode.MESSAGE_INDEX:
+            yield MessageIndex.read(records)
+        else:
+            records.read(length)
+
+
+def _payload_bytes(path: str, identity: os.stat_result) -> dict[str, int]:
     """Payload bytes per topic, opening chunks only to look for schema or channel records.
 
     The index sizes a message as the gap to the next one, which such a record would inflate.
@@ -292,22 +400,16 @@ def _payload_bytes(path: str) -> dict[str, int]:
     from mcap.data_stream import ReadDataStream, RecordBuilder  # optional mcap dependency
     from mcap.opcode import Opcode
     from mcap.reader import make_reader
-    from mcap.records import Chunk, Message, MessageIndex
-    from mcap.stream_reader import StreamReader, get_chunk_data_stream
+    from mcap.records import Chunk
+    from mcap.stream_reader import get_chunk_data_stream
 
     def indexed(chunk: ChunkIndex) -> tuple[Counter[int], int]:
         """Sizes per channel and the bytes before the first message, from the index."""
-        f.seek(min(chunk.message_index_offsets.values()))
-        records = ReadDataStream(io.BytesIO(f.read(chunk.message_index_length)))
-        starts: list[tuple[int, int]] = []
-        while records.count < chunk.message_index_length:
-            opcode, length = records.read1(), records.read8()
-            if opcode == Opcode.MESSAGE_INDEX:
-                index = MessageIndex.read(records)
-                starts += [(offset, index.channel_id) for _, offset in index.records]
-            else:
-                records.read(length)
-        starts.sort()
+        starts = sorted(
+            (offset, index.channel_id)
+            for index in _message_indexes(f, chunk)
+            for _, offset in index.records
+        )
         ends = [offset for offset, _ in starts[1:]] + [chunk.uncompressed_size]
         sizes: Counter[int] = Counter()
         for (start, channel_id), end in zip(starts, ends, strict=True):
@@ -319,7 +421,7 @@ def _payload_bytes(path: str) -> dict[str, int]:
         f.seek(chunk.chunk_start_offset)
         header = ReadDataStream(f)
         header.read(_RECORD_PREFIX_BYTES)
-        records, other = get_chunk_data_stream(Chunk.read(header))
+        records, other = get_chunk_data_stream(Chunk.read(header), validate_crc=True)
         sizes: Counter[int] = Counter()
         while records.count < chunk.uncompressed_size:
             opcode, length = records.read1(), records.read8()
@@ -332,15 +434,18 @@ def _payload_bytes(path: str) -> dict[str, int]:
         return sizes, other
 
     with open(path, "rb") as f:
+        _check_recording(f, identity)
         summary = make_reader(f).get_summary()
         if summary is None:
             return {}
         sizes: Counter[int] = Counter()
-        if not summary.chunk_indexes:
+        chunks = _indexed_chunks(summary)
+        if chunks is None:
             f.seek(0)
-            for record in StreamReader(f).records:
-                if isinstance(record, Message):
-                    sizes[record.channel_id] += len(record.data)
+            for _, record in _data_records(f):
+                for message in _messages(record):
+                    sizes[message.channel_id] += len(message.data)
+            chunks = []
         described = RecordBuilder()
         for declaration in (*summary.schemas.values(), *summary.channels.values()):
             declaration.write(described)
@@ -348,12 +453,7 @@ def _payload_bytes(path: str) -> dict[str, int]:
         seen: set[int] = set()
         first_uses: list[ChunkIndex] = []
         others: list[ChunkIndex] = []
-        for chunk in summary.chunk_indexes:
-            if not chunk.message_index_offsets:
-                exact, other = walked(chunk)
-                sizes.update(exact)
-                unplaced -= other
-                continue
+        for chunk in chunks:
             estimate, leading = indexed(chunk)
             sizes.update(estimate)
             unplaced -= leading
@@ -378,6 +478,54 @@ def _payload_bytes(path: str) -> dict[str, int]:
 _END_SLACK_NS = 1_000_000
 
 
+@dataclass(slots=True)
+class _Location:
+    log_time: int
+    publish_time: int
+    offset: int  # beginning of the containing record in the file
+    position: int  # message within that record, zero for a flat message
+
+
+def _messages(record: McapRecord) -> Iterator[Message]:
+    from mcap.records import Chunk, Message
+    from mcap.stream_reader import breakup_chunk
+
+    if isinstance(record, Message):
+        yield record
+    elif isinstance(record, Chunk):
+        for member in breakup_chunk(record, validate_crc=True):
+            if isinstance(member, Message):
+                yield member
+
+
+def _record_at(source: IO[bytes], offset: int) -> McapRecord:
+    from mcap.stream_reader import StreamReader
+
+    source.seek(offset)
+    return next(StreamReader(source, skip_magic=True, emit_chunks=True).records)
+
+
+def _data_records(
+    source: IO[bytes], chunks: list[ChunkIndex] | None = None
+) -> Iterator[tuple[int, McapRecord]]:
+    """The store checked DataEnd at open. _messages checks each chunk as it expands it."""
+    from mcap.records import DataEnd
+    from mcap.stream_reader import StreamReader
+
+    if chunks is not None:
+        for chunk in chunks:
+            offset = chunk.chunk_start_offset
+            yield offset, _record_at(source, offset)
+        return
+
+    offset = source.tell()
+    for record in StreamReader(source, emit_chunks=True).records:
+        if isinstance(record, DataEnd):
+            break
+        yield offset, record
+        offset = source.tell()
+
+
 class McapObservationStoreConfig(ObservationStoreConfig):
     name: str = "<mcap>"
 
@@ -392,17 +540,23 @@ class McapObservationStore(ObservationStore[Any]):
         *,
         name: str,
         path: str,
+        identity: os.stat_result,
         topic: str,
+        channel_ids: set[int],
         codec: StreamCodec,
         count: int,
         size_bytes: Callable[[], int],
         observation_uses_publish_time: bool,
+        chunks: list[ChunkIndex] | None,
     ) -> None:
         super().__init__(name=name)
         self._path = path
+        self._identity = identity
         self._topic = topic
+        self._channel_ids = channel_ids
         self._codec = codec
         self._count = count
+        self._chunks = chunks
         self._size_bytes = size_bytes
         # Immutable channel metadata: this store never writes and each iterator
         # owns its own file reader, so timestamp selection has no async state.
@@ -412,28 +566,136 @@ class McapObservationStore(ObservationStore[Any]):
     def name(self) -> str:
         return self.config.name
 
-    def _iter(
-        self, reverse: bool = False, end_time: int | None = None
-    ) -> Iterator[Observation[Any]]:
-        from mcap.reader import make_reader  # optional mcap dependency
-
-        decode, dtype, n = self._codec.decode, self._codec.payload_type, self._count
-        with open(self._path, "rb") as f:
-            msgs = make_reader(f).iter_messages(
-                topics=[self._topic], end_time=end_time, reverse=reverse
+    def _locations(self, source: IO[bytes], chunks: list[ChunkIndex] | None) -> list[_Location]:
+        """Scan once in file order. Keep the indexes of messages, never their data."""
+        rows: list[_Location] = []
+        if chunks is not None and not self._observation_uses_publish_time:
+            # Index offsets order all messages in a chunk, including other channels.
+            # A disjoint tail after an overlap need not decode the whole prefix.
+            for chunk in chunks:
+                entries = sorted(
+                    (offset, stamp, entry.channel_id)
+                    for entry in _message_indexes(source, chunk)
+                    for stamp, offset in entry.records
+                )
+                for position, (_, stamp, channel) in enumerate(entries):
+                    if channel in self._channel_ids:
+                        rows.append(_Location(stamp, stamp, chunk.chunk_start_offset, position))
+        else:
+            for offset, record in _data_records(source, chunks):
+                for position, message in enumerate(_messages(record)):
+                    if message.channel_id in self._channel_ids:
+                        rows.append(
+                            _Location(message.log_time, message.publish_time, offset, position)
+                        )
+        if len(rows) != self._count and chunks == self._chunks:
+            raise InvalidMcapError(
+                f"{self._path} lists {self._count} messages for {self._topic}, found {len(rows)}"
             )
-            for i, (_schema, _channel, message) in enumerate(msgs):
-                observation_time = (
-                    message.publish_time
-                    if self._observation_uses_publish_time
-                    else message.log_time
-                )
-                yield Observation(
-                    id=(n - 1 - i) if reverse else i,
-                    ts=observation_time / 1e9,
-                    data_type=dtype,
-                    _loader=partial(decode, message.data),
-                )
+        # A stable sort makes the row number the same log-time id as SeekingReader's.
+        rows.sort(key=lambda row: row.log_time)
+        return rows
+
+    def _scan(
+        self, source: IO[bytes], query: StreamQuery, chunks: list[ChunkIndex] | None
+    ) -> Iterator[Observation[Any]]:
+        rows = self._locations(source, chunks)
+        publish = self._observation_uses_publish_time
+        ids: Iterable[int] = range(len(rows))
+        sort_publish = query.order_field == "ts" and publish
+        descending = query.order_desc
+        filter_first = (
+            query.order_field in ("ts", "id")
+            and descending
+            and any(isinstance(condition, PredicateFilter) for condition in query.filters)
+        )
+        if (
+            not sort_publish
+            and not filter_first
+            and query.order_field in ("id", "ts")
+            and descending
+        ):
+            ids = range(len(rows) - 1, -1, -1)
+        if query.order_field in ("id", "ts"):
+            query = replace(query, order_field=None, order_desc=False)
+
+        # Ordered playback normally needs just the current chunk. Interleaved time ranges can
+        # alternate between chunks on every row. On a revisit, save that channel's bytes once
+        # so even adversarial ordering cannot cause a full decompression per message.
+        current = -1
+        payloads: dict[int, bytes] = {}
+        visited: set[int] = set()
+        saved: dict[tuple[int, int], tuple[int, int]] = {}
+        with SpooledTemporaryFile(max_size=256 * 1024) as overflow:
+
+            def payload(row: _Location) -> bytes:
+                nonlocal current, payloads
+                if current != row.offset:
+                    span = saved.get((row.offset, row.position))
+                    if span is not None:
+                        start, length = span
+                        overflow.seek(start)
+                        return overflow.read(length)
+                    # Replay suspends one iterator per stream. Keep only this stream's bytes
+                    # at their original positions, even when a camera shares the chunk.
+                    record = _record_at(source, row.offset)
+                    payloads = {
+                        position: message.data
+                        for position, message in enumerate(_messages(record))
+                        if message.channel_id in self._channel_ids
+                    }
+                    current = row.offset
+                    if current in visited:
+                        overflow.seek(0, os.SEEK_END)
+                        for position, data in payloads.items():
+                            saved[current, position] = overflow.tell(), len(data)
+                            overflow.write(data)
+                    elif len(payloads) > 1:
+                        visited.add(current)
+                return payloads[row.position]
+
+            def load(row: _Location) -> Any:
+                if not source.closed:
+                    return self._codec.decode(payload(row))
+                # A predicate can retain even a rejected row. Its reader is gone, so
+                # reopen only that record, verifying it still belongs to this recording.
+                with open(self._path, "rb") as reopened:
+                    _check_recording(reopened, self._identity)
+                    record = _record_at(reopened, row.offset)
+                    for position, message in enumerate(_messages(record)):
+                        if position == row.position and message.channel_id in self._channel_ids:
+                            return self._codec.decode(message.data)
+                raise InvalidMcapError(f"{self._path} no longer contains the selected message")
+
+            def observations() -> Iterator[Observation[Any]]:
+                for index in ids:
+                    row = rows[index]
+                    yield Observation(
+                        id=index,
+                        ts=(row.publish_time if publish else row.log_time) / 1e9,
+                        data_type=self._codec.payload_type,
+                        _loader=partial(load, row),
+                    )
+
+            if sort_publish or filter_first:
+                # Predicates see log order on every page. Sort only matching IDs, not payloads.
+                matching = replace(query, offset_val=None, limit_val=None)
+                selected = [obs.id for obs in matching.apply(observations())]
+                if sort_publish:
+                    selected.sort(
+                        key=lambda index: rows[index].publish_time / 1e9, reverse=descending
+                    )
+                else:
+                    selected.reverse()
+                ids = selected
+                query = StreamQuery(offset_val=query.offset_val, limit_val=query.limit_val)
+
+            for obs in query.apply(observations()):
+                # A predicate may already have decoded the row. Otherwise detach only selected
+                # bytes so the observation remains usable after the iterator closes.
+                if obs._loader is not None:
+                    obs._loader = partial(self._codec.decode, payload(rows[obs.id]))
+                yield obs
 
     def warn_if_unposed(self, q: StreamQuery) -> None:
         if any(isinstance(f, NearFilter) for f in q.filters):
@@ -464,18 +726,78 @@ class McapObservationStore(ObservationStore[Any]):
         return int(end) + _END_SLACK_NS if isfinite(end) else None
 
     def query(self, q: StreamQuery) -> Iterator[Observation[Any]]:
-        end_time = self._end_time(q)
-        # MCAP is natively log-time ordered, so id ordering never needs a sort.
-        # Native DimOS recordings expose publish_time as observation ts; source
-        # time can differ from log/reception order and must use the generic sort.
-        if q.order_field == "id" or (
+        from mcap.reader import make_reader
+        from mcap.stream_reader import CRCValidationError
+
+        if q.limit_val == 0:
+            return
+        native = q.order_field == "id" or (
             q.order_field == "ts" and not self._observation_uses_publish_time
-        ):
-            # A reversed read numbers ids back from the channel's last message: read it whole.
-            it = self._iter(reverse=q.order_desc, end_time=None if q.order_desc else end_time)
-            q = replace(q, order_field=None, order_desc=False)
-            return q.apply(it)
-        return q.apply(self._iter(end_time=end_time))
+        )
+        reverse = native and q.order_desc
+        end_time = self._end_time(q)
+        chunks = self._chunks
+        if chunks is not None:
+            if end_time is not None:
+                chunks = [chunk for chunk in chunks if chunk.message_start_time < end_time]
+            if not chunks:
+                return
+
+        # A generic sort retains offset + limit payloads, or the whole stream without a limit.
+        # Keep the fast indexed path when the sort can hold only the requested page.
+        needs_sort = q.order_field is not None and not native
+        try:
+            with open(self._path, "rb") as source:
+                _check_recording(source, self._identity)
+                # Only overlaps inside the window can fill the reader's queue.
+                if (
+                    chunks is None
+                    or (
+                        reverse
+                        and any(isinstance(condition, PredicateFilter) for condition in q.filters)
+                    )
+                    or (needs_sort and (q.limit_val is None or q.offset_val))
+                    or any(
+                        earlier.message_end_time > later.message_start_time
+                        for earlier, later in pairwise(chunks)
+                    )
+                ):
+                    yield from self._scan(source, q, chunks)
+                    return
+
+                # The reader excludes the upper boundary. Recover the original reverse
+                # IDs from the index without expanding the earlier or later payloads.
+                count = self._count
+                if reverse and end_time is not None and self._chunks is not None:
+                    for chunk in self._chunks:
+                        if chunk.message_end_time < end_time:
+                            continue
+                        for entry in _message_indexes(source, chunk):
+                            if entry.channel_id in self._channel_ids:
+                                count -= sum(stamp >= end_time for stamp, _ in entry.records)
+                    source.seek(0)
+                messages = make_reader(source, validate_crcs=True).iter_messages(
+                    topics=[self._topic], end_time=end_time, reverse=reverse
+                )
+
+                def observations() -> Iterator[Observation[Any]]:
+                    for index, (_, _, message) in enumerate(messages):
+                        timestamp = (
+                            message.publish_time
+                            if self._observation_uses_publish_time
+                            else message.log_time
+                        )
+                        yield Observation(
+                            id=count - 1 - index if reverse else index,
+                            ts=timestamp / 1e9,
+                            data_type=self._codec.payload_type,
+                            _loader=partial(self._codec.decode, message.data),
+                        )
+
+                selection = replace(q, order_field=None, order_desc=False) if native else q
+                yield from selection.apply(observations())
+        except CRCValidationError as exc:
+            raise InvalidMcapError(f"{self._path}: {exc}") from exc
 
     def count(self, q: StreamQuery) -> int:
         if not q.filters and q.search_text is None and q.search_vec is None:
@@ -492,7 +814,7 @@ class McapObservationStore(ObservationStore[Any]):
 
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[Any]]:
         want = set(ids)
-        return [o for o in self._iter() if o.id in want]
+        return [obs for obs in self.query(StreamQuery()) if obs.id in want]
 
     def insert(self, obs: Observation[Any]) -> int:
         raise NotImplementedError("McapStore is read-only")
@@ -523,8 +845,14 @@ class McapStore(Store):
         super().__init__(**kwargs)
         self._codecs = dict(codecs or {})
         name_of = {topic: name for name, topic in (streams or {}).items()}  # topic -> override
-        summary, statistics = read_summary(self.config.path)
+        # Anchor delayed reads to this directory without collapsing '..' across a symlink.
+        self._path = str(Path(self.config.path).absolute())
+        summary, statistics, self._identity = _read_recording(self._path, validate_data=True)
+        # SeekingReader skips chunks without message indexes, misses chunks omitted from
+        # chunk_indexes, and drops reverse=True when falling back without chunk indexes.
+        self._chunks = _indexed_chunks(summary)
         self._stream_topic: dict[str, str] = {}  # stream name -> topic
+        self._channel_ids: dict[str, set[int]] = {}
         self._available: dict[str, int] = {}  # stream name -> message count
         self._observation_uses_publish_time: dict[str, bool] = {}
         # Channels with no registered codec are still exposed, as Stream[bytes] via
@@ -639,6 +967,7 @@ class McapStore(Store):
             ):
                 self._codecs[ch.topic] = ros2
             self._stream_topic[name] = ch.topic
+            self._channel_ids.setdefault(name, set()).add(cid)
             self._available[name] = self._available.get(name, 0) + count
             self._observation_uses_publish_time[name] = (
                 ch.metadata.get("dimos.observation_time") == "publish_time"
@@ -662,7 +991,12 @@ class McapStore(Store):
 
     @cached_property
     def _topic_bytes(self) -> dict[str, int]:
-        return _payload_bytes(self.config.path)
+        from mcap.stream_reader import CRCValidationError
+
+        try:
+            return _payload_bytes(self._path, self._identity)
+        except CRCValidationError as exc:
+            raise InvalidMcapError(f"{self._path}: {exc}") from exc
 
     def summary(self) -> str:
         """Base summary, tagging codecless streams with ``[raw bytes: <schema>]``."""
@@ -688,12 +1022,24 @@ class McapStore(Store):
         fallback: StreamCodec = _DimosCodec(wire[1]) if wire is not None else _BYTES_CODEC
         codec = self._codecs.get(topic) or fallback
         ptype = codec.payload_type
+        channel_ids = self._channel_ids[name]
+        chunks = self._chunks
+        if chunks is not None:
+            chunks = [
+                chunk for chunk in chunks if not channel_ids.isdisjoint(chunk.message_index_offsets)
+            ]
+            if not chunks and self._available[name]:
+                # The index contradicts the channel count. Verify it with a full scan.
+                chunks = None
         obs = McapObservationStore(
             name=name,
-            path=self.config.path,
+            path=self._path,
+            identity=self._identity,
             topic=topic,
+            channel_ids=channel_ids,
             codec=codec,
             count=self._available[name],
+            chunks=chunks,
             size_bytes=lambda: self._topic_bytes.get(topic, 0),
             observation_uses_publish_time=self._observation_uses_publish_time[name],
         )
