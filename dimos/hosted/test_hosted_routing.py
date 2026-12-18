@@ -261,11 +261,28 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
             if str(link.dst).endswith(edge_rpc.config.listen[0].rpartition("/")[2])
         ]
         src, dst = str(link.src).rpartition("/")[2], str(link.dst).rpartition("/")[2]
-        bytes_before, local_before = _received_on(src, dst), _local_bytes(result)
-        # The window ends once enough local_events went by, not after a set time.
-        while _local_bytes(result) - local_before <= 20 * PAYLOAD_BYTES:
-            time.sleep(0.05)
-        bytes_after, local_after = _received_on(src, dst), _local_bytes(result)
+        # The window ends once enough local_events went by: Relay's counter says so when it arrives.
+        counters = threading.Condition()
+        counter_values: list[int] = []
+
+        def on_counter(sample: Any) -> None:
+            with counters:
+                counter_values.append(int(String.lcm_decode(sample.payload.to_bytes()).data))
+                counters.notify_all()
+
+        counter_subscriber = base_rpc.session.declare_subscriber(next(iter(cross)), on_counter)
+        try:
+            bytes_before, local_before = _received_on(src, dst), _local_bytes(result)
+            with counters:
+                counters.wait_for(
+                    lambda: bool(counter_values)
+                    and counter_values[-1] - local_before > 20 * PAYLOAD_BYTES
+                )
+            bytes_after = _received_on(src, dst)
+            with counters:
+                local_after = counter_values[-1]
+        finally:
+            counter_subscriber.undeclare()
 
     # The edge fragment's worker output reached the blueprint root, tagged with its Host.
     assert any(host == "edge" and "Deployed module" in line for host, line in logs), logs[:20]
@@ -415,15 +432,15 @@ def test_hosts_scout_each_other_and_answer_probes(
         assert [str(z) for z in two.session.info.routers_zid()] == [daemons[0].router_zid]
 
         # What `dimos host ls` does without a local Host: scout the group, probe what answers.
-        listens = {d.listen[0] for d in daemons}
+        listens = {daemon.listen[0] for daemon in daemons}
         while not set(scouted := scouted_endpoints(config)) >= listens:
             pass
-        while len(found := merge(probe_all(scouted))) < len(daemons):
-            pass
-        assert [(f.descriptor.name, f.endpoints) for f in found] == [
+        # Until each row has its own address: a probe lists a router it heard of before its address.
+        while [(found.descriptor.name, found.endpoints) for found in merge(probe_all(scouted))] != [
             ("one", (daemons[0].listen[0],)),
             ("two", (daemons[1].listen[0],)),
-        ]
+        ]:
+            pass
 
 
 def test_a_connect_seed_is_linked_when_it_comes_up_and_when_it_comes_back(
@@ -562,15 +579,15 @@ def test_dimos_connect_reaches_a_hosted_run_through_its_hosts_router(
     app = Adder.blueprint().hosted(host="edge").global_config(n_workers=1)
     root.default_rpc_timeout = threading.TIMEOUT_MAX
     monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
-    # Put back afterwards: connecting adopts the run's session for this process.
-    for field in ("domain_id", "zenoh_mode", "zenoh_connect", "zenoh_multicast", "zenoh_scouting"):
+    # Put back afterwards, the explicit set last: connecting adopts the run's session for this process.
+    monkeypatch.setattr(
+        global_config, "__pydantic_fields_set__", set(global_config.model_fields_set)
+    )
+    adopted = ("zenoh_mode", "zenoh_connect", "zenoh_multicast", "zenoh_scouting", "zenoh_shm")
+    for field in ("domain_id", *adopted):
         monkeypatch.setattr(global_config, field, getattr(global_config, field))
     # Like a client in the run's workspace: its domain is the run's, zenoh left at the defaults.
-    monkeypatch.setattr(
-        global_config,
-        "__pydantic_fields_set__",
-        global_config.model_fields_set - {"domain_id", "zenoh_mode", "zenoh_connect"},
-    )
+    global_config.model_fields_set.difference_update({"domain_id", *adopted})
     monkeypatch.setattr(global_config, "domain_id", "connect-1")
     entry = RunEntry(
         run_id="connect-1",
