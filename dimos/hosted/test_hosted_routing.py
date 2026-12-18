@@ -129,9 +129,18 @@ class Consumer(Module):
 
 
 def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+    """A loopback port left in TIME_WAIT, so no other socket's bind(0) or connect() is given it.
+
+    Closing the accepted end first puts this port, not the client's, in TIME_WAIT. zenoh's
+    listener sets SO_REUSEADDR, so it still binds the port.
+    """
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        with socket.create_connection(listener.getsockname()):
+            listener.accept()[0].close()
+        return int(listener.getsockname()[1])
 
 
 def _local_bytes(path: Path, timeout: float) -> int:
