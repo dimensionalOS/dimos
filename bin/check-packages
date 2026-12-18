@@ -61,6 +61,7 @@ HEAVY = {
     "ftservo-python-sdk",
 }
 BRINGS = {
+    "dimos-drone": {"pymavlink"},
     "dimos-models": {"torch", "transformers"},
     "dimos-visualization": {"rerun-sdk", "dimos-viewer"},
 }

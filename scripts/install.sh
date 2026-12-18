@@ -858,9 +858,9 @@ do_install_dev() {
     local extra
     IFS=',' read -r -a extras <<< "$EXTRAS"
     for extra in "${extras[@]}"; do
-        # A checkout that has the agents or the web package always installs it and has no extra of
-        # that name. A checkout from before the package still has the extra.
-        if [[ "$extra" == agents || "$extra" == web ]] && [[ -f "$dir/packages/dimos-$extra/python/pyproject.toml" ]]; then
+        # A checkout that has the package of one of these extras always installs it and has no
+        # extra of that name. A checkout from before the package still has the extra.
+        if [[ "$extra" == agents || "$extra" == drone || "$extra" == web ]] && [[ -f "$dir/packages/dimos-$extra/python/pyproject.toml" ]]; then
             continue
         fi
         sync_args+=(--extra "$extra")

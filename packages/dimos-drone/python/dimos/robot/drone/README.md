@@ -55,7 +55,7 @@ Composes on top of `drone-basic`, adding autonomous capabilities:
 ### Python (included with DimOS)
 From the repository root:
 ```bash
-uv sync --locked --extra drone --inexact
+uv sync
 ```
 
 ### System Dependencies
@@ -257,7 +257,7 @@ Available at `http://localhost:7779` via `WebsocketVisModule` when Rerun opens i
 
 ```bash
 # Unit tests
-pytest -s dimos/robot/drone/
+pytest -s packages/dimos-drone/python/dimos/robot/drone/
 
 # Replay integration test
 dimos --replay run drone-basic

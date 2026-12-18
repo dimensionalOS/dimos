@@ -127,7 +127,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
   <tr>
     <td><b>Drones</b></td>
     <td>
-      <a href="dimos/robot/drone/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;DJI&nbsp;(via&nbsp;RosettaDrone&nbsp;/&nbsp;MAVLink)</a>
+      <a href="packages/dimos-drone/python/dimos/robot/drone/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;DJI&nbsp;(via&nbsp;RosettaDrone&nbsp;/&nbsp;MAVLink)</a>
     </td>
   </tr>
   <tr>
