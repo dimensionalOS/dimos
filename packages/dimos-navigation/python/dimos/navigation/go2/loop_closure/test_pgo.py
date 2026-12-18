@@ -34,7 +34,7 @@ from dimos.navigation.go2.loop_closure.pgo import (
     _pose3_to_transform,
 )
 
-# TODO(PY311): drop; the mapping extra has no gtsam-extended wheels on py3.10 Linux.
+# TODO(PY311): drop; the pgo extra of dimos-navigation has no gtsam-extended wheels on py3.10 Linux.
 pytest.importorskip("gtsam")
 
 

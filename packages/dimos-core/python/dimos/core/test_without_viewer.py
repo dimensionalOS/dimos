@@ -19,7 +19,7 @@ import sys
 
 import pytest
 
-from dimos.visualization.rerun import constants
+from dimos.core import packages
 from dimos.visualization.vis_module import vis_module
 
 
@@ -38,7 +38,7 @@ def test_sdk_without_bridge_defaults_to_no_viewer(tmp_path, monkeypatch) -> None
     monkeypatch.syspath_prepend(tmp_path)
     monkeypatch.delitem(sys.modules, "rerun", raising=False)
     monkeypatch.setitem(sys.modules, "dimos.visualization.rerun.bridge", None)
-    monkeypatch.setattr(constants, "IS_CHECKOUT", False)
+    monkeypatch.setattr(packages, "IS_CHECKOUT", False)
 
     # The viewer default is chosen when GlobalConfig is defined.
     config = runpy.run_path(str(Path(__file__).with_name("global_config.py")))["GlobalConfig"]
@@ -50,7 +50,7 @@ def test_sdk_without_bridge_defaults_to_no_viewer(tmp_path, monkeypatch) -> None
 
 def test_a_checkout_without_the_viewer_names_the_sync_of_the_package(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "dimos.visualization.rerun.bridge", None)
-    monkeypatch.setattr(constants, "IS_CHECKOUT", True)
+    monkeypatch.setattr(packages, "IS_CHECKOUT", True)
 
     with pytest.raises(
         ImportError, match="viewer=rerun needs dimos-visualization: uv sync --package"

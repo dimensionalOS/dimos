@@ -204,6 +204,7 @@ def test_relay_flags_name_the_web_package_when_it_is_missing(
     monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any]
 ) -> None:
     monkeypatch.setattr("dimos.core.packages.installed_version", lambda package: None)
+    monkeypatch.setattr("dimos.core.packages.IS_CHECKOUT", False)
     for hidden in (
         "dimos.web.relay_bridge.topic_descriptors",
         "dimos.web.relay_bridge.relay_bridge_module",
@@ -457,7 +458,7 @@ def test_run_resolves_nested_choices_loaded_from_the_registry(stubbed_run, monke
 def test_run_reports_missing_dependency_before_starting(
     stubbed_run: dict[str, Any], mocker: MockerFixture, run_options: list[str]
 ) -> None:
-    hint = "Failed to import planner: No module named planner. Install the planning extra."
+    hint = "Failed to import planner: No module named planner. Install dimos-planner."
     mocker.patch.object(RunModuleA, "check_dependencies", side_effect=ImportError(hint))
     fork_daemon = mocker.patch.object(lifecycle, "fork_daemon")
 
