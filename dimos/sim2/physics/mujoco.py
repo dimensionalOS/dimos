@@ -27,6 +27,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from dimos.control.calibration.dynamics import DynamicsCalibration, JointValue
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
@@ -56,6 +57,22 @@ from dimos.sim2.state import (
 )
 
 
+def apply_joint_values(
+    model: mujoco.MjModel, data: mujoco.MjData, mount: str, values: Iterable[JointValue]
+) -> None:
+    """Apply the same passive parameters during identification and normal loading."""
+    for entry in values:
+        name = f"{mount}/{entry.joint}" if mount else entry.joint
+        joint = model.joint(name)
+        if joint.type[0] not in (
+            int(mujoco.mjtJoint.mjJNT_HINGE),
+            int(mujoco.mjtJoint.mjJNT_SLIDE),
+        ):
+            raise ValueError(f"Expected a scalar joint: {name}")
+        getattr(model, f"dof_{entry.property}")[joint.dofadr[0]] = entry.value
+    mujoco.mj_setConst(model, data)  # type: ignore[attr-defined]
+
+
 class MujocoBackend:
     """One plant for SimModule and isolated, explicitly stepped evaluation.
 
@@ -69,7 +86,9 @@ class MujocoBackend:
         simulated: Iterable[SimulatedRobot] = (),
         *,
         object_contact_rates: Mapping[str, float] | None = None,
+        calibration: Mapping[str, DynamicsCalibration] | None = None,
     ) -> None:
+        self.calibration = dict(calibration or {})
         self.sensor_clock = SensorClock.start()
         self._devices: list[SimulatedRobot] = []
         self._object_rates: Mapping[str, float] = {}
@@ -77,11 +96,21 @@ class MujocoBackend:
         self.wall_origin_ns: int | None = None
         self._last_frame: WorldState | None = None
         if scene is not None:
-            self._revision = scene_revision(scene)
+            self.scene_sha256 = scene_revision(scene)
             self._clock = uuid.uuid4().hex
             self._sequence = 0
             self.configure_mounts(list(simulated), object_contact_rates or {})
             self.load(scene, 2_000_000)
+
+    def device_revision(self, mount: str) -> str:
+        """Fingerprint the device independently of its placement in the room.
+
+        An unmounted single-model fixture uses the empty mount.
+        """
+        if not mount and not self._devices:
+            return scene_revision(self._scene)
+        devices = {device.robot_id: device.model for device in self._devices}
+        return scene_revision(devices[mount])
 
     def configure_mounts(
         self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
@@ -97,6 +126,7 @@ class MujocoBackend:
     def load(
         self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
     ) -> None:
+        self._scene = scene
         self.usd = scene.usd
         body_frames: dict[str, str] = {}
         mounted = bool(self._devices or self._object_rates or self._offline)
@@ -109,6 +139,11 @@ class MujocoBackend:
         else:
             self.model = compile_scene(scene, dt_ns, gravity_world=gravity_world)
         self.data = mujoco.MjData(self.model)
+        for mount, profile in self.calibration.items():
+            if self.device_revision(mount) != profile.model_sha256:
+                raise ValueError(f"{profile.unit} calibration belongs to a different model")
+            apply_joint_values(self.model, self.data, mount, profile.values)
+
         root = scene.source_path.parent if scene.source_path else None
 
         self.body_ids = tuple(
@@ -357,11 +392,20 @@ class MujocoBackend:
             sequence=self._sequence,
             frame_id="world",
         )
-        self._last_frame = capture(self, header, self._revision)
+        self._last_frame = capture(self, header, self.scene_sha256)
         return self._last_frame
 
     def snapshot(self) -> WorldState:
         return self._last_frame if self._last_frame is not None else self.frame()
+
+    def apply_targets(self, actions: Sequence[JointTargets]) -> None:
+        """Resolve device-local commands through the same interfaces as the running plant."""
+        for target in actions:
+            names = [
+                f"{target.entity}/{name}" if f"{target.entity}/{name}" in self._drives else name
+                for name in target.names
+            ]
+            self.apply_action(interfaces(target, names), [])
 
     def advance(
         self,
@@ -373,12 +417,7 @@ class MujocoBackend:
         """Advance a stepped evaluator with the same plant and interface validation as SimModule."""
         if not self._offline or steps < 0:
             raise ValueError("advance requires an offline plant and nonnegative steps")
-        for target in actions:
-            names = [
-                f"{target.entity}/{name}" if f"{target.entity}/{name}" in self._drives else name
-                for name in target.names
-            ]
-            self.apply_action(interfaces(target, names), [])
+        self.apply_targets(actions)
         for _ in range(steps):
             start = float(self.data.time)
             mujoco.mj_step(self.model, self.data)
