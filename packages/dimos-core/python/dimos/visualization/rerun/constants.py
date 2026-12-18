@@ -23,7 +23,7 @@ framework.
 import importlib.util
 from typing import Literal, TypeAlias
 
-from dimos import IS_CHECKOUT
+from dimos.core.packages import install_command
 
 ViewerBackend: TypeAlias = Literal["rerun", "none"]
 RerunOpenOption: TypeAlias = Literal["none", "web", "native", "both"]
@@ -61,9 +61,7 @@ def missing_viewer() -> str | None:
     """
     if all(importlib.util.find_spec(name) for name in (_BRIDGE_MODULE, "rerun")):
         return None
-    if IS_CHECKOUT:
-        return "dimos-visualization: uv sync --package dimos-visualization --inexact"
-    return "dimos-visualization: pip install dimos-visualization"
+    return f"dimos-visualization: {install_command('dimos-visualization')}"
 
 
 def viewer_installed() -> bool:

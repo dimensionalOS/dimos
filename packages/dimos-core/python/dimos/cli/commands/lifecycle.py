@@ -41,7 +41,7 @@ from dimos.core.daemon import (
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
-from dimos.core.packages import missing_package
+from dimos.core.packages import install_command, missing_package
 from dimos.core.run_registry import get_most_recent, is_pid_alive, list_runs, stop_entry
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
@@ -133,7 +133,8 @@ def _with_relay_bridge(blueprint: Blueprint) -> Blueprint:
         # No package is missing when dimos-web is there and one of its libraries is not.
         package = missing_package(e) or "dimos-web"
         raise RuntimeError(
-            f"--local-relay, --relay-url and --topic-metadata need {package}: pip install {package}"
+            f"--local-relay, --relay-url and --topic-metadata need {package}: "
+            f"{install_command(package)}"
         ) from e
     return blueprint
 

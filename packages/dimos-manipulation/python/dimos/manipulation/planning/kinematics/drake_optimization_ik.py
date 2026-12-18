@@ -63,7 +63,10 @@ class DrakeOptimizationIK:
 
     def __init__(self) -> None:
         if not DRAKE_AVAILABLE:
-            raise ImportError("Drake is not installed. Install with: pip install drake")
+            raise ImportError(
+                "Drake is not installed. It comes with dimos-manipulation, except on Linux "
+                "aarch64, where Drake has no wheel."
+            )
 
     def _validate_world(self, world: WorldSpec) -> IKResult | None:
         from dimos.manipulation.planning.world.drake_world import DrakeWorld

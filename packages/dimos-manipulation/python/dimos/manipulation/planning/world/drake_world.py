@@ -171,7 +171,10 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
 
     def __init__(self, time_step: float = 0.0, enable_viz: bool = False) -> None:
         if not DRAKE_AVAILABLE:
-            raise ImportError("Drake is not installed. Install with: pip install drake")
+            raise ImportError(
+                "Drake is not installed. It comes with dimos-manipulation, except on Linux "
+                "aarch64, where Drake has no wheel."
+            )
 
         self._time_step = time_step
         self._enable_viz = enable_viz

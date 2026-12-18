@@ -19,6 +19,7 @@ import sys
 import pytest
 import typer
 
+from dimos.core import packages
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
 from dimos.core.packages import MODULE_OWNERS, MissingPackageError
 from dimos.robot.all_blueprints import all_blueprints, all_modules
@@ -68,6 +69,7 @@ def register_import(monkeypatch: pytest.MonkeyPatch, tmp_path):
     """Expose the same dependency through blueprint and module lookup."""
     monkeypatch.syspath_prepend(tmp_path)
     monkeypatch.setitem(MODULE_OWNERS, "dimos.test_sibling", "dimos-test-sibling")
+    monkeypatch.setattr(packages, "IS_CHECKOUT", False)
     monkeypatch.setitem(all_blueprints, "test-robot", "registry_test_entry:blueprint")
     monkeypatch.setitem(all_modules, "test-module", "registry_test_entry.TestModule")
 
@@ -89,6 +91,19 @@ def test_missing_package_is_named(register_import, name, kind) -> None:
         == f"{kind} {name} needs dimos-test-sibling: pip install dimos-test-sibling"
     )
     assert error.value.name == "dimos.test_sibling"
+
+
+def test_a_checkout_names_the_sync_of_the_missing_package(
+    register_import, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_import("dimos.test_sibling")
+    monkeypatch.setattr(packages, "IS_CHECKOUT", True)
+
+    with pytest.raises(
+        MissingPackageError,
+        match="needs dimos-test-sibling: uv sync --package dimos-test-sibling --inexact",
+    ):
+        get_by_name("test-robot")
 
 
 @pytest.mark.parametrize(
