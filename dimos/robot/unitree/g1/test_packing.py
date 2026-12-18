@@ -1251,18 +1251,21 @@ def test_home_during_raise_uses_current_stance_after_planner_resumes() -> None:
     context.resolve(LOAD, context.revision)
 
 
+@pytest.mark.parametrize("loading", [False, True])
 @pytest.mark.parametrize("after_step", [False, True])
-def test_bottle_reach_depends_on_bottle_and_slot_not_distance_to_mark(after_step: bool) -> None:
+def test_approach_depends_on_both_targets_not_distance_to_mark(
+    after_step: bool, loading: bool
+) -> None:
     inputs = PackingFeedback(SITE)
     for t in (10.0, 10.12):
-        inputs.count(t, observed(t))
+        inputs.count(t, observed(t, full=not loading))
     # Offset laterally by more than the nominal station tolerance. Both
     # targets are still inside the arm's arc.
     actual = _approaching(0.0, 0.0, 0.081)
-    ready = PackingApproach.plan(inputs, 10.13, True, actual, require_inventory=after_step)
+    ready = PackingApproach.plan(inputs, 10.13, loading, actual, require_inventory=after_step)
     assert ready.stock is not None and not ready.stages
     farther = _approaching(0.0, -0.15, 0.081)
-    move = PackingApproach.plan(inputs, 10.13, True, farther, require_inventory=after_step)
+    move = PackingApproach.plan(inputs, 10.13, loading, farther, require_inventory=after_step)
     assert [s.name for s in move.stages] == ["steady", "align"]
 
 
@@ -1424,3 +1427,55 @@ def test_learned_carry_reads_only_gravity_and_the_last_pitch() -> None:
     tool = [0.154, 0, 0]
     np.testing.assert_allclose(shift + delta.apply(tool), xyz + rot[4:6].apply(tool))
     assert CarryPitch(actor).step(orientation, 6) == pytest.approx(desired * PITCH_RESPONSE)
+
+
+def test_receiver_landing_selects_nearest_clear_footprint_once() -> None:
+    policy = POLICY.model_copy(update={"nearest_landing": True})
+    feedback = PackingFeedback(SITE)
+    owner = PackingActions(policy, "1" * 64, feedback)
+    for stamp in (10, 10.12):
+        feedback.count(stamp, observed(stamp, full=True))
+    program = owner.prepare(DELIVER, 10.14, standing())
+    assert isinstance(program, PackingProgram)
+
+    def stroke(phase: str, now: float, center: tuple[float, float], gap: float) -> None:
+        for t in (now - 0.12, now):
+            feedback.gap(t, RimClearance(t, center, gap, 0.002))
+        program.index = next(i for i, stage in enumerate(program.stages) if stage.name == phase)
+        program._check_effect(now)
+
+    stroke("carry", 11.0, (1.31, 0.28), 0.14)
+    # Front edge plus half the width and the same clearance as a fixed goal.
+    x = SITE.destination.x[0] + SITE.tote_m[1] / 2 + 0.03
+    np.testing.assert_allclose(program.placement_goal, [x, 0.28])
+    np.testing.assert_allclose(program.placement_shift[:2], [(1.31 - x) * policy.landing_gain, 0])
+    stroke("center", 12.0, (x + 0.01, 0.30), 0.11)
+    np.testing.assert_allclose(program.placement_goal, [x, 0.28])
+    stroke("place", 13.0, (x, 0.34), 0.01)
+    with pytest.raises(ValueError, match="not close enough"):
+        stroke("place", 14.0, (x - 0.031, 0.34), 0.01)
+    with pytest.raises(ValueError, match="not close enough"):
+        stroke("place", 15.0, (x, 0.34), 0.04)
+
+
+def test_delivery_inventory_must_match_the_selected_landing() -> None:
+    feedback = PackingFeedback(SITE)
+    for stamp in (10, 10.12):
+        feedback.count(stamp, observed(stamp, full=True, end=True, displacement=0.11))
+    with pytest.raises(ValueError, match="landing tolerance"):
+        feedback.stock(10.14, "delivered")
+    goal = np.array(SITE.goal_xy_m) + np.array([0.11, 0])
+    stock = feedback.stock(10.14, "delivered", nearest_landing=True)
+    np.testing.assert_allclose(stock.tote[:2], goal)
+
+
+def test_rotated_delivery_can_fit_the_worktop() -> None:
+    feedback = PackingFeedback(SITE)
+    for stamp in (10, 10.12):
+        view = observed(stamp, full=True, end=True)
+        matrix = view.container.to_matrix()
+        matrix[:3, :3] = Rotation.from_euler("z", np.pi / 2 + 0.18).as_matrix()
+        container = Transform.from_matrix(matrix, frame_id="survey", child_frame_id="bin", ts=stamp)
+        feedback.count(stamp, replace(view, container=container))
+    stock = feedback.stock(10.13, "delivered", nearest_landing=True)
+    assert stock.yaw_rad == pytest.approx(0.18)

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Learned left Dex1 pickup shared by stepped and streaming execution."""
+"""Learned Dex1 pickup shared by stepped and streaming execution."""
 
 from __future__ import annotations
 
@@ -20,11 +20,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from numpy.typing import NDArray
 import onnxruntime as ort
 from scipy.spatial.transform import Rotation
 
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, KeypointPoses, SparseReference
 from dimos.robot.unitree.g1.pickup_observation import STRIDE, Float, Head, Tensor, observe
+from dimos.robot.unitree.g1.wrist_policy import WristPolicy
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,8 @@ class PickupRequest:
     actual: KeypointPoses
     reference: SparseReference
     surface: float
+    placing: bool = False
+    hand: int = 0
 
 
 @dataclass(frozen=True)
@@ -75,7 +79,7 @@ class PickupCommand:
 
 
 class PickupPolicy:
-    """One ONNX graph. Each action consumes one metric camera frame and measured feedback."""
+    """Head-depth grasp control with optional wrist RGB alignment during reach and insertion."""
 
     def __init__(
         self,
@@ -83,12 +87,17 @@ class PickupPolicy:
         origin_m: tuple[float, ...],
         rotation_xyzw: tuple[float, ...],
         intrinsics: tuple[float, float, float, float],
+        *,
+        wrist_onnx: Path | None = None,
     ) -> None:
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         self.model = ort.InferenceSession(
             str(path), sess_options=options, providers=["CPUExecutionProvider"]
         )
+        self.eye = WristPolicy(wrist_onnx, options) if wrist_onnx is not None else None
+        self.wrist_decisions = 0
+        self.place_decisions = 0
         self.head = Head(
             np.asarray(origin_m), Rotation.from_quat(rotation_xyzw), np.asarray(intrinsics)
         )
@@ -100,10 +109,15 @@ class PickupPolicy:
     def depth(self, z: Tensor, ts: float) -> None:
         self.frame = ts, z
 
+    def wrist(self, rgb: NDArray[np.uint8], ts: float, hand: int = 0) -> None:
+        assert self.eye is not None
+        self.eye.observe(rgb, ts, hand)
+
     def reset(self, opening: float) -> None:
         self.last = None
         self.command = PickupCommand(opening=opening)
         self.stamp = -float("inf")
+        self.wrist_stamp = -float("inf")
         self.narrowest = float("inf")
         self.decisions = 0
 
@@ -112,10 +126,21 @@ class PickupPolicy:
         if request.execution_id != self.execution_id:
             self.reset(request.aperture)
             self.execution_id = request.execution_id
+        if request.placing:
+            return self._insert(request)
         if self.frame is None:
             return None
         ts, z = self.frame
         if self.decisions and round((ts - self.stamp) * CONTROL_RATE) < STRIDE:
+            return None
+        if (
+            self.eye is not None
+            and not request.is_closing
+            and (
+                request.hand not in self.eye.frames
+                or self.eye.frames[request.hand][0] <= self.wrist_stamp
+            )
+        ):
             return None
         patch, h = observe(
             self.head,
@@ -126,6 +151,7 @@ class PickupPolicy:
             request.reference.orientations[0],
             request.surface,
             self.command.xy,
+            hand=request.hand,
         )
         shaft = request.shaft
         if request.is_closing:
@@ -144,6 +170,18 @@ class PickupPolicy:
         self.decisions += 1
         self.last = h
         x, y = value[:2] * 0.01
+        if self.eye is not None and not request.is_closing:
+            self.wrist_stamp = self.eye.frames[request.hand][0]
+            attitude = Rotation.from_quat(
+                request.actual.orientations[4 + request.hand], scalar_first=True
+            )
+            delta = self.eye.displacement(attitude, request.hand)
+            self.wrist_decisions += 1
+            # As the pump obscures the head view, center laterally between
+            # the fingers. The pinch reaches the near face before closure.
+            blend = request.progress**2
+            desired = self.command.xy + np.array([0.06, 0.22]) * (delta - [0.012, 0.0])
+            x, y = (1 - blend) * np.array([x, y]) + blend * desired
         response = PickupResponse(
             request.execution_id,
             self.decisions,
@@ -153,3 +191,26 @@ class PickupPolicy:
         )
         self.command.apply(response)
         return response
+
+    def _insert(self, request: PickupRequest) -> PickupResponse | None:
+        """Compensate for where the object settled in the fingers during transport."""
+        if self.eye is None or request.hand not in self.eye.frames:
+            return None
+        ts = self.eye.frames[request.hand][0]
+        if np.isfinite(self.wrist_stamp) and round((ts - self.wrist_stamp) * CONTROL_RATE) < STRIDE:
+            return None
+        self.wrist_stamp = ts
+        turn = Rotation.from_quat(request.actual.orientations[4 + request.hand], scalar_first=True)
+        displacement = self.eye.displacement(turn, request.hand)
+        # The reference assumes a chamber 20 mm forward along the closed
+        # hand. Move opposite to any excess offset, preserving the release.
+        xy = (np.array([0.020, 0.0]) - displacement) * np.array([0.35, 0.65])
+        self.decisions += 1
+        self.place_decisions += 1
+        return PickupResponse(
+            request.execution_id,
+            self.decisions,
+            (float(xy[0]), float(xy[1])),
+            1.0,
+            request.aperture,
+        )

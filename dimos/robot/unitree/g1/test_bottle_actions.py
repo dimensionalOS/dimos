@@ -30,7 +30,7 @@ from dimos.perception.localize.pump_bottles import PumpInventory
 from dimos.robot.unitree.g1 import packing_control, packing_skills
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.motion_reference import KeypointPoses, SparseReference
-from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram
+from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingRecovery
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.packing_skills import G1PackingSkills
 from dimos.robot.unitree.g1.pickup_policy import PickupRequest
@@ -293,3 +293,171 @@ def test_recovery_requires_distinct_open_samples_from_both_drivers() -> None:
     assert not inputs.both_open(10.11, after=9.9, settling=True)
     with pytest.raises(ValueError, match="expired"):
         inputs.both_open(10.15, after=9.9, settling=False)
+
+
+def _miss_trial(
+    *,
+    retry: bool,
+    second_miss: bool = False,
+    stop_at: str = "",
+    shaft: float = 1.79,
+    inventory: bool = True,
+) -> tuple[PackingActions, KeypointPoses, float, list[tuple[int, str]]]:
+    inputs = PackingFeedback(SITE, bottle_only=True)
+    for t in (10.0, 10.12):
+        inputs.count(t, _view(t, 0))
+    candidate = POLICY.model_copy(update={"retry_empty_close": retry})
+    owner = PackingActions(candidate, "1" * 64, inputs)
+    pose = standing()
+    now = 10.13
+    program = owner.prepare(PICK_BOTTLE, now, pose)
+    assert isinstance(program, PackingProgram)
+    run = ProgramExecution(
+        program, "workspace", now, owner.digest, maximum_duration=program.maximum_duration
+    )
+    owner.execution = run
+    phases: list[tuple[int, str]] = []
+    while run.running and not program.waiting:
+        now += 0.05
+        phase = program.attempt, program.phase
+        first_tick = not phases or phases[-1] != phase
+        if first_tick:
+            phases.append(phase)
+        if program.phase == "close" and (program.attempt == 1 or second_miss):
+            # The actor reopens before the end of the squeeze. Retain the
+            # observed unloaded stroke, not just the final aperture.
+            inputs.hands(
+                now,
+                motor(now, "left", shaft if first_tick else 4.5, 0),
+                motor(now, "right", 5.4, 0),
+            )
+        else:
+            _hands(inputs, now, closed=not program.opening)
+        if program.phase == stop_at:
+            run.cancel("Operator stopped motion", now)
+            break
+        if program.needs_camera:
+            assert packing_skills._view_phase(owner) == "start"
+            if inventory:
+                inputs.count(now, replace(_view(now, 0), loose=((-0.41, -0.27),)))
+        update = run.advance(now, pose)
+        if update:
+            pose.positions[[4, 5, 1]] = update.target.positions
+            pose.orientations[[4, 5, 1]] = update.target.orientations
+    return owner, pose, now, phases
+
+
+def test_empty_close_reobserves_displaced_bottle_before_second_grasp() -> None:
+    owner, pose, now, phases = _miss_trial(retry=True)
+    assert owner.execution and owner.execution.running, owner.current
+    program = owner.execution.program
+    assert isinstance(program, PackingProgram) and program.stock is not None
+    assert program.waiting and program.phase == "lift"
+    assert (1, "lift") not in phases
+    start = phases.index((1, "close"))
+    assert phases[start : start + 6] == [
+        (1, "close"),
+        (1, "open"),
+        (1, "clear"),
+        (1, "withdraw"),
+        (1, "return"),
+        (2, "raise"),
+    ]
+    assert program.stock.bottle is not None
+    assert program.stock.bottle[:2] == pytest.approx((-0.41, -0.27))
+    assert owner.context(now, None, pose).possession
+    assert owner.prepare(PLACE_BOTTLE, now, pose) is program
+    _follow(owner.execution, pose, _view(0, 0, placed=True))
+    assert owner.current and owner.current.state == "succeeded", owner.current
+
+
+@pytest.mark.parametrize("retry", (True, False))
+def test_no_grasp_after_withdrawal_can_start_a_new_pick(retry: bool) -> None:
+    owner, pose, now, phases = _miss_trial(retry=retry, second_miss=True)
+    assert owner.current and owner.current.state == "failed"
+    assert "Arms withdrawn" in owner.current.detail
+    assert [i for i, phase in phases if phase == "close"] == ([1, 2] if retry else [1])
+    assert not any(phase == "lift" for _, phase in phases)
+    for stamp in (now + 0.1, now + 0.22):
+        _hands(owner.feedback, stamp)
+        owner.feedback.count(stamp, _view(stamp, 0))
+    ready = owner.context(now + 0.23, None, pose)
+    ready.resolve(PICK_BOTTLE, ready.revision)
+    assert owner.execution is not None
+    assert owner.prepare(PICK_BOTTLE, now + 0.23, pose) is not owner.execution.program
+
+
+def test_ambiguous_closure_does_not_trigger_automatic_reach() -> None:
+    owner, _, _, phases = _miss_trial(retry=True, shaft=2.65)
+    assert owner.current and owner.current.state == "failed"
+    assert "width and effort" in owner.current.detail
+    assert phases[-1] == (1, "close")
+
+
+def test_no_second_grasp_without_post_withdrawal_inventory() -> None:
+    owner, pose, now, phases = _miss_trial(retry=True, inventory=False)
+    assert phases[-1] == (1, "return")
+    assert owner.current and owner.current.state == "failed"
+    assert "two recent views" in owner.current.detail
+    assert packing_skills._view_phase(owner) == "start"
+    _hands(owner.feedback, now + 0.1)
+    owner.feedback.count(now + 0.1, _view(now + 0.1, 0))
+    with pytest.raises(ValueError, match="two recent views"):
+        owner.prepare(PICK_BOTTLE, now + 0.1, pose)
+    _hands(owner.feedback, now + 0.22)
+    owner.feedback.count(now + 0.22, _view(now + 0.22, 0))
+    assert isinstance(owner.prepare(PICK_BOTTLE, now + 0.22, pose), PackingProgram)
+
+
+@pytest.mark.parametrize("phase", ("open", "clear", "withdraw", "return"))
+def test_stop_during_missed_grasp_then_home_only_withdraws(phase: str) -> None:
+    owner, pose, now, _ = _miss_trial(retry=True, stop_at=phase)
+    assert owner.current and owner.current.state == "cancelled"
+    assert packing_skills._view_phase(owner) is None
+    home = owner.prepare_home(now, pose, pose, pose, 0.25, 1.0)
+    assert isinstance(home, PackingRecovery)
+    assert home.stages[0].name == ("clear" if phase == "open" else phase)
+    assert home.stages[-1].name == "return"
+    run = ProgramExecution(home, "workspace", now, owner.digest)
+    owner.start_home(run)
+    while run.running:
+        now += 0.05
+        _hands(owner.feedback, now)
+        if home.needs_camera:
+            owner.feedback.count(now, _view(now, 0))
+        update = run.advance(now, pose)
+        if update:
+            pose.positions[[4, 5, 1]] = update.target.positions
+            pose.orientations[[4, 5, 1]] = update.target.orientations
+    assert run.state == "completed"
+    assert owner.current and owner.current.action == RECOVER
+
+
+def test_full_manifest_uses_two_loose_bottles_independent_of_detection_order() -> None:
+    inputs = PackingFeedback(SITE)
+    pair = ((-0.40, -0.25), (-0.40, 0.25))
+    packed = ((-0.4937, 0.084), (-0.4163, 0.084), (-0.4937, 0.0), (-0.4163, 0.0))
+    for i, t in enumerate((10.0, 10.12)):
+        order = 1 if i else -1
+        inputs.count(
+            t,
+            replace(
+                observed(t),
+                packed=packed,
+                loose=pair[::order],
+                loose_widths=(0.064, 0.068)[::order],
+                loose_yaws=(0.0, -0.35)[::order],
+            ),
+        )
+    stock = inputs.stock(10.13, "ready")
+    assert stock.hand == 1 and stock.loose_count == 2
+    assert stock.bottle_yaw == pytest.approx(-0.35)
+    assert stock.bottle == pytest.approx((-0.40, 0.25, 0.75))
+    assert stock.insertion == pytest.approx((-0.48, -0.08, 0.757))
+    for t in (11.0, 11.12):
+        inputs.count(t, replace(observed(t), packed=(*packed, (-0.4937, -0.084)), loose=pair[:1]))
+    assert inputs.stock(11.13, "loaded", before=stock).packed_count == 5
+    assert not inputs.source_loaded(11.13)
+    next_pick = inputs.stock(11.13, "ready")
+    assert next_pick.hand == 0 and next_pick.loose_count == 1
+    assert next_pick.insertion == pytest.approx((-0.44, -0.076, 0.757))

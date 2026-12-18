@@ -65,6 +65,7 @@ def packing_contract(*, anchor_runtime: Path | None = None) -> bytes:
             "control/sonic/sonic_pipeline.py",
             "robot/unitree/g1/pickup_policy.py",
             "robot/unitree/g1/pickup_observation.py",
+            "robot/unitree/g1/wrist_policy.py",
         )
     semantics = dict(
         joint_names=list(JOINT_NAMES),

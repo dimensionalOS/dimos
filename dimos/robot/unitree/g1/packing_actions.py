@@ -65,7 +65,7 @@ class PackingActions:
         if not run or run.state != "cancelled" or not isinstance(run.program, PackingProgram):
             return None
         program = run.program
-        if program.approaching:
+        if program.approaching or (program.recovery and program.recovery.returned):
             return program
         if (
             self.home
@@ -80,13 +80,20 @@ class PackingActions:
         return None
 
     def _plan(self, now: float, loading: bool, actual: KeypointPoses | None) -> PackingApproach:
-        if self.repositioned:
+        if previous := self.repositioned:
             self.feedback.require_empty(now)
             assert self.execution is not None and self.execution.finished_at is not None
             after = self.execution.finished_at
             if self.home and self.home.state == "completed" and self.home.finished_at is not None:
                 after = max(after, self.home.finished_at)
-            return PackingApproach.plan(self.feedback, now, loading, actual, after=after)
+            return PackingApproach.plan(
+                self.feedback,
+                now,
+                loading,
+                actual,
+                after=after,
+                require_inventory=previous.recovery is not None,
+            )
         return PackingApproach.plan(self.feedback, now, loading, actual)
 
     @property
@@ -94,6 +101,8 @@ class PackingActions:
         run = self.execution
         if run and run.state == "cancelled" and run.reason == "Operator stopped motion":
             assert isinstance(run.program, (PackingProgram, PackingRecovery))
+            if isinstance(run.program, PackingProgram) and run.program.recovery:
+                return run.program.recovery
             return run.program
         return None
 
@@ -127,7 +136,9 @@ class PackingActions:
             elif action.verb == "carry":
                 success = "Both jaws loaded and tote centered above the receiving worktop"
             elif program.loading:
-                if self.feedback.bottle_only and program.stock is not None:
+                if program.stock is not None and program.stock.loose_count > 1:
+                    success = f"Source tote verified, {program.stock.packed_count + 1} packed and {program.stock.loose_count - 1} loose"
+                elif self.feedback.bottle_only and program.stock is not None:
                     count = program.stock.packed_count
                     success = f"Source tote verified, {count} → {count + 1} packed and none loose"
                 else:
@@ -136,6 +147,10 @@ class PackingActions:
                 success = "Six pumps on the receiving bench, tote within tolerance, both jaws open"
         state: Literal["running", "succeeded", "failed", "cancelled"] = "running"
         detail = program.wait_reason or program.phase
+        if isinstance(program, PackingProgram) and program.recovery:
+            detail = program.wait_reason or f"Empty grasp. Withdrawing ({program.phase})"
+        elif isinstance(program, PackingProgram) and program.attempt > 1:
+            detail = f"Second grasp · {detail}"
         if program.waiting or (run.state == "completed" and program.verified):
             state = "succeeded"
             detail = success
@@ -223,6 +238,14 @@ class PackingActions:
                 state = receipt.state
         elif not self.feedback.bottle_only and self.feedback.source_loaded(now):
             state = "loaded"
+        if (
+            state == "loaded"
+            and self.execution
+            and isinstance(self.execution.program, PackingProgram)
+        ):
+            prior = self.execution.program.stock
+            if prior and prior.loose_count > 1:
+                state = "ready"
         if self.feedback.bottle_only and state == "loaded":
             # Keep the completed receipt until the camera sees a new bottle
             # and the insertion pocket is vacant again.
@@ -265,11 +288,13 @@ class PackingActions:
         slot: Position | None = None
         destination = (*site.goal_xy_m, site.destination.height)
         alignment = False
+        repeat_pick = False
         if state == "ready" or (state == "loaded" and not self.feedback.bottle_only):
             try:
                 approach = self._plan(now, state == "ready", actual)
                 position = tuple(approach.tote)
                 if approach.stock and approach.stock.bottle is not None:
+                    repeat_pick = approach.stock.loose_count > 1
                     bottle = tuple(approach.stock.bottle)
                     slot = tuple(approach.stock.insertion)
                 alignment = bool(approach.stages)
@@ -335,9 +360,7 @@ class PackingActions:
                         "ready",
                         "Tote already loaded" if state == "loaded" else "Finish the current grasp",
                     ),
-                    method="Line up with the observed tote, grasp the loose pump and verify one more inside"
-                    if self.feedback.bottle_only
-                    else "Line up with the observed tote, grasp the loose pump and verify six inside",
+                    method="Line up with the observed tote, grasp the loose pump and verify one more inside",
                 ),
                 ActionOffer(
                     verb="deliver",
@@ -356,7 +379,7 @@ class PackingActions:
                     label="Pick up the bottle",
                     object_name="Loose pump bottle",
                     position=bottle,
-                    requires=("ready",),
+                    requires=("ready", "loaded") if repeat_pick else ("ready",),
                     produces="holding_bottle",
                     reason=unavailable("ready", "Select a loose bottle with free hands"),
                     method="Approach and lift with the nearer hand, then maintain the grasp",

@@ -26,7 +26,7 @@ from pytest_mock import MockerFixture
 
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS, SONIC_KD, SONIC_KP
-from dimos.core.coordination.blueprints import ChoiceResolutionError, config_defaults
+from dimos.core.coordination.blueprints import config_defaults
 from dimos.core.coordination.module_coordinator import resolve_module_refs
 from dimos.core.tf_module import TfModule
 from dimos.core.transport import ZenohTransport, pZenohTransport
@@ -57,8 +57,15 @@ def test_real_sonic_defaults_to_drive_and_the_surveyed_scene_keeps_its_full_rout
     sim = unitree_g1_sonic_wbc.solidify(choices={"backend": "mujoco", "scene": "packing"})
     skills = next(a for a in sim.active_blueprints if a.name == "main/g1packingskills")
     assert not skills.kwargs["bottle_only"]
-    with pytest.raises(ChoiceResolutionError):
-        unitree_g1_sonic_wbc.solidify(choices={"backend": "real", "manipulation": "full"})
+    delivery = unitree_g1_sonic_wbc.solidify(choices={"backend": "real", "manipulation": "full"})
+    atoms = {a.name: a for a in delivery.active_blueprints}
+    assert not atoms["g1packingskills"].kwargs["bottle_only"]
+    assert atoms["pickupworker"].module.dedicated_worker
+    assert atoms["ControlCoordinator"].module is G1Dex1MotorCoordinator
+    (task,) = atoms["ControlCoordinator"].kwargs["tasks"]
+    assert not task.params["auto_arm"]
+    assert not task.params["simulation"]
+    assert {"g1packingsensors", "mid360", "left_wrist", "right_wrist"} <= set(atoms)
 
 
 @pytest.mark.parametrize("simulation", [True, False])

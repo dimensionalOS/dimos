@@ -33,6 +33,7 @@ from dimos.robot.unitree.g1.pickup_policy import PickupPolicy, PickupRequest, Pi
 
 class PickupWorkerConfig(ModuleConfig):
     pickup_onnx: Path | None = None
+    wrist_onnx: Path | None = None
 
 
 class PickupWorker(Module):
@@ -41,6 +42,8 @@ class PickupWorker(Module):
     dedicated_worker: ClassVar[bool] = True
     config: PickupWorkerConfig
     depth_image: In[Image]
+    left_wrist_image: In[Image]
+    right_wrist_image: In[Image]
     pickup_camera: In[PickupCameraInfo]
     pickup_request: In[PickupRequest]
     pickup_response: Out[PickupResponse]
@@ -54,6 +57,8 @@ class PickupWorker(Module):
         self._registered: PickupCameraInfo | None = None
         self._policy: PickupPolicy | None = None
         self._frames = 0
+        self._wrist_frames = 0
+        self._wrist_sha256: str | None = None
         self._requests = 0
         self._decisions = 0
 
@@ -65,9 +70,24 @@ class PickupWorker(Module):
             return
 
         self._sha256 = digest(path)
+        if self.config.wrist_onnx is not None:
+            self._wrist_sha256 = digest(self.config.wrist_onnx)
+            self.process_observable(self.left_wrist_image.pure_observable(), self._left)
+            self.process_observable(self.right_wrist_image.pure_observable(), self._right)
         self.process_observable(self.depth_image.pure_observable(), self._depth)
         self.process_observable(self.pickup_camera.pure_observable(), self._camera)
         self.process_observable(self.pickup_request.pure_observable(), self._request)
+
+    async def _left(self, image: Image) -> None:
+        self._wrist(image, 0)
+
+    async def _right(self, image: Image) -> None:
+        self._wrist(image, 1)
+
+    def _wrist(self, image: Image, hand: int) -> None:
+        if self._policy is not None:
+            self._policy.wrist(image.to_rgb().data, image.ts, hand)
+            self._wrist_frames += 1
 
     async def _depth(self, image: Image) -> None:
         self._images.append(image)
@@ -101,7 +121,11 @@ class PickupWorker(Module):
             path = self.config.pickup_onnx
             assert path is not None
             self._policy = PickupPolicy(
-                path, mount.origin_m, mount.rotation_xyzw, (lens.fx, lens.fy, lens.cx, lens.cy)
+                path,
+                mount.origin_m,
+                mount.rotation_xyzw,
+                (lens.fx, lens.fy, lens.cx, lens.cy),
+                wrist_onnx=self.config.wrist_onnx,
             )
         self._policy.depth(z, image.ts)
         self._registered = exposure
@@ -113,7 +137,9 @@ class PickupWorker(Module):
         self._execution_id = request.execution_id
         if self._registered is None or self._policy is None:
             return
-        response = self._policy.infer(replace(request, actual=self._registered.keypoints))
+        response = self._policy.infer(
+            request if request.placing else replace(request, actual=self._registered.keypoints)
+        )
         if response is not None:
             self._decisions += 1
             self.pickup_response.publish(response)
@@ -130,6 +156,16 @@ class PickupWorker(Module):
             "pid": os.getpid(),
             "execution_id": self._execution_id,
             "pickup_sha256": self._sha256,
+            **(
+                dict(
+                    wrist_sha256=self._wrist_sha256,
+                    wrist_frames=self._wrist_frames,
+                    wrist_decisions=self._policy.wrist_decisions if self._policy else 0,
+                    place_decisions=self._policy.place_decisions if self._policy else 0,
+                )
+                if self._wrist_sha256 is not None
+                else {}
+            ),
             "pickup_depth_frames": self._frames,
             "depth_stamp": self._registered.ts if self._registered else None,
             "pickup_requests": self._requests,

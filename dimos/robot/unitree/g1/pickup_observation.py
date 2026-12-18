@@ -86,11 +86,14 @@ def observe(
     reference_wxyz: Float,
     surface: float,
     previous: Float,
+    *,
+    hand: int = 0,
 ) -> tuple[Tensor, Tensor]:
     """The sensor policy gets a depth patch and a measured tracking history only."""
     turn = Rotation.from_quat(wxyz, scalar_first=True)
-    mid = pinch(positions[4], turn[4])
-    goal = pinch(reference[4], Rotation.from_quat(reference_wxyz[4], scalar_first=True))
-    angles = turn[4].as_euler("xyz") - [0, PITCH, 0]
+    wrist = 4 + hand
+    mid = pinch(positions[wrist], turn[wrist])
+    goal = pinch(reference[wrist], Rotation.from_quat(reference_wxyz[wrist], scalar_first=True))
+    angles = turn[wrist].as_euler("xyz") - [0, PITCH, 0]
     state = np.r_[(goal - mid) * 100, angles * 10, (mid[2] - surface - 0.093) * 10, previous * 100]
     return head.crop(depth, positions[1], turn[1], mid, surface), state.astype(np.float32)

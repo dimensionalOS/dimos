@@ -18,8 +18,8 @@ The same composition supports SONIC (default), Humanoid-GPT and Holosoma.
 Use holosoma_global_superodom with onboard lidar and holosoma_global_mocap
 with a surveyed camera. Both hardware trackers default to shadow.
 
-For the surveyed bottle skill, select manipulation=bottle with real SONIC or
-the packing scene. Hardware defaults to driving, the scene to the full routine.
+Select manipulation=bottle for pick and place, or manipulation=full for
+the surveyed delivery skills. Hardware defaults to driving, the scene to the full routine.
 
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco --choice scene=kitchen_living
@@ -405,14 +405,14 @@ def _robot(
     policy: str = "sonic",
     scene: type[SimScene] = Office555,
     switching: bool = False,
-    bottle_only: bool = False,
+    manipulation: Literal["drive", "bottle", "full"] = "drive",
     commissioning: CommissioningMode | None = None,
 ) -> MetaBlueprint:
     if bool(commissioning) != (not simulation and policy.startswith("holosoma_global_")):
         raise ValueError("Global tracker hardware requires explicit commissioning")
     if switching and (not simulation or policy != "sonic"):
         raise ValueError("Only stationary SONIC to HGPT simulation switching is qualified")
-    packing = scene is SurveyedRoom or bottle_only
+    packing = scene is SurveyedRoom or manipulation != "drive"
     if packing and (policy != "sonic" or switching):
         raise ValueError("The surveyed manipulation tasks use SONIC")
     body = G1Dex1BodySim if simulation else G1Body
@@ -640,7 +640,7 @@ def _robot(
             *(
                 [
                     ContextualSkills.blueprint(),
-                    G1PackingSkills.blueprint(bottle_only=bottle_only),
+                    G1PackingSkills.blueprint(bottle_only=manipulation == "bottle"),
                     PickupWorker.blueprint(),
                 ]
                 if packing
@@ -1109,8 +1109,9 @@ def _sonic(*, simulation: bool, scene: type[SimScene]) -> MetaBlueprint:
             name="manipulation",
             default=default,
             choices={
-                default: _robot(simulation=simulation, scene=scene),
-                "bottle": _robot(simulation=simulation, scene=scene, bottle_only=True),
+                **({} if simulation else {"drive": _robot(simulation=False)}),
+                "bottle": _robot(simulation=simulation, scene=scene, manipulation="bottle"),
+                "full": _robot(simulation=simulation, scene=scene, manipulation="full"),
             },
         )
     )

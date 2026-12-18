@@ -199,3 +199,69 @@ def test_live_depth_matches_exposure_pose_in_millimetres(
     assert inputs["history"][0, 1, 0] == pytest.approx(0.0)
     assert worker.pickup_status()["depth_stamp"] == 1.25
     assert depth[243, 431] == 892
+
+
+def test_wrist_rgb_guides_pick_and_place_in_worker(
+    tmp_path: Path, mocker: MockerFixture, mount: Registration
+) -> None:
+    head, eye = tmp_path / "adaptive.onnx", tmp_path / "wrist.onnx"
+    head.write_bytes(b"head")
+    eye.write_bytes(b"eye")
+    depth_session, wrist_session = Mock(), Mock()
+    depth_session.run.return_value = [np.array([[0.7, -0.5, 0.6, 0.8]])]
+    wrist_session.run.return_value = [np.array([[1.2, 1.0]])]
+    mocker.patch.object(ort, "InferenceSession", side_effect=[depth_session, wrist_session])
+    module = PickupWorker(pickup_onnx=head, wrist_onnx=eye, rpc_transport=_MemoryRPC)
+    replies: Queue[PickupResponse] = Queue()
+    poses = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    goal = SparseReference("five_point", poses.positions[None], poses.orientations[None])
+    pick = PickupRequest("first", 1.0, 0.9, 4.5, 0.1, False, poses, goal, 0.8)
+    lens = CameraIntrinsics(width=640, height=480, fx=415.69, fy=415.69, cx=320, cy=240)
+    try:
+        for port in (
+            "depth_image",
+            "left_wrist_image",
+            "right_wrist_image",
+            "pickup_camera",
+            "pickup_request",
+            "pickup_response",
+        ):
+            module.set_transport(port, LocalTransport())
+        module.start()
+        module.pickup_response.subscribe(replies.put)
+        module.pickup_camera.transport.publish(PickupCameraInfo(1.0, lens, mount, poses))
+        module.depth_image.transport.publish(
+            Image.from_numpy(
+                np.zeros((480, 640), np.float32), ImageFormat.DEPTH, mount.optical_frame, 1.0
+            )
+        )
+        wait_until(lambda: module.pickup_status()["pickup_depth_frames"] == 1, timeout=2)
+        bgr = np.full((480, 640, 3), [7, 33, 122], dtype=np.uint8)
+
+        def wrist_frame(stamp: float, count: int) -> None:
+            module.left_wrist_image.transport.publish(
+                Image.from_numpy(bgr, ImageFormat.BGR, "left_wrist", stamp)
+            )
+            wait_until(lambda: module.pickup_status()["wrist_frames"] == count, timeout=2)
+
+        wrist_frame(1.0, 1)
+        module.pickup_request.transport.publish(pick)
+        reach = replies.get(timeout=2)
+        assert reach.xy[1] > 0 and reach.rate == 0.6 and reach.opening == 0.8
+        pixels = wrist_session.run.call_args.args[1]["rgb"]
+        assert pixels.shape == (1, 60, 80, 3)
+        np.testing.assert_array_equal(pixels[0, 0, 0], [122, 33, 7])
+        wrist_frame(2.0, 2)
+        place = replace(pick, placing=True, execution_id="first-set")
+        module.pickup_request.transport.publish(place)
+        correction = replies.get(timeout=2)
+        assert correction.xy[1] < 0 and correction.opening == pick.aperture
+        module.pickup_request.transport.publish(place)
+        wait_until(lambda: module.pickup_status()["pickup_requests"] == 3, timeout=2)
+        assert replies.empty()
+        status = module.pickup_status()
+        assert status["place_decisions"] == 1 and status["wrist_decisions"] == 1
+        assert status["wrist_sha256"] == sha256(b"eye").hexdigest()
+        assert depth_session.run.call_count == 1
+    finally:
+        module.stop()

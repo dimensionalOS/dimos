@@ -85,7 +85,7 @@ def _view_phase(actions: PackingActions) -> str | None:
     if run.running:
         if not program.needs_camera:
             return None
-        return "start" if program.phase == "align" else program.phase
+        return "start" if program.phase in ("align", "return") else program.phase
     # The source inventory must also stay current between two separate actions.
     if run.state == "completed" and program.loading and program.verified:
         return "retract"

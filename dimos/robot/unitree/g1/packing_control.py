@@ -76,7 +76,7 @@ class PickupGuidance:
         reference: SparseReference,
         progress: float,
     ) -> None:
-        if program.phase in ("lower", "close"):
+        if program.phase in ("lower", "close", "set"):
             (hand,) = program.feedback._fresh_hands(now, hand=program.hand)
             self.submit(
                 PickupRequest(
@@ -86,6 +86,8 @@ class PickupGuidance:
                     shaft=float(hand.position[0]),
                     effort=float(hand.effort[0]),
                     is_closing=program.phase == "close",
+                    placing=program.phase == "set",
+                    hand=program.hand,
                     actual=actual,
                     reference=reference,
                     surface=program.feedback.site.source.height,
@@ -271,11 +273,7 @@ class PackingControl(ABC):
         measured = self.kinematics.local(self._encoder_q)
         actual = self._world(measured)
         program = self.execution.program
-        pickup = (
-            program
-            if isinstance(program, PackingProgram) and program.loading and program.hand == 0
-            else None
-        )
+        pickup = program if isinstance(program, PackingProgram) and program.loading else None
         policy = self.guidance
         if (
             pickup is not None
@@ -365,7 +363,7 @@ class PackingControl(ABC):
                     if view is not None:
                         site = program.feedback.site
                         pose = site.frame.task(actual)
-                        direction = np.array(site.goal_xy_m) - pose.positions[0, :2]
+                        direction = program.placement_goal - pose.positions[0, :2]
                         relative = (
                             Rotation.from_quat(pose.orientations[0], scalar_first=True)
                             .inv()
@@ -415,12 +413,24 @@ class PackingControl(ABC):
         self.packing.tracking = (reference, actual)
         if pickup is not None and policy is not None:
             if update is not None and pickup.phase == "lower" and pickup._refinements == 0:
-                policy.reset(self.execution.execution_id, pickup._pickup_opening)
+                key = self.execution.execution_id
+                if pickup.attempt > 1:
+                    key = f"{key}-attempt-{pickup.attempt}"
+                policy.reset(key, pickup._pickup_opening)
+            if update is not None and pickup.phase == "set" and pickup._refinements == 0:
+                policy.reset(f"{self.execution.execution_id}-set", pickup._pickup_opening)
             if pickup.phase == "move":
                 # Blend the learned lift offset out along the transfer spline.
                 fraction = min(1.0, (now - self._start_time) / self._trajectory.duration)
                 blend = fraction**3 * (10 + fraction * (-15 + 6 * fraction))
                 wrists[pickup.hand] += (1.0 - blend) * inv.apply(policy.command.offset)
+            elif pickup.phase in ("set", "release", "clear"):
+                fraction = min(1.0, (now - self._start_time) / self._trajectory.duration)
+                policy.step(pickup, now, actual, reference, fraction)
+                weight = 1.0 - fraction if pickup.phase == "clear" else 1.0
+                wrists[pickup.hand] += weight * inv.apply(policy.command.offset)
+            elif pickup.phase == "open":
+                wrists[pickup.hand] += inv.apply(policy.command.offset)
             elif pickup.phase in ("lower", "close", "lift"):
                 progress = (
                     1.0
