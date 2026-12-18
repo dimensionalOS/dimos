@@ -5,7 +5,7 @@ Expose dimOS robot skills to coding agents (Claude Code, Codex, Cursor, and more
 ## Setup
 
 ```bash
-uv sync --extra base --extra unitree --inexact
+uv sync --extra base --inexact
 ```
 
 Add to your coding agents (choose project or global):

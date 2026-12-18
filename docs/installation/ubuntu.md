@@ -60,7 +60,7 @@ uv run dimos --help
 ```sh skip
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/dimensionalOS/dimos.git
 cd dimos
-uv sync --locked --python 3.14 --extra manipulation --extra unitree --extra cpu --group tests --group lint
+uv sync --locked --python 3.14 --extra base --extra cpu --group tests --group lint
 source .venv/bin/activate
 uv run --no-sync dimos --help
 ```

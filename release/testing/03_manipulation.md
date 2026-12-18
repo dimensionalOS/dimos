@@ -1,6 +1,6 @@
 # 3. Manipulation
 
-These checks need the `manipulation` extra. Most run on mock arms or in MuJoCo without hardware. The first run of an arm blueprint clones the arm's description from GitHub. The planning viewer is Viser at http://127.0.0.1:8095. See the [manipulation docs](../../packages/dimos-manipulation/docs/capabilities/manipulation/index.md).
+These checks need the `base` extra. Most run on mock arms or in MuJoCo without hardware. The first run of an arm blueprint clones the arm's description from GitHub. The planning viewer is Viser at http://127.0.0.1:8095. See the [manipulation docs](../../packages/dimos-manipulation/docs/capabilities/manipulation/index.md).
 
 ## 3.1 Motion planning in Viser
 
@@ -119,7 +119,7 @@ Expected result: the end effector follows the controller while the grip is held,
 
 ## 3.6 Imitation learning data collection
 
-Needs the `learning` extra and a WebXR headset on the same network. The arm and its camera run in MuJoCo. `--recording` must name a new directory. The first `prepare` builds the isolated LeRobot environment, about 3 GB of downloads.
+Needs a WebXR headset on the same network. The arm and its camera run in MuJoCo. `--recording` must name a new directory. The first `prepare` builds the isolated LeRobot environment, about 3 GB of downloads.
 
 ```bash
 uv run dimos --simulation run learning-collect-webxr-xarm7 --recording recordings/collect --mujocosimmodule.fps 30
@@ -164,7 +164,7 @@ Expected result: the arm moves home, follows each command, and moves home again 
 
 ## 3.9 xArm7 and xArm6 planning on hardware
 
-Needs the matching real xArm7 or xArm6 with an xArm Gripper and the `manipulation` extra, which includes the xArm Python SDK. These two planner blueprints use `XArmConnection` and require `--xarmconnection.ip` or `XARMCONNECTION__IP`. They do not switch to a mock or MuJoCo under `--simulation`.
+Needs the matching real xArm7 or xArm6 with an xArm Gripper. These two planner blueprints use `XArmConnection` and require `--xarmconnection.ip` or `XARMCONNECTION__IP`. They do not switch to a mock or MuJoCo under `--simulation`.
 
 Run each command separately with the matching arm connected, replacing the example IP with that arm's address. Clear its workspace and keep the emergency stop within reach.
 
