@@ -330,7 +330,10 @@ machine does not disturb it.
    `node_modules` folder, the recordings that tests replay, or more than 40 MB unpacked. No
    wheel holds a pointer of Git LFS in place of a file. The wheel of `dimos-robots` holds
    the meshes of the M20, so fetch them first:
-   `git lfs pull --include="packages/*/python/**" --exclude=""`.
+   `git lfs pull --include="packages/*/python/**" --exclude=""`. A build that makes its
+   wheels itself runs only this rule on them, with
+   `bin/check-packages --lfs-pointers <wheel> ...`, as the release build check does. The
+   AppImage build fetches the meshes itself.
 2. No path is in two wheels. No wheel holds a test file, a second `__init__.py`, a `.lcm`
    file, a crate or a docs page. The wheel of `dimos-core` holds the class of every message
    definition.

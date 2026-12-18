@@ -13,6 +13,7 @@ on:
       - .github/actions/smoke-wheel/action.yml
       - .github/scripts/check_sdist.py
       - .github/scripts/wheel_smoke.py
+      - bin/check-packages
       - pyproject.toml
       - packages/*/python/pyproject.toml
       - packages/*/python/hatch_build.py
@@ -39,6 +40,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+      - name: Fetch the LFS files that a wheel holds
+        # The meshes of the M20, in the wheel of dimos-robots. Fetched by path: `lfs: true` on
+        # the checkout would also pull the docs media and the DimSim scenes.
+        run: git lfs pull --include="packages/*/python/**" --exclude=""
       - name: Build cockpit dist  # the wheel of dimos-web holds it
         uses: $/.github/actions/build-cockpit
       - name: Build one wheel of the A* extension  # the only wheel with compiled code
@@ -58,6 +63,8 @@ jobs:
               uv build --wheel --out-dir wheelhouse "$member"
             fi
           done
+      - name: Check that no wheel holds a pointer of Git LFS
+        run: python3 bin/check-packages --lfs-pointers wheelhouse/*.whl
       - name: Upload wheel
         uses: actions/upload-artifact@v7.0.2
         with:

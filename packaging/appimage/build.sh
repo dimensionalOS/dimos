@@ -116,6 +116,9 @@ stage_wheel() {
   log "wheel: dimos, the workspace members and the PyO3 extensions"
   local manifest module
   rm -rf "$WHEELS"
+  # The wheel of dimos-robots holds the meshes of the M20, which are in Git LFS. The check
+  # stage refuses a pointer in the image.
+  git -C "$REPO" lfs pull --include="packages/*/python/**" --exclude=""
   # CIBUILDWHEEL: the setup.py of dimos-astar drops -march=native, so the A* extension runs
   # on every CPU.
   CIBUILDWHEEL=1 uv build --all-packages --wheel --python "$PY" --out-dir "$WHEELS" "$REPO"

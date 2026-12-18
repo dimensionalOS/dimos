@@ -2,12 +2,16 @@
 """Check what a pip user gets from the public packages, the folders packages/dimos-*/.
 
     bin/check-packages <folder> [--previous <wheel-files.json>]
+    bin/check-packages --lfs-pointers <wheel> ...
 
 Builds every public package into <folder> as a release does and checks which wheel holds
 which file. Then, for each package: installs its wheel with pip into a fresh virtual
 environment outside the checkout, imports every module of the wheel and runs the smoke
 test of the package, python/smoke.py. Leaves <folder>/wheel-files.json, the files of each
 wheel. A release publishes that file, and --previous takes the one of the last release.
+
+With --lfs-pointers it builds nothing and only checks that the given wheels hold no pointer
+of Git LFS, for a build that makes its wheels itself.
 
 Stdlib only, so it runs on a bare `python3` like the other bin/ scripts. The virtual
 environments get the Python that runs this script.
@@ -132,13 +136,7 @@ def build(package: str, out: Path, scratch: Path) -> Path:
     errors = sdist_errors(sizes)
     if errors:
         fail(f"The sdist of {package} holds what it should not", errors)
-    pointers = lfs_pointers(wheel)
-    if pointers:
-        fail(
-            f"The wheel of {package} holds pointers of Git LFS in place of the files. Fetch "
-            'them with `git lfs pull --include="packages/*/python/**" --exclude=""`',
-            pointers,
-        )
+    check_lfs(wheel)
     difference = wheel_files(wheel) ^ wheel_files(from_tree)
     if difference:
         fail(
@@ -171,6 +169,16 @@ def lfs_pointers(wheel: Path) -> list[str]:
             info.filename
             for info in archive.infolist()
             if info.file_size < 1024 and archive.read(info).startswith(LFS_POINTER)
+        )
+
+
+def check_lfs(wheel: Path) -> None:
+    pointers = lfs_pointers(wheel)
+    if pointers:
+        fail(
+            f"{wheel.name} holds pointers of Git LFS in place of the files. Fetch them with "
+            '`git lfs pull --include="packages/*/python/**" --exclude=""`',
+            pointers,
         )
 
 
@@ -377,9 +385,24 @@ def fail(title: str, errors: list[str]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("folder", type=Path, help="where the built files go, new or empty")
+    parser.add_argument(
+        "folder", type=Path, nargs="?", help="where the built files go, new or empty"
+    )
     parser.add_argument("--previous", type=Path, help="wheel-files.json of the last release")
+    parser.add_argument(
+        "--lfs-pointers",
+        type=Path,
+        nargs="+",
+        metavar="WHEEL",
+        help="only check that these wheels hold no pointer of Git LFS",
+    )
     args = parser.parse_args()
+    if args.lfs_pointers:
+        for wheel in args.lfs_pointers:
+            check_lfs(wheel)
+        return
+    if args.folder is None:
+        parser.error("give the folder for the built files")
     out = args.folder.resolve()
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
