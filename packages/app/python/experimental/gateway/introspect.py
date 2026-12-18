@@ -127,23 +127,22 @@ def child_command(dimos_dir: Path) -> list[str]:
 
 def foreign_command(python: str) -> list[str]:
     # the checkout may have no gateway or an older one, so this file runs there, importing that checkout's dimos;
-    # the gateway's checkout goes last on the path, and experimental.gateway is pinned to this gateway's helpers (a
-    # checkout's own, maybe older, experimental/gateway/ would otherwise come first)
+    # experimental.gateway is pinned to this gateway's helpers (a checkout's own, maybe older, experimental/gateway/
+    # would otherwise come first), and nothing else of this gateway's checkout is on the path: its dimos packages
+    # would join the served checkout's
     run = (
-        "import os, runpy, sys, types\n"
+        "import runpy, sys, types\n"
         "sys.argv.pop(0)\n"
-        "root = sys.argv.pop(0)\n"
-        "sys.path.append(root)\n"
-        "helpers = types.ModuleType('experimental.gateway')\n"
-        "helpers.__path__ = [os.path.join(root, 'experimental', 'gateway')]\n"
-        "sys.modules['experimental.gateway'] = helpers\n"
+        "for name, path in (('experimental', []), ('experimental.gateway', [sys.argv.pop(0)])):\n"
+        "    sys.modules[name] = types.ModuleType(name)\n"
+        "    sys.modules[name].__path__ = path\n"
         # a startup hook (a sitecustomize, a venv .pth) may have imported another checkout's dimos already
         "for name in [loaded for loaded in sys.modules if loaded == 'dimos' or loaded.startswith('dimos.')]:\n"
         "    del sys.modules[name]\n"
         "runpy.run_path(sys.argv[0], run_name='__main__')\n"
     )
     here = Path(__file__).resolve()
-    return [python, "-c", run, str(here.parents[2]), str(here)]
+    return [python, "-c", run, str(here.parent), str(here)]
 
 
 def kill_group(pid: int) -> None:
@@ -873,7 +872,7 @@ def scan(request: Any) -> dict[str, Any]:
 
 
 def packages() -> dict[str, Any]:
-    from importlib.metadata import PackageNotFoundError, distributions, metadata, requires
+    from importlib.metadata import distributions
 
     from packaging.markers import default_environment
     from packaging.utils import canonicalize_name
@@ -883,19 +882,20 @@ def packages() -> dict[str, Any]:
         for distribution in distributions()
         if distribution.metadata["Name"]
     }
-    try:
-        dimos_requires, dimos_extras = (
-            requires("dimos") or [],
-            metadata("dimos").get_all("Provides-Extra") or [],
-        )
-    except PackageNotFoundError:
-        dimos_requires, dimos_extras = [], []
+    # the dimos distributions with extras: dimos itself before the packages were split, the dimos-* packages since
+    dimos = {
+        canonicalize_name(distribution.metadata["Name"]): {
+            "requires": distribution.requires or [],
+            "extras": distribution.metadata.get_all("Provides-Extra") or [],
+        }
+        for distribution in distributions()
+        if re.fullmatch(r"dimos(-.+)?", distribution.metadata["Name"] or "", re.IGNORECASE)
+    }
     return {
         "python": sys.executable,
         "environment": dict(default_environment()),
         "packages": found,
-        "dimos_requires": dimos_requires,
-        "dimos_extras": dimos_extras,
+        "dimos": dimos,
     }
 
 

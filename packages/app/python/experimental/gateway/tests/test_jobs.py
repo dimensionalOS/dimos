@@ -315,6 +315,46 @@ def test_extras_status_from_pyproject(tmp_path: Path) -> None:
     assert missing["all"]["missing"] == ["torch", "mujoco"]
 
 
+def test_a_checkout_of_packages_has_the_extras_of_its_packages(
+    client: TestClient, split_checkout: Path
+) -> None:
+    info = client.get("/info").json()
+    assert (info["found"], info["installed"], info["version"]) == (True, True, "2")
+    assert discovery.is_checkout(split_checkout)
+    # the application's by their bare names, as the extras of dimos were before the packages
+    assert list(discovery.declared(split_checkout, {})) == ["spot", "yolo", "dimos-models[yolo]"]
+    probe = {"environment": {}, "packages": {"ultralytics": "8.4"}}
+    status = {extra["name"]: extra for extra in discovery.extras_status(split_checkout, probe)}
+    assert status["yolo"]["includes"] == ["dimos-models[yolo]"] and status["yolo"]["installed"]
+    assert status["spot"]["missing"] == ["bosdyn-client"]
+    missing = discovery.extras_status(split_checkout, {"packages": {}})
+    assert {extra["name"]: extra["missing"] for extra in missing}["yolo"] == ["ultralytics"]
+
+
+def test_an_extra_installs_into_the_package_that_has_it(split_checkout: Path) -> None:
+    sync = ["uv", "sync", "--locked", "--inexact", "--no-progress"]
+    assert discovery.install_command(split_checkout, ["spot", "yolo"], "uv") == [
+        *sync,
+        *("--package", "app", "--extra", "spot", "--extra", "yolo"),
+    ]
+    assert discovery.install_command(split_checkout, ["dimos-models[yolo]"], "uv") == [
+        *sync,
+        *("--package", "dimos-models", "--extra", "yolo"),
+    ]
+
+
+def test_installed_packages_give_their_extras_by_name(tmp_path: Path) -> None:
+    unitree = {"requires": ["numpy", 'cyclonedds>=11; extra == "dds"'], "extras": ["dds"]}
+    old = {"requires": ['mujoco>=3; extra == "sim"'], "extras": ["sim"]}
+    probe = {"dimos": {"dimos-unitree": unitree, "dimos": old}}
+    assert discovery.declared(tmp_path, probe) == {
+        "dimos-unitree[dds]": ['cyclonedds>=11; extra == "dds"'],
+        "sim": ['mujoco>=3; extra == "sim"'],
+    }
+    command = discovery.install_command(tmp_path, ["sim", "dimos-unitree[dds]"], "uv")
+    assert command[-2:] == ["dimos[sim]", "dimos-unitree[dds]"]
+
+
 def test_extras_install_runs_as_a_job(
     client: TestClient, state: State, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

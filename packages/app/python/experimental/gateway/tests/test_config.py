@@ -30,6 +30,7 @@ from experimental.gateway import (
     annotations as annotation_file,
     catalog,
     constants,
+    discovery,
     launches,
 )
 from experimental.gateway.__main__ import serve
@@ -318,6 +319,29 @@ def test_a_checkout_without_abilities_gets_the_gateways(tmp_path: Path) -> None:
     (gateway_dir / "annotations.yaml").write_text("robots:\n  types: {}\n  robots: {}\n")
     notes = catalog.notes_for(tmp_path, [])
     assert notes["abilities"] == annotation_file.load_abilities()[0] and notes["module_abilities"]
+
+
+def test_a_checkout_of_packages_has_its_annotations_in_the_application(tmp_path: Path) -> None:
+    for folder, robot in (("packages/app/python/", "new"), ("", "old")):
+        gateway_dir = tmp_path / folder / "experimental" / "gateway"
+        gateway_dir.mkdir(parents=True)
+        (gateway_dir / "annotations.yaml").write_text(
+            f"robots:\n  types: {{}}\n  robots:\n    {robot}: {{name: A robot, blueprints: {{}}}}\n"
+        )
+    assert list(catalog.notes_for(tmp_path, [])["robots"]) == ["new"]
+
+
+def test_this_checkout_names_the_extra_that_has_a_missing_library() -> None:
+    providers = discovery.providing_extras(DIMOS_PROJECT_ROOT)
+    # Ultralytics is AGPL-3.0, so no requirement brings it
+    assert providers("ultralytics") == ["dimos-models[yolo]"]
+    assert providers("unitree_sdk2py") == ["dimos-unitree[dds]"]
+    assert providers("bosdyn") == ["spot"]
+    # a requirement of the application, and a package of the checkout: a plain sync has both
+    assert providers("transformers") == [] and providers("dimos-models") == []
+    assert discovery.install_command(DIMOS_PROJECT_ROOT, ["spot"], "uv")[-4:] == [
+        *("--package", "app", "--extra", "spot")
+    ]
 
 
 def test_a_blueprint_has_the_abilities_of_the_modules_it_runs() -> None:

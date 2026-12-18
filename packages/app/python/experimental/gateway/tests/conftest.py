@@ -87,6 +87,25 @@ def checkout(home: Path) -> Path:
 
 
 @pytest.fixture
+def split_checkout(checkout: Path) -> Path:
+    """The checkout in the layout with packages: a workspace root without extras, the application below packages/."""
+    projects = {
+        "": '[project]\nname = "workspace"\nversion = "0"\ndependencies = ["app"]\n'
+        '[tool.uv.workspace]\nmembers = ["packages/*/python"]\n',
+        "packages/app/python": '[project]\nname = "app"\nversion = "0.1.0"\n'
+        '[project.optional-dependencies]\nspot = ["bosdyn-client>=4"]\nyolo = ["dimos-models[yolo]==2"]\n',
+        "packages/dimos-core/python": '[project]\nname = "dimos-core"\nversion = "2"\n',
+        "packages/dimos-models/python": '[project]\nname = "dimos-models"\nversion = "2"\n'
+        '[project.optional-dependencies]\nyolo = ["ultralytics>=8"]\n',
+    }
+    for folder, project in projects.items():
+        (checkout / folder).mkdir(parents=True, exist_ok=True)
+        (checkout / folder / "pyproject.toml").write_text(project)
+    (checkout / "uv.lock").write_text("version = 1\n")
+    return checkout
+
+
+@pytest.fixture
 def sent() -> list[tuple[str, Any]]:
     return []
 
