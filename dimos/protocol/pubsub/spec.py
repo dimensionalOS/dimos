@@ -17,12 +17,138 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+import sys
+from threading import Lock, get_ident
 from typing import Any, Generic, Protocol, TypeVar, runtime_checkable
 
 MsgT = TypeVar("MsgT")
 TopicT = TypeVar("TopicT")
 MsgT_co = TypeVar("MsgT_co", covariant=True)
 TopicT_co = TypeVar("TopicT_co", covariant=True)
+
+
+class _SubscriptionQueue(asyncio.Queue[MsgT]):
+    """Reserve capacity on publish and deliver each batch on the owning loop."""
+
+    def __init__(self, maxsize: int) -> None:
+        super().__init__(maxsize)
+        self._owner = get_ident()
+        self._owner_loop = asyncio.get_running_loop()
+        self._lock = Lock()
+        self._pending: list[MsgT] | None = []
+        self._wake_scheduled = False
+        self._put_lock = asyncio.Lock()
+        self._space = asyncio.Event()
+        self._shutdown_requested = False
+        self._outstanding = 0  # Includes both pending and already enqueued messages.
+
+    def receive(self, msg: MsgT) -> None:
+        if self._owner_loop.is_closed():
+            self.close()
+            return
+        local = get_ident() == self._owner
+        with self._lock:
+            if self._pending is None:
+                return
+            if sys.version_info >= (3, 13) and self._shutdown_requested:
+                raise asyncio.QueueShutDown
+            if self.maxsize > 0 and self._outstanding >= self.maxsize:
+                raise asyncio.QueueFull
+            self._outstanding += 1
+            self._pending.append(msg)
+            if not local:
+                if self._wake_scheduled:
+                    return
+                self._wake_scheduled = True
+
+        if local:
+            # A local publish must also deliver any earlier worker messages.
+            self._drain()
+            return
+        try:
+            self._owner_loop.call_soon_threadsafe(self._drain, True)
+        except RuntimeError:
+            if self._owner_loop.is_closed():
+                self.close()
+                return
+            with self._lock:
+                self._wake_scheduled = False
+            raise
+
+    def _drain(self, scheduled: bool = False) -> None:
+        with self._lock:
+            # Inline drains leave the queued wake available for the next batch.
+            if scheduled:
+                self._wake_scheduled = False
+            if not self._pending:
+                return
+            batch, self._pending = self._pending, []
+        for msg in batch:
+            super().put_nowait(msg)
+
+    def full(self) -> bool:
+        # On the loop, pending messages also occupy slots for direct queue.put().
+        return self.maxsize > 0 and self.qsize() + len(self._pending or ()) >= self.maxsize
+
+    def put_nowait(self, item: MsgT) -> None:
+        if self._pending is None:
+            super().put_nowait(item)
+        else:
+            self.receive(item)
+
+    async def put(self, item: MsgT) -> None:
+        # A worker can reserve the last slot between Queue.put's full() check
+        # and put_nowait(). Retry admission when capacity becomes available.
+        while True:
+            try:
+                self.put_nowait(item)
+                return
+            except asyncio.QueueFull:
+                pass
+            # Only one blocked writer needs to wake per get. Recheck after
+            # acquiring the lock since another waiter may have been cancelled.
+            async with self._put_lock:
+                if self.full() and not self._shutdown_requested:
+                    self._space.clear()
+                    await self._space.wait()
+
+    def get_nowait(self) -> MsgT:
+        # asyncio.Queue.get() also takes the item through get_nowait().
+        msg = super().get_nowait()
+        with self._lock:
+            if self._pending is not None:
+                self._outstanding -= 1
+        self._space.set()
+        return msg
+
+    async def join(self) -> None:
+        # Count completed publishes even if the scheduled drain hasn't run yet.
+        self._drain()
+        await super().join()
+
+    def task_done(self) -> None:
+        # An earlier join may already be waiting for the last outstanding task.
+        self._drain()
+        super().task_done()
+
+    if sys.version_info >= (3, 13):
+
+        def shutdown(self, immediate: bool = False) -> None:
+            # Stop admission before handing the final batch to asyncio's shutdown.
+            with self._lock:
+                self._shutdown_requested = True
+            self._drain()
+            super().shutdown(immediate=immediate)
+            self._space.set()
+
+    def close(self) -> None:
+        with self._lock:
+            pending, self._pending = self._pending, None
+            self._outstanding = 0
+            self._wake_scheduled = False
+        # Context exit drops scheduled messages, leaving the queue usable directly.
+        if pending and not self._owner_loop.is_closed():
+            self._space.set()
 
 
 class PubSubBaseMixin(Generic[TopicT, MsgT]):
@@ -57,31 +183,21 @@ class PubSubBaseMixin(Generic[TopicT, MsgT]):
         return self._Subscription(self, topic, cb, unsubscribe_fn)
 
     async def aiter(self, topic: TopicT, *, max_pending: int | None = None) -> AsyncIterator[MsgT]:
-        q: asyncio.Queue[MsgT] = asyncio.Queue(maxsize=max_pending or 0)
-
-        def _cb(msg: MsgT, topic: TopicT) -> None:
-            q.put_nowait(msg)
-
-        unsubscribe_fn = self.subscribe(topic, _cb)
-        try:
+        async with self.queue(topic, max_pending=max_pending) as queue:
             while True:
-                yield await q.get()
-        finally:
-            unsubscribe_fn()
+                yield await queue.get()
 
     @asynccontextmanager
     async def queue(
         self, topic: TopicT, *, max_pending: int | None = None
     ) -> AsyncIterator[asyncio.Queue[MsgT]]:
-        q: asyncio.Queue[MsgT] = asyncio.Queue(maxsize=max_pending or 0)
-
-        def _queue_cb(msg: MsgT, topic: TopicT) -> None:
-            q.put_nowait(msg)
-
-        unsubscribe_fn = self.subscribe(topic, _queue_cb)
+        """Count scheduled deliveries toward max_pending and raise QueueFull on overflow."""
+        queue = _SubscriptionQueue[MsgT](max_pending or 0)
+        unsubscribe_fn = self.subscribe(topic, lambda msg, _: queue.receive(msg))
         try:
-            yield q
+            yield queue
         finally:
+            queue.close()
             unsubscribe_fn()
 
 

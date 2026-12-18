@@ -16,11 +16,14 @@
 
 import asyncio
 from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import os
+import sys
 import threading
 import time
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -327,6 +330,192 @@ def test_multiple_messages(
         received_messages = [r[0] for r in collector.results]
         assert len(received_messages) == len(messages_to_send)
         assert received_messages == messages_to_send
+
+
+async def test_async_subscribers_enqueue_on_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = threading.get_ident()
+    writers: list[int] = []
+    put = asyncio.Queue.put_nowait
+
+    def record_put(queue: asyncio.Queue[Any], value: Any) -> None:
+        writers.append(threading.get_ident())
+        put(queue, value)
+
+    monkeypatch.setattr(asyncio.Queue, "put_nowait", record_put)
+    bus = Memory()
+    messages = bus.aiter("frames", max_pending=1)
+    reading = asyncio.Event()
+
+    async def read() -> Any:
+        reading.set()
+        return await anext(messages)
+
+    async with bus.queue("frames") as queue:
+        first = asyncio.create_task(read())
+        await asyncio.wait_for(reading.wait(), timeout=2)
+        await asyncio.to_thread(bus.publish, "frames", "sample")
+        assert await asyncio.wait_for(first, timeout=2) == "sample"
+        assert queue.get_nowait() == "sample"
+        assert writers == [owner, owner]
+
+        reading.clear()
+        waiting = asyncio.create_task(read())
+        await asyncio.wait_for(reading.wait(), timeout=2)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        # A leaked iterator subscription would fill and reject the second publish.
+        bus.publish("frames", "next")
+        bus.publish("frames", "last")
+        assert [queue.get_nowait(), queue.get_nowait()] == ["next", "last"]
+        assert writers == [owner] * 4
+
+
+async def test_queue_orders_worker_before_local_publish() -> None:
+    bus = Memory()
+    loop = asyncio.get_running_loop()
+    async with bus.queue("frames", max_pending=2) as queue:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            # Inline delivery drains the batch but the original wake is still queued.
+            with patch.object(
+                loop, "call_soon_threadsafe", wraps=loop.call_soon_threadsafe
+            ) as wake:
+                worker.submit(bus.publish, "frames", 1).result(timeout=2)
+                bus.publish("frames", 2)
+                assert [queue.get_nowait(), queue.get_nowait()] == [1, 2]
+                worker.submit(bus.publish, "frames", 3).result(timeout=2)
+                assert wake.call_count == 1
+            assert await asyncio.wait_for(queue.get(), timeout=2) == 3
+
+
+async def test_queue_bounds_scheduled_and_delivered_messages() -> None:
+    bus = Memory()
+    async with bus.queue("frames", max_pending=1) as queue, bus.queue("frames") as later:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(bus.publish, "frames", 1).result(timeout=2)
+            with pytest.raises(asyncio.QueueFull):
+                worker.submit(bus.publish, "frames", 2).result(timeout=2)
+            with pytest.raises(asyncio.QueueFull):
+                bus.publish("frames", 3)
+            assert [later.get_nowait() for _ in range(3)] == [1, 2, 3]
+            assert await asyncio.wait_for(queue.get(), timeout=2) == 1
+            worker.submit(bus.publish, "frames", 4).result(timeout=2)
+            assert await asyncio.wait_for(later.get(), timeout=2) == 4
+            buffer = bytearray(b"5")
+            with pytest.raises(asyncio.QueueFull):
+                bus.publish("frames", memoryview(buffer))
+            assert later.get_nowait() == b"5"
+            # Once the last receiver drops the view, the producer can resize its buffer.
+            buffer.extend(b"!")
+            assert queue.get_nowait() == 4
+
+
+async def _put_behind_worker(bus: Memory, queue: asyncio.Queue[Any]) -> asyncio.Task[None]:
+    started = asyncio.Event()
+
+    async def put() -> None:
+        # Queue the test's continuation before the worker queues the drain. The
+        # loop cannot run either until put() blocks on the reserved slot.
+        started.set()
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(bus.publish, "frames", 1).result(timeout=2)
+        await queue.put(2)
+
+    waiting = asyncio.create_task(put())
+    await started.wait()
+    assert not waiting.done()
+    return waiting
+
+
+async def test_queue_exit_discards_scheduled_delivery() -> None:
+    bus = Memory()
+    async with bus.queue("frames", max_pending=1) as queue:
+        waiting = await _put_behind_worker(bus, queue)
+
+    async with bus.queue("frames") as replacement:
+        await asyncio.wait_for(waiting, timeout=2)
+        await asyncio.to_thread(bus.publish, "frames", 3)
+        assert queue.get_nowait() == 2
+        assert queue.empty()
+        assert await asyncio.wait_for(replacement.get(), timeout=2) == 3
+        assert replacement.empty()
+
+
+async def test_queue_put_retries_after_worker_takes_last_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bus = Memory()
+    async with bus.queue("frames", max_pending=1) as queue:
+        first = await _put_behind_worker(bus, queue)
+        second = asyncio.create_task(queue.put(3))
+        ready = asyncio.Event()
+        asyncio.get_running_loop().call_soon(ready.set)
+        await asyncio.wait_for(ready.wait(), timeout=2)
+
+        # Cancel the first put after wakeup. A worker then beats the second
+        # put to the newly free slot just as it tries to enqueue.
+        put_nowait = queue.put_nowait
+
+        def race(item: int) -> None:
+            monkeypatch.setattr(queue, "put_nowait", put_nowait)
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                worker.submit(bus.publish, "frames", 4).result(timeout=2)
+            put_nowait(item)
+
+        monkeypatch.setattr(queue, "put_nowait", race)
+        assert queue.get_nowait() == 1
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert await asyncio.wait_for(queue.get(), timeout=2) == 4
+        await asyncio.wait_for(second, timeout=2)
+        assert queue.get_nowait() == 3
+
+
+@pytest.mark.parametrize("immediate", [False, True])
+async def test_queue_shutdown_during_worker_delivery(immediate: bool) -> None:
+    if sys.version_info < (3, 13):
+        pytest.skip("Queue.shutdown requires Python 3.13")
+    bus = Memory()
+    async with bus.queue("frames", max_pending=1) as queue, bus.queue("frames") as later:
+        waiting = await _put_behind_worker(bus, queue)
+        queue.shutdown(immediate=immediate)
+        with pytest.raises(asyncio.QueueShutDown):
+            await asyncio.wait_for(waiting, timeout=2)
+        with pytest.raises(asyncio.QueueShutDown):
+            await asyncio.to_thread(bus.publish, "frames", 3)
+        # A worker publish schedules delivery on the event loop.
+        assert await asyncio.wait_for(later.get(), timeout=2) == 1
+        assert await asyncio.wait_for(later.get(), timeout=2) == 3
+        assert later.empty()
+        if not immediate:
+            assert queue.get_nowait() == 1
+            queue.task_done()
+        with pytest.raises(asyncio.QueueShutDown):
+            queue.get_nowait()
+        await asyncio.wait_for(queue.join(), timeout=2)
+
+
+async def test_queue_loop_closes_during_worker_wake(monkeypatch: pytest.MonkeyPatch) -> None:
+    bus = Memory()
+    loop = asyncio.new_event_loop()
+    schedule = loop.call_soon_threadsafe
+
+    def close_on_wake(*args: Any) -> asyncio.Handle:
+        loop.close()
+        return schedule(*args)
+
+    subscription = bus.queue("frames", max_pending=1)
+    try:
+        queue = await asyncio.to_thread(loop.run_until_complete, subscription.__aenter__())
+        monkeypatch.setattr(loop, "call_soon_threadsafe", close_on_wake)
+        bus.publish("frames", 1)
+        assert loop.is_closed()
+        assert queue.empty() and not queue.full()
+        bus.publish("frames", 2)
+    finally:
+        loop.close()
+        await subscription.__aexit__(None, None, None)
 
 
 @pytest.mark.parametrize("pubsub_context, topic, values", testdata)
