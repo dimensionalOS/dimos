@@ -107,9 +107,12 @@ def normalize(name: str) -> str:
 
 def build(package: str, out: Path, scratch: Path) -> Path:
     """Build the sdist and the wheel from it into `out`, as a release does. Returns the wheel."""
-    command = ["uv", "build", "--package", package, "--no-sources", "--out-dir"]
-    subprocess.run([*command, out], cwd=REPO_ROOT, check=True)
-    subprocess.run([*command, scratch / "from-tree", "--wheel"], cwd=REPO_ROOT, check=True)
+    # With the Python that the environments get: the wheel of dimos-astar is compiled for one.
+    command = ["uv", "build", "--package", package, "--no-sources", "--python", sys.executable]
+    subprocess.run([*command, "--out-dir", out], cwd=REPO_ROOT, check=True)
+    subprocess.run(
+        [*command, "--out-dir", scratch / "from-tree", "--wheel"], cwd=REPO_ROOT, check=True
+    )
     name = f"{package.replace('-', '_')}-*.whl"
     (wheel,) = out.glob(name)
     (from_tree,) = (scratch / "from-tree").glob(name)
