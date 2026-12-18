@@ -376,7 +376,15 @@ class PGOState:
     """
 
     def __init__(self, config: PGOConfig, premap: Premap | None = None) -> None:
-        import gtsam  # type: ignore[import-not-found,import-untyped]
+        try:
+            import gtsam  # type: ignore[import-not-found,import-untyped]
+        except ModuleNotFoundError as error:
+            raise ModuleNotFoundError(
+                "The pose graph needs gtsam, the extra `pgo` of dimos-navigation: "
+                "pip install 'dimos-navigation[pgo]'. gtsam-extended has no wheel for "
+                "Python 3.10 on Linux, so use Python 3.11 or newer there.",
+                name=error.name,
+            ) from error
 
         self._gtsam = gtsam
         self._cfg = config
