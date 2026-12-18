@@ -2570,6 +2570,7 @@ all = [
     { name = "drake", version = "1.49.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin')" },
     { name = "edgetam-dimos" },
     { name = "einops" },
+    { name = "faster-whisper" },
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "huggingface-hub" },
     { name = "hydra-core" },
@@ -2619,6 +2620,7 @@ base = [
     { name = "dimos-visualization" },
     { name = "edgetam-dimos" },
     { name = "einops" },
+    { name = "faster-whisper" },
     { name = "huggingface-hub" },
     { name = "hydra-core" },
     { name = "moondream" },
@@ -2672,6 +2674,7 @@ manipulation = [
     { name = "drake", version = "1.49.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin')" },
     { name = "edgetam-dimos" },
     { name = "einops" },
+    { name = "faster-whisper" },
     { name = "huggingface-hub" },
     { name = "hydra-core" },
     { name = "mjcf-to-urdf" },
@@ -2759,6 +2762,7 @@ unitree = [
     { name = "dimos-visualization" },
     { name = "edgetam-dimos" },
     { name = "einops" },
+    { name = "faster-whisper" },
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "huggingface-hub" },
     { name = "hydra-core" },
@@ -2779,6 +2783,7 @@ unitree-dds = [
     { name = "dimos-visualization" },
     { name = "edgetam-dimos" },
     { name = "einops" },
+    { name = "faster-whisper" },
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "huggingface-hub" },
     { name = "hydra-core" },
@@ -3070,6 +3075,7 @@ requires-dist = [
     { name = "edgetam-dimos", marker = "extra == 'perception'", specifier = ">=1.0.1" },
     { name = "einops", marker = "extra == 'perception'", specifier = ">=0.8.1" },
     { name = "fastapi" },
+    { name = "faster-whisper", marker = "extra == 'base'" },
     { name = "filelock" },
     { name = "ftservo-python-sdk", marker = "extra == 'leader-teleop'" },
     { name = "gitpython" },
@@ -3383,7 +3389,6 @@ dependencies = [
     { name = "dimos-core" },
     { name = "dimos-web" },
     { name = "fastapi" },
-    { name = "faster-whisper" },
     { name = "httpx" },
     { name = "langchain" },
     { name = "langchain-core" },
@@ -3412,6 +3417,11 @@ dependencies = [
     { name = "uvicorn" },
 ]
 
+[package.optional-dependencies]
+whisper = [
+    { name = "faster-whisper" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=16.1" },
@@ -3419,7 +3429,7 @@ requires-dist = [
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "fastapi", specifier = ">=0.115.6" },
-    { name = "faster-whisper", specifier = ">=1.0.0" },
+    { name = "faster-whisper", marker = "extra == 'whisper'", specifier = ">=1.0.0" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "langchain", specifier = ">=1.2.11,<2" },
     { name = "langchain-core" },
@@ -3446,6 +3456,7 @@ requires-dist = [
     { name = "typing-extensions" },
     { name = "uvicorn" },
 ]
+provides-extras = ["whisper"]
 
 [[package]]
 name = "dimos-cdrgen"

@@ -24,6 +24,7 @@ utterance is reaped after `stale_utterance_s`.
 """
 
 from dataclasses import dataclass, field
+import importlib.util
 from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 import time
@@ -44,6 +45,9 @@ from dimos.utils.threadpool import run_in_thread
 from dimos.web.relay_bridge.audio_codec import AudioChunk
 
 logger = setup_logger()
+
+# The modules that WhisperNode can run on.
+WHISPER_BACKENDS = ("whisper", "faster_whisper")
 
 
 @dataclass
@@ -90,6 +94,15 @@ class VoiceInput(Module):
         # Loading Whisper takes seconds; started here so it overlaps the deploy
         # and start() waits only for whatever is left.
         self._pipeline = run_in_thread(whisper_pipeline, "whisper-pipeline")
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        # A start that fails in a worker stops the whole coordinator. find_spec, because
+        # the import of a backend takes over a second.
+        if not any(importlib.util.find_spec(name) for name in WHISPER_BACKENDS):
+            raise ImportError(
+                "VoiceInput needs a Whisper backend: pip install 'dimos-agents[whisper]'"
+            )
 
     @rpc
     def start(self) -> None:

@@ -39,8 +39,11 @@ FIXTURE_FOLDERS = (
     "dimos/robot/unitree/fixtures/",
 )
 # The models, the viewer and the robot SDKs. A package brings one of them only when it is
-# there for it.
+# there for it. And the two builds of ONNX Runtime, which install the same files: no package
+# requires one, so that an install can pick.
 HEAVY = {
+    "onnxruntime",
+    "onnxruntime-gpu",
     "torch",
     "transformers",
     "ultralytics",
