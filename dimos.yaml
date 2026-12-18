@@ -3547,4 +3547,4 @@ provides:
 setup: |
   uv sync --frozen --only-group gateway
 start: |
-  cd packages/app/python && ../../../.venv/bin/python -m experimental.gateway --detach ${DIMOS_DIR:+--dimos-dir "$DIMOS_DIR"}
+  cd packages/app/python && "$OLDPWD/.venv/bin/python" -m experimental.gateway --detach ${DIMOS_DIR:+--dimos-dir "$DIMOS_DIR"}
