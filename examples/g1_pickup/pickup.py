@@ -37,8 +37,9 @@ from servo import Reach
 from dimos.evals.agents.g1_packing import PackingSubject, _Pilot, _Sensors
 from dimos.evals.environments.g1_packing import PackingEnvironment
 from dimos.robot.unitree.g1.packing import PackingProgram
+from dimos.robot.unitree.g1.packing_control import PickupGuidance
 from dimos.robot.unitree.g1.pickup_observation import STRIDE, Float, Head, Tensor, observe
-from dimos.robot.unitree.g1.pickup_policy import PickupPolicy
+from dimos.robot.unitree.g1.pickup_policy import PickupPolicy, PickupRequest
 
 
 def load(path: Path) -> ort.InferenceSession:
@@ -146,7 +147,7 @@ class PickupPilot(_Pilot):
                 self.control.reach.continue_from(program.wrist_correction)
                 program.wrist_correction = self.control.reach
         self.control.request(len(self.traces), tr, self.head, self.feedback.site.source.height)
-        policy = getattr(self.task, "pickup_policy", None)
+        policy = self.motion.guidance
         if policy is not None:
             c = policy.command
             self.guidance.append(
@@ -256,7 +257,16 @@ def run(
                 tuple(sensors.mount.rotation_xyzw),
                 (lens.fx, lens.fy, lens.cx, lens.cy),
             )
-            pilot.task.pickup_policy = model
+
+            # Offline training advances on the stepped clock. Feed the same measured
+            # messages through the actor synchronously so replay is deterministic.
+            def submit(request: PickupRequest) -> None:
+                response = model.infer(request)
+                if response:
+                    guidance.receive(response)
+
+            guidance = PickupGuidance(submit)
+            pilot.motion.guidance = guidance
             sensors.policy = model
         fail = PackingSubject._trial(env, pilot, sensors, time.monotonic_ns() + 1800 * 10**9)
         poses = [row.data for row in env.store.streams["poses"]]

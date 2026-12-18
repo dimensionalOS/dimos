@@ -22,10 +22,10 @@ from dimos.control.coordinator import TaskConfig
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 
 
-def sonic_task(*, simulation: bool, packing: bool) -> TaskConfig:
+def sonic_task(*, simulation: bool, coordinated_hands: bool) -> TaskConfig:
     return TaskConfig(
         name="sonic",
-        type="g1_sonic_wbc_dex1" if packing else "g1_sonic_wbc",
+        type="g1_sonic_wbc_dex1" if coordinated_hands else "g1_sonic_wbc",
         joint_names=list(G1_JOINT_NAMES),
         priority=50,
         auto_start=True,
@@ -33,7 +33,7 @@ def sonic_task(*, simulation: bool, packing: bool) -> TaskConfig:
             "simulation": simulation,
             "cpu_simulation": simulation and platform.system() == "Darwin",
             "tick_rate": 50.0,
-            "auto_arm": simulation and not packing,
+            "auto_arm": simulation and not coordinated_hands,
             "auto_dry_run": not simulation,
             "default_ramp_seconds": 0.0 if simulation else 3.0,
             "webxr_enabled": True,

@@ -40,15 +40,50 @@ paired wins, paired losses and a two-sided exact sign test on discordant pairs.
 Report maximum horizontal bottle displacement during descent separately among
 episodes entering that phase. Keep evaluation criteria out of the controller.
 
+## Use the skills in simulation
+
+On the packing blueprint, `ContextualSkills` exposes `pick(target, revision)`,
+`carry(target, revision)` and `place(target, revision)`. Read the available
+targets and current revision from `list_actions()`. Each call returns a run ID.
+Check its receipt and refresh the revision before issuing another command.
+The same skills work with other DimOS action providers that offer these verbs.
+
+For a saved routine, let `skills` be the `ContextualSkills` RPC handle. The
+provider supplies the tote and worktop IDs for this site.
+
+```python
+context = skills.interaction_state()["context"]
+tote = next(o["target"] for o in context["offers"] if o["verb"] == "load")
+bench = next(o["target"] for o in context["offers"] if o["verb"] == "deliver")
+steps = [
+    {"verb": "pick", "target": "bottle"},
+    {"verb": "place", "target": tote},
+    {"verb": "pick", "target": tote},
+    {"verb": "carry", "target": bench},
+    {"verb": "place", "target": bench},
+]
+routine = skills.save_routine("Stock and transfer", steps)
+run_id = skills.run_routine(routine["id"], context["revision"])
+```
+
+With a preloaded tote, save just `steps[2:]`. The original `load` and `deliver`
+shortcuts still run the same motions continuously. Separate steps keep the
+grasp active and monitor the jaws while waiting. A pick receipt records the
+lift and measured grip. Check `context.possession` for current evidence.
+Carrying ends above the receiving bench. Placement confirms release and
+recounts six bottles. This G1 provider supports the surveyed pair of benches,
+one loose bottle and the tote's measured pocket.
+
 ## Adaptive pickup
 
 The v3 candidate contains a packing archive, an ONNX graph and the observation
-contract. Set `main/controlcoordinator.pickup_onnx` to the graph alongside its
-matching `packing_bundle` and `packing_sha256` for the installed SONIC blueprint
-with `backend=mujoco`, `scene=packing` and `policy=sonic`. Omitting the graph keeps
-the ordinary packing controller. `packing_status` reports its digest and received
-depth frame count. Only the simulated left hand uses this path. The real backend
-does not offer this action. The benchmark stops at the transition into transfer.
+contract. For the installed SONIC blueprint with `backend=mujoco`, `scene=packing`
+and `policy=sonic`, configure `packing_bundle`, `packing_sha256` and `site_file`
+on `main/g1packingskills`. Set `main/pickupworker.pickup_onnx` to the matching
+graph to enable learned corrections. The dedicated worker reports the model
+digest, frames and decisions through `pickup_status()`. Omitting the graph
+keeps the ordinary grasp. Only simulated left-hand pickup uses the graph.
+The benchmark ends at lift. Hardware deployment remains unverified.
 
 The actor uses one registered depth patch plus two wrist tracking samples.
 Five more inputs describe path progress, available opening, shaft position,

@@ -43,6 +43,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
+from dimos.robot.unitree.g1.body_reference import BodyState, BodyTarget
 from dimos.robot.unitree.g1.commissioning import StandBodySpec, StandPreview
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_history import PublishedControlFrame, PublishedControlHistory
@@ -751,6 +752,11 @@ class GripperPolicyTask(Protocol):
     def can_command_gripper(self, source: str) -> bool: ...
 
 
+@runtime_checkable
+class BodyStateSource(Protocol):
+    def body_state(self, now: float) -> BodyState: ...
+
+
 class G1Dex1MotorCoordinatorConfig(G1WholeBodyCoordinatorConfig):
     # An explicit launch selection, never obtained from a scene or a client.
     tote_action_bundle: Path | None = None
@@ -763,6 +769,8 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
     motor_preview: Out[MotorCommandArray]
     stand_body: StandBodySpec | None = None
     locomotion_planner: SonicPlannerSpec | None = None
+    body_state: Out[BodyState]
+    body_target: In[BodyTarget]
     left_dex1_position_command: Out[JointState]
     right_dex1_position_command: Out[JointState]
     left_dex1_joint_state: In[JointState]
@@ -865,12 +873,25 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
         with self._intent_lock:
             return self._action_owner().cancel_action(action_id)
 
+    def _publish_body_state(self) -> None:
+        task = self._whole_body_task
+        if isinstance(task, BodyStateSource):
+            self.body_state.publish(task.body_state(time.perf_counter()))
+
+    @rpc
+    def set_estop(self, estopped: bool) -> bool:
+        result = super().set_estop(estopped)
+        if estopped:
+            self._publish_body_state()
+        return result
+
     def _command_published(self, robot: str, out: PortMessage) -> None:
         # This stream joins body-policy inference to body motor commands.
         # Hands have separately recorded position-command streams; publishing
         # three records per tick here coalesces away body provenance.
         if robot not in {"left_dex1", "right_dex1"}:
             super()._command_published(robot, out)
+            self._publish_body_state()
 
     def _publish_command(self, robot: str, values: dict[str, float]) -> None:
         if robot in {"left_dex1", "right_dex1"}:

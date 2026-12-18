@@ -52,6 +52,24 @@ from dimos.robot.unitree.g1.workspace import LoadEvidence, WorkspaceEstimate
 from dimos.sim2.camera import SimCameraConfig
 from dimos.sim2.clock import SensorClock
 from dimos.sim2.devices import simulation_sensor_clock
+from dimos.sim2.sensors.camera.config import CameraConfig
+
+HEAD_RGBD = CameraConfig(
+    frame_id="camera_optical",
+    hz=30,
+    # A shared wrist render can miss the 33 ms frame period. Preserve
+    # that exposure if it still leaves 40 ms for detection and delivery.
+    # The consumer enforces the original 100 ms capture deadline.
+    stamp_tolerance=0.060,
+    width=640,
+    height=480,
+    fx=415.6921938,
+    fy=415.6921938,
+    cx=320,
+    cy=240,
+    min_depth_m=0.1,
+    max_depth_m=5,
+)
 
 
 def simulated_head_mount(optical_frame: str) -> Registration:

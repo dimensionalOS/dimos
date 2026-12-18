@@ -77,6 +77,7 @@ from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic
 from dimos.robot.unitree.g1.body import G1Body
+from dimos.robot.unitree.g1.body_reference import BodyState, BodyTarget
 from dimos.robot.unitree.g1.body_sim import G1_ODOM_FRAME, G1_ODOM_TF
 from dimos.robot.unitree.g1.commissioning import CommissioningMode
 from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
@@ -87,9 +88,11 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
     G1WholeBodyConnectionConfig,
 )
 from dimos.robot.unitree.g1.lio import G1Lio
-from dimos.robot.unitree.g1.onboard_workspace import OnboardWorkspace
-from dimos.robot.unitree.g1.packing_coordinator import G1PackingCoordinator
-from dimos.robot.unitree.g1.packing_sensors import HEAD_RGBD, G1PackingSensors, PackingView
+from dimos.robot.unitree.g1.onboard_workspace import HEAD_RGBD, OnboardWorkspace
+from dimos.robot.unitree.g1.packing_sensors import G1PackingSensors, PackingView
+from dimos.robot.unitree.g1.packing_skills import G1PackingSkills
+from dimos.robot.unitree.g1.pickup_policy import PickupRequest, PickupResponse
+from dimos.robot.unitree.g1.pickup_worker import PickupWorker
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
@@ -416,13 +419,7 @@ def _robot(
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
     kitchen_actions = simulation and scene is KitchenLiving and policy == "holosoma_global_mocap"
-    coordinator = (
-        G1PackingCoordinator
-        if packing
-        else G1Dex1MotorCoordinator
-        if holosoma
-        else G1MotorCoordinator
-    )
+    coordinator = G1Dex1MotorCoordinator if holosoma or packing else G1MotorCoordinator
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     coordinated_hands = holosoma or packing
@@ -631,11 +628,17 @@ def _robot(
         elif humanoid_gpt:
             task = humanoid_gpt_task(simulation=simulation)
         else:
-            task = sonic_task(simulation=simulation, packing=packing)
+            task = sonic_task(simulation=simulation, coordinated_hands=packing)
         return autoconnect(
             *(
-                [ContextualSkills.blueprint()]
-                if packing or (kitchen_actions and not estimated_root)
+                [
+                    ContextualSkills.blueprint(),
+                    G1PackingSkills.blueprint(),
+                    PickupWorker.blueprint(),
+                ]
+                if packing
+                else [ContextualSkills.blueprint()]
+                if kitchen_actions and not estimated_root
                 else []
             ),
             *([SonicPlanner.blueprint(cpu_simulation=simulation)] if learned else []),
@@ -664,6 +667,7 @@ def _robot(
                     "g1_odom",
                     "estimated_odom" if estimated_root else "odom",
                 ),
+                *([(ContextualSkills, "_provider", G1PackingSkills)] if packing else []),
                 (coordinator, "left_dex1_joint_state", "left_joint_state"),
                 (coordinator, "right_dex1_joint_state", "right_joint_state"),
             ]
@@ -1001,6 +1005,17 @@ def _robot(
                 qos=QOS_LATEST_WINS,
             ),
             (f"{prefix}comparison_odom", Odometry): _latest("g1/comparison_odom", Odometry),
+            **{
+                (f"{prefix}{port}", message): pZenohTransport(
+                    ZenohTopic(f"dimos/g1/{port}", queue_capacity=1, qos=QOS_LATEST_WINS)
+                )
+                for port, message in (
+                    ("body_state", BodyState),
+                    ("body_target", BodyTarget),
+                    ("pickup_request", PickupRequest),
+                    ("pickup_response", PickupResponse),
+                )
+            },
             (f"{prefix}packing_capture", String): _latest("g1/packing_capture", String),
             (f"{prefix}packing_view", PackingView): pZenohTransport(
                 ZenohTopic("dimos/g1/packing_view", queue_capacity=1, qos=QOS_LATEST_WINS)

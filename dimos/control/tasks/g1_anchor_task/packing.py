@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 import time
 
@@ -28,9 +29,14 @@ from dimos.control.coordinator import TaskConfig
 from dimos.control.task import CoordinatorState, JointCommandOutput, ResourceClaim
 from dimos.control.tasks.g1_anchor_task.native import AnchorPolicy, MotionBricks, SparseMotion
 from dimos.control.tasks.g1_anchor_task.task import AnchorTask
+from dimos.hardware.end_effectors.unitree.dex1.gripper_target import GripperTarget
+from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.gravity_support import GravitySupport
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotorTargets
+from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.packing_control import PackingControl
 
 
@@ -66,7 +72,13 @@ class AnchorPackingTask(AnchorTask, PackingControl):
             MotionBricks(self.runtime),
             float(cfg.params.get("timeout", 1.0)),
         )
-        PackingControl.__init__(self, connections, self._lock)
+        PackingControl.__init__(self, self._lock)
+        self._support: GravitySupport | None = None
+        self.grippers = [
+            GripperTarget(name, connections[name]) for name in ("left_dex1", "right_dex1")
+        ]
+        self._calibration = Dex1Calibration()
+
         self._origin_yaw = 0.0
         self._wrists: tuple[FloatArray, FloatArray] | None = None
 
@@ -77,6 +89,42 @@ class AnchorPackingTask(AnchorTask, PackingControl):
     @property
     def default_q(self) -> FloatArray:
         return np.array(self.policy.default_angles)
+
+    def _claim_hands(self, body: ResourceClaim) -> ResourceClaim:
+        return replace(body, joints=body.joints.union(g.joint for g in self.grippers))
+
+    def _with_hands(self, body: JointCommandOutput) -> list[JointCommandOutput]:
+        return [
+            body,
+            *(
+                g.command(self._calibration)
+                for g in self.grippers
+                if self.can_command_gripper(g.name)
+            ),
+        ]
+
+    def _hand(self, side: int, msg: Float32) -> None:
+        with self.lock:
+            value = float(msg.data)
+            self._calibration.opening_position(value)
+            hand = self.grippers[side]
+            if hand.manual_opening != value:
+                if self.execution and self.execution.running:
+                    self.stop_motion()
+                hand.manual_opening = hand.opening = value
+
+    def on_left_gripper(self, message: Float32, t_now: float) -> None:
+        self._hand(0, message)
+
+    def on_right_gripper(self, message: Float32, t_now: float) -> None:
+        self._hand(1, message)
+
+    def _opening(self, side: int, value: float) -> None:
+        self.grippers[side].opening = value
+
+    def bind_packing(self, actions: PackingActions) -> None:
+        super().bind_packing(actions)
+        self._support = GravitySupport() if actions.candidate.support == "gravity" else None
 
     def claim(self) -> ResourceClaim:
         return self._claim_hands(super().claim())
@@ -147,9 +195,9 @@ class AnchorPackingTask(AnchorTask, PackingControl):
             if body is None:
                 return None
             assert isinstance(body, JointCommandOutput)
-            if self.packing and self.packing.support and self.execution and self.execution.running:
+            if self.packing and self._support and self.execution and self.execution.running:
                 imu = state.sensors.readings["g1/imu"]
-                output = self.packing.support.command(
+                output = self._support.command(
                     MotorTargets(
                         np.asarray(body.positions),
                         np.asarray(body.velocities),

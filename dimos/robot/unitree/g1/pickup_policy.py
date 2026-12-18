@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Learned left Dex1 pickup in the stepped and operator SONIC simulations."""
+"""Learned left Dex1 pickup shared by stepped and streaming execution."""
 
 from __future__ import annotations
 
@@ -24,8 +24,33 @@ import onnxruntime as ort
 from scipy.spatial.transform import Rotation
 
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, KeypointPoses, SparseReference
-from dimos.robot.unitree.g1.packing import PackingProgram
 from dimos.robot.unitree.g1.pickup_observation import STRIDE, Float, Head, Tensor, observe
+
+
+@dataclass(frozen=True)
+class PickupRequest:
+    """Measured hand and body state plus the uncorrected pickup reference."""
+
+    execution_id: str
+    progress: float
+    aperture: float
+    shaft: float
+    effort: float
+    is_closing: bool
+    actual: KeypointPoses
+    reference: SparseReference
+    surface: float
+
+
+@dataclass(frozen=True)
+class PickupResponse:
+    """One camera decision. XY is a correction in metres in world axes."""
+
+    execution_id: str
+    decision: int
+    xy: tuple[float, float]
+    rate: float
+    opening: float
 
 
 @dataclass
@@ -34,6 +59,15 @@ class PickupCommand:
     offset: Float = field(default_factory=lambda: np.zeros(3))
     rate: float = 1.0
     opening: float = 1.0
+
+    def apply(self, response: PickupResponse) -> None:
+        self.xy[:] = response.xy
+        self.rate = response.rate
+        self.opening = response.opening
+
+    def smooth(self) -> None:
+        """Advance the wrist correction once per control tick, including during lift."""
+        self.offset[:2] += (self.xy - self.offset[:2]) / 5.0
 
     def delay(self, elapsed: float, dt: float) -> float:
         """Shift the trajectory clock without rewinding past the pregrasp."""
@@ -60,10 +94,8 @@ class PickupPolicy:
         )
         self.frame: tuple[float, Tensor] | None = None
         self.last: Tensor | None = None
-        self.command = PickupCommand()
-        self.stamp = -float("inf")
-        self.narrowest = float("inf")
-        self.decisions = 0
+        self.execution_id: str | None = None
+        self.reset(1.0)
 
     def depth(self, z: Tensor, ts: float) -> None:
         self.frame = ts, z
@@ -75,55 +107,49 @@ class PickupPolicy:
         self.narrowest = float("inf")
         self.decisions = 0
 
-    def step(
-        self,
-        program: PackingProgram,
-        now: float,
-        actual: KeypointPoses,
-        reference: SparseReference,
-        progress: float,
-    ) -> None:
-        cmd = self.command
-        if program.phase in ("lower", "close") and self.frame is not None:
-            ts, z = self.frame
-            if not self.decisions or round((ts - self.stamp) * CONTROL_RATE) >= STRIDE:
-                patch, h = observe(
-                    self.head,
-                    z,
-                    actual.positions,
-                    actual.orientations,
-                    reference.positions[0],
-                    reference.orientations[0],
-                    program.feedback.site.source.height,
-                    cmd.xy,
-                )
-                hand = program.feedback._fresh_hands(now)[program.hand]
-                # Once the jaws have passed each other without gripping, a
-                # reopening cannot be evidence of a newly held bottle.
-                shaft = float(hand.position[0])
-                if program.phase == "close":
-                    self.narrowest = min(self.narrowest, shaft)
-                    shaft = self.narrowest
-                state = np.array(
-                    [
-                        [
-                            progress,
-                            program._pickup_opening,
-                            shaft,
-                            hand.effort[0],
-                            float(program.phase == "close"),
-                        ]
-                    ],
-                    dtype="f",
-                )
-                hist = np.stack([h if self.last is None else self.last, h])
-                value = self.model.run(
-                    ["command"], dict(depth=patch[None], history=hist[None], grasp=state)
-                )[0][0]
-                cmd.xy[:] = value[:2] * 0.01
-                cmd.rate = float(value[2])
-                cmd.opening = float(value[3])
-                self.stamp = ts
-                self.decisions += 1
-                self.last = h
-        cmd.offset[:2] += (cmd.xy - cmd.offset[:2]) / 5.0
+    def infer(self, request: PickupRequest) -> PickupResponse | None:
+        """Sample the latest depth on the trained 5 Hz observation clock."""
+        if request.execution_id != self.execution_id:
+            self.reset(request.aperture)
+            self.execution_id = request.execution_id
+        if self.frame is None:
+            return None
+        ts, z = self.frame
+        if self.decisions and round((ts - self.stamp) * CONTROL_RATE) < STRIDE:
+            return None
+        patch, h = observe(
+            self.head,
+            z,
+            request.actual.positions,
+            request.actual.orientations,
+            request.reference.positions[0],
+            request.reference.orientations[0],
+            request.surface,
+            self.command.xy,
+        )
+        shaft = request.shaft
+        if request.is_closing:
+            # Reopening after an empty close is not evidence of a grasp.
+            self.narrowest = min(self.narrowest, shaft)
+            shaft = self.narrowest
+        state = np.array(
+            [[request.progress, request.aperture, shaft, request.effort, request.is_closing]],
+            dtype="f",
+        )
+        history = np.stack([h if self.last is None else self.last, h])
+        value = self.model.run(
+            ["command"], dict(depth=patch[None], history=history[None], grasp=state)
+        )[0][0]
+        self.stamp = ts
+        self.decisions += 1
+        self.last = h
+        x, y = value[:2] * 0.01
+        response = PickupResponse(
+            request.execution_id,
+            self.decisions,
+            (float(x), float(y)),
+            float(value[2]),
+            float(value[3]),
+        )
+        self.command.apply(response)
+        return response

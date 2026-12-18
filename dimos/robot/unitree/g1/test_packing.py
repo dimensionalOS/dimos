@@ -15,17 +15,25 @@
 """One registered loose pump, six seated, then a bilateral opposing-bench delivery."""
 
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.agents.skills.contextual import ContextualSkills
+from dimos.control._control_test_helpers import LocalTransport
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.manipulation.grasping.tote import TransferRoles
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.orchestration.action_routine import Routine
 from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance
+from dimos.robot.unitree.g1 import packing_control
+from dimos.robot.unitree.g1.body_reference import BodyState
 from dimos.robot.unitree.g1.carry import (
     ACTION_STRIDE,
     PITCH_RESPONSE,
@@ -34,6 +42,7 @@ from dimos.robot.unitree.g1.carry import (
     carry_observation,
     pitch_about_grip,
 )
+from dimos.robot.unitree.g1.gravity_support import GravitySupport, _project
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotorTargets
 from dimos.robot.unitree.g1.packing import (
@@ -49,7 +58,6 @@ from dimos.robot.unitree.g1.packing import (
     WristFeedback,
 )
 from dimos.robot.unitree.g1.packing_actions import PackingActions
-from dimos.robot.unitree.g1.packing_support import PackingSupport, _project
 from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps
 from dimos.spec.actions import Action
 
@@ -371,6 +379,175 @@ def _hands(inputs: PackingFeedback, t: float, *, closed: bool = False) -> None:
         motor(t, "left", 2.64 if closed else 5.4, -0.31 if closed else 0.0),
         motor(t, "right", 5.4, 0.0),
     )
+
+
+PICK_BOTTLE = Action(verb="pick", target="bottle")
+PLACE_BOTTLE = Action(verb="place", target=SITE.roles.item)
+PICK_TOTE = Action(verb="pick", target=SITE.roles.item)
+CARRY = Action(verb="carry", target=SITE.roles.destination)
+PLACE_TOTE = Action(verb="place", target=SITE.roles.destination)
+
+
+def _until_choice(run: ProgramExecution, pose: KeypointPoses) -> float:
+    """Supply paired shaft measurements and the camera views at each stationary target."""
+    program = run.program
+    assert isinstance(program, PackingProgram)
+    inputs = program.feedback
+    now = run.last_tick or run.started_at
+    while run.running and not program.waiting:
+        now += 0.05
+        phase = program.phase
+        if program.loading or program.opening:
+            _hands(inputs, now, closed=not program.opening)
+        else:
+            inputs.hands(now, motor(now, "left", 1.2, -0.31), motor(now, "right", 1.2, -0.31))
+        if program.needs_camera:
+            if phase in ("retract", "rest"):
+                inputs.count(now, observed(now, full=True, end=phase == "rest"))
+            else:
+                center = (-0.455, 0.0) if phase == "hold" else SITE.goal_xy_m
+                gap = {"hold": 0.13, "carry": 0.12, "center": 0.08, "place": 0.0}[phase]
+                inputs.gap(now, RimClearance(now, center, gap, 0.002))
+        update = run.advance(now, pose)
+        if update:
+            pose.positions[[4, 5, 1]] = update.target.positions
+            pose.orientations[[4, 5, 1]] = update.target.orientations
+    return now
+
+
+@pytest.mark.parametrize("preloaded", [False, True])
+def test_pick_carry_and_place_have_separate_receipts_and_one_continuous_grasp(
+    preloaded: bool,
+) -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t, full=preloaded))
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    pose = standing()
+    before = owner.context(10.13, None, pose)
+    routine = Routine(
+        name="Transfer", steps=(PICK_BOTTLE, PLACE_BOTTLE, PICK_TOTE, CARRY, PLACE_TOTE)
+    )
+    routine.compile(before)
+    pick = PICK_TOTE if preloaded else PICK_BOTTLE
+    before.resolve(pick, before.revision)
+    program = owner.prepare(pick, 10.13, pose)
+    assert isinstance(program, PackingProgram)
+    run = ProgramExecution(program, "workspace", 10.13, owner.digest)
+    owner.execution = run
+    now = _until_choice(run, pose)
+    picked = owner.context(now, None, pose)
+    assert picked.current and picked.current.action == pick and picked.current.state == "succeeded"
+    assert picked.possession and picked.possession.state == "held"
+    assert picked.possession.gripper == ("both" if preloaded else "left")
+    assert run.running and program.waiting and not program.opening
+    assert not program.verified
+    with pytest.raises(ValueError):
+        picked.resolve(PLACE_TOTE, picked.revision)
+
+    # The control loop keeps sampling contact while the user chooses the next action.
+    now += 0.05
+    if preloaded:
+        inputs.hands(now, motor(now, "left", 1.2, -0.31), motor(now, "right", 1.2, -0.31))
+    else:
+        _hands(inputs, now, closed=True)
+    assert run.advance(now, pose) is None
+    assert run.choice_seconds == pytest.approx(0.05)
+    assert not program.opening
+    previous = picked
+    for action in (CARRY, PLACE_TOTE) if preloaded else (PLACE_BOTTLE,):
+        with pytest.raises(ValueError, match="expired"):
+            previous.resolve(action, before.revision)
+        offer = previous.resolve(action, previous.revision)
+        assert offer.position is not None  # The Desktop target remains visible while holding.
+        assert owner.prepare(action, now, pose) is program
+        assert owner.current and owner.current.state == "running"
+        assert previous.current and owner.current.id != previous.current.id
+        assert not program.opening
+        now = _until_choice(run, pose)
+        previous = owner.context(now, None, pose)
+        assert previous.current and previous.current.action == action
+        assert previous.current.state == "succeeded"
+        assert previous.possession and previous.possession.pickup == picked.current
+        assert previous.possession.state == ("held" if action == CARRY else "released")
+    assert previous.state == ("delivered" if preloaded else "loaded")
+    assert program.verified and run.state == "completed"
+
+
+@pytest.mark.parametrize(
+    "steps", [(LOAD, DELIVER), (PICK_BOTTLE, PLACE_BOTTLE, PICK_TOTE, CARRY, PLACE_TOTE)]
+)
+def test_saved_transfer_routines_follow_measured_skill_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, steps: tuple[Action, ...]
+) -> None:
+    now = 10.13
+    monkeypatch.setattr(packing_control, "time", SimpleNamespace(perf_counter=lambda: now))
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t))
+    provider = packing_control.PackingReference(PackingActions(POLICY, "1" * 64, inputs))
+    odom = Odometry(ts=now, frame_id="workspace")
+    odom.position.z = 0.78
+    provider.observe(
+        BodyState(
+            now, odom, np.zeros(29), np.zeros(29), 0.0, (1.0, 1.0), None, 1, None, np.zeros(29)
+        )
+    )
+    menu = provider.action_context()
+    assert [(o.verb, o.target) for o in menu.offers[:2]] == [
+        ("load", "bin"),
+        ("deliver", "counter"),
+    ]
+    skills = ContextualSkills(routines=tmp_path)
+    skills._provider = provider
+    for port in [*skills.inputs, *skills.outputs]:
+        skills.set_transport(port, LocalTransport())
+    pose = standing()
+    try:
+        recipe = [step.model_dump() for step in steps]
+        key = skills.save_routine("Transfer", recipe)["id"]
+        assert Routine.model_validate_json((tmp_path / f"{key}.json").read_bytes()).steps == steps
+        job = skills.run_routine(key, menu.revision, targets=[step.target for step in steps])
+        report = skills.step_run(job, observe=False, timeout_s=2.0)
+        executions = []
+        for step in steps:
+            active = provider.action_context().current
+            assert active and active.action == step and active.state == "running"
+            run = provider.execution
+            assert run is not None
+            executions.append(run.execution_id)
+            now = _until_choice(run, pose)
+            report = skills.step_run(job, observe=True, timeout_s=2.0)
+        assert report["state"] == "succeeded"
+        assert [row["action"] for row in report["results"]] == recipe
+        assert len({row["id"] for row in report["results"]}) == len(steps)
+        assert len(set(executions)) == 2  # one continuous program per grasp
+        assert provider.action_context().state == "delivered"
+    finally:
+        skills.stop()
+
+
+def test_slip_during_choice_revokes_placement_and_keeps_pickup_receipt() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t))
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    pose = standing()
+    program = owner.prepare(PICK_BOTTLE, 10.13, pose)
+    run = ProgramExecution(program, "workspace", 10.13, owner.digest)
+    owner.execution = run
+    now = _until_choice(run, pose)
+    picked = owner.context(now, None, pose)
+    picked.resolve(PLACE_BOTTLE, picked.revision)
+    for dt in (0.02, 0.08, 0.12):
+        _hands(inputs, now + dt)
+        run.advance(now + dt, pose)
+    lost = owner.context(now + 0.12, None, pose)
+    assert lost.current == picked.current
+    assert lost.possession and lost.possession.state == "lost"
+    assert lost.state == "interrupted" and run.state == "cancelled"
+    with pytest.raises(ValueError, match="lost blocked jaw"):
+        lost.resolve(PLACE_BOTTLE, lost.revision)
 
 
 def _interrupted_pickup(
@@ -904,9 +1081,9 @@ def test_support_subtracts_estimate_exactly_once_and_limits_feedback() -> None:
     np.testing.assert_array_equal(command.q, [0.7, 0.9])
     np.testing.assert_array_equal(out.kp, command.kp)
     np.testing.assert_allclose(out.q[1], (10.0 + 0.2 - 2.0) / 30.0)
-    with pytest.raises(ValueError, match="No packing setpoint"):
+    with pytest.raises(ValueError, match="No setpoint satisfies joint travel and effort"):
         _project(command, measured, np.full(2, -40.0), np.zeros(2), bounds, 10 * bounds)
-    with pytest.raises(ValueError, match="No packing setpoint"):
+    with pytest.raises(ValueError, match="No setpoint satisfies joint travel and effort"):
         _project(command, measured, np.full(2, np.nan), np.zeros(2), bounds, 10 * bounds)
 
 
@@ -954,7 +1131,7 @@ def test_support_only_changes_the_infeasible_split_in_a_mixed_command() -> None:
 
 
 def test_static_support_is_yaw_invariant_and_requires_valid_imu() -> None:
-    model = PackingSupport()
+    model = GravitySupport()
     q = np.zeros(29)
     q[[15, 22]] = -0.8
     forward = model.estimate(q, np.array([1.0, 0.0, 0.0, 0.0]))

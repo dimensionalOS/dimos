@@ -55,26 +55,8 @@ from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingSite
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry
 from dimos.sim2.clock import SensorClock, SimulationConfigSpec
-from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.utils.generic import high_rate_worker_gc
 from dimos.utils.timeseries.inmemory import InMemoryStore
-
-HEAD_RGBD = CameraConfig(
-    frame_id="camera_optical",
-    hz=30,
-    # A shared wrist render can miss the 33 ms frame period. Preserve
-    # that exposure if it still leaves 40 ms for detection and delivery.
-    # The consumer enforces the original 100 ms capture deadline.
-    stamp_tolerance=0.060,
-    width=640,
-    height=480,
-    fx=415.6921938,
-    fy=415.6921938,
-    cx=320,
-    cy=240,
-    min_depth_m=0.1,
-    max_depth_m=5,
-)
 
 
 def _latest_rgbd(

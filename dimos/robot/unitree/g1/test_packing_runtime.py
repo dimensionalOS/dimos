@@ -17,8 +17,9 @@
 
 from collections import deque
 from collections.abc import Iterator
+from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
-from threading import RLock
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -28,20 +29,21 @@ from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 
 from dimos.autoresearch.artifact import digest
-from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.connection_source import ConnectionSource
+from dimos.control.tasks.g1_sonic_wbc_task.dex1 import SonicDex1Task, create_task
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import SonicControlState
-from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask, create_task
 from dimos.core.coordination.blueprints import ChoiceResolutionError
 from dimos.core.transport import ZenohTransport, pZenohTransport
 from dimos.mapping.relocalization.position_icp import PositionFix, PositionICP
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.unitree.g1 import packing_coordinator as runtime
+from dimos.robot.unitree.g1 import packing_control, packing_skills as runtime
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
+from dimos.robot.unitree.g1.body_reference import BodyState, BodyTarget
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.manipulation import (
     PoseProgram,
@@ -49,7 +51,7 @@ from dimos.robot.unitree.g1.manipulation import (
     ProgramExecution,
     ReferenceUpdate,
 )
-from dimos.robot.unitree.g1.motion_reference import KeypointPoses
+from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, KeypointPoses
 from dimos.robot.unitree.g1.packing import (
     InspectionPose,
     PackingFeedback,
@@ -57,11 +59,7 @@ from dimos.robot.unitree.g1.packing import (
     PivotApproach,
 )
 from dimos.robot.unitree.g1.packing_actions import PackingActions
-from dimos.robot.unitree.g1.packing_coordinator import (
-    G1PackingCoordinator,
-    _capture_time,
-    _view_phase,
-)
+from dimos.robot.unitree.g1.packing_control import PackingReference, PickupGuidance
 from dimos.robot.unitree.g1.packing_sensors import (
     G1PackingSensors,
     PackingView,
@@ -69,6 +67,13 @@ from dimos.robot.unitree.g1.packing_sensors import (
     _joints,
     _register_worktops,
 )
+from dimos.robot.unitree.g1.packing_skills import (
+    G1PackingSkills,
+    _capture_time,
+    _view_phase,
+)
+from dimos.robot.unitree.g1.pickup_policy import PickupRequest, PickupResponse
+from dimos.robot.unitree.g1.pickup_worker import PickupWorker
 from dimos.robot.unitree.g1.root_pose import ImuHistory
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry
 from dimos.robot.unitree.g1.test_packing import (
@@ -82,7 +87,12 @@ from dimos.robot.unitree.g1.test_packing import (
     standing,
     worktops,
 )
+from dimos.robot.unitree.g1.test_pickup_worker import _MemoryRPC
 from dimos.robot.unitree.g1.tote_walk import PlantedFeet
+from dimos.robot.unitree.g1.whole_body_coordinator import (
+    G1Dex1MotorCoordinator,
+    G1Dex1MotorCoordinatorConfig,
+)
 from dimos.sim2 import clock as sim_time
 from dimos.sim2.clock import SensorClock
 from dimos.sim2.description import scene_revision
@@ -92,6 +102,8 @@ from dimos.simulation.scenes.surveyed_room import SurveyedRoomConfig
 CHOICES = {"backend": "mujoco", "scene": "packing", "policy": "sonic"}
 CONTROL = "main/ControlCoordinator"
 SENSORS = "main/g1packingsensors"
+SKILLS = "main/g1packingskills"
+PICKUP = "main/pickupworker"
 
 
 @pytest.mark.parametrize("recording", ["off", "on"])
@@ -99,7 +111,31 @@ def test_surveyed_packing_uses_measured_inputs_and_one_policy_owner(recording: s
     bp = unitree_g1_sonic_wbc.solidify(choices={**CHOICES, "recording": recording})
     atoms = {atom.name: atom for atom in bp.blueprints}
     remap = bp.remapping_map
-    assert atoms[CONTROL].module is G1PackingCoordinator
+    assert atoms[CONTROL].module is G1Dex1MotorCoordinator
+    assert atoms[SKILLS].module is G1PackingSkills
+    assert atoms[PICKUP].module is PickupWorker
+    assert atoms[PICKUP].module.dedicated_worker
+    ports = {name: {s.name: s for s in atom.streams} for name, atom in atoms.items()}
+    for source, sink, port, payload in (
+        (CONTROL, SKILLS, "body_state", BodyState),
+        (SKILLS, CONTROL, "body_target", BodyTarget),
+        (SKILLS, PICKUP, "pickup_request", PickupRequest),
+        (PICKUP, SKILLS, "pickup_response", PickupResponse),
+    ):
+        assert ports[source][port].direction == "out"
+        assert ports[sink][port].direction == "in"
+        assert ports[source][port].type is ports[sink][port].type is payload
+        assert remap.get((source, port), port) == remap.get((sink, port), port)
+    assert {
+        "packing_capture",
+        "packing_view",
+        "left_motor_state",
+        "right_motor_state",
+        "depth_image",
+        "pickup_request",
+        "pickup_response",
+    }.isdisjoint(ports[CONTROL])
+    assert "depth_image" not in ports[SKILLS]
     assert atoms[SENSORS].module is G1PackingSensors
     assert "main/contextualskills" in atoms
     assert "main/humanoidwebxrteleopmodule" in atoms
@@ -119,17 +155,17 @@ def test_surveyed_packing_uses_measured_inputs_and_one_policy_owner(recording: s
     for port in ("joint_state", "imu"):
         assert remap[SENSORS, port] == remap[CONTROL, "g1_" + port] == f"main/{port}"
     for port in ("packing_view", "packing_capture"):
-        assert remap[SENSORS, port] == remap[CONTROL, port] == f"main/{port}"
+        assert remap[SENSORS, port] == remap[SKILLS, port] == f"main/{port}"
     for side in ("left", "right"):
         wrist = f"main/{side}_hand/dex1sim"
-        assert remap[CONTROL, f"{side}_motor_state"] == remap[wrist, "motor_state"]
+        assert remap[SKILLS, f"{side}_motor_state"] == remap[wrist, "motor_state"]
         assert remap[CONTROL, f"{side}_dex1_position_command"] == remap[wrist, "position_command"]
     head = "main/camera/simcameramodule"
     assert atoms[head].kwargs["sensor"].depth
     assert len(atoms["main/camerarendermodule"].kwargs["cameras"]) == 3
     for port in ("color_image", "depth_image", "camera_info"):
         assert remap.get((SENSORS, port), port) == remap.get((head, port), port) == port
-    assert remap.get((CONTROL, "depth_image"), "depth_image") == "depth_image"
+    assert remap.get((PICKUP, "depth_image"), "depth_image") == "depth_image"
     assert ("main/g1sonicrecorder" in atoms) == (recording == "on")
     if recording == "on":
         assert remap["main/g1sonicrecorder", "workspace_depth"] == "depth_image"
@@ -198,16 +234,35 @@ def test_no_hardware_or_substitute_policy_for_frozen_episode(changes: dict[str, 
         unitree_g1_sonic_wbc.solidify(choices={**CHOICES, **changes})
 
 
+def _state(heading: float = 0.0) -> BodyState:
+    return BodyState(
+        ts=10.0,
+        odom=Odometry(ts=10.0, frame_id="workspace", pose=Pose(0, 0, 0.78, 0, 0, 0, 1)),
+        encoder_q=np.zeros(29),
+        default_q=np.zeros(29),
+        planner_yaw_offset=heading,
+        openings=(0.58, 0.58),
+        blocking_reason=None,
+        generation=0,
+        cancelled_reason=None,
+        previous_q=None,
+    )
+
+
 @pytest.fixture
-def coordinator(tmp_path: Path) -> Iterator[G1PackingCoordinator]:
+def skills(tmp_path: Path, mocker: MockerFixture) -> Iterator[G1PackingSkills]:
     selected = tmp_path / "candidate.zip"
-    selected.write_bytes(b"another program")
+    selected.write_bytes(b"selected candidate")
     site = tmp_path / "site.json"
     site.write_text(SITE.model_dump_json())
-    bp = unitree_g1_sonic_wbc.solidify(choices=CHOICES)
-    atom = next(atom for atom in bp.blueprints if atom.name == CONTROL)
-    instance = G1PackingCoordinator(
-        **atom.kwargs, site_file=site, packing_bundle=selected, packing_sha256="b" * 64
+    mocker.patch.object(
+        runtime, "open_packing_candidate", return_value=nullcontext((POLICY, tmp_path))
+    )
+    instance = G1PackingSkills(
+        site_file=site,
+        packing_bundle=selected,
+        packing_sha256=digest(selected),
+        rpc_transport=_MemoryRPC,
     )
     try:
         yield instance
@@ -215,72 +270,56 @@ def coordinator(tmp_path: Path) -> Iterator[G1PackingCoordinator]:
         instance.stop()
 
 
-def test_checks_selection_before_task_creation(coordinator: G1PackingCoordinator) -> None:
-    (cfg,) = coordinator.config.tasks
+def test_checks_selection_before_binding_skills(tmp_path: Path) -> None:
+    selected = tmp_path / "candidate.zip"
+    selected.write_bytes(b"another program")
+    site = tmp_path / "site.json"
+    site.write_text(SITE.model_dump_json())
     with pytest.raises(ValueError, match="archive differs"):
-        coordinator._create_task_from_config(cfg)
-    # The scene selection test above covers policy/backend compatibility.
-    # No extra model directory is accepted by the SONIC task factory.
-    assert not coordinator.packing_status()["program_bound"]
-
-
-def test_pickup_receives_metric_head_depth_at_measured_capture_time(
-    coordinator: G1PackingCoordinator,
-    tmp_path: Path,
-    mocker: MockerFixture,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    path = tmp_path / "pickup.onnx"
-    path.write_bytes(b"selected camera model")
-    create = mocker.patch.object(runtime, "PickupPolicy")
-    mount = mocker.patch.object(runtime, "simulated_head_mount").return_value
-    clock = SimpleNamespace(perf_counter=lambda: 100.0, time=lambda: 1000.0)
-    monkeypatch.setattr(runtime, "time", clock)
-    coordinator._sensor_clock = SensorClock(0)
-    monkeypatch.setattr(SensorClock, "now", lambda self: 1000.0)
-    task = Mock(spec=SonicPackingTask)
-    depth = LocalTransport()
-    coordinator.set_transport("depth_image", depth)
-    coordinator._bind_pickup(task, path)
-
-    pixels = np.array([[0.004, 0.81]], dtype=np.float32)
-    image = Image.from_numpy(pixels, ImageFormat.DEPTH, "main/camera/camera_optical", 999.96)
-    depth.broadcast(None, image)
-
-    create.assert_called_once_with(
-        path, mount.origin_m, mount.rotation_xyzw, (415.6921938, 415.6921938, 320, 240)
-    )
-    task.pickup_policy.depth.assert_called_once_with(image.data, pytest.approx(99.96))
-    status = coordinator.packing_status()
-    assert status["pickup_depth_frames"] == 1
-    assert status["pickup_sha256"] == digest(path)
+        G1PackingSkills(
+            site_file=site,
+            packing_bundle=selected,
+            packing_sha256="b" * 64,
+            rpc_transport=_MemoryRPC,
+        )
 
 
 def test_home_requires_live_owner_and_estop_always_wins(
-    coordinator: G1PackingCoordinator,
+    skills: G1PackingSkills,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert coordinator.get_arm_home_status() == {"state": "idle"}
-    assert coordinator.home_arms()["state"] == "blocked"
-    policy = Mock()
-    coordinator._policy = policy
-    assert coordinator.home_arms()["state"] == "blocked"
-    coordinator._whole_body_task = policy
-    coordinator._tasks_estopped = True
-    assert coordinator.home_arms()["state"] == "blocked"
-    policy.home_arms.assert_not_called()
-    coordinator._tasks_estopped = False
-    moving = {"id": "expected", "state": "moving", "phase": "withdraw"}
-    policy.home_arms.return_value = moving
-    policy.arm_home_status.return_value = moving
-    assert coordinator.home_arms() == moving
-    assert coordinator.get_arm_home_status() == moving
-    policy.home_arms.assert_called_once_with()
-    coordinator.cancel_arm_home("expected")
-    policy.cancel_arm_home.assert_called_once_with("expected")
-    policy.home_arms.side_effect = ValueError("Check both hands")
-    assert coordinator.home_arms() == {"state": "blocked", "reason": "Check both hands"}
-    coordinator._policy = None
-    coordinator._whole_body_task = None
+    monkeypatch.setattr(packing_control, "time", SimpleNamespace(perf_counter=lambda: 10.01))
+    assert skills.get_arm_home_status() == {"state": "idle"}
+    assert skills.home_arms()["state"] == "blocked"
+    stop = replace(_state(), blocking_reason="Emergency stop")
+    skills._reference.observe(stop)
+    assert skills.home_arms() == {"state": "blocked", "reason": "Emergency stop"}
+    skills._reference.observe(_state())
+    assert skills.home_arms()["state"] == "blocked"  # No measured hand state yet.
+    skills._feedback.hands(10.0, motor(10.0, "left", 3.34, 0), motor(10.0, "right", 3.34, 0))
+    moving = skills.home_arms()
+    assert moving["state"] == "moving"
+    assert skills.get_arm_home_status() == moving
+    skills.cancel_arm_home(moving["id"])
+    assert skills.get_arm_home_status()["state"] == "cancelled"
+    assert skills.home_arms()["state"] == "moving"
+    skills._reference.observe(replace(stop, generation=1, cancelled_reason="Emergency stop"))
+    assert skills.get_arm_home_status()["reason"] == "Emergency stop"
+    assert skills._reference.step(10.02) is None
+
+
+def test_repeated_or_previous_pick_decisions_do_not_change_active_command() -> None:
+    guidance = PickupGuidance(lambda request: None)
+    guidance.reset("pick-1", 0.9)
+    first = PickupResponse("pick-1", 1, (0.01, -0.02), 0.4, 0.6)
+    guidance.receive(first)
+    guidance.receive(replace(first, rate=1.0))
+    assert guidance.command.rate == 0.4
+    guidance.reset("pick-2", 0.8)
+    guidance.receive(replace(first, decision=2))
+    assert guidance.decisions == 0
+    assert guidance.command.opening == 0.8
+    np.testing.assert_array_equal(guidance.command.xy, np.zeros(2))
 
 
 def test_recompute_clock_offset_without_erasing_real_delay(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -443,31 +482,45 @@ def test_camera_requests_follow_program_and_stop_with_episode() -> None:
 
 
 @pytest.mark.asyncio
+async def test_interleaved_wrist_delivery_preserves_each_capture(
+    skills: G1PackingSkills, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        runtime, "time", SimpleNamespace(perf_counter=lambda: 100.0, time=lambda: 1000.0)
+    )
+    for stamp in (999.95, 999.97):
+        await skills.handle_left_motor_state(motor(stamp, "left", 2.5, -0.23))
+    await skills.handle_right_motor_state(motor(999.95, "right", 1.3, -0.12))
+    assert skills.packing_status()["paired_shafts"] == 1
+    assert skills.packing_status()["shaft_age_s"] == pytest.approx(0.05)
+    await skills.handle_right_motor_state(motor(999.97, "right", 1.3, -0.12))
+    assert skills.packing_status()["paired_shafts"] == 2
+    assert skills.packing_status()["shaft_age_s"] == pytest.approx(0.03)
+
+
+@pytest.mark.asyncio
 async def test_stale_motors_or_views_from_another_station_cannot_authorize_motion(
-    coordinator: G1PackingCoordinator, monkeypatch: pytest.MonkeyPatch
+    skills: G1PackingSkills, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = SimpleNamespace(perf_counter=lambda: 100.0, time=lambda: 1000.0)
     monkeypatch.setattr(runtime, "time", clock)
-    policy = Mock()
-    policy.lock = RLock()
-    coordinator._policy = policy
-    await coordinator.handle_left_motor_state(motor(999.99, "left", 2.5, -0.23))
-    await coordinator.handle_right_motor_state(motor(999.98, "right", 2.4, -0.12))
-    assert coordinator.packing_status()["paired_shafts"] == 0
-    await coordinator.handle_right_motor_state(motor(999.992, "right", 1.3, -0.12))
-    assert coordinator.packing_status()["paired_shafts"] == 1
-    assert coordinator._feedback.held(100.0, bottle=True)
+    await skills.handle_left_motor_state(motor(999.99, "left", 2.5, -0.23))
+    await skills.handle_right_motor_state(motor(999.98, "right", 2.4, -0.12))
+    assert skills.packing_status()["paired_shafts"] == 0
+    await skills.handle_right_motor_state(motor(999.992, "right", 1.3, -0.12))
+    assert skills.packing_status()["paired_shafts"] == 1
+    assert skills._feedback.held(100.0, bottle=True)
     with pytest.raises(ValueError, match="expired"):
-        coordinator._feedback.held(100.072, bottle=True)
-    await coordinator.handle_packing_view(PackingView(SITE, observed(999.8)))
+        skills._feedback.held(100.072, bottle=True)
+    await skills.handle_packing_view(PackingView(SITE, observed(999.8)))
     other = SITE.model_copy(update={"scene_sha256": "e" * 64})
-    await coordinator.handle_packing_view(PackingView(other, observed(999.95)))
-    assert coordinator.packing_status()["views"] == 1
+    await skills.handle_packing_view(PackingView(other, observed(999.95)))
+    assert skills.packing_status()["views"] == 1
     with pytest.raises(ValueError, match="recent"):
-        coordinator._feedback.stock(100, "ready")
-    await coordinator.handle_packing_view(PackingView(SITE, observed(999.95)))
-    assert coordinator.packing_status()["views"] == 2
-    coordinator._feedback.stock(100, "ready")
+        skills._feedback.stock(100, "ready")
+    await skills.handle_packing_view(PackingView(SITE, observed(999.95)))
+    assert skills.packing_status()["views"] == 2
+    skills._feedback.stock(100, "ready")
 
 
 def test_file_launch_checks_the_scene_and_preserves_a_direct_usd(tmp_path: Path) -> None:
@@ -507,7 +560,9 @@ def test_refuse_a_different_survey_before_localization(tmp_path: Path) -> None:
     cloud = tmp_path / "points.npy"
     np.save(cloud, np.zeros((8, 3)))
     with pytest.raises(ValueError, match="Point map differs"):
-        G1PackingSensors(site_file=source, survey_file=cloud, optical_frame="camera")
+        G1PackingSensors(
+            site_file=source, survey_file=cloud, optical_frame="camera", rpc_transport=_MemoryRPC
+        )
 
 
 def test_interrupted_registration_requires_two_complete_new_windows() -> None:
@@ -548,22 +603,30 @@ def test_registration_does_not_retry_rejected_geometry() -> None:
 
 
 @pytest.fixture
-def packing_task(coordinator: G1PackingCoordinator) -> SonicPackingTask:
-    (config,) = coordinator.config.tasks
+def reference() -> PackingReference:
+    return PackingReference(PackingActions(POLICY, "1" * 64, PackingFeedback(SITE)))
+
+
+@pytest.fixture
+def motor_task() -> SonicDex1Task:
+    bp = unitree_g1_sonic_wbc.solidify(choices=CHOICES)
+    atom = next(atom for atom in bp.blueprints if atom.name == CONTROL)
+    config = G1Dex1MotorCoordinatorConfig.model_validate(atom.kwargs)
+    (task_config,) = config.tasks
     connections = {
         spec.source: ConnectionSource(
             spec,
             ["motor_command"] if spec.source == "g1" else ["position_command"],
             ["joint_state", "imu"] if spec.source == "g1" else ["joint_state"],
-            coordinator.config.reading_timeout_s,
+            config.reading_timeout_s,
         )
-        for spec in coordinator.config.connections
+        for spec in config.connections
     }
-    return create_task(config, connections)
+    return create_task(task_config, connections)
 
 
-def test_unarmed_packing_does_not_release_simulated_body(packing_task: SonicPackingTask) -> None:
-    task = packing_task
+def test_unarmed_packing_does_not_release_simulated_body(motor_task: SonicDex1Task) -> None:
+    task = motor_task
     task._active = task._state_seen = True
     task._control_state = SonicControlState.UNARMED
     assert not task.can_command()
@@ -617,26 +680,34 @@ def test_new_synchronized_scan_after_lost_packets_recovers_registration() -> Non
     assert survey.locate.call_count == 3
 
 
-def test_home_preserves_jaw_targets_and_never_steers(
-    packing_task: SonicPackingTask, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    task = packing_task
-    feedback = PackingFeedback(SITE)
-    actions = PackingActions(POLICY, "1" * 64, feedback)
-    task.bind_packing(actions)
-    feedback.hands(10.0, motor(10.0, "left", 3.34, 0), motor(10.0, "right", 3.34, 0))
-    pose = standing()
-    pose.positions[1, 0] += 0.052
-    monkeypatch.setattr(task, "_world", lambda local: pose)
-    monkeypatch.setattr(task, "_pipeline", Mock())
-    program = actions.prepare_home(10.01, pose, pose, standing(), 0.25, 1.0)
-    task.execution = ProgramExecution(program, "workspace", 10.01, actions.digest)
-    actions.start_home(task.execution)
-    for hand in task.grippers:
-        hand.opening = 0.58
-    task._advance(10.02)
-    assert [hand.opening for hand in task.grippers] == [0.58, 0.58]
-    np.testing.assert_array_equal(task.drive, np.zeros(3))
+def test_home_preserves_jaw_targets_and_never_steers(reference: PackingReference) -> None:
+    state = _state()
+    state.default_q[G1_JOINT_NAMES.index("g1/left_elbow")] = 0.3
+    reference.observe(state)
+    actions = reference.packing
+    assert actions
+    actions.feedback.hands(10.0, motor(10.0, "left", 3.34, 0), motor(10.0, "right", 3.34, 0))
+    pose = reference._pose()
+    neutral = reference.kinematics.local(state.default_q)
+    program = actions.prepare_home(10.01, pose, pose, neutral, 0.25, 1.0)
+    reference.execution = ProgramExecution(program, "workspace", 10.01, actions.digest)
+    actions.start_home(reference.execution)
+    target = reference.step(10.02)
+    assert target is not None and target.running
+    assert target.openings == state.openings
+    assert target.wrists is not None
+    np.testing.assert_array_equal(target.drive, np.zeros(3))
+    # Home ends with an arm alignment. Only a walking alignment may omit wrists.
+    assert program.phase == "align"
+    for tick in range(1, round((program.reference_end - 10.02) * CONTROL_RATE) + 1):
+        now = 10.02 + tick / CONTROL_RATE
+        actions.feedback.hands(now, motor(now, "left", 3.34, 0), motor(now, "right", 3.34, 0))
+        target = reference.step(now)
+        assert target is not None and target.wrists is not None
+        assert target.openings == state.openings
+        np.testing.assert_array_equal(target.drive, np.zeros(3))
+    assert target.wrists is not None
+    np.testing.assert_allclose(target.wrists, neutral.positions[4:6], atol=1e-6)
 
 
 def test_home_after_a_failed_rim_grasp_uses_new_views_for_delivery() -> None:
@@ -675,41 +746,38 @@ def test_home_after_a_failed_rim_grasp_uses_new_views_for_delivery() -> None:
 
 
 def test_approach_accumulates_a_stalled_stride_and_resets_at_the_next_target(
-    packing_task: SonicPackingTask,
-    monkeypatch: pytest.MonkeyPatch,
+    reference: PackingReference,
 ) -> None:
-    task = packing_task
-    monkeypatch.setattr(task, "_pipeline", Mock(planner_yaw_offset=np.pi / 2))
+    reference.observe(_state(np.pi / 2))
     policy = POLICY.model_copy(update={"drive_brake_s": 0.2, "drive_smoothing_s": 0.1})
     delta = np.array([0.075, 0.0])
     heading = Rotation.from_euler("z", np.pi / 2)
     pose = standing()
-    task._steer(policy, pose, delta, heading, True, integral_gain=1.3)
-    initial = task.drive.copy()
+    reference._steer(policy, pose, delta, heading, True, integral_gain=1.3)
+    initial = reference.drive.copy()
     for _ in range(10):
-        task._steer(policy, pose, delta, heading, False, integral_gain=1.3)
-    assert task.drive[1] < initial[1] < 0
-    np.testing.assert_allclose(task.drive[[0, 2]], 0, atol=1e-10)
-    stalled = task.drive.copy()
+        reference._steer(policy, pose, delta, heading, False, integral_gain=1.3)
+    assert reference.drive[1] < initial[1] < 0
+    np.testing.assert_allclose(reference.drive[[0, 2]], 0, atol=1e-10)
+    stalled = reference.drive.copy()
     pose.positions[2:4, 0] += 0.03
-    task._steer(policy, pose, delta, heading, False, integral_gain=1.3)
+    reference._steer(policy, pose, delta, heading, False, integral_gain=1.3)
     # Filtered ankle progress brakes the next command immediately.
-    assert task.drive[1] > stalled[1]
-    task._steer(policy, pose, delta, heading, True, integral_gain=1.3)
-    np.testing.assert_allclose(task.drive, initial)
+    assert reference.drive[1] > stalled[1]
+    reference._steer(policy, pose, delta, heading, True, integral_gain=1.3)
+    np.testing.assert_allclose(reference.drive, initial)
 
 
 def test_route_velocity_is_rotated_into_planner_heading_only_on_the_carry(
-    packing_task: SonicPackingTask,
-    monkeypatch: pytest.MonkeyPatch,
+    reference: PackingReference,
 ) -> None:
-    monkeypatch.setattr(packing_task, "_pipeline", Mock(planner_yaw_offset=np.pi / 2))
+    reference.observe(_state(np.pi / 2))
     facing = Rotation.from_euler("z", np.pi / 2)
     pose = standing()
-    packing_task._steer(POLICY, pose, np.zeros(2), facing, True, feedforward=np.array([0.21, 0.09]))
-    np.testing.assert_allclose(packing_task.drive, [0.09, -0.21, 0.0], atol=1e-10)
-    packing_task._steer(POLICY, pose, np.zeros(2), facing, True)
-    np.testing.assert_allclose(packing_task.drive, 0, atol=1e-10)
+    reference._steer(POLICY, pose, np.zeros(2), facing, True, feedforward=np.array([0.21, 0.09]))
+    np.testing.assert_allclose(reference.drive, [0.09, -0.21, 0.0], atol=1e-10)
+    reference._steer(POLICY, pose, np.zeros(2), facing, True)
+    np.testing.assert_allclose(reference.drive, 0, atol=1e-10)
 
 
 def test_planted_feet_do_not_freeze_a_last_stride_localization_error() -> None:
@@ -740,9 +808,10 @@ def test_planted_feet_do_not_freeze_a_last_stride_localization_error() -> None:
 
 @pytest.mark.parametrize("offset, lengthens", [(0.235, True), (0.025, False)])
 def test_receiving_reach_times_a_new_rim_offset_from_the_landing(
-    packing_task: SonicPackingTask, monkeypatch: pytest.MonkeyPatch, offset: float, lengthens: bool
+    reference: PackingReference, monkeypatch: pytest.MonkeyPatch, offset: float, lengthens: bool
 ) -> None:
-    start = standing()
+    reference.observe(_state())
+    start = reference._pose()
     indices = [4, 5, 1]
     goal = KeypointPoses(start.positions[indices], start.orientations[indices])
     goal.positions[:2, 0] += offset
@@ -751,45 +820,39 @@ def test_receiving_reach_times_a_new_rim_offset_from_the_landing(
     program.index = 0
     feet = PlantedFeet(np.zeros(2), 0.0, 0.20)
     update = ReferenceUpdate(goal, stage.duration, walk=feet)
-    task = packing_task
-    task.execution = ProgramExecution(program, "workspace", 1.0, "1" * 64)
-    task.bind_packing(PackingActions(POLICY, "1" * 64, PackingFeedback(SITE)))
-    monkeypatch.setattr(task, "_world", lambda local: start)
-    monkeypatch.setattr(task.execution, "advance", lambda now, actual: update)
-    monkeypatch.setattr(task, "_track_wrists", Mock())
-    task._advance_program(2.0)
-    assert task._trajectory is not None
+    reference.execution = ProgramExecution(program, "workspace", 1.0, "1" * 64)
+    monkeypatch.setattr(reference.execution, "advance", lambda now, actual: update)
+    step = reference.step(2.0)
+    assert step is not None and step.wrists is not None
+    assert reference._trajectory is not None
     assert (program.reference_end > 2.0 + stage.duration) == lengthens
-    assert task._trajectory.duration == pytest.approx(program.reference_end - 2.0, abs=0.011)
-    target = task._trajectory.window(program.reference_end - 2.0, [0])
+    assert reference._trajectory.duration == pytest.approx(program.reference_end - 2.0, abs=0.011)
+    target = reference._trajectory.window(program.reference_end - 2.0, [0])
     np.testing.assert_allclose(target.positions[0, 4:6], goal.positions[:2], atol=1e-5)
     np.testing.assert_allclose(target.positions[0, 2:4, :2], feet.targets)
 
 
-def test_pivot_uses_planner_heading_then_advances_and_releases(
-    packing_task: SonicPackingTask, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_pivot_uses_planner_heading_then_advances_and_releases(reference: PackingReference) -> None:
     pivot = PivotApproach(turn_rate_rad_s=0.6, advance_s=3.0)
     policy = POLICY.model_copy(update={"pivot": pivot})
     pose = standing()
     route = policy.walk.reference(pose, np.array([-0.95, 0.0]))
-    pipeline = Mock(planner_yaw_offset=0.09)
-    monkeypatch.setattr(packing_task, "_pipeline", pipeline)
-    packing_task._carry_drive(policy, pose, route, 0, True)
-    np.testing.assert_allclose(packing_task.drive, 0, atol=1e-10)
-    packing_task._carry_drive(policy, pose, route, 1.0, False)
-    np.testing.assert_allclose(packing_task.drive[:2], 0)
-    assert packing_task.drive[2] < 0
-    pipeline.planner_yaw_offset = -np.pi
-    packing_task._carry_drive(policy, pose, route, 8.0, False)
-    assert packing_task.drive[0] > 0
-    np.testing.assert_allclose(packing_task.drive[1:], 0, atol=1e-10)
-    packing_task._carry_drive(policy, pose, route, policy.walk.walking_seconds, False)
-    np.testing.assert_allclose(packing_task.drive, 0)
+    reference.observe(_state(0.09))
+    reference._carry_drive(policy, pose, route, 0, True)
+    np.testing.assert_allclose(reference.drive, 0, atol=1e-10)
+    reference._carry_drive(policy, pose, route, 1.0, False)
+    np.testing.assert_allclose(reference.drive[:2], 0)
+    assert reference.drive[2] < 0
+    reference.observe(_state(-np.pi))
+    reference._carry_drive(policy, pose, route, 8.0, False)
+    assert reference.drive[0] > 0
+    np.testing.assert_allclose(reference.drive[1:], 0, atol=1e-10)
+    reference._carry_drive(policy, pose, route, policy.walk.walking_seconds, False)
+    np.testing.assert_allclose(reference.drive, 0)
 
 
 def test_moving_turn_translates_during_rotation_and_releases_at_arrival(
-    packing_task: SonicPackingTask, monkeypatch: pytest.MonkeyPatch
+    reference: PackingReference,
 ) -> None:
     pivot = PivotApproach(
         turn_rate_rad_s=0.68,
@@ -808,18 +871,17 @@ def test_moving_turn_translates_during_rotation_and_releases_at_arrival(
     policy = POLICY.model_copy(update={"pivot": pivot})
     pose = standing()
     route = policy.walk.reference(pose, np.array([-0.95, 0.0]))
-    pipeline = Mock(planner_yaw_offset=0.0)
-    monkeypatch.setattr(packing_task, "_pipeline", pipeline)
-    packing_task._carry_drive(policy, pose, route, 0, True)
-    packing_task._carry_drive(policy, pose, route, 0.6, False)
-    np.testing.assert_allclose(packing_task.drive[:2], 0)
-    assert packing_task.drive[2] < 0
-    packing_task._carry_drive(policy, pose, route, 1.8, False)
-    assert np.linalg.norm(packing_task.drive[:2]) > 0
-    assert packing_task.drive[2] < 0
-    pipeline.planner_yaw_offset = -np.pi
-    packing_task._carry_drive(policy, pose, route, 8.0, False)
-    np.testing.assert_allclose(packing_task.drive, 0, atol=1e-10)
+    reference.observe(_state())
+    reference._carry_drive(policy, pose, route, 0, True)
+    reference._carry_drive(policy, pose, route, 0.6, False)
+    np.testing.assert_allclose(reference.drive[:2], 0)
+    assert reference.drive[2] < 0
+    reference._carry_drive(policy, pose, route, 1.8, False)
+    assert np.linalg.norm(reference.drive[:2]) > 0
+    assert reference.drive[2] < 0
+    reference.observe(_state(-np.pi))
+    reference._carry_drive(policy, pose, route, 8.0, False)
+    np.testing.assert_allclose(reference.drive, 0, atol=1e-10)
 
 
 @pytest.mark.parametrize("heading", [-0.42, 0.27])

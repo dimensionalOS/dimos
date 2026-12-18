@@ -12,8 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Iterator
+from pathlib import Path
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import (
@@ -24,21 +29,33 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBo
 
 
 @pytest.fixture
-def clock_check(mocker):
+def clock_check(mocker: MockerFixture) -> MagicMock:
     return mocker.patch(
         "dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task.require_jetson_clocks"
     )
 
 
 @pytest.fixture
-def task(mocker, tmp_path, clock_check, request):
-    model = tmp_path / "model.onnx"
-    model.touch()
-    pipeline = mocker.patch(
+def sonic_pipeline(mocker: MockerFixture) -> MagicMock:
+    pipeline: MagicMock = mocker.patch(
         "dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task.SonicPipeline"
     ).return_value
     pipeline.step.return_value = np.full(29, 0.1, dtype=np.float32)
     pipeline.snapshot.return_value = {"stream_active": False}
+    return pipeline
+
+
+@pytest.fixture
+def sonic_model(tmp_path: Path, sonic_pipeline: MagicMock) -> Path:
+    model = tmp_path / "model.onnx"
+    model.touch()
+    return model
+
+
+@pytest.fixture
+def task(
+    sonic_model: Path, clock_check: MagicMock, request: pytest.FixtureRequest
+) -> Iterator[G1SonicWBCTask]:
     source = ConnectionSource(
         G1WholeBodyConnectionConfig(), ["position_command"], ["joint_state", "imu"], 60.0
     )
@@ -47,9 +64,9 @@ def task(mocker, tmp_path, clock_check, request):
     task = G1SonicWBCTask(
         "sonic",
         G1SonicWBCTaskConfig(
-            encoder_onnx=model,
-            decoder_onnx=model,
-            planner_onnx=model,
+            encoder_onnx=sonic_model,
+            decoder_onnx=sonic_model,
+            planner_onnx=sonic_model,
             simulation=True,
             **settings,
             auto_dry_run=False,

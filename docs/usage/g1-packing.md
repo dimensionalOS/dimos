@@ -63,10 +63,11 @@ Use a fresh plan and session for a different objective. For example, run the pre
 |---|---|
 | `dimos.autoresearch.Session` and `dimos.evals.autoresearch` | Allocate candidate and trial IDs, enforce budget and split, freeze the comparison, verify evidence and gate export. |
 | `dimos.evals.suites.g1_packing` | Validate a fixed plan. Propose a constrained program change from verified development evidence. Keep already solved cases. |
-| `dimos.robot.unitree.g1.tote_artifact` | Bind the typed program, model, contract, software revision and lock to a portable candidate. Loading a bundle cannot execute submitted Python. |
+| `dimos.robot.unitree.g1.packing_artifact` | Bind the typed program, model, contract, software revision and lock to a portable candidate. Loading a bundle cannot execute submitted Python. |
 | `PackingSubject`, `ContextualSkills` and the orchestrator | Discover the available actions, run `load` then `deliver`, and retain separate receipts. The subject can use only an isolated `PackingEnvironment`. |
-| `PackingActions`, `PackingProgram` and `PackingControl` | Authorize one action at a time and convert feedback into 50 Hz hand targets and a base velocity. |
-| `SonicPackingTask` or `AnchorPackingTask` | Encode the targets as SONIC upper-body joint references or Anchor five-point windows and run the selected whole-body controller. |
+| `G1PackingSkills` | Own the site, program, inventory, paired shaft measurements and skill receipts. `PackingReference` converts those measurements and the latest `BodyState` into a `BodyTarget`. |
+| `PickupWorker` | Run the optional depth model in a dedicated process. Return wrist offsets, descent rate and opening to the active grasp. |
+| `G1Dex1MotorCoordinator` and `SonicDex1Task` | Route operator input and the latest typed target. Apply wrist IK, SONIC tracking and both Dex1 commands on the motor tick. The separate stepped Anchor comparison uses `AnchorPackingTask`. |
 | `PackingEnvironment` and `PackingAudit` | Reset the physical world once, gather independent contact and pose measurements, check the issued drives and replay the recorded plant. |
 
 The recipe starts at a centered pinch. Evidence of non-pad support or inadequate pad load selects a small change in pinch offset, yaw and roll. A previously observed coupling adds 10 mm of lateral placement correction to the first such proposal. With the drive requirement enabled, evidence of high tracking demand can select a compact 18-step gait with a measured-state gravity term. This is a second hand-authored prior. For supported deliveries with a systematic landing error, the recipe estimates the coordinate-wise median signed error from development trials and subtracts it from the placement bias. A single update is limited to 10 mm per axis and the resulting bias to 16 mm. The independent physical audit uses simulator truth. The policy sees measured inputs only. It can stop without proposing. The checkpoint, sensed inputs, environment and score stay fixed. This is feedback-driven program improvement with a hand-authored search prior. It makes no claim of neural training.
@@ -197,7 +198,7 @@ config = {
         "site_file": str(site_path),
         "survey_file": str(root / "map.npy"),
     },
-    "main/controlcoordinator": {
+    "main/g1packingskills": {
         "site_file": str(site_path),
         "packing_bundle": str(bundle),
         "packing_sha256": digest(bundle),
@@ -230,21 +231,36 @@ before treating a recording as a complete trace.
 
 `main/g1packingsensors` matches simulated lidar to the premap using time-aligned
 IMU and joint measurements. It reads registered RGB-D frames at the requested
-poses. `main/controlcoordinator` binds the archived program and tracker, checks
-paired shaft feedback, and issues commands through the existing control task.
+poses. `main/g1packingskills` binds the program and checks measured shaft
+feedback. `main/ControlCoordinator` publishes body state and consumes the latest
+target at 50 Hz. Operator input supersedes outstanding skill targets.
+
+To migrate a station, move `site_file`, `packing_bundle` and `packing_sha256`
+from the old coordinator config to `main/g1packingskills`. Leave the sensor
+site file in place. Repack the selected program against the installed sources
+and update its digest. For learned bottle pickup, put the matching
+`pickup_onnx` path under `main/pickupworker`. Omitting it keeps the original
+program's grasp. `pickup_status` reports the worker PID and decision count.
 `packing_sensor_status`, `packing_status` and `main/contextualskills.list_actions`
 expose registration, observation freshness and the routine's receipts. Simulator
 truth on the comparison stream is for independent inspection. An action receipt
 alone cannot establish pad contacts, motor headroom or physical transfer.
 
+### Compose the actions
+
+Use the current revision and target IDs from `list_actions`. A caller can
+pick the loose bottle, place it in the tote, pick up the tote, carry it to
+the destination and place it there. See the [five-step example](../../examples/g1_pickup/README.md#use-the-skills-in-simulation).
+Each action has a separate receipt. While waiting for the next action the
+same execution holds the grasp and monitors the measured fingers. Losing
+contact removes the option to continue carrying. The existing `load` and
+`deliver` routines remain available.
+
 ### Drive to the pickup
 
-The mark registers the room at startup. In the simulated GlobalMocap packing
-scene, WASD and the pad drive the existing footstep generator from measured
-ankles. A sustained command supplies five targets including both feet.
-Releasing the input or letting it expire drops the ankle targets. Release the
-drive before selecting Load. Low free wrists stay clear of the registered
-bench edges during the approach.
+Use WASD or the pad to drive SONIC. Release the input before starting an
+action. The skill provider can request an approach using the measured
+stance and the observed table. Walking remains under the SONIC planner.
 
 Load measures the tote and loose pump separately. It chooses the hand on
 the bottle side, checks finger clearance and the open pocket, and computes
@@ -292,7 +308,7 @@ stop can prevent movement. Check the reason in Control. To restore the
 original scene in Sim2 use **Control → Expand → Restart Stack → Confirm
 Restart**. This resets the whole scene. Home never clears a fault.
 
-The coordinator exposes `home_arms`, `get_arm_home_status` and
+`main/g1packingskills` exposes `home_arms`, `get_arm_home_status` and
 `cancel_arm_home(execution_id)`. The contextual `recover` step remains
 available to programmatic clients when the supported pickup can be undone.
 Spatial uses the persistent control for the same operation.

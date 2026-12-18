@@ -26,8 +26,9 @@ from servo import Reach
 from dimos.evals.environments.lib.packing_score import _Force
 from dimos.robot.unitree.g1.motion_reference import KeypointPoses, SparseReference
 from dimos.robot.unitree.g1.packing import WristCorrection, WristFeedback
+from dimos.robot.unitree.g1.packing_control import PickupGuidance
 from dimos.robot.unitree.g1.pickup_observation import SIDE, Head
-from dimos.robot.unitree.g1.pickup_policy import PickupCommand, PickupPolicy
+from dimos.robot.unitree.g1.pickup_policy import PickupCommand, PickupPolicy, PickupRequest
 
 
 def test_one_depth_return_is_relative_to_the_measured_hand() -> None:
@@ -77,8 +78,8 @@ def test_requested_displacement_is_filtered_and_rotated_only_for_the_active_hand
     orientations = measured.orientations[4:6]
     first, angles = reach.apply(config, measured, reference, orientations)
     second, _ = reach.apply(config, measured, reference, orientations)
-    np.testing.assert_allclose(first, [[0, -0.002, 0], [0, 0, 0]], atol=1e-12)
-    np.testing.assert_allclose(second, [[0, -0.0036, 0], [0, 0, 0]], atol=1e-12)
+    np.testing.assert_allclose(first, [[0.0, -0.002, 0.0], [0.0, 0.0, 0.0]], atol=1e-12)
+    np.testing.assert_allclose(second, [[0.0, -0.0036, 0.0], [0.0, 0.0, 0.0]], atol=1e-12)
     np.testing.assert_array_equal(reference, np.zeros((2, 3)))
     np.testing.assert_array_equal(angles, orientations)
 
@@ -128,6 +129,13 @@ def test_grasp_consumes_each_camera_sample_once_and_resets_history(mocker: Mocke
     policy = PickupPolicy(
         Path("test.onnx"), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (100.0, 100.0, 1.0, 1.0)
     )
+
+    def submit(request: PickupRequest) -> None:
+        if result := policy.infer(request):
+            guidance.receive(result)
+
+    guidance = PickupGuidance(submit)
+    guidance.reset("pick", 0.9)
     program = Mock(phase="lower", hand=0, _pickup_opening=0.9)
     program.feedback.site.source.height = 0.8
     program.feedback._fresh_hands.return_value = [Mock(position=[4.5], effort=[0.1])]
@@ -138,21 +146,21 @@ def test_grasp_consumes_each_camera_sample_once_and_resets_history(mocker: Mocke
         orientations=actual.orientations[None],
     )
     policy.depth(np.zeros((3, 3), dtype="f"), 1.0)
-    policy.step(program, 1.0, actual, reference, 0.2)
-    policy.step(program, 1.02, actual, reference, 0.22)
+    guidance.step(program, 1.0, actual, reference, 0.2)
+    guidance.step(program, 1.02, actual, reference, 0.22)
     assert session.run.call_count == 1
     np.testing.assert_allclose(session.run.call_args.args[1]["grasp"], [[0.2, 0.9, 4.5, 0.1, 0.0]])
     np.testing.assert_allclose(policy.command.xy, [0.01, -0.005])
     assert policy.command.rate == -0.4 and policy.command.opening == 0.75
     program.phase = "close"
     policy.depth(np.zeros((3, 3), dtype="f"), 1.2)
-    policy.step(program, 1.2, actual, reference, 0.0)
+    guidance.step(program, 1.2, actual, reference, 0.0)
     assert session.run.call_args.args[1]["grasp"][0, -1] == 1.0
     hand = program.feedback._fresh_hands.return_value[0]
     for stamp, shaft in [(1.4, 1.8), (1.6, 2.4), (1.8, 4.0)]:
         hand.position[0] = shaft
         policy.depth(np.zeros((3, 3), dtype="f"), stamp)
-        policy.step(program, stamp, actual, reference, 0.7)
+        guidance.step(program, stamp, actual, reference, 0.7)
         np.testing.assert_allclose(session.run.call_args.args[1]["grasp"][0, 2], 1.8)
     policy.reset(0.88)
     assert np.isinf(policy.narrowest)

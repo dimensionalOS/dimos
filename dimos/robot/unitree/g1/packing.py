@@ -18,7 +18,7 @@
 The station is surveyed in a level frame with +X across the aisle, +Y along
 the long rims. Only the two worktops, the landing patch and the floor mark
 are fixed. Measure the bottle and tote at execution. The references drive
-the frozen SONIC planner and encoder through the 50 Hz control task.
+the active whole-body controller through the 50 Hz control task.
 """
 
 from collections import deque
@@ -67,6 +67,8 @@ from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, Plante
 # The insertion point, relative to the measured tote base, leaves room for
 # the jaw to open. Only use this layout with an observed vacant pocket.
 _INSERT = np.array([0.015, -0.076, 0.007])
+HAND_SKEW_S = 0.005
+HAND_MAX_AGE_S = 0.08
 _CROSS_INSERT = np.array([-0.025, -0.080, 0.007])
 _TRACKING_S = 0.43
 # Outer edge of the Dex1-1 collision mesh in finger coordinates. Include
@@ -487,7 +489,7 @@ class PackingFeedback:
     def hands(self, captured: float, left: JointState, right: JointState) -> None:
         if (
             not np.isfinite([captured, left.ts, right.ts]).all()
-            or abs(left.ts - right.ts) > 0.005
+            or abs(left.ts - right.ts) > HAND_SKEW_S
             or (
                 self._hands
                 and (
@@ -509,12 +511,16 @@ class PackingFeedback:
         # load. Measure settling in distinct shaft captures, never policy ticks.
         if not all(self._open(hand) and abs(hand.velocity[0]) <= 0.25 for hand in (left, right)):
             self._open_since = None
-        elif self._open_since is None or self._hands is None or captured - self._hands[0] > 0.08:
+        elif (
+            self._open_since is None
+            or self._hands is None
+            or captured - self._hands[0] > HAND_MAX_AGE_S
+        ):
             self._open_since = captured
         self._hands = captured, left, right
 
     def _fresh_hands(self, now: float) -> tuple[JointState, JointState]:
-        if self._hands is None or not 0 <= now - self._hands[0] <= 0.08:
+        if self._hands is None or not 0 <= now - self._hands[0] <= HAND_MAX_AGE_S:
             raise ValueError("Dex1 motor evidence expired")
         return self._hands[1], self._hands[2]
 
@@ -546,6 +552,12 @@ class PackingFeedback:
             self._open(hands[hand]) or (phase == "close" and self.held(now, bottle=True, hand=hand))
         ):
             raise ValueError("Check both grippers before returning to ready")
+
+    @property
+    def grasp_observed_at(self) -> float:
+        """Capture time of the paired shafts used to verify a grasp."""
+        assert self._hands is not None
+        return self._hands[0]
 
     def held(self, now: float, *, bottle: bool, released: bool = False, hand: int = 0) -> bool:
         hands = self._fresh_hands(now)
@@ -1035,7 +1047,7 @@ class PackingProgram(PoseProgram):
         self.loading = approach.loading
         self.wrist_correction = WristCorrection()
         self.carry_pitch = CarryPitch(policy.carry_actor) if policy.carry_actor else None
-        self._positioned_from_inventory = approach.stock is not None
+        self.stock = approach.stock
         self.hand = approach.stock.hand if approach.stock else 0
         self._pickup_opening = approach.stock.pickup_opening if approach.stock else 1.0
         self.home = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
@@ -1052,6 +1064,22 @@ class PackingProgram(PoseProgram):
         self._descent = self.policy.descent_m
         self._gait = policy.walk
         self.verified = False
+        # A standalone skill leaves the same reference active at a measured
+        # boundary. Continuous load and delivery run these stages uninterrupted.
+        self.stop_after: Literal["lift", "hold", "center"] | None = None
+        self.picked_at: float | None = None
+
+    def resume(self, now: float, *, carry: bool) -> None:
+        """Continue a held reference. Reobserve its geometry before moving."""
+        if not self.waiting:
+            raise ValueError("No verified grasp is waiting")
+        self.require_grasp(now)
+        self.stop_after = "center" if carry else None
+        self.waiting = False
+
+    def require_grasp(self, now: float) -> None:
+        if not self.feedback.held(now, hand=self.hand, bottle=self.loading):
+            raise ValueError("Expected a blocked jaw and closing effort")
 
     @property
     def openings(self) -> tuple[float, float]:
@@ -1153,14 +1181,15 @@ class PackingProgram(PoseProgram):
             stock = approach.stock
             assert stock is not None
             if approach.stages:
-                if self._positioned_from_inventory:
+                if self.stock is not None:
                     station = Station(approach.stages[-1].target.positions[2], 0.0)
                     error = station.alignment(actual.positions[0], actual.orientations[0])
                     raise ValueError(f"Recheck the pickup after stepping. {error}")
-                self._positioned_from_inventory = True
+                self.stock = stock
                 self.stages = approach.stages
                 self.index = -1
                 return
+            self.stock = stock
             self.hand = stock.hand
             self._pickup_opening = stock.pickup_opening
             self.home = KeypointPoses(actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]])
@@ -1296,6 +1325,8 @@ class PackingProgram(PoseProgram):
         if self.done:
             return None
         self._grip(now)
+        if self.waiting:
+            return None
         if self.index >= 0:
             due = self.reference_end + self.settle_seconds
             if now + 1e-6 < due:
@@ -1305,6 +1336,12 @@ class PackingProgram(PoseProgram):
             try:
                 self._check_effect(now)
                 self.wait_reason = None
+                if self.phase == self.stop_after:
+                    self.require_grasp(now)
+                    if self.phase in ("lift", "hold"):
+                        self.picked_at = self.feedback.grasp_observed_at
+                    self.waiting = True
+                    return None
             except ValueError as exc:
                 self.wait_reason = str(exc)
                 if now > due + 0.70:

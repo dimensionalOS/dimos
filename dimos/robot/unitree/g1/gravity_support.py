@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""Split packing commands between gravity feedforward and position control.
+"""Split G1 commands between gravity feedforward and position control.
 
 Use the same joint travel and effort intervals as the simulated plant.
 """
@@ -57,12 +57,12 @@ def _project(
     # When position is at a stop, the remaining torque belongs in feedforward.
     feed += kp * (free - target)
     if not np.all((effort[:, 0] <= feed) & (feed <= effort[:, 1])):
-        raise ValueError("No packing setpoint satisfies joint travel and effort")
+        raise ValueError("No setpoint satisfies joint travel and effort")
     return MotorTargets(target, command.dq, feed, kp, kd)
 
 
-class PackingSupport(PinocchioFK):
-    """Own a separate URDF instance for the variable gravity direction, local to one pilot."""
+class GravitySupport(PinocchioFK):
+    """Own a separate URDF instance for the variable gravity direction, local to one controller."""
 
     def __init__(self) -> None:
         super().__init__(G1_MANIPULATION_MODEL, G1_JOINT_NAMES, "pelvis", ())
@@ -78,7 +78,7 @@ class PackingSupport(PinocchioFK):
         This assumes level ground and ignores the unknown payload and inertia.
         """
         q = self._neutral.copy()
-        q[self._indices] = finite(position, (len(G1_JOINT_NAMES),), "packing joints")
+        q[self._indices] = finite(position, (len(G1_JOINT_NAMES),), "G1 joints")
         attitude = Rotation.from_quat(quaternion(orientation, "pelvis attitude"), scalar_first=True)
         gravity = attitude.inv().apply([0.0, 0.0, -9.81])
         model, data = self._model, self._data

@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable
 from dataclasses import replace
 import threading
 import time
@@ -26,22 +26,72 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.connection_source import ConnectionSource
-from dimos.control.task import JointCommandOutput, ResourceClaim
-from dimos.hardware.end_effectors.unitree.dex1.gripper_target import GripperTarget
-from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.unitree.g1.body_reference import BodyState, BodyTarget
 from dimos.robot.unitree.g1.carry import pitch_about_grip
 from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
-from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, FloatArray, KeypointPoses
+from dimos.robot.unitree.g1.motion_reference import (
+    CONTROL_RATE,
+    FloatArray,
+    KeypointPoses,
+    SparseReference,
+)
 from dimos.robot.unitree.g1.motion_trajectory import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.packing import PackingCandidate, PackingProgram
 from dimos.robot.unitree.g1.packing_actions import PackingActions
-from dimos.robot.unitree.g1.pickup_policy import PickupPolicy
+from dimos.robot.unitree.g1.pickup_policy import (
+    PickupCommand,
+    PickupRequest,
+    PickupResponse,
+)
 from dimos.robot.unitree.g1.tote_walk import PlantedFeet
 from dimos.spec.actions import Action, ActionContext, ActionResult
+
+
+class PickupGuidance:
+    """Hold only the current pick's decision. Interpolate between camera updates."""
+
+    def __init__(self, submit: Callable[[PickupRequest], None]) -> None:
+        self.submit = submit
+        self.command = PickupCommand()
+        self.execution_id = ""
+        self.decisions = 0
+
+    def reset(self, execution_id: str, opening: float) -> None:
+        self.execution_id = execution_id
+        self.command = PickupCommand(opening=opening)
+        self.decisions = 0
+
+    def receive(self, response: PickupResponse) -> None:
+        if response.execution_id == self.execution_id and response.decision > self.decisions:
+            self.command.apply(response)
+            self.decisions = response.decision
+
+    def step(
+        self,
+        program: PackingProgram,
+        now: float,
+        actual: KeypointPoses,
+        reference: SparseReference,
+        progress: float,
+    ) -> None:
+        if program.phase in ("lower", "close"):
+            hand = program.feedback._fresh_hands(now)[program.hand]
+            self.submit(
+                PickupRequest(
+                    execution_id=self.execution_id,
+                    progress=progress,
+                    aperture=program._pickup_opening,
+                    shaft=float(hand.position[0]),
+                    effort=float(hand.effort[0]),
+                    is_closing=program.phase == "close",
+                    actual=actual,
+                    reference=reference,
+                    surface=program.feedback.site.source.height,
+                )
+            )
+        self.command.smooth()
 
 
 class PackingControl(ABC):
@@ -51,18 +101,14 @@ class PackingControl(ABC):
     The grasp path, action receipts and both Dex1 commands stay identical.
     """
 
-    pickup_policy: PickupPolicy | None = None
+    guidance: PickupGuidance | None = None
 
     @property
     @abstractmethod
     def _encoder_q(self) -> FloatArray: ...
 
-    def __init__(self, connections: Mapping[str, ConnectionSource], lock: threading.RLock) -> None:
+    def __init__(self, lock: threading.RLock) -> None:
         self.lock = lock
-        self.grippers = [
-            GripperTarget(name, connections[name]) for name in ("left_dex1", "right_dex1")
-        ]
-        self._calibration = Dex1Calibration()
         self.odom: Odometry | None = None
         self.kinematics = KeypointKinematics()
         self.packing: PackingActions | None = None
@@ -88,7 +134,7 @@ class PackingControl(ABC):
     def stop_motion(self) -> None: ...
 
     @abstractmethod
-    def can_command_gripper(self, source: str) -> bool: ...
+    def _opening(self, side: int, value: float) -> None: ...
 
     @abstractmethod
     def _blocking_reason(self) -> str | None: ...
@@ -103,19 +149,6 @@ class PackingControl(ABC):
     def _track_wrists(
         self, wrists: FloatArray, wrist_quat: FloatArray, pitch: float, yaw: float | None = None
     ) -> None: ...
-
-    def _claim_hands(self, body: ResourceClaim) -> ResourceClaim:
-        return replace(body, joints=body.joints.union(g.joint for g in self.grippers))
-
-    def _with_hands(self, body: JointCommandOutput) -> list[JointCommandOutput]:
-        return [
-            body,
-            *(
-                g.command(self._calibration)
-                for g in self.grippers
-                if self.can_command_gripper(g.name)
-            ),
-        ]
 
     def bind_packing(self, actions: PackingActions) -> None:
         self.packing = actions
@@ -171,7 +204,9 @@ class PackingControl(ABC):
             assert self.packing
             self.action_context().resolve(action, revision)
             program = self.packing.prepare(action, time.perf_counter(), self._pose())
-            self.packing.execution = self._begin(program)
+            run = self.packing.execution
+            if run is None or run.program is not program:
+                self.packing.execution = self._begin(program)
             result = self.packing.current
             assert result
             return result
@@ -231,22 +266,6 @@ class PackingControl(ABC):
         self._trajectory = None
         self.drive.fill(0)
 
-    def _hand(self, side: int, msg: Float32) -> None:
-        with self.lock:
-            value = float(msg.data)
-            self._calibration.opening_position(value)
-            hand = self.grippers[side]
-            if hand.manual_opening != value:
-                if self.execution and self.execution.running:
-                    self.stop_motion()
-                hand.manual_opening = hand.opening = value
-
-    def on_left_gripper(self, message: Float32, t_now: float) -> None:
-        self._hand(0, message)
-
-    def on_right_gripper(self, message: Float32, t_now: float) -> None:
-        self._hand(1, message)
-
     def _advance_program(self, now: float) -> None:
         assert self.packing and self.execution
         measured = self.kinematics.local(self._encoder_q)
@@ -257,7 +276,7 @@ class PackingControl(ABC):
             if isinstance(program, PackingProgram) and program.loading and program.hand == 0
             else None
         )
-        policy = self.pickup_policy
+        policy = self.guidance
         if (
             pickup is not None
             and policy is not None
@@ -299,8 +318,8 @@ class PackingControl(ABC):
             self._start_time = now
         program = self.execution.program
         if program.controls_grippers:
-            for hand, opening in zip(self.grippers, program.openings, strict=True):
-                hand.opening = opening
+            for side, opening in enumerate(program.openings):
+                self._opening(side, opening)
         if self._trajectory is None:
             return
         reference = self._trajectory.window(now - self._start_time, [0])
@@ -396,7 +415,7 @@ class PackingControl(ABC):
         self.packing.tracking = (reference, actual)
         if pickup is not None and policy is not None:
             if update is not None and pickup.phase == "lower" and pickup._refinements == 0:
-                policy.reset(pickup._pickup_opening)
+                policy.reset(self.execution.execution_id, pickup._pickup_opening)
             if pickup.phase == "move":
                 # Blend the learned lift offset out along the transfer spline.
                 fraction = min(1.0, (now - self._start_time) / self._trajectory.duration)
@@ -411,10 +430,10 @@ class PackingControl(ABC):
                 policy.step(pickup, now, actual, reference, progress)
                 wrists[pickup.hand] += inv.apply(policy.command.offset)
                 if pickup.phase != "lift":
-                    self.grippers[pickup.hand].opening = policy.command.opening
+                    self._opening(pickup.hand, policy.command.opening)
         # Empty-handed approach is a base move. Keep the last arm pose
         # on the torso instead of reaching back for the starting wrist poses.
-        if program.phase != "align":
+        if not isinstance(program, PackingProgram) or program.phase != "align":
             if isinstance(program, PackingProgram):
                 if attitude is not None and attitude.reference == "gravity":
                     wrists, wrist_quat = program.wrist_correction.level(
@@ -549,6 +568,100 @@ class PackingControl(ABC):
         velocity = to_planner.apply([*command, 0.0])
         self.drive[:2] = np.clip(velocity[:2], -0.45, 0.45)
         self.drive[2] = np.clip(2 * (to_planner * facing).as_euler("xyz")[2], -1.0, 1.0)
+
+
+class PackingReference(PackingControl):
+    """Produce controller-independent wrist, grip and locomotion requests from feedback."""
+
+    def __init__(self, actions: PackingActions) -> None:
+        super().__init__(threading.RLock())
+        self.bind_packing(actions)
+        self._state: BodyState | None = None
+        self._openings = [0.0, 0.0]
+        self._wrists: FloatArray | None = None
+        self._wrist_quat: FloatArray | None = None
+        self._pitch = 0.0
+        self._yaw: float | None = None
+        self._stop_requested = False
+
+    def observe(self, state: BodyState) -> None:
+        with self.lock:
+            if self._state and self._state.generation != state.generation:
+                self._cancel_packing(state.cancelled_reason or "Operator took control")
+                self._stop_requested = False
+            self._state = state
+            self.odom = state.odom
+            if not self.execution or not self.execution.running:
+                self._openings[:] = state.openings
+
+    @property
+    def _encoder_q(self) -> FloatArray:
+        assert self._state
+        return self._state.encoder_q
+
+    @property
+    def default_q(self) -> FloatArray:
+        assert self._state
+        return self._state.default_q
+
+    def _blocking_reason(self) -> str | None:
+        return (
+            self._state.blocking_reason if self._state else "Activate SONIC before starting a task"
+        )
+
+    def _opening(self, side: int, value: float) -> None:
+        self._openings[side] = value
+
+    def stop_motion(self) -> None:
+        self._cancel_packing("Operator stopped motion")
+        self._stop_requested = True
+
+    def _grasp_origin(self) -> KeypointPoses:
+        assert self._state is not None and self._state.previous_q is not None
+        return self.kinematics.local(self._state.previous_q)
+
+    def _planner_heading(self, actual: KeypointPoses) -> float:
+        assert self._state
+        yaw = Rotation.from_quat(actual.orientations[0], scalar_first=True).as_euler("xyz")[2]
+        return float(yaw + self._state.planner_yaw_offset)
+
+    def _track_wrists(
+        self, wrists: FloatArray, wrist_quat: FloatArray, pitch: float, yaw: float | None = None
+    ) -> None:
+        self._wrists, self._wrist_quat = wrists, wrist_quat
+        self._pitch, self._yaw = pitch, yaw
+
+    def step(self, now: float) -> BodyTarget | None:
+        with self.lock:
+            run = self.execution
+            if run is None or (not run.running and not self._stop_requested):
+                return None
+            assert self._state and self.packing
+            self._wrists = self._wrist_quat = None
+            if run.running:
+                self._advance_program(now)
+            self._stop_requested = False
+            candidate = self.packing.candidate
+            height = None
+            if run.program.phase == "carry":
+                height = candidate.planner_height_m if run.running else -1.0
+            elif run.program.phase == "center":
+                height = -1.0
+            return BodyTarget(
+                generation=self._state.generation,
+                execution_id=run.execution_id,
+                drive=self.drive.copy(),
+                height=height,
+                wrists=self._wrists,
+                wrist_quat=self._wrist_quat,
+                pitch=self._pitch,
+                yaw=self._yaw,
+                continuity_m_per_rad=candidate.continuity_m_per_rad,
+                openings=(self._openings[0], self._openings[1]),
+                gravity=candidate.support == "gravity",
+                running=run.running,
+                cancelled_reason=run.reason if run.state == "cancelled" else None,
+            )
 
 
 def _grasp_segment(

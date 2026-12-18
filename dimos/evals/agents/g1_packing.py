@@ -34,7 +34,7 @@ from dimos.control.tasks.g1_anchor_task.profile import (
     MODEL_FILES as ANCHOR_FILES,
     anchor_packing_task,
 )
-from dimos.control.tasks.g1_sonic_wbc_task.packing import SonicPackingTask
+from dimos.control.tasks.g1_sonic_wbc_task.dex1 import SonicDex1Task
 from dimos.core.coordination.blueprints import BlueprintAtom
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.lib.g1_coordinator import BodyFeedback, SteppedG1, body_command
@@ -54,6 +54,7 @@ from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
+from dimos.robot.unitree.g1.body_reference import BodyState
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.lio import simulated_lidar_mount
 from dimos.robot.unitree.g1.motion_reference import FloatArray
@@ -61,6 +62,7 @@ from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingSite
 from dimos.robot.unitree.g1.packing_actions import PackingActions
 from dimos.robot.unitree.g1.packing_artifact import open_packing_candidate
+from dimos.robot.unitree.g1.packing_control import PackingControl, PackingReference
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry, SurveyReading
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 from dimos.sim2.mujoco.ray_scene import RayScene
@@ -70,7 +72,7 @@ from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.simulation.sensors.mid360.lidar import sim_mid360
 from dimos.simulation.sensors.mid360.pattern import POINT_RATE
-from dimos.spec.actions import Action, ActionContext
+from dimos.spec.actions import Action, ActionContext, ActionProvider
 
 _SETTLE = 100
 _MAX_TICKS = 50 * 95
@@ -327,7 +329,7 @@ class _Routine:
     a receipt and its successor. No transition or success is synthesized here.
     """
 
-    def __init__(self, stack: ExitStack, controller: G1Dex1MotorCoordinator, run_dir: Path) -> None:
+    def __init__(self, stack: ExitStack, controller: ActionProvider, run_dir: Path) -> None:
         self.skills = ContextualSkills(routines=run_dir / "routines")
         self.skills._provider = controller
         for port in [*self.skills.inputs, *self.skills.outputs]:
@@ -398,22 +400,37 @@ class _Pilot:
         if backend is not None:
             backend.wall_origin_ns = round(io.stamp * 1e9)
         task = controller.get_task(params["tasks"][0].name)
-        if not isinstance(task, (SonicPackingTask, AnchorPackingTask)):
+        if not isinstance(task, (SonicDex1Task, AnchorPackingTask)):
             raise TypeError("Expected a packing control task with both Dex1 hands")
         feedback = PackingFeedback(site, register_heights=register_heights)
-        task.bind_packing(PackingActions(policy, selected, feedback))
+        actions = PackingActions(policy, selected, feedback)
+        self.motion: PackingControl
+        if isinstance(task, SonicDex1Task):
+            reference = PackingReference(actions)
+            self.motion = reference
+
+            def advance(state: BodyState) -> None:
+                reference.observe(state)
+                target = reference.step(state.ts)
+                if target is not None:
+                    controller.body_target.transport.publish(target)
+
+            stack.callback(controller.body_state.subscribe(advance))
+        else:
+            task.bind_packing(actions)
+            self.motion = task
         task.arm()
         if isinstance(task, AnchorPackingTask):
             task.activate()
         self.task = task
         self.io = io
         self.feedback = feedback
-        self.routine = _Routine(stack, controller, run_dir)
+        self.routine = _Routine(stack, self.motion, run_dir)
         self.withdrawn_at: int | None = None
 
     @property
     def program(self) -> PackingProgram | None:
-        current = self.task.execution.program if self.task.execution else None
+        current = self.motion.execution.program if self.motion.execution else None
         if current is not None and not isinstance(current, PackingProgram):
             raise ValueError("Another program replaced the packing task")
         return current
@@ -443,14 +460,14 @@ class _Pilot:
         if (
             interrupt == "cancel_carry"
             and routine.run_id
-            and task.execution is not None
-            and task.execution.running
-            and task.execution.program.phase == "carry"
+            and self.motion.execution is not None
+            and self.motion.execution.running
+            and self.motion.execution.program.phase == "carry"
         ):
             routine.cancel()
         # A stepped simulation has no wall-time interval between samples.
         # Complete the previous inference before advancing the policy clock.
-        if isinstance(task, SonicPackingTask):
+        if isinstance(task, SonicDex1Task):
             task._policy.wait_for_planner()
         command = io.tick()
         if task.fault_reason or command is None:
@@ -466,8 +483,8 @@ class _Pilot:
         the model. The six measured body poses are inferred from the sensors.
         """
         task = self.task
-        assert task.packing is not None
-        execution = task.execution
+        assert self.motion.packing is not None
+        execution = self.motion.execution
         trace: dict[str, Any] = {
             "phase": execution.program.phase if execution else "settle",
             "corrected": bool(execution and execution.corrected),
@@ -480,18 +497,18 @@ class _Pilot:
         if execution and execution.state == "cancelled":
             trace["cancelled_from"] = trace["phase"]
             trace["phase"] = "cancelled"
-        if task.packing.tracking is not None:
-            reference, measured = task.packing.tracking
+        if self.motion.packing.tracking is not None:
+            reference, measured = self.motion.packing.tracking
             trace.update(
                 mode=reference.mode,
                 offsets=(0,),
-                planner_command=task.drive.copy(),
+                planner_command=self.motion.drive.copy(),
                 target_m=reference.positions.copy(),
                 target_wxyz=reference.orientations.copy(),
                 measured_m=measured.positions.copy(),
                 measured_wxyz=measured.orientations.copy(),
             )
-            if isinstance(task, SonicPackingTask):
+            if isinstance(task, SonicDex1Task):
                 trace["sonic_wire17"] = task.wire.copy()
             elif task.motion is not None:
                 trace.update(
