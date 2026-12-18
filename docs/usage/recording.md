@@ -1,8 +1,8 @@
 # Recording
 
 `--record` writes the selected streams from a blueprint to one recording artifact.
-The stable default remains the Python SQLite recorder. The Rust engine is an
-explicit experimental option while it is evaluated.
+The stable default remains the Python SQLite recorder. `--record mcap` records
+with the Rust engine, which is experimental while it is evaluated.
 
 ```bash
 dimos --record --simulation run unitree-go2
@@ -33,40 +33,81 @@ is passed over.
 
 ## Experimental Rust engine
 
-Select the native engine explicitly:
+The format selects the engine. `--record mcap` records with the native engine:
 
 ```bash
-dimos --record sqlite --record-engine rust run unitree-go2
-dimos --record mcap --record-engine rust run unitree-go2
-dimos --record mcap --record-engine rust --record-encoding-threads 8 run unitree-go2
+dimos --record mcap run unitree-go2
 ```
 
-`--record-encoding-threads` defaults to `4` and is valid only for the Rust
-engine. Python remains the default because the native recorder is experimental;
-MCAP recording currently requires the Rust engine.
+Python remains the default because the native recorder is experimental. The
+Python engine writes only SQLite and the Rust engine writes only MCAP.
 
-The Rust engine records exact `LCMTransport` and `ZenohTransport` streams. It
-rejects DDS, ROS, WebRTC, untyped, JPEG-transport, mixed LCM/Zenoh, and
-other specialized transports before creating an artifact. Narrow
-`--record-topics` or use the Python engine when a selection contains one of
-those transports. Payloads must also be dimOS LCM message types.
+The Rust engine is one process, `dimos-transport-recorder`, which `dimos run`
+starts before it deploys any module. It records every message published under
+the run's zenoh key prefix exactly as it was published. Nothing is decoded or
+re-encoded, so a raw image is stored as it was sent and compressed only by the
+file's zstd. It needs the zenoh transport, and any other transport is rejected
+before startup. In a hosted run it runs once, on the machine that launched the
+run.
 
-The engine automatically prepares `dimos-memory-recorder` through the shared
+The engine automatically prepares `dimos-transport-recorder` through the shared
 [native source workflow](/docs/usage/native_modules.md#native-sources-in-pip-installations).
 This works from pip installations and editable checkouts; a cache miss builds
 from source. Sources come from the shared `get_project_root()` checkout (initially `main`).
 With `DIMOS_NATIVE_DIR` set, the engine runs the
 [prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
-Selected LCM streams must use one explicit connection URL. The recorder uses
-that URL even when it differs from `LCM_DEFAULT_URL`. Conflicting URLs and
-externally supplied LCM connections are rejected.
+After preparation, startup waits until the recorder says it is subscribed, which
+is once its zenoh session links. A preparation, configuration, or subscription failure stops startup. If it exits
+unexpectedly after startup, the error is logged and the rest of `dimos run`
+continues. There is no automatic fallback to Python.
 
-After preparation, the native process must report ready within 10 seconds.
-Preparation, configuration, and subscription failures stop startup. If it exits unexpectedly after startup,
-the error is logged and the rest of `dimos run` continues. Normal shutdown sends
-SIGTERM and lets the existing native module runtime flush the artifact. There is
-no automatic fallback to Python.
+The recorder finishes its own file:
+
+- When the run stops, `dimos run` and `dimos stop` wait for the recorder to
+  write what it holds and the file's index. The wait has no time limit, because
+  a long recording takes a while to index.
+- `dimos stop --force` kills the recorder and leaves the file unfinished.
+- If the run's process is killed, the recorder notices and finishes the file.
+- `dimos status` lists the recorder as `recording`, `finishing`, `finished` or `dead`
+  (exited without finishing its file).
+
+It holds at most 512 MiB of messages between zenoh and the file. Past that it
+drops messages and counts the drops per stream, so it never slows the run. Its
+log is `logs/<run-id>/recorder-memory.log`, with a warning when it drops and a
+health line every minute (memory, messages written and dropped per stream, lag
+and file size). These limits and periods are fields of `RecorderConfig` in
+`dimos/experimental/memory/rust_cli_recorder.py`.
+
+### Recording a running instance
+
+The same recorder can attach to an instance that is already running, and detach
+again, without touching the instance:
+
+```bash
+dimos record start
+dimos record start --topics lidar,odom,tf
+dimos record stop
+```
+
+- `dimos record start` writes a new file each time, `recordings/<run-id>/memory-<HHMMSS>.mcap`,
+  so it never collides with `memory.mcap` or an earlier start. A second start in the same
+  second gets `memory-<HHMMSS>-2.mcap`. The log has the file's name:
+  `logs/<run-id>/recorder-memory-<HHMMSS>.log`.
+- `dimos record stop` finishes every recording of the instance, including one
+  started by `dimos run --record mcap`, and waits for the files.
+- Both take `--run <run-id>`. The default is the running instance of the active
+  domain, the one `dimos status` shows.
+- `--topics` is not checked against the blueprint. A glob that matches no stream
+  records nothing.
+- A recorder that attaches late misses messages published only once before it
+  attached, because publishers keep no history. Streams that repeat are recorded
+  from the moment it attaches.
+- The instance must be on the zenoh transport. It does not need to have been
+  started with `--record mcap`.
+
+A recorder started either way is stopped the same way: by `dimos record stop`,
+by `dimos stop`, or by the instance's process ending.
 
 ## Choosing streams
 
@@ -80,8 +121,15 @@ dimos --record --record-topics 'global_*' run unitree-go2
 
 A pattern that matches no stream throws an error at startup, listing the valid stream names of the given blueprint.
 
-Streams whose type is not a dimOS message (`Any`, `dict`) are not recorded. If
-none of the selected streams is recordable, startup fails.
+The Rust engine names a stream by the topic it is on, with `/` written as `_`.
+That is the blueprint name unless the blueprint pins the stream to another
+topic: one pinned to `/go2/odom` is `go2_odom`, both in `--record-topics` and
+in the file.
+
+With the Python engine, streams whose type is not a dimOS message (`Any`,
+`dict`) are not recorded, and startup fails if none of the selected streams is
+recordable. The Rust engine records every selected stream. One whose type is
+not a dimOS message reads back as bytes.
 
 ## Inspecting and replaying
 
@@ -121,7 +169,25 @@ $ dimos mem summary recordings/<run-id>/memory.db
 │ total           │                           │ 8,952 │       │      │                     │          │  35.66 MiB │
 └─────────────────┴───────────────────────────┴───────┴───────┴──────┴─────────────────────┴──────────┴────────────┘
 ```
-Replay a recording, SQLite or MCAP:
+
+To replay a dimOS recording without the original robot stack, use the `replay` blueprint.
+For a view-only export that does not publish to the bus, use `dimos mem rerun` with
+the recording path and `--no-gui` instead.
+
+**Replay republishes recorded streams, including commands.** Use an offline computer
+with no robot attached or other stacks running. Choose an unused [Zenoh domain](/docs/usage/transports/index.md)
+and replace the example run ID below with yours.
+
+```bash
+recording=recordings/20260830-120000-1a2b-unitree-go2/memory.db
+dimos --transport=zenoh --zenoh-domain replay-check --replay-db "$recording" --viewer none run replay
+```
+
+Stop with Ctrl+C. To see the streams in Rerun, first review [network exposure](/docs/usage/visualization.md#network-exposure),
+then omit `--viewer none`. Keep the run directory in the path so Rerun can recover the original blueprint's layout when available.
+
+To feed recorded inputs into the Go2 navigation stack instead, use `--replay` with `unitree-go2`:
+
 ```bash
 dimos --replay --replay-db recordings/<run-id>/memory.db run unitree-go2
 dimos --replay --replay-db recordings/<run-id>/memory.mcap run unitree-go2
@@ -167,11 +233,12 @@ dimos map pose-fill recordings/<run-id>/memory.db --target color_image --pose-so
 
 ## Behavior
 
-- Off unless `--record`; never active under `--replay`.
+- Off unless `--record`. The Python engine is never active under `--replay`.
+  The Rust engine records a replay run like any other.
 - The Python recorder automatically subscribes to new streams when modules are
   added to a recording run through `Dimos.connect().run(...)`. The same topic
   filters apply, and messages go into the run's existing `memory.db`.
 - The Python recorder uses one writer thread. Its queue holds 1000 messages, then
-  drops and warns. The Rust recorder uses its existing native encoding pool and
-  ordered writer pipeline.
+  drops and warns. The Rust recorder writes on one thread and bounds what it
+  holds by bytes, not by message count.
 - We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`) that are unaffected and still record their own streams. These will be deprecated shortly.

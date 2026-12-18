@@ -29,8 +29,10 @@ So: treat the API as uniform, but pick a backend whose semantics match the task.
 
 ## Choosing a backend
 
-* `zenoh`: is our default. Reliable delivery and the same typed message model through `LCM` binary encoding of messages
-* `lcm`: the legacy path, opt-in. Fast and simple, but UDP multicast is best-effort.
+dimOS uses **Zenoh** by default. It carries typed messages between modules without a ROS 2 installation. The LCM binary encoding of a message is independent of the transport. For example, a camera frame can use that encoding over Zenoh.
+
+* To connect to a ROS 2 graph, bind the streams you need to [`ROSTransport`](#using-transports-with-blueprints). This requires `rclpy`. ROS 2 is not a global `--transport` option.
+* To work with an existing LCM multicast system, select `lcm`. UDP multicast is best-effort.
 
 At the CLI level, you can select the stream transport globally with:
 
@@ -39,7 +41,7 @@ dimos --transport=lcm run unitree-go2
 dimos --transport=zenoh run unitree-go2
 ```
 
-Generally LCM is legacy and we suggest using zenoh (the default) going forward
+For delivery settings, including best-effort camera and point cloud streams, see [per-topic QoS](#per-topic-qos).
 
 ## Zenoh
 
@@ -169,30 +171,14 @@ We’ll go through these layers top-down.
 
 See [Blueprints](/docs/usage/blueprints.md) for the blueprint API.
 
-From [`unitree/go2/blueprints/smart/unitree_go2.py`](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2.py).
+Zenoh is the default and does not require ROS 2. To publish selected streams to ROS 2, use
+`.transports()` on the blueprint. For example, the
+[`unitree-go2-ros` blueprint](/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_ros.py)
+uses `ROSTransport` for `lidar`, `global_map`, `odom` and `color_image` so you can view
+those topics in RViz2. Other streams keep their existing transports.
 
-Example: rebind a few streams from the default backend to `ROSTransport` (defined at [`transport.py`](/dimos/core/transport.py#L207)) so you can visualize in **rviz2**.
-
-```python skip
-nav = autoconnect(
-    unitree_go2_basic,
-    PGOVoxelMapper.blueprint(emit_every=5),
-    CostMapper.blueprint(),
-    ReplanningAStarPlanner.blueprint(),
-    WavefrontFrontierExplorer.blueprint(),
-    PatrollingModule.blueprint(),
-    MovementManager.blueprint(),
-).global_config(n_workers=10, robot_model="unitree_go2")
-
-ros = nav.transports(
-    {
-        ("lidar", PointCloud2): ROSTransport("lidar", PointCloud2),
-        ("global_map", PointCloud2): ROSTransport("global_map", PointCloud2),
-        ("odom", PoseStamped): ROSTransport("odom", PoseStamped),
-        ("color_image", Image): ROSTransport("color_image", Image),
-    }
-)
-```
+Use a local ROS 2 installation with `rclpy` built for the
+[same Python version as dimOS](/docs/requirements.md#hardware).
 
 ## Using transports with modules
 
@@ -524,6 +510,6 @@ commands in the [benchmark guide](/dimos/protocol/pubsub/benchmarks/README.md).
 |----------------|-------------------------------------|---------------|---------|--------------------------------------|
 | `Memory`       | Testing only, single process        | No            | No      | Minimal reference impl               |
 | `LCM`          | Robot LAN broadcast (UDP multicast) | Yes           | Yes     | Best-effort; can drop packets on LAN |
-| `Zenoh`        | Reliable network stream transport   | Yes           | Yes     | Recommended on macOS for heavy replay |
+| `Zenoh`        | Default stream transport            | Yes           | Opt-in  | Delivery depends on per-topic QoS |
 | `ROS`          | ROS 2 topic communication           | Yes           | Yes     | Integrates with RViz/ROS tools       |
 | `DDS`          | Cyclone DDS without ROS (WIP)       | Yes           | Yes     | WIP                                  |

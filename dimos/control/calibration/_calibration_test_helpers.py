@@ -231,6 +231,7 @@ class ToyConnection(Module):
 def toy_run(**settings: Any) -> Iterator[None]:
     """The toy arm's calibration deployed in this process, its coordinator on the bus as
     ``dimos run`` serves it, so ``Dimos.connect()`` reaches it as ``dimos shell`` does."""
+    settings.setdefault("reading_timeout_s", 10.0)
     blueprint = autoconnect(
         ToyConnection.blueprint(),
         CalibrationModule.blueprint(robot=TOY_ROBOT, floor_z_m=-0.45, min_x_m=-1.0, **settings),
