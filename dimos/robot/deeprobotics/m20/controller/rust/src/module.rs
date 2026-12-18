@@ -78,7 +78,7 @@ pub struct Config {
     progress_log_replies: u64,
     /// run the walking policy (state machine + ONNX runners) on the bus; off sends only the sitting command.
     policy: bool,
-    /// policy: let commands carrying kp / kd onto the motors. Never on without an operator's go.
+    /// policy: let commands carrying kp / kd onto the motors.
     allow_gains: bool,
     /// policy: an m20_controller.toml path; empty uses the one built in.
     controller_config: String,
@@ -1501,9 +1501,9 @@ mod tests {
     }
 
     #[test]
-    fn the_built_in_config_loads_with_gains_off() {
+    fn the_built_in_config_loads_with_gains_on() {
         let cfg = load_controller_config("").unwrap();
-        assert!(!cfg.ecan.allow_gains);
+        assert!(cfg.ecan.allow_gains);
     }
 
     fn module_config(command_timeout_s: f64) -> Config {

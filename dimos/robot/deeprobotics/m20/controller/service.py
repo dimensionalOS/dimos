@@ -141,7 +141,10 @@ def main(argv: list[str] | None = None) -> int:
         description="Write the m20-controller service's launch line (launch.json)."
     )
     parser.add_argument(
-        "--allow-gains", action="store_true", help="let commands with kp / kd reach the motors"
+        "--no-gains",
+        dest="allow_gains",
+        action="store_false",
+        help="keep commands with kp / kd off the motors (the controller runs, nothing moves)",
     )
     parser.add_argument(
         "--policy-dir",

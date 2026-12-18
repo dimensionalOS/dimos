@@ -249,11 +249,19 @@ def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_i
         config_type(**{key: value for key, value in atom.kwargs.items() if key != "instance_name"})
 
 
-def test_the_controller_walks_on_cmd_vel_and_never_sends_gains() -> None:
+def test_the_controller_walks_on_cmd_vel() -> None:
     (controller,) = (a for a in _solid().active_blueprints if a.name == "m20controller")
     assert controller.kwargs["policy"] is True
-    assert controller.kwargs.get("allow_gains", False) is False
     assert controller.kwargs["command_timeout_s"] == 0.4
+
+
+def test_the_controller_sends_gains_unless_told_not_to() -> None:
+    """What reaches the Rust controller: gains on as launched, off when an operator sets allow_gains=False."""
+    (controller,) = (atom for atom in _solid().active_blueprints if atom.name == "m20controller")
+    config_type = typing.get_type_hints(controller.module)["config"]
+    kwargs = {key: value for key, value in controller.kwargs.items() if key != "instance_name"}
+    assert config_type(**kwargs).to_config_dict()["allow_gains"] is True
+    assert config_type(**{**kwargs, "allow_gains": False}).to_config_dict()["allow_gains"] is False
 
 
 def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars() -> None:

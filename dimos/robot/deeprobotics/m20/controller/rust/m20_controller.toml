@@ -907,8 +907,8 @@ onnxruntime = "/opt/robot/share/rl_deploy/lib/onnxruntime/libonnxruntime.so.1.20
 # The eth1 motor bus (backends "ecan" and "bus"); everything not set here takes the values seen on the robot.
 [ecan]
 # backend "bus": commands carrying kp / kd reach the motors only with this on; off, the controller runs but every
-# command goes out as rl_deploy's sitting command. Never on on the robot without an operator's go.
-allow_gains = false
+# command goes out as rl_deploy's sitting command.
+allow_gains = true
 # the BMS charge-enable request from m20-battery's rule (docked, lying)
 charge_enable = false
 
