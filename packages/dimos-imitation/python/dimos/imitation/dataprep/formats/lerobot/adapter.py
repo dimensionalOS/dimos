@@ -48,6 +48,11 @@ def lerobot_project() -> Path:
     return get_project_root() / LeRobotPolicyModule.project_dir
 
 
+def lerobot_dimos_project() -> Path:
+    """Locate the package of the shared checkout that the LeRobot environment installs."""
+    return get_project_root() / LeRobotPolicyModule.dimos_project_dir
+
+
 def _failure_detail(output: str) -> str:
     """Keep the error and its continuation lines, without preceding install logs."""
     traceback_header = "Traceback (most recent call last):\n"
@@ -110,6 +115,7 @@ def _run(request: Request) -> Result:
         "python",
         "-m",
         "dimos_lerobot.dataprep",
+        dimos_project=lerobot_dimos_project(),
     )
     env = isolated_python_environment(project)
     try:

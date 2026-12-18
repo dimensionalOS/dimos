@@ -239,5 +239,5 @@ project directory, including new tests without a workflow change:
 
 ```bash
 cd native/python/lerobot
-uv run --frozen --group tests --with-editable ../../.. pytest dimos_lerobot
+uv run --frozen --group tests --with-editable ../../../packages/dimos-imitation/python pytest dimos_lerobot
 ```

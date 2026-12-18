@@ -35,6 +35,7 @@ from dimos.experimental.isolated_python.module import (
     isolated_python_environment,
     isolated_python_run_command,
 )
+from dimos.imitation.dataprep.formats.lerobot.adapter import lerobot_dimos_project
 
 pytestmark = pytest.mark.self_hosted_large
 
@@ -50,7 +51,12 @@ def untrained_checkpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     checkpoint = tmp_path / "checkpoint"
     subprocess.run(
         isolated_python_run_command(
-            LEROBOT_PROJECT, "python", "-m", "dimos_lerobot.random_checkpoint", str(checkpoint)
+            LEROBOT_PROJECT,
+            "python",
+            "-m",
+            "dimos_lerobot.random_checkpoint",
+            str(checkpoint),
+            dimos_project=lerobot_dimos_project(),
         ),
         cwd=LEROBOT_PROJECT,
         env=isolated_python_environment(LEROBOT_PROJECT),
