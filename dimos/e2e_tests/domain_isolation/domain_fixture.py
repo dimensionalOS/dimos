@@ -87,8 +87,10 @@ class ControlCoordinator(Module):
 
 class IsolatedProbe(IsolatedPythonModule):
     project_dir = "."
-    # The fixture is a file of the application, which is the root project.
-    dimos_project_dir = "."
+    # The fixture imports only core. With the root project, uv would have to resolve
+    # opencv-python, which the SDK of Unitree asks for and the workspace overrides away, and
+    # the test runs offline.
+    dimos_project_dir = "packages/dimos-core/python"
     implementation = "domain_fixture:IsolatedImplementation"
 
     @rpc
