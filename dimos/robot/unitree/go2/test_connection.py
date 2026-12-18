@@ -652,4 +652,15 @@ def test_go2_replay_reads_mid360_stream_names_and_derives_tf(
     available: set[str], expected: tuple[str | None, ...]
 ) -> None:
     ports = ("lidar", "odom", "color_image", "tf")
-    assert tuple(Go2Replay._stream_name(None, p, available) for p in ports) == expected  # type: ignore[arg-type]
+    module = Go2Replay(g=GlobalConfig(replay=True))
+    try:
+        assert tuple(module._stream_name(p, available) for p in ports) == expected
+        module.config.lidar = module.config.camera = False
+        assert tuple(module._stream_name(p, available) for p in ports) == (
+            None,
+            expected[1],
+            None,
+            None,
+        )
+    finally:
+        module.stop()

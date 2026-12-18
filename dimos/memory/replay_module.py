@@ -28,7 +28,7 @@ import heapq
 from math import inf
 from pathlib import Path
 import sys
-from threading import Condition, Event, Lock, Thread, current_thread
+from threading import Condition, Event, RLock, Thread, current_thread
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -37,7 +37,7 @@ from reactivex import interval
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
+from dimos.core.module import Module, ModuleConfig, get_loop
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
 from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, stream_payload_types
@@ -121,6 +121,9 @@ class ReplayModule(Module):
     stream_types: dict[str, type] = {}  # set by replay_module()
     topics: str = "*"  # set by replay_module(); carried to workers via the blueprint kwargs
     _store: Store | None = None
+    # Sensor adapters require at least one recorded frame before applying the playback window.
+    _require_sensor_data = False
+    _startup_calibration: tuple[str, ...] = ()
     _static: list[tuple[Out[Any], Any]] = []
 
     @classproperty
@@ -131,15 +134,13 @@ class ReplayModule(Module):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._rows: dict[str, Stream[Any]] = {}
         self._stopped = Event()
-        # RPCs run on their own threads, so start() and on_system_modules_ready() take turns.
-        self._start_lock = Lock()
-        self._buffer = _Buffer(self.config.buffer_size, self._stopped)
-        self._reader: Thread | None = None
-        self._read_done = Event()
+        # Serialize startup and readiness across threads. A subscription finalizer
+        # can call stop() on the startup thread while a failed start rolls back.
+        self._start_lock = RLock()
+        self._rolling_back = False
+        self._reset_reader()
         self._publisher: Thread | None = None
-        self._error: Exception | None = None
         self.replay_done = Event()  # set once the last frame is published, or the replay failed
         if self.config.dataset and not self.outputs:
             try:
@@ -148,16 +149,43 @@ class ReplayModule(Module):
                 self.stop()  # Module.__init__ already spun up its threads
                 raise
 
+    def _reset_reader(self) -> None:
+        self._buffer = _Buffer(self.config.buffer_size)
+        self._reader: Thread | None = None
+        self._read_done = Event()
+        self._rows: dict[str, Stream[Any]] = {}
+        self._static = []
+        self._error: Exception | None = None
+
     def _add_ports(self) -> None:
         types = stream_types_of(self.config.dataset)
         for name in _port_names(self.config.topics, types):
             setattr(self, name, Out(types[name], name, self))
 
+    def _accepts_playback(self) -> bool:
+        if self._stopped.is_set():
+            return False
+        if self._rolling_back:
+            raise RuntimeError("Replay startup is rolling back")
+        return True
+
     @rpc
     def start(self) -> None:
         with self._start_lock:
-            if self._store is None:  # a second start() does nothing
+            if not self._accepts_playback() or self._store is not None:
+                return
+            try:
+                if self._loop is None:  # rollback closed the previous attempt's owned loop
+                    self._loop, self._loop_thread = get_loop()
                 self._start()
+            except Exception:
+                self._rolling_back = True
+                try:
+                    self._stop_playback(start_failed=True)
+                finally:
+                    self._reset_reader()
+                    self._rolling_back = False
+                raise
 
     def _start(self) -> None:
         """Open the recording and fill the playback buffer; runs once, under the start lock."""
@@ -166,8 +194,8 @@ class ReplayModule(Module):
             raise ValueError("no recording: pass --replay-db <memory.db>")
         path = recording_path(self.config.dataset)
         store: Store = open_store(path)
-        store.start()
         self._store = store
+        store.start()
         window = RecordingWindow.from_store(store, self.config.seek or 0.0, self.config.duration)
         available = set(store.list_streams())
         sources = {
@@ -178,18 +206,43 @@ class ReplayModule(Module):
         missing = sorted(n for n, source in sources.items() if source not in available)
         if missing:
             logger.warning("Recording has no stream for these ports", path=str(path), ports=missing)
-        rows: dict[str, Stream[Any]] = {
-            n: window.apply(store.stream(source)).order_by("ts")
-            for n, source in sources.items()
-            if source in available
+        streams: dict[str, Stream[Any]] = {
+            n: store.stream(src) for n, src in sources.items() if src in available
         }
+        if self._require_sensor_data and sources:
+            if not streams:
+                raise ValueError(
+                    f"No recorded streams match the enabled outputs in {path}. "
+                    f"Enabled: {', '.join(sorted(sources.values()))}. "
+                    f"Recorded: {', '.join(sorted(available)) or '(none)'}."
+                )
+            for name, stream in streams.items():
+                expected = self.outputs[name].type
+                recorded = stream.data_type
+                if recorded is None or not issubclass(recorded, expected):
+                    raise TypeError(
+                        f"Stream {sources[name]!r} in {path} needs {expected.__name__} "
+                        f"for port {name!r}, but the recording declares "
+                        f"{recorded.__name__ if recorded else None}."
+                    )
+        rows = {n: window.apply(stream).order_by("ts") for n, stream in streams.items()}
         bounds = {n: (r.first().ts, r.last().ts) for n, r in rows.items() if r.count()}
+        if self._require_sensor_data and streams and not bounds:
+            # An empty seek range is valid if a selected sensor has data elsewhere.
+            if not any(stream.count() for stream in streams.values()):
+                names = ", ".join(sorted(sources[n] for n in streams))
+                raise ValueError(f"No recorded frames for the selected streams in {path}: {names}")
         # A stream whose rows all carry one timestamp (camera_info recorded from a
         # constant stamped at import, often long before the run) is republished at
         # 1 Hz instead of replayed, and does not start the timeline: otherwise the
         # replay would spend that lead time emitting nothing.
         static = {n for n, (first, last) in bounds.items() if first == last and rows[n].count() > 1}
         self._static = [(self.outputs[n], rows[n].first().data) for n in static]
+        # Static values were decoded above. Check the first windowed calibration
+        # sample for adapters that also require readable timed calibration at startup.
+        for name in self._startup_calibration:
+            if name in bounds and name not in static:
+                rows[name].first().load()
         self._rows = {n: r for n, r in rows.items() if n not in static}
         timed = [bounds[n] for n in self._rows if n in bounds]
         logger.info(
@@ -215,7 +268,7 @@ class ReplayModule(Module):
     def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
         # Every module has started, so every subscriber is listening for the first frame.
         with self._start_lock:
-            if self._reader is None or self._publisher is not None or self._stopped.is_set():
+            if not self._accepts_playback() or self._reader is None or self._publisher is not None:
                 return  # not started, already playing, or stopped
             self._play()
 
@@ -230,16 +283,33 @@ class ReplayModule(Module):
 
     @rpc
     def stop(self) -> None:
-        # Stop reading and publishing before the recording closes.
         self._stopped.set()
-        self._buffer.wake()
-        for thread in (self._reader, self._publisher):
-            if thread is not None and thread is not current_thread():
+        self._stop_playback(start_failed=False)
+
+    def _stop_playback(self, *, start_failed: bool) -> None:
+        # Stop reading and publishing before the recording closes.
+        self._buffer.close()
+        if start_failed:
+            # start() holds the lock and readiness has not started a publisher.
+            threads: tuple[Thread | None, ...] = (self._reader,)
+        else:
+            # Wake prefetch first, then wait for startup/readiness to finish.
+            # Join outside the lock since a publisher callback may itself stop.
+            with self._start_lock:
+                threads = (self._reader, self._publisher)
+        for thread in threads:
+            if thread is not None and thread is not current_thread() and thread.ident is not None:
                 thread.join()
-        super().stop()
-        if self._store is not None:
-            self._store.stop()
-            self._store = None
+        try:
+            if start_failed:
+                self._rollback_start()
+            else:
+                super().stop()
+        finally:
+            store = self._store
+            if store is not None:
+                store.stop()
+                self._store = None
 
     def _read(self) -> None:
         try:
@@ -349,17 +419,17 @@ _FAILED = object()  # a stream could not be read or decoded; ReplayModule._error
 class _Buffer:
     """Bounded FIFO between the reader and the publisher that a stop wakes up."""
 
-    def __init__(self, size: int, stopped: Event) -> None:
+    def __init__(self, size: int) -> None:
         self._size = size
         self._items: deque[tuple[float, str, Any]] = deque()
-        self._stopped = stopped
+        self._closed = False
         self._changed = Condition()
 
     def put(self, item: tuple[float, str, Any]) -> bool:
         """False once stopped, without adding *item*."""
         with self._changed:
-            self._changed.wait_for(lambda: len(self._items) < self._size or self._stopped.is_set())
-            if self._stopped.is_set():
+            self._changed.wait_for(lambda: len(self._items) < self._size or self._closed)
+            if self._closed:
                 return False
             self._items.append(item)
             self._changed.notify_all()
@@ -368,8 +438,8 @@ class _Buffer:
     def get(self) -> tuple[float, str, Any] | None:
         """None once stopped."""
         with self._changed:
-            self._changed.wait_for(lambda: self._items or self._stopped.is_set())
-            if self._stopped.is_set():
+            self._changed.wait_for(lambda: self._items or self._closed)
+            if self._closed:
                 return None
             item = self._items.popleft()
             self._changed.notify_all()
@@ -379,8 +449,13 @@ class _Buffer:
         """Until full, *done* is set, or stopped."""
         with self._changed:
             self._changed.wait_for(
-                lambda: len(self._items) >= self._size or done.is_set() or self._stopped.is_set()
+                lambda: len(self._items) >= self._size or done.is_set() or self._closed
             )
+
+    def close(self) -> None:
+        with self._changed:
+            self._closed = True
+            self._changed.notify_all()
 
     def wake(self) -> None:
         with self._changed:
