@@ -832,6 +832,27 @@ do_install_library() {
     ok "dimos installed in $dir"
 }
 
+# The extra to sync for an extra of the frozen release. A checkout that has the package of
+# an extra always installs it and has no extra of that name: then this prints nothing, or
+# base, which unitree and manipulation also stood for. A checkout from before the package
+# still has the extra.
+checkout_extra() {
+    local dir="$1" extra="$2" package
+    case "$extra" in
+        agents|drone|web) package="dimos-$extra" ;;
+        unitree|unitree-dds|mapping) package=dimos-unitree ;;
+        control|planning|manipulation|leader-teleop) package=dimos-arms ;;
+        sim|learning) package=dimos-robots ;;
+        *) echo "$extra"; return ;;
+    esac
+    if [[ ! -f "$dir/packages/$package/python/pyproject.toml" ]]; then echo "$extra"; return; fi
+    case "$extra" in
+        unitree|manipulation) echo base ;;
+        unitree-dds) echo base; warn "the SDK of Unitree for DDS: uv sync --inexact --package dimos-unitree --extra dds" ;;
+        leader-teleop) warn "the SDK of the Feetech servos: uv sync --inexact --package dimos-arms --extra feetech" ;;
+    esac
+}
+
 do_install_dev() {
     local dir="${PROJECT_DIR:-}"
     if [[ -z "$dir" ]]; then dir=$(prompt_install_dir "$PWD/dimos" dev) || die "cancelled"; fi
@@ -858,19 +879,8 @@ do_install_dev() {
     local extra
     IFS=',' read -r -a extras <<< "$EXTRAS"
     for extra in "${extras[@]}"; do
-        # A checkout that has the package of one of these extras always installs it and has no
-        # extra of that name. A checkout from before the package still has the extra.
-        if [[ "$extra" == agents || "$extra" == drone || "$extra" == web ]] && [[ -f "$dir/packages/dimos-$extra/python/pyproject.toml" ]]; then
-            continue
-        fi
-        # The unitree and the manipulation extra also stood for base.
-        if [[ "$extra" == unitree && -f "$dir/packages/dimos-unitree/python/pyproject.toml" ]]; then
-            extra=base
-        fi
-        if [[ "$extra" == manipulation && -f "$dir/packages/dimos-arms/python/pyproject.toml" ]]; then
-            extra=base
-        fi
-        sync_args+=(--extra "$extra")
+        extra=$(checkout_extra "$dir" "$extra")
+        if [[ -n "$extra" ]]; then sync_args+=(--extra "$extra"); fi
     done
     info "Developer installs use locked PyTorch builds; Linux x86_64 includes CUDA libraries even for CPU use."
     dim "will run: uv sync ${sync_args[*]}"
