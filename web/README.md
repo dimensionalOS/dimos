@@ -17,7 +17,8 @@ documentation lives in [`packages/dimos-web/docs/web/`](../packages/dimos-web/do
 | `cockpit/`  | the cockpit app (Vite + React)                           |
 | `examples/` | zero-build SDK pages                                     |
 
-The Python side (the bridge module, the protocol mirror, the authoring API) is under `dimos/web/`.
+The Python side (the bridge module, the protocol mirror, the authoring API) is under
+`packages/dimos-web/python/dimos/web/`.
 
 ```bash
 deno task dev            # relay on http://127.0.0.1:7780

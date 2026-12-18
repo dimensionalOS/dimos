@@ -8,8 +8,8 @@ model takes its values and the time as arguments and returns plain rows, so the 
 CLI command computes once. Each function is imported from the file that defines it. The folder is browser code and
 imports values from `shared/protocol/` and itself.
 
-Source: [dimos/agents/shared/view-models/](/dimos/agents/shared/view-models/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs shared/view-models/demo_example.ts`.
+Source: [dimos/agents/shared/view-models/](/packages/dimos-agents/python/dimos/agents/shared/view-models/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs shared/view-models/demo_example.ts`.
 Remove the temporary file with `rm shared/view-models/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 

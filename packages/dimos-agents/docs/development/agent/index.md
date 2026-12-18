@@ -1,6 +1,6 @@
 # Agent development
 
-`dimos/agents/` holds two things. The Python agent tooling that dimOS blueprints use: the `@skill` decorator,
+`packages/dimos-agents/python/dimos/agents/` holds two things. The Python agent tooling that dimOS blueprints use: the `@skill` decorator,
 `SkillResult`, the capability registry, `McpServer` and `Agent`, the skill containers in `skills/`, and
 `HarnessRuntime` in `harness/runtime/`. And the on-robot agent, written in TypeScript and run as `dimos agent`: a
 gateway process that hosts every conversation, a terminal that attaches to it, and the harness that runs the model with
@@ -118,7 +118,7 @@ SDK and reads only view models, so a web frontend would be a sibling of `fronten
 
 ## Build, test and run
 
-The package needs Node 24 or 26. Run these from `dimos/agents`:
+The package needs Node 24 or 26. Run these from `packages/dimos-agents/python/dimos/agents`:
 
 ```sh skip
 npm ci                # install at the locked versions
@@ -158,7 +158,7 @@ composed one.
 6. [frontends/tui/](/packages/dimos-agents/docs/development/agent/tui.md), [shared/view-models/](/packages/dimos-agents/docs/development/agent/view-models.md) and
    [shared/render/](/packages/dimos-agents/docs/development/agent/render.md): how state becomes a screen.
 
-## Python in `dimos/agents/`
+## Python in `packages/dimos-agents/python/dimos/agents/`
 
 These parts predate the TypeScript agent and serve dimOS blueprints and Claude Code.
 [Agents](/packages/dimos-agents/docs/capabilities/agents/index.md) documents them.
@@ -170,14 +170,14 @@ These parts predate the TypeScript agent and serve dimOS blueprints and Claude C
   and `McpAdapter`, a JSON-RPC client for it.
 - [agent.py](/packages/dimos-agents/python/dimos/agents/agent.py) is `Agent`, the LangGraph agent that calls those tools, on the chat streams of
   [base_agent.py](/packages/dimos-agents/python/dimos/agents/base_agent.py).
-- [system_prompt.py](/packages/dimos-agents/python/dimos/agents/system_prompt.py) is the Go2 system prompt for that agent. [skills/](/dimos/agents/skills/) holds the skill
+- [system_prompt.py](/packages/dimos-agents/python/dimos/agents/system_prompt.py) is the Go2 system prompt for that agent. [skills/](/packages/dimos-agents/python/dimos/agents/skills/) holds the skill
   containers: navigation, observation, speech, GPS, person following and more.
 - [Python agent runtime](/packages/dimos-agents/docs/usage/agent/runtime.md) is `HarnessRuntime`, the dimOS module the gateway talks to: inventory, stream
   reads, agent modules, events, exports, and SDK preview publication over Zenoh.
 - [agent_spec.py](/packages/dimos-core/python/dimos/agents/agent_spec.py), [vlm_agent.py](/packages/dimos-agents/python/dimos/agents/vlm_agent.py), [vlm_agent_spec.py](/packages/dimos-agents/python/dimos/agents/vlm_agent_spec.py) and
-  [ollama_agent.py](/packages/dimos-agents/python/dimos/agents/ollama_agent.py) are the Spec and modules of the vision agent. [typesafe/](/dimos/agents/typesafe/) is an agent
+  [ollama_agent.py](/packages/dimos-agents/python/dimos/agents/ollama_agent.py) are the Spec and modules of the vision agent. [typesafe/](/packages/dimos-agents/python/dimos/agents/typesafe/) is an agent
   whose input streams become a JSON state that one model request answers typed questions about.
 - [voice_input.py](/packages/dimos-agents/python/dimos/agents/voice_input.py) turns speech into agent text. [llm_trace.py](/packages/dimos-agents/python/dimos/agents/llm_trace.py) captures every provider
   request and response byte for byte.
-- [testing/](/dimos/agents/testing/), [demos/](/dimos/agents/demos/), [fixtures/](/dimos/agents/fixtures/) and [demo_agent.py](/packages/dimos-agents/python/dimos/agents/demo_agent.py) support the Python
+- [testing/](/packages/dimos-agents/python/dimos/agents/testing/), [demos/](/packages/dimos-agents/python/dimos/agents/demos/), [fixtures/](/packages/dimos-agents/python/dimos/agents/fixtures/) and [demo_agent.py](/packages/dimos-agents/python/dimos/agents/demo_agent.py) support the Python
   tests and demos.
