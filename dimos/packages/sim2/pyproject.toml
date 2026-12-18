@@ -2,7 +2,7 @@
 requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
-# sim2 itself: its interfaces, the base classes every simulator, sensor and scene subclasses, its world_msgs (messages' .lcm files, made into Python at import time by lcm-loader), its scenes (environments' scene files) and its utils. Each module under modules/ is its own distribution that depends on this one.
+# sim2 itself: its interfaces, the base classes every simulator and sensor subclasses, its world_msgs (messages' .lcm files, made into Python at import time by lcm-loader), its environments (scene files and the Environments of them) and its utils. Each module under modules/ is its own distribution that depends on this one.
 [project]
 name = "dimos-sim2"
 version = "0.0.17"
@@ -27,7 +27,3 @@ include = ["dimos.packages.sim2", "dimos.packages.sim2.protocols*", "dimos.packa
 
 [project.entry-points."dimos.blueprints"]
 sim-sensor = "dimos.packages.sim2.protocols.sim:SimSensor"
-sim-scene = "dimos.packages.sim2.protocols.scene:SimScene"
-dim-sim-room = "dimos.packages.sim2.protocols.scenes:dim_sim_room"
-logistics = "dimos.packages.sim2.protocols.scenes:logistics"
-office555 = "dimos.packages.sim2.protocols.scenes:office555"

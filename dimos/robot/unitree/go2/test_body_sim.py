@@ -28,8 +28,7 @@ pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.sim2.protocols.scene import scene_usd
-from dimos.packages.sim2.protocols.scenes import LOGISTICS
+from dimos.packages.sim2.protocols.environments import LOGISTICS
 from dimos.packages.sim2.protocols.sim import compose_usds, read_actions
 from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSimConfig
@@ -58,7 +57,7 @@ def go2() -> Any:
 def _world(go2: Go2BodySim) -> MujocoBackend:
     usd = go2.config.usd
     served = usd_under_namespace(resolve_usd_assets(usd.usd, str(usd.asset_root)), _SPOT)
-    room = resolve_usd_assets(scene_usd(LOGISTICS).usd, str(LOGISTICS.parent))
+    room = resolve_usd_assets(LOGISTICS.usd().usd, str(LOGISTICS.path.parent))
     world = compose_usds([(room, None), (served, _SPOT)])
     return MujocoBackend(world, [go2.simulated_robot()], **PACING)
 

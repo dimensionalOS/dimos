@@ -86,8 +86,8 @@ from dimos.packages.m20.utils.usd import (
     airy_frame,
 )
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
-from dimos.packages.sim2.protocols.scenes import Office555
-from dimos.packages.sim2.protocols.sim import on_mount, sim
+from dimos.packages.sim2.protocols.environments import OFFICE_555
+from dimos.packages.sim2.protocols.sim import on_mount
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 from dimos.visualization.vis_module import vis_module
 
@@ -453,7 +453,7 @@ _m20_real = autoconnect(
 
 
 # The sim twins of the real modules above, each on the same M20 mount, under the scene mount the M20 spawns on.
-_SPAWN = Office555.mounts.main
+_SPAWN = OFFICE_555.mounts.main
 # Office 555's root prim: the tf root its spawn points hang from.
 _SCENE_FRAME = _SPAWN.frame.partition("/")[0]
 
@@ -526,8 +526,7 @@ _SIM_SLAM = ChoiceAtom(
 
 _m20_sim = autoconnect(
     vis_module(viewer_backend=global_config.viewer),
-    sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
-    Office555.blueprint(),
+    MujocoSim.blueprint(env=OFFICE_555),
     on_mount(
         autoconnect(
             _controller_sim(),

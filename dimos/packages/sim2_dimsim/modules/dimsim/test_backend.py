@@ -23,8 +23,7 @@ import pytest
 
 pytest.importorskip("pxr")
 
-from dimos.packages.sim2.protocols.scene import scene_usd
-from dimos.packages.sim2.protocols.scenes import DIMSIM_ROOM
+from dimos.packages.sim2.protocols.environments import DIMSIM_ROOM
 from dimos.packages.sim2.protocols.sim import (
     GRAVITY,
     ODOM_FRAME,
@@ -109,7 +108,7 @@ def _world() -> tuple[UsdModel, SimulatedRobot]:
     served = usd_under_namespace(resolve_usd_assets(bot.usd, str(bot.asset_root)), BOT)
     world = compose_usds(
         [
-            (resolve_usd_assets(scene_usd(DIMSIM_ROOM).usd, str(DIMSIM_ROOM.parent)), None),
+            (resolve_usd_assets(DIMSIM_ROOM.usd().usd, str(DIMSIM_ROOM.path.parent)), None),
             (served, BOT),
         ]
     )
@@ -211,7 +210,7 @@ def test_a_robot_without_planar_servos_is_refused_and_a_stop_before_it_is_built_
     None
 ):
     # _run waits on this in a thread, and cancelling the task cannot reach a blocked wait.
-    sim = DimSimSim()
+    sim = DimSimSim(env=DIMSIM_ROOM)
     sim.stop()
     assert sim._built.is_set(), "a thread in _built.wait would never return"
 
@@ -221,7 +220,7 @@ def test_a_robot_without_planar_servos_is_refused_and_a_stop_before_it_is_built_
         '    def Cube "base" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {\n'
         "        float physics:mass = 5\n        double size = 0.4\n    }\n}\n"
     )
-    room = resolve_usd_assets(scene_usd(DIMSIM_ROOM).usd, str(DIMSIM_ROOM.parent))
+    room = resolve_usd_assets(DIMSIM_ROOM.usd().usd, str(DIMSIM_ROOM.path.parent))
     composed = compose_usds([(room, None), (usd_under_namespace(toy.usd, BOT), BOT)])
     with pytest.raises(ValueError, match="three servos"):
         DimSimBackend(composed, [SimulatedRobot(BOT, toy)], timestep=TIMESTEP, **PACING)

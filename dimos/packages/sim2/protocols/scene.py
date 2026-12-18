@@ -14,23 +14,18 @@
 
 """The scene loader: a scene USD, its spawn points (DimosSpawnAPI prims), and overlaying every HardwareModule's USD onto it."""
 
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from functools import cached_property
 import hashlib
 import importlib.util
 from pathlib import Path
-import sys
 import tempfile
-from typing import Any, get_type_hints
+from typing import Any
 
 import numpy as np
-from pydantic import Field, create_model, model_validator
 
 from dimos.constants import CACHE_DIR
-from dimos.hardware.hardware_module import HardwareModuleConfig, Mount, Mounts
-from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.packages.sim2.protocols.sim import SimSensor
+from dimos.hardware.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
@@ -351,61 +346,23 @@ class SpawnMounts(Mounts):
         return super().roles()
 
 
-class SimSceneConfig(HardwareModuleConfig):
-    """A scene's mounts have no reading to ride on: they go out on tf at static_tf_rate_hz."""
+class Environment:
+    """A scene a simulated world is built on (``MujocoSim.blueprint(env=office)``): its file, and its spawn points as mounts (``office.mounts.main``), with any other prims of it ``named`` (mount name -> prim path); the ``spawns`` and ``named`` are mounts before the file is fetched."""
 
-    @model_validator(mode="after")
-    def _check_spawn_points(self) -> "SimSceneConfig":
-        # Refuses a scene with no spawn points, or one whose spawn point has no volume.
-        scene_spawn_points(self.usd.usd, self.usd.asset_root)
-        return self
+    def __init__(self, path: Path, *spawns: str, **named: str) -> None:
+        self.path, self._spawns, self._named = path, spawns, named
+        self.mounts = SpawnMounts(path, *spawns, **named)
 
-
-class SimScene(SimSensor):
-    """Static hardware: a room whose spawn points are where robots, sensors and objects start. Its tf goes out stamped with wall time."""
-
-    config: SimSceneConfig
+    def cbor_encode(self) -> dict[str, Any]:
+        return {"path": self.path, "spawns": list(self._spawns), "named": self._named}
 
     @classmethod
-    def of(cls, path: Path, *spawns: str, name: str, **named: str) -> "type[SimScene]":
-        """The SimScene of the scene file at ``path``, its mounts SpawnMounts(path, *spawns, **named); assign it to ``name`` at a module's top level, where a worker imports it from."""
-        # The caller's module, as typing.NamedTuple finds it: pickling finds the class there by name.
-        module = sys._getframe(1).f_globals["__name__"]
-        config = create_model(
-            f"{name}Config",
-            __base__=get_type_hints(cls)["config"],
-            __module__=module,
-            usd=(UsdModel, Field(default_factory=lambda: scene_usd(path))),
-        )
-        scene = type(
-            name,
-            (cls,),
-            {
-                "__module__": module,
-                "__qualname__": name,
-                "__doc__": f"The {name} scene, whose spawn points are its mounts.",
-                "__annotations__": {"config": config},
-                "mounts": SpawnMounts(path, *spawns, **named),
-                "Config": config,
-            },
-        )
-        # Pickled by reference as <module>.<name>.Config.
-        config.__qualname__ = f"{name}.Config"
-        return scene
+    def cbor_decode(cls, data: dict[str, Any]) -> "Environment":
+        return cls(data["path"], *data["spawns"], **data["named"])
 
-    async def main(self) -> AsyncIterator[None]:
-        self._world = self.mirror_world()
-        yield
+    def usd(self) -> UsdModel:
+        """Its scene file as the world's USD, its Git LFS files fetched."""
+        return scene_usd(self.path)
 
-    @cached_property
-    def _static_edges(self) -> list[Transform]:
-        """The edges from the room's root to each mount: a real room publishes no furniture, and the world USD places it."""
-        transforms = super()._static_edges
-        parent_of = {t.child_frame_id: t.frame_id for t in transforms}
-        needed: set[str] = set()
-        for mount in self.mounts:
-            frame = self.tf_frames[mount]
-            while frame in parent_of and frame not in needed:
-                needed.add(frame)
-                frame = parent_of[frame]
-        return [t for t in transforms if t.child_frame_id in needed]
+    def __repr__(self) -> str:
+        return f"Environment({str(self.path)!r})"

@@ -37,7 +37,7 @@ def test_one_g1_stands_on_office_555s_main_spot_with_its_walker_and_sensors_on_i
     TfModule.blueprint_checks(atoms)
     names = {atom.name for atom in atoms}
     assert {
-        "office555",
+        "mujocosim",
         "main/g1bodysim",
         "main/g1walker",
         "main/lidar/livoxsim",

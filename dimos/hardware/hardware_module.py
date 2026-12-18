@@ -325,6 +325,11 @@ class HardwareModule(TfModule):
         )
 
     @classmethod
+    def mounts_of(cls, config: HardwareModuleConfig) -> Mounts:
+        """The mounts it offers with ``config``: its class's, unless its config names them (a simulated world's environment)."""
+        return cls.mounts
+
+    @classmethod
     def attach(cls, mount: Mount, **kwargs: Any) -> "Blueprint":
         """This hardware on ``mount`` (``Robot.mounts.<name>``), under the mount's name (``<name>/<module>``), which is the mount's tf frame."""
         if not isinstance(mount, Mount):
@@ -338,14 +343,17 @@ class HardwareModule(TfModule):
     def tf_frames(self) -> dict[str, str]:
         """Every role -> frame id: each USD frame (by its prim path) and each role, as its name under the namespace."""
         return hardware_frame_ids(
-            self.config.usd, self.config.tf_frames_local, self.namespace, self.mounts
+            self.config.usd,
+            self.config.tf_frames_local,
+            self.namespace,
+            self.mounts_of(self.config),
         )
 
     @classmethod
     def frame_ids_of(cls, atom: "BlueprintAtom") -> dict[str, str]:
         config = get_type_hints(cls)["config"].model_validate(atom.kwargs)
         return hardware_frame_ids(
-            config.usd, config.tf_frames_local, atom.name.rpartition("/")[0], cls.mounts
+            config.usd, config.tf_frames_local, atom.name.rpartition("/")[0], cls.mounts_of(config)
         )
 
     @classmethod
@@ -368,7 +376,7 @@ class HardwareModule(TfModule):
     @classmethod
     def dynamic_tf_joint_names(cls, config: HardwareModuleConfig) -> list[str]:
         """The moving joints it owns on tf: those publish_dynamic_tf matches."""
-        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts_of(config))
         return dynamic_tf_joints(usd, config.publish_dynamic_tf)
 
     @property
@@ -383,7 +391,7 @@ class HardwareModule(TfModule):
         cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
     ) -> set[tuple[str, str]]:
         """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids; a subclass that publishes fewer narrows them here."""
-        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts_of(config))
         # The moving joints it does not publish belong to whatever does, not to it.
         _, others = dynamic_tf_edges(usd, cls.dynamic_tf_joint_names(config))
         # Compared as frame ids, so a declared role edge naming an unpublished joint is dropped too.
@@ -406,7 +414,7 @@ class HardwareModule(TfModule):
             # Validated as the module will be, which reads a USD the blueprint config took apart back into one.
             config = get_type_hints(atom.module)["config"].model_validate(atom.kwargs)
             check_declared_tf_against_usd(
-                vars(config), cast("type[HardwareModule]", atom.module).mounts
+                vars(config), cast("type[HardwareModule]", atom.module).mounts_of(config)
             )
             check_attached_namespace(atom.kwargs.get("attached_to"), namespace)
         _check_mount_tree(hardware)
@@ -470,7 +478,7 @@ class HardwareModule(TfModule):
                 "attached_to": config.attached_to,
                 # In declaration order: the first role or mount naming a frame is its name on tf.
                 "tf_frames_local": list(config.tf_frames_local.items()),
-                "mounts": list(self.mounts.roles().items()),
+                "mounts": list(self.mounts_of(config).roles().items()),
                 # The moving joints publish_dynamic_tf matches, so the process never matches patterns itself.
                 "dynamic_tf_joints": self._posed_joint_names,
             },
@@ -554,7 +562,9 @@ class HardwareModule(TfModule):
         # Its prims under /<namespace> and files as paths on this machine; HardwareFiles makes them relative to provide them.
         source = self.config.usd.source_path
         root = str(source.absolute().parent) if source is not None else ""
-        names = hardware_frame_names(self.config.usd, self.config.tf_frames_local, self.mounts)
+        names = hardware_frame_names(
+            self.config.usd, self.config.tf_frames_local, self.mounts_of(self.config)
+        )
         named = usd_with_frame_names(
             resolve_usd_assets(self._base_usd.usd, root),
             self.namespace,
@@ -580,7 +590,9 @@ class HardwareModule(TfModule):
     @cached_property
     def tf_usd(self) -> UsdModel:
         """Its USD, with the prims its mounts and tf_frames_local name as tf frames."""
-        return hardware_usd(self.config.usd, self.config.tf_frames_local, self.mounts)
+        return hardware_usd(
+            self.config.usd, self.config.tf_frames_local, self.mounts_of(self.config)
+        )
 
     @property
     def attach_frame(self) -> str:
@@ -674,7 +686,9 @@ def _check_mount_tree(hardware: "list[BlueprintAtom]") -> None:
     for atom in hardware:
         namespace = atom.name.rpartition("/")[0]
         by_namespace[namespace].append(atom.name)
-        for name in cast("type[HardwareModule]", atom.module).mounts.roles():
+        module = cast("type[HardwareModule]", atom.module)
+        config = get_type_hints(module)["config"].model_validate(atom.kwargs)
+        for name in module.mounts_of(config).roles():
             offered_by[f"{namespace}/{name}" if namespace else name].append(atom.name)
     errors = [
         f"    - {namespace or 'the top level'} holds {', '.join(sorted(names))}, whose "

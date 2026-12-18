@@ -35,7 +35,7 @@ def test_the_go2_sits_on_office_555s_main_spot_with_its_streams_where_a_real_one
     HardwareModule.blueprint_checks(atoms)
     TfModule.blueprint_checks(atoms)
     names = {atom.name for atom in atoms}
-    assert {"main/go2webrtcsim", "office555"} <= names
+    assert {"main/go2webrtcsim", "mujocosim"} <= names
     # A namespaced stream is remapped under the namespace; a shared one keeps its own name.
     namespaced = unitree_go2_sim_office.solidify().remapping_map
     go2 = next(atom for atom in atoms if atom.name == "main/go2webrtcsim")

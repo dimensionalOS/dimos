@@ -17,6 +17,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 import math
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
@@ -26,6 +27,7 @@ from typing import Any, Protocol, TypeVar, cast
 import cbor2
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import model_validator
 from reactivex.disposable import Disposable
 
 from dimos.core.coordination.blueprints import (
@@ -35,10 +37,10 @@ from dimos.core.coordination.blueprints import (
     MetaBlueprint,
 )
 from dimos.core.core import rpc
-from dimos.core.module import Module
 from dimos.core.stream import In, Out
-from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount, Mounts
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.packages.sim2.protocols.scene import Environment, scene_spawn_points
 from dimos.packages.sim2.protocols.world_msgs.BodyState import BodyState
 from dimos.packages.sim2.protocols.world_msgs.CborKeyValue import CborKeyValue
 from dimos.packages.sim2.protocols.world_msgs.CborKeyValueCommand import (
@@ -516,9 +518,45 @@ class Backend(Protocol):
     def close(self) -> None: ...
 
 
-class SimWorld(Module):
-    """A physics backend's module: builds its backend from the running hardware, steps it, publishes it and applies the actions sent to it."""
+class SimHardware(HardwareModule):
+    """Hardware the world composes into itself: it says what holds it, and poses its USD's moving edges."""
 
+    @rpc
+    def attached_to(self) -> str | None:
+        """The tf frame this hardware is mounted on, or None if nothing holds it."""
+        return self.namespace if self.config.attached_to is not None else None
+
+    def moving_transforms(
+        self, positions: Mapping[str, float] | None = None, ts: float | None = None
+    ) -> list[Transform]:
+        """The USD's edges that move, at ``positions`` (the USD's own names; one not named sits at zero)."""
+        return self._usd_edges_as_namespaced_transforms(
+            self.tf_usd.moving_transforms(positions), ts
+        )
+
+
+class SimWorldConfig(HardwareModuleConfig):
+    # The scene the world is built on: its USD is this hardware's, its spawn points its mounts.
+    env: Environment
+
+    @model_validator(mode="before")
+    @classmethod
+    def _usd_of_env(cls, values: Any) -> Any:
+        if isinstance(values, dict) and "usd" not in values and "env" in values:
+            return {**values, "usd": values["env"].usd()}
+        return values
+
+    @model_validator(mode="after")
+    def _check_spawn_points(self) -> "SimWorldConfig":
+        # Refuses a scene with no spawn points, or one whose spawn point has no volume.
+        scene_spawn_points(self.usd.usd, self.usd.asset_root)
+        return self
+
+
+class SimWorld(SimHardware):
+    """A physics backend's module, and the scene's hardware (the one everything mounts onto): builds its backend from the running hardware, steps it, publishes it and applies the actions sent to it."""
+
+    config: SimWorldConfig
     world_actions: In[WorldAction]
     world_observations: Out[WorldObservations]
 
@@ -529,6 +567,23 @@ class SimWorld(Module):
         self._composed = Event()
         self._world_usd = ""
         self._failure: Exception | None = None
+
+    @classmethod
+    def mounts_of(cls, config: HardwareModuleConfig) -> Mounts:
+        return cast("SimWorldConfig", config).env.mounts
+
+    @cached_property
+    def _static_edges(self) -> list[Transform]:
+        """The edges from the scene's root to each spawn point: a real room publishes no furniture, and the world USD places it."""
+        transforms = super()._static_edges
+        parent_of = {t.child_frame_id: t.frame_id for t in transforms}
+        needed: set[str] = set()
+        for mount in self.mounts_of(self.config):
+            frame = self.tf_frames[mount]
+            while frame in parent_of and frame not in needed:
+                needed.add(frame)
+                frame = parent_of[frame]
+        return [t for t in transforms if t.child_frame_id in needed]
 
     async def main(self) -> AsyncIterator[None]:
         self.world_actions.subscribe(self._on_actions)
@@ -621,11 +676,6 @@ class SimWorld(Module):
         if self._backend is not None:
             self._backend.close()
             self._backend = None
-
-
-def sim(backends: Mapping[str, Blueprint | MetaBlueprint], default: str) -> ChoiceAtom:
-    """The ``sim`` choice between physics backends: ``dimos run <blueprint> --choice sim=dimsim``."""
-    return ChoiceAtom(name="sim", choices=dict(backends), default=default)
 
 
 def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
@@ -723,23 +773,6 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
             waiting.remove((usd, frame))
     check_spawn_fits(roots[0], mounted)
     return UsdModel.from_layer(overlay_usds(roots[0], mounted))
-
-
-class SimHardware(HardwareModule):
-    """Hardware the world composes into itself: it says what holds it, and poses its USD's moving edges."""
-
-    @rpc
-    def attached_to(self) -> str | None:
-        """The tf frame this hardware is mounted on, or None if nothing holds it."""
-        return self.namespace if self.config.attached_to is not None else None
-
-    def moving_transforms(
-        self, positions: Mapping[str, float] | None = None, ts: float | None = None
-    ) -> list[Transform]:
-        """The USD's edges that move, at ``positions`` (the USD's own names; one not named sits at zero)."""
-        return self._usd_edges_as_namespaced_transforms(
-            self.tf_usd.moving_transforms(positions), ts
-        )
 
 
 # A simulated sensor: hardware with its own USD, reading the world the physics backend publishes.

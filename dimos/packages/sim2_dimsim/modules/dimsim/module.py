@@ -20,18 +20,22 @@ import time
 from typing import Any, ClassVar
 
 from dimos.core.core import rpc
-from dimos.core.module import ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.packages.sim2.protocols.realtime import request_realtime
-from dimos.packages.sim2.protocols.sim import LatestPublisher, SimulatedRobot, SimWorld
+from dimos.packages.sim2.protocols.sim import (
+    LatestPublisher,
+    SimulatedRobot,
+    SimWorld,
+    SimWorldConfig,
+)
 from dimos.packages.sim2.protocols.world_files import WorldFiles
 from dimos.packages.sim2_dimsim.modules.dimsim.backend import DimSimBackend
 from dimos.robot.assets.model import UsdModel
 
 
-class DimSimSimConfig(ModuleConfig):
+class DimSimSimConfig(SimWorldConfig):
     # Seconds of world time per Rapier step, as DimSim's own server physics steps (50 Hz).
     timestep: float = 0.02
     speed: float = 1.0

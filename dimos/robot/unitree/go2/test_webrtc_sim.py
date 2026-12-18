@@ -31,8 +31,7 @@ pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.packages.sim2.protocols.drives import usd_drives
-from dimos.packages.sim2.protocols.scene import scene_usd
-from dimos.packages.sim2.protocols.scenes import LOGISTICS
+from dimos.packages.sim2.protocols.environments import LOGISTICS
 from dimos.packages.sim2.protocols.sim import JointCommand, SimulatedRobot, compose_usds
 from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSimConfig
@@ -61,7 +60,7 @@ def _world() -> MujocoBackend:
         {f"{BODY}/camera_link": f"{_SPOT}/camera_link"},
     )
     served = usd_under_namespace(named, _SPOT)
-    scene = resolve_usd_assets(scene_usd(LOGISTICS).usd, str(LOGISTICS.parent))
+    scene = resolve_usd_assets(LOGISTICS.usd().usd, str(LOGISTICS.path.parent))
     world = compose_usds([(scene, None), (served, _SPOT)])
     return MujocoBackend(world, [SimulatedRobot(_SPOT, go2, free=False)], **PACING)
 

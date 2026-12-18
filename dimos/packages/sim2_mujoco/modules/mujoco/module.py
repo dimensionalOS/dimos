@@ -21,7 +21,6 @@ from threading import Event
 from typing import Any, ClassVar
 
 from dimos.core.core import rpc
-from dimos.core.module import ModuleConfig
 from dimos.packages.sim2.protocols.realtime import request_realtime
 from dimos.packages.sim2.protocols.sim import (
     Action,
@@ -29,6 +28,7 @@ from dimos.packages.sim2.protocols.sim import (
     LatestPublisher,
     SimulatedRobot,
     SimWorld,
+    SimWorldConfig,
 )
 from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
 from dimos.robot.assets.model import UsdModel
@@ -37,7 +37,7 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-class MujocoSimConfig(ModuleConfig):
+class MujocoSimConfig(SimWorldConfig):
     speed: float = 1.0
     # Most sim time one step() catches up on; past it the world runs slower than real time instead of spiralling. A step costs a few percent of the sim time it covers, so this spans a stalled loop (an oversleep, a busy machine) rather than dropping it.
     max_burst_seconds: float = 0.1

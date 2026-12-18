@@ -18,18 +18,17 @@
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.packages.sim2.modules.camera.module import SimCamera
 from dimos.packages.sim2.modules.livox.module import LivoxSim
-from dimos.packages.sim2.protocols.scenes import Office555
-from dimos.packages.sim2.protocols.sim import on_mount, sim
+from dimos.packages.sim2.protocols.environments import OFFICE_555
+from dimos.packages.sim2.protocols.sim import on_mount
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
 
 unitree_g1_sim_office = autoconnect(
-    sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
-    Office555.blueprint(),
+    MujocoSim.blueprint(env=OFFICE_555),
     on_mount(
         autoconnect(
-            G1BodySim.blueprint(attached_to=Office555.mounts.main.name),
+            G1BodySim.blueprint(attached_to=OFFICE_555.mounts.main.name),
             G1Walker.blueprint(),
             # Its lidar and camera on the topics a viewer looks for them on, as a real G1's are.
             on_mount(
@@ -43,7 +42,7 @@ unitree_g1_sim_office = autoconnect(
                 shared={"color_image", "camera_info"},
             ),
         ),
-        Office555.mounts.main,
+        OFFICE_555.mounts.main,
         # What drives one drives this, and its odometry is where a viewer looks for it.
         shared={"cmd_vel", "odom", "lidar", "color_image", "camera_info"},
     ),

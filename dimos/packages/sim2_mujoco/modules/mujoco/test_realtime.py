@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from dimos.packages.sim2.protocols import realtime
+from dimos.packages.sim2.protocols.environments import LOGISTICS
 from dimos.packages.sim2_mujoco.modules.mujoco import module as mujoco_sim
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 
@@ -172,7 +173,7 @@ def test_the_stepping_loop_asks_only_when_enabled(
     asked: list[tuple[float, float]] = []
     monkeypatch.setattr(mujoco_sim, "MujocoBackend", _Backend)
     monkeypatch.setattr(mujoco_sim, "request_realtime", lambda *args: asked.append(args))
-    sim_module = MujocoSim(realtime_thread=enabled, realtime_cpu_share=0.5)
+    sim_module = MujocoSim(env=LOGISTICS, realtime_thread=enabled, realtime_cpu_share=0.5)
     sim_module._backend, sim_module._publisher = _Backend(), _Publisher()  # type: ignore[assignment]
     sim_module._first_frame = None  # type: ignore[assignment]
     sim_module._built.set()

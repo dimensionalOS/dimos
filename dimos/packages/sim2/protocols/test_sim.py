@@ -26,10 +26,10 @@ from dimos.packages.sim2.protocols.world_msgs.WorldObservations import WorldObse
 # Before importing the sim, whose spawn points register a USD schema on import.
 pytest.importorskip("pxr")
 
-from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.hardware_module import Mount
 from dimos.packages.sim2.protocols import sim as sim_protocol
-from dimos.packages.sim2.protocols.scenes import LOGISTICS, Logistics
+from dimos.packages.sim2.protocols.environments import LOGISTICS
 from dimos.packages.sim2.protocols.sim import (
     HardwareSpec,
     SimulatedRobot,
@@ -41,7 +41,6 @@ from dimos.packages.sim2.protocols.sim import (
     compose_usds,
     meeting,
     on_mount,
-    sim,
     validate,
 )
 from dimos.packages.sim2.tests.toy import TOY
@@ -50,7 +49,7 @@ from dimos.utils.usd_utils.layers import usd_under_namespace
 
 # The logistics room's frame a dog mounts on, and so the dog's namespace.
 _SPOT = "logistics/dog"
-_ROOM = UsdModel.from_file(LOGISTICS).usd.replace(
+_ROOM = UsdModel.from_file(LOGISTICS.path).usd.replace(
     'def Scope "spawns"',
     'def Xform "dog" {\n}\ndef Scope "spawns"',
     1,
@@ -92,20 +91,16 @@ def test_the_sim_finds_parts_by_their_rpcs_names_robots_once_and_imports_no_engi
     with pytest.raises(ValueError, match="namespace"):
         validate([SimulatedRobot("", UsdModel.from_file(TOY))])
 
-    choice = sim({"mujoco": SimWorld.blueprint(), "other": SimWorld.blueprint()}, default="mujoco")
-    assert (choice.name, choice.default, set(choice.choices)) == (
-        "sim",
-        "mujoco",
-        {"mujoco", "other"},
-    )
-    assert all(isinstance(option, Blueprint) for option in choice.choices.values())
     # A mounted blueprint shares the sim streams and namespaces the rest.
-    mounted = on_mount(autoconnect(Logistics.blueprint()), Mount("room/spot", "spot")).solidify()
+    mounted = on_mount(
+        autoconnect(SimWorld.blueprint(env=LOGISTICS)), Mount("room/spot", "spot")
+    ).solidify()
     assert _stream_names(mounted) == {
         "spot/hardware_file_request",
         "spot/hardware_file_response",
         "tf",
         "tf_static",
+        "world_actions",
         "world_observations",
     }
     code = "import sys, dimos.packages.sim2.protocols.sim; assert not [m for m in sys.modules if m.startswith('mujoco')]"

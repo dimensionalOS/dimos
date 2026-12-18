@@ -27,8 +27,9 @@ pytest.importorskip("pxr")
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 from dimos.packages.sim2.protocols import scene
+from dimos.packages.sim2.protocols.environments import LOGISTICS, OFFICE_555
 from dimos.packages.sim2.protocols.scene import (
-    SimScene,
+    Environment,
     SpawnMounts,
     overlay_usds,
     scene_spawn_points,
@@ -36,8 +37,7 @@ from dimos.packages.sim2.protocols.scene import (
     spawn_frames_in_file,
     spawn_volume_paths,
 )
-from dimos.packages.sim2.protocols.scenes import LOGISTICS, OFFICE_555
-from dimos.packages.sim2.protocols.sim import compose_usds
+from dimos.packages.sim2.protocols.sim import SimWorld, compose_usds
 from dimos.packages.sim2.tests.toy import TOY
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils import lfs
@@ -77,8 +77,9 @@ def Xform "room" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {{
 """
 
 
-def _scene(path: Path) -> type[SimScene]:
-    return SimScene.of(path, name="_Room")
+def _world(path: Path) -> SimWorld:
+    """A world on the scene file at ``path``: the hardware its spawn points are the mounts of."""
+    return SimWorld(env=Environment(path))
 
 
 def test_a_scenes_spawn_points_are_its_mounts_and_its_only_published_frames(
@@ -86,11 +87,11 @@ def test_a_scenes_spawn_points_are_its_mounts_and_its_only_published_frames(
 ) -> None:
     path = tmp_path / "room.usda"
     path.write_text(_room(_spot("spot", "0, 3, 0") + _spot("shelf", "2, 0, 1", "0.3, 0.3, 0.3")))
-    room = _scene(path)
-    assert list(room.mounts) == ["room/aisle/shelf", "room/aisle/spot"]
-    assert room.mounts.spot.frame == "room/aisle/spot"
+    env = Environment(path)
+    assert list(env.mounts) == ["room/aisle/shelf", "room/aisle/spot"]
+    assert env.mounts.spot.frame == "room/aisle/spot"
 
-    running = room()
+    running = _world(path)
     try:
         edges = "_usd_edges_as_namespaced_transforms"
         working_out = Mock(wraps=getattr(running, edges))
@@ -136,7 +137,7 @@ def test_a_scene_with_unusable_spawn_points_is_refused(
     path = tmp_path / "room.usda"
     path.write_text(_room(spawns))
     with pytest.raises(ValueError, match=refusal):
-        _scene(path)()
+        _world(path)
 
 
 def test_threads_writing_the_same_layer_at_once_all_get_it() -> None:
@@ -376,7 +377,7 @@ def test_a_robot_is_placed_only_where_it_fits_its_spawn_point(
 ) -> None:
     logistics = tmp_path / "logistics.usda"
     logistics.write_text(
-        LOGISTICS.read_text().replace(
+        LOGISTICS.path.read_text().replace(
             "float3 xformOp:scale = (1.2, 1.2, 1)", f"float3 xformOp:scale = ({volume_scale})"
         )
     )
@@ -393,13 +394,13 @@ def test_a_robot_is_placed_only_where_it_fits_its_spawn_point(
 # Office 555's scene is LFS, over the hosted runner's pull cap.
 @pytest.mark.self_hosted
 def test_office_555_has_spawn_points_on_both_floors_and_for_objects() -> None:
-    names = {frame.rpartition("/")[2] for frame in spawn_frames_in_file(OFFICE_555)}
+    names = {frame.rpartition("/")[2] for frame in spawn_frames_in_file(OFFICE_555.path)}
     assert {"main", "left", "right", "overview"} <= names
     assert len([n for n in names if n.startswith("ground_") and "_on_" not in n]) >= 15
     assert len([n for n in names if n.startswith("upper_") and "_on_" not in n]) >= 10
     assert len([n for n in names if "_on_" in n]) >= 10
 
-    stage = Usd.Stage.Open(str(OFFICE_555))
+    stage = Usd.Stage.Open(str(OFFICE_555.path))
     cache = UsdGeom.XformCache()
     floors = {
         round(
@@ -408,7 +409,7 @@ def test_office_555_has_spawn_points_on_both_floors_and_for_objects() -> None:
             ).ExtractTranslation()[2],
             1,
         )
-        for point in scene_spawn_points(OFFICE_555.read_text(), OFFICE_555.parent)
+        for point in scene_spawn_points(OFFICE_555.path.read_text(), OFFICE_555.path.parent)
         if point.name.startswith(("ground_", "upper_")) and "_on_" not in point.name
     }
     assert floors == {0.0, 4.7}

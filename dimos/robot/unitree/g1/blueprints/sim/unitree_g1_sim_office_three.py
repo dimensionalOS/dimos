@@ -23,20 +23,19 @@ from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
 from dimos.packages.sim2.modules.camera.module import SimCamera
 from dimos.packages.sim2.modules.livox.module import LivoxSim
-from dimos.packages.sim2.protocols.scene import SimScene
-from dimos.packages.sim2.protocols.scenes import OFFICE_555
-from dimos.packages.sim2.protocols.sim import on_mount, sim
+from dimos.packages.sim2.protocols.environments import OFFICE_555
+from dimos.packages.sim2.protocols.scene import Environment
+from dimos.packages.sim2.protocols.sim import on_mount
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
 
 # Office 555 with its room camera mount, ``watching`` (a site of its USD), that sees its main, left and right spots.
-Office555Watched = SimScene.of(
-    OFFICE_555,
+OFFICE_555_WATCHED = Environment(
+    OFFICE_555.path,
     "office_555/spawns/main",
     "office_555/spawns/left",
     "office_555/spawns/right",
-    name="Office555Watched",
     watching="office_555/watching",
 )
 
@@ -54,13 +53,10 @@ def _g1(spot: Mount, driven: bool) -> MetaBlueprint:
     )
 
 
-office555_watched = Office555Watched.blueprint()
-
 unitree_g1_sim_office_three = autoconnect(
-    sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
-    Office555Watched.blueprint(),
-    SimCamera.attach(Office555Watched.mounts.watching),
-    _g1(Office555Watched.mounts.main, driven=True),
-    _g1(Office555Watched.mounts.left, driven=False),
-    _g1(Office555Watched.mounts.right, driven=False),
+    MujocoSim.blueprint(env=OFFICE_555_WATCHED),
+    SimCamera.attach(OFFICE_555_WATCHED.mounts.watching),
+    _g1(OFFICE_555_WATCHED.mounts.main, driven=True),
+    _g1(OFFICE_555_WATCHED.mounts.left, driven=False),
+    _g1(OFFICE_555_WATCHED.mounts.right, driven=False),
 ).global_config(robot_model="unitree_g1")

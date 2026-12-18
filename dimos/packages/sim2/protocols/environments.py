@@ -12,27 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The scenes sim2 ships, each a SimScene of a scene file under sim2/environments (or the data bucket), and a blueprint of it alone."""
+"""The environments sim2 ships: scene files under sim2/environments (or the data bucket) for a simulated world to be built on."""
 
 from pathlib import Path
 
-from dimos.packages.sim2.protocols.scene import SimScene
+from dimos.packages.sim2.protocols.scene import Environment
 from dimos.utils.data import LfsPath
 
-ENVIRONMENTS = Path(__file__).parents[1] / "environments"
+_FILES = Path(__file__).parents[1] / "environments"
 
 # A small logistics room, for tests and quick runs: one spawn point, `go2`, its root body's height above the floor.
-LOGISTICS = ENVIRONMENTS / "logistics" / "logistics.usda"
-Logistics = SimScene.of(LOGISTICS, name="Logistics")
-logistics = Logistics.blueprint()
+LOGISTICS = Environment(_FILES / "logistics" / "logistics.usda")
 
 # DimSim's 6 m room, what a dimsim world is built on when a blueprint names no other: a table, a crate to push, and one spawn point, `go2`.
-DIMSIM_ROOM = ENVIRONMENTS / "dimsim_room" / "room.usda"
-DimSimRoom = SimScene.of(DIMSIM_ROOM, name="DimSimRoom")
-dim_sim_room = DimSimRoom.blueprint()
+DIMSIM_ROOM = Environment(_FILES / "dimsim_room" / "room.usda")
 
 # Office 555 (offices, a workshop, a kitchen, meeting rooms; spawn spots `ground_*`, `upper_*`, `main`, `left`, `right`, `*_on_*`), one archive in the data bucket fetched when first read.
-OFFICE_555 = LfsPath("9c3b99a59493ea0053b4963bef2f62a2/office_555_usd/scene.usda")
 # main is known before the scene is fetched: a blueprint that only might run here (m20's sim mode) imports without it.
-Office555 = SimScene.of(OFFICE_555, "office_555/spawns/main", name="Office555")
-office555 = Office555.blueprint()
+OFFICE_555 = Environment(
+    LfsPath("9c3b99a59493ea0053b4963bef2f62a2/office_555_usd/scene.usda"), "office_555/spawns/main"
+)

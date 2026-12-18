@@ -19,8 +19,7 @@ import pytest
 # Every body here is read out of a USD layer, and a runner without usd-core cannot read one.
 pytest.importorskip("pxr")
 
-from dimos.packages.sim2.protocols.scene import scene_usd
-from dimos.packages.sim2.protocols.scenes import DIMSIM_ROOM, DimSimRoom
+from dimos.packages.sim2.protocols.environments import DIMSIM_ROOM
 from dimos.packages.sim2.protocols.sim import compose_usds
 from dimos.packages.sim2_dimsim.modules.dimsim.scene import stage_bodies
 from dimos.robot.assets.model import UsdModel
@@ -40,8 +39,8 @@ def _bodies(usd: UsdModel, exclude: tuple[str, ...] = ()) -> dict[str, dict]:
 
 
 def test_the_room_is_a_scene_of_fixed_pieces_and_a_crate_with_one_spawn_point() -> None:
-    assert list(DimSimRoom.mounts) == [BOT]
-    bodies = _bodies(scene_usd(DIMSIM_ROOM))
+    assert list(DIMSIM_ROOM.mounts) == [BOT]
+    bodies = _bodies(DIMSIM_ROOM.usd())
     fixed = {name for name, body in bodies.items() if "mass" not in body}
     assert fixed == {
         f"/dimsim_room/Geometry/{piece}"
@@ -61,7 +60,7 @@ def test_the_room_is_a_scene_of_fixed_pieces_and_a_crate_with_one_spawn_point() 
 
 def test_a_robot_in_a_composed_room_is_left_out_of_it() -> None:
     bot = UsdModel.from_file(BOT_USD)
-    room = resolve_usd_assets(scene_usd(DIMSIM_ROOM).usd, str(DIMSIM_ROOM.parent))
+    room = resolve_usd_assets(DIMSIM_ROOM.usd().usd, str(DIMSIM_ROOM.path.parent))
     composed = compose_usds([(room, None), (usd_under_namespace(bot.usd, BOT), BOT)])
     # Mounted in, its joints are there: only a robot the world moves itself may have them.
     with pytest.raises(ValueError, match="no joint between bodies"):

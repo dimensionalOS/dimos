@@ -34,11 +34,11 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
-from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
+from dimos.hardware.hardware_module import HardwareModuleConfig
 from dimos.packages.sim2.modules.view_sensor.world import compile_world
 from dimos.packages.sim2.protocols import sim as sim_protocol
-from dimos.packages.sim2.protocols.scene import layer_file, scene_usd, usd_layer
-from dimos.packages.sim2.protocols.scenes import LOGISTICS
+from dimos.packages.sim2.protocols.environments import LOGISTICS
+from dimos.packages.sim2.protocols.scene import Environment, layer_file, usd_layer
 from dimos.packages.sim2.protocols.sim import (
     ODOM_FRAME,
     ROBOT,
@@ -52,7 +52,6 @@ from dimos.packages.sim2.protocols.sim import (
     WorldWriter,
     compose_usds,
     read_actions,
-    sim,
     world_action,
 )
 from dimos.packages.sim2.tests.toy import TOY
@@ -140,7 +139,7 @@ def test_robots_mounted_in_a_scene_compile_into_one_world_free_or_held_by_their_
     world = compile_world(layer_file(named, "named"), ids=()).compile()
     assert world.site("overhead").pos.tolist() == pytest.approx([0, 0, 3])
     # A spawn point's volume neither collides nor renders.
-    room = compile_world(layer_file(scene_usd(LOGISTICS).usd, "logistics"), ids=()).compile()
+    room = compile_world(layer_file(LOGISTICS.usd().usd, "logistics"), ids=()).compile()
     names = [room.geom(geom).name for geom in range(room.ngeom)]
     assert names and not [name for name in names if "spawns" in name]
 
@@ -164,15 +163,6 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
     assert dog.pose[:3] == pytest.approx([TOY_BASE[0], TOY_BASE[1], mount + TOY_BASE[2]], abs=1e-6)
 
 
-class _RoomConfig(HardwareModuleConfig):
-    usd: UsdModel = _scene(dog=_spot(0.0, 0.0, 1.0))
-
-
-class _Room(SimHardware):
-    config: _RoomConfig
-    mounts = Mounts("scene/dog")
-
-
 class _DogConfig(HardwareModuleConfig):
     usd: UsdModel = UsdModel.from_file(TOY)
 
@@ -185,11 +175,18 @@ class _Dog(SimHardware):
         return SimulatedRobot(self.namespace, self.config.usd)
 
 
-def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
+def test_the_sim_builds_its_world_from_the_blueprints_hardware(tmp_path: Path) -> None:
+    # The logistics room with a plain prim the dog mounts on: the toy is too big for its spawn point.
+    room = tmp_path / "logistics.usda"
+    room.write_text(
+        LOGISTICS.path.read_text().replace(
+            'def Scope "spawns"', 'def Xform "dog" {\n}\ndef Scope "spawns"', 1
+        )
+    )
+    env = Environment(room, dog="logistics/dog")
     blueprint = autoconnect(
-        sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
-        _Room.blueprint(),
-        _Dog.attach(_Room.mounts.dog),
+        MujocoSim.blueprint(env=env),
+        _Dog.attach(env.mounts.dog),
     ).solidify()
     # Its own zenoh domain, so no other sim running on this machine answers its RPCs.
     overrides = {"g": {"viewer": "none", "zenoh_domain": f"sim2-test-{uuid.uuid4().hex[:8]}"}}
@@ -199,9 +196,9 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
         sim_module = coordinator.get_instance(MujocoSim)
         frames = usd_frame_names(sim_module.get_world_usd())
         assert {
-            "scene/dog",
-            "scene/dog/toy/Geometry/base",
-            "scene/dog/toy/Geometry/base/head",
+            "logistics/dog",
+            "logistics/dog/toy/Geometry/base",
+            "logistics/dog/toy/Geometry/base/head",
         } <= frames
         mirror = WorldMirror()
         mirror._load(sim_module.snapshot()["entities"])
@@ -229,7 +226,7 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
 
     monkeypatch.setattr(sim_protocol, "compose_world", lambda _hardware: world)
     monkeypatch.setattr(mujoco_sim, "MujocoBackend", _StillCompiling)
-    sim_module = MujocoSim()
+    sim_module = MujocoSim(env=LOGISTICS)
     building = threading.Thread(target=sim_module.on_system_modules, args=([],))
     building.start()
     try:
@@ -270,7 +267,7 @@ class _Collect:
 async def _looping(backend: MujocoBackend, published: _Collect) -> Any:
     """MujocoSim's stepping loop, on a backend built here instead of from a blueprint."""
     # It runs on the test's own thread, which stays under normal scheduling.
-    sim_module = MujocoSim(realtime_thread=False)
+    sim_module = MujocoSim(env=LOGISTICS, realtime_thread=False)
     sim_module._backend, sim_module._publisher = backend, cast("Any", published)
     sim_module._first_frame = backend.frame()
     sim_module._built.set()
