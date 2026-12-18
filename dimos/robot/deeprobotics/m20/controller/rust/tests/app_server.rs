@@ -44,6 +44,7 @@ fn server() -> (AppServer, Arc<Operator>, AppServerConfig, Arc<Snapshots>) {
         snapshots: snapshots.clone(),
         velocity_limits: [2.0, 1.0, 2.0],
         joint_zero: Arc::default(),
+        fill_light: Arc::default(),
     };
     let server = AppServer::start(&cfg, links).unwrap();
     (server, operator, cfg, snapshots)

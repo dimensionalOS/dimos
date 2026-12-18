@@ -1,0 +1,63 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""set_lights() sends basic_server's packed /LED/FILL value and returns once the controller sends it on to the MCU."""
+
+from collections.abc import Callable
+from typing import Any
+
+from dimos.core.core import rpc
+from dimos.core.module import Module
+from dimos.msgs.std_msgs.Int32 import Int32
+from dimos.robot.deeprobotics.m20.controller.module import M20ControllerApi
+from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClientConfig
+
+
+class FakeController(M20ControllerApi, Module):
+    """The ports in memory; a fill_light_cmd comes back on fill_light unless `reports` is off."""
+
+    config: M20ControllerClientConfig
+
+    @rpc
+    def start(self) -> None:
+        self.watchers: dict[str, list[Callable[[Any], None]]] = {}
+        self.sent: list[tuple[str, int]] = []
+        self.reports = True
+        super().start()
+
+    def _send(self, port: str, msg: Any) -> None:
+        self.sent.append((port, msg.data))
+        if port == "fill_light_cmd" and self.reports:
+            for callback in self.watchers.get("fill_light", []):
+                callback(Int32(msg.data))
+
+    def _watch(self, port: str, callback: Callable[[Any], None]) -> Callable[[], None]:
+        self.watchers.setdefault(port, []).append(callback)
+        return lambda: None
+
+
+def test_set_lights_packs_back_low_front_high_and_waits_for_the_controller() -> None:
+    with FakeController(lights_timeout_s=0) as fake:
+        fake.start()
+        assert fake.status()["lights"] is None
+        assert fake.set_lights(True, False)
+        assert fake.set_lights(False, True)
+        assert fake.status()["lights"] == {"front": False, "back": True}
+        fake.reports = False
+        assert not fake.set_lights(False, True), "an earlier echo of the same value doesn't count"
+        assert fake.sent == [
+            ("fill_light_cmd", 0x0001_0000),
+            ("fill_light_cmd", 0x0000_0001),
+            ("fill_light_cmd", 0x0000_0001),
+        ]
