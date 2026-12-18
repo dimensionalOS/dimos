@@ -88,6 +88,10 @@ class PickupGuidance:
                     is_closing=program.phase == "close",
                     placing=program.phase == "set",
                     hand=program.hand,
+                    wrist_led=program.wrist_led,
+                    pocket_xy_m=program.pocket_xy_m
+                    if program.wrist_led and program.phase == "set"
+                    else None,
                     actual=actual,
                     reference=reference,
                     surface=program.feedback.site.source.height,
@@ -445,6 +449,8 @@ class PackingControl(ABC):
         # on the torso instead of reaching back for the starting wrist poses.
         if not isinstance(program, PackingProgram) or program.phase != "align":
             if isinstance(program, PackingProgram):
+                if program.phase in ("tote_lower", "tote_close"):
+                    wrists += inv.apply(program.rim_offset)
                 if attitude is not None and attitude.reference == "gravity":
                     wrists, wrist_quat = program.wrist_correction.level(
                         measured, inv.inv(), wrists, wrist_quat

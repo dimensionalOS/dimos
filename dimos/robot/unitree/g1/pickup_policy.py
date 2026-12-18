@@ -25,7 +25,7 @@ import onnxruntime as ort
 from scipy.spatial.transform import Rotation
 
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, KeypointPoses, SparseReference
-from dimos.robot.unitree.g1.pickup_observation import STRIDE, Float, Head, Tensor, observe
+from dimos.robot.unitree.g1.pickup_observation import STRIDE, Float, Head, Tensor, observe, pinch
 from dimos.robot.unitree.g1.wrist_policy import WristPolicy
 
 
@@ -44,6 +44,8 @@ class PickupRequest:
     surface: float
     placing: bool = False
     hand: int = 0
+    wrist_led: bool = False
+    pocket_xy_m: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +172,15 @@ class PickupPolicy:
         self.decisions += 1
         self.last = h
         x, y = value[:2] * 0.01
+        rate, opening = float(value[2]), float(value[3])
+        if request.wrist_led:
+            # The depth model was trained on the near row. At full reach
+            # follow the planned descent and let the eye in hand steer it.
+            rate = 1.0
+            if request.is_closing:
+                x, y = self.command.xy
+            else:
+                opening = request.aperture
         if self.eye is not None and not request.is_closing:
             self.wrist_stamp = self.eye.frames[request.hand][0]
             attitude = Rotation.from_quat(
@@ -180,14 +191,18 @@ class PickupPolicy:
             # As the pump obscures the head view, center laterally between
             # the fingers. The pinch reaches the near face before closure.
             blend = request.progress**2
-            desired = self.command.xy + np.array([0.06, 0.22]) * (delta - [0.012, 0.0])
-            x, y = (1 - blend) * np.array([x, y]) + blend * desired
+            error = np.array([0.06, 0.22]) * (delta - [0.012, 0.0])
+            if request.wrist_led:
+                # Decay the previous correction as the pinch converges.
+                x, y = 0.87 * self.command.xy + blend * error
+            else:
+                x, y = (1 - blend) * np.array([x, y]) + blend * (self.command.xy + error)
         response = PickupResponse(
             request.execution_id,
             self.decisions,
             (float(x), float(y)),
-            float(value[2]),
-            float(value[3]),
+            rate,
+            opening,
         )
         self.command.apply(response)
         return response
@@ -204,7 +219,15 @@ class PickupPolicy:
         displacement = self.eye.displacement(turn, request.hand)
         # The reference assumes a chamber 20 mm forward along the closed
         # hand. Move opposite to any excess offset, preserving the release.
-        xy = (np.array([0.020, 0.0]) - displacement) * np.array([0.35, 0.65])
+        if request.pocket_xy_m is None:
+            xy = (np.array([0.020, 0.0]) - displacement) * np.array([0.35, 0.65])
+        else:
+            # Measure the bottle in the same frame as the observed pocket.
+            # Wrist yaw errors alone can shift the pads by centimetres.
+            grip = pinch(request.actual.positions[4 + request.hand], turn)
+            error = np.asarray(request.pocket_xy_m) - grip[:2] - displacement
+            xy = 0.66 * self.command.xy + np.array([0.24, 0.33]) * error
+            self.command.xy[:] = xy
         self.decisions += 1
         self.place_decisions += 1
         return PickupResponse(

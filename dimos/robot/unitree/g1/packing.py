@@ -71,6 +71,10 @@ _INSERT = np.array([0.015, -0.076, 0.007])
 HAND_SKEW_S = 0.005
 HAND_MAX_AGE_S = 0.08
 _CROSS_INSERT = np.array([-0.025, -0.080, 0.007])
+# Physical pocket centers in the rim frame. The two wrist references
+# above were fitted at the near and far ends of the same negative-Y row.
+_COLUMN_M = 0.0387
+_ROW_M = 0.084
 _TRACKING_S = 0.43
 # Outer edge of the Dex1-1 collision mesh in finger coordinates. Include
 # both prismatic travel and finger thickness when clearing a rim.
@@ -399,6 +403,9 @@ class PackingCandidate(BaseModel):
     carry_feedback: WristFeedback | None = None
     carry_attitude: CarryAttitude | None = None
     carry_actor: CarryActor | None = None
+    # For long reaches past the rim, the head sees the back of the hand.
+    # An equipped station can use the active wrist for the whole descent.
+    wrist_descent_s: float | None = Field(default=None, gt=0)
     bottle_raise_m: float = 0.15
     bottle_approach_m: float = 0.10
     insertion_bias_m: XY = (0.0, 0.0)
@@ -463,10 +470,17 @@ class Stock:
         return int(self.bottle is not None and self.bottle[1] > self.tote[1])
 
     @property
+    def past_center(self) -> bool:
+        return bool(self.bottle is not None and self.bottle[0] <= self.tote[0])
+
+    @property
     def insertion(self) -> FloatArray:
-        if self.pocket is not None:
-            return self.in_survey(np.asarray(self.pocket))
-        return self.in_survey(_CROSS_INSERT if self.hand else _INSERT)
+        """Translate the measured pocket to the working wrist's placement reference."""
+        nominal = _CROSS_INSERT if self.hand else _INSERT
+        if self.pocket is None:
+            return self.in_survey(nominal)
+        anchor = np.array([-_COLUMN_M if self.hand else _COLUMN_M, -_ROW_M, nominal[2]])
+        return self.in_survey(nominal + (np.asarray(self.pocket) - anchor))
 
     def in_survey(self, offsets: FloatArray) -> FloatArray:
         """Offsets are specified for a tote with the long side parallel to the worktop."""
@@ -474,22 +488,46 @@ class Stock:
         return self.tote + relative
 
 
+def _rim_registration(
+    policy: PackingCandidate, site: PackingSite, stock: Stock, measured: KeypointPoses
+) -> tuple[FloatArray, tuple[float, float]]:
+    """Center each measured inclined jaw at the height where it meets the lip."""
+    # The reviewed short flange is 17 mm across. A tip can meet it well
+    # before the midpoint of the pads. Intersect each measured finger axis
+    # with its elevation, clamping the intersection to the finger length.
+    half_lip = 0.017 / 2
+    frame = Rotation.from_euler("z", -stock.yaw_rad)
+    hands = site.frame.task(measured)
+    wrists = frame.apply(hands.positions[4:6] - stock.tote)
+    axes = (frame * _rotation(hands.orientations[4:6])).apply([1, 0, 0])
+    tips = wrists + _HAND_LENGTH_M * axes
+    heel = wrists + (2 * GRIP_PIVOT_M - _HAND_LENGTH_M) * axes
+    correction = np.zeros((2, 3))
+    openings = []
+    for i, side in enumerate((-1, 1)):
+        center = np.interp(site.tote_m[2], [tips[i, 2], heel[i, 2]], [tips[i, 1], heel[i, 1]])
+        error = side * (site.tote_m[0] / 2 - half_lip) - center
+        correction[i, 1] = error
+        shaft = _DEX.motor_position(half_lip + abs(error) - _PAD_INNER_M)
+        gap = (shaft - _DEX.command_closed_rad) / (_DEX.command_open_rad - _DEX.command_closed_rad)
+        openings.append(float(np.clip(gap, policy.rim_opening, 1.0)))
+    odom = site.frame.rotation.inv().apply(frame.inv().apply(correction))
+    return odom, (openings[0], openings[1])
+
+
 def _vacancy(stock: Stock, packed: FloatArray) -> tuple[float, float, float]:
-    """Fill the far column first. Resolve occupancy in the measured tote frame."""
-    # Seat the outside rows before filling the narrow gap between them.
-    for x in (-0.0387, 0.0387):
-        for y in (0.084, -0.084, 0.0):
-            center = stock.in_survey(np.array([x, y, 0.007]))
-            if any(np.linalg.norm(center[:2] - p) < 0.045 for p in packed):
-                continue
-            # The base targets include the reach bias of each wrist.
-            nominal = _CROSS_INSERT if stock.hand else _INSERT
-            return (
-                float(nominal[0] + x - (-0.0387 if stock.hand else 0.0387)),
-                float(nominal[1] + y + 0.084),
-                0.007,
-            )
-    raise ValueError("No visible empty bottle pocket")
+    """Keep the front approach open, preferring the working shoulder's side."""
+    side = _ROW_M if stock.hand else -_ROW_M
+    # A front bottle can obstruct the wrist on its way to a deeper one.
+    # On the last load there is no later reach to keep clear.
+    first_x = _COLUMN_M if stock.loose_count == 1 and not stock.hand else -_COLUMN_M
+    for x in (first_x, -first_x):
+        for y in (side, -side, 0.0):
+            pocket = (x, y, 0.007)
+            center = stock.in_survey(np.asarray(pocket))
+            if all(np.linalg.norm(center[:2] - p) >= 0.045 for p in packed):
+                return pocket
+    raise ValueError("No visible vacant insertion pocket")
 
 
 class InventoryOccludedError(ValueError):
@@ -841,13 +879,17 @@ class PackingFeedback:
         # Keep the existing square approach within its trained alignment
         # range. Outside it, follow the face through lift and unwind in air.
         stock = replace(stock, bottle=bottle, bottle_yaw=turn if abs(turn) > np.deg2rad(9) else 0.0)
-        if not self.bottle_only and loose > 1:
-            stock = replace(stock, pocket=_vacancy(stock, np.asarray(recent[-1].packed)))
+        # Test occupancy at the physical bottle center, including for the
+        # last loose bottle. The wrist offset is not a second occupancy test.
+        packed = recent[-1].packed
+        if not self.bottle_only:
+            stock = replace(stock, pocket=_vacancy(stock, np.asarray(packed)))
+        elif any(np.linalg.norm(p - stock.insertion[:2]) < 0.045 for p in packed):
+            raise ValueError("Check bottle pickup and vacant insertion pocket")
         if (
             not np.isfinite(xy).all()
             or np.ptp(xy, axis=0).max() > 0.008
             or not bench.contains(tuple(bottle), margin=0.045)
-            or any(np.linalg.norm(xy_m - stock.insertion[:2]) < 0.045 for xy_m in recent[-1].packed)
         ):
             raise ValueError("Check bottle pickup and vacant insertion pocket")
         local = Rotation.from_euler("z", -angle).apply(bottle - center)
@@ -1040,7 +1082,15 @@ def _stages(
     # After Home either hand can be below the tote rim. Raise beside the body
     # before reaching across the bench, as for the original bottle approach.
     rim_height = site.source.height + site.tote_m[2]
-    if stock.bottle is not None or np.min(start.positions[4:6, 2]) < rim_height + 0.10:
+    # A second outward sweep from raised wrists folds the shoulders
+    # past the elbow-up solution. Travel directly from the parked pose.
+    low = np.min(start.positions[4:6, 2])
+    if stock.bottle is None:
+        raise_hands = low < rim_height + 0.10
+    else:
+        span = start.positions[5, 1] - start.positions[4, 1]
+        raise_hands = low < rim_height or span < site.tote_m[0] + 2 * _OPEN_PAD_M
+    if raise_hands:
         # Fold out to the sides until the tips clear the worktop. A
         # straight lift folds the elbow at the shoulder and a forward
         # sweep clips the leading edge before the hands reach the rim.
@@ -1069,26 +1119,62 @@ def _stages(
         # When crossing the packed row, clear the pump tops with the whole
         # bottle. On the near side the hand can approach along the open pocket.
         height_m = 0.27 if stock.hand else policy.bottle_lift_m
+        seat_m = 0.027
+        if stock.pocket:
+            # At the outer rows the fingers open towards the wall. Leave
+            # enough space between the two shoulders for the center drop.
+            x, y, _ = stock.pocket
+            if y:
+                slot[1] += np.sign(y) * 0.018
+                if x > 0:
+                    seat_m = 0.070
+                    slot[:2] += [0.0, -0.013] if stock.hand else [-0.007, 0.0]
+            else:
+                # The finger pads must clear both adjacent pump shoulders.
+                # A shorter transfer also avoids folding the right elbow.
+                slot[:2] += [
+                    0.004 if x < 0 else (-0.008 if stock.hand else 0.010),
+                    0.022 if stock.hand else -0.022,
+                ]
+                height_m = 0.24
+                seat_m = 0.093
+        # Beyond the rim, the G1 reaches the pump collar before its
+        # barrel. Lower the pinch into the wall band and use a flatter
+        # transfer from the rear edge so the loaded elbow stays unfolded.
+        descent = policy.wrist_descent_s if stock.past_center else None
+        rear = stock.tote[0] - pick[0] > site.tote_m[1] / 2
+        grip_height = 0.0
+        clearance = height_m if stock.hand else 0.17
+        if descent:
+            grip_height = -0.012 if rear else -0.016
+            if rear:
+                height_m = 0.229
         for key, base, height, duration, opened in (
             ("over", pick, policy.bottle_approach_m, 2.4, True),
-            ("lower", pick, 0, policy.lower_s, True),
-            ("close", pick, 0, 1.95, False),
+            ("lower", pick, grip_height, descent or policy.lower_s, True),
+            ("close", pick, grip_height, 1.95, False),
             ("lift", pick, height_m, 2, False),
             ("move", slot, height_m, 2.2, False),
-            ("set", slot, 0.027, 1.9, False),
-            ("release", slot, 0.027, 1.5, True),
-            ("clear", slot, height_m if stock.hand else 0.17, 1.6, True),
+            ("set", slot, seat_m, 1.9, False),
+            ("release", slot, seat_m, 1.5, True),
+            ("clear", slot, clearance, 1.6, True),
         ):
             attitude, tool = wrist, reach
             if base is pick and stock.bottle_yaw:
                 face = Rotation.from_euler("z", stock.bottle_yaw)
                 attitude, tool = face * wrist, face.apply(reach)
             hands = np.array([base + tool + np.array([0, 0, height]), spare])
+            if descent and not stock.hand and key in ("lower", "close"):
+                # The left finger sweeps under the pump lever while pitching
+                # down. Center on the near face until the pads close.
+                hands[0, 0] += 0.017
             order = [stock.hand, 1 - stock.hand]
             add(key, hands[order], Rotation.concatenate([attitude, ready])[order], duration, opened)
         # Either wrist can occlude the adjacent pump in the head
         # camera. Park both hands outside the rim before recounting.
-        parked = torso + np.array([[-0.202, -0.293, 0.149], [-0.202, 0.293, 0.149]])
+        parked = torso + np.array([[-0.202, -0.293, 0.159], [-0.202, 0.293, 0.159]])
+        if stock.pocket and stock.pocket[0] > 0:
+            parked[:, 2] += 0.024
         add("retract", parked, Rotation.concatenate([ready, ready]), 2.8, True)
     else:
         # Oblique opposing pinches leave room for the narrow lip between the pads.
@@ -1132,8 +1218,8 @@ _CORRECTIONS = {
     "move": 1,
     "set": 1,
     # Register both wrists *before* a finger can get caught on the lip.
-    "tote_over": 1,
-    "tote_lower": 2,
+    "tote_over": 2,
+    "tote_lower": 1,
 }
 _PLACING = ("center", "place", "tote_release", "withdraw", "rest")
 
@@ -1171,6 +1257,8 @@ class PackingProgram(PoseProgram):
         self._feet: PlantedFeet | None = None
         self._arrival: KeypointPoses | None = None
         self._landing = np.zeros(2)
+        self.rim_offset = np.zeros((2, 3))
+        self._rim_openings = (policy.rim_opening, policy.rim_opening)
         self.placement_goal = np.array(feedback.site.goal_xy_m)
         self._placement = np.zeros(2)
         self._descent = self.policy.descent_m
@@ -1183,6 +1271,29 @@ class PackingProgram(PoseProgram):
         self.attempt = 1
         self.recovery: PackingRecovery | None = None
         self._empty_close = False
+
+    @property
+    def wrist_led(self) -> bool:
+        return (
+            self.policy.wrist_descent_s is not None
+            and self.stock is not None
+            and self.stock.past_center
+        )
+
+    @property
+    def pocket_xy_m(self) -> XY | None:
+        """Physical slot center in the same odometry frame as the hand."""
+        stock = self.stock
+        if stock is None or stock.pocket is None:
+            return None
+        frame = self.feedback.site.frame
+        pocket = np.asarray(stock.pocket)
+        if not pocket[1]:
+            # Leave clearance for opening the fingers between the two rows.
+            pocket[0] -= 0.006
+        target = stock.in_survey(pocket)
+        x, y, _ = frame.rotation.inv().apply(target - frame.origin)
+        return float(x), float(y)
 
     @property
     def maximum_duration(self) -> float:
@@ -1221,6 +1332,8 @@ class PackingProgram(PoseProgram):
         # its lip. A wide opening can sweep the adjacent pumps on withdrawal.
         if not self.opening:
             return 0.0, 0.0
+        if self.phase == "tote_lower":
+            return self._rim_openings
         # The last target remains in force after the action receipt.
         gap = (
             self.policy.release_opening
@@ -1240,6 +1353,11 @@ class PackingProgram(PoseProgram):
 
     def correct(self, now: float, pose: KeypointPoses) -> None:
         self.last_pose = pose
+        if self.phase == "tote_lower":
+            assert self.stock is not None
+            self.rim_offset, self._rim_openings = _rim_registration(
+                self.policy, self.feedback.site, self.stock, pose
+            )
         if self.recovery:
             self.recovery.correct(now, pose)
 
@@ -1419,11 +1537,9 @@ class PackingProgram(PoseProgram):
             measured.orientations[self.hand] = observed.orientations[self.hand]
             observed = measured
         if self.phase in ("tote_over", "tote_lower"):
-            # Keep the planned pinch axes. Register the centers between
-            # both pads on approach and again before closing on the lip.
-            # A wrist angle error displaces the grip by the difference
-            # between the two 154 mm tool offsets.
-            tool = [GRIP_PIVOT_M, 0.0, 0.0]
+            # Align the distal tips above the lip, then the grasp centers
+            # when seated. Include the displacement due to wrist tilt.
+            tool = [_HAND_LENGTH_M if self.phase == "tote_over" else GRIP_PIVOT_M, 0.0, 0.0]
             actual = _rotation(observed.orientations).apply(tool)
             desired = _rotation(goal.orientations[:2]).apply(tool)
             xyz = refine_wrist_positions(
@@ -1526,7 +1642,10 @@ class PackingProgram(PoseProgram):
             due = self.reference_end + self.settle_seconds
             if now + 1e-6 < due:
                 return None
-            if self._refinements < _CORRECTIONS.get(self.phase, 0):
+            # The wrist servo already closed the lateral error. Replaying a
+            # correction to the original head target here pushes the bottle.
+            guided = self.phase == "lower" and self.wrist_led
+            if not guided and self._refinements < _CORRECTIONS.get(self.phase, 0):
                 return self._refine(now, observed_wrists)
             try:
                 self._check_effect(now)

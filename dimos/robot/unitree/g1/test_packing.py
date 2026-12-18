@@ -941,9 +941,74 @@ def test_tote_consensus_rejects_bad_latest_measurement_and_recovers() -> None:
 def test_occupied_insertion_cannot_be_authorized_by_the_count() -> None:
     inputs = PackingFeedback(SITE)
     for t in (1.0, 1.12):
-        inputs.count(t, replace(observed(t), packed=(*PACKED[:4], (-0.44, -0.076))))
+        # One bottle straddles the last two cells, obstructing both.
+        packed = (
+            (-0.4937, 0.084),
+            (-0.4163, 0.084),
+            (-0.4937, 0.0),
+            (-0.4163, 0.0),
+            (-0.455, -0.084),
+        )
+        inputs.count(t, replace(observed(t), packed=packed))
     with pytest.raises(ValueError, match="vacant"):
         inputs.stock(1.13, "ready")
+
+
+def test_six_loads_seat_the_far_column_before_closing_the_front() -> None:
+    inputs = PackingFeedback(SITE)
+    # The closest loose bottle alternates between the right and left wrists.
+    loose = tuple((x, y) for x in (-0.40, -0.50, -0.60) for y in (0.25, -0.25))
+    packed: list[tuple[float, float]] = []
+    order = (
+        (-0.0387, 0.084),
+        (-0.0387, -0.084),
+        (-0.0387, 0.0),
+        (0.0387, -0.084),
+        (0.0387, 0.084),
+        (0.0387, 0.0),
+    )
+    for i, (x, y) in enumerate(order):
+        for t, step in ((i + 1.0, -1), (i + 1.12, 1)):
+            inputs.count(
+                t, replace(observed(t), packed=tuple(packed[::step]), loose=loose[i:][::step])
+            )
+        stock = inputs.stock(i + 1.13, "ready")
+        assert stock.bottle == pytest.approx((*loose[i], 0.75))
+        assert stock.pocket == pytest.approx((x, y, 0.007))
+        packed.append((-0.455 + x, y))
+
+
+@pytest.mark.parametrize("x", (-0.0387, 0.0387))
+@pytest.mark.parametrize("y", (-0.084, 0.0, 0.084))
+@pytest.mark.parametrize("side", (-1, 1))
+def test_last_bottle_uses_the_actual_empty_cell_in_the_measured_rim(
+    x: float, y: float, side: int
+) -> None:
+    inputs = PackingFeedback(SITE)
+    turn = Rotation.from_euler("z", 0.14)
+    packed = []
+    for dx in (-0.0387, 0.0387):
+        for dy in (-0.084, 0.0, 0.084):
+            if (dx, dy) != (x, y):
+                # A seat shifted 15 mm towards the opening may be close
+                # to the biased wrist reference but is clear of the pocket.
+                settle = side * -0.015 if dy == y else 0.0
+                point = turn.apply([dx + settle, dy, 0.0])
+                packed.append((-0.455 + point[0], point[1]))
+    for t in (1.0, 1.12):
+        view = observed(t)
+        frame = view.container.to_matrix()
+        frame[:3, :3] = turn.as_matrix() @ frame[:3, :3]
+        rim = Transform.from_matrix(frame, frame_id="survey", child_frame_id="bin", ts=t)
+        inputs.count(
+            t, replace(view, container=rim, packed=tuple(packed), loose=((-0.40, side * 0.25),))
+        )
+    stock = inputs.stock(1.13, "ready")
+    assert stock.pocket == pytest.approx((x, y, 0.007))
+    bias_x, bias_y = (0.0137, 0.004) if side > 0 else (-0.0237, 0.008)
+    assert stock.insertion == pytest.approx(
+        stock.tote + turn.apply([x + bias_x, y + bias_y, 0.007])
+    )
 
 
 def test_grip_needs_fresh_independent_shafts_and_closing_force() -> None:
@@ -1489,3 +1554,59 @@ def test_rotated_delivery_can_fit_the_worktop() -> None:
         feedback.count(stamp, replace(view, container=container))
     stock = feedback.stock(10.13, "delivered", nearest_landing=True)
     assert stock.yaw_rad == pytest.approx(0.18)
+
+
+@pytest.mark.parametrize("yaw", [0.0, -0.18, 0.21])
+def test_lowering_opens_each_jaw_for_its_observed_error_at_the_lip(yaw: float) -> None:
+    policy = POLICY.model_copy(update={"rim_opening": 0.23})
+    feedback = PackingFeedback(SITE)
+    owner = PackingActions(policy, "1" * 64, feedback)
+    turn = Rotation.from_euler("z", yaw)
+    for t in (10.0, 10.12):
+        view = observed(t, full=True)
+        matrix = view.container.to_matrix()
+        matrix[:3, :3] = turn.as_matrix() @ matrix[:3, :3]
+        container = Transform.from_matrix(matrix, frame_id="survey", child_frame_id="bin", ts=t)
+        feedback.count(t, replace(view, container=container))
+    program = owner.prepare(DELIVER, 10.14, standing())
+    assert isinstance(program, PackingProgram)
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "tote_lower")
+    assert program.stock is not None
+    measured = SITE.frame.task(standing())
+    for i, side in enumerate((-1, 1)):
+        measured.positions[4 + i] = program.stock.tote + turn.apply(
+            [0.0, side * (SITE.tote_m[0] / 2 - 0.017 / 2), SITE.tote_m[2] + 0.154]
+        )
+        measured.orientations[4 + i] = (turn * Rotation.from_euler("y", 90, degrees=True)).as_quat(
+            scalar_first=True
+        )
+    program.correct(10.2, SITE.frame.odom(measured))
+    assert program.openings == pytest.approx((0.23, 0.23))
+    measured.positions[4] += turn.apply([0.0, 0.016, 0.0])
+    program.correct(10.22, SITE.frame.odom(measured))
+    left, right = program.openings
+    assert left == pytest.approx(0.4546, abs=0.001)
+    assert right == pytest.approx(0.23)
+    # Odom is a half turn from the survey. Only the displaced wrist moves.
+    expected = turn.apply([[0, 0.016, 0], [0, 0, 0]])
+    np.testing.assert_allclose(program.rim_offset, expected, atol=1e-8)
+    program.index += 1
+    assert program.openings == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_direct_reach_from_parked_wrists_retains_raise_for_low_hands(side: int) -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, replace(observed(t), loose=((-0.41, side * 0.25),)))
+    actions = PackingActions(POLICY, "1" * 64, inputs)
+    pose = _approaching(0, 0.045, 0)
+    pose.positions[4:6, 1] = (0.293, -0.293)
+    pose.positions[4:6, 0] = 0.202
+    high = actions.prepare(LOAD, 10.13, pose)
+    assert isinstance(high, PackingProgram)
+    assert high.stages[0].name == "over"
+    pose.positions[4, 2] = SITE.source.height
+    low = actions.prepare(LOAD, 10.13, pose)
+    assert isinstance(low, PackingProgram)
+    assert low.stages[0].name == "raise"

@@ -201,8 +201,10 @@ def test_live_depth_matches_exposure_pose_in_millimetres(
     assert depth[243, 431] == 892
 
 
+@pytest.mark.parametrize("hand", [0, 1])
+@pytest.mark.parametrize("wrist_led", [False, True])
 def test_wrist_rgb_guides_pick_and_place_in_worker(
-    tmp_path: Path, mocker: MockerFixture, mount: Registration
+    tmp_path: Path, mocker: MockerFixture, mount: Registration, hand: int, wrist_led: bool
 ) -> None:
     head, eye = tmp_path / "adaptive.onnx", tmp_path / "wrist.onnx"
     head.write_bytes(b"head")
@@ -215,7 +217,9 @@ def test_wrist_rgb_guides_pick_and_place_in_worker(
     replies: Queue[PickupResponse] = Queue()
     poses = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
     goal = SparseReference("five_point", poses.positions[None], poses.orientations[None])
-    pick = PickupRequest("first", 1.0, 0.9, 4.5, 0.1, False, poses, goal, 0.8)
+    pick = PickupRequest(
+        "first", 1.0, 0.9, 4.5, 0.1, False, poses, goal, 0.8, hand=hand, wrist_led=wrist_led
+    )
     lens = CameraIntrinsics(width=640, height=480, fx=415.69, fy=415.69, cx=320, cy=240)
     try:
         for port in (
@@ -239,23 +243,31 @@ def test_wrist_rgb_guides_pick_and_place_in_worker(
         bgr = np.full((480, 640, 3), [7, 33, 122], dtype=np.uint8)
 
         def wrist_frame(stamp: float, count: int) -> None:
-            module.left_wrist_image.transport.publish(
-                Image.from_numpy(bgr, ImageFormat.BGR, "left_wrist", stamp)
-            )
+            view = module.right_wrist_image if hand else module.left_wrist_image
+            frame = "right_wrist" if hand else "left_wrist"
+            view.transport.publish(Image.from_numpy(bgr, ImageFormat.BGR, frame, stamp))
             wait_until(lambda: module.pickup_status()["wrist_frames"] == count, timeout=2)
 
         wrist_frame(1.0, 1)
         module.pickup_request.transport.publish(pick)
         reach = replies.get(timeout=2)
-        assert reach.xy[1] > 0 and reach.rate == 0.6 and reach.opening == 0.8
+        assert reach.xy[1] > 0
+        if wrist_led:
+            assert reach.rate == 1 and reach.opening == pick.aperture
+        else:
+            assert reach.rate == 0.6 and reach.opening == 0.8
         pixels = wrist_session.run.call_args.args[1]["rgb"]
         assert pixels.shape == (1, 60, 80, 3)
         np.testing.assert_array_equal(pixels[0, 0, 0], [122, 33, 7])
         wrist_frame(2.0, 2)
-        place = replace(pick, placing=True, execution_id="first-set")
+        pocket = (0.166, -0.02) if wrist_led else None
+        place = replace(pick, placing=True, execution_id="first-set", pocket_xy_m=pocket)
         module.pickup_request.transport.publish(place)
         correction = replies.get(timeout=2)
         assert correction.xy[1] < 0 and correction.opening == pick.aperture
+        if wrist_led:
+            # At zero yaw the pad and bottle center are at +154 mm and +166 mm.
+            np.testing.assert_allclose(correction.xy, (0, -0.0099), atol=1e-8)
         module.pickup_request.transport.publish(place)
         wait_until(lambda: module.pickup_status()["pickup_requests"] == 3, timeout=2)
         assert replies.empty()
