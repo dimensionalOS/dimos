@@ -71,7 +71,7 @@ def test_start_attaches_a_recorder_to_the_running_instance(
     file_name = arguments.pop("file_name")
     assert file_name.startswith("memory-") and file_name.endswith(".mcap")
     assert arguments == {"topics": "odom"}
-    assert [r.path for r in rust_cli_recorder.run_recorders(running)] == [file_name]
+    assert [recorder.path for recorder in rust_cli_recorder.run_recorders(running)] == [file_name]
 
 
 def test_a_second_start_in_the_same_second_writes_its_own_file(

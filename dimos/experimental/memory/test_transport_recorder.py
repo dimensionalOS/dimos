@@ -155,7 +155,7 @@ def test_finishes_the_file_when_the_watched_process_is_killed(
         frame_id="camera",
         ts=1_800_000_000.25,
     )
-    odometry = [Odometry(ts=1_800_000_001.0 + i, frame_id="world") for i in range(3)]
+    odometry = [Odometry(ts=1_800_000_001.0 + second, frame_id="world") for second in range(3)]
     tf = TFMessage(
         Transform(
             translation=Vector3(1.0, 2.0, 3.0),

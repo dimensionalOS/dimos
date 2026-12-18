@@ -553,8 +553,8 @@ fn lcm_message_name(key: &str) -> Option<&str> {
         word.chars()
             .all(|character| character.is_ascii_alphanumeric() || character == '_')
     };
-    let named = package.starts_with(|c: char| c.is_ascii_lowercase())
-        && message.starts_with(|c: char| c.is_ascii_uppercase())
+    let named = package.starts_with(|character: char| character.is_ascii_lowercase())
+        && message.starts_with(|character: char| character.is_ascii_uppercase())
         && is_word(package)
         && is_word(message);
     named.then_some(name)

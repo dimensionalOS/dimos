@@ -20,7 +20,9 @@ use std::process::Command;
 
 #[test]
 fn zenoh_is_built_without_transport_compression() {
-    let metadata = Command::new(env!("CARGO"))
+    // Read at run time: a build without cargo, as nix's is, compiles this and skips it.
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let metadata = Command::new(cargo)
         .args([
             "metadata",
             "--format-version",
