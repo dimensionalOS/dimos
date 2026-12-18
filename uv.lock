@@ -2736,9 +2736,12 @@ webrtc = [
     { name = "av" },
 ]
 yolo = [
+    { name = "chromadb" },
     { name = "clip-anytorch" },
+    { name = "dimos-models" },
     { name = "lap" },
     { name = "setuptools" },
+    { name = "tokenizers" },
     { name = "ultralytics" },
 ]
 
@@ -2941,6 +2944,7 @@ requires-dist = [
     { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "oak", "scene", "unitree", "webrtc"], marker = "extra == 'all'" },
     { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'" },
     { name = "dimos", extras = ["control"], marker = "extra == 'planning'" },
+    { name = "dimos", extras = ["perception"], marker = "extra == 'yolo'" },
     { name = "dimos", extras = ["perception", "visualization"], marker = "extra == 'base'" },
     { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
     { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
