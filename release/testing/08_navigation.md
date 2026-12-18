@@ -81,7 +81,7 @@ Needs Linux x86_64 with an NVIDIA driver that provides EGL, and nix with flakes.
 
 ```bash
 # One-time build, 5 to 10 minutes and about 3.5 GB.
-(cd dimos/simulation/habitat/nix && nix develop path:. -c ./install.sh)
+(cd packages/dimos-simulation/python/dimos/simulation/habitat/nix && nix develop path:. -c ./install.sh)
 uv run dimos run habitat-nav
 ```
 

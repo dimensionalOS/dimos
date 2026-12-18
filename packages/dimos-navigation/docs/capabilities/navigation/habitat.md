@@ -39,14 +39,15 @@ Layered so a failure can be bisected by dropping a level:
 
 habitat-sim only ships python 3.9 builds, so it cannot share the dimos interpreter. `HabitatConnection` is a [native module](/packages/dimos-core/docs/usage/native_modules.md): the simulator runs as a subprocess and speaks dimos over zenoh through the message classes of `dimos/msgs/raw`, generated from `packages/dimos-core/msgs` and loaded without importing dimos. Nothing on that side imports dimos, and a test enforces it.
 
-`dimos/simulation/habitat/nix/install.sh` provisions the module. It is **not** a
+`packages/dimos-simulation/python/dimos/simulation/habitat/nix/install.sh` provisions the
+module. It is **not** a
 `build_command`: habitat is the one native module `NativeModule` will not build for
 you, because habitat-sim is conda-only, the install pulls a multi-gigabyte HM3D scene,
 and headless rendering needs the host's own EGL driver -- so the module's flake offers
 a devShell and no package, and its `build_command` is `None`. Run it once by hand:
 
 ```bash
-cd dimos/simulation/habitat/nix && nix develop path:. -c ./install.sh
+cd packages/dimos-simulation/python/dimos/simulation/habitat/nix && nix develop path:. -c ./install.sh
 ```
 
 It creates the conda env, installs the message and transport packages, downloads the
@@ -70,7 +71,7 @@ target/habitat/env/bin/python -m habitat_sim.utils.datasets_download \
 ```
 
 The downloader exposes HSSD under `target/habitat/data/scene_datasets/hssd-hab/`.
-Import `HSSD_DATASET_CONFIG` from [`dimos/simulation/habitat/constants.py`](/dimos/simulation/habitat/constants.py#L32)
+Import `HSSD_DATASET_CONFIG` from [`dimos/simulation/habitat/constants.py`](/packages/dimos-simulation/python/dimos/simulation/habitat/constants.py#L32)
 and pass `str(HSSD_DATASET_CONFIG)` as `scene_dataset_config` in connections and eval suites.
 The same module defines `HABITAT_ROOT`, `HABITAT_DATA_DIR`, and `HM3D_EXAMPLE_DATASET_CONFIG`.
 HSSD includes the scene configurations and their referenced stage and object assets.
