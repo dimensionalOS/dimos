@@ -326,9 +326,13 @@ def test_a_checkout_of_packages_has_its_annotations_in_the_application(tmp_path:
         gateway_dir = tmp_path / folder / "experimental" / "gateway"
         gateway_dir.mkdir(parents=True)
         (gateway_dir / "annotations.yaml").write_text(
-            f"robots:\n  types: {{}}\n  robots:\n    {robot}: {{name: A robot, blueprints: {{}}}}\n"
+            f"robots:\n  types: {{}}\n  robots:\n    {robot}: {{name: A robot, blueprints: {{walk: {{}}}}}}\n"
         )
-    assert list(catalog.notes_for(tmp_path, [])["robots"]) == ["new"]
+    assert list(catalog.notes_for(tmp_path, ["walk"])["robots"]) == ["new"]
+    # a scan gives a blueprint the robot that the same file gives it
+    scanner = discovery.Scanner(tmp_path, discovery.Jobs(), ["false"])
+    scanner.blueprints = {"walk": {"name": "walk", "ref": "dimos.a.b:walk"}}
+    assert scanner.finish()["walk"]["robot"] == "new"
 
 
 def test_this_checkout_names_the_extra_that_has_a_missing_library() -> None:
@@ -339,9 +343,8 @@ def test_this_checkout_names_the_extra_that_has_a_missing_library() -> None:
     assert providers("bosdyn") == ["spot"]
     # a requirement of the application, and a package of the checkout: a plain sync has both
     assert providers("transformers") == [] and providers("dimos-models") == []
-    assert discovery.install_command(DIMOS_PROJECT_ROOT, ["spot"], "uv")[-4:] == [
-        *("--package", "app", "--extra", "spot")
-    ]
+    (command,) = discovery.install_commands(DIMOS_PROJECT_ROOT, ["spot"], "uv")
+    assert command[-4:] == ["--package", "app", "--extra", "spot"]
 
 
 def test_a_blueprint_has_the_abilities_of_the_modules_it_runs() -> None:
@@ -462,13 +465,18 @@ from importlib.metadata import distributions
 import pkgutil
 
 import experimental.gateway
-from experimental.gateway import launches
+from experimental.gateway import launches, uploads
 
 for module in pkgutil.walk_packages(experimental.gateway.__path__, "experimental.gateway."):
     if ".tests" not in module.name and not module.name.endswith("__main__"):
         import_module(module.name)
 # what every launch calls
 launches.launch_env_defaults()
+# what every upload calls: it imports the cloud code of the application
+try:
+    uploads.check_path("/no-such-recording.mcap")
+except uploads.ApiError:
+    pass
 print(*sorted(distribution.metadata["Name"].lower() for distribution in distributions()))
 """
 

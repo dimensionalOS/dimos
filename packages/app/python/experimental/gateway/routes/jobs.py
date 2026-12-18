@@ -42,6 +42,9 @@ async def extras(state: GatewayState) -> dict[str, Any]:
 
 @router.post("/extras/install", status_code=202, response_model=responses.JobStarted)
 async def install_extras(state: GatewayState, request: ExtrasInstall) -> dict[str, Any]:
+    if not discovery.is_checkout(state.dimos_dir) and not store.has_python(state.dimos_dir):
+        # the probe and the install would go to the gateway's own environment
+        raise ApiError(409, f"{state.dimos_dir} has no environment (.venv) to install into")
     probed = await state.introspected(["packages"])
     declared = discovery.declared(state.dimos_dir, probed)
     unknown = [name for name in request.extras if name not in declared]
@@ -56,7 +59,7 @@ async def install_extras(state: GatewayState, request: ExtrasInstall) -> dict[st
     if uv is None:
         raise ApiError(500, "uv isn't installed (https://docs.astral.sh/uv/)")
     wanted = list(dict.fromkeys(request.extras))
-    command = discovery.install_command(state.dimos_dir, wanted, uv)
+    commands = discovery.install_commands(state.dimos_dir, wanted, uv)
     env = (
         {"VIRTUAL_ENV": str(store.venv_dir(state.dimos_dir))}
         if discovery.is_checkout(state.dimos_dir)
@@ -67,8 +70,8 @@ async def install_extras(state: GatewayState, request: ExtrasInstall) -> dict[st
         state.cache.forget(state.introspect_key(["packages"]))
 
     title = f"Install extras: {', '.join(wanted)}"
-    job = state.jobs.start(title, "extras", command, state.dimos_dir, env, then)
-    return {"shell": None, "job": job.id, "command": command}
+    job = state.jobs.start(title, "extras", commands, state.dimos_dir, env, then)
+    return {"shell": None, "job": job.id, "command": job.command}
 
 
 def found(state: State, job: str) -> discovery.Job:

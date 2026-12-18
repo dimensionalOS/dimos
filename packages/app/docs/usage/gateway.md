@@ -38,7 +38,7 @@ run, and 409 if a stop or another launch lands during the check; the current run
 
 `GET /extras` lists the optional parts of the checkout, and `POST /extras/install` takes their names. An extra of
 the application has a bare name, such as `cuda`. An extra of a package is named with it, such as
-`dimos-unitree[dds]`. In a checkout the install runs `uv sync --package <package> --extra <name> --inexact`. A
+`dimos-unitree[dds]`. In a checkout the install runs `uv sync --package <package> --extra <name> --inexact`, once for each package. A
 checkout from before the packages has the extras of `dimos`, by their bare names.
 
 ## Routes

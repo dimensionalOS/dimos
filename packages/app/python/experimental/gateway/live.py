@@ -190,6 +190,8 @@ class Live:
         self._app: Any = None
         self._connected_to: str | None = None
         self._lock = threading.Lock()
+        # the RPCs an instance described itself, by instance name, for the run that is connected
+        self._signatures: dict[str, list[Any]] = {}
         # streams with a peek in flight: a repeat peek is dropped instead of taking another worker thread
         self._peeking: set[tuple[str | None, str]] = set()
         self._peeking_lock = threading.Lock()
@@ -200,6 +202,7 @@ class Live:
             if self._app is not None and run != self._connected_to:
                 self._app.stop()
                 self._app = None
+                self._signatures = {}
             if run is None:
                 raise NothingRunningError()
             if self._app is None:
@@ -209,6 +212,26 @@ class Live:
                     raise NothingRunningError() from None
                 self._connected_to = run
             return self._app
+
+    def rpcs(self, instance: Any) -> list[Any]:
+        """The instance's RPCs with their parameters. `list_modules` reads them from the class, and has only the names
+        of a class this environment can't import (a module of a package the gateway runs without): the instance
+        describes those itself."""
+        name = instance.instance_name
+        if name not in self._signatures:
+            if "get_rpc_signatures" not in {rpc.name for rpc in instance.rpcs}:
+                return list(instance.rpcs)  # its dimos is older than that RPC
+            try:
+                module, _ = instance.qualified_path.rsplit(".", 1)
+                importlib.import_module(module)
+                return list(instance.rpcs)
+            except ImportError:
+                pass
+            try:
+                self._signatures[name] = self.app().get_module(name).get_rpc_signatures()
+            except TimeoutError:
+                return list(instance.rpcs)
+        return self._signatures[name]
 
     def modules(self, scanned: dict[str, Any] | None) -> list[dict[str, Any]]:
         """Each instance with its RPCs (doc, params and skill flag as the last scan found them, else params from the instance itself) and streams."""
@@ -251,7 +274,7 @@ class Live:
                     "module": module_id,
                     "doc": known.get(rpc.name, {}).get("doc") or rpc.documentation or "",
                 }
-                for rpc in sorted(instance.rpcs, key=lambda rpc: rpc.name)
+                for rpc in sorted(self.rpcs(instance), key=lambda rpc: rpc.name)
                 if rpc.name in known or rpc.name not in base_rpcs()
             ]
             found.append(
@@ -370,7 +393,12 @@ class Live:
 
     def config(self, module_id: str) -> dict[str, Any]:
         """The instance's config fields (its `get_config` RPC); a secret, or a field JSON can't carry, is readonly."""
-        from experimental.gateway.introspect import field_schema, is_secret_name, secret_annotation
+        from experimental.gateway.introspect import (
+            field_schema,
+            is_secret_name,
+            secret_annotation,
+            secret_value,
+        )
         from experimental.gateway.launches import HIDDEN
 
         module = self.module(None, module_id)
@@ -394,7 +422,8 @@ class Live:
             if field in INFRASTRUCTURE_FIELDS:
                 continue
             kind = fields[field].annotation if field in fields else None
-            if is_secret_name(field) or secret_annotation(kind):
+            # by the value too: the class of a module of another package is not in the gateway's environment
+            if is_secret_name(field) or secret_annotation(kind) or secret_value(value):
                 config[field] = HIDDEN
                 readonly.append(field)
                 continue
@@ -423,6 +452,7 @@ class Live:
         """Restart that one instance (a namespaced robot's, not every copy of its class), with `config` (field ->
         value) merged over its config first, so a changed setting takes effect."""
         self.module(None, module_id)
+        self._signatures = {}  # a reloaded source can change them
         try:
             self.app().restart_instance(
                 module_id.replace(":", "/"), reload_source=reload_source, config=config

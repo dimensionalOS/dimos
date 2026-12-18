@@ -124,7 +124,7 @@ class Scanner:
     def __init__(self, dimos_dir: Path, jobs: Jobs, command: list[str] | None = None) -> None:
         self.dimos_dir = dimos_dir
         self.jobs = jobs
-        self.command = command or child_command(dimos_dir)
+        self.command = command
         # what the running scan found so far; the cache is replaced with it when the scan finishes
         self.blueprints: dict[str, dict[str, Any]] = {}
         self.modules: dict[str, dict[str, Any]] = {}
@@ -142,6 +142,10 @@ class Scanner:
         # one child at a time: a full scan and a single blueprint's share the fields above
         self.lock = asyncio.Lock()
         self.single: set[asyncio.Task[None]] = set()
+
+    def child_command(self) -> list[str]:
+        # found when a scan starts: the checkout may get its environment after the gateway started
+        return self.command or child_command(self.dimos_dir)
 
     def cache(self) -> dict[str, Any] | None:
         """The last finished scan (from disk after a restart), or None if this checkout was never scanned."""
@@ -189,7 +193,9 @@ class Scanner:
         if self.task is None or self.task.done():
             self.item_timeout_s = item_timeout_s
             self.state = "scanning"
-            self.job = self.jobs.add(f"Scan blueprints ({reason})", "scan", [*self.command, "scan"])
+            self.job = self.jobs.add(
+                f"Scan blueprints ({reason})", "scan", [*self.child_command(), "scan"]
+            )
             self.task = asyncio.get_running_loop().create_task(self.scan(self.job))
         assert self.job is not None
         return self.job
@@ -220,7 +226,7 @@ class Scanner:
             assert self.job is not None
             return self.job
         self.item_timeout_s = item_timeout_s
-        job = self.jobs.add(f"Scan {name}", "scan", [*self.command, "scan"])
+        job = self.jobs.add(f"Scan {name}", "scan", [*self.child_command(), "scan"])
         task = asyncio.get_running_loop().create_task(self.scan_one(job, name))
         self.single.add(task)
         task.add_done_callback(self.single.discard)
@@ -331,7 +337,7 @@ class Scanner:
 
     async def child(self, request: dict[str, Any] | None) -> str | None:
         child = await asyncio.create_subprocess_exec(
-            *self.command,
+            *self.child_command(),
             "scan",
             cwd=self.dimos_dir,
             stdin=asyncio.subprocess.PIPE,
@@ -403,7 +409,8 @@ class Scanner:
 
     def finish(self) -> dict[str, dict[str, Any]]:
         """The scan's records by name, in its order, with each one's robot and the extras that would fix it."""
-        notes, providers = annotation_file.load(), providing_extras(self.dimos_dir)
+        notes = annotation_file.load(annotation_file.file_of(self.dimos_dir))
+        providers = providing_extras(self.dimos_dir)
         order = {name: index for index, name in enumerate(self.names["blueprints"])}
         found = sorted(
             self.blueprints.values(), key=lambda record: order.get(record["name"], len(order))
@@ -528,7 +535,12 @@ def extras_status(dimos_dir: Path, probe: dict[str, Any]) -> list[dict[str, Any]
     extras = declared(dimos_dir, probe)
     parsed = {
         name: (
-            [required for required in requirements if applies(required, environment, name)],
+            # the marker of a requirement has the extra without its package
+            [
+                required
+                for required in requirements
+                if applies(required, environment, split_extra(name)[1])
+            ],
             includes,
         )
         for name, (requirements, includes) in parse_extras(extras).items()
@@ -670,28 +682,27 @@ def find_uv() -> str | None:
     )
 
 
-def install_command(dimos_dir: Path, extras: list[str], uv: str) -> list[str]:
+def install_commands(dimos_dir: Path, extras: list[str], uv: str) -> list[list[str]]:
     chosen = [split_extra(extra) for extra in extras]
     if is_checkout(dimos_dir):
-        packages = (
-            dict.fromkeys(package or APPLICATION for package, _ in chosen)
-            if store.is_workspace(dimos_dir)
-            else ()
-        )
-        # uv gives an extra to each of the packages that has one of that name
-        flags = [arg for package in packages for arg in ("--package", package)] + [
-            arg
-            for extra in dict.fromkeys(extra for _, extra in chosen)
-            for arg in ("--extra", extra)
+        sync = [uv, "sync", "--locked", "--inexact", "--no-progress"]
+        if not store.is_workspace(dimos_dir):
+            return [[*sync, *(arg for _, extra in chosen for arg in ("--extra", extra))]]
+        # a sync for each package: one that names two packages gives an extra to both when both have one of that name
+        by_package: dict[str, list[str]] = {}
+        for package, extra in chosen:
+            by_package.setdefault(package or APPLICATION, []).append(extra)
+        return [
+            [*sync, "--package", package, *(arg for extra in found for arg in ("--extra", extra))]
+            for package, found in by_package.items()
         ]
-        return [uv, "sync", "--locked", "--inexact", "--no-progress", *flags]
     version = store.checkout_version(dimos_dir)[1]
     own = [extra for package, extra in chosen if package is None]
     specs = [f"dimos[{','.join(own)}]" + (f"=={version}" if version else "")] if own else []
     specs += [extra for extra in extras if split_extra(extra)[0] is not None]
     python = ["--python", store.python_for(dimos_dir)]
     torch = ["--torch-backend", "cu128" if "cuda" in extras else "cpu"]
-    return [uv, "pip", "install", "--no-progress", *python, *torch, *specs]
+    return [[uv, "pip", "install", "--no-progress", *python, *torch, *specs]]
 
 
 @dataclass
@@ -773,16 +784,22 @@ class Jobs:
         self,
         title: str,
         kind: str,
-        command: list[str],
+        commands: list[list[str]],
         cwd: Path,
         env: dict[str, str],
         then: Callable[[], None],
     ) -> Job:
-        job = self.add(title, kind, command)
+        """Runs the commands in order, up to the first that fails."""
+        shown = [arg for command in commands for arg in ("&&", *command)][1:]
+        job = self.add(title, kind, shown)
 
         async def run() -> None:
+            code = 0
             try:
-                code = await self.step(job, command, cwd, env)
+                for command in commands:
+                    code = await self.step(job, command, cwd, env)
+                    if code != 0:
+                        break
                 job.ok = code == 0
                 if code != 0:
                     job.error = f"{title} failed (exit {code})"

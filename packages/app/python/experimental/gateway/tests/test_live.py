@@ -572,6 +572,44 @@ def test_config_marks_reprd_and_secret_fields_readonly(
     ]
 
 
+def test_config_hides_a_nested_secret_of_a_class_the_gateway_cannot_import(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # x.Speaker is not importable, like a module of a package the gateway runs without: only the value is known
+    values = {"volume": 3, "auth": {"token": "t-1", "region": "eu"}}
+    monkeypatch.setattr(
+        FakeDimos,
+        "get_module",
+        lambda self, name: type("H", (), {"get_config": lambda _s: values})(),
+    )
+    config = client.get("/active/modules/robot0:speaker/config").json()
+    assert config == {"config": {"volume": 3, "auth": "•••"}, "readonly": ["auth"]}
+
+
+def test_a_module_the_gateway_cannot_import_describes_its_own_rpcs(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the coordinator gives the names, and the parameters come from the class when it can be imported
+    names = [RpcInfo("set_light"), RpcInfo("get_rpc_signatures")]
+    level = ParamInfo("level", "int", kind="POSITIONAL_OR_KEYWORD", annotation=int)
+    asked: list[str] = []
+
+    def get_module(self: FakeDimos, name: str) -> Any:
+        asked.append(name)
+        described = [RpcInfo("set_light", params=[level]), RpcInfo("get_rpc_signatures")]
+        return type("H", (), {"get_rpc_signatures": lambda _s: described})()
+
+    go2 = ModuleInfo(
+        "go2", rpcs=names, instance_name="go2", class_name="Go2", qualified_path="absent.Go2"
+    )
+    monkeypatch.setattr(FakeDimos, "list_modules", lambda self: [go2])
+    monkeypatch.setattr(FakeDimos, "get_module", get_module)
+    for _ in range(2):
+        (rpc,) = client.get("/active/modules/go2/rpcs").json()["rpcs"]
+        assert (rpc["name"], [param["name"] for param in rpc["params"]]) == ("set_light", ["level"])
+    assert asked == ["go2"]
+
+
 def _gateway_modules() -> tuple[str, list[str]]:
     app = live.connect_dimos()
     try:

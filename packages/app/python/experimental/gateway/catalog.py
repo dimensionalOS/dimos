@@ -26,10 +26,7 @@ from experimental.gateway.errors import StatusError
 
 def notes_for(dimos_dir: Path, names: list[str]) -> dict[str, Any]:
     """annotations.yaml (the checkout's own when it has one), resolved against `names`."""
-    # where a checkout has its gateway: in the application since the packages were split, in its root before
-    gateway = Path("experimental", "gateway", annotation_file.SOURCE_FILE.name)
-    checkouts = [dimos_dir / "packages" / "app" / "python" / gateway, dimos_dir / gateway]
-    source = next((file for file in checkouts if file.exists()), annotation_file.SOURCE_FILE)
+    source = annotation_file.file_of(dimos_dir)
     notes = annotation_file.resolved(annotation_file.load(source), names)
     notes["abilities"], notes["module_abilities"] = annotation_file.load_abilities(source)
     if not notes["abilities"]:

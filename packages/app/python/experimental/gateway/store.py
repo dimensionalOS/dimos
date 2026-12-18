@@ -85,6 +85,14 @@ def python_for(dimos_dir: Path) -> str:
     return str(python) if python.exists() else sys.executable
 
 
+def has_python(dimos_dir: Path) -> bool:
+    """Whether `python_for` gives the folder's own interpreter. Without an environment in the folder it gives the
+    gateway's, which has the folder's dimos only when the gateway runs from that folder."""
+    return (venv_dir(dimos_dir) / "bin" / "python").exists() or (
+        dimos_dir.resolve() == DIMOS_PROJECT_ROOT.resolve()
+    )
+
+
 def dimos_bin(dimos_dir: Path) -> Path:
     return venv_dir(dimos_dir) / "bin" / "dimos"
 
