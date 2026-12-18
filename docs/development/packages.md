@@ -303,6 +303,11 @@ The application, `packages/app/`, requires every package. It carries the classif
   Runtime, `dds` and `scene` for libraries that lack a wheel on some platform, `spot` for
   the SDK of the Spot, and `yolo`, whose licence is AGPL-3.0. Add one with
   `uv sync --package app --extra cuda --inexact`. The root has no extras.
+- `onnxruntime` and `onnxruntime-gpu` install the same files, and every sync installs the
+  first. Add `cuda` with the command above, after the plain sync, so that the files of the
+  GPU build are the ones left. A later plain `uv sync` removes the GPU build and those
+  files with it. Then `import onnxruntime` fails until the command of the extra runs again,
+  or until `uv sync --reinstall-package onnxruntime` puts the CPU build back.
 - Every member has the same version, and a member that requires another pins it exactly, as
   in `dimos-core==0.1.0`. A test checks both. The root has no version of its own.
 - Only the root `pyproject.toml` configures pytest, mypy, ruff and coverage.

@@ -90,7 +90,9 @@ dependencies = [
 # In a checkout: uv sync --package app --extra <name> --inexact
 [project.optional-dependencies]
 # The two builds of ONNX Runtime install the same files. `cpu` is in every install today
-# (see dimos-perception above), `cuda` puts the GPU build over it.
+# (see dimos-perception above). `cuda` puts the GPU build over it when it is synced after
+# the rest, as the command above does. Back to the CPU build:
+# uv sync --reinstall-package onnxruntime
 cpu = [
     "onnxruntime>=1.21", # >=1.21 for onnxruntime.preload_dlls()
 ]
