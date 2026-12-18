@@ -220,7 +220,7 @@ record instead of formatted output.
 A deployed module can add a name of its own. It gives the dotted path of a helper class
 in its `shell_helper` attribute, and the shell binds the helper and says so in its banner.
 The calibration module adds `cal` this way. See
-[arm calibration](/docs/capabilities/manipulation/arm_calibration.md).
+[arm calibration](/packages/dimos-manipulation/docs/capabilities/manipulation/arm_calibration.md).
 
 Discovery is live, so modules loaded after attachment appear on the next
 `modules()` or `rpcs()` call. Use `app.list_modules()` and `app.list_rpcs()` when

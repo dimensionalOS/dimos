@@ -1,0 +1,88 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dimos-manipulation"
+version = "0.1.0"
+description = "Motion planning, inverse kinematics, grasping and pick and place for DimOS arms"
+readme = "README.md"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+authors = [
+    {name = "Dimensional Team", email = "build@dimensionalOS.com"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
+# dimos-core and dimos-control set the range of a library that they import too. Such a
+# library is named here without one.
+dependencies = [
+    "dimos-control==0.1.0",
+    "dimos-core==0.1.0",
+    "dimos-mapping==0.1.0",
+    "dimos-perception==0.1.0",
+    "attrs>=25.4", # the IK tasks (control/tasks)
+    # The Drake world and its IK. Drake has no wheel for Linux aarch64.
+    "drake==1.45.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version < '3.14'",
+    "drake>=1.47.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version >= '3.14'",
+    "drake>=1.40.0; sys_platform != 'darwin' and platform_machine != 'aarch64'",
+    "numpy",
+    # The markers of dimos-core.
+    "open3d-unofficial-arm; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
+    "open3d; platform_system != 'Linux' or platform_machine != 'aarch64' or python_version >= '3.13'",
+    "opencv-contrib-python",
+    "pin", # Pinocchio
+    "pin-pink>=4.3.0",
+    "pycollada", # trimesh reads the DAE meshes of a robot with it
+    "pydantic",
+    "pyyaml",
+    "qpsolvers[proxqp]>=4.12.0", # the solver of Pink
+    "reactivex",
+    "roboplan==0.8.0",
+    "scipy",
+    "trimesh", # mesh conversion (STL/DAE to OBJ) and the meshes of the Viser panel
+    "typing_extensions",
+    # The Viser panel. Both bring embreex, which has no wheel for Linux aarch64.
+    "viser[urdf]>=1.0.29; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    "yourdfpy; sys_platform != 'linux' or platform_machine != 'aarch64'",
+]
+
+[project.urls]
+Homepage = "https://dimensional.org"
+Documentation = "https://docs.dimensional.org/"
+Repository = "https://github.com/dimensionalOS/dimos"
+Issues = "https://github.com/dimensionalOS/dimos/issues"
+
+[tool.hatch.build.targets.wheel]
+# By file type: a data file that code loads needs its type here. The SVG is the logo of the
+# Viser panel.
+include = ["dimos/**/*.py", "dimos/**/*.svg"]
+exclude = ["**/test_*.py", "**/conftest.py"]
+
+[tool.deptry]
+known_first_party = ["dimos"]
+
+[tool.deptry.per_rule_ignores]
+# deptry takes every dimos.* module for this package. pycollada is loaded by trimesh.
+DEP002 = ["dimos-control", "dimos-core", "dimos-mapping", "dimos-perception", "pycollada"]
+# The test tools of the root project, which the tests run with. Ignore both codes, so that
+# what is installed cannot change the result.
+DEP001 = ["pytest", "pytest_mock"]
+# Three tests use the IPython, the traitlets and the typer of dimos-core.
+DEP003 = ["pytest", "pytest_mock", "IPython", "traitlets", "typer"]
+
+[tool.deptry.package_module_name_map]
+# Keys match dependency spelling, including case, in this deptry release.
+# Explicit mappings also work when an optional dependency is not installed.
+drake = "pydrake"
+open3d-unofficial-arm = "open3d"
+opencv-contrib-python = "cv2"
+pin = "pinocchio"
+pin-pink = "pink"
+pycollada = "collada"
+pyyaml = "yaml"

@@ -488,7 +488,7 @@ connection module.
 Planning-group `base_link`/`tip_link` values define kinematic chains and pose
 target frames. `base_link` is only the robot-scoped link placed by
 `base_pose`; do not use it as a substitute for planning-group chain metadata.
-See [Planning Groups](/docs/capabilities/manipulation/planning_groups.md).
+See [Planning Groups](/packages/dimos-manipulation/docs/capabilities/manipulation/planning_groups.md).
 
 ### 3d. Add Cartesian and teleoperation IK
 
@@ -551,7 +551,7 @@ requests; control IK needs only the controlled joints and target frames. A
 single-hand task requires that hand's primary button. A bimanual task requires
 both buttons, and releasing either clears both controller references.
 
-Before connecting hardware, follow [Pink IK Configuration and Tuning](/docs/capabilities/manipulation/pink_ik_tuning.md)
+Before connecting hardware, follow [Pink IK Configuration and Tuning](/packages/dimos-manipulation/docs/capabilities/manipulation/pink_ik_tuning.md)
 to tune task weights, robot-specific objectives, velocity limits, feedback
 tolerance, and command tracking.
 

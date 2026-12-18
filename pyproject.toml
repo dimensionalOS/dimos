@@ -105,6 +105,7 @@ dependencies = [
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "dimos-hardware==0.1.0",
+    "dimos-manipulation==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-navigation==0.1.0",
     "dimos-orchestration==0.1.0",
@@ -121,14 +122,12 @@ dependencies = [
     "numpy",
     "scipy",
     "pin", # Pinocchio IK library
-    "pin-pink>=4.3.0",
-    "qpsolvers[proxqp]>=4.12.0",
+    "pin-pink", # the teleoperation of the arms and of the G1
     "reactivex",
     "pydantic",
     "packaging",
     "pyyaml", # config.yaml (experimental/gateway/shared_config.py)
     "requests",
-    "attrs>=25.4", # the IK tasks in control/tasks
     "filelock",
     "annotation-protocol>=1.4.0",
     "lazy_loader",
@@ -255,19 +254,13 @@ control = [
     "xacro",
 ]
 
-# Motion planning and its interactive visualization, without perception or agents.
+# The arms. dimos-manipulation brings the planners, and the Viser panel on every platform
+# but Linux aarch64, where embreex has no wheel. The override below takes embreex out, so
+# with this extra a checkout has the panel there too.
 planning = [
     "dimos[control]",
-    "drake==1.45.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version < '3.14'",
-    "drake>=1.47.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version >= '3.14'",
-    "drake>=1.40.0; sys_platform != 'darwin' and platform_machine != 'aarch64'",
-    "roboplan==0.8.0",
-    # Mesh conversion (STL/DAE → OBJ for Drake collision geometry)
-    "trimesh",
-    "pycollada",
     "viser[urdf]>=1.0.29",
     "yourdfpy",
-    "pyyaml>=6.0",
 ]
 
 # Complete manipulation workflow: control, planning, perception, agents, and simulation.
@@ -426,14 +419,9 @@ tests = [
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
     "dimos[apriltag,mapping,drone,cpu,learning]",
-    # RoboPlan 0.7 splits its bindings into packages. The roboplan meta-package
-    # in the manipulation extra includes core, RRT, Cartesian and TOPPRA.
-    # Tests-only installs need core for native point-cloud Narrowphase queries.
-    "roboplan-core==0.8.0",
     "pygame-ce>=2.5.5",
     "python-can>=4",
     "unitree-webrtc-connect>=2.1.2",
-    "viser[urdf]>=1.0.29; sys_platform != 'linux' or platform_machine != 'aarch64'",
     # DDS tests. Not on Linux arm64 or Python 3.14: no wheels there, so it needs CycloneDDS
     # built from source (packages/dimos-core/docs/usage/transports/dds.md).
     "cyclonedds>=11.1.0; python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
@@ -463,7 +451,6 @@ lint = [
     "pytest-mock==3.15.0",
     "python-can>=4",
     "python-socketio>=5.16.1",
-    "roboplan==0.8.0",
     "sounddevice>=0.5.5",
     "trimesh>=4.12",
     "watchdog>=3.0.0",
@@ -546,6 +533,7 @@ dimos-astar = { workspace = true, editable = false }
 dimos-control = { workspace = true }
 dimos-core = { workspace = true }
 dimos-hardware = { workspace = true }
+dimos-manipulation = { workspace = true }
 dimos-mapping = { workspace = true }
 dimos-navigation = { workspace = true }
 dimos-orchestration = { workspace = true }
@@ -721,6 +709,7 @@ mypy_path = [
     "packages/dimos-control/python",
     "packages/dimos-core/python",
     "packages/dimos-hardware/python",
+    "packages/dimos-manipulation/python",
     "packages/dimos-mapping/python",
     "packages/dimos-navigation/python",
     "packages/dimos-orchestration/python",
@@ -892,8 +881,8 @@ ignore = [
     "*/Cargo.lock",
     # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
     "dimos/robot/*/*/assets/*.usda",
-    "dimos/manipulation/manipulation_module.py",
-    "dimos/manipulation/test_roboplan.py",
+    "packages/dimos-manipulation/python/dimos/manipulation/manipulation_module.py",
+    "packages/dimos-manipulation/python/dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",
     "misc/DimSim/src/engine.js",
     # Generated golden vectors (web/shared/fixtures/gen.ts); grows per panel kind.

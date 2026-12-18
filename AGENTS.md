@@ -139,6 +139,7 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     │   └── skills/                  # NavigationSkillContainer, SpeakSkill, etc.
     ├── control/                 # Control loop, its tasks, calibration of arms
     ├── hardware/                # Camera, lidar, IMU and controller drivers
+    ├── manipulation/            # Motion planning, IK, grasping, pick and place
     ├── mapping/                 # Voxel maps, cost maps, SLAM, relocalization
     ├── navigation/              # Path planning, path following, frontier exploration
     ├── orchestration/           # Orchestrator, runs a workflow file
@@ -189,7 +190,7 @@ A new file goes below a folder named after what it defines. `dimos/<name>/` is t
 
 If you are a coding agent working on this dimos codebase, our coding agent focused docs are at `docs/coding-agents/index.md`
 
-Adding a robot arm: follow `docs/capabilities/manipulation/adding_a_custom_arm.md`.
+Adding a robot arm: follow `packages/dimos-manipulation/docs/capabilities/manipulation/adding_a_custom_arm.md`.
 
 ---
 

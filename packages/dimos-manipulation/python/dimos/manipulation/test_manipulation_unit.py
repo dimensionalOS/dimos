@@ -99,7 +99,7 @@ def test_default_backend_requires_roboplan_with_install_hint(mocker, missing) ->
 
     mocker.patch("dimos.manipulation.manipulation_module.import_module", side_effect=import_backend)
 
-    with pytest.raises(ImportError, match="Install the manipulation extra") as error:
+    with pytest.raises(ImportError, match="dimos-manipulation requires roboplan") as error:
         ManipulationModule.check_dependencies()
 
     assert f"Failed to import {missing}: No module named '{missing}'" in str(error.value)
@@ -149,7 +149,7 @@ def test_run_reports_missing_dependency_before_starting(
 ) -> None:
     hint = (
         f"Failed to import roboplan.core: {import_error}. "
-        "Install the manipulation extra before selecting the roboplan backend."
+        "dimos-manipulation requires roboplan: install it again."
     )
     mocker.patch.object(
         RunModuleA, "check_dependencies", side_effect=ManipulationModule.check_dependencies

@@ -265,7 +265,7 @@ class ManipulationModule(Module):
             except ImportError as exc:
                 raise ImportError(
                     f"Failed to import {dependency}: {exc}. "
-                    "Install the manipulation extra before selecting the roboplan backend."
+                    "dimos-manipulation requires roboplan: install it again."
                 ) from exc
 
     def __init__(self, **kwargs: Any) -> None:
