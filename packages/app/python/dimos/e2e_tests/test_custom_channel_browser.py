@@ -25,7 +25,7 @@ the chain), and must render the decoded points: Python @web_encoder -> relay
 Marked web_browser: excluded from the default suite (needs the
 `browser-tests` dependency group, Playwright browsers, and built web dists).
 Locally:
-`uv run --group browser-tests pytest -m web_browser dimos/e2e_tests/test_custom_channel_browser.py`.
+`uv run --group browser-tests pytest -m web_browser packages/app/python/dimos/e2e_tests/test_custom_channel_browser.py`.
 """
 
 from collections.abc import Callable

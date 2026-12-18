@@ -24,7 +24,7 @@ panel once the token is typed, and return to the form on "log out".
 Marked web_browser: excluded from the default suite (needs the
 `browser-tests` dependency group, Playwright browsers, and built web dists).
 Locally:
-`uv run --group browser-tests pytest -m web_browser dimos/e2e_tests/test_relay_auth_browser.py`.
+`uv run --group browser-tests pytest -m web_browser packages/app/python/dimos/e2e_tests/test_relay_auth_browser.py`.
 """
 
 from collections.abc import Iterator

@@ -5,10 +5,10 @@ odometry streaming.
 
 ## Install
 
-Set up dimOS with the [official installer](/docs/installation/index.md) in developer mode, then add the Spot extra to that checkout:
+Set up dimOS with the [official installer](/docs/installation/index.md) in developer mode, then add the `spot` extra of the application to that checkout:
 
 ```bash
-uv sync --extra spot
+uv sync --package app --extra spot --inexact
 ```
 
 ## Connect to Spot
@@ -47,7 +47,8 @@ viewer opens with the fisheye/depth cameras and odometry.
 
 ## Layout
 
-Spot support is experimental and lives in `dimos/experimental/robot/bosdyn/spot/`.
+Spot support is experimental and lives in
+`packages/app/python/dimos/experimental/robot/bosdyn/spot/`.
 
 - `config.py`: constants + pure address/credential helpers (no `bosdyn` import).
 - `effectors/high_level.py`: `SpotHighLevel`, the single Spot module. It handles
