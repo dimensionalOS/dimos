@@ -14,8 +14,10 @@
 
 import math
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.hardware.end_effectors.unitree.dex1 import module as driver
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
@@ -230,3 +232,27 @@ def test_feedback_only_has_no_publisher_even_on_stop(channels, side):
     finally:
         module.stop()
     channels.ChannelPublisher.assert_not_called()
+
+
+def test_calibration_records_only_successful_slewed_shaft_writes(
+    device: Any, mocker: MockerFixture
+) -> None:
+    module, publisher, _, clock = device
+    module.config.record_motor_writes = True
+    mocker.patch.object(module, "_on_loop", side_effect=lambda callback: callback())
+    record = mocker.patch.object(module.motor_write, "publish")
+    reading(module, 1.0)
+    module.write(target(module, 5.4))
+    sent = record.call_args.args[0]
+    assert sent.q == pytest.approx([1.06])
+    assert sent.kp == [5] and sent.kd == pytest.approx([0.05])
+    assert sent.timestamp > 0
+    publisher.Write.return_value = False
+    clock.return_value += 0.01
+    with pytest.raises(RuntimeError, match="write failed"):
+        module.write(target(module, 5.4))
+    record.assert_called_once()
+    publisher.Write.return_value = True
+    module.halt()
+    stopped = record.call_args.args[0]
+    assert stopped.kp == stopped.kd == [0.0]

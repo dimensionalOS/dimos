@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 try:
@@ -77,8 +78,11 @@ class Dex1(Dex1Base):
         message = dds_.MotorCmds_(
             cmds=[dds_.MotorCmd_(mode=1, q=q, dq=0.0, tau=0.0, kp=kp, kd=kd, reserve=[0, 0, 0])]
         )
+        started = time.time() if self.config.record_motor_writes else 0.0
         if not self._publisher.Write(message):
             raise RuntimeError("Dex1 DDS command write failed")
+        if self.config.record_motor_writes:
+            self._record_write(started, q, kp, kd)
 
     @rpc
     def stop(self) -> None:

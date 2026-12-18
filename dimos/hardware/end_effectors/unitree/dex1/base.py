@@ -37,6 +37,7 @@ from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.hardware.end_effectors.unitree.dex1.model import DEX1_MODEL, DEX1_USD, FINGER_NAMES
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import RobotModel, UsdModel
@@ -49,6 +50,7 @@ class Dex1Config(HardwareModuleConfig, ConnectionConfig):
     side: Literal["left", "right"]
     network_interface: str = "eth0"
     feedback_only: bool = False
+    record_motor_writes: bool = False
     domain_id: int = Field(default=0, ge=0)
     joint_commands: dict[str, tuple[Interface, ...]] = {"finger_1": (Interface.POSITION,)}
     calibration: Dex1Calibration = Field(default_factory=Dex1Calibration)
@@ -67,6 +69,7 @@ class Dex1Base(HardwareModule, ConnectionModule):
     gripper_command: In[Float32]
     joint_state: Out[JointState]
     motor_state: Out[JointState]
+    motor_write: Out[MotorCommandArray]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -114,6 +117,14 @@ class Dex1Base(HardwareModule, ConnectionModule):
     @abstractmethod
     def _send(self, q: float, kp: float, kd: float) -> None:
         """Send an output-shaft target and gains; zero gains remove effort."""
+
+    def _record_write(self, stamp: float, q: float, kp: float, kd: float) -> None:
+        """Output-shaft radians after rate limiting. Publish outside the hardware write."""
+        self._on_loop(
+            lambda: self.motor_write.publish(
+                MotorCommandArray(timestamp=stamp, q=[q], kp=[kp], kd=[kd])
+            )
+        )
 
     def halt(self) -> None:
         self._target = None

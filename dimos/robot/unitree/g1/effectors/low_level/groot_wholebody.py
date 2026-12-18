@@ -22,6 +22,7 @@ make_humanoid_joints("g1") (left leg -> right leg -> waist -> left arm -> right 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 import hashlib
 import math
 import threading
@@ -113,6 +114,7 @@ class G1WholeBodyConnectionConfig(ConnectionConfig):
     joint_velocity_limit: float = Field(default=JOINT_VELOCITY_LIMIT, gt=0.0, allow_inf_nan=False)
     network_interface: str = Field(default="")
     release_sport_mode: bool = True
+    record_motor_writes: bool = False
     commissioning: CommissioningMode | None = None
     publish_rate_hz: float = Field(default=500.0, gt=0.0, allow_inf_nan=False)
     # DDS command refresh and feedback decoding have different timing needs.
@@ -152,7 +154,7 @@ class G1LowStateSnapshot:
 
 @dataclass(frozen=True)
 class G1MotorWrite:
-    """First successful DDS write per PD command, joined by source stamp and SHA-256.
+    """First successful driver publication per PD command, joined by source stamp and SHA-256.
 
     Times are host Unix seconds. The SDK return is not a motor acknowledgement.
     """
@@ -162,6 +164,30 @@ class G1MotorWrite:
     received_ts: float
     write_start_ts: float
     write_end_ts: float
+    # The driver scales stiffness and feedforward during the first hardware ramp.
+    kp_tau_scale: float = 1.0
+    boundary: str = "dds"
+
+    @classmethod
+    def from_command(
+        cls,
+        command: MotorCommandArray,
+        received: float,
+        started: float,
+        finished: float,
+        *,
+        scale: float = 1.0,
+        boundary: str = "dds",
+    ) -> G1MotorWrite:
+        return cls(
+            command.timestamp,
+            hashlib.sha256(command.lcm_encode()).hexdigest(),
+            received,
+            started,
+            finished,
+            scale,
+            boundary,
+        )
 
 
 class G1WholeBodyConnection(ConnectionModule):
@@ -207,7 +233,6 @@ class G1WholeBodyConnection(ConnectionModule):
         self._targets: tuple[float, ...] | None = None
         self._pd_values: tuple[tuple[float, float, float, float], ...] | None = None
         self._encoded_targets: tuple[float, ...] | None = None
-        self._delivery: tuple[MotorCommandArray, float] | None = None
         self._first_write: tuple[MotorCommandArray, float] | None = None
         self._unique_writes = 0
         self._max_write_age = 0.0
@@ -250,15 +275,13 @@ class G1WholeBodyConnection(ConnectionModule):
             )
         )
 
-    def _measure_delivery(self, command: MotorCommandArray) -> None:
+    def _measure_delivery(self, command: MotorCommandArray) -> float:
         # Receipt is independent of the recorder and of the 500 Hz DDS refresh.
         # Never update command ownership or the watchdog from these counters.
         received = time.monotonic()
         wall_time = time.time()
         age = wall_time - command.timestamp
         with self._dds_lock:
-            if self.config.commissioning == "operator":
-                self._delivery = command, wall_time
             if self._deliveries:
                 gap = received - self._last_delivery
                 self._max_source_gap = max(
@@ -276,6 +299,8 @@ class G1WholeBodyConnection(ConnectionModule):
             if not 0 <= age <= 0.04:
                 self._invalid_deliveries += 1
 
+        return wall_time
+
     def _on_motor_preview(self, command: MotorCommandArray) -> None:
         """Exercise the same decoder and joint limits without a DDS writer or grant."""
         if self.config.commissioning != "shadow":
@@ -288,7 +313,7 @@ class G1WholeBodyConnection(ConnectionModule):
     def _on_motor_command(self, command: MotorCommandArray) -> None:
         if self.config.commissioning == "shadow":
             return
-        self._measure_delivery(command)
+        received = self._measure_delivery(command)
         if self.config.commissioning == "supported_stand":
             # A queued or replayed packet cannot claim the initial grant,
             # or keep a previously accepted posture alive indefinitely.
@@ -306,7 +331,11 @@ class G1WholeBodyConnection(ConnectionModule):
                     )
                     return
                 self._stand_command_stamp = command.timestamp
-        self.command(motor_command_to_values(command, G1_JOINT_NAMES))
+        values = motor_command_to_values(command, G1_JOINT_NAMES)
+        if self.config.record_motor_writes or self.config.commissioning == "operator":
+            self._dispatch_command(values, partial(self.write, receipt=(command, received)))
+        else:
+            self.command(values)
 
     def connect(self) -> None:
         if self._fault_reason is not None:
@@ -314,7 +343,6 @@ class G1WholeBodyConnection(ConnectionModule):
         self._stop_event.clear()
         self._encoded_targets = None
         self._first_write = None
-        self._delivery = None
         self._state_received_at = float("-inf")
         self._mode_machine_verified = False
         self._reported_mode_machine = None
@@ -650,7 +678,9 @@ class G1WholeBodyConnection(ConnectionModule):
             logger.info("Soft-start complete - full commanded stiffness")
         return scale
 
-    def write(self, values: dict[str, float]) -> None:
+    def write(
+        self, values: dict[str, float], *, receipt: tuple[MotorCommandArray, float] | None = None
+    ) -> None:
         if self.config.commissioning == "shadow":
             raise G1ControlError("Shadow mode has no G1 command writer")
         keys = [f"{name}/position" for name in G1_JOINT_NAMES]
@@ -706,10 +736,7 @@ class G1WholeBodyConnection(ConnectionModule):
             self._targets = targets
             self._pd_values = pd_values
             self._command_received_at = time.monotonic()
-            if self.config.commissioning == "operator":
-                # Operator mode has one serial PD subscription and no position
-                # subscription. Bind its receipt to this accepted target only.
-                self._first_write, self._delivery = self._delivery, None
+            self._first_write = receipt
             if self.config.commissioning == "supported_stand" and self._command_thread is not None:
                 self._pending_stamp = self._stand_command_stamp
         # Never drive the SDK from the incoming message handler in addition
@@ -773,21 +800,12 @@ class G1WholeBodyConnection(ConnectionModule):
                 self._max_write_age = max(self._max_write_age, finished - receipt[0].timestamp)
         if receipt is not None:
             # Hashing and recording stay off the writer thread.
-            self._on_loop(lambda: self._record_write(receipt, started, finished))
-
-    def _record_write(
-        self, receipt: tuple[MotorCommandArray, float], started: float, finished: float
-    ) -> None:
-        command, received = receipt
-        self.motor_write.publish(
-            G1MotorWrite(
-                command.timestamp,
-                hashlib.sha256(command.lcm_encode()).hexdigest(),
-                received,
-                started,
-                finished,
+            command, received = receipt
+            self._on_loop(
+                lambda: self.motor_write.publish(
+                    G1MotorWrite.from_command(command, received, started, finished, scale=scale)
+                )
             )
-        )
 
     def _check_deadlines_locked(self, now: float) -> bool:
         if self._targets is not None and self._fault_reason is None:

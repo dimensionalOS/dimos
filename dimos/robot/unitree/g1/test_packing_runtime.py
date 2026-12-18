@@ -934,3 +934,44 @@ def test_final_view_keeps_both_hands_clear_of_the_landing(heading: float) -> Non
     np.testing.assert_allclose(
         (turn.inv() * chest).as_euler("xyz", degrees=True), [0, 6, 0], atol=1e-5
     )
+
+
+@pytest.mark.parametrize("backend", ["real", "mujoco"])
+@pytest.mark.parametrize("recording", ["off", "on", "calibration"])
+def test_sonic_calibration_observes_each_driver_only_when_requested(
+    backend: str, recording: str
+) -> None:
+    choices = {
+        "backend": backend,
+        "policy": "sonic",
+        "manipulation": "bottle",
+        "recording": recording,
+    }
+    if backend == "mujoco":
+        choices["scene"] = "packing"
+    bp = unitree_g1_sonic_wbc.solidify(choices=choices)
+    atoms = {a.name: a for a in bp.blueprints}
+    drivers = [
+        a
+        for a in atoms.values()
+        if "record_motor_writes" in a.kwargs and not a.name.endswith("g1sonicrecorder")
+    ]
+    enabled = recording == "calibration"
+    assert len(drivers) == 3
+    assert all(a.kwargs["record_motor_writes"] is enabled for a in drivers)
+    prefix = "main/" if backend == "mujoco" else ""
+    if not enabled:
+        return
+    recorder = atoms[prefix + "g1sonicrecorder"]
+    assert recorder.module.dedicated_worker
+    assert recorder.kwargs["record_hand_writes"] and recorder.kwargs["record_workspace_images"]
+    inline = set(recorder.kwargs["inline_streams"])
+    assert {"motor_command", "motor_write", "policy_command_record", "joint_state", "imu"} <= inline
+    for driver in drivers:
+        side = driver.kwargs.get("side")
+        port = f"{side}_motor_write" if side else "motor_write"
+        assert bp.remapping_map.get(
+            (driver.name, "motor_write"), "motor_write"
+        ) == bp.remapping_map.get((recorder.name, port), port)
+        if side:
+            assert {port, f"{side}_motor_state", f"{side}_dex1_position_command"} <= inline

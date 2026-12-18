@@ -17,6 +17,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import suppress
+import time
 from typing import Any, ClassVar, Self
 
 from pydantic import Field, model_validator
@@ -123,6 +124,7 @@ class Dex1Sim(Dex1Base):
         calibration = self.config.calibration
         # Work conservation: one motor drives two opposed fingers.
         scale = 2 * calibration.meters_per_radian**2
+        stamp = time.time() if self.config.record_motor_writes else 0.0
         self.actions.publish(
             self._world.action(
                 JointTargets(
@@ -136,3 +138,5 @@ class Dex1Sim(Dex1Base):
                 ),
             )
         )
+        if self.config.record_motor_writes:
+            self._record_write(stamp, q, kp, kd)

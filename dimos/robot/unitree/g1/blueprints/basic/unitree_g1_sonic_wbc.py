@@ -18,6 +18,7 @@ The same composition supports SONIC (default), Humanoid-GPT and Holosoma.
 Use holosoma_global_superodom with onboard lidar and holosoma_global_mocap
 with a surveyed camera. Both hardware trackers default to shadow.
 
+Select recording=calibration on SONIC to retain driver writes and lossless wrist images.
 Select manipulation=bottle for pick and place, or manipulation=full for
 the surveyed delivery skills. Hardware defaults to driving, the scene to the full routine.
 
@@ -130,6 +131,7 @@ from dimos.utils.generic import high_rate_worker_gc
 
 class G1SonicRecorderConfig(RecorderConfig):
     record_motor_writes: bool = False
+    record_hand_writes: bool = False
     record_kitchen_actions: bool = False
     record_workspace: bool = False
     # Lossless workspace depth is for short calibration or failure replays.
@@ -179,6 +181,8 @@ class G1SonicRecorder(Recorder):
     right_gripper_command: In[Float32]
     left_dex1_position_command: In[JointState]
     right_dex1_position_command: In[JointState]
+    left_motor_write: In[MotorCommandArray]
+    right_motor_write: In[MotorCommandArray]
     left_motor_state: In[JointState]
     right_motor_state: In[JointState]
     left_joint_state: In[JointState]
@@ -198,6 +202,9 @@ class G1SonicRecorder(Recorder):
         ports = super()._data_ports()
         if not self.config.record_motor_writes:
             ports.pop("motor_write", None)
+        if not self.config.record_hand_writes:
+            ports.pop("left_motor_write")
+            ports.pop("right_motor_write")
         if not self.config.record_lidar_inputs:
             ports.pop("lidar", None)
             ports.pop("lidar_imu", None)
@@ -215,7 +222,7 @@ class G1SonicRecorder(Recorder):
         return ports
 
     def _resolve_ts(self, name: str, msg: Any) -> float:
-        if name == "motor_command":
+        if isinstance(msg, MotorCommandArray):
             return float(msg.timestamp)
         if name == "status":
             return EpisodeStatus.from_json(msg.data).ts
@@ -428,45 +435,53 @@ def _robot(
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     coordinated_hands = holosoma or packing
-    hands = []
+
+    def hand_devices(calibration: bool) -> list[Blueprint]:
+        hands = []
+        for side in ("left", "right"):
+            mount = getattr(body.mounts, f"{side}_hand")
+            hands.append(
+                on_mount(
+                    hand.blueprint(
+                        side=side,
+                        record_motor_writes=calibration,
+                        source=f"{side}_dex1",
+                        attached_to=mount.name,
+                        feedback_only=commissioning in ("shadow", "supported_stand"),
+                    ).remappings(
+                        [
+                            (
+                                hand,
+                                "gripper_command",
+                                f"{side}_unused_direct_gripper_command"
+                                if coordinated_hands
+                                else f"{side}_gripper_command",
+                            ),
+                            *(
+                                [(hand, "position_command", f"{side}_dex1_position_command")]
+                                if coordinated_hands
+                                else []
+                            ),
+                            (hand, "motor_write", f"{side}_motor_write"),
+                            (hand, "motor_state", f"{side}_motor_state"),
+                            (hand, "joint_state", f"{side}_joint_state"),
+                        ]
+                    ),
+                    mount,
+                    shared={
+                        f"{side}_dex1_position_command"
+                        if coordinated_hands
+                        else f"{side}_gripper_command",
+                        f"{side}_motor_state",
+                        f"{side}_motor_write",
+                        f"{side}_joint_state",
+                    },
+                )
+            )
+        return hands
+
     hand_declarations = []
     for side in ("left", "right"):
-        mount = getattr(body.mounts, f"{side}_hand")
-        hands.append(
-            on_mount(
-                hand.blueprint(
-                    side=side,
-                    source=f"{side}_dex1",
-                    attached_to=mount.name,
-                    feedback_only=commissioning in ("shadow", "supported_stand"),
-                ).remappings(
-                    [
-                        (
-                            hand,
-                            "gripper_command",
-                            f"{side}_unused_direct_gripper_command"
-                            if coordinated_hands
-                            else f"{side}_gripper_command",
-                        ),
-                        *(
-                            [(hand, "position_command", f"{side}_dex1_position_command")]
-                            if coordinated_hands
-                            else []
-                        ),
-                        (hand, "motor_state", f"{side}_motor_state"),
-                        (hand, "joint_state", f"{side}_joint_state"),
-                    ]
-                ),
-                mount,
-                shared={
-                    f"{side}_dex1_position_command"
-                    if coordinated_hands
-                    else f"{side}_gripper_command",
-                    f"{side}_motor_state",
-                    f"{side}_joint_state",
-                },
-            )
-        )
         if coordinated_hands:
             declared_hand = Dex1Config(side=side, source=f"{side}_dex1")
             hand_declarations.append(
@@ -534,15 +549,36 @@ def _robot(
 
     onboard_drive = commissioning == "operator" or (packing and not simulation)
 
-    def recording(source: Localization) -> MetaBlueprint:
+    def recording(source: Localization, *, calibration: bool = False) -> MetaBlueprint:
         workspace = source in ("workspace", "premap", "packing")
         # In onboard mode the primary RGB and intrinsics are already recorded.
         # Save head depth on the same optional metric depth stream as the rig.
         remaps = [(G1SonicRecorder, "lidar_imu", "lidar/imu")]
-        inline = ["motor_command", "policy_command_record"] if packing or onboard_drive else []
+        inline = (
+            ["motor_command", "policy_command_record"]
+            if packing or onboard_drive or calibration
+            else []
+        )
         if onboard_drive:
             inline.extend(("odom", "cmd_vel"))
         remaps.extend((G1SonicRecorder, port, f"recording/{port}") for port in inline)
+        if calibration:
+            inline.extend(["motor_write", "joint_state", "imu"])
+            for side in ("left", "right"):
+                inline.extend(
+                    [
+                        f"{side}_motor_write",
+                        f"{side}_motor_state",
+                        f"{side}_joint_state",
+                        f"{side}_dex1_position_command"
+                        if coordinated_hands
+                        else f"{side}_gripper_command",
+                    ]
+                )
+        elif commissioning == "operator":
+            inline.append("motor_write")
+        if onboard_drive and not calibration:
+            inline.extend(["joint_state", "imu"])
         if source in ("premap", "packing"):
             remaps.append((G1SonicRecorder, "workspace_depth", "depth_image"))
         return autoconnect(
@@ -555,10 +591,10 @@ def _robot(
             ),
             G1SonicRecorder.blueprint(
                 record_tf=True,
-                inline_streams=inline
-                + (["motor_write"] if commissioning == "operator" else [])
-                + (["joint_state", "imu"] if onboard_drive else []),
-                record_motor_writes=commissioning == "operator",
+                inline_streams=inline,
+                record_motor_writes=calibration or commissioning == "operator",
+                record_hand_writes=calibration,
+                record_workspace_images=calibration and workspace,
                 record_kitchen_actions=kitchen_actions or packing,
                 record_workspace=workspace,
                 stream_remapping={"object_contacts": "simulator_object_contacts"},
@@ -595,6 +631,8 @@ def _robot(
                     "left_dex1_position_command",
                     "right_dex1_position_command",
                     "teleop_buttons",
+                    "left_motor_write",
+                    "right_motor_write",
                     "left_motor_state",
                     "right_motor_state",
                     "left_joint_state",
@@ -604,6 +642,11 @@ def _robot(
                     "object_contacts",
                 ],
                 stream_codecs={
+                    **(
+                        {"left_wrist_image": "lz4+lcm", "right_wrist_image": "lz4+lcm"}
+                        if calibration
+                        else {}
+                    ),
                     "status": "json",
                     "action_menu": "json",
                     "lidar": "lcm",
@@ -712,37 +755,49 @@ def _robot(
                 "kp": tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
                 "kd": tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
             }
-        body_module = body.blueprint(
-            attached_to=mounted,
-            **(
-                {"torso_marker": PrintedTag(**BODY_TAG.model_dump(), size_m=TAG_SIZE_M)}
-                if simulation and source == "workspace"
-                else {}
-            ),
-            **gains,
-            **({"plant": "model15"} if simulation and (holosoma or switching) else {}),
-            **({"contact_rate_hz": 50.0} if switching else {}),
-            **({"joint_commands": declaration.joint_commands} if not simulation else {}),
-            **(
-                {
-                    "network_interface": "eth0",
-                    "measured_odometry": packing,
-                    # Use the same 100 Hz feedback as the other onboard policies
-                    # (2 samples/control tick, 4/scan). Survey capture needs the
-                    # full 2 ms grid. Both retain the 500 Hz DDS command pump.
-                    "feedback_rate_hz": 500.0 if commissioning and not estimated_root else 100.0,
-                    "release_sport_mode": commissioning in (None, "operator"),
-                    "commissioning": commissioning,
-                }
-                if not simulation
-                else {}
-            ),
-        )
-        odometry = []
-        if workspace:
-            if simulation:
+
+        def devices(calibration: bool = False) -> MetaBlueprint:
+            body_module = body.blueprint(
+                attached_to=mounted,
+                record_motor_writes=calibration,
+                **(
+                    {"torso_marker": PrintedTag(**BODY_TAG.model_dump(), size_m=TAG_SIZE_M)}
+                    if simulation and source == "workspace"
+                    else {}
+                ),
+                **gains,
+                **({"plant": "model15"} if simulation and (holosoma or switching) else {}),
+                **({"contact_rate_hz": 50.0} if switching else {}),
+                **({"joint_commands": declaration.joint_commands} if not simulation else {}),
+                **(
+                    {
+                        "network_interface": "eth0",
+                        "measured_odometry": packing,
+                        # Use the same 100 Hz feedback as the other onboard policies
+                        # (2 samples/control tick, 4/scan). Survey capture needs the
+                        # full 2 ms grid. Both retain the 500 Hz DDS command pump.
+                        "feedback_rate_hz": 500.0
+                        if commissioning and not estimated_root
+                        else 100.0,
+                        "release_sport_mode": commissioning in (None, "operator"),
+                        "commissioning": commissioning,
+                    }
+                    if not simulation
+                    else {}
+                ),
+            )
+            if workspace and simulation:
                 # Reserve the comparison stream for observation and recording.
                 body_module = body_module.remappings([(body, "odom", "comparison_odom")])
+            return autoconnect(body_module, *hand_devices(calibration))
+
+        standard = devices()
+        modes = {"on": autoconnect(standard, recording(source)), "off": standard}
+        if policy == "sonic" and not switching:
+            modes["calibration"] = autoconnect(devices(True), recording(source, calibration=True))
+
+        odometry = []
+        if workspace:
             odometry.append(
                 OdomTf.blueprint(
                     tf_frames_global={
@@ -760,21 +815,15 @@ def _robot(
                 )
             )
         robot = autoconnect(
-            body_module,
+            ChoiceAtom(name="recording", choices=modes, default="on"),
             sensors(source),
             *odometry,
-            *hands,
             controller,
             *localization_modules,
             HumanoidWebXRTeleopModule.blueprint(
                 input_timeout_s=0.15,
                 policy=policy,
                 policy_switching="stationary_hgpt" if switching else "off",
-            ),
-            ChoiceAtom(
-                name="recording",
-                choices={"on": recording(source), "off": autoconnect()},
-                default="on",
             ),
         ).remappings(
             [
@@ -1002,7 +1051,19 @@ def _robot(
             ),
             **_command_transports(prefix, 1),
             # Absorb short recording stalls without ever queuing stale drives for the body.
-            **(_command_transports(f"{prefix}recording/", 16) if packing or onboard_drive else {}),
+            **_command_transports(f"{prefix}recording/", 16),
+            (f"{prefix}motor_write", G1MotorWrite): pZenohTransport(
+                "dimos/g1/motor_write", queue_capacity=16, qos=QOS_LATEST_WINS
+            ),
+            **{
+                (f"{prefix}{side}_motor_write", MotorCommandArray): ZenohTransport(
+                    f"dimos/g1/{side}_motor_write",
+                    MotorCommandArray,
+                    queue_capacity=16,
+                    qos=QOS_LATEST_WINS,
+                )
+                for side in ("left", "right")
+            },
             # Use the same feedback wire keys. Control wants the latest LowState,
             # while G1Lio needs the bounding encoder pair and recording needs bursts.
             **(
@@ -1014,9 +1075,6 @@ def _robot(
                     ),
                     ("recording/cmd_vel", Twist): ZenohTransport(
                         "dimos/cmd_vel", Twist, queue_capacity=16, qos=QOS_LATEST_WINS
-                    ),
-                    ("motor_write", G1MotorWrite): pZenohTransport(
-                        "dimos/g1/motor_write", queue_capacity=16, qos=QOS_LATEST_WINS
                     ),
                 }
                 if onboard_drive

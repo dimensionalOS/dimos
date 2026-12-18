@@ -15,6 +15,7 @@
 
 """A simulated G1 body: its 29 joints driven by joint commands, its joint states and pelvis IMU read off the world, and mounts for a lidar and a camera."""
 
+import time
 from types import ModuleType
 from typing import Literal, Self
 
@@ -25,8 +26,10 @@ from pydantic import Field, model_validator
 from dimos.core.stream import Out
 from dimos.hardware.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1MotorWrite
 from dimos.robot.unitree.g1.plant import model15_usd
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.sim_assets import g1_usd
@@ -60,6 +63,7 @@ def _groot_task() -> ModuleType:
 
 
 class G1BodySimConfig(SimBodyConfig):
+    record_motor_writes: bool = False
     plant: Literal["standard", "model15"] = "standard"
     # The G1: its Mid-360 (upside down) and D435 mounts (each x forward) and its pelvis IMU are Isaac Sim site prims of its USD.
     usd: UsdModel = Field(default_factory=g1_usd)
@@ -83,8 +87,23 @@ class G1BodySim(SimBody):
 
     config: G1BodySimConfig
     support_state: Out[G1SupportState]
+    motor_write: Out[G1MotorWrite]
     _support_stamp: float | None = None
     _support_error: str | None = None
+
+    async def handle_motor_command(self, command: MotorCommandArray) -> None:
+        if not self.config.record_motor_writes:
+            await super().handle_motor_command(command)
+            return
+        received = time.time()
+        if self._world.entity(self.namespace) is None:
+            return
+        # Measure the host submission. The solver consumes the action separately.
+        started = time.time()
+        await super().handle_motor_command(command)
+        self.motor_write.publish(
+            G1MotorWrite.from_command(command, received, started, time.time(), boundary="sim2")
+        )
 
     def _publish_reading(self, imu_in_body: NDArray[np.float64] | None) -> None:
         super()._publish_reading(imu_in_body)

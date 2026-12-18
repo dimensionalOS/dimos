@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 import threading
 import time
@@ -228,6 +229,10 @@ class ConnectionModule(Module, ABC):
                 ``{"arm/joint1/position": 0.3}``. Keys of other robots are
                 skipped; a command with none of this robot's does nothing.
         """
+        self._dispatch_command(values, self.write)
+
+    def _dispatch_command(self, values: Values, write: Callable[[Values], None]) -> None:
+        """Keep per-message context attached to the accepted write under the hardware lock."""
         accepted = self._validate_own_command(values)
         if accepted is None:
             return
@@ -236,7 +241,7 @@ class ConnectionModule(Module, ABC):
                 return
             self._note_command_locked()
             try:
-                self.write(accepted)
+                write(accepted)
             except Exception as error:
                 self._handle_write_failure_locked(error)
 

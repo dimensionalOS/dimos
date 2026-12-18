@@ -739,10 +739,14 @@ def test_inflight_dds_write_does_not_delay_operator_target(
     assert not connection._fault_reason
 
 
-def test_operator_transport_has_no_async_hop_and_records_first_dds_write(
-    connection: G1WholeBodyConnection, mocker: MockerFixture
+@pytest.mark.parametrize("calibration", [False, True])
+def test_transport_has_no_async_hop_and_records_first_dds_write(
+    connection: G1WholeBodyConnection, mocker: MockerFixture, calibration: bool
 ) -> None:
-    connection.config.commissioning = "operator"
+    connection.config.record_motor_writes = calibration
+    connection.config.commissioning = None if calibration else "operator"
+    if calibration:
+        connection.set_transport("position_command", LocalTransport())
     connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     publisher = _wire(connection, 0)
     mocker.patch.object(connection, "connect")
@@ -776,6 +780,7 @@ def test_operator_transport_has_no_async_hop_and_records_first_dds_write(
         report()
         event = record.call_args.args[0]
         assert event.ts == 100 and event.received_ts == 100.002
+        assert event.boundary == "dds" and event.kp_tau_scale == 1.0
         assert event.write_start_ts == event.write_end_ts == 100.004
         assert event.command_sha256 == hashlib.sha256(cmd.lcm_encode()).hexdigest()
         status = connection.command_stream_status()
