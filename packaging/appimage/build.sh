@@ -79,7 +79,7 @@ rows() { tail -n +2 "$HERE/$1"; }
 data_path() { echo "$APPDIR"/opt/data/*/"$1"; }
 
 # The pinned Deno goes into the image. It also builds the SDK and the cockpit, which
-# the wheel build copies. These are the commands of .github/actions/build-cockpit.
+# the wheel build of dimos-web copies. These are the commands of .github/actions/build-cockpit.
 stage_web() {
   log "web: Deno, SDK and cockpit builds"
   local version zip
@@ -352,7 +352,8 @@ EOF
   # The navigation modules use Zenoh shared-memory pools.
   docker run --rm --init --network none --shm-size=1g --ulimit memlock=-1 \
     -v "$APPDIR:/app:ro" -v "$HERE:/packaging:ro" \
-    -v "$REPO/.github/scripts/wheel_smoke.py:/wheel_smoke.py:ro" dimos-appimage-check \
+    -v "$REPO/.github/scripts/wheel_smoke.py:/wheel_smoke.py:ro" \
+    -v "$REPO/packages/dimos-web/python/smoke.py:/web_smoke.py:ro" dimos-appimage-check \
     bash /packaging/check_target.sh
 }
 

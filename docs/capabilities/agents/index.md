@@ -182,7 +182,7 @@ Stop the demo with Ctrl+C before switching blueprints. To expose Go2 skills on r
 |--------|-------------|
 | `humancli` | Standalone terminal: type messages, see responses |
 | `dimos agent-send "text"` | One-shot CLI command via MCP (needs `McpServer`) |
-| Cockpit chat | Browser chat panel with push-to-talk (Whisper STT). See the [cockpit](/docs/web/cockpit.md#chat) |
+| Cockpit chat | Browser chat panel with push-to-talk (Whisper STT). See the [cockpit](/packages/dimos-web/docs/web/cockpit.md#chat) |
 
 ## Models
 

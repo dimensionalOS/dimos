@@ -313,7 +313,8 @@ and `PATH`, an empty config folder and a bus of its own. A dimos that runs on th
 machine does not disturb it.
 
 1. It builds each package with `uv build --no-sources`: the sdist, the wheel from the sdist
-   and the wheel from the tree. Both wheels must list the same files.
+   and the wheel from the tree. Both wheels must list the same files. No sdist holds a
+   `node_modules` folder or unpacks to more than 40 MB.
 2. No path is in two wheels. No wheel holds a test file, a second `__init__.py`, a `.lcm`
    file, a crate or a docs page. The wheel of `dimos-core` holds the class of every message
    definition.

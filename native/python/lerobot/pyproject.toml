@@ -56,6 +56,7 @@ mypy_path = [
     "../../../packages/dimos-orchestration/python",
     "../../../packages/dimos-perception/python",
     "../../../packages/dimos-visualization/python",
+    "../../../packages/dimos-web/python",
 ]
 
 [[tool.mypy.overrides]]

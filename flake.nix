@@ -163,12 +163,20 @@
           stdenv = if pkgs.stdenv.hostPlatform.isDarwin
             then pkgs.stdenv.override { targetPlatform = pkgs.stdenv.targetPlatform // { darwinSdkVersion = newestMacos; }; }
             else pkgs.stdenv;
+          # web is built from its own folder too, and its build hook puts the relay of the repository root into the wheel
+          webRelay = final: prev: {
+            dimos-web = prev.dimos-web.overrideAttrs (old: {
+              postPatch = (old.postPatch or "") + "cp -r ${workspaceRoot + "/web"} web\n";
+            });
+          };
+
           pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python stdenv; }).overrideScope (
             lib.composeManyExtensions [
               pyproject-build-systems.overlays.wheel
               lockOverlay
               fixups
               coreMessages
+              webRelay
             ]
           );
 
@@ -363,8 +371,8 @@
           { vals.forPython=[ "open3d" ]; vals.ignoreMissingLibs=[ "libtorch.so" "libtorch_cpu.so" "libtorch_cuda.so" "libc10.so" "libc10_cuda.so" "libcudart.so.12" ]; }
           # its py3-none-any wheel lacks the native library, so take this platform's wheel from the lock
           { vals.forPython=[ "wasmtime" ]; vals.platformWheel=true; }
-          # setup.py otherwise expects web assets that a deno build makes outside nix
-          { vals.forPython=[ "dimos" ]; vals.buildEnv.DIMOS_ALLOW_MISSING_COCKPIT="1"; }
+          # its build hook otherwise expects web assets that a deno build makes outside nix
+          { vals.forPython=[ "dimos-web" ]; vals.buildEnv.DIMOS_ALLOW_MISSING_COCKPIT="1"; }
           # libraries loaded by name (ctypes), which nix can't see
           {
             vals.forPython=[ "soundfile" ];

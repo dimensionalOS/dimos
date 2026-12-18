@@ -48,7 +48,7 @@ Expected result: the robot moves forward, both commands appear in `humancli` whe
 
 ## 9.5 Audio commands
 
-Needs the `web` extra and a microphone.
+Needs a microphone.
 
 ```bash
 uv run dimos run unitree-go2-agentic-cockpit

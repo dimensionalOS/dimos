@@ -1495,7 +1495,7 @@ async def test_direct_video_viewers_receive_the_rate_each_requested(relay: Relay
             # Each viewer runs on its own gate: the slow one holds its 5 Hz
             # while the fast one is free to go well under the slow period.
             # The absolute cadence is the benchmark's business
-            # (docs/web/benchmarks/topic-video.md); a slow runner encodes
+            # (packages/dimos-web/docs/web/benchmarks/topic-video.md); a slow runner encodes
             # fewer frames a second, and the counters below say where.
             route = next(iter(provider._routes.values()))
             assert route.video is not None

@@ -107,6 +107,31 @@ def test_file_errors(wheels, expected):
     assert check_packages.file_errors(wheels) == expected
 
 
+@pytest.mark.parametrize(
+    "sizes, expected",
+    [
+        pytest.param({"dimos_web-0.1.0/web/relay/main.ts": 9_000}, [], id="a small sdist"),
+        pytest.param(
+            {
+                "dimos_web-0.1.0/web/node_modules/vite/index.js": 9_000,
+                "dimos_web-0.1.0/web/cockpit/node_modules/react/index.js": 9_000,
+            },
+            [
+                "2 files below node_modules, such as dimos_web-0.1.0/web/cockpit/node_modules/react/index.js"
+            ],
+            id="packages that npm downloaded",
+        ),
+        pytest.param(
+            {"dimos_core-0.1.0/target/debug/recorder": 50_000_000},
+            ["50 MB unpacked, more than 40 MB"],
+            id="the output of a build",
+        ),
+    ],
+)
+def test_sdist_errors(sizes, expected):
+    assert check_packages.sdist_errors(sizes) == expected
+
+
 REQUIRES = {"dimos-core": set(), "dimos-mapping": {"dimos-core"}, "dimos-web": {"dimos-core"}}
 
 

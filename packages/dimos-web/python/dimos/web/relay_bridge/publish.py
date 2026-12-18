@@ -14,7 +14,7 @@
 
 """Viewer publishes: tx channel values the relay forwards from the browser,
 decoded and published on the bridge's Out ports with an ack or nack per
-request (docs/web/bridge.md, "Publishing from the browser")."""
+request (packages/dimos-web/docs/web/bridge.md, "Publishing from the browser")."""
 
 from __future__ import annotations
 

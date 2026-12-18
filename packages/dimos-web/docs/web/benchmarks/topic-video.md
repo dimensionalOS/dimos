@@ -3,7 +3,7 @@
 Measurement for PLAN_2b section 3.7, taken on 2026-11-04. It decides the
 software encoder behind `video: {encoder: "software"}` and the fixed bitrate
 per resolution class in `VIDEO_BITRATES`
-([topic_profiles.py](/dimos/web/relay_bridge/topic_profiles.py)), and it
+([topic_profiles.py](/packages/dimos-web/python/dimos/web/relay_bridge/topic_profiles.py)), and it
 records what the direct path costs and saves against the JPEG profile it
 replaces for cameras.
 
@@ -79,7 +79,7 @@ of the last viewer leaving.
 ### Shaped link
 
 The 200 ms RTT / 1% loss / 100 Mbit/s profile of
-[desktop-history.md](/docs/web/benchmarks/desktop-history.md) runs through the
+[desktop-history.md](/packages/dimos-web/docs/web/benchmarks/desktop-history.md) runs through the
 harness's userspace UDP proxy in front of the relay (run `full2`, before the
 relay gate fix, which does not change the outcome). The JPEG path collapsed
 on it as before: 1.4 displayed FPS and a 37 s p95 age, 0.62 Mbit/s getting

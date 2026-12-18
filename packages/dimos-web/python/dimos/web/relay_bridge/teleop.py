@@ -14,7 +14,7 @@
 
 """Cockpit teleop on the robot side: relay-stamped lease generations, the
 per-lease sequence high-water mark, the release-edge zero and the deadman
-watchdog (docs/web/bridge.md, "Teleop watchdog")."""
+watchdog (packages/dimos-web/docs/web/bridge.md, "Teleop watchdog")."""
 
 from __future__ import annotations
 

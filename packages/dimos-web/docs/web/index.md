@@ -1,8 +1,8 @@
 # Web
 
-The dimOS Cockpit and web SDK connect to a relay to show robot camera feeds and maps in a browser. Use [Cockpit](/docs/web/cockpit.md) for a dashboard with keyboard teleoperation, or build your own page with the web SDK. Run the relay locally or [host it on a server](/docs/web/relay_hosting.md).
+The dimOS Cockpit and web SDK connect to a relay to show robot camera feeds and maps in a browser. Use [Cockpit](/packages/dimos-web/docs/web/cockpit.md) for a dashboard with keyboard teleoperation, or build your own page with the web SDK. Run the relay locally or [host it on a server](/packages/dimos-web/docs/web/relay_hosting.md).
 
-- For a custom viewer, see the web SDK examples for [Go2 lidar data](/docs/web/web_sdk.md#a-custom-binary-encoding) and [camera video over WebRTC](/docs/web/web_sdk.md#video-as-webrtc-tracks). The video example uses a relay configured for Cloudflare.
+- For a custom viewer, see the web SDK examples for [Go2 lidar data](/packages/dimos-web/docs/web/web_sdk.md#a-custom-binary-encoding) and [camera video over WebRTC](/packages/dimos-web/docs/web/web_sdk.md#video-as-webrtc-tracks). The video example uses a relay configured for Cloudflare.
 - For remote operation through a managed broker, [dimTELE](/docs/capabilities/teleoperation/hosted.md#available-blueprints) connects a browser or Quest to a dimOS robot registered with an API key.
 - For arm control from Meta Quest or PICO on a local network, use a source checkout and follow the [WebXR teleop guide](/dimos/teleop/webxr/README.md#running).
 
@@ -65,16 +65,16 @@ The page at `http://127.0.0.1:7780/` shows the camera, the map with the robot's 
 
 Using it:
 
-- [Cockpit](/docs/web/cockpit.md): the prebuilt app, and how to describe its panels and layout in Python.
-- [Web SDK](/docs/web/web_sdk.md): build your own page or app against the relay.
-- [Bridge](/docs/web/bridge.md): the module inside the robot process that feeds the relay, with its channels, encodings and codecs.
+- [Cockpit](/packages/dimos-web/docs/web/cockpit.md): the prebuilt app, and how to describe its panels and layout in Python.
+- [Web SDK](/packages/dimos-web/docs/web/web_sdk.md): build your own page or app against the relay.
+- [Bridge](/packages/dimos-web/docs/web/bridge.md): the module inside the robot process that feeds the relay, with its channels, encodings and codecs.
 
 Deploying it:
 
-- [Relay](/docs/web/relay.md): the server in the middle, local and hosted modes, flags, auth and TLS.
-- [Relay hosting](/docs/web/relay_hosting.md): step by step on a VM with Docker and a certificate, or on a LAN.
+- [Relay](/packages/dimos-web/docs/web/relay.md): the server in the middle, local and hosted modes, flags, auth and TLS.
+- [Relay hosting](/packages/dimos-web/docs/web/relay_hosting.md): step by step on a VM with Docker and a certificate, or on a LAN.
 
 Contributing:
 
-- [Development](/docs/web/development.md): the Deno workspace, dev servers, builds and tests.
-- [Wire protocol](/docs/web/protocol.md): framing, messages, delivery modes and the WebTransport workarounds.
+- [Development](/packages/dimos-web/docs/web/development.md): the Deno workspace, dev servers, builds and tests.
+- [Wire protocol](/packages/dimos-web/docs/web/protocol.md): framing, messages, delivery modes and the WebTransport workarounds.

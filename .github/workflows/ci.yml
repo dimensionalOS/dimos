@@ -539,6 +539,8 @@ jobs:
             # A release from before the split has no file lists, so no file can have moved.
             echo '{}' > "$RUNNER_TEMP/last-release/wheel-files.json"
           fi
+      - name: Build the cockpit and the SDK  # the wheel of dimos-web holds them
+        uses: ./.github/actions/build-cockpit
       - name: Check the packages
         # The environments get the Python that runs the script, the one of .python-version.
         run: >-
