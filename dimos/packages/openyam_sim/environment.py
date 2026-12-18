@@ -20,3 +20,6 @@ from dimos.packages.sim2.protocols.scene import Environment
 
 # A table with a cube to reach for, and one spawn point, `arm`, on its top, where the arm's mount plate sits.
 ARM_TABLE = Environment(Path(__file__).parent / "environments" / "arm_table.usda")
+
+# The dual rig's table: two spawn points, `left` and `right`, where the real dual OpenYAM mounts its arms.
+DUAL_ARM_TABLE = Environment(Path(__file__).parent / "environments" / "dual_arm_table.usda")

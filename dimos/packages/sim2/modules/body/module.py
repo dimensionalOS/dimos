@@ -291,6 +291,10 @@ class SimBody(SimHardware):
             )
         )
 
+    def reported(self, state: JointState) -> JointState:
+        """Its joint state as joint_state carries it: the world's own, unless a body reports a joint in other units (a jaw's opening)."""
+        return state
+
     def _publish_reading(self, imu_in_body: NDArray[np.float64] | None) -> None:
         """Its joint states, and what its IMU reads, from the world as its latest frame has it."""
         world = self._world
@@ -306,13 +310,15 @@ class SimBody(SimHardware):
             return
         ordered = np.array([by_name[joint] for joint in wanted])
         self.joint_state.publish(
-            JointState(
-                ts=stamp,
-                frame_id=self.body_frame,
-                name=list(self.config.joint_names),
-                position=ordered[:, 0].tolist(),
-                velocity=ordered[:, 1].tolist(),
-                effort=ordered[:, 2].tolist(),
+            self.reported(
+                JointState(
+                    ts=stamp,
+                    frame_id=self.body_frame,
+                    name=list(self.config.joint_names),
+                    position=ordered[:, 0].tolist(),
+                    velocity=ordered[:, 1].tolist(),
+                    effort=ordered[:, 2].tolist(),
+                )
             )
         )
         if imu_in_body is None or state is None:

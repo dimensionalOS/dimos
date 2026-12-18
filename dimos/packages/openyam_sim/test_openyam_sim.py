@@ -30,7 +30,8 @@ from dimos.core.tf_module import TfModule
 from dimos.core.transport_factory import make_transport
 from dimos.hardware.hardware_module import HardwareModule
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.openyam_sim.environment import ARM_TABLE
+from dimos.packages.openyam_sim.dual import DualOpenYamArmSim, DualOpenYamArmSimConfig
+from dimos.packages.openyam_sim.environment import ARM_TABLE, DUAL_ARM_TABLE
 from dimos.packages.openyam_sim.module import OPENYAM_SIM_JOINTS, OPENYAM_USD, OpenYamSim
 from dimos.packages.sim2.protocols.sim import on_mount
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
@@ -38,6 +39,10 @@ from dimos.robot.manipulators.openyam.config import OPENYAM, OPENYAM_HOME_JOINTS
 
 # Joint 1 turns about the vertical, so gravity pulls it nowhere and it settles on its target (rad); the jaw is a stiff servo on a light finger (m).
 SETTLED_JOINT1, SETTLED_JAW = 0.02, 0.002
+# The dual arm's jaw reports an opening, 0 shut to 1 open: the single jaw's tolerance as a share of its travel.
+SETTLED_OPENING = SETTLED_JAW / abs(
+    OPENYAM.gripper_travel()["joint7"][1] - OPENYAM.gripper_travel()["joint7"][0]
+)
 # Long enough for a cold world build (USD read and MuJoCo compile) on a loaded machine; a bound on failure, not a timing check.
 WORLD_START_BOUND = 300.0
 
@@ -123,3 +128,92 @@ def _ends(target: list[float]) -> list[tuple[str, float, float]]:
         (OPENYAM_SIM_JOINTS[0], target[0], SETTLED_JOINT1),
         (OPENYAM_SIM_JOINTS[-1], target[-1], SETTLED_JAW),
     ]
+
+
+def test_the_dual_blueprint_stands_two_arms_on_the_real_dual_arms_streams() -> None:
+    from dimos.packages.openyam_sim.blueprints import dual_openyam_sim
+    from dimos.robot.manipulators.dual_openyam.config import DUAL_OPENYAM
+
+    solid = dual_openyam_sim.solidify()
+    atoms = [
+        replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+        for atom in solid.active_blueprints
+    ]
+    HardwareModule.blueprint_checks(atoms)
+    TfModule.blueprint_checks(atoms)
+    arms = [atom for atom in atoms if atom.module is DualOpenYamArmSim]
+    assert sorted(atom.name for atom in arms) == [
+        "left/dualopenyamarmsim",
+        "right/dualopenyamarmsim",
+    ]
+    for atom in [*arms, next(atom for atom in atoms if atom.name == "ControlCoordinator")]:
+        topics = {solid.remapping_map.get((atom.name, s.name), s.name) for s in atom.streams}
+        assert {"arm_position_command", "joint_state"} & topics
+    # Between them, the two arms report every joint the real dual connection does, by the same names.
+    reported = {
+        name
+        for side in ("left", "right")
+        for name in DualOpenYamArmSimConfig(side=side).joint_names
+    }
+    assert reported == {f"arm/{name}" for name in DUAL_OPENYAM.joint_names}
+
+
+def test_a_position_command_moves_both_simulated_dual_arms() -> None:
+    domain = f"dual-openyam-sim-test-{uuid.uuid4().hex[:8]}"
+    blueprint = autoconnect(
+        MujocoSim.blueprint(env=DUAL_ARM_TABLE, cache_world=False),
+        *(
+            on_mount(
+                DualOpenYamArmSim.blueprint(
+                    attached_to=getattr(DUAL_ARM_TABLE.mounts, side).name, side=side
+                ),
+                getattr(DUAL_ARM_TABLE.mounts, side),
+                shared={"position_command", "joint_state"},
+            )
+            for side in ("left", "right")
+        ),
+    ).solidify()
+    overrides = {"g": {"viewer": "none", "zenoh_domain": domain}}
+    parsed = BlueprintConfigParser(blueprint).parse(environ={}, overrides=overrides)
+    # Each joint 1 turned 0.6 rad away from home, opposite ways, and each jaw half open.
+    target = {
+        **{
+            f"arm/{side}_joint{i}": home
+            for side in ("left", "right")
+            for i, home in enumerate(OPENYAM_HOME_JOINTS, start=1)
+        },
+        "arm/left_joint1": 0.6,
+        "arm/right_joint1": -0.6,
+        "arm/left_gripper": 0.5,
+        "arm/right_gripper": 0.5,
+    }
+    checked = {
+        "arm/left_joint1": SETTLED_JOINT1,
+        "arm/right_joint1": SETTLED_JOINT1,
+        "arm/left_gripper": SETTLED_OPENING,
+        "arm/right_gripper": SETTLED_OPENING,
+    }
+    arrived = threading.Event()
+    latest: dict[str, float] = {}
+
+    def on_reading(reading: JointState) -> None:
+        # Each arm reports its own side; together they are the pair's joint_state.
+        latest.update(zip(reading.name, reading.position, strict=True))
+        if all(
+            name in latest and abs(latest[name] - target[name]) < settled
+            for name, settled in checked.items()
+        ):
+            arrived.set()
+            return
+        command.broadcast(None, JointState(name=list(target), position=list(target.values())))
+
+    # Built first: it puts this process on the bus its modules are on, which the transports below then join.
+    coordinator = ModuleCoordinator.build(blueprint, parsed)
+    command = make_transport("position_command", JointState)
+    readings = make_transport("joint_state", JointState)
+    unsubscribe = readings.subscribe(on_reading)
+    try:
+        assert arrived.wait(WORLD_START_BOUND), f"the arms never reached {target}: {latest}"
+    finally:
+        unsubscribe()
+        coordinator.stop()
