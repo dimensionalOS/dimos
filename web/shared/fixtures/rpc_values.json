@@ -1,0 +1,269 @@
+{
+  "vectors": [
+    {
+      "name": "scalars",
+      "value": {
+        "none": null,
+        "yes": true,
+        "no": false,
+        "int": 7,
+        "float": 1.5,
+        "text": "Go2 β"
+      },
+      "oneWay": false,
+      "b64": "pmRub25l9mN5ZXP1Ym5v9GNpbnQHZWZsb2F0+z/4AAAAAAAAZHRleHRmR28yIM6y"
+    },
+    {
+      "name": "integer_widths",
+      "value": [
+        0,
+        23,
+        24,
+        255,
+        256,
+        65535,
+        65536,
+        4294967295,
+        4294967296,
+        9007199254740991
+      ],
+      "oneWay": false,
+      "b64": "igAXGBgY/xkBABn//xoAAQAAGv////8bAAAAAQAAAAAbAB////////8="
+    },
+    {
+      "name": "negative_integers",
+      "value": [
+        -1,
+        -24,
+        -25,
+        -256,
+        -257,
+        -65537,
+        -4294967297
+      ],
+      "oneWay": false,
+      "b64": "hyA3OBg4/zkBADoAAQAAOwAAAAEAAAAA"
+    },
+    {
+      "name": "integers_past_2_53",
+      "value": [
+        {
+          "$int": "18446744073709551615"
+        },
+        {
+          "$int": "-9223372036854775808"
+        }
+      ],
+      "oneWay": false,
+      "b64": "ghv//////////zt//////////w=="
+    },
+    {
+      "name": "floats",
+      "value": [
+        0.5,
+        -2.25,
+        1e+300,
+        1.1
+      ],
+      "oneWay": false,
+      "b64": "hPs/4AAAAAAAAPvAAgAAAAAAAPt+N+Q8iAB1nPs/8ZmZmZmZmg=="
+    },
+    {
+      "name": "floats_not_finite",
+      "value": [
+        {
+          "$float": "nan"
+        },
+        {
+          "$float": "inf"
+        },
+        {
+          "$float": "-inf"
+        }
+      ],
+      "oneWay": false,
+      "b64": "g/l+APl8APn8AA=="
+    },
+    {
+      "name": "floats_holding_integers",
+      "value": [
+        2.0,
+        -3.0,
+        1e+21
+      ],
+      "oneWay": true,
+      "b64": "g/tAAAAAAAAAAPvACAAAAAAAAPtESxrk1uLvUA=="
+    },
+    {
+      "name": "bytes",
+      "value": {
+        "empty": {
+          "$bytes": ""
+        },
+        "data": {
+          "$bytes": "AAECA/8="
+        }
+      },
+      "oneWay": false,
+      "b64": "omVlbXB0eUBkZGF0YUUAAQID/w=="
+    },
+    {
+      "name": "containers",
+      "value": {
+        "list": [
+          [],
+          [
+            1,
+            [
+              2,
+              "x"
+            ]
+          ]
+        ],
+        "map": {},
+        "nested": {
+          "a": {
+            "b": [
+              null
+            ]
+          }
+        }
+      },
+      "oneWay": false,
+      "b64": "o2RsaXN0goCCAYICYXhjbWFwoGZuZXN0ZWShYWGhYWKB9g=="
+    },
+    {
+      "name": "typed_arrays",
+      "value": [
+        {
+          "$array": [
+            "uint16",
+            [
+              0,
+              65535
+            ]
+          ]
+        },
+        {
+          "$array": [
+            "uint32",
+            [
+              0,
+              4294967295
+            ]
+          ]
+        },
+        {
+          "$array": [
+            "uint64",
+            [
+              "0",
+              "18446744073709551615"
+            ]
+          ]
+        },
+        {
+          "$array": [
+            "int8",
+            [
+              -128,
+              127
+            ]
+          ]
+        },
+        {
+          "$array": [
+            "int16",
+            [
+              -32768,
+              32767
+            ]
+          ]
+        },
+        {
+          "$array": [
+            "int32",
+            [
+              -2147483648,
+              2147483647
+            ]
+          ]
+        },
+        {
+          "$array": [
+            "int64",
+            [
+              "-9223372036854775808",
+              "9223372036854775807"
+            ]
+          ]
+        },
+        {
+          "$array": [
+            "float32",
+            [
+              0.5,
+              -1.25
+            ]
+          ]
+        },
+        {
+          "$array": [
+            "float64",
+            [
+              0.1,
+              -1e+300
+            ]
+          ]
+        }
+      ],
+      "oneWay": false,
+      "b64": "idhFRAAA///YRkgAAAAA/////9hHUAAAAAAAAAAA///////////YSEKAf9hNRACA/3/YTkgAAACA////f9hPUAAAAAAAAACA/////////3/YVUgAAAA/AACgv9hWUJqZmZmZmbk/nHUAiDzkN/4="
+    },
+    {
+      "name": "image_shape",
+      "value": {
+        "header": {
+          "seq": 0,
+          "stamp": {
+            "sec": 12,
+            "nsec": 500000000
+          },
+          "frame_id": "cam"
+        },
+        "height": 1,
+        "width": 2,
+        "encoding": "rgb8",
+        "is_bigendian": 0,
+        "step": 6,
+        "data": {
+          "$bytes": "AQIDBAUG"
+        }
+      },
+      "oneWay": false,
+      "b64": "p2ZoZWFkZXKjY3NlcQBlc3RhbXCiY3NlYwxkbnNlYxodzWUAaGZyYW1lX2lkY2NhbWZoZWlnaHQBZXdpZHRoAmhlbmNvZGluZ2RyZ2I4bGlzX2JpZ2VuZGlhbgBkc3RlcAZkZGF0YUYBAgMEBQY="
+    },
+    {
+      "name": "array_with_shape",
+      "value": {
+        "shape": [
+          2,
+          2
+        ],
+        "data": {
+          "$array": [
+            "float32",
+            [
+              1.5,
+              2.5,
+              3.5,
+              4.5
+            ]
+          ]
+        }
+      },
+      "oneWay": false,
+      "b64": "omVzaGFwZYICAmRkYXRh2FVQAADAPwAAIEAAAGBAAACQQA=="
+    }
+  ]
+}

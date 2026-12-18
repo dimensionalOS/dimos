@@ -25,6 +25,7 @@ from ipaddress import ip_address
 import itertools
 import json
 import socket
+import struct
 import time
 from types import TracebackType
 from typing import Any
@@ -41,6 +42,8 @@ from dimos.web.relay_bridge.protocol import (
     MAX_CONTROL_PAYLOAD_BYTES,
     MAX_TOKEN_LEN,
     PROTOCOL_VERSION,
+    RPC_CHANNEL,
+    RPC_STREAM_MAGIC,
     DataFrame,
     Delivery,
     FrameHeader,
@@ -51,6 +54,8 @@ from dimos.web.relay_bridge.protocol import (
     RobotInfo,
     RobotManifest,
     Role,
+    RpcAccess,
+    encode_data_frame,
     encode_datagram,
 )
 from dimos.web.relay_bridge.topic_protocol import TopicCapabilities
@@ -62,7 +67,7 @@ from dimos.web.relay_bridge.topic_transport import (
 
 logger = setup_logger()
 
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 # aioquic never drops an unsendable datagram: max_datagram_size is fixed at
 # 1200 B (no PMTUD) and _write_application retries _datagrams_pending[0]
@@ -71,6 +76,7 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # Refuse to queue one; 1100 keeps margin under the real cliff. Robot hellos
 # left datagrams in v5; this guards the viewer hello and send_control.
 _DATAGRAM_MAX_BYTES = 1100
+_RPC_RESULT_BUFFER_BYTES = 64 * 1024 * 1024
 
 # Application keepalive (start_keepalive): a datagram ping every interval,
 # and the session fails after this many unanswered in a row. Detects a dead
@@ -204,6 +210,7 @@ class RelayClient:
         self._writers: list[LatestChannelWriter] = []
         self._close_task: asyncio.Task[None] | None = None
         self._keepalive_task: asyncio.Task[None] | None = None
+        self._rpc_stream: int | None = None
 
     @classmethod
     async def connect(
@@ -231,7 +238,7 @@ class RelayClient:
         if parsed.scheme != "https" or host is None:
             raise ValueError(f"relay URL must look like https://host[:port], got {url!r}")
         port = parsed.port if parsed.port is not None else 443
-        is_loopback = host in _LOOPBACK_HOSTS
+        is_loopback = host in LOOPBACK_HOSTS
         if insecure is None:
             insecure = is_loopback
         if insecure and not is_loopback:
@@ -328,6 +335,7 @@ class RelayClient:
         *,
         robot: RobotInfo | None = None,
         manifest: RobotManifest | None = None,
+        rpc: RpcAccess | None = None,
         token: str | None = None,
         topic_source: str | None = None,
         topic_capabilities: TopicCapabilities | None = None,
@@ -356,6 +364,7 @@ class RelayClient:
             role=self.role,
             robot=robot,
             manifest=manifest,
+            rpc=rpc,
             token=token,
             topicSource=topic_source,
             topicCapabilities=topic_capabilities,
@@ -446,6 +455,35 @@ class RelayClient:
                 f"@control payload is {len(payload)} B (limit {MAX_CONTROL_PAYLOAD_BYTES})"
             )
         return self.send_frame(CONTROL_CHANNEL, payload)
+
+    def on_rpc(self, handler: Callable[[DataFrame], None]) -> None:
+        """Deliver every @rpc frame the relay sends to `handler`, on the loop."""
+        self._session.on_rpc = handler
+
+    def send_rpc(self, meta: dict[str, Any], payload: bytes = b"") -> None:
+        """Send one @rpc frame on this session's persistent RPC stream: a
+        result on the robot leg, a call on a viewer's (whose stream starts
+        with the magic). Raises ConnectionError once the stream is gone."""
+        if self._rpc_stream is None:
+            self._rpc_stream = self._session.open_ordered_stream()
+            if self.role == "viewer":
+                self._session.write_ordered_stream(
+                    self._rpc_stream, struct.pack("<I", RPC_STREAM_MAGIC)
+                )
+        seq = next(self._seq.setdefault(RPC_CHANNEL, itertools.count()))
+        header = FrameHeader(
+            ch=RPC_CHANNEL, seq=seq, ts=time.time(), delivery="reliable", meta=meta
+        )
+        frame = encode_data_frame(header, payload)
+        if self.role == "robot":
+            acked, written = self._session.ordered_stream_offsets(self._rpc_stream)
+            if written - acked + len(frame) > _RPC_RESULT_BUFFER_BYTES:
+                # The method already ran. Ending the session reports the lost outcome.
+                self._session.fail_session("unacknowledged RPC results exceed the buffer limit")
+                self._session.transmit()
+                raise ConnectionError("RPC result stream full")
+        self._session.write_ordered_stream(self._rpc_stream, frame)
+        self._session.transmit()
 
     async def ping(self, timeout: float = 5.0) -> float:
         """Datagram ping; returns the round-trip time in seconds."""

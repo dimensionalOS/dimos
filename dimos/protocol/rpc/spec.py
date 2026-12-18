@@ -14,6 +14,7 @@
 
 import asyncio
 from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
 import threading
 from types import MappingProxyType
 from typing import Any, Protocol, overload
@@ -23,6 +24,19 @@ class Empty: ...
 
 
 Args = tuple[Sequence[Any], dict[str, Any]]
+
+
+# Where a module takes the calls of web pages, as (method name, WebRpcCall). Python serves
+# it for every method, also those a native process serves: that process cannot read a WebRpcCall.
+WEB_CALL = "_web_call"
+
+
+@dataclass(frozen=True)
+class WebRpcCall:
+    """Unbound page arguments for one method of the module that gets them."""
+
+    payload: bytes
+    deadline: float  # monotonic clock of the bridge and workers on this host
 
 
 # module that we can inspect for RPCs
@@ -41,6 +55,10 @@ DEFAULT_RPC_TIMEOUTS: MappingProxyType[str, float] = MappingProxyType(
         "infer": 86400.0,  # an agent turn blocks until it ends
     }
 )
+
+
+class NoAnswerError(TimeoutError):
+    """The one request of a `call_sync_once` got no answer. The method may have run."""
 
 
 class RPCClient(Protocol):
@@ -90,6 +108,11 @@ class RPCClient(Protocol):
 
         return result, unsub_fn
 
+    def call_sync_once(self, name: str, arguments: Args) -> Any:
+        """Like `call_sync`, but the request is never sent again, so the method runs at most once."""
+        # A bus that publishes a request once, such as LCM.
+        return self.call_sync(name, arguments)[0]
+
     async def call_async(self, name: str, arguments: Args) -> Any:
         loop = asyncio.get_running_loop()
         future = loop.create_future()
@@ -115,7 +138,8 @@ class RPCServer(Protocol):
     def serve_module_rpc(
         self, module: RPCInspectable, name: str | None = None, *, skip: Collection[str] = ()
     ) -> None:
-        for fname in module.rpcs.keys():
+        rpcs = module.rpcs
+        for fname in rpcs:
             # Served at the same address by someone else, e.g. a native module's own process.
             if fname in skip:
                 continue
@@ -127,6 +151,17 @@ class RPCServer(Protocol):
 
             topic = name + "/" + fname
             self.serve_rpc(override_f, topic)
+
+        def call_from_page(fname: str, call: WebRpcCall) -> Any:
+            # Only a page call needs the web codec in the module's worker.
+            from dimos.web.relay_bridge.rpc_codec import RefusedCall, invoke_web_rpc
+
+            # Any peer on the bus can call this address, so the bridge's checks do not cover it.
+            if fname not in rpcs:
+                return RefusedCall("unknown_method", f"the module has no RPC named {fname!r}")
+            return invoke_web_rpc(getattr(module, fname), call)
+
+        self.serve_rpc(call_from_page, f"{name or module.__class__.__name__}/{WEB_CALL}")
 
 
 class RPCSpec(RPCServer, RPCClient):

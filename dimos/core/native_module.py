@@ -288,8 +288,8 @@ def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
 
     @functools.wraps(fn)
     def forward(self: NativeModule, *args: Any, **kwargs: Any) -> Any:
-        result, _ = self.rpc.call_sync(f"{self._rpc_address}/{fn.__name__}", (args, kwargs))
-        return result
+        # Once: a process that stopped before it answered may have run the method already.
+        return self.rpc.call_sync_once(f"{self._rpc_address}/{fn.__name__}", (args, kwargs))
 
     _native_rpc_stubs.add(forward)
     return rpc(cast("Callable[P, R]", forward))

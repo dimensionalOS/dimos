@@ -14,6 +14,7 @@ import {
   type PanelSpec,
   PROTOCOL_VERSION,
   type RobotInfo,
+  RPC_STREAM_MAGIC,
   TOPIC_GUARD_STREAM_MAGIC,
   TOPIC_PUBLISH_STREAM_MAGIC,
   type TopicSubMsg,
@@ -68,6 +69,10 @@ export class FakeRelayEnd {
   readonly sent: Msg[] = [];
   readonly publications: DataFrame[] = [];
   readonly guards: DataFrame[] = [];
+  /** Module RPC call frames, in arrival order. */
+  readonly calls: DataFrame[] = [];
+  /** Bidirectional streams the viewer opened: the control stream and one per binary lane. */
+  streamsOpened = 0;
   /** Refuse this many publish/guard stream opens, like a relay that resets them. */
   failBinaryStreams = 0;
   pings = 0;
@@ -124,6 +129,7 @@ export class FakeRelayEnd {
       closed,
       close: () => closeWt(),
       createBidirectionalStream: () => {
+        this.streamsOpened += 1;
         if (!openedControl) {
           openedControl = true;
           return Promise.resolve({ readable, writable });
@@ -143,6 +149,7 @@ export class FakeRelayEnd {
                 const magic = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true);
                 if (magic === TOPIC_PUBLISH_STREAM_MAGIC) destination = this.publications;
                 else if (magic === TOPIC_GUARD_STREAM_MAGIC) destination = this.guards;
+                else if (magic === RPC_STREAM_MAGIC) destination = this.calls;
                 else throw new Error("invalid binary stream prefix");
               } else destination.push(...frames.push(bytes));
             },
