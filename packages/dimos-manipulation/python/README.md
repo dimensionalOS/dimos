@@ -12,7 +12,8 @@ needs `dimos-core`, `dimos-control`, `dimos-perception` and `dimos-mapping`. The
 real arms and their blueprints are in other packages.
 
 - RoboPlan brings GLPK, which is under the GPL-3.0.
-- Drake has no wheel for Linux aarch64. RoboPlan, the default, works there.
+- Drake has no wheel for Linux aarch64, and none for macOS on Python 3.10 and 3.11.
+  RoboPlan, the default, works there.
 - The Viser panel is not installed on Linux aarch64: one of its libraries, embreex, has no
   wheel there.
 - `GraspGenXModule` runs the grasp model in a Python environment of its own, which is built
