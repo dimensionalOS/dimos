@@ -39,14 +39,16 @@ talks to the `ControlCoordinator` through named `JointState` streams:
 If dimOS talks to your arm's Damiao motors directly (DM4310, DM4340, DM8009, each on its own CAN ID, through a CAN
 adapter or a Damiao USB-CAN bridge), don't write a vendor-SDK connection module (Step 1 below). Damiao arms are
 connection modules: the motor protocol, the CAN transports, gripper calibration, gravity compensation and command
-checks live in `dimos/robot/manipulators/damiao/` and the `can-motor-control` library (installed by the `control`
-extra). Your arm declares its data and a small connection class in `dimos/robot/manipulators/<yourarm>/`. Copy the
+checks live in `dimos/robot/manipulators/damiao/` and the `can-motor-control` library (a requirement of
+`dimos-arms`). Your arm declares its data and a small connection class in
+`packages/dimos-arms/python/dimos/robot/manipulators/<yourarm>/`. Copy the
 closest example: `openyam/` or `makermods_metal/` (one arm, one bus) or `openarm/` (two arms, two buses).
 
 1. **Files.** `config.py` (the URDF model, a `RobotModelConfig` factory that takes `robot="arm"` and passes the
     finger joints to `named_for_robot(..., fingers=...)`, and the robot data), `connection.py`,
     `blueprints/basic.py` (the coordinator, the trajectory and gripper `TaskConfig`s, the planner), `test_config.py`
-    and `docs/capabilities/manipulation/<yourarm>_integration.md`; optionally `joints.py` (joint-name constants) and
+    and `packages/dimos-arms/docs/capabilities/manipulation/<yourarm>_integration.md`; optionally `joints.py`
+    (joint-name constants) and
     `coordinator.py` (an empty `DamiaoCoordinator` subclass, as in `openyam/coordinator.py`). There is no
     `_registry.py` or `__init__.py`.
 
@@ -147,8 +149,8 @@ closest example: `openyam/` or `makermods_metal/` (one arm, one bus) or `openarm
     tasks), and add your arm's wiring and gains to `ARMS` in `dimos/robot/manipulators/damiao/test_damiao_robot.py`
     and its connection to `ARMS` in `test_damiao_lifecycle.py`. These tests use a fake native robot that accepts any
     value, so they pass with gains or gravity torques the codec rejects; check those as described in step 5. Add
-    `docs/capabilities/manipulation/<yourarm>_integration.md`, modeled on
-    [OpenYAM integration](/docs/capabilities/manipulation/openyam_integration.md).
+    `packages/dimos-arms/docs/capabilities/manipulation/<yourarm>_integration.md`, modeled on
+    [OpenYAM integration](/packages/dimos-arms/docs/capabilities/manipulation/openyam_integration.md).
 
 ## Prerequisites
 
@@ -158,7 +160,7 @@ closest example: `openyam/` or `makermods_metal/` (one arm, one bus) or `openarm
 
 ## Step 1: Write the Connection Module
 
-Each arm gets its own folder under `dimos/robot/manipulators/`. The A-750
+Each arm gets its own folder under `packages/dimos-arms/python/dimos/robot/manipulators/`. The A-750
 (`dimos/robot/manipulators/a750/`) is a small, complete example to copy:
 
 ```

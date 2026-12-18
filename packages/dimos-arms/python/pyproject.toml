@@ -1,0 +1,107 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dimos-arms"
+version = "0.1.0"
+description = "Robot arms for DimOS: xArm, Piper, OpenYAM, OpenArm, FR5 and the Damiao arms"
+readme = "README.md"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+authors = [
+    {name = "Dimensional Team", email = "build@dimensionalOS.com"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
+# A package that this one requires sets the range of a library that it imports too. Such a
+# library is named here without one.
+dependencies = [
+    "dimos-control==0.1.0",
+    # With xacro: the models of most arms are xacro files, which core expands
+    # (robot/assets/xacro.py).
+    "dimos-core[xacro]==0.1.0",
+    "dimos-manipulation==0.1.0",
+    "can-motor-control==0.0.12", # the Damiao motors of the OpenYAM, the OpenArm and the B601-DM
+    "eclipse-zenoh", # robot/raw_robot_bridge.py
+    # No file imports it: the policy of the OpenYAM is a model on Hugging Face, and core's
+    # utils/data.py downloads it with this.
+    "huggingface-hub>=0.36",
+    "numpy",
+    "Pillow",
+    "pin-pink",
+    "piper-sdk",
+    "pydantic",
+    "python-can>=4", # the CAN bus of the A1Z on a Mac (a1z/gs_usb_bus.py). piper-sdk needs it too
+    "reactivex",
+    "requests",
+    "scipy",
+    "typer",
+    "typing_extensions",
+    "xarm-python-sdk>=1.17.0",
+]
+
+[project.optional-dependencies]
+# The SDK of the Feetech servos, for the leader arms that an operator moves by hand
+# (feetech/arm.py).
+feetech = [
+    "ftservo-python-sdk",
+]
+
+[project.urls]
+Homepage = "https://dimensional.org"
+Documentation = "https://docs.dimensional.org/"
+Repository = "https://github.com/dimensionalOS/dimos"
+Issues = "https://github.com/dimensionalOS/dimos/issues"
+
+[tool.hatch.build.targets.wheel]
+# By file type: a data file that code loads needs its type here, and so does a script that
+# a message tells the user to run.
+include = ["dimos/**/*.py", "dimos/**/*.json", "dimos/**/*.sh"]
+# A support file of the tests has _test_ in its name. Two of them import pytest.
+exclude = ["**/test_*.py", "**/conftest.py", "**/_*_test_*.py"]
+
+[tool.deptry]
+known_first_party = ["dimos"]
+
+[tool.deptry.per_rule_ignores]
+# deptry takes every dimos.* module for this package. No file imports huggingface-hub.
+DEP002 = ["dimos-control", "dimos-core", "dimos-manipulation", "huggingface-hub"]
+# Ignore both codes, so that what is installed cannot change the result.
+# - The test tools of the root project, which the tests run with.
+# - The vendor SDKs from outside PyPI: a1z and a750_control, and gs_usb with usb for the
+#   CAN adapter of the A1Z on a Mac.
+DEP001 = ["pytest", "pytest_mock", "requests_mock", "a1z", "a750_control", "gs_usb", "usb"]
+# And tests use the Pinocchio of dimos-control, the MuJoCo of dimos-simulation, the yourdfpy
+# of dimos-manipulation and the click that typer brings.
+DEP003 = [
+    "pytest",
+    "pytest_mock",
+    "requests_mock",
+    "a1z",
+    "a750_control",
+    "gs_usb",
+    "usb",
+    "pinocchio",
+    "mujoco",
+    "yourdfpy",
+    "click",
+]
+
+[tool.deptry.package_module_name_map]
+# Keys match dependency spelling, including case, in this deptry release.
+# Explicit mappings also work when an optional dependency is not installed.
+can-motor-control = "can_motor_control"
+eclipse-zenoh = "zenoh"
+ftservo-python-sdk = "scservo_sdk"
+huggingface-hub = "huggingface_hub"
+Pillow = "PIL"
+pin-pink = "pink"
+piper-sdk = "piper_sdk"
+python-can = "can"
+xarm-python-sdk = "xarm"

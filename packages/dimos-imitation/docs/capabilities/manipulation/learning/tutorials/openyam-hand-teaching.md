@@ -12,7 +12,7 @@ as a complete workflow.
 ## 1. Prepare the arm and camera
 
 Start with a working dimOS installation, a configured OpenYAM CAN interface, and
-a connected RGB camera. Follow the [OpenYAM integration guide](/docs/capabilities/manipulation/openyam_integration.md)
+a connected RGB camera. Follow the [OpenYAM integration guide](/packages/dimos-arms/docs/capabilities/manipulation/openyam_integration.md)
 for hardware setup. The example uses CAN interface `follower_l` and camera
 `/dev/video0`; replace them with your devices. Keep the same camera placement
 throughout collection.

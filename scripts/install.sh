@@ -863,8 +863,11 @@ do_install_dev() {
         if [[ "$extra" == agents || "$extra" == drone || "$extra" == web ]] && [[ -f "$dir/packages/dimos-$extra/python/pyproject.toml" ]]; then
             continue
         fi
-        # The unitree extra also stood for base.
+        # The unitree and the manipulation extra also stood for base.
         if [[ "$extra" == unitree && -f "$dir/packages/dimos-unitree/python/pyproject.toml" ]]; then
+            extra=base
+        fi
+        if [[ "$extra" == manipulation && -f "$dir/packages/dimos-arms/python/pyproject.toml" ]]; then
             extra=base
         fi
         sync_args+=(--extra "$extra")

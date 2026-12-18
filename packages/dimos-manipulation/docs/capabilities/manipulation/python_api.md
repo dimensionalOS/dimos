@@ -267,5 +267,5 @@ and `release_object` take that box and keep the object out of the map while you
 grasp, carry and place it. After `hold_object` the planner
 also checks the held object, as a box on the tool tip, against the map and the
 surfaces.
-[Voxel map obstacles](/docs/capabilities/manipulation/xarm-grasp.md#voxel-map-obstacles)
+[Voxel map obstacles](/packages/dimos-arms/docs/capabilities/manipulation/xarm-grasp.md#voxel-map-obstacles)
 explains the map.

@@ -161,7 +161,7 @@ class XArmConnection(ConnectionModule):
         except ImportError as exc:
             raise ImportError(
                 f"xArm vendor SDK unavailable: {exc}. "
-                "Install xarm-python-sdk via the control extra: `uv sync --extra control`."
+                "Install it with `pip install xarm-python-sdk`, or in a checkout with `uv sync`."
             ) from exc
 
     def __init__(self, **kwargs: Any) -> None:

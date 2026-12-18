@@ -61,6 +61,7 @@ HEAVY = {
     "ftservo-python-sdk",
 }
 BRINGS = {
+    "dimos-arms": {"xarm-python-sdk", "piper-sdk", "can-motor-control"},
     "dimos-drone": {"pymavlink"},
     "dimos-models": {"torch", "transformers"},
     "dimos-unitree": {"unitree-webrtc-connect"},

@@ -169,7 +169,7 @@ class PiperConnection(ConnectionModule):
         except ImportError as exc:
             raise ImportError(
                 f"Piper vendor SDK unavailable: {exc}. "
-                "Install piper-sdk via the control extra: `uv sync --extra control`."
+                "Install it with `pip install piper-sdk`, or in a checkout with `uv sync`."
             ) from exc
 
     def __init__(self, **kwargs: Any) -> None:

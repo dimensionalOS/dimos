@@ -93,7 +93,7 @@ class A750Connection(ConnectionModule):
             raise ImportError(
                 f"A-750 vendor SDK unavailable: {exc}. "
                 "Install the third-party binding with `uv pip install a750-control` "
-                "(see docs/capabilities/manipulation/a750.md)."
+                "(see packages/dimos-arms/docs/capabilities/manipulation/a750.md)."
             ) from exc
 
     def __init__(self, **kwargs: Any) -> None:

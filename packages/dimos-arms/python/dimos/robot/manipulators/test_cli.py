@@ -31,8 +31,8 @@ from dimos.robot.manipulators.xarm.connection import XArmConnection
     [
         (A1ZConnection, "a1z.robots.get_robot", "bin/hardware/a1z/setup"),
         (A750Connection, "a750_control", "uv pip install a750-control"),
-        (PiperConnection, "piper_sdk", "uv sync --extra control"),
-        (XArmConnection, "xarm.wrapper", "uv sync --extra control"),
+        (PiperConnection, "piper_sdk", "pip install piper-sdk"),
+        (XArmConnection, "xarm.wrapper", "pip install xarm-python-sdk"),
     ],
 )
 @pytest.mark.parametrize(
