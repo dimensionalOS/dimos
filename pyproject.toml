@@ -45,6 +45,7 @@ exclude = [
     "**/*.html",
     "**/*.css",
     "**/*.js",
+    "**/*.mjs",
     "**/*.svg",
     "**/*.tcss",
     # orchestration workflow files (not every Cargo.toml / pyproject.toml)
@@ -64,6 +65,9 @@ exclude = [
 "dimos" = [
     "agents/node_modules/**",
     "agents/dist/**",
+    "agents/*.mjs",
+    "agents/**/*.mjs",
+    "**/test_*.mjs",
     "agents/package.json",
     "agents/package-lock.json",
     "agents/tsconfig.json",
