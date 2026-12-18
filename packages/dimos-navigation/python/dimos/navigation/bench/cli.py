@@ -38,6 +38,7 @@ import typer
 
 from dimos.core.packages import MissingPackageError, name_missing_package
 from dimos.robot.all_blueprints import all_blueprints
+from dimos.visualization.rerun.constants import require_rerun
 
 if TYPE_CHECKING:
     from dimos.navigation.bench.runner import Keep, Progress, Report
@@ -55,6 +56,16 @@ def require_simulation() -> None:
         with name_missing_package("nav-bench"):
             import dimos.simulation.scenes.procedural  # noqa: F401
     except MissingPackageError as error:
+        typer.echo(error, err=True)
+        raise typer.Exit(1) from error
+
+
+def require_viewer() -> None:
+    """An episode runs with the Rerun bridge, which saves its view. Without the viewer every
+    episode would fail, and only its own log would say why."""
+    try:
+        require_rerun("nav-bench run")
+    except ImportError as error:
         typer.echo(error, err=True)
         raise typer.Exit(1) from error
 
@@ -190,6 +201,7 @@ def run_command(
     with one report for all of them.
     """
     require_simulation()
+    require_viewer()
     if blueprint == DEFAULT_BLUEPRINT:
         require_default_blueprint()
     from dimos.navigation.bench.runner import (
