@@ -438,7 +438,7 @@ def applies(requirement: Requirement, environment: dict[str, str], extra: str = 
 
 
 # the package of a workspace checkout whose extras go by their bare names, as the extras of dimos did before the
-# packages were split; an extra of another package is named with it: dimos-unitree[dds]
+# packages were split (an extra of another package is named with it: dimos-unitree[dds])
 APPLICATION = "app"
 
 
