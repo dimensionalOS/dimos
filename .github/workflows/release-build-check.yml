@@ -1,7 +1,8 @@
 # release.yml is dispatch-only, so changes to it (including dependabot bumps of
-# pypa/cibuildwheel) merge without ever being executed. This smoke-builds one wheel
-# of the A* extension, the wheels that hold no compiled code and the sdist at PR time
-# so release-build breakage surfaces before release day.
+# pypa/cibuildwheel) merge without ever being executed. This builds and tests one wheel
+# of the A* extension at PR time so release-build breakage surfaces before release day.
+# The other half of the release build is bin/check-packages, which the `packages` job of
+# CI runs on every pull request.
 name: release-build-check
 
 on:
@@ -9,21 +10,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/workflows/release-build-check.yml
-      - .github/actions/build-cockpit/action.yml
-      - .github/actions/smoke-wheel/action.yml
-      - .github/scripts/check_sdist.py
-      - .github/scripts/wheel_smoke.py
-      - bin/check-packages
-      - pyproject.toml
-      - packages/*/python/pyproject.toml
-      - packages/*/python/hatch_build.py
-      - packages/*/python/setup.py
-      - web/cockpit/**
-      - web/sdk/**
-      - web/shared/**
-      - web/deno.json
-      - web/deno.lock
-      - packages/dimos-core/python/dimos/utils/deno.py
+      - packages/dimos-astar/python/**
 
 permissions: {}
 
@@ -33,78 +20,14 @@ jobs:
     permissions:
       contents: read
     env:
-      # Keep in sync with the build-wheels env in release.yml
+      # Keep in sync with the build-astar-wheels env in release.yml
       CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
+      CIBW_TEST_COMMAND: "python {package}/smoke.py"
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Fetch the LFS files that a wheel holds
-        # The meshes of the M20, in the wheel of dimos-robots. Fetched by path: `lfs: true` on
-        # the checkout would also pull the docs media and the DimSim scenes.
-        run: git lfs pull --include="packages/*/python/**" --exclude=""
-      - name: Build cockpit dist  # the wheel of dimos-web holds it
-        uses: $/.github/actions/build-cockpit
-      - name: Build one wheel of the A* extension  # the only wheel with compiled code
+      - name: Build one wheel of the A* extension
         uses: pypa/cibuildwheel@v4.2.1
         with:
           package-dir: packages/dimos-astar/python
           only: cp314-manylinux_x86_64
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
-      # cibuildwheel refuses a wheel without compiled code. The wheel of the application
-      # requires the other members, and they are not on PyPI.
-      - name: Build the wheels of the application and of the other workspace members
-        run: |
-          for member in packages/*/python; do
-            if [[ "$member" != packages/dimos-astar/python ]]; then
-              uv build --wheel --out-dir wheelhouse "$member"
-            fi
-          done
-      - name: Check that no wheel holds a pointer of Git LFS
-        run: python3 bin/check-packages --lfs-pointers wheelhouse/*.whl
-      - name: Upload wheel
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: wheel
-          path: wheelhouse/*.whl
-
-  smoke-one-wheel:
-    needs: build-one-wheel
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-      - name: Download wheel
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: wheel
-          path: wheelhouse
-      - name: Install system dependencies
-        # The headers of PortAudio are for pyaudio, which the SDK of Unitree requires and
-        # which has no wheel.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends portaudio19-dev
-      - name: Smoke-test the wheel
-        uses: $/.github/actions/smoke-wheel
-        with:
-          python-version: "3.14"
-
-  build-sdist:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
-        with:
-          enable-cache: true
-          prune-cache: true
-      - name: Build sdist
-        run: uv build --sdist --package app
-      - name: Check sdist contents
-        run: python3 .github/scripts/check_sdist.py dist/*.tar.gz
