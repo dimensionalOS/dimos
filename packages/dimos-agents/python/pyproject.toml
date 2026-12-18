@@ -90,6 +90,10 @@ exclude = [
     "dimos/agents/dist/**",
 ]
 
+[tool.hatch.build.targets.sdist]
+# The recorded answers of a model that the tests replay stay in the repository.
+exclude = ["dimos/agents/fixtures", "dimos/agents/mcp/fixtures"]
+
 [tool.deptry]
 known_first_party = ["dimos"]
 
