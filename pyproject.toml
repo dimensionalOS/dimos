@@ -482,71 +482,22 @@ ignore = ["DEP002", "DEP004", "DEP005"]
 ignore_notebooks = true
 known_first_party = ["dimos"]
 
-[tool.deptry.per_rule_ignores]
-# ROS, system bindings, vendor SDKs and in-tree native builds are installed
-# outside uv. Isaac imports come from the Isaac Sim application runtime;
-# lcm_msgs is a legacy optional message namespace guarded by ImportError.
-# Ignore both codes so installing an external package cannot change the result.
-DEP001 = [
-    "a1z",
-    "a750_control",
-    "ament_index_python",
-    "builtin_interfaces",
-    "geometry_msgs",
-    "gs_usb",
-    "hdas_msg",
-    "isaacsim",
-    "lcm_msgs",
-    "nav_msgs",
-    "omni",
-    "rclpy",
-    "sensor_msgs",
-    "std_msgs",
-    "usb",
-]
-DEP003 = [
-    "a1z",
-    "a750_control",
-    "ament_index_python",
-    "builtin_interfaces",
-    "geometry_msgs",
-    "gs_usb",
-    "hdas_msg",
-    "isaacsim",
-    "lcm_msgs",
-    "nav_msgs",
-    "omni",
-    "rclpy",
-    "sensor_msgs",
-    "std_msgs",
-    "usb",
-]
-
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.
 # Explicit mappings also work when an optional dependency is not installed.
 bosdyn-client = "bosdyn"
 eclipse-zenoh = "zenoh"
-ftservo-python-sdk = "scservo_sdk"
-GitPython = "git"
-gtsam-extended = "gtsam"
 ipython = "IPython"
 openai-whisper = "whisper"
 opencv-contrib-python = "cv2"
 Pillow = "PIL"
-pin = "pinocchio"
-pin-pink = "pink"
 plum-dispatch = "plum"
-pygame-ce = "pygame"
-python-can = "can"
 python-dotenv = "dotenv"
 python-socketio = "socketio"
 pyyaml = "yaml"
 rerun-sdk = "rerun"
-unitree-sdk2py-dimos = "unitree_sdk2py"
 usd-core = "pxr"
 warp-lang = "warp"
-xarm-python-sdk = "xarm"
 
 [tool.ruff]
 line-length = 100
