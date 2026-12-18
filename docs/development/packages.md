@@ -196,9 +196,11 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 - Blueprints that need different packages go in different files, because a file is imported as
   a whole. The keyboard blueprints of the xArm are in `keyboard_teleop.py`, so those in
   `teleop.py` run without `dimos-teleop`. The simulated xArm is in files of its own too.
-- A [test](/dimos/codebase_checks/test_robot_requirements.py) loads the default blueprints
-  without the packages that the robot does not require. When it fails, make the import lazy or
-  require the package.
+- The [package check](#what-a-pip-user-gets) installs each robot package alone and imports
+  every module of it. A blueprint file that does not import there has to be in
+  `optional_modules.txt` with the module it misses, and the smoke test of the package loads
+  the default blueprints by name. When a default blueprint fails there, make the import
+  lazy or require the package.
 
 ## Checking changes
 
