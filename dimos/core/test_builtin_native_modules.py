@@ -88,7 +88,7 @@ def test_install_runs_the_shipped_variant_of_a_module(
         (
             "dimos.navigation.global_planner.mls_planner.mls_planner_native",
             "MLSPlannerNative",
-            "dimos/navigation/global_planner/mls_planner/rust/result/bin/mls_planner",
+            "packages/dimos-navigation/crates/dimos-mls-planner/result/bin/mls_planner",
         ),
         (
             "dimos.hardware.sensors.camera.v4l2.module",

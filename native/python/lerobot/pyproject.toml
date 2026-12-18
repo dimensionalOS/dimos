@@ -55,6 +55,7 @@ mypy_path = [
     "../../../packages/dimos-core/python",
     "../../../packages/dimos-hardware/python",
     "../../../packages/dimos-mapping/python",
+    "../../../packages/dimos-navigation/python",
     "../../../packages/dimos-orchestration/python",
     "../../../packages/dimos-perception/python",
     "../../../packages/dimos-visualization/python",

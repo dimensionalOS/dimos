@@ -4,7 +4,7 @@ The Go2 navigation stack runs entirely without ROS. It uses a **column-carving v
 
 ![Live Go2 navigation in Rerun](assets/noros_nav.gif)
 
-For return visits to a known space, use a [permanent map](/docs/capabilities/navigation/go2/index.md) instead of relying on live mapping alone.
+For return visits to a known space, use a [permanent map](/packages/dimos-navigation/docs/capabilities/navigation/go2/index.md) instead of relying on live mapping alone.
 
 ## Data Flow
 
@@ -61,7 +61,7 @@ Each incoming LiDAR frame is spliced into the global map via column carving: any
 - Dynamic objects (people, doors) get cleared automatically
 - The latest observation always wins
 
-Live loop closure corrects odometry drift when the robot revisits a place. For return visits across runs, use a [permanent map](/docs/capabilities/navigation/go2/index.md).
+Live loop closure corrects odometry drift when the robot revisits a place. For return visits across runs, use a [permanent map](/packages/dimos-navigation/docs/capabilities/navigation/go2/index.md).
 
 
 #### Configuration
@@ -104,7 +104,7 @@ class HeightCostConfig(OccupancyConfig):
 
 ![Global costmap](assets/3-globalcostmap.png)
 
-### 4. Navigation Costmap ([`ReplanningAStarPlanner`](/dimos/navigation/go2/replanning_a_star/module.py))
+### 4. Navigation Costmap ([`ReplanningAStarPlanner`](/packages/dimos-navigation/python/dimos/navigation/go2/replanning_a_star/module.py))
 
 The planner processes the terrain gradient and computes its own planning costmap, preferring safe free paths but willing to path aggressively through tight spaces when it has to.
 
@@ -120,7 +120,7 @@ All visualization layers shown together:
 
 ## Frontier Exploration
 
-The [`WavefrontFrontierExplorer`](/dimos/navigation/experimental/frontier_exploration/wavefront_frontier_goal_selector.py) drives autonomous exploration of unknown space. It scans the costmap for frontiers, the boundaries between mapped and unmapped cells, picks the best candidate with a wavefront BFS from the robot's position, and publishes it as a navigation goal. When a goal is reached (or fails), it selects the next frontier until the space is fully mapped. Like patrolling below, it is exposed as an agent skill: an LLM agent can call `begin_exploration` and `end_exploration`.
+The [`WavefrontFrontierExplorer`](/packages/dimos-navigation/python/dimos/navigation/experimental/frontier_exploration/wavefront_frontier_goal_selector.py) drives autonomous exploration of unknown space. It scans the costmap for frontiers, the boundaries between mapped and unmapped cells, picks the best candidate with a wavefront BFS from the robot's position, and publishes it as a navigation goal. When a goal is reached (or fails), it selects the next frontier until the space is fully mapped. Like patrolling below, it is exposed as an agent skill: an LLM agent can call `begin_exploration` and `end_exploration`.
 
 ## Patrolling
 

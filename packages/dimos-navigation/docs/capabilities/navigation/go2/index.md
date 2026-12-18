@@ -6,7 +6,7 @@ Start with [Go2 setup](/docs/platforms/quadruped/go2/setup.md) or try the [navig
 
 ## Real time mapping
 
-The default `unitree-go2` blueprint maps in real time. The [navigation stack](/docs/capabilities/navigation/deep_dive.md) turns the voxel map into a costmap for the path planner.
+The default `unitree-go2` blueprint maps in real time. The [navigation stack](/packages/dimos-navigation/docs/capabilities/navigation/deep_dive.md) turns the voxel map into a costmap for the path planner.
 
 `dimos --robot-ip ... run unitree-go2`
 

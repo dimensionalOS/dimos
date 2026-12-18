@@ -106,6 +106,7 @@ dependencies = [
     "dimos-core==0.1.0",
     "dimos-hardware==0.1.0",
     "dimos-mapping==0.1.0",
+    "dimos-navigation==0.1.0",
     "dimos-orchestration==0.1.0",
     "dimos-perception==0.1.0",
     "dimos-web==0.1.0",
@@ -158,7 +159,7 @@ dependencies = [
     "starlette", # the gateway (experimental/gateway/app.py)
     "uvicorn",
     "watchfiles>=1.0", # the file watchers of the gateway
-    "jinja2>=3.1.6", # the report of a navigation benchmark (navigation/bench/report.py)
+    "jinja2", # the report of a navigation benchmark (dimos-navigation[bench])
     "openevals>=0.1", # eval scorers, LLM-as-judge and others (evals)
 ]
 
@@ -294,11 +295,8 @@ sim = [
 ]
 
 mapping = [
-    # PGO for reloc premap
-    # Jeff's https://github.com/jeff-hykin/gtsam-extended
-    # TODO(PY311): drop the marker. gtsam-extended has no cp310 wheels beyond
-    # macOS arm64 (cp310 Linux x86_64 is missing in every release).
-    "gtsam-extended>=4.3a1.post1; python_full_version >= '3.11' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # The pose graph of the loop closure (dimos-navigation[pgo]), with the marker it has there.
+    "gtsam-extended; python_full_version >= '3.11' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
 ]
 
 # NOTE: jetson-jp6-cuda126 extra is disabled due to 404 errors from wheel URLs
@@ -547,6 +545,7 @@ dimos-control = { workspace = true }
 dimos-core = { workspace = true }
 dimos-hardware = { workspace = true }
 dimos-mapping = { workspace = true }
+dimos-navigation = { workspace = true }
 dimos-orchestration = { workspace = true }
 dimos-perception = { workspace = true }
 dimos-visualization = { workspace = true }
@@ -591,8 +590,6 @@ DEP001 = [
     "a750_control",
     "ament_index_python",
     "builtin_interfaces",
-    "dimos_local_planner",
-    "dimos_mls_planner",
     "geometry_msgs",
     "gs_usb",
     "habitat_sim",
@@ -611,8 +608,6 @@ DEP003 = [
     "a750_control",
     "ament_index_python",
     "builtin_interfaces",
-    "dimos_local_planner",
-    "dimos_mls_planner",
     "geometry_msgs",
     "gs_usb",
     "habitat_sim",
@@ -724,6 +719,7 @@ mypy_path = [
     "packages/dimos-core/python",
     "packages/dimos-hardware/python",
     "packages/dimos-mapping/python",
+    "packages/dimos-navigation/python",
     "packages/dimos-orchestration/python",
     "packages/dimos-perception/python",
     "packages/dimos-visualization/python",
@@ -883,7 +879,7 @@ max_size_kb = 75
 ignore = [
     "uv.lock",
     # an evolved planner: one generated rust file, not hand-edited source
-    "dimos/navigation/local_planner/rust/src/planner.rs",
+    "packages/dimos-navigation/crates/dimos-local-planner/src/planner.rs",
     # its provides' response schemas are generated from the gateway's OpenAPI (experimental/gateway/provides.py)
     "dimos.yaml",
     "*/uv.lock",

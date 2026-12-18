@@ -35,6 +35,7 @@ updates:
       - dependency-name: "dimos-core"
       - dependency-name: "dimos-hardware"
       - dependency-name: "dimos-mapping"
+      - dependency-name: "dimos-navigation"
       - dependency-name: "dimos-orchestration"
       - dependency-name: "dimos-perception"
       - dependency-name: "dimos-visualization"
