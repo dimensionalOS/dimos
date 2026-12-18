@@ -549,7 +549,7 @@ planner is locked for its whole native call.
 | [`robot/manipulators/piper/blueprints/teleop.py`](/dimos/robot/manipulators/piper/blueprints/teleop.py) | Piper teleop blueprints |
 | [`robot/manipulators/xarm/blueprints/basic.py`](/dimos/robot/manipulators/xarm/blueprints/basic.py) | XArm coordinator and planner blueprints |
 | [`robot/manipulators/xarm/blueprints/grasp.py`](/dimos/robot/manipulators/xarm/blueprints/grasp.py) | XArm grasping blueprints, hardware or MuJoCo |
-| [`teleop/keyboard/keyboard_teleop_module.py`](/dimos/teleop/keyboard/keyboard_teleop_module.py) | Keyboard teleop module |
+| [`teleop/keyboard/keyboard_teleop_module.py`](/packages/dimos-teleop/python/dimos/teleop/keyboard/keyboard_teleop_module.py) | Keyboard teleop module |
 | [`planning/world/drake_world.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/world/drake_world.py) | Drake physics backend |
 | [`planning/world/roboplan_world.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/world/roboplan_world.py) | RoboPlan scene, state, and collision backend |
 | [`planning/planners/roboplan_planner.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/planners/roboplan_planner.py) | RoboPlan-native joint and Cartesian planner |
