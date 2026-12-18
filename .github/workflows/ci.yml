@@ -548,7 +548,8 @@ jobs:
           --previous "$RUNNER_TEMP/last-release/wheel-files.json"
 
   list-packages:
-    # The public packages, the folders packages/dimos-*/, as the matrix of package-tests.
+    # The public packages that hold tests, as the matrix of package-tests. dimos-astar holds
+    # none: it is one compiled module, and the tests of dimos-navigation run it.
     timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
@@ -560,7 +561,7 @@ jobs:
         uses: actions/checkout@v7.0.1
       - name: List the public packages
         id: list
-        run: echo "packages=$(printf '%s\n' packages/dimos-*/python | cut -d/ -f2 | jq --raw-input --null-input --compact-output '[inputs]')" >> "$GITHUB_OUTPUT"
+        run: echo "packages=$(git ls-files ':(glob)packages/dimos-*/python/**/test_*.py' | cut -d/ -f2 | sort -u | jq --raw-input --null-input --compact-output '[inputs]')" >> "$GITHUB_OUTPUT"
 
   package-tests:
     # The tests of one public package in an environment that holds the package, what it
