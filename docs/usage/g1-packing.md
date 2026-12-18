@@ -219,6 +219,33 @@ registration, hand evidence and policy decisions. Hardware modules omit
 the simulation namespace `main/`. A hardware graph check alone cannot
 establish tracking, contact, placement or latency on a physical G1.
 
+### Record a calibration episode
+
+For a short trial, add `--choice recording=calibration` to the SONIC
+command above. For the learned wrist policy, prepare the station with
+`--wrist`. The usual `recording=on` and `recording=off` options keep
+the same control paths. The recorder runs in its own worker. Retain the
+station config, program, model digests, survey and timestamps with the
+SQLite recording. The recorder uses a timestamped file by default. To choose the file,
+set `db_path` in the `main/g1sonicrecorder` section of the Sim2 config
+or the `g1sonicrecorder` section on hardware.
+
+| Signal | Measurement |
+|---|---|
+| `motor_command`, `policy_command_record` | Body request and policy provenance |
+| `motor_write` | First successful submission per delivered body command. Join by SHA-256 of the LCM payload, preserving repeated timestamps. Read the host write interval, `kp_tau_scale` and `boundary` (`dds` or `sim2`). |
+| `{side}_dex1_position_command` | Requested finger translation in metres for coordinated pickup |
+| `{side}_motor_write` | Post-slew shaft target in radians and gains, stamped at submission |
+| `{side}_motor_state`, `{side}_joint_state` | Shaft measurement and its derived finger coordinates. Both fingers share one motor. |
+| `{side}_wrist_image`, `{side}_wrist_camera_info`, `workspace_depth` | Lossless wrist frames and camera metadata, with head depth in the surveyed workspace |
+
+A successful submission confirms the SDK call or Sim2 publication. The
+first measured response may come later. Compare command and feedback
+coverage before fitting. Treat hand request joins as time associations.
+Measure the jaw opening separately to check the encoder conversion.
+Record unloaded reversals, closure on a known width and a loaded lift
+as separate episodes. Reserve another interaction for evaluation.
+
 ## Run a frozen program in the G1 blueprint
 
 Retain a reviewed `candidate.zip` from practice with its contract and model. Use
