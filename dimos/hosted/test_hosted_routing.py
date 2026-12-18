@@ -360,7 +360,10 @@ def test_a_split_run_lists_every_hosts_modules_to_its_modules_and_outside_client
             adder = modules["Adder"]
             assert adder.rpc_name == run_module_rpc_name("discovery-1", "edge-id", "adder")
             assert "add" in adder.rpc_names
-            streams = {(s.module, s.name) for s in CoordinatorRPC(run_rpc).call("list_streams")}
+            streams = {
+                (stream.module, stream.name)
+                for stream in CoordinatorRPC(run_rpc).call("list_streams")
+            }
             assert ("Adder", "total") in streams
 
 
