@@ -363,7 +363,7 @@ For a camera example with a local model, see [Visual questions on a Unitree Go2]
 - [Data Streams](packages/dimos-core/docs/usage/data_streams/index.md)
 - [Configuration](packages/dimos-core/docs/usage/configuration.md)
 - [Visualization](packages/dimos-visualization/docs/usage/visualization.md)
-- [Web](docs/web/index.md): cockpit, web SDK, relay
+- [Web](packages/dimos-web/docs/web/index.md): cockpit, web SDK, relay
 
 ## Demos
 

@@ -20,7 +20,7 @@ uv run dimos --replay run unitree-go2 --local-relay
 - `/sdk.js`: the SDK as a zero-build ES module
 - `/api/info`: what a client needs to connect
 
-The local relay listens on loopback only and deliberately trusts local browser pages (wildcard CORS on those routes), so a page from any local origin connects without configuration. Running a relay by hand, sharing one relay between robots, and relays with TLS and viewer tokens are on the [Relay](/docs/web/relay.md) page. Your page then passes the relay's address and the token to `connect()`, as shown in [Working from another origin](#working-from-another-origin).
+The local relay listens on loopback only and deliberately trusts local browser pages (wildcard CORS on those routes), so a page from any local origin connects without configuration. Running a relay by hand, sharing one relay between robots, and relays with TLS and viewer tokens are on the [Relay](/packages/dimos-web/docs/web/relay.md) page. Your page then passes the relay's address and the token to `connect()`, as shown in [Working from another origin](#working-from-another-origin).
 
 ## Your first page
 
@@ -122,7 +122,7 @@ Install the resulting `dimos-sdk-0.1.0.tgz` in your application and pin its chec
 
 ## Raw topics
 
-`session.topics` operates alongside the declared-channel API. A topic source has its own lifetime and does not require a watched robot, a robot manifest, or a running blueprint. It needs a topic provider running next to the robot and a relay with open topics: a local relay is open, and a relay with an auth file opens them with `--open-topics`. See [Raw topics](/docs/web/relay.md#raw-topics) on the relay page.
+`session.topics` operates alongside the declared-channel API. A topic source has its own lifetime and does not require a watched robot, a robot manifest, or a running blueprint. It needs a topic provider running next to the robot and a relay with open topics: a local relay is open, and a relay with an auth file opens them with `--open-topics`. See [Raw topics](/packages/dimos-web/docs/web/relay.md#raw-topics) on the relay page.
 
 Name the source with `connect({ url, token, topicSource })`, or leave `topicSource` out when a single provider is connected. A subscription to a source that is not connected yet waits (`interrupted` with `source_offline`) and attaches when the provider connects. The provider's Zenoh session defines the reachable network; selecting a robot in the UI does not narrow it.
 
@@ -216,7 +216,7 @@ Among stalled eligible handles, the controller chooses lowest priority first, th
 
 Fractions are relative to the normalized page request; smaller page requests remain ceilings even below these floors. `keep: "quality"` moves rate rungs first. The controller keeps its cap separate from your request. An `update()` while capped merges into your request, resolves with the capped settings, and fires `onSettings`. Joining consumers inherit a shared group's cap. Lifting a cap restores your value, or the profile default for a setting you omitted. A refused automatic update, such as `variant_limit`, leaves the handle ready, records the error, and retries after its cooldown.
 
-Call `session.topics.setAdaptation(false)` to restore page requests within one cooldown and stop automatic changes. Pass `adapt: false` on individual subscriptions to opt them out. The controller does not estimate a bandwidth budget, change transport congestion control, or diagnose browser decode pressure. It cannot guarantee that a link carries even the floors; measured limitations are recorded in [the adaptation benchmark](/docs/web/benchmarks/topic-adaptation.md).
+Call `session.topics.setAdaptation(false)` to restore page requests within one cooldown and stop automatic changes. Pass `adapt: false` on individual subscriptions to opt them out. The controller does not estimate a bandwidth budget, change transport congestion control, or diagnose browser decode pressure. It cannot guarantee that a link carries even the floors; measured limitations are recorded in [the adaptation benchmark](/packages/dimos-web/docs/web/benchmarks/topic-adaptation.md).
 
 `handle.stats()` returns `{ deliveredHz, ageMs: { p50, p95 }, aborted, rung, adapted }` over the last two seconds. `ageMs` is age excess over the rolling baseline, not synchronized source-to-display latency. `aborted` is this viewer's congestion-abort delta in the window; `rung` is `{ name, index }` or `null` at the request. `rejected` records the most recent failed automatic update until one succeeds. Direct video adds `video: { lossFraction, freezeMs, bitrate, fps }`; `bitrate` is received bit/s. Direct RTP has no topic ingress timestamps, so its `ageMs` remains zero. `session.rttMs()` reports the lowest RTT of the last four matched pongs, or `null` before the first. Stats windows clear on hide, disconnect, and a change to the adaptation switch.
 
@@ -230,7 +230,7 @@ The robot also needs a watchdog on its side of any link whose loss could leave m
 
 ## Exposing your own channels
 
-So far the page could only subscribe to the bridge's built-in channels (`odom`, `color_image`, `global_costmap`). `cockpit(channels=[...])` exposes any typed stream without a panel. A `Channel` names a stream and its Python type. The defaults matter here: a dimOS message type is sent as its LCM bytes and decoded in the browser without any registration, a plain dataclass or JSON value is sent as JSON, and an `Image` needs an explicit encoding. Every parameter is on the [Bridge](/docs/web/bridge.md#exposing-a-stream-with-channel) page.
+So far the page could only subscribe to the bridge's built-in channels (`odom`, `color_image`, `global_costmap`). `cockpit(channels=[...])` exposes any typed stream without a panel. A `Channel` names a stream and its Python type. The defaults matter here: a dimOS message type is sent as its LCM bytes and decoded in the browser without any registration, a plain dataclass or JSON value is sent as JSON, and an `Image` needs an explicit encoding. Every parameter is on the [Bridge](/packages/dimos-web/docs/web/bridge.md#exposing-a-stream-with-channel) page.
 
 The example package below adds a `health` stream from a module of our own to the Go2. The [next section](#a-custom-binary-encoding) adds the Go2's lidar with a custom binary encoding.
 
@@ -319,7 +319,7 @@ How the pieces connect:
 - `cockpit(layout=..., channels=[...])` is fine too. For a pure SDK setup, leave `layout` out and declare only the channels you want to serve.
 - A nonempty `channels` list with no `layout` replaces the default preset, even when `pages` are supplied. Explicit layouts and pages still contribute their requested channels. This example declares `odom` at the preset's 20 Hz so the first page's subscription keeps working. Subscribing to an omitted channel reports `unknown_channel`.
 
-To retain a built-in receive stream, its declaration must match the built-in message type, [encoding](/docs/web/bridge.md#encodings) and delivery mode:
+To retain a built-in receive stream, its declaration must match the built-in message type, [encoding](/packages/dimos-web/docs/web/bridge.md#encodings) and delivery mode:
 
 | Stream | Message type | Encoding | Delivery |
 |---|---|---|---|
@@ -327,7 +327,7 @@ To retain a built-in receive stream, its declaration must match the built-in mes
 | `color_image` | `Image` | `jpeg.v1` | `latest` |
 | `global_costmap` | `OccupancyGrid` | `costmap.zlib.v1` | `latest` |
 
-Set `delivery="latest"` explicitly for `color_image` and `global_costmap`; the default `reliable` delivery is rejected for those streams. To keep the full cockpit with extra channels, pass an explicit [layout](/docs/web/cockpit.md#describe-the-layout-in-python) containing `Video()`, `Map2D()` and `Teleop()`. Teleop is requested through `Teleop()` in a layout or page: its specialized protocol cannot be restored with a generic publish `Channel`.
+Set `delivery="latest"` explicitly for `color_image` and `global_costmap`; the default `reliable` delivery is rejected for those streams. To keep the full cockpit with extra channels, pass an explicit [layout](/packages/dimos-web/docs/web/cockpit.md#describe-the-layout-in-python) containing `Video()`, `Map2D()` and `Teleop()`. Teleop is requested through `Teleop()` in a layout or page: its specialized protocol cannot be restored with a generic publish `Channel`.
 
 `page/index.html` shows the value:
 
@@ -426,7 +426,7 @@ A decoder is `(payload: Uint8Array, header) => { value, preview? }`, looked up b
 
 ## Video as WebRTC tracks
 
-A relay with Cloudflare configured ([Relay hosting](/docs/web/relay_hosting.md#video-through-cloudflare)) delivers every `jpeg.v1` channel as a `video.webrtc.v1` track. The robot encodes H.264 once and the browser pulls it from Cloudflare's SFU, so nothing of the video rides the relay. The SDK handles the signaling. The channel's value is the received `MediaStreamTrack` instead of JPEG bytes:
+A relay with Cloudflare configured ([Relay hosting](/packages/dimos-web/docs/web/relay_hosting.md#video-through-cloudflare)) delivers every `jpeg.v1` channel as a `video.webrtc.v1` track. The robot encodes H.264 once and the browser pulls it from Cloudflare's SFU, so nothing of the video rides the relay. The SDK handles the signaling. The channel's value is the received `MediaStreamTrack` instead of JPEG bytes:
 
 ```js
 session.subscribe("color_image", (snapshot) => {
@@ -441,7 +441,7 @@ The cockpit's video panel does exactly this. The relay's `/api/info` says whethe
 
 ### Direct video for topics
 
-A topic provider with video enabled ([Raw topics](/docs/web/relay.md#raw-topics)) advertises `video.h264.v1`. `session.topics.video()` subscribes to a camera key with that profile and opens a WebRTC connection straight to the provider, signaled through the relay: the provider encodes each frame once in software H.264 for every viewer of the same settings, rate included, the browser decodes in hardware, and no media rides the relay. No Cloudflare account or internet is needed, but the browser must reach the provider's UDP ports (host candidates only, no STUN or TURN).
+A topic provider with video enabled ([Raw topics](/packages/dimos-web/docs/web/relay.md#raw-topics)) advertises `video.h264.v1`. `session.topics.video()` subscribes to a camera key with that profile and opens a WebRTC connection straight to the provider, signaled through the relay: the provider encodes each frame once in software H.264 for every viewer of the same settings, rate included, the browser decodes in hardware, and no media rides the relay. No Cloudflare account or internet is needed, but the browser must reach the provider's UDP ports (host candidates only, no STUN or TURN).
 
 ```js
 const video = session.topics.video("camera/color", { maxHz: 30 }, (track) => {
@@ -496,7 +496,7 @@ try {
 
 - Only reliable JSON-encoded tx channels declared `publish="shared"` accept `publish()`. Everything else (rx channels, teleop) rejects locally with a stable code. Values are any JSON value (`null` included), at most 32 KiB serialized and at most 100 nesting levels deep.
 - The relay rate-limits per viewer and per robot at the channel's `max_hz`, so extra open tabs never multiply the accepted rate.
-- The robot side decodes `json.v1` (strings, numbers, booleans, lists and dicts), `text.json.v1`, `point.json.v1` and `bool.json.v1` without registration, and `audio.json.v1` comes with the Chat panel. Any other encoding needs a `@web_decoder`, see [Publishing from the browser](/docs/web/bridge.md#publishing-from-the-browser) and the [encoding table](/docs/web/bridge.md#encodings).
+- The robot side decodes `json.v1` (strings, numbers, booleans, lists and dicts), `text.json.v1`, `point.json.v1` and `bool.json.v1` without registration, and `audio.json.v1` comes with the Chat panel. Any other encoding needs a `@web_decoder`, see [Publishing from the browser](/packages/dimos-web/docs/web/bridge.md#publishing-from-the-browser) and the [encoding table](/packages/dimos-web/docs/web/bridge.md#encodings).
 - [`web/examples/chat-input/index.html`](/web/examples/chat-input/index.html) in the repository is a minimal publish page.
 
 ## API reference
@@ -583,6 +583,6 @@ An encoding with no decoder is not an error. The channel still counts frames and
 | Page | Shows | Run |
 |---|---|---|
 | [`web/examples/minimal/index.html`](/web/examples/minimal/index.html) | odom on a page, `/sdk.js`, no build | `dimos run <bp> --local-relay --serve-dir web/examples/minimal` |
-| [`web/examples/custom-path/index.html`](/web/examples/custom-path/index.html#L2) | a custom binary decoder (`path.points.v1`) | the same with `--serve-dir web/examples/custom-path`, and the Python half from the [Bridge](/docs/web/bridge.md#custom-encoders) page |
+| [`web/examples/custom-path/index.html`](/web/examples/custom-path/index.html#L2) | a custom binary decoder (`path.points.v1`) | the same with `--serve-dir web/examples/custom-path`, and the Python half from the [Bridge](/packages/dimos-web/docs/web/bridge.md#custom-encoders) page |
 | [`web/examples/chat-input/index.html`](/web/examples/chat-input/index.html#L4) | `publish()` with acks and rejections | the same with `--serve-dir web/examples/chat-input` and a `human_input` channel |
 | [`web/sdk/fixture/main.ts`](/web/sdk/fixture/main.ts) | a Vite consumer importing the SDK source | a relay first, then `cd web/sdk && deno task fixture`, open `http://localhost:5174/` |

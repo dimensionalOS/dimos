@@ -124,7 +124,7 @@ uv pip install 'dimos[base,unitree,web]'
 dimos --replay run unitree-go2 --local-relay
 ```
 
-The page opens at `http://127.0.0.1:7780/`. The [web guide](/docs/web/index.md) covers the cockpit, the web SDK for pages of your own, and hosting a relay so a robot can be reached from anywhere.
+The page opens at `http://127.0.0.1:7780/`. The [web guide](/packages/dimos-web/docs/web/index.md) covers the cockpit, the web SDK for pages of your own, and hosting a relay so a robot can be reached from anywhere.
 
 ## More blueprints to try
 

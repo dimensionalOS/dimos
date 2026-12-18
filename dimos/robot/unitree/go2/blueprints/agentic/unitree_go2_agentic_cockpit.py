@@ -19,7 +19,7 @@ conversation on Agent's human_input/agent/agent_idle streams, with the
 composer's push-to-talk mic feeding VoiceInput -> the shared Whisper
 pipeline), plus a full-page camera view on its own tab.
 
-Separate file on purpose: cockpit() needs the [web] extra at import time,
+Separate file on purpose: cockpit() needs dimos-web at import time,
 and `unitree-go2-agentic` itself must stay importable without it.
 """
 

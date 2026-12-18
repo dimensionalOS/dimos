@@ -44,7 +44,7 @@ The local relay listens on 127.0.0.1 only and deliberately trusts local pages: `
 
 Its certificate is self-signed and regenerated on every start. The browser pins the certificate hash from `/api/info`, so no trust store changes are needed. The Python bridge skips certificate verification for the local relay, and only for a loopback address.
 
-`--serve-dir DIR` after the blueprint name makes the relay serve your own directory at `/` instead of the cockpit. `/api/*` and `/sdk.js` keep precedence, and path traversal and symlink escapes are refused. The [web SDK](/docs/web/web_sdk.md) page uses it.
+`--serve-dir DIR` after the blueprint name makes the relay serve your own directory at `/` instead of the cockpit. `/api/*` and `/sdk.js` keep precedence, and path traversal and symlink escapes are refused. The [web SDK](/packages/dimos-web/docs/web/web_sdk.md) page uses it.
 
 ## Running a relay by hand
 
@@ -66,7 +66,7 @@ deno task dev --cockpit-dir cockpit/dist --sdk-dir sdk/dist
 | `--serve-dir` | none | Your own directory at `/` instead of the cockpit. Loopback only. |
 | `--cert`, `--key` | none | PEM certificate and key, given together. |
 | `--auth-file` | none | Robot keys and viewer tokens (below). |
-| `--rtc-file` | none | Cloudflare Realtime configuration for WebRTC video (the [hosting guide](/docs/web/relay_hosting.md#video-through-cloudflare)). |
+| `--rtc-file` | none | Cloudflare Realtime configuration for WebRTC video (the [hosting guide](/packages/dimos-web/docs/web/relay_hosting.md#video-through-cloudflare)). |
 | `--unsafe-non-loopback` | off | Bind a non-loopback host without TLS and auth, behind your own TLS and access control. |
 
 The first line on stdout is the ready line:
@@ -105,7 +105,7 @@ Served JavaScript modules (`.js`, `.mjs`) get wildcard CORS as well, so a page o
 
 `--cert fullchain.pem --key privkey.pem` turns on real TLS. HTTPS (TCP) and QUIC (UDP) share `--port`, clients verify the certificate normally, `/api/info` carries no hash, and the WebTransport address is derived from the host the client dialed. There is no reverse proxy option: an HTTP proxy cannot carry QUIC. The files are read at startup, so a renewal means a restart.
 
-A robot that must trust a private CA (mkcert on a LAN) passes it with `--relay-ca`. Browsers are pickier: Firefox needs a preference flipped to run QUIC through a private root, and Chromium refuses it by default (its `--webtransport-developer-mode` switch turns the check off). The [hosting guide](/docs/web/relay_hosting.md) has both.
+A robot that must trust a private CA (mkcert on a LAN) passes it with `--relay-ca`. Browsers are pickier: Firefox needs a preference flipped to run QUIC through a private root, and Chromium refuses it by default (its `--webtransport-developer-mode` switch turns the check off). The [hosting guide](/packages/dimos-web/docs/web/relay_hosting.md) has both.
 
 ## Auth file
 
@@ -118,19 +118,19 @@ A robot that must trust a private CA (mkcert on a LAN) passes it with `--relay-c
 }
 ```
 
-A robot sends its key when it connects (`--relay-key`, bound to its `--robot-id`). The [Bridge](/docs/web/bridge.md#robot-side-options) page has the environment form. A viewer sends its token: the cockpit asks for it and keeps it in local storage until `log out`, and a page of your own passes `connect({ url, token })`. A viewer token grants everything (view, teleop, publish) on every robot behind the relay, and every raw topic once the relay runs with `--open-topics`, so hand tokens out like passwords.
+A robot sends its key when it connects (`--relay-key`, bound to its `--robot-id`). The [Bridge](/packages/dimos-web/docs/web/bridge.md#robot-side-options) page has the environment form. A viewer sends its token: the cockpit asks for it and keeps it in local storage until `log out`, and a page of your own passes `connect({ url, token })`. A viewer token grants everything (view, teleop, publish) on every robot behind the relay, and every raw topic once the relay runs with `--open-topics`, so hand tokens out like passwords.
 
 A wrong or missing secret fails with `auth_failed`, and that is terminal: neither client retries. The relay compares secrets in constant time, never logs one, and reports a malformed file by entry name. Edits to the file need a restart. With auth on, `/api/stats` wants the viewer token as a bearer and the log names viewers (`viewer 1 authenticated as paul`).
 
 ## Raw topics
 
-A topic provider connects to the relay like a robot but offers raw Zenoh topics instead of a manifest: a page subscribes to key expressions, lists the catalog, publishes bytes, and drives guarded publishers (see the [web SDK](/docs/web/web_sdk.md#raw-topics)). Run it next to the robot with `python -m dimos.web.relay_bridge.topic_service --config provider.json`. It opens its own Zenoh session, so no blueprint is involved. The config names the `source` a page asks for and the `relay_url`:
+A topic provider connects to the relay like a robot but offers raw Zenoh topics instead of a manifest: a page subscribes to key expressions, lists the catalog, publishes bytes, and drives guarded publishers (see the [web SDK](/packages/dimos-web/docs/web/web_sdk.md#raw-topics)). Run it next to the robot with `python -m dimos.web.relay_bridge.topic_service --config provider.json`. It opens its own Zenoh session, so no blueprint is involved. The config names the `source` a page asks for and the `relay_url`:
 
 ```json
 { "source": "workspace", "relay_url": "http://localhost:7780" }
 ```
 
-Optional `read`, `write`, `media` and `guarded_publishers` switches bound what the provider accepts; writes and guarded publishers default to false. `video: { "enabled": true }` adds the `video.h264.v1` profile, direct WebRTC video encoded in software (`encoder` is `software`, or an explicit PyAV encoder name such as `libx264`), for up to `max_peers` (16) viewers and `max_encoders` (4) distinct settings; it needs `aiortc` and `av` installed (`dimos[webrtc]`). `zenoh` selects the session's endpoints, scouting and gossip settings. See [TopicServiceConfig](/dimos/web/relay_bridge/topic_service.py) and the [shared Zenoh configuration](/packages/dimos-core/python/dimos/protocol/service/zenoh_wire.py). `dimos run ... --topic-metadata` publishes the robot's stream descriptors, which the provider's catalog lists.
+Optional `read`, `write`, `media` and `guarded_publishers` switches bound what the provider accepts; writes and guarded publishers default to false. `video: { "enabled": true }` adds the `video.h264.v1` profile, direct WebRTC video encoded in software (`encoder` is `software`, or an explicit PyAV encoder name such as `libx264`), for up to `max_peers` (16) viewers and `max_encoders` (4) distinct settings; it needs `aiortc` and `av` installed (`dimos[webrtc]`). `zenoh` selects the session's endpoints, scouting and gossip settings. See [TopicServiceConfig](/packages/dimos-web/python/dimos/web/relay_bridge/topic_service.py) and the [shared Zenoh configuration](/packages/dimos-core/python/dimos/protocol/service/zenoh_wire.py). `dimos run ... --topic-metadata` publishes the robot's stream descriptors, which the provider's catalog lists.
 
 Access is relay-wide. A relay without an auth file (the local one a blueprint starts with `--local-relay`, or `deno task dev`) has topics open: any provider registers without a key and every page reads and writes every connected source, within what the provider accepts. A relay with `--auth-file` keeps topics closed: it turns providers away with `topics_disabled` and denies every topic operation. Start it with `--open-topics` to open them. The provider then needs the key bound to its source in the file's `topicSources` map, passed as `token` in its config, and every viewer token reads and writes every source:
 
@@ -146,7 +146,7 @@ Source ids start with a letter or digit and run to 64 letters, digits, `_`, `.` 
 
 A media route serves up to four encode variants, the settings pages change with `update()`, each at the highest rate among its viewers; the relay keeps every viewer's own rate gate, moves a viewer only once its new variant encodes, and closes a variant nobody uses after two seconds. Direct video has no data frames to gate, so each rate is a variant of its own. The fixed profiles stay the ceilings.
 
-Topic viewers receive a cumulative `pong.aborted` counter for congested latest-send aborts, excluding per-key replacement and already accepted stream cleanup; the SDK uses its delta for [adaptive quality and rate](/docs/web/web_sdk.md#adapting-to-a-slow-link).
+Topic viewers receive a cumulative `pong.aborted` counter for congested latest-send aborts, excluding per-key replacement and already accepted stream cleanup; the SDK uses its delta for [adaptive quality and rate](/packages/dimos-web/docs/web/web_sdk.md#adapting-to-a-slow-link).
 
 ## Binding beyond loopback
 
@@ -161,9 +161,9 @@ What the relay does between the two sides, for reading the stats and the logs:
 - Forwarding. A `latest` channel sends every frame on its own stream. A stream older than 500 ms is reset, so a slow viewer gets only the newest frames. A `reliable` channel uses one ordered stream per viewer and channel, with a queue of 64 frames or 16 MiB per viewer and channel (a lone frame over the byte cap still queues, up to the 64 MiB frame limit). A viewer that lets the queue overflow is disconnected with `reliable channel overflow`.
 - Teleop. One viewer per robot holds the lease. Its commands are forwarded with a generation number, a second viewer's arm request gets `teleop_held`, and commands from anyone but the holder are dropped. When the holder disconnects or switches robots, the relay releases the lease and sends the bridge `teleop_stop`.
 - Publishing. A `pub` is checked in order: a watched robot, no duplicate request id, size (32 KiB), a declared `publish="shared"` reliable tx channel, pending limits (16 requests or 256 KiB per viewer, 64 or 1 MiB per robot), then two token buckets at the channel's `max_hz`, one per viewer and one per robot (`rate_limited`). Accepted values are sent on the reliable robot carrier, and the bridge's ack or nack is routed back to the one viewer that asked. A request without an answer after 10 s settles as `publish_timeout`.
-- WebRTC video. With `--rtc-file`, a bridge advertises its `jpeg.v1` channels as `video.webrtc.v1` tracks and the relay brokers one Cloudflare SFU session per peer. It declares each of the robot's tracks when a viewer first needs it and pulls it onto the viewers subscribed to its channel, so no video frame passes through the relay. Closes are retried until the SFU confirms them (five tries), a track the SFU collected (30 s without media, which the bridge reports when its video resumes) is declared again before the next pull, and TURN credentials are minted before the relay serves its first peer and re-sent to every peer at each hourly refresh. The [Wire protocol](/docs/web/protocol.md#webrtc-video) page has the messages.
+- WebRTC video. With `--rtc-file`, a bridge advertises its `jpeg.v1` channels as `video.webrtc.v1` tracks and the relay brokers one Cloudflare SFU session per peer. It declares each of the robot's tracks when a viewer first needs it and pulls it onto the viewers subscribed to its channel, so no video frame passes through the relay. Closes are retried until the SFU confirms them (five tries), a track the SFU collected (30 s without media, which the bridge reports when its video resumes) is declared again before the next pull, and TURN credentials are minted before the relay serves its first peer and re-sent to every peer at each hourly refresh. The [Wire protocol](/packages/dimos-web/docs/web/protocol.md#webrtc-video) page has the messages.
 - Stats. `/api/stats` reports the robots, the viewer count, `pub` counters (accepted, acked, timed out, late acks, pending, rejected by code), per robot the subscribed channels, the teleop holder, the carrier queue and per-channel input rates, and per viewer the watched robot and per-channel output counters. On a viewer's channel, `sent` is frames accepted by the transport, `dropped` is frames shed before the wire (latest channels only), `aborted` is latest streams reset while the viewer was not keeping up (the stalled-viewer signal, 0 when healthy), and `expired` is routine end-of-life resets (about equal to `sent` on a healthy latest channel). With `--rtc-file`, `rtc` counts the SFU sessions per side, the pulls, the completed pulls, the Cloudflare API errors and the frames dropped on track channels.
 
 ## Hosting
 
-The [hosting guide](/docs/web/relay_hosting.md) puts a relay on a VM with Docker, certbot and the auth file, with a systemd variant and a LAN recipe with mkcert. The image is [`docker/relay/Dockerfile`](/docker/relay/Dockerfile) and [`docker/relay/compose.yaml`](/docker/relay/compose.yaml) runs it.
+The [hosting guide](/packages/dimos-web/docs/web/relay_hosting.md) puts a relay on a VM with Docker, certbot and the auth file, with a systemd variant and a LAN recipe with mkcert. The image is [`docker/relay/Dockerfile`](/docker/relay/Dockerfile) and [`docker/relay/compose.yaml`](/docker/relay/compose.yaml) runs it.

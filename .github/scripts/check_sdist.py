@@ -13,7 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Assert a release sdist ships the pre-built Cockpit and no generated junk.
+"""Assert a release sdist holds no generated junk.
+
+The relay and the pre-built Cockpit are in dimos-web, and bin/check-packages checks them.
 
 Usage: check_sdist.py dist/dimos-*.tar.gz
 """
@@ -21,18 +23,9 @@ Usage: check_sdist.py dist/dimos-*.tar.gz
 import sys
 import tarfile
 
-# Real content is ~8 MB uncompressed; the web/node_modules regression alone
-# added ~74 MB. Generous headroom below that failure regime.
+# Real content is ~8 MB uncompressed; a node_modules folder alone once added ~74 MB.
+# Generous headroom below that failure regime.
 MAX_UNCOMPRESSED_MB = 40
-
-# Paths below the dimos-<version>/ root that every release sdist must carry.
-REQUIRED = (
-    "web/cockpit/dist/index.html",
-    "web/deno.lock",
-    "web/relay/main.ts",
-    "web/sdk/deno.json",
-    "web/sdk/dist/sdk.js",
-)
 
 
 def main(sdist: str) -> None:
@@ -40,7 +33,7 @@ def main(sdist: str) -> None:
         members = tar.getmembers()
     names = {m.name.split("/", 1)[1] for m in members if "/" in m.name}
 
-    problems = [f"missing {path}" for path in REQUIRED if path not in names]
+    problems = []
     generated = sorted(n for n in names if "node_modules" in n.split("/"))
     if generated:
         problems.append(f"{len(generated)} node_modules entries, e.g. {generated[0]}")

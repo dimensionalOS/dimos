@@ -189,7 +189,7 @@ We have a few markers in use now.
 
 * `self_hosted`: used to mark tests that need the self-hosted runner (large datasets, ROS, CUDA, heavy deps).
 * `self_hosted_large`: the end-to-end tests (DimSim, the rest of `dimos/e2e_tests/`) and other tests that need the large self-hosted runner.
-* `web_browser`: the Playwright tests of the cockpit and the web SDK in `dimos/e2e_tests/` (see [Development](/docs/web/development.md#tests)).
+* `web_browser`: the Playwright tests of the cockpit and the web SDK in `dimos/e2e_tests/` (see [Development](/packages/dimos-web/docs/web/development.md#tests)).
 
 `self_hosted_large` and `web_browser` tests do not run on pull requests. The `e2e` workflow runs them once a day on `main`; start it by hand on a branch (`workflow_dispatch`) to check a change before merging. Every test module under `dimos/e2e_tests/` must carry one of the two markers; `dimos/codebase_checks/test_e2e_tests_marked.py` enforces that.
 

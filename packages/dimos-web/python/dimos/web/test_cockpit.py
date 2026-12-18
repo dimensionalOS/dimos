@@ -1083,9 +1083,8 @@ def test_channel_ordering_builtins_then_customs_then_publish() -> None:
 
 
 def test_import_stays_light() -> None:
-    # The authoring surface must be importable without the [web] extra
-    # (neither the bridge module nor aioquic may load until cockpit() runs)
-    # and without the [agents] extra (langchain is the Chat panel's, on use).
+    # The authoring surface loads neither the bridge module nor aioquic until
+    # cockpit() runs, and langchain-core only with a Chat panel.
     code = (
         "import sys; import dimos.web.cockpit; "
         "assert 'dimos.web.relay_bridge.relay_bridge_module' not in sys.modules; "

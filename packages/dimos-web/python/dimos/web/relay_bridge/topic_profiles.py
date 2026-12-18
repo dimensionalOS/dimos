@@ -53,7 +53,7 @@ VIDEO_PROFILES = frozenset(
     name for name, profile in MEDIA_PROFILES.items() if profile.kind == "h264"
 )
 # Constrained-baseline H.264 target per output size class, in bits per second.
-# docs/web/benchmarks/topic-video.md records the measurement that set them.
+# packages/dimos-web/docs/web/benchmarks/topic-video.md records the measurement that set them.
 VIDEO_BITRATES = ((640 * 360, 1_000_000), (1280 * 720, 2_500_000), (1920 * 1080, 4_500_000))
 
 SETTING_NAMES = ("maxHz", "maxResolution", "quality", "keepEvery", "fields", "maxBitrate")

@@ -1,12 +1,13 @@
 # DimOS web
 
 The browser side of DimOS as one Deno workspace: the relay, the cockpit and the web SDK. The
-documentation lives in [`docs/web/`](../docs/web/index.md):
+documentation lives in [`packages/dimos-web/docs/web/`](../packages/dimos-web/docs/web/index.md):
 
-- [Web](../docs/web/index.md): what the pieces are and how to run them.
-- [Development](../docs/web/development.md): tasks, dev servers, builds and tests.
-- [Wire protocol](../docs/web/protocol.md): framing, messages, and the WebTransport workarounds this
-  code depends on.
+- [Web](../packages/dimos-web/docs/web/index.md): what the pieces are and how to run them.
+- [Development](../packages/dimos-web/docs/web/development.md): tasks, dev servers, builds and
+  tests.
+- [Wire protocol](../packages/dimos-web/docs/web/protocol.md): framing, messages, and the
+  WebTransport workarounds this code depends on.
 
 | Directory   | What it is                                               |
 | ----------- | -------------------------------------------------------- |

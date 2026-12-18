@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 
@@ -57,6 +58,9 @@ HEAVY = {
     "ftservo-python-sdk",
 }
 BRINGS = {"dimos-visualization": {"rerun-sdk", "dimos-viewer"}}
+# The largest sdist unpacks to a few megabytes. A folder of downloads or of a build is far
+# beyond that: node_modules below web/ alone has 74 MB.
+MAX_SDIST_MB = 40
 IMPORT_TIMEOUT = 120
 # os._exit: nothing that runs at exit may print after the reason.
 IMPORT_MODULE = """
@@ -106,6 +110,12 @@ def build(package: str, out: Path, scratch: Path) -> Path:
     name = f"{package.replace('-', '_')}-*.whl"
     (wheel,) = out.glob(name)
     (from_tree,) = (scratch / "from-tree").glob(name)
+    (sdist,) = out.glob(f"{package.replace('-', '_')}-*.tar.gz")
+    with tarfile.open(sdist) as archive:
+        sizes = {member.name: member.size for member in archive.getmembers() if member.isfile()}
+    errors = sdist_errors(sizes)
+    if errors:
+        fail(f"The sdist of {package} holds what it should not", errors)
     difference = wheel_files(wheel) ^ wheel_files(from_tree)
     if difference:
         fail(
@@ -113,6 +123,18 @@ def build(package: str, out: Path, scratch: Path) -> Path:
             sorted(difference),
         )
     return wheel
+
+
+def sdist_errors(sizes: dict[str, int]) -> list[str]:
+    """What no sdist may hold. Maps a path in the sdist to its size in bytes."""
+    errors = []
+    downloads = sorted(path for path in sizes if "node_modules" in path.split("/"))
+    if downloads:
+        errors.append(f"{len(downloads)} files below node_modules, such as {downloads[0]}")
+    megabytes = sum(sizes.values()) / 1e6
+    if megabytes > MAX_SDIST_MB:
+        errors.append(f"{megabytes:.0f} MB unpacked, more than {MAX_SDIST_MB} MB")
+    return errors
 
 
 def wheel_files(wheel: Path) -> set[str]:

@@ -34,7 +34,7 @@ loop. A resend_on_subscribe replay encodes on a worker thread
 serving control messages and the teleop deadman meanwhile. The live encode
 counter fences a late replay behind any newer live frame. A channel's encoder
 can therefore run on both threads at once (a replay and a live frame), so
-encoders must be pure functions of their message (docs/web/bridge.md). The
+encoders must be pure functions of their message (packages/dimos-web/docs/web/bridge.md). The
 supervisor task consumes relay subs snapshots and survives relay restarts
 (respawning the local child when it died).
 """
@@ -695,7 +695,7 @@ class RelayBridgeModule(Module):
                 self._rtc_unavailable_logged = True
                 logger.warning(
                     "relay bridge: the relay offers WebRTC video but aiortc is not installed "
-                    "(pip install 'dimos[webrtc]'); staying on JPEG"
+                    "(pip install 'dimos-web[webrtc]'); staying on JPEG"
                 )
             return self._manifest, frozenset()
         if len(track_chs) > MAX_RTC_TRACKS:

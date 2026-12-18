@@ -1,6 +1,6 @@
 # 4. Web cockpit and relay
 
-These checks need the `web` extra and Chromium or Firefox. They run in simulation or on replay data unless a check says otherwise. The local relay is a Deno server that `dimos` downloads on first use. See the [web docs](../../docs/web/index.md).
+These checks need Chromium or Firefox. They run in simulation or on replay data unless a check says otherwise. The local relay is a Deno server that `dimos` downloads on first use. See the [web docs](../../packages/dimos-web/docs/web/index.md).
 
 ## 4.1 Cockpit
 
@@ -34,7 +34,7 @@ Expected result: typed, spoken and `agent-send` commands all reach the agent, an
 
 ## 4.3 WebRTC video
 
-Needs a Cloudflare Realtime app id and secret in `rtc.json`, see [Relay hosting](../../docs/web/relay_hosting.md#video-through-cloudflare).
+Needs a Cloudflare Realtime app id and secret in `rtc.json`, see [Relay hosting](../../packages/dimos-web/docs/web/relay_hosting.md#video-through-cloudflare).
 
 ```bash
 uv run dimos --replay run unitree-go2-cockpit --rtc-file rtc.json
@@ -49,7 +49,7 @@ Expected result: `/api/info` answers `"rtc": true` and the video plays over WebR
 
 ## 4.4 Hosted relay with TLS and auth
 
-Needs Docker, mkcert with libnss3-tools and Firefox on the relay machine, following the LAN recipe in [Relay hosting](../../docs/web/relay_hosting.md). No robot is needed.
+Needs Docker, mkcert with libnss3-tools and Firefox on the relay machine, following the LAN recipe in [Relay hosting](../../packages/dimos-web/docs/web/relay_hosting.md). No robot is needed.
 
 ```bash
 # <relay-ip> is this machine's LAN address. <key> and <token> are two outputs of: openssl rand -hex 32

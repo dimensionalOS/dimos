@@ -36,6 +36,7 @@ updates:
       - dependency-name: "dimos-orchestration"
       - dependency-name: "dimos-perception"
       - dependency-name: "dimos-visualization"
+      - dependency-name: "dimos-web"
     schedule:
       interval: "daily"
     # https://blog.yossarian.net/2025/11/21/We-should-all-be-using-dependency-cooldowns

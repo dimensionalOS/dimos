@@ -1,6 +1,6 @@
 # Relay hosting
 
-The relay on your own server, under your own name: robots dial out to it with a key, operators open it in a browser with a token, and the cockpit works from anywhere. This guide takes a fresh Ubuntu VM and a domain to `https://dimos-relay.example.com`. The [LAN section](#lan-without-a-domain) does the same on a LAN without a domain. Everything here is packaging: a container image ([`docker/relay/Dockerfile`](/docker/relay/Dockerfile)), a compose file ([`docker/relay/compose.yaml`](/docker/relay/compose.yaml)), and the steps around them. The flags themselves are explained on the [Relay](/docs/web/relay.md) page.
+The relay on your own server, under your own name: robots dial out to it with a key, operators open it in a browser with a token, and the cockpit works from anywhere. This guide takes a fresh Ubuntu VM and a domain to `https://dimos-relay.example.com`. The [LAN section](#lan-without-a-domain) does the same on a LAN without a domain. Everything here is packaging: a container image ([`docker/relay/Dockerfile`](/docker/relay/Dockerfile)), a compose file ([`docker/relay/compose.yaml`](/docker/relay/compose.yaml)), and the steps around them. The flags themselves are explained on the [Relay](/packages/dimos-web/docs/web/relay.md) page.
 
 ## What you get, and what you do not
 
@@ -65,7 +65,7 @@ The first build takes a few minutes: Deno installs the web dependencies and buil
 
 ## Robot
 
-The robot needs the key bound to its id. A plain robot blueprint takes it from the environment, or from the `.env` file of the checkout it runs from or of the working directory (the `--relay-key` flag exists but shows in the process list). A blueprint with `cockpit(...)` has a generated bridge module name, so `RELAYBRIDGEMODULE__RELAY_KEY` does not reach it: give it `--relay-key` on the command line, as in [LAN without a domain](#lan-without-a-domain). The robot-side flags are listed on the [Bridge](/docs/web/bridge.md#robot-side-options) page:
+The robot needs the key bound to its id. A plain robot blueprint takes it from the environment, or from the `.env` file of the checkout it runs from or of the working directory (the `--relay-key` flag exists but shows in the process list). A blueprint with `cockpit(...)` has a generated bridge module name, so `RELAYBRIDGEMODULE__RELAY_KEY` does not reach it: give it `--relay-key` on the command line, as in [LAN without a domain](#lan-without-a-domain). The robot-side flags are listed on the [Bridge](/packages/dimos-web/docs/web/bridge.md#robot-side-options) page:
 
 ```bash
 RELAYBRIDGEMODULE__RELAY_KEY=<key> dimos run unitree-go2 --relay-url https://dimos-relay.example.com --robot-id go2-lab
@@ -75,7 +75,7 @@ It dials out, so it works behind NAT with no open ports. A wrong key is logged o
 
 ## Operator
 
-Open `https://dimos-relay.example.com/`. The [cockpit](/docs/web/cockpit.md) asks for a viewer token, keeps it in the browser's local storage, and "Log out" in the status bar forgets it. With several robots registered the page lists them. "switch robot" reopens the list. `/api/stats` (per-robot, per-channel, and per-viewer counters, with viewer names) takes the same token as a bearer:
+Open `https://dimos-relay.example.com/`. The [cockpit](/packages/dimos-web/docs/web/cockpit.md) asks for a viewer token, keeps it in the browser's local storage, and "Log out" in the status bar forgets it. With several robots registered the page lists them. "switch robot" reopens the list. `/api/stats` (per-robot, per-channel, and per-viewer counters, with viewer names) takes the same token as a bearer:
 
 ```bash
 curl -H "Authorization: Bearer <token>" https://dimos-relay.example.com/api/stats

@@ -15,7 +15,7 @@ Or the blueprint composes `cockpit(...)` itself, as the Go2 cockpit blueprints d
 
 The default cockpit is built from the streams the blueprint has: a video panel when a module publishes `color_image`, a map when one publishes `global_costmap` (with the pose marker when `odom` exists too), and teleop when a module consumes `tele_cmd_vel`.
 
-Both ways need the `web` extra (`uv sync --extra web --inexact` in a checkout, `dimos[web]` from pip).
+A checkout has what both ways need. From pip they need the `web` extra (`dimos[web]`).
 
 ## Robot-side options
 
@@ -49,7 +49,7 @@ A channel is one stream crossing the wire in one direction with one encoding. `r
 | `global_costmap` | `OccupancyGrid` | `costmap.zlib.v1` | latest, the last grid is replayed to a new viewer |
 | `tele_cmd_vel` (tx) | `Twist` | `twist.json.v1` | latest |
 
-Every other stream needs a `Channel` declaration. It becomes a port typed with the declared message type and wired by `autoconnect` like any module port. The Map2D, Map3D, Chat and Stats panels declare the channels for their own extra streams (`path`, `click`, `stop`, `cloud`, the chat streams, `resource_stats`). A Video panel, or a Map2D costmap or pose, on a stream that is not a built-in port needs a `Channel` from you, see [Panels](/docs/web/cockpit.md#panels) on the cockpit page.
+Every other stream needs a `Channel` declaration. It becomes a port typed with the declared message type and wired by `autoconnect` like any module port. The Map2D, Map3D, Chat and Stats panels declare the channels for their own extra streams (`path`, `click`, `stop`, `cloud`, the chat streams, `resource_stats`). A Video panel, or a Map2D costmap or pose, on a stream that is not a built-in port needs a `Channel` from you, see [Panels](/packages/dimos-web/docs/web/cockpit.md#panels) on the cockpit page.
 
 The relay keeps the bridge informed of which channels have at least one subscribed viewer. The bridge encodes and sends a channel only while that holds: it subscribes to the stream when the first viewer arrives and unsubscribes when the last one leaves. Replayable channels (`resend_on_subscribe`, and the built-in `global_costmap`) also keep a raw-message cache, so they stay subscribed to their stream without viewers, but nothing is encoded for them. Two settings shape what crosses the wire:
 
@@ -104,7 +104,7 @@ arrow from B.w - (0, 0.3in) to M.e - (0, 0.3in) "publishes" below
 | `paced` | rx only. Space sends instead of sampling. |
 | `resend_on_subscribe` | rx only. Replay the last message to the first viewer. |
 
-A `Channel` for a stream that a panel also uses merges with the panel's request: direction, encoding, delivery and params must agree, and the larger `max_hz` wins. Conflicts raise when the blueprint is defined. `cockpit(channels=[...])` with no layout compiles to a manifest with no panels, which is the pure [web SDK](/docs/web/web_sdk.md) setup.
+A `Channel` for a stream that a panel also uses merges with the panel's request: direction, encoding, delivery and params must agree, and the larger `max_hz` wins. Conflicts raise when the blueprint is defined. `cockpit(channels=[...])` with no layout compiles to a manifest with no panels, which is the pure [web SDK](/packages/dimos-web/docs/web/web_sdk.md) setup.
 
 ## Encodings
 
@@ -125,7 +125,7 @@ An encoding id names a codec pair: the encoder in the bridge and the decoder in 
 | `audio.json.v1` | `AudioChunk` | tx | the Chat microphone |
 | `twist.json.v1` | `Twist` | tx | Teleop (its own protocol path, not a codec) |
 
-Behind a relay with Cloudflare video ([Relay hosting](/docs/web/relay_hosting.md#video-through-cloudflare)), and with aiortc installed (`dimos[webrtc]`), the bridge advertises every `jpeg.v1` channel as `video.webrtc.v1`. The frames become one H.264 WebRTC track per channel, pulled by the browser from Cloudflare instead of forwarded by the relay. Odd frame sizes lose their last row or column (H.264 encodes even sizes). A camera that pauses for 30 s or more (Cloudflare's track timeout) is pulled afresh by the relay when its frames resume. `--rtc false` keeps JPEG.
+Behind a relay with Cloudflare video ([Relay hosting](/packages/dimos-web/docs/web/relay_hosting.md#video-through-cloudflare)), and with aiortc installed (`dimos[webrtc]`), the bridge advertises every `jpeg.v1` channel as `video.webrtc.v1`. The frames become one H.264 WebRTC track per channel, pulled by the browser from Cloudflare instead of forwarded by the relay. Odd frame sizes lose their last row or column (H.264 encodes even sizes). A camera that pauses for 30 s or more (Cloudflare's track timeout) is pulled afresh by the relay when its frames resume. `--rtc false` keeps JPEG.
 
 Two more need no registration:
 
@@ -188,13 +188,13 @@ Codec functions must be module-level functions that can be imported by name. `co
 
 A `Channel(..., dir="tx", publish="shared")` is a browser input. It must be `reliable` and JSON-encoded. When a value arrives, the bridge decodes it with the registered decoder, publishes it on the generated `Out` port, and only then acknowledges to the browser. A decoder error or a publish error goes back as a rejection (`decode_failed`, `publish_failed`) and leaves other channels alone. The relay caps values at 32 KiB and rate-limits at the channel's `max_hz`, per viewer and per robot.
 
-`@web_decoder("id")` registers the decoder. Its return annotation is the message type it produces (the channel's `message_type`), its first parameter is the JSON value, and an optional second parameter annotated `PublishContext` receives provenance: the robot id, the channel, the relay's receive time and forwarding id, the viewer's name when the relay has an auth file, and the browser's send time when the page passed one. The same module-level rule as for encoders applies. [`builtin_codecs.py`](/dimos/web/relay_bridge/builtin_codecs.py#L15) has the `text.json.v1`, `point.json.v1` and `bool.json.v1` decoders the Chat and Map2D panels use.
+`@web_decoder("id")` registers the decoder. Its return annotation is the message type it produces (the channel's `message_type`), its first parameter is the JSON value, and an optional second parameter annotated `PublishContext` receives provenance: the robot id, the channel, the relay's receive time and forwarding id, the viewer's name when the relay has an auth file, and the browser's send time when the page passed one. The same module-level rule as for encoders applies. [`builtin_codecs.py`](/packages/dimos-web/python/dimos/web/relay_bridge/builtin_codecs.py#L15) has the `text.json.v1`, `point.json.v1` and `bool.json.v1` decoders the Chat and Map2D panels use.
 
 Teleop's `tele_cmd_vel` is the one tx channel that is not a publish channel. It uses its own datagram path with the lease and the watchdog below, and `publish()` rejects it.
 
 ## Teleop watchdog
 
-The bridge is the last hop of the teleop safety chain described on the [Cockpit](/docs/web/cockpit.md#keyboard-teleop) page. It receives `twist` and `stop` commands as datagrams through the relay, clamps them (`vx` and `vy` to `max_linear * boost`, `wz` to `max_angular * boost`), and publishes `Twist` on `tele_cmd_vel`. A watchdog polls every 50 ms and publishes a zero when the robot is driving and no command has arrived for `watchdog_ms` (300 ms by default). The cockpit repeats commands at `publish_hz`, so silence while driving means the chain broke somewhere (the page is gone, the relay was killed, datagrams were lost), and the robot stops within about the watchdog window whichever hop failed.
+The bridge is the last hop of the teleop safety chain described on the [Cockpit](/packages/dimos-web/docs/web/cockpit.md#keyboard-teleop) page. It receives `twist` and `stop` commands as datagrams through the relay, clamps them (`vx` and `vy` to `max_linear * boost`, `wz` to `max_angular * boost`), and publishes `Twist` on `tele_cmd_vel`. A watchdog polls every 50 ms and publishes a zero when the robot is driving and no command has arrived for `watchdog_ms` (300 ms by default). The cockpit repeats commands at `publish_hz`, so silence while driving means the chain broke somewhere (the page is gone, the relay was killed, datagrams were lost), and the robot stops within about the watchdog window whichever hop failed.
 
 Three details keep old or duplicated packets from restarting motion:
 

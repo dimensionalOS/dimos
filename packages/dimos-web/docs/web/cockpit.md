@@ -1,6 +1,6 @@
 # Cockpit
 
-The cockpit is the built-in web app for dimOS robots. It shows camera, map, keyboard teleop, chat panels, and others. You define the panels and their layout in your Python blueprint, next to the robot's other modules, and the page follows the blueprint. You do not need to build a frontend. A panel can also be a full-page tab (the resource stats page). The relay serves the same app to every viewer, so the cockpit has no plug-in mechanism. If you need a panel of your own, build a page with the [web SDK](/docs/web/web_sdk.md) instead.
+The cockpit is the built-in web app for dimOS robots. It shows camera, map, keyboard teleop, chat panels, and others. You define the panels and their layout in your Python blueprint, next to the robot's other modules, and the page follows the blueprint. You do not need to build a frontend. A panel can also be a full-page tab (the resource stats page). The relay serves the same app to every viewer, so the cockpit has no plug-in mechanism. If you need a panel of your own, build a page with the [web SDK](/packages/dimos-web/docs/web/web_sdk.md) instead.
 
 ## Run it
 
@@ -10,9 +10,9 @@ Locally, add `--local-relay` to any `dimos run`. dimos starts a relay on your ma
 uv run dimos --simulation run --local-relay unitree-go2-cockpit
 ```
 
-This needs the `web` extra. A blueprint without a `cockpit(...)` call still gets a default cockpit: video, map with the robot's position, keyboard teleop. A blueprint that contains `cockpit(...)` always runs the bridge, and starts a local relay by itself when you give it no `--relay-url`. Details on the [Bridge](/docs/web/bridge.md) page.
+This needs the `web` extra. A blueprint without a `cockpit(...)` call still gets a default cockpit: video, map with the robot's position, keyboard teleop. A blueprint that contains `cockpit(...)` always runs the bridge, and starts a local relay by itself when you give it no `--relay-url`. Details on the [Bridge](/packages/dimos-web/docs/web/bridge.md) page.
 
-The local relay only works from a browser on the same machine. Browsers allow WebTransport only on secure pages, and `http://<lan-ip>` is not one. To reach a robot from another machine, point it at a hosted relay with `--relay-url` and open that relay's address in the browser. The page then asks for a viewer token. See [Relay](/docs/web/relay.md) and [Relay hosting](/docs/web/relay_hosting.md).
+The local relay only works from a browser on the same machine. Browsers allow WebTransport only on secure pages, and `http://<lan-ip>` is not one. To reach a robot from another machine, point it at a hosted relay with `--relay-url` and open that relay's address in the browser. The page then asks for a viewer token. See [Relay](/packages/dimos-web/docs/web/relay.md) and [Relay hosting](/packages/dimos-web/docs/web/relay_hosting.md).
 
 The browser needs WebTransport. Chromium and Firefox are the tested ones.
 
@@ -197,7 +197,7 @@ unknown stream 'front_cam'; this robot bridge supports: color_image, global_cost
 
 `Video(stream="color_image", *, max_hz=30.0, quality=75, title="")`
 
-One `Image` stream as JPEG frames. `max_hz` caps the frame rate and `quality` is the JPEG quality (0 to 100). Behind a relay with Cloudflare video ([Relay hosting](/docs/web/relay_hosting.md#video-through-cloudflare)) the panel plays the channel's WebRTC track in a `<video>` element instead.
+One `Image` stream as JPEG frames. `max_hz` caps the frame rate and `quality` is the JPEG quality (0 to 100). Behind a relay with Cloudflare video ([Relay hosting](/packages/dimos-web/docs/web/relay_hosting.md#video-through-cloudflare)) the panel plays the channel's WebRTC track in a `<video>` element instead.
 
 ### Map2D
 
@@ -284,13 +284,13 @@ M: box "robot" wid 0.8in ht 0.8in
 
 ![The teleop chain: the cockpit zeroes on every disarm, the relay releases the lease and sends teleop_stop, the bridge zeroes after the watchdog timeout, and the robot receives Twist messages](assets/teleop_chain.svg)
 
-The mechanism on the bridge side (generation numbers, clamps, why zeros are sent only once) is on the [Bridge](/docs/web/bridge.md#teleop-watchdog) page.
+The mechanism on the bridge side (generation numbers, clamps, why zeros are sent only once) is on the [Bridge](/packages/dimos-web/docs/web/bridge.md#teleop-watchdog) page.
 
 ## Which channels the page reads
 
 The page subscribes to every cheap channel as soon as it loads, whatever tab or panel is visible, and keeps those subscriptions until the manifest changes. An expensive channel is subscribed only while a panel that binds it is on screen: in the grid, or as the open page tab. Switching to another page or to the channels tab releases it, and the channels tab lists it as `not subscribed (its panel is off screen)`. The bridge encodes a channel only while at least one viewer is subscribed, so an open page keeps the robot encoding its cheap channels, and a video panel nobody is looking at costs nothing.
 
-Cheap means channels with a JSON encoding, and LCM encodings whose message has no variable-length array. They are read for the channels tab whether or not a panel shows them. Expensive means video frames, costmaps, voxel maps and LCM messages with variable-length arrays (point clouds, scans, paths). A [web SDK](/docs/web/web_sdk.md) page subscribes to whatever it asks for. A channel whose encoding the cockpit cannot decode is listed with `no decoder` and left alone.
+Cheap means channels with a JSON encoding, and LCM encodings whose message has no variable-length array. They are read for the channels tab whether or not a panel shows them. Expensive means video frames, costmaps, voxel maps and LCM messages with variable-length arrays (point clouds, scans, paths). A [web SDK](/packages/dimos-web/docs/web/web_sdk.md) page subscribes to whatever it asks for. A channel whose encoding the cockpit cannot decode is listed with `no decoder` and left alone.
 
 The reason to have this distinction (cheap/expensive) is because you normally want everything present even if you're not focused on it. But some messages are expensive, so only those are excluded.
 
