@@ -22,31 +22,42 @@ a folder without being installed.
 import importlib
 import pkgutil
 
-from dimos.core.packages import REGISTRY, installed_version, owner
+from dimos.core.packages import REGISTRY, REQUIRES, installed_version, owner
 
 
 class MixedVersionsError(RuntimeError):
     """Two dimos packages of this install have different versions."""
 
 
-def _merge() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    blueprints: dict[str, str] = {}
-    modules: dict[str, str] = {}
-    commands: dict[str, str] = {}
+def _refuse_mixed_versions() -> None:
+    """Stop when an installed dimos package has another version than core.
+
+    The packages are released together and pin each other exactly, but pip only warns when
+    one of them is replaced by another version. Every package of the map is asked, also
+    one without a registry file, as dimos-astar is.
+    """
     core = owner(__name__)
     core_version = installed_version(core)
-    for info in pkgutil.iter_modules(importlib.import_module(REGISTRY).__path__):
-        name = f"{REGISTRY}.{info.name}"
-        # The packages are released together and pin each other exactly, but pip only
-        # warns when one of them is replaced by another version.
-        package = owner(name)
-        package_version = installed_version(package) if core_version else None
+    if core_version is None:
+        return
+    for package in REQUIRES:
+        # Only a name with dimos- is published. PyPI has another project called app.
+        package_version = installed_version(package) if package.startswith("dimos-") else None
         if package_version and package_version != core_version:
             raise MixedVersionsError(
                 f"{package} {package_version} does not match {core} {core_version}. "
                 f"All dimos packages need the same version: "
                 f"pip install {package}=={core_version}"
             )
+
+
+def _merge() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    _refuse_mixed_versions()
+    blueprints: dict[str, str] = {}
+    modules: dict[str, str] = {}
+    commands: dict[str, str] = {}
+    for info in pkgutil.iter_modules(importlib.import_module(REGISTRY).__path__):
+        name = f"{REGISTRY}.{info.name}"
         registry = importlib.import_module(name)
         blueprints.update(registry.all_blueprints)
         modules.update(registry.all_modules)
