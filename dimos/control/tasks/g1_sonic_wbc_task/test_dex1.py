@@ -263,3 +263,12 @@ def test_only_latest_wrist_reference_reaches_encoder_and_returns_solution_in_fee
     solved = dex1.body_state(0.02).previous_q
     assert solved is not None and not np.allclose(solved, dex1.default_q)
     np.testing.assert_allclose(wire, solved[ONNX_TO_DDS[UPPER_BODY_ONNX_INDICES]])
+
+    # Finishing with no new wrist solution must keep this pose over the bench.
+    dex1.on_body_target(
+        replace(target, running=False, drive=np.zeros(3), wrists=None, wrist_quat=None), 0.04
+    )
+    _step(dex1, 0.04)
+    held, _ = sonic_pipeline.set_upper_body_wire17.call_args.args
+    np.testing.assert_array_equal(held, wire)
+    sonic_pipeline.set_velocity.assert_called_with(0.0, 0.0, 0.0)

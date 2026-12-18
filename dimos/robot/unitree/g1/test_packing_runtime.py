@@ -680,6 +680,41 @@ def test_new_synchronized_scan_after_lost_packets_recovers_registration() -> Non
     assert survey.locate.call_count == 3
 
 
+@pytest.mark.parametrize("operator_stop", [False, True])
+def test_rejected_view_holds_pose_and_only_operator_stop_releases_it(
+    reference: PackingReference, operator_stop: bool, mocker: MockerFixture
+) -> None:
+    reference.observe(_state())
+    actions = reference.packing
+    assert actions
+    for t in (10, 10.12):
+        actions.feedback.count(t, observed(t))
+    program = actions.prepare(LOAD, 10.13, standing())
+    run = ProgramExecution(program, "workspace", 10.13, actions.digest)
+    actions.execution = reference.execution = run
+    reference.drive[0] = 0.2
+    if operator_stop:
+        reference.stop_motion()
+    else:
+        mocker.patch.object(program, "step", side_effect=ValueError("Inventory occluded"))
+    target = reference.step(10.14)
+    assert target is not None and not target.running
+    np.testing.assert_array_equal(target.drive, np.zeros(3))
+    assert target.wrists is None and target.openings == _state().openings
+    assert actions.current
+    if operator_stop:
+        assert actions.current.state == "cancelled"
+        assert target.cancelled_reason == "Operator stopped motion"
+    else:
+        assert actions.current.state == "failed"
+        assert actions.current.detail == "Inventory occluded"
+        assert target.cancelled_reason is None
+        # A rejected Home request must not release the previously held pose.
+        with pytest.raises(ValueError, match="Dex1"):
+            reference.home_arms()
+    assert reference.step(10.16) is None
+
+
 def test_home_preserves_jaw_targets_and_never_steers(reference: PackingReference) -> None:
     state = _state()
     state.default_q[G1_JOINT_NAMES.index("g1/left_elbow")] = 0.3

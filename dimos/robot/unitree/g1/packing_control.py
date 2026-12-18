@@ -613,8 +613,9 @@ class PackingReference(PackingControl):
         self._openings[side] = value
 
     def stop_motion(self) -> None:
-        self._cancel_packing("Operator stopped motion")
-        self._stop_requested = True
+        if self.execution and self.execution.running:
+            self._cancel_packing("Operator stopped motion")
+            self._stop_requested = True
 
     def _grasp_origin(self) -> KeypointPoses:
         assert self._state is not None and self._state.previous_q is not None
@@ -638,9 +639,12 @@ class PackingReference(PackingControl):
                 return None
             assert self._state and self.packing
             self._wrists = self._wrist_quat = None
+            # A rejected measurement ends the skill with zero drive and the last
+            # wrist pose held. Only an explicit stop releases the arms to the planner.
+            release = self._stop_requested and not run.running
+            self._stop_requested = False
             if run.running:
                 self._advance_program(now)
-            self._stop_requested = False
             candidate = self.packing.candidate
             height = None
             if run.program.phase == "carry":
@@ -660,7 +664,7 @@ class PackingReference(PackingControl):
                 openings=(self._openings[0], self._openings[1]),
                 gravity=candidate.support == "gravity",
                 running=run.running,
-                cancelled_reason=run.reason if run.state == "cancelled" else None,
+                cancelled_reason=run.reason if release else None,
             )
 
 
