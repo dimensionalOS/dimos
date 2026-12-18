@@ -17,6 +17,7 @@
 bin/check-packages runs it in an environment that holds only the wheel and what it declares.
 """
 
+from importlib.metadata import version
 from pathlib import Path
 import re
 import subprocess
@@ -32,7 +33,11 @@ DEFAULT_BLUEPRINTS = ("unitree-go2-basic", "unitree-go2")
 
 if __name__ == "__main__":
     # The SDK of Unitree asks for opencv-python, which installs the same files as the contrib
-    # build that dimos-core requires. Only the contrib build has the CSRT tracker.
+    # build that dimos-core requires. This package caps it, so the two are the same OpenCV.
+    # In a fresh environment pip installs the contrib build last, and only that one has the
+    # CSRT tracker.
+    plain, contrib = version("opencv-python"), version("opencv-contrib-python")
+    assert plain.split(".")[0] == contrib.split(".")[0], (plain, contrib)
     assert hasattr(cv2, "legacy"), f"cv2 {cv2.__version__} at {cv2.__file__} has no cv2.legacy"
     cv2.legacy.TrackerCSRT_create()
 

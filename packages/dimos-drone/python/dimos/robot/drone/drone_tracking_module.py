@@ -54,6 +54,22 @@ def _object_detector() -> Callable[..., Any]:
     return get_bbox_from_qwen_frame
 
 
+def _csrt_tracker() -> Callable[[], Any]:
+    # cv2 is a heavy import, so it is not at the top of the file.
+    import cv2
+
+    create = getattr(getattr(cv2, "legacy", None), "TrackerCSRT_create", None)
+    if create is None:
+        # pip installs opencv-python for a package that asks for it, such as the SDK of
+        # Unitree, and the last of the two builds that is installed owns the cv2 folder.
+        raise ImportError(
+            "OpenCV has no CSRT tracker. It comes with opencv-contrib-python, which dimos-core "
+            "requires, and opencv-python was installed over it. Put it back with: "
+            "pip install --force-reinstall --no-deps 'opencv-contrib-python>=4.8,<5'"
+        )
+    return create  # type: ignore[no-any-return]
+
+
 class DroneTrackingModule(Module):
     """Module for drone object tracking with visual servoing control."""
 
@@ -129,6 +145,7 @@ class DroneTrackingModule(Module):
     @classmethod
     def check_dependencies(cls, **kwargs: Any) -> None:
         # Fail before anything is deployed, not at the first object to track.
+        _csrt_tracker()
         _object_detector()
 
     @rpc
@@ -161,8 +178,6 @@ class DroneTrackingModule(Module):
         Returns:
             String status message
         """
-        import cv2
-
         if self._tracking_active:
             return "Already tracking an object"
 
@@ -187,7 +202,7 @@ class DroneTrackingModule(Module):
             logger.info(f"Object detected at bbox: {bbox}")
 
             # Initialize CSRT tracker
-            tracker = cv2.legacy.TrackerCSRT_create()  # type: ignore[attr-defined]
+            tracker = _csrt_tracker()()
 
             # Convert bbox format from [x1, y1, x2, y2] to [x, y, w, h]
             x1, y1, x2, y2 = bbox

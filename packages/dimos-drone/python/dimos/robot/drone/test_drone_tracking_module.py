@@ -14,6 +14,7 @@
 
 from collections.abc import Callable
 
+import cv2
 import pytest
 
 from dimos.core.packages import MissingPackageError
@@ -29,3 +30,13 @@ def test_a_missing_model_is_named_before_the_module_is_deployed(
         DroneTrackingModule.check_dependencies()
 
     assert str(error.value) == ("DroneTrackingModule needs dimos-models: pip install dimos-models")
+
+
+def test_a_plain_opencv_build_is_named_before_the_module_is_deployed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # What opencv-python leaves when it is installed over the contrib build.
+    monkeypatch.delattr(cv2.legacy, "TrackerCSRT_create")
+
+    with pytest.raises(ImportError, match="--force-reinstall --no-deps 'opencv-contrib-python"):
+        DroneTrackingModule.check_dependencies()
