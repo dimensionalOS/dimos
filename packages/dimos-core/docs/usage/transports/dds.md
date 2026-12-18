@@ -1,9 +1,9 @@
 # Installing DDS Transport Libs on Ubuntu
 
-The `dds` extra provides DDS (Data Distribution Service) transport support via [Eclipse Cyclone DDS](https://cyclonedds.io/docs/cyclonedds-python/latest/). On x86_64 Linux, macOS and Windows with Python 3.13 or older it installs from wheels that bundle the CycloneDDS C library, so nothing else is needed there:
+The `dds` extra of `dimos-core` provides DDS (Data Distribution Service) transport support via [Eclipse Cyclone DDS](https://cyclonedds.io/docs/cyclonedds-python/latest/). On x86_64 Linux, macOS and Windows with Python 3.13 or older it installs from wheels that bundle the CycloneDDS C library, so nothing else is needed there:
 
 ```bash
-uv sync --extra dds --inexact
+uv sync --package dimos-core --extra dds --inexact
 ```
 
 ## Linux arm64 and Python 3.14
@@ -18,7 +18,7 @@ cmake -S cyclonedds-src -B cyclonedds-src/build -DCMAKE_INSTALL_PREFIX="$PWD/cyc
 cmake --build cyclonedds-src/build --target install -j"$(nproc)"
 export CYCLONEDDS_HOME="$PWD/cyclonedds-11"
 export LD_LIBRARY_PATH="$CYCLONEDDS_HOME/lib:${LD_LIBRARY_PATH:-}"
-uv sync --extra dds --inexact
+uv sync --package dimos-core --extra dds --inexact
 ```
 
 `CYCLONEDDS_HOME` and `LD_LIBRARY_PATH` must stay set at runtime. Persist with one of:

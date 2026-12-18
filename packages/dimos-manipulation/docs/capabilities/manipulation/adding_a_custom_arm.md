@@ -136,12 +136,12 @@ closest example: `openyam/` or `makermods_metal/` (one arm, one bus) or `openarm
     on the connection, so users pass `--can-port` (or `--left-can-port` and `--right-can-port`); `--simulation`
     swaps in `MockJointConnection`, and so does a `SIMULATION` environment variable or `.env` entry. Register
     blueprints by regenerating `dimos/registry/arms.py` with
-    `pytest dimos/robot/test_all_blueprints_generation.py` (outside CI it rewrites the file, then fails until you
+    `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` (outside CI it rewrites the file, then fails until you
     stage it). The scanner registers only a plain top-level assignment to a public name (no leading `_`, no type
     annotation) whose value is an `autoconnect(...)` call or ends in `.blueprint`, `.remappings`, `.transports`,
     `.global_config`, `.requirements` or `.configurators`; a bare `x = yourarm_control()` is not registered, which
     is why the examples end with `.remappings([])`. Also add each new blueprint whose name doesn't start with
-    `coordinator-` to `experimental/gateway/annotations.yaml`, or `experimental/gateway/tests/test_config.py` fails.
+    `coordinator-` to `packages/app/python/experimental/gateway/annotations.yaml`, or `packages/app/python/experimental/gateway/tests/test_config.py` fails.
     Steps 4 (URDF and planning) and 5 (register blueprints) below apply; the other steps describe the vendor-SDK
     path.
 
@@ -560,7 +560,7 @@ The blueprint registry is **auto-generated** by scanning the codebase for bluepr
 
 1. Run the generation test to update the registry:
    ```bash
-   pytest dimos/robot/test_all_blueprints_generation.py
+   pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py
    ```
 2. Now you can run your arm via CLI:
    ```bash
@@ -593,5 +593,5 @@ Files to modify:
 
 Verification:
 
-- [ ] `pytest dimos/robot/test_all_blueprints_generation.py` passes (regenerates `dimos/registry/arms.py`)
+- [ ] `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` passes (regenerates `dimos/registry/arms.py`)
 - [ ] `dimos run coordinator-yourarm` starts successfully

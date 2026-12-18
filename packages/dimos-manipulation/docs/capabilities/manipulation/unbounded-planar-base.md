@@ -44,7 +44,7 @@ A base plan executes when the blueprint binds a `planar_base_trajectory` coordin
 Run the fake-hardware blueprint and open the Viser URL printed in the log:
 
 ```bash
-uv sync --extra all
+uv sync
 dimos run r1pro-planar-preview
 ```
 

@@ -7,13 +7,13 @@
 The experimental xArm6 WorldBelief stack records RGB-D observations and processes
 them on demand to maintain object identities across scans and process restarts.
 Its implementation lives in
-`dimos/experimental/world_belief/` while the shared detector,
+`packages/app/python/dimos/experimental/world_belief/` while the shared detector,
 embedding, and 3D object primitives remain in their standard packages.
 
-Install the `yolo` extra for WorldBelief's text prompts, then run the hardware blueprint.
+Install the `yolo` extra of `dimos-models` for WorldBelief's text prompts, then run the hardware blueprint.
 
 ```bash
-uv sync --extra yolo --inexact
+uv sync --package dimos-models --extra yolo --inexact
 dimos run xarm6-worldbelief --xarmconnection.ip <ROBOT_IP>
 ```
 

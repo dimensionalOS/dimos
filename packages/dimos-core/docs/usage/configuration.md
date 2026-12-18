@@ -116,7 +116,7 @@ Scoped module environment variables are resolved by `BlueprintConfigParser`, inc
 | `xarm7_ip`, `xarm6_ip`, `lite6_ip` | `xarmconnection.ip`, or the connection's own name in a two-arm blueprint (see below) |
 | `can_port`, `device_path` | the arm connection's own field, e.g. `piperconnection.can_port` or `a750connection.device_path` (see below) |
 | `mujoco_scene` | `mujocosimmodule.address` |
-| `dimos_cloud_url`, `dimos_api_key`, `dimos_http_timeout`, `dimos_upload_*`, `dimos_staging_dir` | [`CloudConfig`](/dimos/cloud/config.py): `url`, `api_key`, `http_timeout`, `upload_*`, `staging_dir`; environment prefix `DIMOS_CLOUD_` |
+| `dimos_cloud_url`, `dimos_api_key`, `dimos_http_timeout`, `dimos_upload_*`, `dimos_staging_dir` | [`CloudConfig`](/packages/app/python/dimos/cloud/config.py): `url`, `api_key`, `http_timeout`, `upload_*`, `staging_dir`; environment prefix `DIMOS_CLOUD_` |
 
 For example, `UNITREE_AES_128_KEY` becomes `GO2CONNECTION__AES_128_KEY`, and `RERUN_OPEN` becomes `RERUNBRIDGEMODULE__RERUN_OPEN`. Configure each connection separately when a stack has multiple robot connections. The legacy websocket dashboard follows the Rerun bridge's `web` or `both` mode by default; `websocketvismodule.open_browser` and `show_rerun_dashboard` override that behavior independently.
 
