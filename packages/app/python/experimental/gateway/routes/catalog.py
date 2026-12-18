@@ -39,7 +39,11 @@ async def listed(state: State) -> list[dict[str, Any]]:
     # the watcher lists at start, and a request before that lists for itself: the names are the served checkout's,
     # and this process has only the packages of the gateway
     if state.listed is None:
-        await state.relist()
+        try:
+            await state.list_blueprints()
+        except introspect.IntrospectError as error:
+            # no earlier listing to answer with: an empty one would say the checkout has no blueprints
+            raise ApiError(500, str(error))
     return state.listed or []
 
 

@@ -130,6 +130,7 @@ tests-self-hosted = [
 gateway = [
     "dimos-core",
     "dimos-web", # the SDK decoder of the messages (experimental/gateway/msgs.py)
+    "av", # the preview of an uploaded recording (dimos/cloud/preview.py)
     "eclipse-zenoh",
     "fastapi",
     "keyring>=25,<26", # the token of the cloud (dimos/cloud/auth.py)

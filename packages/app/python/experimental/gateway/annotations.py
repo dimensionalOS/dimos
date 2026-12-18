@@ -31,6 +31,14 @@ SOURCE_FILE = Path(__file__).parent / "annotations.yaml"
 HIDDEN_NAME = re.compile(r"^coordinator-|test|benchmark")
 
 
+def file_of(dimos_dir: Path) -> Path:
+    """The annotations.yaml of a checkout when it has one, else the gateway's own."""
+    # where a checkout has its gateway: in the application since the packages were split, in its root before
+    gateway = Path("experimental", "gateway", SOURCE_FILE.name)
+    checkouts = [dimos_dir / "packages" / "app" / "python" / gateway, dimos_dir / gateway]
+    return next((file for file in checkouts if file.exists()), SOURCE_FILE)
+
+
 def load(path: Path = SOURCE_FILE) -> dict[str, Any]:
     """The `robots:` section: its `types` and `robots` (an older checkout has them at the top)."""
     source: dict[str, Any] = yaml.safe_load(path.read_text())

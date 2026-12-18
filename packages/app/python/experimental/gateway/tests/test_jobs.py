@@ -317,6 +317,24 @@ def test_the_blueprints_are_the_served_checkouts_before_its_first_listing(
     ]
 
 
+def test_a_first_listing_that_fails_is_an_error_and_not_an_empty_catalog(
+    client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def child(dimos_dir: Path, args: list[str], *rest: Any, **named: Any) -> Any:
+        raise introspect.IntrospectError("the registry does not import")
+
+    monkeypatch.setattr(introspect, "run_child", child)
+    answer = client.get("/catalog/blueprints")
+    assert answer.status_code == 500 and "does not import" in answer.json()["error"]
+
+
+def test_a_scan_runs_in_the_environment_the_checkout_has_when_it_starts(state: State) -> None:
+    assert state.scanner.child_command()[0] == sys.executable
+    python = state.dimos_dir / ".venv" / "bin" / "python"
+    python.touch()
+    assert state.scanner.child_command()[0] == str(python)
+
+
 def test_extras_status_from_pyproject(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "dimos"\nversion = "1"\n[project.optional-dependencies]\n'
@@ -349,13 +367,12 @@ def test_a_checkout_of_packages_has_the_extras_of_its_packages(
 
 def test_an_extra_installs_into_the_package_that_has_it(split_checkout: Path) -> None:
     sync = ["uv", "sync", "--locked", "--inexact", "--no-progress"]
-    assert discovery.install_command(split_checkout, ["spot", "yolo"], "uv") == [
-        *sync,
-        *("--package", "app", "--extra", "spot", "--extra", "yolo"),
-    ]
-    assert discovery.install_command(split_checkout, ["dimos-models[yolo]"], "uv") == [
-        *sync,
-        *("--package", "dimos-models", "--extra", "yolo"),
+    # one sync for each package: together, the application would get the extra of that name of the other package too
+    assert discovery.install_commands(
+        split_checkout, ["spot", "dimos-models[yolo]", "yolo"], "uv"
+    ) == [
+        [*sync, "--package", "app", "--extra", "spot", "--extra", "yolo"],
+        [*sync, "--package", "dimos-models", "--extra", "yolo"],
     ]
 
 
@@ -367,8 +384,11 @@ def test_installed_packages_give_their_extras_by_name(tmp_path: Path) -> None:
         "dimos-unitree[dds]": ['cyclonedds>=11; extra == "dds"'],
         "sim": ['mujoco>=3; extra == "sim"'],
     }
-    command = discovery.install_command(tmp_path, ["sim", "dimos-unitree[dds]"], "uv")
+    (command,) = discovery.install_commands(tmp_path, ["sim", "dimos-unitree[dds]"], "uv")
     assert command[-2:] == ["dimos[sim]", "dimos-unitree[dds]"]
+    status = {extra["name"]: extra for extra in discovery.extras_status(tmp_path, probe)}
+    assert status["dimos-unitree[dds]"]["missing"] == ["cyclonedds"]
+    assert not status["dimos-unitree[dds]"]["installed"]
 
 
 def test_extras_install_runs_as_a_job(
@@ -564,12 +584,18 @@ def test_an_extras_install_forgets_the_cached_package_probe(
 
     monkeypatch.setattr(introspect, "run_child", probe)
     monkeypatch.setattr(discovery, "find_uv", lambda: "uv")
-    monkeypatch.setattr(discovery, "install_command", lambda *args: [sys.executable, "-c", "pass"])
+    monkeypatch.setattr(
+        discovery, "install_commands", lambda *args: [[sys.executable, "-c", "pass"]] * 2
+    )
     assert client.get("/extras").status_code == 200
     assert client.get("/extras").status_code == 200
     assert len(probes) == 1
+    # without an environment in the folder the install would go to the gateway's own
+    assert client.post("/extras/install", json={"extras": ["sim"]}).status_code == 409
+    (state.dimos_dir / ".venv" / "bin" / "python").touch()
     job = client.post("/extras/install", json={"extras": ["sim"]}).json()["job"]
     until(lambda: client.get(f"/jobs/{job}").json()["done"])
-    assert client.get(f"/jobs/{job}").json()["ok"]
+    log = client.get(f"/jobs/{job}").json()
+    assert log["ok"] and len([line for line in log["lines"] if line.startswith("$ ")]) == 2
     client.get("/extras")
     assert len(probes) == 2
