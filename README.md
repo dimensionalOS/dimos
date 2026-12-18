@@ -166,7 +166,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 > See [`scripts/install.sh --help`](scripts/install.sh) for non-interactive and advanced options.
 
-The whole system is a checkout or the AppImage. The libraries are the `dimos-*` packages. [What to install](docs/installation/packages.md) says which one you need.
+`dimos` on PyPI is 0.0.16.post1, the last release that was one package, and it gets no newer one. The whole system is now a checkout or the AppImage. The libraries are the `dimos-*` packages. [What to install](docs/installation/packages.md) says which one you need.
 
 See [installer options](docs/installation/index.md), or platform notes:
 
