@@ -68,7 +68,7 @@ class FusionConfig(BaseConfig):
 class RelocalizationEstimate(NamedTuple):
     """What a relocalization source publishes: where it puts the map, and how far to trust that."""
 
-    # The map's pose in the message's frame, any tf frame, with its x, y, z, yaw covariance
+    # The map's pose in the message's frame, any tf frame whose z is up, with its x, y, z, yaw covariance
     pose: PoseWithCovarianceStamped
     # Chance (0-1) that the estimate is in the wrong place altogether, which no covariance says
     wrong_place_chance: float
@@ -102,8 +102,8 @@ class Outcome(Enum):
 
 def yaw_rotation(yaw: float) -> Matrix:
     """The 3x3 rotation by *yaw* about z."""
-    c, s = math.cos(yaw), math.sin(yaw)
-    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
+    return np.array([[cos_yaw, -sin_yaw, 0.0], [sin_yaw, cos_yaw, 0.0], [0.0, 0.0, 1.0]])
 
 
 def xyz_yaw(tf: Transform) -> Vector:
@@ -137,10 +137,10 @@ def seen_from(covariance: Matrix, frame_in_other: Vector) -> Matrix:
 
     *frame_in_other* is the first frame's pose in the other one.
     """
-    x, y = frame_in_other[0], frame_in_other[1]
+    origin_x, origin_y = frame_in_other[0], frame_in_other[1]
     adjoint = np.eye(4)
     adjoint[:3, :3] = yaw_rotation(frame_in_other[3])
-    adjoint[:3, 3] = [y, -x, 0.0]
+    adjoint[:3, 3] = [origin_y, -origin_x, 0.0]
     moved: Matrix = adjoint @ covariance @ adjoint.T
     return moved
 
@@ -173,6 +173,11 @@ def read_pose(msg: PoseWithCovarianceStamped, map_frame: str) -> MapFix:
     )
     covariance = np.asarray(msg.covariance_matrix, dtype=np.float64)
     return MapFix(map_in_frame, covariance[np.ix_(_POSE_AXES, _POSE_AXES)])
+
+
+def usable(covariance: Matrix) -> bool:
+    """Whether fusion can weigh an estimate by *covariance*: finite and positive definite."""
+    return bool(np.all(np.isfinite(covariance)) and np.all(np.linalg.eigvalsh(covariance) > 0.0))
 
 
 def _distance_squared(a: Estimate, b: Estimate, b_covariance: Matrix) -> float:
@@ -243,12 +248,15 @@ class EstimateFusion:
         return Outcome.REPLACED
 
     def _outvote(self, estimate: Estimate) -> Outcome:
-        """Keep the fix unless enough estimates as trusted as it agree with each other against it."""
+        """Keep the fix unless enough estimates as trusted as it, close in time, agree with each other against it."""
         self._rejected.append(estimate)
         while self._rejected[0].stamp < estimate.stamp - self.config.reset_within_s:
             self._rejected.popleft()
+        assert self.fix is not None
         agreeing = sum(
-            _distance_squared(estimate, other, other.covariance) <= self._gate
+            other.wrong_place_chance <= self.fix.wrong_place_chance
+            and abs(other.stamp - estimate.stamp) <= self.config.reset_within_s
+            and _distance_squared(estimate, other, other.covariance) <= self._gate
             for other in self._rejected
         )
         if agreeing < self.config.reset_after:

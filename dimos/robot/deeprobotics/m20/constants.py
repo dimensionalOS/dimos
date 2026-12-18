@@ -49,6 +49,8 @@ FRONT_LIDAR_RPY = (0.0, -math.pi / 2, math.pi)
 REAR_LIDAR_RPY = (0.0, -math.pi / 2, 0.0)
 FRONT_LIDAR_FRAME = "front_lidar"
 REAR_LIDAR_FRAME = "rear_lidar"
+# The frame RockchipH264Cameras stamps the front camera's frames with
+FRONT_CAMERA_OPTICAL_FRAME = "front_camera_optical"
 
 # The Airys' streams on AOS's eth0 (vendor config.yaml): multicast group, lidar address, MSOP/DIFOP/IMU ports.
 FRONT_LIDAR_GROUP = "224.10.10.201"

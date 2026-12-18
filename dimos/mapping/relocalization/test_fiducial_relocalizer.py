@@ -24,7 +24,7 @@ from dimos.mapping.relocalization.fiducial_relocalizer import (
     build_tag_map,
     solve_covariance,
 )
-from dimos.mapping.relocalization.utils import fix_error, load_fiducials, save_fiducials
+from dimos.mapping.relocalization.utils import MapTag, fix_error, load_fiducials, save_fiducials
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -128,7 +128,9 @@ def test_a_tag_map_is_built_from_sightings_and_read_back_from_the_map_file(tmp_p
             PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), timestamp=0.0), ts=0.0
         )
     built = build_tag_map(sightings, FiducialConfig())
-    save_fiducials(str(path), "map/v1/fiducials", built, dict.fromkeys(built, 0.1))
+    save_fiducials(
+        str(path), "map/v1/fiducials", {tag: MapTag(pose, 0.1) for tag, pose in built.items()}
+    )
 
     loaded = load_fiducials(str(path), "map/v1/fiducials")
     assert sorted(loaded) == ["25", "35"]

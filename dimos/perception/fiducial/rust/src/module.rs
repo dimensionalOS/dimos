@@ -174,18 +174,16 @@ impl FiducialDetector {
     }
 }
 
-async fn ask_for_map_source(
-    shared: Arc<Shared>,
-    request: Output<std_msgs::String>,
-    every: Duration,
-) {
+/// Runs `ask` every `every` until `answered`, or until `ask` says no one can be asked any more.
+async fn ask_until<Ask, Asked>(answered: impl Fn() -> bool, mut ask: Ask, every: Duration)
+where
+    Ask: FnMut() -> Asked,
+    Asked: std::future::Future<Output = bool>,
+{
     let mut ticks = tokio::time::interval(every);
     loop {
         ticks.tick().await;
-        if shared.sizes.has_map_source() {
-            return;
-        }
-        if request.publish(&std_msgs::String::default()).await.is_err() {
+        if answered() || !ask().await {
             return;
         }
     }
@@ -316,9 +314,16 @@ impl Pipeline {
             warn_interval: Duration::from_secs_f64(config.warn_interval_s),
             stats_interval: Duration::from_secs_f64(config.stats_interval_s),
         });
-        let asking = runtime.spawn(ask_for_map_source(
-            Arc::clone(&shared),
-            map_source_request,
+        // Asks PremapModule for the map source until it arrives
+        let asking = runtime.spawn(ask_until(
+            {
+                let shared = Arc::clone(&shared);
+                move || shared.sizes.has_map_source()
+            },
+            move || {
+                let request = map_source_request.clone();
+                async move { request.publish(&std_msgs::String::default()).await.is_ok() }
+            },
             Duration::from_secs_f64(config.map_source_ask_s),
         ));
         let settings = Settings {
@@ -804,5 +809,40 @@ mod tests {
         sizes.take_map_source(&path);
         assert!(sizes.has_map_source());
         assert_eq!(sizes.of(7, "tag_7"), None);
+    }
+
+    #[test]
+    fn a_premap_that_cannot_be_read_leaves_the_configured_sizes() {
+        let sizes = TagSizes::new(BTreeMap::from([(7, 0.3)]));
+        sizes.take_map_source("/no/such/premap.db");
+        assert!(sizes.has_map_source());
+        assert_eq!(sizes.of(7, "tag_7"), Some(0.3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_map_source_is_asked_for_until_it_arrives() {
+        let sizes = Arc::new(TagSizes::new(BTreeMap::new()));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let asking = tokio::spawn(ask_until(
+            {
+                let sizes = Arc::clone(&sizes);
+                move || sizes.has_map_source()
+            },
+            {
+                let asked = Arc::clone(&asked);
+                move || {
+                    asked.fetch_add(1, Ordering::Relaxed);
+                    async { true }
+                }
+            },
+            Duration::from_secs(1),
+        ));
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
+
+        sizes.take_map_source("");
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
+        assert!(asking.is_finished());
     }
 }

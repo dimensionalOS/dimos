@@ -49,6 +49,10 @@ class Config(ModuleConfig):
     live_frame: str = "world"
     # The robot frame odometry places in live_frame. Every frame from it to the camera is taken as fixed to it
     body_frame: str = "base_link"
+    # The robot's pose in the live frame must be stamped within this of the detection (s)
+    tf_tolerance_s: float = 0.05
+    # The camera's mount on the robot is fixed and may be published slowly: its tf may be this far from the detection (s)
+    mount_tf_tolerance_s: float = 5.0
     # Least time (s) from one solve to the next, 0 solves on every detections message
     solve_interval_s: float = 1.0
     # Chance (0-1) that a solve is in the wrong place altogether: a tag id names its place
@@ -113,7 +117,8 @@ class FiducialRelocalization(Module):
             self.tfbuffer,
             self.config.live_frame,
             self.config.body_frame,
-            self.config.fiducials,
+            self.config.tf_tolerance_s,
+            self.config.mount_tf_tolerance_s,
         )
         if found is None:
             self._tag_frames_without_tf += 1

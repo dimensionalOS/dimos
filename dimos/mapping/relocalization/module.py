@@ -49,6 +49,7 @@ from dimos.mapping.relocalization.fusion import (
     read_pose,
     reexpressed,
     transform_of,
+    usable,
     xyz_yaw,
 )
 from dimos.mapping.relocalization.utils import (
@@ -162,6 +163,11 @@ class PremapModule(Module):
         super().start()
         if self.config.map_file:
             self._resolve_map(self.config.map_file)
+        if self._split and self.map_frame == self._live_frame:
+            raise ValueError(
+                f"map_frame {self.map_frame!r} is also live_frame: the premap needs a frame of its own, "
+                "since world -> live_frame moves with every fix"
+            )
         self._start_tf()
         self.open_locations()
         # Clients connected before start() would otherwise never hear the list
@@ -183,13 +189,22 @@ class PremapModule(Module):
 
     def _start_fusing(self) -> None:
         """Fuse every estimate, one at a time in the order they arrive."""
+        # Built now, so tf is already buffered when the first estimate needs a lookup
+        _ = self.tfbuffer
         one_at_a_time = EventLoopScheduler()
         self.register_disposable(one_at_a_time)
         self.register_disposable(
             self.relocalization_estimate.pure_observable()
             .pipe(ops.observe_on(one_at_a_time))
-            .subscribe(self._on_estimate)
+            .subscribe(self._fuse_or_drop)
         )
+
+    def _fuse_or_drop(self, sent: RelocalizationEstimate) -> None:
+        """Fuse one estimate. One that raises is dropped, so the estimates after it are still fused."""
+        try:
+            self._on_estimate(sent)
+        except Exception:
+            logger.exception("relocalize estimate dropped: it could not be fused")
 
     async def handle_map_source_request(self, _: String) -> None:
         """Resend the map source, since zenoh keeps no history for late subscribers."""
@@ -207,11 +222,18 @@ class PremapModule(Module):
             )
             return
         in_live, covariance = reexpressed(read_pose(msg, self.map_frame), live_to_frame)
+        if not usable(covariance):
+            logger.warning(
+                "estimate skipped: its covariance is not finite and positive definite",
+                frame=msg.frame_id,
+            )
+            return
         estimate = Estimate(msg.ts, xyz_yaw(in_live), covariance, sent.wrong_place_chance)
         with self._lock:
             outcome = self.fusion.add(estimate, self._robot_xy())
             fused = self.fusion.fix
         assert fused is not None
+        live_to_map = transform_of(fused.pose, self._live_frame, self.map_frame, fused.stamp)
         if outcome is Outcome.REJECTED:
             logger.info(
                 "relocalize estimate rejected: far from a fix no likelier to be in the wrong place",
@@ -219,19 +241,14 @@ class PremapModule(Module):
                 wrong_place_chance=sent.wrong_place_chance,
             )
         else:
-            tf = transform_of(fused.pose, self._live_frame, self.map_frame, fused.stamp)
-            if self._split:
-                tf = self._world_to_live() + tf
+            tf = self._world_to_live() + live_to_map if self._split else live_to_map
             if outcome is Outcome.FUSED:
                 tf = self._smoothed(tf, msg.ts)
             self._fix_ts = msg.ts
             self.submit(tf, outcome.value)
-        # Sent after a rejection too, so the source learns the fix it was measured against
-        live_to_map = self._map_fix if self._split else self.fix
-        assert live_to_map is not None
-        self.relocalization_fix.publish(
-            pose_message(MapFix(_stamped(live_to_map, msg.ts), fused.covariance))
-        )
+        # The fused fix as it stands, not the eased one on tf. Sent after a rejection too, so the source learns
+        # the fix it was measured against
+        self.relocalization_fix.publish(pose_message(MapFix(live_to_map, fused.covariance)))
 
     def _live_to(self, frame: str, ts: float) -> Transform | None:
         """``live frame -> frame`` at *ts*, from our own fix for the frames it places."""

@@ -249,12 +249,25 @@ def test_estimates_are_fused_into_the_fix_and_a_far_one_is_rejected(module):
     m._on_estimate(_estimate(10.0, sigma_m=0.05, ts=103.0))
     np.testing.assert_allclose(m._map_fix.translation.x, eased, atol=1e-3)
 
-    # The fix goes back after every estimate, the rejected one too
+    # The fused fix goes back after every estimate, the rejected one too: where fusion puts the map and how
+    # sure it is as of the last estimate fused, not the eased pose on tf
     assert len(published) == 3
     live_to_map, covariance = read_pose(published[-1], "premap")
-    assert (live_to_map.frame_id, live_to_map.ts) == ("map", 103.0)
-    np.testing.assert_allclose(live_to_map.translation.x, eased, atol=1e-3)
+    assert (live_to_map.frame_id, live_to_map.ts) == ("map", 102.0)
+    np.testing.assert_allclose(live_to_map.translation.x, 3.0, atol=0.02)
     np.testing.assert_allclose(math.sqrt(covariance[0, 0]), 0.05, atol=1e-3)
+
+
+def test_an_estimate_fusion_cannot_weigh_is_dropped_and_the_next_is_still_fused(module):
+    m = module(map_frame="premap", live_frame="map")
+    published = _without_a_bus(m)
+    unweighable = RelocalizationEstimate(
+        pose_message(MapFix(_fix(9.0, frame_id="map"), np.zeros((4, 4)))), wrong_place_chance=0.1
+    )
+    m._fuse_or_drop(unweighable)
+    assert m.fix is None and published == []
+    m._fuse_or_drop(_estimate(2.0, sigma_m=0.05, ts=100.0))
+    np.testing.assert_allclose(m._map_fix.translation.x, 2.0, atol=1e-9)
 
 
 def test_estimates_given_in_the_odometry_frame_do_not_walk_the_fix(module):

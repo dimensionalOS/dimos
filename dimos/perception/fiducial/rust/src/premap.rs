@@ -35,6 +35,33 @@ fn fiducials_stream(streams: &[String]) -> Result<String, String> {
     }
 }
 
+/// Opens the premap at `path` to read.
+///
+/// In a directory that cannot be written, as packaged data is, it is opened as an immutable snapshot:
+/// reading a WAL database any other way needs to create its `-shm` file there.
+fn open(path: &str) -> Result<Connection, String> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+    let escaped = path
+        .replace('%', "%25")
+        .replace('?', "%3f")
+        .replace('#', "%23");
+    let uri = format!("file:{escaped}?mode=ro");
+    let cannot_open = |e: rusqlite::Error| format!("cannot open {path}: {e}");
+    let db = Connection::open_with_flags(&uri, flags).map_err(cannot_open)?;
+    let readable = db.query_row("SELECT count(*) FROM _streams", [], |row| {
+        row.get::<_, i64>(0)
+    });
+    if readable.is_ok() {
+        return Ok(db);
+    }
+    // An immutable snapshot ignores changes still in the write-ahead log
+    let unsaved = std::fs::metadata(format!("{path}-wal")).is_ok_and(|wal| wal.len() > 0);
+    if unsaved {
+        return Err(format!("{path} has changes not yet checkpointed into it"));
+    }
+    Connection::open_with_flags(format!("{uri}&immutable=1"), flags).map_err(cannot_open)
+}
+
 /// Size in meters of each tag in the premap at `path`, by the id its detections carry.
 ///
 /// Empty when the map has no tags. The tags are the last message of the map's fiducials stream.
@@ -43,8 +70,7 @@ pub fn tag_sizes(path: &str) -> Result<HashMap<String, f64>, String> {
     if !path.ends_with(".db") {
         return Err(format!("{path} is not a .db premap"));
     }
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("cannot open {path}: {e}"))?;
+    let db = open(path)?;
     let streams = db
         .prepare("SELECT name FROM _streams")
         .and_then(|mut names| {
@@ -132,14 +158,15 @@ pub(crate) mod tests {
         .unwrap();
     }
 
-    /// A premap `.db` with the tables SqliteStore makes for one map, holding `tags` as its tag map.
+    /// A premap `.db` as SqliteStore writes one for one map, in WAL mode, holding `tags` as its tag map.
     pub(crate) fn premap_with(tags: &[(&str, f64)]) -> (TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("premap.db").to_str().unwrap().to_string();
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                r#"CREATE TABLE _streams (name TEXT PRIMARY KEY, config TEXT NOT NULL);
+                r#"PRAGMA journal_mode=WAL;
+                   CREATE TABLE _streams (name TEXT PRIMARY KEY, config TEXT NOT NULL);
                    CREATE TABLE "map_v1_fiducials" (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL);
                    CREATE TABLE "map_v1_fiducials_blob" (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
                    INSERT INTO _streams VALUES ('map_v1_cloud', '{}'), ('map_v1_fiducials', '{}');"#,
@@ -161,5 +188,17 @@ pub(crate) mod tests {
         // a newer tag map with a tag that carries no size
         add_tag_map(&path, 30.0, &[("tag_25", 0.1), ("tag_9", 0.0)]);
         assert!(tag_sizes(&path).unwrap_err().contains("tag_9"));
+    }
+
+    #[test]
+    fn a_premap_in_a_directory_that_cannot_be_written_is_still_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (dir, path) = premap_with(&[("tag_25", 0.1)]);
+        let writable = std::fs::metadata(dir.path()).unwrap().permissions();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let sizes = tag_sizes(&path);
+        std::fs::set_permissions(dir.path(), writable).unwrap();
+        assert_eq!(sizes.unwrap(), HashMap::from([("tag_25".into(), 0.1)]));
     }
 }

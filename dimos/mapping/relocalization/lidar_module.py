@@ -99,6 +99,8 @@ class Config(ModuleConfig):
     match_interval_s: float = 1.0
     # Chance (0-1) that an accepted match is in the wrong place altogether, as where places look alike
     wrong_place_chance: float = 0.1
+    # After an accepted match, wait this long (s) for PremapModule's fix before matching again
+    fix_wait_s: float = 5.0
 
 
 class LidarRelocalization(Module):
@@ -123,8 +125,8 @@ class LidarRelocalization(Module):
         self._relocalizer: CloudRelocalizer | None = None
         # The fused fix as PremapModule last published it
         self._fix: PoseWithCovarianceStamped | None = None
-        # An estimate of this module's was accepted and published
-        self._accepted = False
+        # When an estimate from here last went out (monotonic s), None before the first
+        self._published_at: float | None = None
         # When live clouds went under min_local_points, None while they have enough
         self._sparse_since: float | None = None
         self._sparse_warned = False
@@ -173,7 +175,7 @@ class LidarRelocalization(Module):
         self.register_disposable(
             self._clouds()
             .pipe(
-                ops.filter(lambda _: not (self.config.relocalize_once and self._has_a_fix)),
+                ops.filter(lambda _: not (self._fix is not None and self.config.relocalize_once)),
                 ops.do_action(self._log_point_count_change),
                 ops.filter(self._has_enough_points),
                 at_most_every(self.config.match_interval_s),
@@ -182,9 +184,13 @@ class LidarRelocalization(Module):
         )
 
     @property
-    def _has_a_fix(self) -> bool:
-        """The map is placed: PremapModule has sent a fix, or is about to for an estimate from here."""
-        return self._accepted or self._fix is not None
+    def _awaiting_fix(self) -> bool:
+        """An estimate from here went out and PremapModule's fix is still due. It stops being due after fix_wait_s."""
+        return (
+            self._fix is None
+            and self._published_at is not None
+            and time.monotonic() - self._published_at < self.config.fix_wait_s
+        )
 
     def _clouds(self) -> Observable[PointCloud2]:
         """The live cloud to match, on one worker: each attempt takes the latest cloud the moment the last one ends, those between are dropped."""
@@ -336,9 +342,15 @@ class LidarRelocalization(Module):
         t0 = time.monotonic()
         n_global = self.config.global_after_refusals
         lost = n_global > 0 and self._refusals >= n_global
-        if self._accepted and self._fix is None:
-            # The fused fix for the estimate just published is on its way, and the next match starts from it
+        if self._awaiting_fix:
+            # The next match starts from the fused fix, which is on its way
             return
+        if self._fix is None and self._published_at is not None:
+            logger.warning(
+                "relocalize lidar: no fix came back for the last estimate, matching again",
+                waited_s=self.config.fix_wait_s,
+            )
+            self._published_at = None
         start = None
         if not self.config.relocalize_once and not lost and self._fix is not None:
             start = self._icp_start(msg.frame_id)
@@ -374,7 +386,7 @@ class LidarRelocalization(Module):
         self._refusals = 0
         logger.info("relocalize lidar: accepted", time_cost_s=round(dt, 1), n_pts=len(msg))
         attempt.fix.transform.ts = msg.ts
-        self._accepted = True
+        self._published_at = time.monotonic()
         self.relocalization_estimate.publish(
             RelocalizationEstimate(pose_message(attempt.fix), self.config.wrong_place_chance)
         )

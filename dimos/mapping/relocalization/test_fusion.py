@@ -83,6 +83,28 @@ def test_between_equally_trusted_a_far_estimate_is_rejected_until_enough_of_them
     assert abs(fusion.fix.pose[0] - 3.6) < 1e-9
 
 
+def test_a_vote_counts_only_when_as_trusted_as_the_fix_and_close_in_time():
+    fusion = EstimateFusion(FusionConfig())
+    fusion.add(_estimate(0.0, 0.0, sigma_m=0.05, wrong_place_chance=0.1), ROBOT)
+    # A lidar estimate elsewhere is rejected and waits as a vote
+    elsewhere = _estimate(1.0, 5.0, sigma_m=0.05, wrong_place_chance=0.1)
+    assert fusion.add(elsewhere, ROBOT) is Outcome.REJECTED
+    # A tag estimate that agrees with the fix makes the fix as trusted as a tag
+    assert fusion.add(_estimate(2.0, 0.0, sigma_m=0.03, wrong_place_chance=0.001), ROBOT) is (
+        Outcome.FUSED
+    )
+    # One tag estimate elsewhere is then one vote, since the lidar vote is less trusted than the fix
+    tag_elsewhere = _estimate(3.0, 5.0, sigma_m=0.03, wrong_place_chance=0.001)
+    assert fusion.add(tag_elsewhere, ROBOT) is Outcome.REJECTED
+
+    fusion = EstimateFusion(FusionConfig())
+    fusion.add(_estimate(100.0, 0.0, sigma_m=0.05), ROBOT)
+    assert fusion.add(_estimate(100.0, 5.0, sigma_m=0.05), ROBOT) is Outcome.REJECTED
+    # A late estimate stamped long before that vote is outside its window
+    assert fusion.add(_estimate(50.0, 5.0, sigma_m=0.05), ROBOT) is Outcome.REJECTED
+    assert abs(fusion.fix.pose[0]) < 0.01
+
+
 def test_yaw_uncertainty_at_the_robot_becomes_position_uncertainty_far_from_it():
     """A covariance given at the robot, 10 m from the frame's origin, seen from that origin."""
     at_robot = np.diag([0.01**2] * 3 + [math.radians(1.0) ** 2])

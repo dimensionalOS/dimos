@@ -117,11 +117,17 @@ def test_with_no_map_in_use_nothing_is_matched_and_the_asking_stops(module):
     assert m._has_map_source and m._relocalizer is None
 
 
-@pytest.mark.parametrize("once", [True, False])
-def test_nothing_is_matched_between_an_accepted_estimate_and_the_fused_fix_coming_back(
-    module, once
+@pytest.mark.parametrize(
+    ("once", "fix_wait_s", "matched"),
+    [(True, 5.0, 1), (False, 5.0, 1), (True, 0.0, 2)],
+    ids=["once", "continuous", "the fix never comes"],
+)
+def test_after_an_accepted_estimate_matching_waits_for_the_fused_fix_but_not_forever(
+    module, once, fix_wait_s, matched
 ):
-    m = module(live_cloud="lidar", relocalize_once=once, match_interval_s=0.0)
+    m = module(
+        live_cloud="lidar", relocalize_once=once, match_interval_s=0.0, fix_wait_s=fix_wait_s
+    )
     published = estimates(m)
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     attempts = []
@@ -139,8 +145,9 @@ def test_nothing_is_matched_between_an_accepted_estimate_and_the_fused_fix_comin
     cloud = PointCloud2.from_numpy(np.zeros((1, 3), dtype=np.float32))
     clouds.on_next(cloud)
     clouds.on_next(cloud)
-    assert attempts == [None]
-    assert len(published) == 1
+    # Each match searches the whole premap, having no fix to start from
+    assert attempts == [None] * matched
+    assert len(published) == matched
 
 
 @pytest.fixture

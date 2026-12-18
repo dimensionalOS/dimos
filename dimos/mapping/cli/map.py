@@ -25,6 +25,7 @@ from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.executable import find_executable, spawn_detached
 
 if TYPE_CHECKING:
+    from dimos.mapping.relocalization.utils import MapTag
     from dimos.memory.stream import Stream
     from dimos.memory.tf import StreamTF
     from dimos.memory.type.observation import Observation
@@ -166,30 +167,31 @@ def _tag_map(
     world: str,
     body_frame: str,
     graph: PoseGraph,
-) -> tuple[dict[str, Transform], dict[str, float]]:
-    """Each tag's pose in the PGO map from every sighting of it, and the side of every tag seen."""
-    from dimos.mapping.relocalization.fiducial_relocalizer import (
-        FiducialConfig,
-        Sighting,
-        build_tag_map,
-    )
-    from dimos.mapping.relocalization.utils import sightings_of
+) -> tuple[dict[str, MapTag], list[str]]:
+    """Each tag placed in the PGO map from every sighting of it, and the ids of the tags seen but not placed."""
+    from dimos.mapping.relocalization.fiducial_module import Config as TagModuleConfig
+    from dimos.mapping.relocalization.fiducial_relocalizer import Sighting, build_tag_map
+    from dimos.mapping.relocalization.utils import MapTag, sightings_of
 
-    config = FiducialConfig()
+    config = TagModuleConfig()
     sightings: list[Sighting] = []
     sizes: dict[str, float] = {}
     for obs in detections:
         msg = obs.data
         if not msg.detections_length:
             continue
-        found = sightings_of(msg, tf_buf, world, body_frame, config)
+        found = sightings_of(
+            msg, tf_buf, world, body_frame, config.tf_tolerance_s, config.mount_tf_tolerance_s
+        )
         if found is None:
             continue
         correction = graph.correction_at(msg.ts)
         sightings += [s._replace(live_to_tag=correction + s.live_to_tag) for s in found]
         for detection in msg.detections[: msg.detections_length]:
             sizes[detection.id] = detection.bbox.size.x
-    return build_tag_map(sightings, config), sizes
+    poses = build_tag_map(sightings, config.fiducials)
+    tags = {tag_id: MapTag(pose, sizes[tag_id]) for tag_id, pose in poses.items()}
+    return tags, [tag_id for tag_id in sorted(sizes) if tag_id not in tags]
 
 
 def _world_frames(
@@ -767,29 +769,31 @@ def main(
         from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 
         out_path = Path.cwd() / f"{db_path.stem}_map.db"
+        # The tags are worked out before the old map is removed, so a recording they cannot be read from leaves it be
+        tags: dict[str, MapTag] = {}
+        if graph is not None and tf_buf is not None and detections_stream in store.streams:
+            detections: Stream[Any] = store.stream(detections_stream)
+            if detections.data_type is Detection3DArray:
+                tags, left_out = _tag_map(
+                    window.apply(detections), tf_buf, world, body_frame, graph
+                )
+                print(f"tags: placed {sorted(tags)}, left out {left_out} (too few or unsteady)")
+            else:
+                held = getattr(detections.data_type, "__name__", "another type")
+                print(f"tags: none, {detections_stream} holds {held}, not tag detections")
         out_path.unlink(missing_ok=True)
         # A .db stream name is a SQL identifier, so no slashes
         stream = map_cloud_stream(map_name, slashed=False)
         with SqliteStore(path=str(out_path)) as map_store:
             map_store.stream(stream, PointCloud2).append(pgo_map, ts=pgo_map.ts or 0.0)
+        if tags:
+            for tag in tags.values():
+                tag.pose.frame_id = named_map_frame(map_name)
+            save_fiducials(str(out_path), map_fiducials_stream(map_name), tags)
         print(
             f"wrote {out_path} ({stream}, frame {named_map_frame(map_name)}), "
             f"use with run relocalize-mid360 --map-file {out_path.name}"
         )
-        if graph is not None and tf_buf is not None and detections_stream in store.streams:
-            tag_map, sizes = _tag_map(
-                window.apply(store.stream(detections_stream, Detection3DArray)),
-                tf_buf,
-                world,
-                body_frame,
-                graph,
-            )
-            left_out = [tag_id for tag_id in sorted(sizes) if tag_id not in tag_map]
-            print(f"tags: placed {sorted(tag_map)}, left out {left_out} (too few or unsteady)")
-            if tag_map:
-                for pose in tag_map.values():
-                    pose.frame_id = named_map_frame(map_name)
-                save_fiducials(str(out_path), map_fiducials_stream(map_name), tag_map, sizes)
 
     if export:
         from dimos.navigation.go2.loop_closure.pgo_map import PGOMap

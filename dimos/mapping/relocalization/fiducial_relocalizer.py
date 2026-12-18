@@ -55,10 +55,6 @@ class FiducialConfig(BaseConfig):
     max_turn_rate_deg_s: float = 20.0
     # Only sightings within this range (m) count toward a tag's orientation
     orientation_range_m: float = 1.9
-    # The robot's pose in the live frame must be stamped within this of the detection (s)
-    tf_tolerance_s: float = 0.05
-    # The camera's mount on the robot is fixed and may be published slowly: its tf may be this far from the detection (s)
-    mount_tf_tolerance_s: float = 5.0
     # Seconds of sightings a track keeps
     track_window_s: float = 2.0
     # Fewest sightings that make a track usable
@@ -169,10 +165,10 @@ def build_tag_map(sightings: Iterable[Sighting], config: FiducialConfig) -> dict
 def fit(mapped: Matrix, live: Matrix) -> tuple[float, Vector]:
     """The yaw and translation that best put the map points on the live ones."""
     map_mid, live_mid = mapped.mean(axis=0), live.mean(axis=0)
-    a, b = mapped - map_mid, live - live_mid
+    in_map, in_live = mapped - map_mid, live - live_mid
     yaw = math.atan2(
-        float(np.sum(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])),
-        float(np.sum(a[:, 0] * b[:, 0] + a[:, 1] * b[:, 1])),
+        float(np.sum(in_map[:, 0] * in_live[:, 1] - in_map[:, 1] * in_live[:, 0])),
+        float(np.sum(in_map[:, 0] * in_live[:, 0] + in_map[:, 1] * in_live[:, 1])),
     )
     return yaw, live_mid - yaw_rotation(yaw) @ map_mid
 

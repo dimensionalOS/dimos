@@ -32,7 +32,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 from dimos.core.stream import Out
 from dimos.mapping.relocalization.cloud_relocalizer import RelocalizeConfig
-from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig, Sighting
+from dimos.mapping.relocalization.fiducial_relocalizer import Sighting
 from dimos.memory.cli.dataset import open_store
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -322,21 +322,25 @@ def premap_fiducials(path: str) -> dict[str, Transform]:
 
 
 def sightings_of(
-    msg: Detection3DArray, tf: MultiTBuffer, frame: str, body_frame: str, config: FiducialConfig
+    msg: Detection3DArray,
+    tf: MultiTBuffer,
+    frame: str,
+    body_frame: str,
+    tf_tolerance_s: float,
+    mount_tf_tolerance_s: float,
 ) -> list[Sighting] | None:
-    """Each detected tag placed in *frame*, None without the tf for it.
-
-    *body_frame* is the robot frame odometry places in *frame*, taken at the detections' stamp.
-    The camera's mount on it is fixed and may be published slowly, so it is taken at its nearest.
-    """
+    """Each detected tag placed in *frame* through *body_frame* at the detections' stamp, None without that tf."""
     # The mount first: its window holds the other two, so a recording's tf is cached once for all three
-    mount = tf.get(body_frame, msg.frame_id, msg.ts, config.mount_tf_tolerance_s, warn=False)
-    stamp_tolerance = config.tf_tolerance_s
-    before = tf.get(frame, body_frame, msg.ts - _TURN_SPAN_S, stamp_tolerance, warn=False)
-    to_body = tf.get(frame, body_frame, msg.ts, stamp_tolerance, warn=False)
+    mount = tf.get(body_frame, msg.frame_id, msg.ts, mount_tf_tolerance_s, warn=False)
+    before = tf.get(frame, body_frame, msg.ts - _TURN_SPAN_S, tf_tolerance_s, warn=False)
+    to_body = tf.get(frame, body_frame, msg.ts, tf_tolerance_s, warn=False)
     if mount is None or before is None or to_body is None:
         return None
-    turn_rate = math.degrees(before.rotation.angle_to(to_body.rotation)) / _TURN_SPAN_S
+    # Each lookup gives the nearest odometry sample, so the turn is timed by the samples' own stamps
+    turn_s = to_body.ts - before.ts
+    if turn_s <= 0.0:
+        return None
+    turn_rate = math.degrees(before.rotation.angle_to(to_body.rotation)) / turn_s
     to_frame = to_body + mount
     found = []
     for detection in msg.detections[: msg.detections_length]:
@@ -349,23 +353,30 @@ def sightings_of(
     return found
 
 
-def save_fiducials(
-    path: str, stream: str, tag_map: dict[str, Transform], sizes: dict[str, float]
-) -> None:
-    """Append *tag_map* (tag id to its pose in the map, with each tag's side in *sizes*) to a map .db."""
+class MapTag(NamedTuple):
+    """One tag of a tag map."""
+
+    # map -> tag
+    pose: Transform
+    # Side of its black square (m)
+    size_m: float
+
+
+def save_fiducials(path: str, stream: str, tags: dict[str, MapTag]) -> None:
+    """Append *tags*, by tag id, to a map .db as its tag map."""
     stamp = time.time()
-    frame_id = next(iter(tag_map.values())).frame_id
+    frame_id = next(iter(tags.values())).pose.frame_id
     header = Header(stamp, frame_id)
     detections = [
         Detection3D(
             header=header,
             id=tag_id,
             bbox=BoundingBox3D(
-                center=Pose(position=pose.translation, orientation=pose.rotation),
-                size=Vector3(sizes[tag_id], sizes[tag_id], 0.0),
+                center=Pose(position=tag.pose.translation, orientation=tag.pose.rotation),
+                size=Vector3(tag.size_m, tag.size_m, 0.0),
             ),
         )
-        for tag_id, pose in tag_map.items()
+        for tag_id, tag in tags.items()
     ]
     snapshot = Detection3DArray(
         header=header, detections=detections, detections_length=len(detections)

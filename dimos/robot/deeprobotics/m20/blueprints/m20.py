@@ -376,15 +376,14 @@ _m20_real = autoconnect(
         attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
         attempt_every_sweeps=10,
     ),
-    # tags seen by the front camera, each sized by the premap's tag map. While the tags are being mapped the sizes
-    # come from tag_sizes_m, as in a --config file: {"fiducialdetector": {"tag_sizes_m": {"25": 0.1}}}. Off by default: the cameras' CameraInfo is not calibrated (focal length, fisheye model and principal
-    # point), and the decode's load on GOS is not measured
+    # tags seen by the front camera, sized by the premap's tag map or by tag_sizes_m while mapping
+    # Off by default: the cameras' CameraInfo is not calibrated and the decode's load on GOS is not measured
     ChoiceAtom(
         name="M20TagDetector",
         default="off",
         choices={
             "on": FiducialDetector.blueprint(
-                tf_frames_local={"camera": "front_camera_optical"}
+                tf_frames_local={"camera": constants.FRONT_CAMERA_OPTICAL_FRAME}
             ).remappings(
                 [
                     (FiducialDetector, "video", "front_camera"),

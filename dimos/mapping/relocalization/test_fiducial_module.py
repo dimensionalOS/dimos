@@ -20,9 +20,8 @@ import pytest
 from reactivex import Subject
 
 from dimos.mapping.relocalization.fiducial_module import FiducialRelocalization
-from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig
 from dimos.mapping.relocalization.fusion import read_pose
-from dimos.mapping.relocalization.utils import save_fiducials, sightings_of
+from dimos.mapping.relocalization.utils import MapTag, save_fiducials, sightings_of
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -72,7 +71,11 @@ def started(tmp_path):
                 PointCloud2.from_numpy(np.zeros((5, 3), dtype=np.float32), timestamp=0.0), ts=0.0
             )
         if tags:
-            save_fiducials(str(path), "map/v1/fiducials", tags, dict.fromkeys(tags, 0.1))
+            save_fiducials(
+                str(path),
+                "map/v1/fiducials",
+                {tag: MapTag(pose, 0.1) for tag, pose in tags.items()},
+            )
         m = FiducialRelocalization(live_frame="odom", solve_interval_s=0.0)
         built.append(m)
         published, detections = [], Subject()
@@ -80,7 +83,10 @@ def started(tmp_path):
         m.relocalization_estimate = SimpleNamespace(publish=published.append)
         m.detections = SimpleNamespace(observable=lambda: detections)
         m._tf = SimpleNamespace(
-            get=lambda parent, child, *_, **__: edges.get((parent, child)), dispose=lambda: None
+            get=lambda parent, child, ts, *_, **__: (
+                _at(edges[parent, child], ts) if (parent, child) in edges else None
+            ),
+            dispose=lambda: None,
         )
         asyncio.run(m.handle_map_source(String(str(path))))
         return published, detections, edges
@@ -142,7 +148,8 @@ def test_a_tag_is_placed_when_the_cameras_mount_is_published_once_a_second():
             tf,
             "odom",
             "base_link",
-            FiducialConfig(),
+            tf_tolerance_s=0.05,
+            mount_tf_tolerance_s=5.0,
         )
         for frame in range(90)
     ]
