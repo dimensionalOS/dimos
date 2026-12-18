@@ -39,6 +39,9 @@ RERUN_WEBSOCKET_URL = f"ws://localhost:{RERUN_WEBSOCKET_PORT}/ws"
 MESH_ENTITY = "world/mesh"
 
 _BRIDGE_MODULE = "dimos.visualization.rerun.bridge"
+# What a setting of the bridge starts with, as in --rerunbridgemodule.host: the name of
+# RerunBridgeModule. Here for a process that sets one without the viewer installed.
+RERUN_BRIDGE_NAME = "rerunbridgemodule"
 
 
 def mesh_chunk_path(key: tuple[int, int, int]) -> str:

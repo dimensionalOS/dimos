@@ -37,6 +37,7 @@ from pydantic import ValidationError
 from dimos.constants import LOG_DIR
 from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.run_registry import get_most_recent, list_runs, stop_entry
+from dimos.visualization.rerun.constants import RERUN_BRIDGE_NAME
 from experimental.gateway import constants, introspect, shared_config, store
 from experimental.gateway.errors import ApiError, StatusError
 from experimental.gateway.introspect import is_secret_name
@@ -109,9 +110,7 @@ class LaunchConfig:
 def launch_env_defaults() -> dict[str, str]:
     """No rerun window pops up from a launch, the web viewer instead: env, not flags (a flag for a module
     the blueprint lacks is refused), so a saved setting still wins."""
-    from dimos.visualization.rerun.bridge import RerunBridgeModule
-
-    defaults = module_env({RerunBridgeModule.name: {"rerun_open": "none", "rerun_web": True}})
+    defaults = module_env({RERUN_BRIDGE_NAME: {"rerun_open": "none", "rerun_web": True}})
     if shared_config.shared_config().topics_enabled is True:
         defaults["TOPIC_METADATA"] = "true"
     if zenoh_connect := shared_config.shared_config().zenoh_connect:
