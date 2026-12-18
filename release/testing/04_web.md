@@ -69,7 +69,7 @@ Expected result: after the token the page shows the replay robot's video and map
 
 ## 4.5 Hosted teleop
 
-Needs a physical Go2, an API key from the [Dimensional console](https://console.dimensional.org/console/keys) and internet access from the robot machine. See [Remote teleop](../../docs/capabilities/teleoperation/hosted.md).
+Needs a physical Go2, an API key from the [Dimensional console](https://console.dimensional.org/console/keys) and internet access from the robot machine. See [Remote teleop](../../packages/dimos-teleop/docs/capabilities/teleoperation/hosted.md).
 
 ```bash
 TRANSPORTS__BROKER__API_KEY=<api-key> uv run dimos run teleop-hosted-go2-transport teleop-recorder

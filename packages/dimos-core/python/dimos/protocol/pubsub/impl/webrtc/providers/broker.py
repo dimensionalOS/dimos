@@ -27,7 +27,8 @@ Channels (topic == DataChannel name):
 Media rides the same session: a sendonly camera track (``set_video_frame``)
 and the operator's mic (``set_audio_frame_callback``).
 The aiortc/CF quirks (MAX_BUNDLE, the id=0 throwaway channel) are documented
-in ``dimos/teleop/hosted/README.md``. Config via ``transports.broker.*``.
+in ``packages/dimos-teleop/python/dimos/teleop/hosted/README.md``. Config via
+``transports.broker.*``.
 """
 
 from __future__ import annotations
