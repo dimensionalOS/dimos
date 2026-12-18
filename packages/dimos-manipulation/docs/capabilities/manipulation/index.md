@@ -296,28 +296,19 @@ after clear.
 Validate Cartesian, twist, and teleop behavior in simulation or replay before
 hardware use.
 
-Start with the [official installer](/docs/installation/index.md); its default extras include manipulation. To add manipulation to an existing developer environment:
+Start with the [official installer](/docs/installation/index.md). In a checkout, `uv sync`
+installs the coordinators, the arm SDKs, the RoboPlan and Drake planners, Viser, the
+agents and the MuJoCo simulation. They are requirements of `dimos-arms`,
+`dimos-manipulation`, `dimos-agents` and `dimos-simulation`. Perception (including EdgeTAM)
+and the viewer come with the `base` extra, and ONNX Runtime with `cpu` or `cuda`:
 
 ```bash
-uv sync --extra manipulation --inexact
+uv sync --extra base --extra cpu --inexact
 ```
 
-The `manipulation` extra bundles control, planning, perception (including
-EdgeTAM), agents/MCP, web interfaces, visualization, and MuJoCo simulation.
-It includes RoboPlan via `roboplan` from PyPI. No previously installed extras
-are needed.
-
-| Extra | Use it for |
-|-------|------------|
-| `control` | Coordinators, arm SDKs, Cartesian IK, and keyboard input |
-| `planning` | Control plus RoboPlan/Drake planning and Viser visualization |
-| `manipulation` | Planning plus perception, agents, web, and simulation |
-
-For a smaller installation, use `uv sync --extra planning --inexact` or
-`uv sync --extra control --inexact`. Add `--no-default-groups` to omit contributor test
-dependencies. For a new library installation, pass `--mode library --extras manipulation` to the official installer.
-The `--inexact` flag preserves additional packages already installed in your
-environment. The bundle supplies its own dependencies without requiring `misc`.
+Add `--no-default-groups` to omit contributor test dependencies. The `--inexact` flag
+preserves additional packages already installed in your environment. For a new library
+installation, pass `--mode library --extras manipulation` to the official installer.
 Embedding models and unrelated utilities remain available through `misc`.
 
 Python extras do not install native RealSense binaries, vendor SDK setup,
@@ -385,11 +376,7 @@ manipulation = ManipulationModule.blueprint(
 )
 ```
 
-Viser support is included in the `manipulation` extra:
-
-```bash
-uv sync --extra manipulation --inexact
-```
+Viser is a requirement of `dimos-manipulation`, so a checkout has it after `uv sync`.
 
 The Viser panel talks to the concrete `ManipulationOperator` bound into its
 `VisualizationSession`. GUI callbacks enqueue operations through that operator

@@ -495,11 +495,8 @@ See [Planning Groups](/packages/dimos-manipulation/docs/capabilities/manipulatio
 ### 3d. Add Cartesian and teleoperation IK
 
 Cartesian, EEF-twist, and engagement-relative teleoperation tasks share the
-Pink backend. Install its dependencies with the manipulation extra:
-
-```bash skip
-uv sync --extra manipulation --inexact
-```
+Pink backend. Pink is a requirement of `dimos-manipulation`, so a checkout has it after
+`uv sync`.
 
 Use one control task for each robot model that Pink should solve as one system:
 

@@ -17,7 +17,7 @@ Expected result: the legged robot reaches the clicked goal without crossing wall
 
 ## 8.2 Go2 premap and relocalization
 
-Needs the `mapping` extra. The first run downloads the `go2_hongkong_office` recording.
+The first run downloads the `go2_hongkong_office` recording.
 
 ```bash
 uv run dimos map global d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office --pgo --export --export-cloud
