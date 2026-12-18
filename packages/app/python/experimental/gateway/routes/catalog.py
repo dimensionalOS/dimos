@@ -36,7 +36,11 @@ def picked(answer: dict[str, Any], fields: str | None) -> dict[str, Any]:
 
 
 async def listed(state: State) -> list[dict[str, Any]]:
-    return state.listed or (await asyncio.to_thread(introspect.blueprint_list))["blueprints"]
+    # the watcher lists at start, and a request before that lists for itself: the names are the served checkout's,
+    # and this process has only the packages of the gateway
+    if state.listed is None:
+        await state.relist()
+    return state.listed or []
 
 
 async def blueprint_list(state: State) -> list[dict[str, Any]]:
