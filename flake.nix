@@ -195,7 +195,10 @@
             prev.${name}.overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ final.resolveBuildSystem { editables = [ ]; };
             }));
-          editableSet = pythonSet.overrideScope (lib.composeManyExtensions [ editableOverlay editablesOverlay ]);
+          # an editable member takes its requirements from its pyproject.toml, not from the lock. dimos-unitree caps
+          # opencv-python there, which the workspace overrides away: contrib holds the same cv2
+          opencvAlias = final: prev: { opencv-python = final.opencv-contrib-python; };
+          editableSet = pythonSet.overrideScope (lib.composeManyExtensions [ editableOverlay editablesOverlay opencvAlias ]);
         in
         {
           inherit python pythonSet workspace;
