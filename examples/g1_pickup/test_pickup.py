@@ -161,6 +161,7 @@ def test_grasp_consumes_each_camera_sample_once_and_resets_history(mocker: Mocke
     guidance = PickupGuidance(submit)
     guidance.reset("pick", 0.9)
     program = Mock(phase="lower", hand=0, wrist_led=False, _pickup_opening=0.9)
+    program.policy.visual_motion = None
     program.feedback.site.source.height = 0.8
     program.feedback._fresh_hands.return_value = [Mock(position=[4.5], effort=[0.1])]
     actual = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))

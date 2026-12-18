@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import onnxruntime as ort
@@ -30,6 +31,11 @@ from supervisualmimic.models import DepthEncoder, MultiEncoderAE
 from tensordict import TensorDict
 import torch
 from torch import Tensor, nn
+
+from dimos.autoresearch.sequence import filter_commands
+
+if TYPE_CHECKING:
+    from supervisualmimic.tasks.task_spec import TaskSpec
 
 
 @dataclass(frozen=True)
@@ -51,7 +57,12 @@ def paired_policy(
     return MultiEncoderAE(
         obs_dim=inputs,
         action_dim=outputs,
-        task_specs=[Goal("reference", privileged), Goal("camera", shape[0] * shape[1], camera)],
+        # The two tensor slots use the model-facing subset of TaskSpec.
+        # Importing terrain TaskSpec at runtime also registers an mjlab environment.
+        task_specs=cast(
+            "list[TaskSpec]",
+            [Goal("reference", privileged), Goal("camera", shape[0] * shape[1], camera)],
+        ),
         slot_mix={"reference": 0.5, "camera": 0.5},
         latent_dim=24,
         hidden_dims=(128, 96),
@@ -116,3 +127,55 @@ def export(model: MultiEncoderAE, path: Path, view: Tensor, history: Tensor) -> 
     )
     np.testing.assert_allclose(measured, target, atol=2e-5, rtol=2e-5)
     return float(np.abs(measured - target).max())
+
+
+def train_sequences(
+    model: MultiEncoderAE,
+    reference: Tensor,
+    view: Tensor,
+    history: Tensor,
+    commands: Tensor,
+    windows: Tensor,
+    *,
+    steps: int,
+    batch: int,
+    retention: float,
+    seed: int,
+    objective: Callable[[Tensor, Tensor], Tensor],
+) -> list[float]:
+    """Distill paired visual commands through a first-order command filter.
+
+    Each row of windows indexes consecutive exposures in one demonstration.
+    The two routes always train on the same sequences. The command filter is
+    unrolled in time, so later targets supervise earlier requests. Frames
+    themselves are recorded, not a learned simulation of image formation.
+    """
+    generator = torch.Generator().manual_seed(seed)
+    model.train()
+    model.obs_normalizer.update(history[:, -1])
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, steps, eta_min=1e-4)
+    horizon = windows.shape[1]
+    losses = []
+    for i in range(steps):
+        rows = torch.randint(len(windows), (batch,), generator=generator)
+        selected = windows[rows].repeat(2, 1)
+        index = selected.flatten()
+        y = commands[index].view(2 * batch, horizon, -1)
+        requests, alignment = predict(model, reference[index], view[index], history[index])
+        u = requests.view_as(y)
+        # One observation of burn-in, excluded from the command loss.
+        action = filter_commands(u[:, 1:], u[:, 0], retention)
+        fit = torch.nn.functional.smooth_l1_loss(action, y[:, 1:], beta=0.2)
+        smooth = torch.diff(u, dim=1).square().mean()
+        loss = fit + 0.18 * alignment + 0.04 * smooth
+        if i >= steps // 2:
+            loss = loss + objective(selected[:, 1:], action)
+        optimizer.zero_grad(set_to_none=True)
+        torch.autograd.backward(loss)
+        optimizer.step()
+        schedule.step()
+        if i % 100 == 0 or i == steps - 1:
+            losses.append(float(loss.detach()))
+            print(i, "loss", round(losses[-1], 5), flush=True)
+    return losses

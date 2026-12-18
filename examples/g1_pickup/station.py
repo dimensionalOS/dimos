@@ -95,9 +95,13 @@ def prepare(
         "packing_sha256": digest(bundle),
     }
     config[prefix + "pickupworker"] = {"pickup_onnx": str(actor)}
-    if wrist:
+    if wrist or program.visual_motion is not None:
         config[prefix + "pickupworker"]["wrist_onnx"] = str(
             (source / "wrist.onnx").resolve(strict=True)
+        )
+    if program.visual_motion is not None:
+        config[prefix + "pickupworker"]["motion_onnx"] = str(
+            (source / "motion.onnx").resolve(strict=True)
         )
     path = station / ("real.json" if scene is None else "sim.json")
     path.write_text(json.dumps(config, indent=2) + "\n")

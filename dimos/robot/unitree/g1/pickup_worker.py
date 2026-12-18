@@ -34,6 +34,7 @@ from dimos.robot.unitree.g1.pickup_policy import PickupPolicy, PickupRequest, Pi
 class PickupWorkerConfig(ModuleConfig):
     pickup_onnx: Path | None = None
     wrist_onnx: Path | None = None
+    motion_onnx: Path | None = None
 
 
 class PickupWorker(Module):
@@ -126,6 +127,7 @@ class PickupWorker(Module):
                 mount.rotation_xyzw,
                 (lens.fx, lens.fy, lens.cx, lens.cy),
                 wrist_onnx=self.config.wrist_onnx,
+                motion_onnx=self.config.motion_onnx,
             )
         self._policy.depth(z, image.ts)
         self._registered = exposure
@@ -156,6 +158,14 @@ class PickupWorker(Module):
             "pid": os.getpid(),
             "execution_id": self._execution_id,
             "pickup_sha256": self._sha256,
+            **(
+                dict(
+                    motion_sha256=self._policy.motion.sha256,
+                    motion_decisions=self._policy.motion.samples,
+                )
+                if self._policy and self._policy.motion
+                else {}
+            ),
             **(
                 dict(
                     wrist_sha256=self._wrist_sha256,

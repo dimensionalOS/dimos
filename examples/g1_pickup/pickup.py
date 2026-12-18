@@ -139,13 +139,24 @@ class PickupCamera(_Sensors):
         joints = super().publish(io, frame, tick, program)
         if (
             program
-            and program.phase in ("over", "lower", "close", "lift", "move", "set")
+            and (
+                program.phase in ("over", "lower", "close", "lift", "move", "set")
+                or (
+                    program.loading
+                    and program.policy.visual_motion is not None
+                    and program.phase in ("release", "clear", "retract")
+                )
+            )
             and tick % STRIDE == 0
         ):
             wrist = self.cameras[program.hand].frame_id
             # Keep the most recent wrist frame through transfer. The first
             # insertion request can precede the next camera tick.
-            ids = (wrist,) if program.phase in ("move", "set") else (self.frame_id, wrist)
+            ids = (
+                (wrist,)
+                if program.phase in ("move", "set", "release", "clear", "retract")
+                else (self.frame_id, wrist)
+            )
             images = self.renderer.render(frame, ids)
             ts = tick / CONTROL_RATE
             rgb, _ = images[wrist]
@@ -172,6 +183,9 @@ def pickup_model(sensors: PickupCamera, assets: Path) -> PickupPolicy:
         tuple(sensors.mount.rotation_xyzw),
         (lens.fx, lens.fy, lens.cx, lens.cy),
         wrist_onnx=assets / "wrist.onnx" if sensors.use_wrist else None,
+        motion_onnx=assets / "motion.onnx"
+        if sensors.use_wrist and (assets / "motion.onnx").is_file()
+        else None,
     )
 
 

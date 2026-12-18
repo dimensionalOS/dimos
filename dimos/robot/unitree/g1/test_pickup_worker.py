@@ -34,6 +34,7 @@ from dimos.robot.unitree.g1.motion_reference import KeypointPoses, SparseReferen
 from dimos.robot.unitree.g1.packing_sensors import PickupCameraInfo
 from dimos.robot.unitree.g1.pickup_policy import PickupCommand, PickupRequest, PickupResponse
 from dimos.robot.unitree.g1.pickup_worker import PickupWorker
+from dimos.robot.unitree.g1.visual_motion import MotionObservation
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -203,8 +204,14 @@ def test_live_depth_matches_exposure_pose_in_millimetres(
 
 @pytest.mark.parametrize("hand", [0, 1])
 @pytest.mark.parametrize("wrist_led", [False, True])
+@pytest.mark.parametrize("continuous", [False, True])
 def test_wrist_rgb_guides_pick_and_place_in_worker(
-    tmp_path: Path, mocker: MockerFixture, mount: Registration, hand: int, wrist_led: bool
+    tmp_path: Path,
+    mocker: MockerFixture,
+    mount: Registration,
+    hand: int,
+    wrist_led: bool,
+    continuous: bool,
 ) -> None:
     head, eye = tmp_path / "adaptive.onnx", tmp_path / "wrist.onnx"
     head.write_bytes(b"head")
@@ -212,8 +219,18 @@ def test_wrist_rgb_guides_pick_and_place_in_worker(
     depth_session, wrist_session = Mock(), Mock()
     depth_session.run.return_value = [np.array([[0.7, -0.5, 0.6, 0.8]])]
     wrist_session.run.return_value = [np.array([[1.2, 1.0]])]
-    mocker.patch.object(ort, "InferenceSession", side_effect=[depth_session, wrist_session])
-    module = PickupWorker(pickup_onnx=head, wrist_onnx=eye, rpc_transport=_MemoryRPC)
+    sessions = [depth_session, wrist_session]
+    motion_path = None
+    if continuous:
+        motion_path = tmp_path / "motion.onnx"
+        motion_path.write_bytes(b"motion")
+        motion_session = Mock()
+        motion_session.run.return_value = [np.ones((1, 7), dtype=np.float32)]
+        sessions.append(motion_session)
+    mocker.patch.object(ort, "InferenceSession", side_effect=sessions)
+    module = PickupWorker(
+        pickup_onnx=head, wrist_onnx=eye, motion_onnx=motion_path, rpc_transport=_MemoryRPC
+    )
     replies: Queue[PickupResponse] = Queue()
     poses = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
     goal = SparseReference("five_point", poses.positions[None], poses.orientations[None])
@@ -274,6 +291,18 @@ def test_wrist_rgb_guides_pick_and_place_in_worker(
         status = module.pickup_status()
         assert status["place_decisions"] == 1 and status["wrist_decisions"] == 1
         assert status["wrist_sha256"] == sha256(b"eye").hexdigest()
+        if continuous:
+            wrist_frame(3.0, 3)
+            observation = MotionObservation(
+                sha256(b"motion").hexdigest(), "pick", "release", np.zeros(25, dtype=np.float32)
+            )
+            module.pickup_request.transport.publish(replace(pick, motion=observation))
+            update = replies.get(timeout=2)
+            assert update.decision == 0 and update.motion is not None
+            np.testing.assert_array_equal(update.motion.action, np.ones(7))
+            assert update.motion.capture == 3.0
+            status = module.pickup_status()
+            assert status["motion_sha256"] == observation.sha256 and status["motion_decisions"] == 1
         assert depth_session.run.call_count == 1
     finally:
         module.stop()

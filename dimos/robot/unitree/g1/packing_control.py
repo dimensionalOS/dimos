@@ -46,6 +46,14 @@ from dimos.robot.unitree.g1.pickup_policy import (
     PickupResponse,
 )
 from dimos.robot.unitree.g1.tote_walk import PlantedFeet
+from dimos.robot.unitree.g1.visual_motion import (
+    PHASES,
+    SCALE,
+    MotionObservation,
+    MotionUpdate,
+    context,
+    steer,
+)
 from dimos.spec.actions import Action, ActionContext, ActionResult
 
 
@@ -56,6 +64,9 @@ class PickupGuidance:
         self.submit = submit
         self.command = PickupCommand()
         self.execution_id = ""
+        self.attempt = ""
+        self.motion: MotionUpdate | None = None
+        self.applied = np.zeros(len(SCALE))
         self.decisions = 0
 
     def reset(self, execution_id: str, opening: float) -> None:
@@ -64,9 +75,43 @@ class PickupGuidance:
         self.decisions = 0
 
     def receive(self, response: PickupResponse) -> None:
-        if response.execution_id == self.execution_id and response.decision > self.decisions:
+        if response.execution_id != self.execution_id:
+            return
+        if response.motion is not None:
+            self.motion = response.motion
+        if response.decision > self.decisions:
             self.command.apply(response)
             self.decisions = response.decision
+
+    def begin_attempt(self, key: str, opening: float) -> None:
+        self.attempt = key
+        self.reset(key, opening)
+        self.applied.fill(0)
+        self.motion = None
+
+    def track(
+        self,
+        program: PackingProgram,
+        wrists: FloatArray,
+        turns: FloatArray,
+        inverse: Rotation,
+        pitch: float,
+    ) -> tuple[float, float | None]:
+        """Interpolate the neural reference on the control clock around the active pinch."""
+        settings = program.policy.visual_motion
+        assert settings is not None
+        if self.motion is not None:
+            goal = self.motion.action * SCALE * settings.gain
+            self.applied += (goal - self.applied) / 5.0
+        survey_to_pelvis = inverse * program.feedback.site.frame.rotation.inv()
+        steer(wrists, turns, program.hand, survey_to_pelvis, self.applied)
+        aperture = None
+        if program.phase in ("over", "lower", "release", "clear"):
+            initial = (
+                self.command.opening if program.phase == "lower" else program.openings[program.hand]
+            )
+            aperture = float(np.clip(initial + self.applied[6], 0.0, 1.0))
+        return float(pitch + self.applied[5]), aperture
 
     def step(
         self,
@@ -76,7 +121,26 @@ class PickupGuidance:
         reference: SparseReference,
         progress: float,
     ) -> None:
-        if program.phase in ("lower", "close", "set"):
+        motion = None
+        settings = program.policy.visual_motion
+        if settings is not None and program.phase in PHASES:
+            frame = program.feedback.site.frame
+            stock = program.stock
+            assert stock is not None and stock.bottle is not None
+            hand_index = 4 + program.hand
+            measured = frame.rotation.apply(actual.positions[[0, hand_index]]) + frame.origin
+            target = frame.rotation.apply(reference.positions[0, hand_index]) + frame.origin
+            state = context(
+                program.phase,
+                program.hand,
+                measured[0],
+                measured[1],
+                target,
+                stock.bottle,
+                stock.insertion,
+            )
+            motion = MotionObservation(settings.sha256, self.attempt, program.phase, state)
+        if motion is not None or program.phase in ("lower", "close", "set"):
             (hand,) = program.feedback._fresh_hands(now, hand=program.hand)
             self.submit(
                 PickupRequest(
@@ -95,9 +159,11 @@ class PickupGuidance:
                     actual=actual,
                     reference=reference,
                     surface=program.feedback.site.source.height,
+                    motion=motion,
                 )
             )
-        self.command.smooth()
+        if program.phase not in ("over", "move", "retract"):
+            self.command.smooth()
 
 
 class PackingControl(ABC):
@@ -416,6 +482,14 @@ class PackingControl(ABC):
                 reference = replace(reference, positions=target_xyz, orientations=target_q)
         self.packing.tracking = (reference, actual)
         if pickup is not None and policy is not None:
+            if pickup.policy.visual_motion is not None:
+                if update is not None and pickup.phase == "over" and pickup._refinements == 0:
+                    policy.begin_attempt(
+                        f"{self.execution.execution_id}-reach-{pickup.attempt}",
+                        pickup._pickup_opening,
+                    )
+                if pickup.phase in ("over", "move", "retract"):
+                    policy.step(pickup, now, actual, reference, 0.0)
             if update is not None and pickup.phase == "lower" and pickup._refinements == 0:
                 key = self.execution.execution_id
                 if pickup.attempt > 1:
@@ -469,6 +543,15 @@ class PackingControl(ABC):
                         actual.orientations, program.reference_end - now
                     )
                     wrists, wrist_quat = pitch_about_grip(wrists, wrist_quat, trim)
+            if (
+                pickup is not None
+                and policy is not None
+                and pickup.policy.visual_motion is not None
+                and pickup.phase in PHASES
+            ):
+                pitch, aperture = policy.track(pickup, wrists, wrist_quat, inv, pitch)
+                if aperture is not None:
+                    self._opening(pickup.hand, aperture)
             self._track_wrists(wrists, wrist_quat, pitch, yaw)
         self.drive.fill(0)
         if program.phase == "carry":

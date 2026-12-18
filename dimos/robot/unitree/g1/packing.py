@@ -65,6 +65,7 @@ from dimos.robot.unitree.g1.motion_trajectory import (
 )
 from dimos.robot.unitree.g1.reach import ReachActor
 from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, PlantedFeet
+from dimos.robot.unitree.g1.visual_motion import MotionSettings
 
 # The insertion point, relative to the measured tote base, leaves room for
 # the jaw to open. Only use this layout with an observed vacant pocket.
@@ -407,6 +408,7 @@ class PackingCandidate(BaseModel):
     carry_attitude: CarryAttitude | None = None
     carry_actor: CarryActor | None = None
     reach_actor: ReachActor | None = None
+    visual_motion: MotionSettings | None = None
     # For long reaches past the rim, the head sees the back of the hand.
     # An equipped station can use the active wrist for the whole descent.
     wrist_descent_s: float | None = Field(default=None, gt=0)

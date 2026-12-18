@@ -337,6 +337,61 @@ in millimetres by hand, phase and trajectory. Close is a diagnostic only.
 The current controller uses wrist alignment during descent and insertion.
 Measure contact and delivery in new stepped trials.
 
+### Continuous visual manipulation
+
+Use a separate list of development episodes for training. Run `delivery.py`
+with `--method wrist --trace` to collect each one. The trace contains the
+observed inventory, requested wrist targets, measured poses, post-IK SONIC
+inputs, phase boundaries and solver labels. Put one episode directory per
+line in `train.txt`. A parent and its episode name together identify a trace.
+Reserve new complete starts before training and exclude them from this list.
+Use the same scene revision, mounted cameras and kinematic configuration.
+
+```bash
+"$D" "$X/render_motion.py" "$R" train.txt "$R/frames"
+"$D" "$X/motion_teacher.py" train.txt "$R/frames" "$R/input/office.json" "$R/dynamics"
+learn_pickup "$X/train_motion.py" "$R/dynamics" "$R/student" --steps 2400 --seed 7611
+```
+
+The example owns the robot, teacher, units, observations and losses.
+`dimos.autoresearch.sequence` provides consecutive windows, differentiable
+filtering and a learned response model for arbitrary states and actions.
+The optional training environment above uses the original SuperVisualMimic
+`MultiEncoderAE` and `DepthEncoder` from the pinned source. A privileged
+encoder sees grasp geometry and a second encoder sees the active wrist's
+intensity image. They share a decoder, with latent alignment into vision.
+The supervised targets use the achieved grasp, bottle axis, insertion error
+at the first rim crossing and release height. These labels include future
+samples. They are confined to the trainer.
+
+The first half of the fit imitates these targets through the reference filter.
+The second half also backpropagates through a three-step model of pinch,
+bottle and tilt changes. The model learns from actual SONIC upper-body inputs
+and measured jaw gaps. It estimates the effect of wrist and waist changes
+around the logged sequence. It treats post-IK changes as locally additive,
+keeps images fixed during optimization and learns jaw commands by imitation.
+This is a task adaptation. It uses neither the upstream terrain environment
+nor a pretrained locomotion policy from SuperVisualMimic.
+
+Copy `motion.onnx` next to `wrist.onnx` and `adaptive.onnx`. Set
+`visual_motion` in the candidate JSON to an object containing the model
+`sha256` and the selected scalar `gain`, then package the candidate with the
+installed controller and lockfile. `station.py` binds all three models to
+the existing pickup worker. The motion model takes a 30×40 grayscale wrist
+frame and three 25-value contexts at 5 Hz. Its seven outputs adjust the
+wrist position, roll and pitch about the finger pivot, waist pitch and jaw
+opening. The controller filters the changes at 50 Hz from approach through
+withdrawal. The existing grip servo still closes and lifts. SONIC retains
+locomotion and whole-body tracking. The tote carry routine is unchanged.
+
+Evaluate with `delivery.py --method wrist --trace` on the reserved starts,
+with and without the selected motion model. `continuous.npz` separates
+camera samples and predictions from filtered commands and actual reference
+changes on the control clock. `empty_start_delivered` requires zero packed
+initially, all six bases inside the tote at the end, receiver support and
+no robot contact. Report actual arrivals independently of camera receipts,
+intermediate contact or a high loading count.
+
 ## Collect another study
 
 Prepare a directory `R` containing the following files under `input/`.

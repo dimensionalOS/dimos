@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +26,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, KeypointPoses, SparseReference
 from dimos.robot.unitree.g1.pickup_observation import STRIDE, Float, Head, Tensor, observe, pinch
+from dimos.robot.unitree.g1.visual_motion import MotionObservation, MotionUpdate, VisualMotion
 from dimos.robot.unitree.g1.wrist_policy import WristPolicy
 
 
@@ -46,6 +47,7 @@ class PickupRequest:
     hand: int = 0
     wrist_led: bool = False
     pocket_xy_m: tuple[float, float] | None = None
+    motion: MotionObservation | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class PickupResponse:
     xy: tuple[float, float]
     rate: float
     opening: float
+    motion: MotionUpdate | None = None
 
 
 @dataclass
@@ -91,6 +94,7 @@ class PickupPolicy:
         intrinsics: tuple[float, float, float, float],
         *,
         wrist_onnx: Path | None = None,
+        motion_onnx: Path | None = None,
     ) -> None:
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
@@ -98,6 +102,7 @@ class PickupPolicy:
             str(path), sess_options=options, providers=["CPUExecutionProvider"]
         )
         self.eye = WristPolicy(wrist_onnx, options) if wrist_onnx is not None else None
+        self.motion = VisualMotion(motion_onnx, options) if motion_onnx is not None else None
         self.wrist_decisions = 0
         self.place_decisions = 0
         self.head = Head(
@@ -124,6 +129,31 @@ class PickupPolicy:
         self.decisions = 0
 
     def infer(self, request: PickupRequest) -> PickupResponse | None:
+        """Combine the established grip servo and the continuous wrist student."""
+        query = request.motion
+        if query is None:
+            return self._grasp(request)
+        assert self.motion is not None and self.eye is not None
+        response = self._grasp(request) if query.phase in ("lower", "close", "set") else None
+        if request.hand not in self.eye.frames:
+            return response
+        stamp, rgb = self.eye.frames[request.hand]
+        motion = self.motion.infer(query, stamp, rgb)
+        if motion is None:
+            return response
+        if response is not None:
+            return replace(response, motion=motion)
+        # An exposure can update motion without changing the last grasp command.
+        return PickupResponse(
+            request.execution_id,
+            0,
+            tuple(self.command.xy),
+            self.command.rate,
+            self.command.opening,
+            motion,
+        )
+
+    def _grasp(self, request: PickupRequest) -> PickupResponse | None:
         """Sample the latest depth on the trained 5 Hz observation clock."""
         if request.execution_id != self.execution_id:
             self.reset(request.aperture)

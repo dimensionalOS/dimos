@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from grade import grade
+from motion_trace import MotionTrace, save_references
 import numpy as np
 from numpy.typing import NDArray
 from pickup import Control, PickupCamera, pickup_model
@@ -119,6 +120,7 @@ def _trace(env: PackingRun, output: Path, trial: str) -> None:
     refs = [row.data for row in env.store.streams["reference"]]
     qpos = np.asarray([row["qpos"] for row in poses])
     loads = np.asarray(env.audit._loads)[::10]
+    save_references(output, refs)
     with (output / "reach.jsonl").open("w") as stream:
         for event in events(trial, env.settings.observed_site.frame, refs, qpos, loads):
             print(json.dumps(event), file=stream)
@@ -187,6 +189,8 @@ def run(
             response = model.infer(request)
             if response:
                 guidance.receive(response)
+                if response.decision == 0:
+                    return
                 decisions.append(
                     dict(
                         tick=len(env.audit._phases) // 10,
@@ -203,7 +207,11 @@ def run(
                     )
                 )
 
-        guidance = PickupGuidance(submit)
+        guidance = (
+            MotionTrace(submit, model.motion, lambda: len(env.audit._phases) // 10)
+            if model.motion is not None
+            else PickupGuidance(submit)
+        )
         pilot.motion.guidance = guidance
         started = time.monotonic_ns()
         failure = PackingSubject._trial(
@@ -259,6 +267,8 @@ def run(
         (output / "decisions.json").write_text(json.dumps(decisions) + "\n")
         (output / "audit.json").write_text(json.dumps(physics, indent=2) + "\n")
         (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+        if isinstance(guidance, MotionTrace):
+            guidance.save(output / "continuous.npz", len(audit._phases[::10]))
         if trace:
             _trace(env, output, case)
         return result

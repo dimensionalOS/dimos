@@ -99,6 +99,7 @@ def packing_contract(*, anchor_runtime: Path | None = None) -> bytes:
             for path in (
                 "robot/unitree/g1/carry.py",
                 "robot/unitree/g1/reach.py",
+                "robot/unitree/g1/visual_motion.py",
                 "robot/unitree/g1/packing.py",
                 "robot/unitree/g1/packing_actions.py",
                 "robot/unitree/g1/packing_skills.py",

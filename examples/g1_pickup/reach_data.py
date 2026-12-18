@@ -37,6 +37,9 @@ class ReachPilot(_Pilot):
 
     def reference(self) -> Row:
         row = super().reference()
+        if self.feedback._counts:
+            captured, view = self.feedback._counts[-1]
+            row["inventory"] = (captured, len(view.packed), len(view.loose))
         program = self.program
         if program is not None and program.loading:
             assert self.motion.execution is not None
