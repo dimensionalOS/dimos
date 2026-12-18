@@ -22,7 +22,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal, TypeAlias
 
-from pydantic import AliasChoices, Field, ValidationInfo, field_validator
+from pydantic import AliasChoices, Field
 from pydantic_settings import (
     BaseSettings,
     EnvSettingsSource,
@@ -73,9 +73,7 @@ class GlobalConfig(BaseSettings):
     replay: bool = False
     replay_db: str = "8a19846a0adf5755815fd039492c0255/go2_short"
     record: Literal["", "sqlite", "mcap"] = ""
-    record_engine: Literal["python", "rust"] = Field(default="python", validate_default=True)
     record_topics: str = "*"  # comma-separated globs on the topic slug (/a/b -> a_b)
-    record_encoding_threads: int | None = Field(default=None, ge=1)
     # How every zenoh session this process opens joins the network.
     zenoh_mode: ZenohProcessMode = "peer"
     # Extra locators every session dials, alongside those derived from --robot-ip.
@@ -177,22 +175,6 @@ class GlobalConfig(BaseSettings):
                     normalized.setdefault(domain_env_alias(name) or name, value)
             source.env_vars = normalized
         return (init_settings, env_settings, dotenv_settings, file_secret_settings)
-
-    @field_validator("record_engine")
-    @classmethod
-    def _validate_record_engine(cls, value: str, info: ValidationInfo) -> str:
-        if info.data.get("record") == "mcap" and value != "rust":
-            raise ValueError("MCAP recording requires --record-engine rust")
-        return value
-
-    @field_validator("record_encoding_threads")
-    @classmethod
-    def _validate_record_encoding_threads(
-        cls, value: int | None, info: ValidationInfo
-    ) -> int | None:
-        if value is not None and info.data.get("record_engine") != "rust":
-            raise ValueError("--record-encoding-threads is valid only with --record-engine rust")
-        return value
 
     def update(self, **kwargs: object) -> None:
         """Update config fields in place."""

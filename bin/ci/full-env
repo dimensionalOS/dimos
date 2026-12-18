@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Regularly executed on the runners to sync the golden copy of the repo.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+lfs_auth=()
+if [[ -n "${GH_TOKEN:-}" ]]; then
+  config_count=${GIT_CONFIG_COUNT:-0}
+  lfs_auth=(
+    "GIT_CONFIG_COUNT=$((config_count + 1))"
+    "GIT_CONFIG_KEY_$config_count=http.https://github.com/.extraheader"
+    "GIT_CONFIG_VALUE_$config_count=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+  )
+fi
+unset GH_TOKEN
+
+# Pull the assets that still live in Git LFS (e.g. robot meshes and scenes).
+env "${lfs_auth[@]}" git lfs pull
+unset lfs_auth
+
+# Every group and extra, except:
+# - dds and unitree-dds: cyclonedds has no wheel for Python 3.14 (the tests group
+#   leaves it out there too), and building it needs the CycloneDDS C library;
+# - onnxruntime, which the tests group brings: onnxruntime-gpu (the cuda extra)
+#   ships the same module, and with both installed either can overwrite the
+#   other's files. So nothing may sync after this: a plain `uv run` syncs the
+#   default groups and would put onnxruntime back.
+uv sync --frozen --all-groups --all-extras --no-extra dds --no-extra unitree-dds \
+  --no-install-package onnxruntime
+export UV_NO_SYNC=1
+
+# Dataset prefetch uses .venv/bin/python, so wait until dependency sync.
+bin/fetch-test-data
+
+# Rust and Nix for the native builds, when this host lacks them: rustup in its
+# default home, and Nix as ci.yml installs it (multi-user, dimos's Cachix cache),
+# minus the trusted user: jobs must not add unsigned store paths. Installing Nix
+# needs sudo, which the runners only give the golden copy's refresh.
+if [[ ! -x $HOME/.cargo/bin/cargo ]] && ! command -v cargo >/dev/null; then
+  curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+fi
+if [[ ! -x /nix/var/nix/profiles/default/bin/nix ]] && ! command -v nix >/dev/null; then
+  INPUT_EXTRA_NIX_CONFIG='http-connections = 50
+extra-substituters = https://dimensionalos.cachix.org
+extra-trusted-public-keys = dimensionalos.cachix.org-1:20ynj6TjpoD3qTxkdNoeHtgs2G2pNvgAq1EQYLTHJXI=' \
+  GITHUB_PATH=${GITHUB_PATH:-/dev/null} GITHUB_ENV=${GITHUB_ENV:-/dev/null} \
+  RUNNER_TEMP=${RUNNER_TEMP:-/tmp} bash docker/ros/install-nix.sh
+fi
+
+# Where rustup and a multi-user Nix install put their commands, for the PyO3
+# extensions and the Nix modules.
+for dir in "$HOME/.cargo/bin" /nix/var/nix/profiles/default/bin; do
+  if [[ -d $dir ]]; then PATH="$dir:$PATH"; fi
+done
+export PATH
+# The C++ extension, then the PyO3 extensions, test CLIs and Nix modules if this
+# host has cargo, npm and nix (it warns about each one it skips).
+bin/build-test-natives
+
+# DimSim's frontend, built as on a cold checkout (no dist/, no node_modules/) when
+# misc/DimSim is not the tree it was last built from. `dimsim build` installs
+# node_modules/ only when that is missing, so one from an older package.json would
+# stay in use. bin/dimsim-prepare also installs DimSim's Chromium.
+tree=$(git rev-parse HEAD:misc/DimSim)
+if [[ "$(cat misc/DimSim/dist/.source-tree 2>/dev/null)" != "$tree" ]]; then
+  rm -rf misc/DimSim/dist misc/DimSim/node_modules
+  bin/dimsim-prepare
+  echo "$tree" > misc/DimSim/dist/.source-tree
+fi
+
+# The web SDK and cockpit, which the relay bridge would otherwise build inside
+# the first test that starts it. They are rebuilt only when their inputs change.
+uv run python - <<'EOF'
+from dimos.web.relay_bridge import relay_process
+from dimos.web.relay_bridge.locate import find_web_dir
+
+web = find_web_dir()
+relay_process.ensure_web_dist(web)
+if not relay_process._dists_fresh(web, relay_process._input_stamp(web)):
+    raise SystemExit("The web SDK and cockpit did not build: see the log above.")
+EOF
+
+# The browsers of the web_browser tests. Their system libraries are the host's.
+uv run playwright install chromium firefox

@@ -1,6 +1,6 @@
 # macOS installation
 
-Use the official installer on macOS 15 or newer:
+Install dimOS on Apple Silicon with macOS 15 or newer. The installer defaults to Python 3.12 for the library and 3.14 for a source checkout.
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
@@ -10,13 +10,25 @@ Python 3.14 needs Drake 1.47 or newer, which only ships Apple Silicon wheels for
 
 The installer sets up Homebrew dependencies, uv, Python, and dimOS. Choose **library** for the published package or **dev** for a source checkout. Follow the printed activation command when it finishes.
 
-Apple Silicon is the target macOS configuration. macOS CI is paused because runner capacity is exhausted; the current installer needs local validation. Package and hardware support can differ from Linux.
+Package and hardware support can differ from Linux. Check the [system requirements](/docs/requirements.md) before choosing a robot.
 
 See [installer options](/docs/installation/index.md).
 
+## First run without a robot
+
+Choose the `unitree` extra during installation. After activating your environment, run the Go2 navigation stack on recorded data:
+
+```sh skip
+dimos --replay run unitree-go2
+```
+
+You do not need a robot, GPU or ROS 2 installation. See [Run your first replay](/docs/quickstart.md#run-your-first-replay) for what to expect.
+
+To run the same stack on a simulated Go2 in MuJoCo, use `dimos --simulation run unitree-go2` with the `sim` extra. See [Simulation](/docs/quickstart.md#simulation-mujoco).
+
 ## Transport note for macOS
 
-LCM over UDP can be unreliable on macOS for large or high-rate replay workloads. dimOS defaults the global stream transport to **Zenoh** everywhere, so you never need `--transport=zenoh`. Use `--transport=lcm` if you need to force the legacy multicast path.
+LCM over UDP can be unreliable on macOS for large or high-rate replay workloads. The default transport is **Zenoh**. Use `--transport=lcm` if you need to force the legacy multicast path.
 
 See the [Zenoh transport guide](/docs/usage/transports/index.md#zenoh) for what the localhost-pinned default reaches and how to point it at a robot or the LAN.
 
@@ -37,7 +49,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ### Library environment
 
-<!-- TODO: Increase to 3.14 after release, together with LIBRARY_PYTHON in scripts/install.sh. -->
+Use the newest Python that the latest release supports ("Requires: Python" on [PyPI](https://pypi.org/project/dimos/)); for 0.0.16 that is 3.12. The installer picks it the same way.
 
 ```sh skip
 mkdir dimos-app && cd dimos-app

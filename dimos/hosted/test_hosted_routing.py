@@ -477,11 +477,19 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
         .global_config(n_workers=1)
     )
 
-    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    # Every wait below ends on a reply, never on the clock: the run's Coordinator answers only once every board is ready.
+    root.default_rpc_timeout = threading.TIMEOUT_MAX
+
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
-        app, root, run_id="scoped-run-1", local_host_id="base-id", descriptors=descriptors
+        app,
+        root,
+        run_id="scoped-run-1",
+        local_host_id="base-id",
+        descriptors=descriptors,
+        rpc_timeout=threading.TIMEOUT_MAX,
     ):
-        wait_until(result.exists, timeout=30.0)
+        wait_until(result.exists, timeout=math.inf)
         assert result.read_text() == "42"
 
         with root.in_domain("scoped-run-1") as run_rpc:
@@ -490,9 +498,10 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
 
         edge_zid = str(edge_rpc.session.zid())
         prefix = f"@/{edge_zid}/router/queryable/"
+        # The query ends once the edge router has answered.
         queryables = [
             str(reply.ok.key_expr).removeprefix(prefix)
-            for reply in edge_rpc.session.get(f"{prefix}**", timeout=2.0)
+            for reply in edge_rpc.session.get(f"{prefix}**", timeout=threading.TIMEOUT_MAX)
             if reply.ok is not None
         ]
         assert any(

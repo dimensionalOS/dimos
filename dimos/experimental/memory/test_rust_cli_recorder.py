@@ -12,368 +12,310 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from io import BytesIO
+from collections.abc import Callable, Iterator
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
-import threading
-from types import SimpleNamespace
-from typing import Any
+import sys
 
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.core.global_config import global_config
-from dimos.core.transport import LCMTransport, ZenohTransport
+from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.module import Module
+from dimos.core.run_registry import RunEntry
+from dimos.core.stream import Out
 from dimos.experimental.memory import rust_cli_recorder
-from dimos.experimental.memory.rust_cli_recorder import RustRecordingPlan, RustRecordingSession
-from dimos.experimental.memory.rust_recorder import RustStreamSpec
-from dimos.memory.store.sqlite import SqliteStore
-from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.msgs.sensor_msgs.Image import Image
-from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic
+from dimos.experimental.memory.rust_cli_recorder import (
+    RecorderConfig,
+    RecorderEntry,
+    RecorderStartError,
+    RunZenoh,
+    check_mcap_recording,
+    recorded_stream_names,
+    recorder_state,
+    run_recorders,
+    save_run_zenoh,
+    start_recorder,
+    stop_recorder,
+)
+from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
+
+_SESSION = ZenohConfig(mode="client", connect=["tcp/127.0.0.1:7448"]).to_wire()
+
+# Stands in for the binary: it keeps its lock, state and ready line as the real one does, and the config it was sent.
+_FAKE_RECORDER = f"""#!{sys.executable}
+import fcntl, json, os, signal, sys
+from pathlib import Path
+
+here = Path(sys.argv[0]).parent
+config = json.loads(sys.stdin.readline())
+(here / "config.json").write_text(json.dumps(config))
+(here / "run_id").write_text(os.environ.get("DIMOS_RUN_ID", "unset"))
+(here / "rust_log").write_text(os.environ.get("RUST_LOG", ""))
+lock = open(config["lock"], "w")
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+def state(value):
+    Path(config["state"] + ".new").write_text(value)
+    os.replace(config["state"] + ".new", config["state"])
+
+def finish(*_):
+    state("finishing")
+    state("finished")
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, finish)
+state("recording")
+print("a line on stderr", file=sys.stderr, flush=True)
+print("ready", flush=True)
+while True:
+    signal.pause()
+"""
 
 
-def _lcm(channel: str, payload_type: type[Any] = PoseStamped) -> LCMTransport[Any]:
-    return LCMTransport(channel, payload_type)
+@pytest.fixture
+def fake_recorder(tmp_path: Path, mocker: MockerFixture) -> Path:
+    """Makes ``start_recorder`` run a script in place of the binary. Returns the script's folder."""
+    executable = tmp_path / "bin" / "dimos-transport-recorder"
+    executable.parent.mkdir()
+    executable.write_text(_FAKE_RECORDER)
+    executable.chmod(0o755)
+    mocker.patch.object(rust_cli_recorder, "prepare_rust_recorder", return_value=executable)
+    return executable.parent
 
 
-def _zenoh(channel: str, payload_type: type[Any] = PoseStamped) -> ZenohTransport[Any]:
-    return ZenohTransport(ZenohTopic(channel, payload_type))
+@pytest.fixture
+def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunEntry:
+    """A run on zenoh that is this process."""
+    monkeypatch.setattr(rust_cli_recorder, "RECORDINGS_DIR", tmp_path / "recordings")
+    entry = RunEntry(
+        run_id="run-1",
+        pid=os.getpid(),
+        blueprint="go2",
+        started_at="2026-01-01T00:00:00+00:00",
+        log_dir=str(tmp_path / "logs"),
+    )
+    save_run_zenoh(entry, RunZenoh("dimos-domains/run-1/", _SESSION))
+    return entry
 
 
-@pytest.fixture(autouse=True)
-def recording_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(global_config, "record", "sqlite")
-    monkeypatch.setattr(global_config, "record_engine", "rust")
-    monkeypatch.setattr(global_config, "record_topics", "*")
-    monkeypatch.setattr(global_config, "record_encoding_threads", None)
-    monkeypatch.setattr(global_config, "replay", False)
+@pytest.fixture
+def start(run: RunEntry, fake_recorder: Path) -> Iterator[Callable[[], RecorderEntry]]:
+    """Starts a recorder of the run. Whatever it started is killed afterwards."""
+    started: list[RecorderEntry] = []
+
+    def start() -> RecorderEntry:
+        started.append(start_recorder(run, file_name="memory.mcap", topics="odom, /front_*"))
+        return started[-1]
+
+    yield start
+    for recorder in started:
+        stop_recorder(recorder, force=True)
+
+
+def test_starts_a_recorder_and_stops_it(
+    tmp_path: Path,
+    run: RunEntry,
+    fake_recorder: Path,
+    start: Callable[[], RecorderEntry],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DIMOS_RUN_ID", "run-1")
+    monkeypatch.delenv("RUST_LOG", raising=False)
+
+    recorder = start()
+
+    assert recorder_state(recorder) == "recording"
+    # Another process finds it in the run's log folder.
+    assert run_recorders(run) == [recorder]
+    config = json.loads((fake_recorder / "config.json").read_text())
+    log = tmp_path / "logs" / "recorder-memory.log"
+    assert config == {
+        "key_prefix": "dimos-domains/run-1/",
+        "topics": ["odom", "front_*"],
+        "output": str(tmp_path / "recordings" / "run-1" / "memory.mcap"),
+        "log": str(log),
+        "state": str(log.with_suffix(".state")),
+        "lock": str(log.with_suffix(".lock")),
+        "watch_pid": os.getpid(),
+        "session": _SESSION,
+        **RecorderConfig().model_dump(exclude={"log_level"}),
+    }
+    # The sweep of a run's leftover processes finds them by this variable.
+    assert (fake_recorder / "run_id").read_text() == "unset"
+    assert (fake_recorder / "rust_log").read_text() == f"info,{ZENOH_LOG_DIRECTIVES}"
+
+    assert stop_recorder(recorder)
+    assert recorder_state(recorder) == "finished"
+    assert "a line on stderr" in log.read_text()
+
+
+def test_a_pid_that_went_to_another_process_is_never_signaled(tmp_path: Path) -> None:
+    stranger = subprocess.Popen(["cat"], stdin=subprocess.PIPE)
+    try:
+        recorder = RecorderEntry(stranger.pid, "memory.mcap", str(tmp_path / "recorder.log"))
+
+        assert recorder_state(recorder) == "dead"
+        assert not stop_recorder(recorder, force=True)
+        assert stranger.poll() is None
+    finally:
+        stranger.kill()
+        stranger.wait()
+
+
+def test_force_stop_leaves_the_file_unfinished(start: Callable[[], RecorderEntry]) -> None:
+    recorder = start()
+
+    assert not stop_recorder(recorder, force=True)
+    assert recorder_state(recorder) == "dead"
+
+
+def test_start_fails_when_the_recorder_exits_before_it_is_ready(
+    fake_recorder: Path, start: Callable[[], RecorderEntry]
+) -> None:
+    (fake_recorder / "dimos-transport-recorder").write_text("#!/bin/sh\nread -r config\nexit 3\n")
+
+    with pytest.raises(RecorderStartError, match="exited with status 3"):
+        start()
+
+
+def test_start_needs_a_run_on_zenoh(
+    run: RunEntry, fake_recorder: Path, start: Callable[[], RecorderEntry]
+) -> None:
+    (Path(run.log_dir) / "zenoh.json").unlink()
+
+    with pytest.raises(RecorderStartError, match="is not on zenoh"):
+        start()
+
+
+def test_an_interrupted_start_leaves_no_recorder_running(
+    start: Callable[[], RecorderEntry], mocker: MockerFixture
+) -> None:
+    launched = mocker.spy(subprocess, "Popen")
+    # Ctrl-C once the recorder is launched, as its config is sent.
+    mocker.patch.object(rust_cli_recorder.json, "dumps", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        start()
+
+    assert launched.spy_return.returncode == -signal.SIGKILL
+
+
+def test_a_start_interrupted_as_it_publishes_its_entry_leaves_no_recorder(
+    tmp_path: Path, start: Callable[[], RecorderEntry], mocker: MockerFixture
+) -> None:
+    launched = mocker.spy(subprocess, "Popen")
+    mocker.patch.object(Path, "replace", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        start()
+
+    assert launched.spy_return.returncode == -signal.SIGKILL
+    assert not list(tmp_path.rglob("recorder-*.tmp"))
+
+
+def test_start_never_overwrites_a_recording(
+    tmp_path: Path, fake_recorder: Path, start: Callable[[], RecorderEntry]
+) -> None:
+    path = tmp_path / "recordings" / "run-1" / "memory.mcap"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"an earlier recording")
+
+    with pytest.raises(RecorderStartError, match="never overwritten"):
+        start()
+    assert path.read_bytes() == b"an earlier recording"
+    assert not (fake_recorder / "config.json").exists()
+
+
+def test_start_takes_no_other_recorder_s_log(
+    tmp_path: Path, fake_recorder: Path, start: Callable[[], RecorderEntry]
+) -> None:
+    log = tmp_path / "logs" / "recorder-memory.log"
+    log.write_text("another recorder's line")
+
+    with pytest.raises(RecorderStartError, match="another recorder's log"):
+        start()
+    assert not (fake_recorder / "config.json").exists()
+
+
+def test_mcap_is_recorded_only_over_zenoh() -> None:
+    check_mcap_recording(GlobalConfig(record="mcap", transport="zenoh"))
+    with pytest.raises(ValueError, match="records zenoh, not lcm"):
+        check_mcap_recording(GlobalConfig(record="mcap", transport="lcm"))
+
+
+class _Odometry:
+    pass
+
+
+class _Odom(Module):
+    odom: Out[_Odometry]
+
+
+def test_a_namespaced_stream_is_named_as_the_recorder_names_it() -> None:
+    blueprint = _Odom.blueprint().namespace("robot0")
+    assert recorded_stream_names(blueprint) == {"robot0_odom"}
+
+
+def test_prepare_reuses_the_built_recorder(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(global_config, "build_native", False)
-    monkeypatch.setattr(rust_cli_recorder, "recording_dir", lambda: tmp_path)
-
-
-def test_plan_uses_actual_lcm_channels_and_memory_codecs(tmp_path: Path) -> None:
-    odom = _lcm("/wire/odom")
-    camera = _lcm("/wire/camera", Image)
-    plan = rust_cli_recorder.make_plan(
-        {
-            ("odom", PoseStamped): odom,
-            ("color_image", Image): camera,
-        }
+    executable = (
+        tmp_path
+        / "dimos/experimental/memory/transport_recorder/result/bin/dimos-transport-recorder"
     )
-
-    assert plan.backend == "lcm"
-    assert plan.topics == {"stream_0": odom.channel, "stream_1": camera.channel}
-    assert [(stream.name, stream.codec) for stream in plan.streams] == [
-        ("odom", "lcm"),
-        ("color_image", "jpeg"),
-    ]
-    assert plan.path == tmp_path / "memory.db"
-
-
-def test_plan_uses_mcap_artifact_for_zenoh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(global_config, "record", "mcap")
-
-    plan = rust_cli_recorder.make_plan({("odom", PoseStamped): _zenoh("dimos/odom/PoseStamped")})
-
-    assert plan.backend == "zenoh"
-    assert plan.path == tmp_path / "memory.mcap"
-
-
-def test_plan_rejects_unsupported_transport_before_creating_artifact(
-    tmp_path: Path,
-) -> None:
-    with pytest.raises(ValueError, match=r"unsupported selections: odom \(SimpleNamespace\)"):
-        rust_cli_recorder.make_plan({("odom", PoseStamped): SimpleNamespace(channel="/wire/odom")})
-
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_plan_skips_non_lcm_payload_and_requires_one_recordable_stream() -> None:
-    with pytest.raises(ValueError, match="selected no Rust-recordable streams"):
-        rust_cli_recorder.make_plan({("values", dict): _lcm("/values")})
-
-
-def test_plan_rejects_mixed_transport_sessions() -> None:
-    with pytest.raises(ValueError, match="mixed LCM and Zenoh"):
-        rust_cli_recorder.make_plan(
-            {
-                ("odom", PoseStamped): _lcm("/odom"),
-                ("camera", Image): _zenoh("dimos/camera/Image"),
-            }
-        )
-
-
-def test_sqlite_artifact_registration_matches_the_native_plan(tmp_path: Path) -> None:
-    plan = rust_cli_recorder.make_plan(
-        {("odom", PoseStamped): _lcm("/odom"), ("camera", Image): _lcm("/camera")}
-    )
-
-    rust_cli_recorder._prepare_artifact(plan)
-
-    with SqliteStore(path=str(tmp_path / "memory.db"), must_exist=True) as store:
-        assert store.list_streams() == ["camera", "odom"]
-
-
-class _CapturedInput:
-    def __init__(self) -> None:
-        self.data = bytearray()
-        self.closed = False
-
-    def write(self, data: bytes) -> int:
-        self.data.extend(data)
-        return len(data)
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class _FakeProcess:
-    def __init__(
-        self,
-        stdout: bytes = b'{"fields":{"message":"memory recorder ready"},"level":"INFO"}\n',
-        *,
-        returncode: int | None = None,
-        ignore_term: bool = False,
-    ) -> None:
-        self.stdin = _CapturedInput()
-        self.stdout = BytesIO(stdout)
-        self.stderr = BytesIO()
-        self.pid = 1234
-        self.returncode = returncode
-        self.ignore_term = ignore_term
-        self.signals: list[int] = []
-        self.killed = False
-        self._exited = threading.Event()
-        if returncode is not None:
-            self._exited.set()
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        if timeout is None:
-            self._exited.wait()
-        elif not self._exited.wait(timeout):
-            raise subprocess.TimeoutExpired("rust-recorder", timeout)
-        assert self.returncode is not None
-        return self.returncode
-
-    def send_signal(self, signum: int) -> None:
-        self.signals.append(signum)
-        if not self.ignore_term:
-            self.exit(0)
-
-    def kill(self) -> None:
-        self.killed = True
-        self.exit(-signal.SIGKILL)
-
-    def exit(self, returncode: int) -> None:
-        self.returncode = returncode
-        self._exited.set()
-
-
-def _plan(tmp_path: Path) -> RustRecordingPlan:
-    return RustRecordingPlan(
-        backend="lcm",
-        topics={"stream_0": "/odom"},
-        streams=[
-            RustStreamSpec(
-                port="stream_0",
-                name="odom",
-                payload_type="dimos.msgs.geometry_msgs.PoseStamped.PoseStamped",
-                codec="lcm",
-            )
-        ],
-        payload_types={"odom": PoseStamped},
-        path=tmp_path / "memory.db",
-    )
-
-
-def _start_fake_session(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    process: _FakeProcess,
-) -> RustRecordingSession:
-    monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
-    monkeypatch.setattr(
-        "dimos.experimental.memory.rust_cli_recorder.subprocess.Popen",
-        lambda *args, **kwargs: process,
-    )
-    session = RustRecordingSession(_plan(tmp_path))
-    session.start()
-    return session
-
-
-@pytest.mark.parametrize("encoding_threads", [None, 8])
-def test_launch_config_uses_default_or_configured_threads(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    encoding_threads: int | None,
-) -> None:
-    monkeypatch.setattr(global_config, "record_encoding_threads", encoding_threads)
-    process = _FakeProcess()
-    session = _start_fake_session(tmp_path, monkeypatch, process)
-
-    launch = json.loads(process.stdin.data)
-    assert launch["config"]["encoding_threads"] == (encoding_threads or 4)
-    assert launch["topics"] == {"stream_0": "/odom"}
-    assert process.stdin.closed
-    session.stop()
-    assert process.signals == [signal.SIGTERM]
-
-
-def test_process_exit_before_ready_fails_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    process = _FakeProcess(stdout=b"", returncode=3)
-    monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
-    monkeypatch.setattr(
-        "dimos.experimental.memory.rust_cli_recorder.subprocess.Popen",
-        lambda *args, **kwargs: process,
-    )
-
-    with pytest.raises(RuntimeError, match="startup failed: process exited with status 3"):
-        RustRecordingSession(_plan(tmp_path)).start()
-
-
-def test_readiness_timeout_fails_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    process = _FakeProcess(stdout=b"")
-    monkeypatch.setattr(rust_cli_recorder, "_READY_TIMEOUT", 0.01)
-    monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
-    monkeypatch.setattr(
-        "dimos.experimental.memory.rust_cli_recorder.subprocess.Popen",
-        lambda *args, **kwargs: process,
-    )
-
-    with pytest.raises(RuntimeError, match="did not report ready"):
-        RustRecordingSession(_plan(tmp_path)).start()
-
-    assert process.signals == [signal.SIGTERM]
-
-
-def test_unexpected_runtime_exit_is_logged_without_raising(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
-) -> None:
-    process = _FakeProcess()
-    error = mocker.patch.object(rust_cli_recorder.logger, "error")
-    session = _start_fake_session(tmp_path, monkeypatch, process)
-
-    process.exit(9)
-    session._threads[-1].join(timeout=1)
-    session.stop()
-
-    error.assert_called_once_with("Experimental Rust recorder exited", status=9)
-
-
-def test_stop_kills_process_that_does_not_flush(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    process = _FakeProcess(ignore_term=True)
-    monkeypatch.setattr(rust_cli_recorder, "DEFAULT_THREAD_JOIN_TIMEOUT", 0.01)
-    session = _start_fake_session(tmp_path, monkeypatch, process)
-
-    session.stop()
-
-    assert process.signals == [signal.SIGTERM]
-    assert process.killed
-
-
-def test_custom_lcm_url_reaches_recorder_child(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("LCM_DEFAULT_URL", "udpm://239.255.76.68:7667?ttl=0")
-    url = "udpm://239.255.76.69:7667?ttl=0"
-    transport = LCMTransport("/odom", PoseStamped, url=url)
-    process = _FakeProcess()
-    mocker.patch.object(
-        rust_cli_recorder, "prepare_rust_recorder", return_value=tmp_path / "recorder"
-    )
-    popen = mocker.patch.object(rust_cli_recorder.subprocess, "Popen", return_value=process)
-    session = RustRecordingSession(rust_cli_recorder.make_plan({("odom", PoseStamped): transport}))
-    try:
-        session.start()
-        assert popen.call_args.kwargs["env"]["LCM_DEFAULT_URL"] == url
-        assert "cwd" not in popen.call_args.kwargs
-    finally:
-        session.stop()
-        transport.stop()
-
-
-def test_conflicting_lcm_urls_are_rejected():
-    first = LCMTransport("/first", PoseStamped, url="udpm://239.255.76.68:7667?ttl=0")
-    second = LCMTransport("/second", PoseStamped, url="udpm://239.255.76.69:7667?ttl=0")
-    try:
-        with pytest.raises(ValueError, match="conflicting LCM URLs"):
-            rust_cli_recorder.make_plan(
-                {("first", PoseStamped): first, ("second", PoseStamped): second}
-            )
-    finally:
-        first.stop()
-        second.stop()
-
-
-def test_external_lcm_connection_is_rejected():
-    transport = _lcm("/odom")
-    transport.lcm.config.lcm = transport.lcm.l
-    try:
-        with pytest.raises(ValueError, match="external LCM connection"):
-            rust_cli_recorder.make_plan({("odom", PoseStamped): transport})
-    finally:
-        transport.stop()
-
-
-def test_preparation_failure_does_not_create_artifact(tmp_path, mocker):
-    mocker.patch.object(
-        rust_cli_recorder, "prepare_rust_recorder", side_effect=RuntimeError("build failed")
-    )
-    with pytest.raises(RuntimeError, match="build failed"):
-        RustRecordingSession(_plan(tmp_path)).start()
-    assert not (tmp_path / "memory.db").exists()
-
-
-def test_prepare_reuses_executable_in_matching_source_cache(tmp_path, mocker):
-    executable = tmp_path / "dimos/experimental/memory/rust/result/bin/dimos-memory-recorder"
     executable.parent.mkdir(parents=True)
     executable.touch()
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
-    build = mocker.patch.object(rust_cli_recorder.subprocess, "Popen")
+    build = mocker.patch.object(subprocess, "Popen")
     assert rust_cli_recorder.prepare_rust_recorder() == executable
     build.assert_not_called()
 
 
-def test_prepare_uses_the_prebuilt_recorder_and_never_builds(tmp_path, mocker, monkeypatch):
+def test_prepare_uses_the_prebuilt_recorder_and_never_builds(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
     monkeypatch.setattr(global_config, "build_native", True)
     mocker.patch(
         "dimos.core.native_module.get_project_root", side_effect=AssertionError("checkout")
     )
-    build = mocker.patch.object(rust_cli_recorder.subprocess, "Popen")
-    with pytest.raises(FileNotFoundError, match="'dimos-memory-recorder' has no prebuilt binary"):
+    build = mocker.patch.object(subprocess, "Popen")
+    with pytest.raises(
+        FileNotFoundError, match="'dimos-transport-recorder' has no prebuilt binary"
+    ):
         rust_cli_recorder.prepare_rust_recorder()
-    executable = tmp_path / "dimos-memory-recorder/bin/dimos-memory-recorder"
+    executable = tmp_path / "dimos-transport-recorder/bin/dimos-transport-recorder"
     executable.parent.mkdir(parents=True)
     executable.touch()
     assert rust_cli_recorder.prepare_rust_recorder() == executable
     build.assert_not_called()
 
 
-def test_prepare_builds_in_matching_source_cache(tmp_path, mocker):
-    executable = tmp_path / "dimos/experimental/memory/rust/result/bin/dimos-memory-recorder"
+def test_prepare_builds_a_missing_recorder(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(global_config, "build_native", False)
+    source = tmp_path / "dimos/experimental/memory/transport_recorder"
+    executable = source / "result/bin/dimos-transport-recorder"
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     process = mocker.Mock()
     process.stdout = []
     process.returncode = 0
     process.wait.return_value = 0
 
-    def build(*args, **kwargs):
+    def build(*args: object, **kwargs: object) -> object:
         executable.parent.mkdir(parents=True)
         executable.touch()
         return process
 
-    popen = mocker.patch.object(rust_cli_recorder.subprocess, "Popen", side_effect=build)
+    popen = mocker.patch.object(subprocess, "Popen", side_effect=build)
     assert rust_cli_recorder.prepare_rust_recorder() == executable
-    assert popen.call_args.kwargs["cwd"] == str(tmp_path / "dimos/experimental/memory/rust")
-    assert (
-        popen.call_args.args[0] == "nix build -L -f ../../../../native/rust dimos-memory-recorder"
+    assert popen.call_args.kwargs["cwd"] == str(source)
+    assert popen.call_args.args[0] == (
+        "nix build -L -f ../../../../native/rust dimos-transport-recorder"
     )

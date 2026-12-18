@@ -1,5 +1,11 @@
 # Spatial Memory
 
+Use `dimos.memory` to search recorded camera frames by text and plot the matches on a map. Each point marks where the camera was, not where the object is now.
+
+## Open the recording
+
+Use the `perception` extra included in `base`. The first run downloads the Go2 recording and CLIP weights if needed. With [dimOS 0.0.16.post1](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/docs/capabilities/memory/index.md), omit the hash prefixes in both `get_data` calls.
+
 <details>
 <summary>Python</summary>
 
@@ -7,19 +13,20 @@
 import pickle
 from dimos.mapping.pointclouds.occupancy import general_occupancy, simple_occupancy, height_cost_occupancy
 from dimos.mapping.occupancy.inflation import simple_inflate
-from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.vis.color import Color
 from dimos.memory.transform import downsample, throttle, speed, smooth
 from dimos.memory.vis.space.space import Space
-from dimos.utils.data import get_data
 from dimos.memory.vis.space.elements import Point
 ```
 
 </details>
 
-we init our recording, investigate available streams
+Open `go2_bigoffice.db` with [SqliteStore](/dimos/memory/store/sqlite.py) and check which streams it contains.
 
 ```python title="Python" session=mem
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.utils.data import get_data
+
 store = SqliteStore(path=get_data("e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice.db"))
 
 for name, stream in store.streams.items():
@@ -33,7 +40,22 @@ Stream("lidar"): 2251 items, 2025-12-26 11:09:08 to 2025-12-26 11:14:00 (292.3s,
 Stream("odom"): 5465 items, 2025-12-26 11:09:08 to 2025-12-26 11:14:00 (292.5s, 18.68 Hz, 458.97 KiB)
 ```
 
-Any stream is drawable
+## Search recorded images by text
+
+The sample includes CLIP image embeddings. [Stream.search](/dimos/memory/stream.py) ranks frames by similarity to the query, not by time.
+
+```python title="Python" session=mem output=none
+from dimos.models.embedding.clip import CLIPModel
+
+clip = CLIPModel()
+search_vector = clip.embed_text("shop")
+for match in store.streams.color_image_embedded.search(search_vector, k=5):
+    print(match.ts, match.pose, match.similarity)
+```
+
+Check `match.data` to verify each image and `match.ts` for the time. Without [recorded poses](/docs/usage/recording.md#spatial-queries), `match.pose` is `None`.
+
+## Plot the camera stream
 
 ```python title="Python" session=mem output=none
 global_map = pickle.loads(get_data("68adb344ae040c3f94d61dd058beb39c/unitree_go2_bigoffice_map.pickle").read_bytes())
@@ -89,46 +111,28 @@ drawing.to_svg("assets/brightness.svg")
 
 ![output](assets/brightness.svg)
 
-So knowing above, we can create embeddings for the full stream,
+## Create image embeddings
 
-```python title="Python" session=mem skip
-from dimos.models.embedding.clip import CLIPModel
-from dimos.msgs.sensor_msgs.Image import Image
-from dimos.memory.transform import QualityWindow
-from dimos.memory.embed import EmbedImages
-
-embedded = store.stream("color_image_embedded", Image)
-clip = CLIPModel()
-
-# Downsample to 2Hz, filter dark images, then embed
-pipeline = (
-    store.streams.color_image.filter(lambda obs: obs.data.brightness > 0.1)
-    .transform(QualityWindow(lambda img: img.sharpness, window=0.5))
-    .transform(EmbedImages(clip))
-    .save(embedded)
-)
-
-print(pipeline)
-
-```
-
-this pipeline is ready to execute by lazy, we can execute it by iterating, or calling .drain()
-
-```python skip
-for obs in pipeline:
-    print(f"  [{count}] ts={obs.ts:.2f} pose={obs.pose}")
-```
-
-let's query it!
+The sample is read-only. To embed a few frames yourself, save the results in a separate `MemoryStore`:
 
 ```python title="Python" session=mem output=none
-from dimos.models.embedding.clip import CLIPModel
+from dimos.memory.embed import EmbedImages
+from dimos.memory.store.memory import MemoryStore
+from dimos.msgs.sensor_msgs.Image import Image
 
+scratch = MemoryStore()
+embedded = scratch.stream("color_image_embedded", Image)
+store.streams.color_image.limit(4).transform(EmbedImages(clip)).save(embedded).drain()
+```
+
+## Map the search results
+
+Plot the matches from the original recording on the full map.
+
+```python title="Python" session=mem output=none
 drawing = Space()
 drawing.add(global_map)
 
-clip = CLIPModel()
-search_vector = clip.embed_text("shop")
 drawing.add(store.streams.color_image_embedded.search(search_vector))
 
 drawing.to_svg("assets/embedding.svg")
@@ -136,17 +140,16 @@ drawing.to_svg("assets/embedding.svg")
 
 ![output](assets/embedding.svg)
 
-We don't really have to deal with the whole global map actually, let's get top 10 embeddings, and render only lidar around those.
+To focus on the top 30 matches, draw only the LiDAR scans near their timestamps.
 
 ```python title="Python" session=mem output=none
-from dimos.models.embedding.clip import CLIPModel
 from dimos.mapping.voxels.module import VoxelMapTransformer
 drawing = Space()
 
 # this is defined here, but not executed
 matches = store.streams.color_image_embedded.search(search_vector, k=30)
 
-print(matches) # Stream("color_image_embedded") | vector_search(k=50)
+print(matches)
 
 # here we execute it once, and feed it into a global mapper, then draw the map
 drawing.add(
@@ -201,10 +204,12 @@ def plot_mosaic(frames, path, cols=5):
 
 </details>
 
-let's view those images
+View the matching frames:
 
 ```python title="Python" session=mem
 plot_mosaic(matches.map(lambda obs: obs.data).to_list(), "assets/grid.png")
 ```
 
 ![output](assets/grid.png)
+
+For live cameras, [`SemanticSearch`](/dimos/memory/semantic_search.py) indexes incoming frames. To ask about the current view instead, see [Visual questions on a Unitree Go2](/docs/capabilities/agents/vision.md).
