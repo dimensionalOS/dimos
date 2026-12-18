@@ -22,6 +22,19 @@ import sys
 # to <root>/dimos. Only these two exact places are tried: a search upward would take a
 # virtual environment inside somebody else's repository for a checkout.
 _package_dir = Path(__file__).parent
+
+# dimos 0.0.x was one package, and it installed the files that the dimos-* packages install
+# now. pip puts both into one environment and reports nothing.
+_old_dimos = sorted(_package_dir.parent.glob("dimos-0.0.*.dist-info"))
+if _old_dimos:
+    raise ImportError(
+        f"{_old_dimos[0].name.removesuffix('.dist-info')} is installed next to dimos-core, in "
+        f"{_package_dir.parent}. It holds the same files as the dimos-* packages, so the two "
+        "cannot share an environment. Use a new virtual environment. Or repair this one: "
+        "`pip uninstall dimos`, then `pip install --force-reinstall --no-deps` with every "
+        "dimos-* package that `pip list` shows, because the uninstall deletes their files "
+        "too. See https://docs.dimensional.org/installation/packages/"
+    )
 _in_repository = _package_dir.parts[-4:-1] == ("packages", "dimos-core", "python")
 DIMOS_PROJECT_ROOT = _package_dir.parents[3] if _in_repository else _package_dir.parent
 IS_CHECKOUT = (DIMOS_PROJECT_ROOT / ".git").exists()
