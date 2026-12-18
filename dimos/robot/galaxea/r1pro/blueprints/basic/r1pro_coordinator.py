@@ -21,7 +21,7 @@ coordinator's per-robot ports — no transport adapters in between.
 ``base_link`` is placed by Point-LIO, not wheel odometry.
 
 Usage:
-    dimos run r1pro-coordinator
+    dimos run r1pro
 """
 
 from __future__ import annotations
@@ -361,7 +361,7 @@ def r1pro_lidar_odometry() -> MetaBlueprint:
 
 
 # n_workers keeps the 100 Hz coordinator tick loop out of the interpreter running the connection's sensor threads.
-r1pro_coordinator = (
+_r1pro_coordinator = (
     autoconnect(
         r1pro_visualization(),
         # Off, so base_link has exactly one parent: Point-LIO's, through the mount.

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Plans and executes moves of the R1 Pro's planar base in r1pro-planar-preview.
+"""Plans and executes moves of the R1 Pro's planar base in the r1pro blueprint's planar-preview mode.
 
     dimos bundle-exec python3 r1pro_base.py
 

@@ -59,7 +59,7 @@ _r1pro = ConnectionConfig(
 )
 _vx_limit, _vy_limit, _wz_limit = R1PRO_PLANAR_BASE.velocity_limits
 
-r1pro_planar_preview = autoconnect(
+_r1pro_planar_preview = autoconnect(
     planner(
         model=make_r1pro_planar_model_config(),
         visualization={"backend": "viser"},
