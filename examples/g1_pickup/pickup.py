@@ -25,7 +25,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
-from typing import Any
+from typing import Any, cast
 
 from bundle import resolve
 from grade import score
@@ -33,17 +33,19 @@ import numpy as np
 import onnxruntime as ort
 from scipy.spatial.transform import Rotation
 from servo import Reach
+from wrist_render import WristView, wrist_camera
 
 from dimos.evals.agents.g1_packing import PackingSubject, _Pilot, _Sensors
-from dimos.evals.environments.g1_packing import PackingEnvironment
-from dimos.robot.unitree.g1.packing import PackingProgram
+from dimos.evals.environments.g1_packing import PackingEnvironment, PackingRun
+from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE
+from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram
 from dimos.robot.unitree.g1.packing_control import PickupGuidance
 from dimos.robot.unitree.g1.pickup_observation import STRIDE, Float, Head, Tensor, observe
 from dimos.robot.unitree.g1.pickup_policy import PickupPolicy, PickupRequest
 
 
 def load(path: Path) -> ort.InferenceSession:
-    options = ort.SessionOptions()
+    options = cast("Any", ort).SessionOptions()
     options.intra_op_num_threads = 1
     return ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
 
@@ -97,6 +99,23 @@ class PickupCamera(_Sensors):
     perturb_tick: int | None = None
     started: int | None = None
 
+    def __init__(
+        self,
+        stack: ExitStack,
+        env: PackingRun,
+        feedback: PackingFeedback,
+        *,
+        wrist: bool = False,
+        record_wrist: bool = False,
+    ) -> None:
+        # Filament packs all configured views into an atlas. Changing its size
+        # changes head-depth rounding. Render the same pair for both policies.
+        self.cameras = tuple(wrist_camera(env, side) for side in ("left", "right"))
+        self.use_wrist = wrist
+        self.wrist = WristView(env, self.cameras[0]) if record_wrist else None
+        self.wrist_rows: list[dict[str, Any]] = []
+        super().__init__(stack, env, feedback, extra_cameras=self.cameras)
+
     def publish(self, io: Any, frame: Any, tick: int, program: PackingProgram | None) -> Any:
         # Separate paired diagnostic. A one-time lateral impulse on the
         # free bottle after inventory. Only the simulator owns this disturbance.
@@ -118,13 +137,42 @@ class PickupCamera(_Sensors):
             dof = model.jnt_dofadr[model.body_jntadr[idx]]
             self.backend.data.qvel[dof + 1] += self.impulse
         joints = super().publish(io, frame, tick, program)
-        if program and program.phase in ("over", "lower", "close", "lift") and tick % STRIDE == 0:
-            _, z = self.renderer.render(frame, (self.frame_id,))[self.frame_id]
+        if (
+            program
+            and program.phase in ("over", "lower", "close", "lift", "move", "set")
+            and tick % STRIDE == 0
+        ):
+            wrist = self.cameras[program.hand].frame_id
+            # Keep the most recent wrist frame through transfer. The first
+            # insertion request can precede the next camera tick.
+            ids = (wrist,) if program.phase in ("move", "set") else (self.frame_id, wrist)
+            images = self.renderer.render(frame, ids)
+            ts = tick / CONTROL_RATE
+            rgb, _ = images[wrist]
+            if self.use_wrist and self.policy is not None:
+                self.policy.wrist(rgb, ts, program.hand)
+            if self.wrist is not None and program.hand == 0:
+                self.wrist_rows.append(self.wrist.labels(tick, rgb))
+            if self.frame_id not in images:
+                return joints
+            _, z = images[self.frame_id]
             depth = (z.clip(0, 5) * 10000).round().astype(np.uint16)
             self.control.images.append((tick, depth))
             if self.policy is not None:
-                self.policy.depth(depth.astype(np.float32) * np.float32(0.0001), tick / 50.0)
+                self.policy.depth(depth.astype(np.float32) * np.float32(0.0001), ts)
         return joints
+
+
+def pickup_model(sensors: PickupCamera, assets: Path) -> PickupPolicy:
+    """Use the stepped camera calibration and the same policy graphs as the worker."""
+    lens = sensors.lens
+    return PickupPolicy(
+        assets / "adaptive.onnx",
+        tuple(sensors.mount.origin_m),
+        tuple(sensors.mount.rotation_xyzw),
+        (lens.fx, lens.fy, lens.cx, lens.cy),
+        wrist_onnx=assets / "wrist.onnx" if sensors.use_wrist else None,
+    )
 
 
 class PickupPilot(_Pilot):
@@ -196,6 +244,8 @@ def run(
     method: str,
     out: Path,
     assets: Path,
+    *,
+    wrist: bool = False,
 ) -> None:
     cfg = json.loads((root / "input/office.json").read_text())
     plan = "nudge.json" if case.startswith("nudge") else "split.json"
@@ -212,8 +262,8 @@ def run(
     elif method == "fixed":
         offset = np.array(json.loads((assets / "fixed.json").read_text()))
         control.schedule = lambda _: offset
-    elif method == "adaptive":
-        file = assets / "adaptive.onnx"
+    elif method in ("adaptive", "wrist"):
+        file = assets / f"{method}.onnx"
         actor = hashlib.sha256(file.read_bytes()).hexdigest()
     elif method != "base":
         file = assets / f"{method}.onnx"
@@ -237,7 +287,9 @@ def run(
             register_heights=env.settings.register_heights,
         )
         env.initialize(pilot.task.default_q, sha)
-        sensors = PickupCamera(stack, env, pilot.feedback)
+        sensors = PickupCamera(
+            stack, env, pilot.feedback, wrist=method == "wrist", record_wrist=wrist
+        )
         sensors.impulse = impulse
         sensors.control = pilot.control = control
         lens = sensors.lens
@@ -250,17 +302,15 @@ def run(
         pilot.guidance = []
         pilot.jaws = []
         sensors.perturb_tick = perturb_tick
-        if method == "adaptive":
-            model = PickupPolicy(
-                assets / "adaptive.onnx",
-                tuple(sensors.mount.origin_m),
-                tuple(sensors.mount.rotation_xyzw),
-                (lens.fx, lens.fy, lens.cx, lens.cy),
-            )
+        progress: dict[int, float] = {}
+        if method in ("adaptive", "wrist"):
+            model = pickup_model(sensors, assets)
 
             # Offline training advances on the stepped clock. Feed the same measured
             # messages through the actor synchronously so replay is deterministic.
             def submit(request: PickupRequest) -> None:
+                if wrist:
+                    progress[len(pilot.traces)] = request.progress
                 response = model.infer(request)
                 if response:
                     guidance.receive(response)
@@ -277,6 +327,18 @@ def run(
             if any(key in tr for tr in pilot.traces):
                 empty = np.full_like(next(tr[key] for tr in pilot.traces if key in tr), np.nan)
                 arrays[key] = np.asarray([tr.get(key, empty) for tr in pilot.traces])
+        captured = [row for row in sensors.wrist_rows if row["frame"] < len(poses)]
+        if sensors.wrist is not None and captured:
+            arrays.update(sensors.wrist.arrays(captured))
+            ticks = arrays["wrist_frame"]
+            arrays["wrist_progress"] = [progress.get(tick, np.nan) for tick in ticks]
+            arrays["wrist_phase"] = arrays["phase"][ticks]
+        if method == "wrist":
+            arrays.update(
+                adaptive_sha256=hashlib.sha256((assets / "adaptive.onnx").read_bytes()).hexdigest(),
+                wrist_sha256=actor,
+                wrist_decisions=model.wrist_decisions,
+            )
         np.savez_compressed(
             out,
             **arrays,
@@ -304,9 +366,10 @@ def main() -> None:
     p.add_argument("case")
     p.add_argument("candidate", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("--record-wrist", action="store_true", help="Save left RGB and training labels")
     args = p.parse_args()
     with resolve(args.candidate) as (method, assets):
-        run(args.root, args.case, method, args.out, assets)
+        run(args.root, args.case, method, args.out, assets, wrist=args.record_wrist)
     site = json.loads((args.root / "input/office.json").read_text())["site"]
     print(json.dumps(score(args.out, site), indent=2))
 

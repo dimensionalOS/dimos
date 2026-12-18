@@ -15,10 +15,10 @@
 
 """Physical three-dimensional packing trials on a reviewed Sim2 scene, isolated from hardware."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from importlib.metadata import version
-from itertools import pairwise
+from itertools import combinations, pairwise
 import json
 import math
 from pathlib import Path
@@ -99,6 +99,9 @@ class PackingConfig(EnvironmentConfig):
     # the robot base are staged, exactly once before the settling interval.
     tote_xy_m: XY
     loose_xy_m: XY
+    # Override selected tote slots with absolute worktop positions. Keep
+    # body order and the matching packed_yaw_rad entry for each bottle.
+    additional_loose_xy_m: dict[str, XY] = Field(default_factory=dict)
     packed_offsets_m: tuple[XY, ...] = Field(min_length=5, max_length=5)
     packed_yaw_rad: tuple[float, ...] = Field(default=(0.0,) * 5, min_length=5, max_length=5)
     robot_error_m: XY = (0, 0)
@@ -171,18 +174,23 @@ class PackingConfig(EnvironmentConfig):
     def check_reset(self) -> Self:
         _ = self.observed_site  # Validate the biased survey before starting the trial.
         length, width, height = self.site.tote_m
+        if self.additional_loose_xy_m.keys() - set(self.bodies.packed):
+            raise ValueError("Additional loose bottles must name packed bodies")
+        loose = (self.loose_xy_m, *self.additional_loose_xy_m.values())
         if (
             not self.site.source.fits(
                 (*self.tote_xy_m, self.site.source.height),
                 self.site.tote_m,
                 np.pi / 2 + self.tote_yaw_error_rad,
             )
-            or not self.site.source.contains(
-                (*self.loose_xy_m, self.site.source.height), margin=0.042
+            or any(
+                not self.site.source.contains((*xy, self.site.source.height), margin=0.042)
+                or math.dist(xy, self.tote_xy_m) < length / 2 + 0.035
+                for xy in loose
             )
+            or any(math.dist(a, b) < 0.052 for a, b in combinations(loose, 2))
             or np.linalg.norm(self.robot_error_m) > 0.05
-            or np.linalg.norm(np.subtract(self.loose_xy_m, self.tote_xy_m)) < length / 2 + 0.035
-            or not np.isfinite([*self.tote_xy_m, *self.loose_xy_m, *self.robot_error_m]).all()
+            or not np.isfinite([self.tote_xy_m, *loose, self.robot_error_m]).all()
         ):
             raise ValueError("Check worktop, free bottle separation and start mark")
         centers = np.array(self.packed_offsets_m)
@@ -236,6 +244,24 @@ def _scale_pad_friction(model: mujoco.MjModel, bodies: PackingBodies, scale: flo
         raise ValueError("Pad friction scaling requires a shared contact profile")
     model.geom_priority[pads] = int(model.geom_priority[colliders].max()) + 1
     model.geom_friction[pads, 0] *= scale
+
+
+def _bottle_poses(
+    config: PackingConfig, floor_above_tote_base: float
+) -> Iterator[tuple[str, XY, float, float]]:
+    """Initial free poses in survey coordinates. Every bottle settles under gravity."""
+    # Start 1 mm above the bench. For the tote this includes its own
+    # 0.6 mm clearance and 0.4 mm between bottle bases and inner floor.
+    bench = config.site.source.height + 0.001
+    yield config.bodies.loose, config.loose_xy_m, bench, config.bottle_yaw_rad
+    for name, offset, yaw in zip(
+        config.bodies.packed, config.packed_offsets_m, config.packed_yaw_rad, strict=True
+    ):
+        if name in config.additional_loose_xy_m:
+            yield name, config.additional_loose_xy_m[name], bench, yaw
+        else:
+            xy = config.tote_xy_m[0] + offset[0], config.tote_xy_m[1] + offset[1]
+            yield name, xy, bench + floor_above_tote_base, yaw
 
 
 def _stage(plant: SurveyedPlant, config: PackingConfig) -> None:
@@ -304,15 +330,9 @@ def _stage(plant: SurveyedPlant, config: PackingConfig) -> None:
         np.pi + config.start_yaw_error_rad,
     )
     place(names.tote, config.tote_xy_m, top + 0.0006, np.pi / 2 + config.tote_yaw_error_rad)
-    place(names.loose, config.loose_xy_m, top + 0.001, config.bottle_yaw_rad)
     base = model.geom(names.bottom)
-    # The tote floor is a box in tote-local coordinates. Start each bottle
-    # 0.4 mm above its top, including the 0.6 mm initial table clearance.
-    elevation = top + 0.001 + float(base.pos[2] + base.size[2])
-    for name, offset, yaw in zip(
-        names.packed, config.packed_offsets_m, config.packed_yaw_rad, strict=True
-    ):
-        place(name, tuple(np.add(config.tote_xy_m, offset)), elevation, yaw)
+    for pose in _bottle_poses(config, float(base.pos[2] + base.size[2])):
+        place(*pose)
     data.qvel[:] = 0
     mujoco.mj_forward(model, data)
 

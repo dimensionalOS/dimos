@@ -156,7 +156,9 @@ and a blue tote. This uses the same `ContextualSkills` actions, measured
 `G1PackingSkills` program and dedicated `PickupWorker` on both backends.
 The coordinator tracks body references and routes both Dex1 targets. The
 routine ends after the release, withdrawal and recount at the first table.
-The hardware default remains driving. The two-bench routine remains in Sim2.
+The hardware default remains driving. `manipulation=full` also exposes the
+two-bench actions on either backend. Physical timing, wrist calibration and
+loaded delivery on hardware remain unverified.
 
 Keep the following files together in a private input directory.
 
@@ -166,15 +168,18 @@ Keep the following files together in a private input directory.
   must be free. The tote can start empty or partially filled.
 * `program.json` is the reviewed SONIC program from the packing bundle.
   `adaptive.onnx` is its matching learned pickup graph. Compare the selected
-  worker digest with the reviewed graph. Learned corrections apply to the
-  left hand. A right-hand pick uses the programmed trajectory.
+  worker digest with the reviewed graph. The worker uses the selected
+  hand. Include `wrist.onnx` and pass `--wrist` for eye-in-hand correction.
+  Pass `--delivery` to prepare the five-action routine for `manipulation=full`.
 * For hardware, `head.json` is a measured `Registration` from `torso_link`
   to `camera_color_optical_frame`, with translation in metres, rotation in
   XYZW order and axial depth bias in metres. The driver supplies the aligned
   color intrinsics. The depth worker converts 16-bit millimetres to metres
   and projects the measured wrist at the exposure timestamp. The two USB
-  wrist cameras supply RGB for display and recording. They provide no
-  depth input to this graph.
+  wrist cameras supply RGB. When enabled the worker selects the active
+  wrist, resizes to 80 × 60 and estimates the chamber position relative to
+  the fingers. The head supplies depth. A simulated grip does not establish
+  the real camera intrinsics, exposure timing or mounting angle.
 
 Run the preparation script on the target with that installation's Python,
 the matching DimOS source revision, lockfile and SONIC models. It builds

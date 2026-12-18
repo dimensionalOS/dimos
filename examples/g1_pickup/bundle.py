@@ -24,8 +24,8 @@ import tempfile
 
 from dimos.autoresearch.artifact import RuntimeRequirements, digest, open_candidate, pack_candidate
 
-RUNTIME = "examples.g1_pickup/v3"
-CONTRACT = b"""Left Dex1. SONIC packing in Sim2 at 50 Hz. Source table in calibrated odometry.
+RUNTIME = "examples.g1_pickup/v4"
+CONTRACT = b"""Selected Dex1. SONIC packing in Sim2 at 50 Hz. Source table in calibrated odometry.
 During lower every tenth tick after computing the nominal reference, predict the
 horizontal displacement for the next command in odometry X,Y, centimeters.
 depth float32[1,64,64] max modeled height above table from 640x480 raw head depth,
@@ -39,7 +39,14 @@ available aperture, measured shaft radians (minimum seen on this closure while
 closing), current effort, and close-stage flag.
 Every 200 ms during lower and close it emits command float32[1,4] in XY cm,
 signed descent time ratio and normalized jaw opening. Approach is measured.
-The learner operates only in simulated left-hand pickups. No hardware binding.
+The wrist variant pairs adaptive.onnx with wrist.onnx. The additional observation
+is the selected wrist RGB uint8[480,640,3] image at the same 5 Hz stepped capture.
+The wrist optical frame is +X right, +Y down, +Z forward. The graph takes
+area-resized rgb uint8[1,60,80,3] and attitude float32[1,2], roll and pitch
+relative to 33 degrees in 0.1 rad, and reports offset_cm float32[1,2] in
+the horizontal axes of the wrist's yaw. Simulator object poses,
+contacts and projected centres are restricted to training and evaluation.
+Training uses simulated left-hand pickups. Both arms share the same CAD camera convention.
 """
 
 
@@ -53,6 +60,9 @@ def package(root: Path, fit: Path, method: str, out: Path, revision: str) -> Non
         files = {"policy.json": meta, "contract.txt": contract, "base.zip": base}
         if method in ("vision", "proprio", "adaptive"):
             files[method + ".onnx"] = fit / (method + ".onnx")
+        if method == "wrist":
+            files["adaptive.onnx"] = fit / "adaptive.onnx"
+            files["wrist.onnx"] = fit / "wrist.onnx"
         if method == "fixed":
             files["fixed.json"] = root / "input/fixed.json"
         pack_candidate(
@@ -61,7 +71,9 @@ def package(root: Path, fit: Path, method: str, out: Path, revision: str) -> Non
             runtime=RUNTIME,
             entrypoint="policy.json",
             contract="contract.txt",
-            requirements=RuntimeRequirements.installed("numpy", "scipy", "onnxruntime"),
+            requirements=RuntimeRequirements.installed(
+                "numpy", "scipy", "onnxruntime", "opencv-contrib-python"
+            ),
             source_revision=revision,
             parents=(digest(base),),
         )

@@ -68,6 +68,7 @@ from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 from dimos.sim2.mujoco.ray_scene import RayScene
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import wall_stamp
+from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.simulation.sensors.mid360.lidar import sim_mid360
@@ -167,7 +168,14 @@ def _at_receiver(program: PackingProgram | None) -> bool:
 class _Sensors:
     """Only sensor drivers see the scene. The coordinator receives immutable observations."""
 
-    def __init__(self, stack: ExitStack, env: PackingRun, feedback: PackingFeedback) -> None:
+    def __init__(
+        self,
+        stack: ExitStack,
+        env: PackingRun,
+        feedback: PackingFeedback,
+        *,
+        extra_cameras: tuple[CameraConfig, ...] = (),
+    ) -> None:
         plant, settings = env.plant, env.settings
         self.settings = settings
         self.backend = plant.backend
@@ -226,7 +234,7 @@ class _Sensors:
         )
         self.renderer = MujocoRenderer()
         stack.callback(self.renderer.close)
-        self.renderer.load(plant.world, (camera,))
+        self.renderer.load(plant.world, (camera, *extra_cameras))
         store = env.store
         self.scans = (
             store.stream("lidar", PointCloud2, codec="lcm") if settings.record_scans else None
@@ -681,6 +689,8 @@ class PackingSubject(EvalSubject):
         pilot: _Pilot,
         sensors: _Sensors,
         deadline: int,
+        *,
+        max_ticks: int = _MAX_TICKS,
     ) -> str | None:
         plant, settings = env.plant, env.settings
         backend = plant.backend
@@ -689,7 +699,7 @@ class PackingSubject(EvalSubject):
         references = env.store.stream("reference", dict, codec="pickle")
         io, task = pilot.io, pilot.task
         requests = env.store.stream("gripper_commands", dict, codec="pickle")
-        for tick in range(_MAX_TICKS):
+        for tick in range(max_ticks):
             if time.monotonic_ns() >= deadline:
                 return "evaluation wall-clock deadline"
             begin = time.monotonic_ns()

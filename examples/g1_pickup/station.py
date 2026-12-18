@@ -27,8 +27,32 @@ from dimos.robot.unitree.g1.packing_artifact import pack_packing_candidate
 from dimos.spec.actions import Action
 
 
+def packing_steps(
+    item: str, destination_role: str, bottles: int, *, delivery: bool
+) -> list[Action]:
+    """Use the same action sequence for the operator and the stepped experiment."""
+    steps = [Action(verb="pick", target="bottle"), Action(verb="place", target=item)] * bottles
+    if delivery:
+        steps.extend(
+            [
+                Action(verb="pick", target=item),
+                Action(verb="carry", target=destination_role),
+                Action(verb="place", target=destination_role),
+            ]
+        )
+    return steps
+
+
 def prepare(
-    inputs: Path, destination: Path, revision: str, lockfile: Path, scene: Path | None
+    inputs: Path,
+    destination: Path,
+    revision: str,
+    lockfile: Path,
+    scene: Path | None,
+    *,
+    bottles: int = 1,
+    wrist: bool = False,
+    delivery: bool = False,
 ) -> Path:
     """Bind the same reviewed bottle program and actor to local dependencies and sensors."""
     source = inputs.resolve(strict=True)
@@ -57,10 +81,9 @@ def prepare(
     program = PackingCandidate.model_validate_json((source / "program.json").read_bytes())
     bundle = station / "candidate.zip"
     pack_packing_candidate(program, bundle, source_revision=revision, lockfile=lockfile)
-    routine = Routine(
-        name="Bottle to tote",
-        steps=(Action(verb="pick", target="bottle"), Action(verb="place", target="tote")),
-    )
+    item, destination_role = site.roles.item, site.roles.destination
+    steps = packing_steps(item, destination_role, bottles, delivery=delivery)
+    routine = Routine(name="Load and deliver" if delivery else "Bottle to tote", steps=tuple(steps))
     (saved / f"{routine.digest}.json").write_text(
         routine.model_dump_json(indent=2, exclude_none=True) + "\n"
     )
@@ -72,6 +95,10 @@ def prepare(
         "packing_sha256": digest(bundle),
     }
     config[prefix + "pickupworker"] = {"pickup_onnx": str(actor)}
+    if wrist:
+        config[prefix + "pickupworker"]["wrist_onnx"] = str(
+            (source / "wrist.onnx").resolve(strict=True)
+        )
     path = station / ("real.json" if scene is None else "sim.json")
     path.write_text(json.dumps(config, indent=2) + "\n")
     return path
@@ -86,8 +113,34 @@ def main() -> None:
     parser.add_argument(
         "--scene", type=Path, help="Prepare Sim2 with this staged USD instead of a physical station"
     )
+    parser.add_argument(
+        "--wrist", action="store_true", help="Use wrist.onnx with both mounted RGB cameras"
+    )
+    parser.add_argument(
+        "--delivery",
+        action="store_true",
+        help="Include the loaded carry and set-down for manipulation=full",
+    )
+    parser.add_argument(
+        "--bottles",
+        type=int,
+        choices=range(1, 7),
+        default=1,
+        help="Loose bottles to load in the staged six-bottle scene",
+    )
     args = parser.parse_args()
-    print(prepare(args.inputs, args.destination, args.revision, args.lockfile, args.scene))
+    print(
+        prepare(
+            args.inputs,
+            args.destination,
+            args.revision,
+            args.lockfile,
+            args.scene,
+            bottles=args.bottles,
+            wrist=args.wrist,
+            delivery=args.delivery,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -16,9 +16,12 @@
 
 from pathlib import Path
 from unittest.mock import Mock
+from zipfile import ZipFile
 
+from bundle import package, resolve
 from grade import grade
 import numpy as np
+import pytest
 from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 from servo import Reach
@@ -29,6 +32,27 @@ from dimos.robot.unitree.g1.packing import WristCorrection, WristFeedback
 from dimos.robot.unitree.g1.packing_control import PickupGuidance
 from dimos.robot.unitree.g1.pickup_observation import SIDE, Head
 from dimos.robot.unitree.g1.pickup_policy import PickupCommand, PickupPolicy, PickupRequest
+
+
+def test_wrist_candidate_binds_both_graphs_to_the_frozen_program(tmp_path: Path) -> None:
+    assets = tmp_path / "input"
+    assets.mkdir()
+    payload = {"base.zip": b"program", "adaptive.onnx": b"depth", "wrist.onnx": b"rgb"}
+    for name, data in payload.items():
+        (assets / name).write_bytes(data)
+    candidate = tmp_path / "wrist.zip"
+    package(tmp_path, assets, "wrist", candidate, "test-revision")
+
+    with resolve(candidate) as (method, root):
+        assert method == "wrist"
+        assert {k: (root / k).read_bytes() for k in payload} == payload
+
+    changed = tmp_path / "changed.zip"
+    with ZipFile(candidate) as source, ZipFile(changed, "w") as archive:
+        for name in source.namelist():
+            archive.writestr(name, b"other" if name == "wrist.onnx" else source.read(name))
+    with pytest.raises(ValueError, match="checksum mismatch: wrist.onnx"), resolve(changed):
+        pytest.fail("A changed wrist model must not reach inference")
 
 
 def test_one_depth_return_is_relative_to_the_measured_hand() -> None:

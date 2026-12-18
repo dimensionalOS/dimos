@@ -1,9 +1,9 @@
-# Learn a single-bottle pickup over SONIC
+# Learn a bottle pickup and evaluate delivery over SONIC
 
 This [packing](../../docs/usage/g1-packing.md) experiment starts the G1 at its
 floor mark with five bottles in a tote and one on the table. It ends at the
 transition from lifting the loose bottle to moving it. Each trial runs the
-existing Sim2 packing pilot from standing. The adaptive policy requests a left wrist correction, a signed
+existing Sim2 packing pilot from standing. The adaptive policy requests a wrist correction, a signed
 descent rate and a jaw opening. The packing program locates the bottle, selects
 a stance and controls the transition into lift. SONIC tracks the whole body.
 
@@ -72,17 +72,52 @@ grasp active and monitor the jaws while waiting. A pick receipt records the
 lift and measured grip. Check `context.possession` for current evidence.
 Carrying ends above the receiving bench. Placement confirms release and
 recounts six bottles. This G1 provider supports the surveyed pair of benches,
-one loose bottle and the tote's measured pocket.
+a six-bottle manifest and measured vacant pockets. For multiple loose
+bottles, repeat the first two steps for each requested pickup. With
+`station.py --delivery --wrist --bottles 6`, the saved routine contains
+15 steps. Stage six loose bottles and an empty tote for that routine.
+The count specifies how many transfers to request. It does not move props
+or expose their simulated poses to the skills.
+
+## Evaluate a complete delivery
+
+`delivery.py` runs the contextual actions in stepped Sim2. It creates a new
+controller and rechecks the visible inventory before each reach. The experiment
+specifies how many bottles to transfer. The controller receives no reset poses,
+contact forces or simulator object IDs. In the office fixture the final bottle
+starts outside. Additional loose bottles may be staged in
+`additional_loose_xy_m`, keyed by the corresponding load prim.
+
+```sh
+"$D" "$X/delivery.py" --root "$R" --assets "$R/input" --case office \
+  --method wrist --output "$R/results/wrist/office" --trace
+```
+
+Pair this with `--method adaptive` in a separate output directory. Both use
+the same `base.zip` and `adaptive.onnx`. Only the wrist arm consumes
+`wrist.onnx`. Compare a fixed list of fresh poses in `input/split.json`.
+Mid-descent perturbations in `input/nudge.json` have their own results.
+
+`result.json` separates receipts, final state and the original audit. Delivery
+requires receiving-table support, six bases below the rim inside the tote,
+and zero final robot contact. The report includes continuous duration.
+`audit.json` retains the stricter gait, contact and fixed-point assessment.
+Its initial inventory and first-lift channels assume five packed and one
+loose. For multiple pickups inspect every receipt and the final outcome.
+`decisions.json` records policy commands. `--trace` adds recorded poses
+and contact channels for replay. The scripts keep all scores in the experiment.
 
 ## Adaptive pickup
 
-The v3 candidate contains a packing archive, an ONNX graph and the observation
-contract. For the installed SONIC blueprint with `backend=mujoco`, `scene=packing`
+The v4 adaptive candidate contains a packing archive, `adaptive.onnx` and the
+observation contract. The wrist variant adds `wrist.onnx`. Rebuild the inner
+packing archive against the installed policy sources before packaging either
+variant. For the installed SONIC blueprint with `backend=mujoco`, `scene=packing`
 and `policy=sonic`, configure `packing_bundle`, `packing_sha256` and `site_file`
 on `main/g1packingskills`. Set `main/pickupworker.pickup_onnx` to the matching
 graph to enable learned corrections. The dedicated worker reports the model
 digest, frames and decisions through `pickup_status()`. Omitting the graph
-keeps the ordinary grasp. Only left-hand pickup uses the graph on either backend.
+keeps the ordinary grasp. The active hand selects its own camera, forward kinematics and shaft measurements.
 The benchmark ends at lift. Hardware deployment remains unverified.
 
 The actor uses one registered depth patch plus two wrist tracking samples.
@@ -91,8 +126,9 @@ effort and whether the gripper is closing. During closure the shaft input is the
 narrowest position measured at a policy decision in that squeeze. Reopening an
 empty hand would otherwise change the observation back to “close”. The minimum
 resets for each descent. The recovery command can back up along the approach,
-recenter before contact, or reopen after an empty squeeze. It cannot search
-for a fallen bottle or initiate another pickup after a failed close.
+recenter before contact, or reopen after an empty squeeze. With
+`retry_empty_close` enabled in the packing program, the skill can withdraw,
+take a new inventory and attempt one more reach.
 
 A negative rate rewinds only the primary descent spline. Observation timestamps
 and the 50 Hz controller keep advancing. Track-level refinements keep their
@@ -101,6 +137,41 @@ transfer. The ordinary handoff still requires measured width and effort.
 The extra output layer is supervised imitation of a geometry teacher with
 synthetic aim changes and jaw feedback on training histories. It is not a
 grasp policy learned on hardware.
+
+## Wrist RGB alignment
+
+Set `main/pickupworker.wrist_onnx` alongside `pickup_onnx` to enable the wrist
+variant in the surveyed simulation. The dedicated worker subscribes to the
+same `main/left_wrist_image` and `main/right_wrist_image` as the recorder. Each wrist observation is an RGB
+image of the opposing fingers and bottle. A small convolutional network takes
+an 80 × 60 area resize plus measured wrist roll and pitch. It estimates the
+horizontal displacement from the pinch point to the bottle chamber in the
+hand's yaw frame. The runtime rotates this estimate into odometry axes for
+alignment during descent and placement. Head depth still drives the adaptive
+grasp. The single-pickup benchmark stops before placement.
+
+Both stepped variants configure the same head and wrist cameras and render the same views. Changing the
+Filament viewport layout can alter head-depth rounding and subsequent commands.
+Only the wrist variant consumes the extra pixels. Use the same revision and
+approaches for the comparison. The simulated lens pose comes from the CAD
+aperture, with nominal intrinsics and image roll. Physical hand-eye calibration,
+exposure timing and grasp visibility still need measurements.
+
+To inspect an archived trace, restore the matching scene and joint order.
+`wrist_render.py` runs forward kinematics on recorded `qpos` without advancing
+physics. It saves full RGB and the chamber and pump projections at 5 Hz. The
+projections include hidden and off-screen points. A pickup trace contains
+`lower` and `close`. A full delivery trace can also contain `set`.
+
+```bash
+"$D" "$X/wrist_render.py" "$R" "$R/runs/practice24.npz" "$R/views.npz"
+```
+
+For a new stepped collection, add `--record-wrist` to `pickup.py`.
+`wrist_frame` contains 50 Hz tick indices into the pose, reference, phase and
+jaw arrays. `wrist_progress` holds the corresponding policy request's path
+fraction and is NaN outside requests. All fields with simulator poses, object
+coordinates or projections belong to the training trace.
 
 ## What runs where
 
@@ -166,6 +237,25 @@ report with the exact episode IDs. Windows never cross a reset. Keep all test
 traces separate. Compare the two visual candidates on the check split before
 opening the test split and freeze the winner with its paired ablations.
 
+### Fit the wrist model
+
+Use the installed simulation environment `D` for rendering and the training
+environment `L` for fitting. Supply at least three distinct development
+trajectories that reached descent. Order them before rendering. The final two
+source trajectories are validation examples. Keep all evaluation cases out
+of these files. Each augmentation shifts the loose bottle by up to 27 mm per
+horizontal axis in a recorded pose. These static views supervise alignment.
+Only fresh stepped trials measure contact and pickup outcomes.
+
+```bash
+"$D" "$X/wrist_examples.py" "$R" "$R/wrist-data.npz" "$R"/runs/practice*.npz --repeats 4
+"$L" "$X/train_wrist.py" "$R/wrist-data.npz" "$R/second/wrist.onnx" --steps 1250 --seed 1453
+```
+
+`wrist.json` reports per-axis validation errors in millimetres using the
+exported ONNX graph and a control with shuffled images. Package the result
+beside the same `adaptive.onnx` used for the head-only comparison.
+
 ## Collect another study
 
 Prepare a directory `R` containing the following files under `input/`.
@@ -199,7 +289,8 @@ learn_pickup "$X/contact.py" "$MODEL" /world/Handling/Amber02 "$R/input/field.pt
 
 To create a candidate use the installed environment with `X` on the module
 path. For the untrained `base` and `shift` collectors only `base.zip` is
-required in the assets. The other methods are `vision`, `proprio`, `adaptive` and `fixed`.
+required in the assets. The other methods are `vision`, `proprio`, `adaptive`,
+`wrist` and `fixed`. Select the fitted methods you want to package.
 
 ```bash
 PYTHONPATH="$X" "$D" - "$R" "$(git -C "$X" rev-parse HEAD)" <<'PY'
@@ -207,7 +298,7 @@ from pathlib import Path
 import sys
 from bundle import package
 root = Path(sys.argv[1])
-for method in ("base", "shift", "vision", "proprio", "fixed", "adaptive"):
+for method in ("base", "shift", "vision", "proprio", "fixed", "adaptive", "wrist"):
     package(root, root / "second", method, root / f"{method}.zip", sys.argv[2])
 PY
 "$D" "$X/pickup.py" "$R" practice24 "$R/shift.zip" "$R/runs/shift24.npz"
