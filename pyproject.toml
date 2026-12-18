@@ -108,7 +108,6 @@ dependencies = [
     "dimos-imitation==0.1.0",
     "dimos-manipulation==0.1.0",
     "dimos-mapping==0.1.0",
-    "dimos-models==0.1.0",
     "dimos-navigation==0.1.0",
     "dimos-orchestration==0.1.0",
     "dimos-perception==0.1.0",
@@ -199,17 +198,18 @@ learning = [
     "pandas", # a recorded session of the M20 (simulation/m20_policy_sim/replay.py)
 ]
 
-# dimos-models brings the models. This is the spatial memory
-# (dimos-perception[spatial-memory]).
+# The models, which run on PyTorch, and the spatial memory
+# (dimos-perception[spatial-memory]). Without it an install holds no PyTorch.
 perception = [
+    "dimos-models==0.1.0",
     "chromadb",
     "tokenizers",
 ]
 
-# The YOLO detectors, the extra `yolo` of dimos-models. The lines are repeated here and
-# not taken from there: the gateway finds this extra by the name of the library.
-# Ultralytics and its weights are AGPL-3.0, so this is opt-in: no other extra includes
-# it, `all` neither.
+# What the YOLO detectors of dimos-models need besides `perception`: the extra `yolo` of
+# that package. The lines are repeated here and not taken from there, because the gateway
+# finds this extra by the name of the library. Ultralytics and its weights are AGPL-3.0,
+# so this is opt-in: no other extra includes it, `all` neither.
 yolo = [
     "ultralytics>=8.3.70",
     "lap>=0.5.12",  # the Ultralytics trackers
@@ -342,15 +342,13 @@ autofix = ["ruff==0.14.3"]
 
 # Project deps shared by `tests` and `lint`.
 project-deps = [
-    "dimos[visualization,webrtc]",
+    "dimos[perception,visualization,webrtc]",
     # Blackwell (sm_120) needs the pytorch-cu128 index. 2.11 is the last one published for cu128.
     "torch>=2.9,<2.12",
     "torchvision>=0.24,<0.27",
     "langchain==1.2.11",
     "langchain-core==1.3.3",
     "transformers[torch]==4.53.3",
-    "chromadb",              # spatial-memory tests
-    "tokenizers",            # spatial-memory tests
     "xacro",
     "langchain-openai>=1,<2",
     "ollama>=0.6.0",
