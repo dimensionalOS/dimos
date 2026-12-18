@@ -76,6 +76,8 @@ class Go2CommandConfig(ModuleConfig):
 class Go2CommandModule(Module):
     """Operator command/E-STOP/drive plane, driving GO2Connection over RPC."""
 
+    worker_group = "hosted-teleop-broker"
+
     config: Go2CommandConfig
 
     go2: GO2Connection

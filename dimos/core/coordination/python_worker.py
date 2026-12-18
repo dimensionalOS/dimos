@@ -21,6 +21,7 @@ import os
 import signal
 import sys
 import threading
+import time
 import traceback
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +38,7 @@ from dimos.core.coordination.worker_messages import (
     WorkerResponse,
 )
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.resource_monitor.wakeup_probe import WakeupStats, measure_wakeups
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.webrtc.providers.spec import shutdown_all_providers
 from dimos.utils.logging_config import setup_logger
@@ -189,10 +191,12 @@ _module_ids = SequentialIds()
 
 
 class PythonWorker:
-    def __init__(self) -> None:
+    def __init__(self, *, wakeup_probe: bool = False) -> None:
         self._lock = threading.Lock()
         self._modules: dict[int, Actor] = {}
-        self._reserved: int = 0
+        # Independent of the RPC pipe, which can be busy throughout build().
+        self._probe_sample: Any = get_forkserver_context().Array("d", 3) if wakeup_probe else None
+        self._last_sample = WakeupStats(time.monotonic(), None, None)
         self._process: Any = None
         self._conn: Connection | None = None
         self._worker_id: int = _worker_ids.next()
@@ -200,7 +204,32 @@ class PythonWorker:
 
     @property
     def module_count(self) -> int:
-        return len(self._modules) + self._reserved
+        return len(self._modules)
+
+    @property
+    def cpu_requested(self) -> float:
+        """The worker's load for placement: the sum of its modules' ``cpu_request``."""
+        return sum(cls.cpu_request for cls in self._module_classes())
+
+    @property
+    def worker_groups(self) -> set[str]:
+        return {cls.worker_group for cls in self._module_classes() if cls.worker_group}
+
+    @property
+    def wakeup_stats(self) -> WakeupStats | None:
+        # A stopped or killed worker can hold this lock. Keep the last complete
+        # sample so the monitor can still report how long it has been silent.
+        sample = self._probe_sample
+        if sample is None:
+            return None
+        if sample.get_lock().acquire(False):
+            try:
+                timestamp, p99, maximum = sample.get_obj()[:]
+                if timestamp:
+                    self._last_sample = WakeupStats(timestamp, p99, maximum)
+            finally:
+                sample.get_lock().release()
+        return self._last_sample
 
     @property
     def has_exited(self) -> bool:
@@ -210,16 +239,18 @@ class PythonWorker:
     @property
     def pid(self) -> int | None:
         """PID of the worker process, or ``None`` if not alive."""
-        if self._process is None:
+        process = self._process
+        if process is None:
             return None
         try:
             # Signal 0 just checks if the process is alive.
-            pid: int | None = self._process.pid
+            pid: int | None = process.pid
             if pid is None:
                 return None
             os.kill(pid, 0)
             return pid
-        except OSError:
+        except (OSError, ValueError):
+            # Shutdown may close the process handle during a monitor snapshot.
             return None
 
     @property
@@ -228,26 +259,26 @@ class PythonWorker:
 
     @property
     def module_names(self) -> list[str]:
-        names = []
-        for actor in self._modules.values():
+        return [cls.__name__ for cls in self._module_classes()]
+
+    def _module_classes(self) -> list[type[ModuleBase]]:
+        classes = []
+        # A copy, because the stats monitor reads this on its thread while deploys add modules.
+        for actor in list(self._modules.values()):
             # Parent-side actors always carry their class; only copies that crossed a
             # process boundary drop it.
             assert actor._cls is not None
-            names.append(actor._cls.__name__)
-        return names
+            classes.append(actor._cls)
+        return classes
 
-    def reserve_slot(self) -> None:
-        """Reserve a slot so _select_worker() sees the pending load."""
-        self._reserved += 1
-
-    def start_process(self) -> None:
+    def start_process(self, *, suppress_console: bool = False) -> None:
         ctx = get_forkserver_context()
         parent_conn, child_conn = ctx.Pipe()
         self._conn = parent_conn
 
         self._process = ctx.Process(
             target=_worker_entrypoint,
-            args=(child_conn, self._worker_id),
+            args=(child_conn, self._worker_id, self._probe_sample, suppress_console),
             daemon=True,
         )
         self._process.start()
@@ -267,29 +298,26 @@ class PythonWorker:
         module_id = _module_ids.next()
 
         request = DeployModuleRequest(module_id=module_id, module_class=module_class, kwargs=kwargs)
-        try:
-            payload = encode(request)
-            with self._lock:
-                self._conn.send_bytes(payload)
-                reply = self._conn.recv_bytes()
-            response: WorkerResponse = decode(reply)
+        payload = encode(request)
+        with self._lock:
+            self._conn.send_bytes(payload)
+            reply = self._conn.recv_bytes()
+        response: WorkerResponse = decode(reply)
 
-            if response.error:
-                raise RuntimeError(f"Failed to deploy module: {response.error}")
+        if response.error:
+            raise RuntimeError(f"Failed to deploy module: {response.error}")
 
-            actor = Actor(self._conn, module_class, self._worker_id, module_id, self._lock)
-            actor.set_ref(actor).result()
+        actor = Actor(self._conn, module_class, self._worker_id, module_id, self._lock)
+        actor.set_ref(actor).result()
 
-            self._modules[module_id] = actor
-            logger.info(
-                "Deployed module.",
-                module=module_class.__name__,
-                worker_id=self._worker_id,
-                module_id=module_id,
-            )
-            return actor
-        finally:
-            self._reserved = max(0, self._reserved - 1)
+        self._modules[module_id] = actor
+        logger.info(
+            "Deployed module.",
+            module=module_class.__name__,
+            worker_id=self._worker_id,
+            module_id=module_id,
+        )
+        return actor
 
     def undeploy_module(self, module_id: int) -> None:
         """Stop and remove a single module from the worker process."""
@@ -363,7 +391,6 @@ class PythonWorker:
             self._process.close()
             self._process = None
         self._modules.clear()
-        self._reserved = 0
 
 
 def _suppress_console_output() -> None:
@@ -390,9 +417,17 @@ class _WorkerState:
     should_stop: bool = False
 
 
-def _worker_entrypoint(conn: Connection, worker_id: int) -> None:
+def _worker_entrypoint(
+    conn: Connection, worker_id: int, probe_sample: Any, suppress_console: bool
+) -> None:
+    if suppress_console:
+        _suppress_console_output()
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # coordinator handles shutdown
     state = _WorkerState(instances={}, worker_id=worker_id)
+    if probe_sample is not None:
+        threading.Thread(
+            target=measure_wakeups, args=(probe_sample,), name="wakeup-probe", daemon=True
+        ).start()
 
     try:
         _worker_loop(conn, state)

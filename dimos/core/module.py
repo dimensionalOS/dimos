@@ -37,6 +37,7 @@ from reactivex import operators as ops
 from reactivex.disposable import CompositeDisposable, Disposable
 from reactivex.scheduler import TimeoutScheduler
 
+from dimos.constants import DEFAULT_CPU_REQUEST
 from dimos.core.core import T, rpc
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.introspection.module.info import (
@@ -157,6 +158,14 @@ class ModuleBase(Configurable, CompositeResource):
     # process. Used for heavy modules that would otherwise contend with
     # each other for CPU and the GIL.
     dedicated_worker: ClassVar[bool] = False
+
+    # Shared modules with the same group need the same process, e.g. a broker session.
+    worker_group: ClassVar[str | None] = None
+
+    # Share of one Python interpreter this module needs at normal load: the time its
+    # Python code holds the GIL, as a fraction of one core. Work that releases the
+    # GIL (BLAS, OpenCV, a native subprocess) does not count.
+    cpu_request: ClassVar[float] = DEFAULT_CPU_REQUEST
 
     # When True, the worker imports the input types' decode dependencies right
     # after construction (see python_worker._start_warm_up). Set False where

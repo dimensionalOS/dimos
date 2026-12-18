@@ -49,6 +49,8 @@ class HostedStatsConfig(ModuleConfig):
 class HostedStatsModule(Module):
     """State-plane stats dispatch, cmd-link stats, and the robot_telemetry push."""
 
+    worker_group = "hosted-teleop-broker"
+
     config: HostedStatsConfig
 
     # RPC ref to the driver, for battery SOC pulled in the telemetry loop.
