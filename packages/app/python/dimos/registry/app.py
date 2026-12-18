@@ -13,7 +13,7 @@
 # limitations under the License.
 
 # This file is auto-generated. Do not edit manually.
-# Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.
+# Run `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
 all_blueprints: dict[str, str] = {
     "coordinator-flowbase-keyboard-teleop": "dimos.robot.flowbase.blueprints.flowbase_keyboard_teleop:coordinator_flowbase_keyboard_teleop",

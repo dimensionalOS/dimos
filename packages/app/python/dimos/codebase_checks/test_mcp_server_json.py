@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""server.json (the MCP Registry entry) agrees with pyproject.toml, the PyPI README and the CLI."""
+"""server.json (the MCP Registry entry) agrees with dimos-agents, its PyPI README and the CLI."""
 
 import json
 import sys
@@ -38,10 +38,12 @@ def test_server_json_names_the_package_at_the_workspace_version() -> None:
     server = _server()
     (package,) = server["packages"]
     assert (package["registryType"], package["identifier"]) == ("pypi", PACKAGE)
-    # Every package of the workspace has the version of the root.
-    root = tomllib.loads((DIMOS_PROJECT_ROOT / "pyproject.toml").read_text())
-    assert server["version"] == package["version"] == root["project"]["version"], (
-        "Set both versions in server.json to the version in pyproject.toml"
+    # Every package of the workspace has one version.
+    project = tomllib.loads(
+        (DIMOS_PROJECT_ROOT / "packages" / PACKAGE / "python" / "pyproject.toml").read_text()
+    )["project"]
+    assert server["version"] == package["version"] == project["version"], (
+        f"Set both versions in server.json to the version of {PACKAGE}"
     )
 
 

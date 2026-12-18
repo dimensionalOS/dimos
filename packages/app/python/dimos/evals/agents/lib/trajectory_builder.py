@@ -108,7 +108,9 @@ class TrajectoryBuilder:
     def build(self, ended_by: EndedBy, *, error: str = "", blocked_calls: int = 0) -> Trajectory:
         metrics = [s.metrics for s in self._steps if s.metrics]
         return Trajectory(
-            agent=AgentInfo(name=self._name, version=version("dimos"), model_name=self.model_name),
+            agent=AgentInfo(
+                name=self._name, version=version("dimos-core"), model_name=self.model_name
+            ),
             steps=tuple(self._steps),
             final_metrics=FinalMetrics(
                 total_prompt_tokens=sum(m.prompt_tokens for m in metrics),

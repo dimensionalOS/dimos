@@ -408,7 +408,9 @@ def test_every_registered_blueprint_is_annotated() -> None:
         for name in all_blueprints
         if name not in annotated and not annotation_file.HIDDEN_NAME.search(name)
     )
-    assert not missing, f"add these to experimental/gateway/annotations.yaml: {', '.join(missing)}"
+    assert not missing, (
+        f"add these to packages/app/python/experimental/gateway/annotations.yaml: {', '.join(missing)}"
+    )
 
 
 def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> None:

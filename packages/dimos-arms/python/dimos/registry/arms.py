@@ -13,7 +13,7 @@
 # limitations under the License.
 
 # This file is auto-generated. Do not edit manually.
-# Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.
+# Run `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
 all_blueprints: dict[str, str] = {
     "a1z-keyboard-teleop": "dimos.robot.manipulators.a1z.blueprints.keyboard_teleop:a1z_keyboard_teleop",

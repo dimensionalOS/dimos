@@ -1,0 +1,187 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "app"
+version = "0.1.0"
+description = "The complete DimOS system: every dimos package, the gateway, the evals and the checks of the repository"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+authors = [
+    {name = "Dimensional Team", email = "build@dimensionalOS.com"},
+]
+classifiers = [
+    # PyPI rejects an upload with this classifier. The application is what a checkout and the
+    # AppImage install. The dimos-* packages are what is published.
+    "Private :: Do Not Upload",
+]
+# A package sets the range of a library that it imports too. Such a library is named here
+# without one.
+dependencies = [
+    # Every package. An extra in the brackets is a part of the package that the complete
+    # system has: its range of a library is in that extra.
+    "dimos-agents[whisper]==0.1.0", # speech to text
+    "dimos-arms==0.1.0",
+    "dimos-astar==0.1.0",
+    "dimos-control==0.1.0",
+    "dimos-core[webrtc]==0.1.0", # the WebRTC DataChannel transport
+    "dimos-drone==0.1.0",
+    "dimos-hardware[oak]==0.1.0", # the Luxonis OAK cameras
+    "dimos-imitation==0.1.0",
+    "dimos-manipulation==0.1.0",
+    "dimos-mapping==0.1.0",
+    "dimos-models==0.1.0",
+    "dimos-navigation[bench]==0.1.0", # the report of a navigation benchmark
+    "dimos-orchestration==0.1.0",
+    # dimos apriltag, and the spatial memory. Its vector store runs on the CPU build of ONNX
+    # Runtime, and so does the speech to text above. So that build is in every install.
+    "dimos-perception[apriltag,spatial-memory]==0.1.0",
+    "dimos-robots==0.1.0",
+    "dimos-simulation==0.1.0",
+    "dimos-teleop==0.1.0",
+    "dimos-unitree==0.1.0",
+    "dimos-visualization==0.1.0",
+    "dimos-web==0.1.0",
+    # What the files of the application import.
+    "av", # the preview of a cloud recording (cloud/preview.py)
+    "eclipse-zenoh",
+    "fastapi", # the gateway
+    "jsonlines>=4,<5", # the VQA suites (evals/vqa/suite.py)
+    "keyring>=25,<26", # the token of the cloud (cloud/auth.py)
+    "langchain-core",
+    "lcm", # a test of the checks
+    "mujoco", # a test of the evals builds a scene (evals/test_benchmark_scene_smoke.py)
+    "numpy",
+    "opencv-contrib-python",
+    "openevals>=0.1", # eval scorers, LLM-as-judge and others (evals)
+    "packaging",
+    "Pillow",
+    "psutil",
+    "pydantic",
+    "pydantic-settings",
+    "pyyaml",
+    "reactivex",
+    "requests",
+    "rerun-sdk", # what the Spot and the evals draw in the viewer
+    "rich",
+    "scipy",
+    "starlette", # the gateway (experimental/gateway/app.py)
+    "textual",
+    "tomli; python_version < '3.11'", # tomllib fallback (experimental/gateway/discovery.py)
+    "torch", # the depth model of the security demo
+    "transformers",
+    "typer",
+    "typing_extensions",
+    "uvicorn",
+    "watchfiles>=1.0", # the file watchers of the gateway
+    # Nothing imports it. The range keeps the generated _pb2 files of other libraries loading.
+    "protobuf>=6.33.5,<7",
+    # The Viser panel of the arms. dimos-manipulation requires both on every platform but
+    # Linux aarch64, where embreex has no wheel. The workspace overrides embreex away, so a
+    # checkout has the panel there too.
+    "viser[urdf]>=1.0.29",
+    "yourdfpy",
+    "ipykernel", # notebooks in a checkout
+]
+
+# The complete system has no optional part but these. Each is a real choice: a build of ONNX
+# Runtime, a library without a wheel on one platform, a robot SDK that few need, a license.
+# In a checkout: uv sync --package app --extra <name> --inexact
+[project.optional-dependencies]
+# The two builds of ONNX Runtime install the same files. `cpu` is in every install today
+# (see dimos-perception above), `cuda` puts the GPU build over it.
+cpu = [
+    "onnxruntime>=1.21", # >=1.21 for onnxruntime.preload_dlls()
+]
+cuda = [
+    "onnxruntime-gpu>=1.21; platform_machine == 'x86_64'",
+    "dimos-mapping[mesh]==0.1.0", # Warp, for the marching cubes of MeshModule
+]
+
+# DDS transport. CycloneDDS has no wheel for Python 3.14 and none for Linux aarch64: there it
+# is built from source (packages/dimos-core/docs/usage/transports/dds.md).
+dds = [
+    "dimos-core[dds]==0.1.0",
+]
+
+# USD support for loading robot and scene assets. usd-core has no wheel for Linux aarch64
+# below Python 3.11.
+scene = [
+    "dimos-core[usd]==0.1.0",
+]
+
+# The Spot of Boston Dynamics (dimos/experimental/robot/bosdyn).
+spot = [
+    "bosdyn-client>=4.0.0",
+    "bosdyn-api>=4.0.0",
+    "bosdyn-core>=4.0.0",
+]
+
+# The YOLO detectors. Ultralytics and its weights are AGPL-3.0, so this is opt-in.
+yolo = [
+    "dimos-models[yolo]==0.1.0",
+]
+
+[tool.hatch.build.targets.wheel]
+# By file type: a data file that code loads needs its type here.
+include = [
+    "dimos/**/*.py",
+    "dimos/**/*.js",
+    "dimos/**/*.json",
+    "dimos/**/*.urdf",
+    "dimos/**/*.yaml",
+    "experimental/gateway/**/*.py",
+    "experimental/gateway/annotations.yaml",
+    "experimental/gateway/assets/**",
+]
+exclude = ["**/test_*.py", "**/conftest.py", "experimental/gateway/tests/**"]
+
+[tool.deptry]
+known_first_party = ["dimos", "experimental"]
+
+[tool.deptry.per_rule_ignores]
+# deptry takes every dimos.* module for this package, so it sees no use of the packages.
+# The packages import ONNX Runtime. ipykernel, protobuf and viser are explained at their lines.
+DEP002 = [
+    "dimos-agents",
+    "dimos-arms",
+    "dimos-astar",
+    "dimos-control",
+    "dimos-core",
+    "dimos-drone",
+    "dimos-hardware",
+    "dimos-imitation",
+    "dimos-manipulation",
+    "dimos-mapping",
+    "dimos-models",
+    "dimos-navigation",
+    "dimos-orchestration",
+    "dimos-perception",
+    "dimos-robots",
+    "dimos-simulation",
+    "dimos-teleop",
+    "dimos-unitree",
+    "dimos-visualization",
+    "dimos-web",
+    "ipykernel",
+    "onnxruntime",
+    "onnxruntime-gpu",
+    "protobuf",
+    "viser",
+    "yourdfpy",
+]
+# Ignore both codes, so that what is installed cannot change the result.
+# The test tools and the `tests` group of the root project, which the tests run with.
+DEP001 = ["click", "coverage", "dimos_cdrgen", "httpx", "pexpect", "playwright", "pytest", "pytest_mock", "requests_mock"]
+DEP003 = ["click", "coverage", "dimos_cdrgen", "httpx", "pexpect", "playwright", "pytest", "pytest_mock", "requests_mock"]
+
+[tool.deptry.package_module_name_map]
+# Keys match dependency spelling, including case, in this deptry release.
+# Explicit mappings also work when an optional dependency is not installed.
+bosdyn-client = "bosdyn"
+eclipse-zenoh = "zenoh"
+opencv-contrib-python = "cv2"
+Pillow = "PIL"
+pyyaml = "yaml"
+rerun-sdk = "rerun"
