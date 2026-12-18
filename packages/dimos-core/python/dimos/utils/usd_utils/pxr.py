@@ -30,8 +30,9 @@ Vector = tuple[float, float, float]
 
 _NO_USD = (
     "Reading or writing USD needs usd-core (pxr): pip install 'dimos-core[usd]', or "
-    "uv sync --extra scene --inexact in a checkout. On linux-aarch64 a wheel exists only from "
-    "usd-core 26.11 and only for Python 3.11 and up, so a 3.10 arm robot cannot provide USD at all."
+    "uv sync --package dimos-core --extra usd --inexact in a checkout. On linux-aarch64 a wheel "
+    "exists only from usd-core 26.11 and only for Python 3.11 and up, so a 3.10 arm robot "
+    "cannot provide USD at all."
 )
 _PXR: Pxr | None = None
 _PXR_LOCK = Lock()
