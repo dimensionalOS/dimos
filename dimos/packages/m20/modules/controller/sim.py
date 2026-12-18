@@ -34,7 +34,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.packages.m20.modules.controller.module import M20ControllerConfig
 from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.policy import LEG_JOINTS, M20_POLICY_JOINTS, M20Policy
-from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, m20_usd
+from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, m20_sim_usd
 from dimos.packages.sim2.modules.body.module import SimBody, SimBodyConfig
 from dimos.packages.sim2.protocols.sim import wall_ticks
 from dimos.robot.assets.model import UsdModel
@@ -84,7 +84,7 @@ def _real_action_clip() -> float:
 
 
 class M20ControllerSimConfig(SimBodyConfig):
-    usd: UsdModel = Field(default_factory=m20_usd)
+    usd: UsdModel = Field(default_factory=m20_sim_usd)
     joint_names: tuple[str, ...] = tuple(f"m20/{joint}" for joint in M20_POLICY_JOINTS)
     # The policy's gains, as its motors run them: the legs held to a position, the wheels to a velocity.
     kp: tuple[float, ...] | None = tuple(M20Policy.kp)

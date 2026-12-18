@@ -35,7 +35,6 @@ from dimos.simulation.sensors.mid360.lidar import sim_mid360
 from dimos.simulation.sensors.mid360.pattern import POINT_RATE, Mid360Pattern
 from dimos.spec import perception
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.lfs import pull_model_assets
 
 logger = setup_logger()
 
@@ -164,8 +163,6 @@ class LivoxSim(NativeModule, SimSensor, perception.Lidar, perception.IMU):
 
     @rpc
     def build(self) -> None:
-        # Before its process (launched here, as it serves rpcs) serves its files, which name every mesh layer its USD references.
-        pull_model_assets(self.config.usd)
         super().build()
         # The world answers once it is built, after every module started: asked off the caller's thread.
         Thread(target=self._join_world, name=f"{self.frame_id} world", daemon=True).start()

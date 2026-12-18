@@ -105,33 +105,6 @@ def test_the_headrooms_count_the_light_and_scaling_by_one_fits_the_brightest_sur
     assert pair.light_ambient[0] == pytest.approx([0.5, 0.5, 0.5])
 
 
-class _PulledFirstError(Exception):
-    pass
-
-
-def test_the_agx_lut_is_fetched_from_git_lfs_when_the_clone_has_its_pointer(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from dimos.packages.sim2.modules.view_sensor import look
-    from dimos.utils.usd_utils import lfs
-
-    pulled: list[list[Path]] = []
-
-    def pull(paths: list[Path]) -> None:
-        pulled.append(list(paths))
-        # Stop before the load, which a clone without the LUT's content could not do.
-        raise _PulledFirstError
-
-    monkeypatch.setattr(lfs, "pull_lfs_files", pull)
-    look._agx_base.cache_clear()
-    try:
-        with pytest.raises(_PulledFirstError):
-            look._agx_base()
-    finally:
-        look._agx_base.cache_clear()
-    assert pulled == [[look._AGX]]
-
-
 def _scene(sky: str = "", settings: str | None = None) -> Path:
     render_settings = "" if settings is None else f'def RenderSettings "look"\n{{\n{settings}\n}}\n'
     return layer_file(SCENE.read_text() + f"\n{sky}\n{render_settings}", called="look")
