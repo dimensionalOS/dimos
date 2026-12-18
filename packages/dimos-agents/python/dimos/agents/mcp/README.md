@@ -7,7 +7,7 @@ Try the [standalone MCP demo](https://docs.dimensional.org/capabilities/agents/#
 ## Setup
 
 ```bash
-uv sync --extra base --extra unitree --inexact
+uv sync --extra base --inexact
 ```
 
 Add to your coding agents (choose project or global):

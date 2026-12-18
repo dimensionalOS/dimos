@@ -8,10 +8,10 @@ the underlying planning and perception stack.
 
 ## Prerequisites
 
-Use the [official installer](/docs/installation/index.md) first; its default extras include manipulation. To add the dependencies to an existing developer environment:
+Use the [official installer](/docs/installation/index.md) first. In a checkout, the arm, the planner, the agent and the simulation come with `uv sync`. Perception and the viewer need the `base` extra, and ONNX Runtime `cpu` or `cuda`:
 
 ```bash
-uv sync --extra manipulation --inexact
+uv sync --extra base --extra cpu --inexact
 ```
 
 This installs perception, EdgeTAM, MuJoCo, web/MCP, and agent dependencies
