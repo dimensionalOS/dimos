@@ -62,9 +62,12 @@ def wrist_camera(env: PackingRun, side: str) -> CameraConfig:
 
 
 class WristView:
-    """Left wrist optical site and the source bottle's chamber and plunger centres."""
+    """Optical site and chamber/plunger centres for one recorded grasp."""
 
-    def __init__(self, env: PackingRun, lens: CameraConfig) -> None:
+    def __init__(
+        self, env: PackingRun, lens: CameraConfig, *, hand: int = 0, chamber: str | None = None
+    ) -> None:
+        side = ("left", "right")[hand]
         plant = env.plant
         self.camera = lens
         self.intrinsics = np.array([lens.fx, lens.fy, lens.cx, lens.cy])
@@ -74,12 +77,15 @@ class WristView:
         # The renderer names that very same site with the mounted TF alias.
         paths = world_frame_prims(open_stage(plant.world.usd, root=plant.world.asset_root))
         self.site = model.site("/" + paths[lens.frame_id]).id
-        loose = env.settings.bodies.loose
+        chamber = chamber or f"{env.settings.bodies.loose}/ChamberX"
+        loose = chamber.rsplit("/", 1)[0]
         self.bottle = model.body(loose).id
-        self.chamber = model.geom(f"{loose}/ChamberX").id
+        self.chamber = model.geom(chamber).id
         self.pump = model.geom(f"{loose}/Dispenser/Plunger").id
-        self.wrist = model.body("main/left_wrist_yaw_link").id
-        self.fingers = [model.joint(f"main/left_hand/finger_{i}_joint").qposadr[0] for i in (1, 2)]
+        self.wrist = model.body(f"main/{side}_wrist_yaw_link").id
+        self.fingers = [
+            model.joint(f"main/{side}_hand/finger_{i}_joint").qposadr[0] for i in (1, 2)
+        ]
 
     def labels(self, tick: int, rgb: RGB) -> dict[str, Any]:
         data = self.backend.data
@@ -96,6 +102,13 @@ class WristView:
             base_m=data.xpos[self.bottle].copy(),
             object_m=centers[0],
             object_uv=uv[0],
+            in_frame=bool(
+                np.any(
+                    (local[:, 2] > 0)
+                    & (uv >= 0).all(axis=1)
+                    & (uv < np.array([rgb.shape[1], rgb.shape[0]])).all(axis=1)
+                )
+            ),
             pump_m=centers[1],
             pump_uv=uv[1],
             true_m=data.xpos[self.wrist].copy(),
@@ -114,9 +127,14 @@ class WristReplay:
     """Restore only the recorded pose. No integration, control or scoring."""
 
     def __init__(self, env: PackingRun, renderer: MujocoRenderer) -> None:
-        self.view = WristView(env, wrist_camera(env, "left"))
+        self.env = env
+        self.cameras = tuple(wrist_camera(env, side) for side in ("left", "right"))
+        self.view = WristView(env, self.cameras[0])
         self.renderer = renderer
-        renderer.load(env.plant.world, (self.view.camera,))
+        renderer.load(env.plant.world, self.cameras)
+
+    def select(self, hand: int, chamber: str) -> None:
+        self.view = WristView(self.env, self.cameras[hand], hand=hand, chamber=chamber)
 
     def render(self, qpos: Float, ticks: Ticks) -> dict[str, Any]:
         backend = self.view.backend

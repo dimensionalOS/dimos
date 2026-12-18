@@ -256,6 +256,44 @@ Only fresh stepped trials measure contact and pickup outcomes.
 exported ONNX graph and a control with shuffled images. Package the result
 beside the same `adaptive.onnx` used for the head-only comparison.
 
+### Train and compare both hands on complete delivery traces
+
+A delivery manifest names the archive and the chamber geometry for each
+descent in order, including retries. Use the actual target from that trial.
+The actor never receives the prim name. The adjacent `decisions.json` records
+the active hand. Both wrist transforms and the chamber position come from
+the same recorded pose. The collector stores 80 × 60 RGB, attitude, labels
+and per-frame provenance. For example, a two-pick training run and a
+different reserved one-pick run can use this manifest.
+
+```json
+[
+  {"path":"train/trajectory.npz","split":"train","targets":["/world/Handling/Amber01/ChamberX","/world/Handling/Amber02/ChamberX"]},
+  {"path":"held/trajectory.npz","split":"test","targets":["/world/Handling/Amber02/ChamberX"]}
+]
+```
+
+```bash
+"$D" "$X/wrist_delivery.py" "$R" manifest.json frames.npz --repeats 5
+"$L" "$X/train_wrist.py" frames.npz wrist.onnx --steps 1950 --seed 1453
+"$D" "$X/score_wrist.py" frames.npz comparison.json baseline.onnx wrist.onnx
+```
+
+A `null` target skips a reach excluded from the training set. For training
+variants, `"variant":"/world/Handling/Chestnut02/Barrel"` swaps the two free
+body poses before rendering. `perturb_m` sets the per-axis range of extra
+descent views. Keep every variant on the same side of the split as its source.
+A `test` trajectory always uses the recorded poses. A separate `probe` split
+can exercise synthetic variations on reserved poses. Report that comparison
+separately. Training uses only `train` sources.
+
+The `in_frame` label records whether either the chamber or plunger centre
+projects into the image. An intervening object can still obscure it.
+`score_wrist.py` runs the shipped inference path and reports Euclidean errors
+in millimetres by hand, phase and trajectory. Close is a diagnostic only.
+The current controller uses wrist alignment during descent and insertion.
+Measure contact and delivery in new stepped trials.
+
 ## Collect another study
 
 Prepare a directory `R` containing the following files under `input/`.

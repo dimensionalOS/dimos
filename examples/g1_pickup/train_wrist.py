@@ -20,8 +20,10 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import onnx
 import onnxruntime as ort
 import torch
 from torch import Tensor, nn
@@ -47,21 +49,61 @@ class EyeInHand(nn.Module):
         return output
 
 
-def train(path: Path, output: Path, steps: int, seed: int) -> None:
-    torch.set_num_threads(3)
-    torch.manual_seed(seed)
+def samples(path: Path) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor | None, list[str]]:
+    """Keep splits at trajectory granularity, including every augmented view."""
     with np.load(path) as a:
         rgb = torch.from_numpy(a["rgb"])
-        attitude = torch.from_numpy(a["state"][:, :2])
-        target = torch.from_numpy(a["target"])
-        validation = torch.from_numpy(a["source"] >= a["source"].max() - 1)
-        names = a["paths"][-2:].tolist()
+        target = torch.from_numpy(a["target"].astype("f"))
+        source = a["source"]
+        if "split" in a:
+            attitude = torch.from_numpy(((a["rpy"][:, :2] - [0, np.deg2rad(33)]) * 10).astype("f"))
+            test_sources = a["split"] != "train"
+            validation = test_sources[source]
+            names = a["paths"][test_sources].tolist()
+            # Balance each grasp phase across both hands. A stalled descent
+            # otherwise overwhelms every close and insertion in the batch.
+            groups = np.char.add(np.char.add(a["phase"], a["hand"].astype(str)), a["chamber"])
+            _, membership, counts = np.unique(
+                groups[~validation], return_inverse=True, return_counts=True
+            )
+            weights = torch.from_numpy(1 / np.sqrt(counts[membership])).float()
+        else:
+            attitude = torch.from_numpy(a["state"][:, :2])
+            validation = source >= source.max() - 1
+            names = a["paths"][-2:].tolist()
+            weights = None
+    return rgb, attitude, target, torch.from_numpy(validation), weights, names
+
+
+def train(
+    path: Path,
+    output: Path,
+    steps: int,
+    seed: int,
+    *,
+    initial: Path | None = None,
+    learning_rate: float = 0.002,
+) -> None:
+    torch.set_num_threads(3)
+    torch.manual_seed(seed)
+    rgb, attitude, target, validation, weights, names = samples(path)
     train_ids = torch.where(~validation)[0]
     net = EyeInHand()
-    optimizer = torch.optim.AdamW(net.parameters(), lr=0.002)
+    if initial is not None:
+        # Resume the same architecture from its portable float graph.
+        params = onnx.load(initial).graph.initializer
+        net.load_state_dict(
+            {p.name: torch.from_numpy(onnx.numpy_helper.to_array(p).copy()) for p in params}
+        )
+    optimizer = torch.optim.AdamW(net.parameters(), lr=learning_rate)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, steps)
     for step in range(steps):
-        idx = train_ids[torch.randint(len(train_ids), (48,))]
+        batch = (
+            torch.randint(len(train_ids), (48,))
+            if weights is None
+            else torch.multinomial(weights, 48, replacement=True)
+        )
+        idx = train_ids[batch]
         image = rgb[idx].float()
         gain = 1 + 0.12 * torch.randn((len(idx), 1, 1, 3))
         bias = 9 * torch.randn((len(idx), 1, 1, 3))
@@ -75,11 +117,7 @@ def train(path: Path, output: Path, steps: int, seed: int) -> None:
         optimizer.step()
         schedule.step()
         if step % 150 == 0:
-            with torch.no_grad():
-                avg = (net(rgb[validation], attitude[validation]) - target[validation]).abs().mean(
-                    0
-                ) * 10
-                print(step, float(loss.detach()), avg.tolist(), flush=True)
+            print(step, float(loss.detach()), flush=True)
     net.eval()
     torch.onnx.export(
         net,
@@ -93,7 +131,7 @@ def train(path: Path, output: Path, steps: int, seed: int) -> None:
     session = ort.InferenceSession(str(output), providers=["CPUExecutionProvider"])
     x = rgb[validation].numpy()
 
-    def evaluate(frames: np.ndarray) -> list[float]:
+    def evaluate(frames: np.ndarray[Any, Any]) -> list[float]:
         pred = np.stack(
             [
                 session.run(None, {"rgb": im[None], "attitude": a[None]})[0][0]
@@ -105,6 +143,8 @@ def train(path: Path, output: Path, steps: int, seed: int) -> None:
     report = dict(
         seed=seed,
         steps=steps,
+        initial=str(initial) if initial else None,
+        learning_rate=learning_rate,
         train=len(train_ids),
         validation=len(x),
         held_traces=names,
@@ -121,5 +161,14 @@ if __name__ == "__main__":
     p.add_argument("output", type=Path)
     p.add_argument("--steps", type=int, default=1250)
     p.add_argument("--seed", type=int, default=1453)
+    p.add_argument("--initial", type=Path)
+    p.add_argument("--learning-rate", type=float, default=0.002)
     args = p.parse_args()
-    train(args.examples, args.output, args.steps, args.seed)
+    train(
+        args.examples,
+        args.output,
+        args.steps,
+        args.seed,
+        initial=args.initial,
+        learning_rate=args.learning_rate,
+    )
