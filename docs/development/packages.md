@@ -1,10 +1,10 @@
 # Python package boundaries
 
-The repository is a uv workspace. Nineteen packages are members of it, each in its own
+The repository is a uv workspace. Twenty packages are members of it, each in its own
 folder below `packages/`: core, agents, arms, astar, control, drone, hardware, imitation,
-manipulation, mapping, models, navigation, orchestration, perception, simulation, teleop,
-unitree, visualization and web. The other robots and the application still sit in one
-Python tree, `dimos/`.
+manipulation, mapping, models, navigation, orchestration, perception, robots, simulation,
+teleop, unitree, visualization and web. The application still sits in the root tree,
+`dimos/`.
 The following rules and table describe the planned distributions. The boundary test applies
 the map to the current checkout.
 
@@ -325,7 +325,10 @@ machine does not disturb it.
 
 1. It builds each package with `uv build --no-sources`: the sdist, the wheel from the sdist
    and the wheel from the tree. Both wheels must list the same files. No sdist holds a
-   `node_modules` folder, the recordings that tests replay, or more than 40 MB unpacked.
+   `node_modules` folder, the recordings that tests replay, or more than 40 MB unpacked. No
+   wheel holds a pointer of Git LFS in place of a file. The wheel of `dimos-robots` holds
+   the meshes of the M20, so fetch them first:
+   `git lfs pull --include="packages/*/python/**" --exclude=""`.
 2. No path is in two wheels. No wheel holds a test file, a second `__init__.py`, a `.lcm`
    file, a crate or a docs page. The wheel of `dimos-core` holds the class of every message
    definition.

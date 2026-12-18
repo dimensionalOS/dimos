@@ -374,7 +374,8 @@ mod tests {
     use super::*;
 
     fn shadow_config() -> ShadowConfig {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../shadow.toml");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../python/dimos/robot/deeprobotics/m20/controller/shadow.toml");
         ShadowConfig::load(&path).unwrap()
     }
 

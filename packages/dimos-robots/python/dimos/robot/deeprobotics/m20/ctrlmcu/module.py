@@ -71,9 +71,9 @@ VENDOR_REPLY_TIMEOUT_MS = {
 
 
 class M20CtrlMcuConfig(NativeModuleConfig):
-    source_dir: str | None = "dimos/robot/deeprobotics/m20/ctrlmcu/rust"
+    source_dir: str | None = "packages/dimos-robots/crates/dimos-m20-ctrlmcu"
     executable: str = "result/bin/m20_ctrlmcu"
-    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-m20-ctrlmcu"
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-m20-ctrlmcu"
     stdin_config: bool = True
 
     device: str = "/dev/ttyS3"

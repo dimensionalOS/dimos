@@ -64,9 +64,13 @@ BRINGS = {
     "dimos-arms": {"xarm-python-sdk", "piper-sdk", "can-motor-control"},
     "dimos-drone": {"pymavlink"},
     "dimos-models": {"torch", "transformers"},
+    # With dimos-arms, which it requires.
+    "dimos-robots": {"xarm-python-sdk", "piper-sdk", "can-motor-control"},
     "dimos-unitree": {"unitree-webrtc-connect"},
     "dimos-visualization": {"rerun-sdk", "dimos-viewer"},
 }
+# How a file of Git LFS looks in a checkout that did not fetch it.
+LFS_POINTER = b"version https://git-lfs.github.com/spec/v1"
 # The largest sdist unpacks to a few megabytes. A folder of downloads or of a build is far
 # beyond that: node_modules below web/ alone has 74 MB.
 MAX_SDIST_MB = 40
@@ -128,6 +132,13 @@ def build(package: str, out: Path, scratch: Path) -> Path:
     errors = sdist_errors(sizes)
     if errors:
         fail(f"The sdist of {package} holds what it should not", errors)
+    pointers = lfs_pointers(wheel)
+    if pointers:
+        fail(
+            f"The wheel of {package} holds pointers of Git LFS in place of the files. Fetch "
+            'them with `git lfs pull --include="packages/*/python/**" --exclude=""`',
+            pointers,
+        )
     difference = wheel_files(wheel) ^ wheel_files(from_tree)
     if difference:
         fail(
@@ -151,6 +162,16 @@ def sdist_errors(sizes: dict[str, int]) -> list[str]:
     if megabytes > MAX_SDIST_MB:
         errors.append(f"{megabytes:.0f} MB unpacked, more than {MAX_SDIST_MB} MB")
     return errors
+
+
+def lfs_pointers(wheel: Path) -> list[str]:
+    """The files of a wheel that are pointers of Git LFS. A pointer is about 130 bytes."""
+    with zipfile.ZipFile(wheel) as archive:
+        return sorted(
+            info.filename
+            for info in archive.infolist()
+            if info.file_size < 1024 and archive.read(info).startswith(LFS_POINTER)
+        )
 
 
 def wheel_files(wheel: Path) -> set[str]:

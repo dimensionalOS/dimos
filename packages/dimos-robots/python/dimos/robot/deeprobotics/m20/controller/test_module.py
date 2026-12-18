@@ -14,11 +14,10 @@
 
 """The python config and the rust struct agree field for field."""
 
-from pathlib import Path
-
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.robot.deeprobotics.m20.controller.module import M20ControllerConfig
 
-_RUST = Path(__file__).parent / "rust" / "src" / "module.rs"
+_RUST = DIMOS_PROJECT_ROOT / "packages/dimos-robots/crates/dimos-m20-controller/src/module.rs"
 
 
 def test_the_wire_config_has_every_rust_field() -> None:

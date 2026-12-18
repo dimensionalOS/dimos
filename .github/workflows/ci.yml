@@ -514,6 +514,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+      - name: Fetch the LFS files that a wheel holds
+        # The meshes of the M20, in the wheel of dimos-robots. Fetched by path: `lfs: true` on
+        # the checkout would also pull the docs media and the DimSim scenes.
+        run: git lfs pull --include="packages/*/python/**" --exclude=""
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
       - name: Install system dependencies

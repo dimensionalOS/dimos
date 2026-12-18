@@ -48,7 +48,7 @@ fn start_sim() -> Option<(Server, MujocoSim)> {
         return None;
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../..")
+        .join("../../../..")
         .canonicalize()
         .unwrap();
     let mut child = Command::new(python)
