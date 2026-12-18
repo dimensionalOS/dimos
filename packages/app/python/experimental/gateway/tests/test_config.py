@@ -456,6 +456,55 @@ def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> N
     assert subprocess.run(check, env=environment, cwd=DIMOS_PROJECT_ROOT).returncode == 0, rewrite
 
 
+IMPORT_THE_GATEWAY = """
+from importlib import import_module
+from importlib.metadata import distributions
+import pkgutil
+
+import experimental.gateway
+from experimental.gateway import launches
+
+for module in pkgutil.walk_packages(experimental.gateway.__path__, "experimental.gateway."):
+    if ".tests" not in module.name and not module.name.endswith("__main__"):
+        import_module(module.name)
+# what every launch calls
+launches.launch_env_defaults()
+print(*sorted(distribution.metadata["Name"].lower() for distribution in distributions()))
+"""
+
+
+@pytest.mark.self_hosted
+def test_the_gateway_runs_in_the_environment_dimos_yaml_makes_for_it(tmp_path: Path) -> None:
+    """Desktop's copy of dimos: `setup:` installs the `gateway` group alone, `start:` runs from the application's folder."""
+    manifest = yaml.safe_load((DIMOS_PROJECT_ROOT / "dimos.yaml").read_text())
+    folder = "packages/app/python"
+    assert manifest["start"].startswith(f"cd {folder} && ")
+    # with ROS on PYTHONPATH its packages would count as installed
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("PYTHONPATH", "VIRTUAL_ENV", "PYTEST_VERSION")
+    }
+    environment["UV_PROJECT_ENVIRONMENT"] = str(tmp_path / "venv")
+    subprocess.run(
+        manifest["setup"], shell=True, cwd=DIMOS_PROJECT_ROOT, env=environment, check=True
+    )
+    done = subprocess.run(
+        [tmp_path / "venv" / "bin" / "python", "-c", IMPORT_THE_GATEWAY],
+        cwd=DIMOS_PROJECT_ROOT / folder,
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    installed = set(done.stdout.split())
+    assert {"dimos-core", "dimos-web"} <= installed
+    # no package that the gateway does not import, and neither build of ONNX Runtime
+    heavy = {"app", "torch", "onnxruntime", "onnxruntime-gpu", "rerun-sdk"}
+    others = {name for name in installed if name.startswith("dimos-")} - {"dimos-core", "dimos-web"}
+    assert not (installed & heavy) and not others
+
+
 def test_serve_refuses_a_socket_path_too_long_to_bind(tmp_path: Path) -> None:
     socket_path = tmp_path / ("s" * constants.UNIX_SOCKET_PATH_LIMIT) / "dimos-gateway.sock"
     with pytest.raises(SystemExit, match="dimos-gateway.socket"):
