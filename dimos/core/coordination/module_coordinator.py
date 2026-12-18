@@ -230,14 +230,23 @@ class ModuleCoordinator(Resource):
 
     def list_streams(self) -> list[StreamDescriptor]:
         """Describe the wired streams of deployed modules using their existing RPCs."""
+        # asked outside the lock, so a module that never answers can't stall list_modules and every other call
         with self._modules_lock:
-            descriptors: list[StreamDescriptor] = []
-            for module in self._deployed_modules.values():
-                descriptors.extend(
-                    descriptor._replace(module=module.instance_name)
-                    for descriptor in module.get_stream_descriptors()
+            modules = list(self._deployed_modules.values())
+        descriptors: list[StreamDescriptor] = []
+        for module in modules:
+            ask = module.get_stream_descriptors
+            try:
+                answer = ask.call_with_timeout(5.0) if hasattr(ask, "call_with_timeout") else ask()
+            except TimeoutError:
+                logger.warning(
+                    "module never answered its stream query", module=module.instance_name
                 )
-            return descriptors
+                continue
+            descriptors.extend(
+                descriptor._replace(module=module.instance_name) for descriptor in answer
+            )
+        return descriptors
 
     def load_blueprint_by_name(self, name: str) -> None:
         # Avoid circular import.

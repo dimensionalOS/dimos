@@ -218,7 +218,11 @@ class Live:
         by_class = {
             module["class"]: module for module in (scanned or {}).get("modules", {}).values()
         }
-        streams = self.streams()
+        try:
+            streams = self.streams()
+        except TimeoutError:
+            # a module that never answers its stream query (M20's MLS planner) must not hide every module's RPCs
+            streams = []
         found = []
         for instance in app.list_modules():
             module_id = instance_id(instance.instance_name)
