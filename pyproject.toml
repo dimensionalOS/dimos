@@ -149,7 +149,6 @@ dependencies = [
     "textual",
     "typer",
     "keyring>=25,<26",
-    "ipython",
     "rich",
     "protobuf>=6.33.5,<7",
     "psutil",
@@ -270,9 +269,8 @@ cuda = [
 ]
 
 sim = [
-    # dimos-simulation brings MuJoCo. The robots import it too.
+    # dimos-simulation brings MuJoCo, and dimos-teleop pygame. The robots import both.
     "mujoco",
-    "mjcf-to-urdf",
     "pygame-ce",
 ]
 
@@ -569,7 +567,6 @@ DEP001 = [
     "builtin_interfaces",
     "geometry_msgs",
     "gs_usb",
-    "habitat_sim",
     "hdas_msg",
     "isaacsim",
     "lcm_msgs",
@@ -587,7 +584,6 @@ DEP003 = [
     "builtin_interfaces",
     "geometry_msgs",
     "gs_usb",
-    "habitat_sim",
     "hdas_msg",
     "isaacsim",
     "lcm_msgs",
@@ -603,13 +599,10 @@ DEP003 = [
 # Keys match dependency spelling, including case, in this deptry release.
 # Explicit mappings also work when an optional dependency is not installed.
 bosdyn-client = "bosdyn"
-drake = "pydrake"
 eclipse-zenoh = "zenoh"
-edgetam-dimos = "sam2"
 ftservo-python-sdk = "scservo_sdk"
 GitPython = "git"
 gtsam-extended = "gtsam"
-hydra-core = "hydra"
 ipython = "IPython"
 openai-whisper = "whisper"
 opencv-contrib-python = "cv2"
@@ -626,7 +619,6 @@ rerun-sdk = "rerun"
 unitree-sdk2py-dimos = "unitree_sdk2py"
 usd-core = "pxr"
 warp-lang = "warp"
-websocket-client = "websocket"
 xarm-python-sdk = "xarm"
 
 [tool.ruff]
