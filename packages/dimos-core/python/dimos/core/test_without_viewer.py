@@ -48,9 +48,11 @@ def test_sdk_without_bridge_defaults_to_no_viewer(tmp_path, monkeypatch) -> None
         vis_module("rerun")
 
 
-def test_a_checkout_without_the_viewer_names_the_extra(monkeypatch) -> None:
+def test_a_checkout_without_the_viewer_names_the_sync_of_the_package(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "dimos.visualization.rerun.bridge", None)
     monkeypatch.setattr(constants, "IS_CHECKOUT", True)
 
-    with pytest.raises(ImportError, match="viewer=rerun needs the visualization extra: uv sync"):
+    with pytest.raises(
+        ImportError, match="viewer=rerun needs dimos-visualization: uv sync --package"
+    ):
         vis_module("rerun")

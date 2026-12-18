@@ -30,9 +30,9 @@ at `SPOT_URDF_PATH` instead of Spot's live snapshot: `SpotHighLevel` subclasses
 `StaticTfPublisher`, which republishes those static extrinsics on an interval so
 the moving odom edge and rigid mounts together anchor every recorded frame.
 
-`bosdyn` is an optional extra (`uv sync --extra spot`); its imports live inside
-methods so this file stays importable — and blueprint discovery keeps working —
-on hosts where the SDK isn't installed.
+`bosdyn` is the extra `spot` of the application (`uv sync --package app --extra spot
+--inexact`); its imports live inside methods so this file stays importable — and blueprint
+discovery keeps working — on hosts where the SDK isn't installed.
 """
 
 from __future__ import annotations
