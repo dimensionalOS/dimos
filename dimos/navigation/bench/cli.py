@@ -18,12 +18,13 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import replace
+import fnmatch
 import glob
 import json
 import os
 from pathlib import Path
-import re
 import signal
+import stat
 from typing import TYPE_CHECKING, cast
 
 from rich.progress import (
@@ -62,27 +63,44 @@ def override_flag(setting: str) -> str:
     return f"--{key.lower().replace('_', '-')}={value}"
 
 
+def _run_candidates(pattern: str) -> list[Path]:
+    """Use glob's name matcher without letting glob suppress directory read or stat errors."""
+    paths = [Path()] if pattern else []
+    for part in Path(os.path.expanduser(pattern)).parts:
+        if glob.escape(part) == part:
+            # Look up literals directly, even after a wildcard or in a search-only directory.
+            paths = [path / part for path in paths]
+            continue
+        matches: list[Path] = []
+        for parent in paths:
+            try:
+                names = os.listdir(parent)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            matches.extend(
+                parent / name
+                for name in fnmatch.filter(names, part)
+                if part.startswith(".") or not name.startswith(".")
+            )
+        paths = matches
+    return paths
+
+
 def run_dirs(patterns: list[str]) -> list[Path]:
     """The run directories the patterns name, each a path or a glob."""
     dirs: list[Path] = []
     for pattern in patterns:
-        matches = sorted(glob.glob(os.path.expanduser(pattern)))
+        matches = []
+        for path in sorted(_run_candidates(pattern), key=str):
+            try:
+                if stat.S_ISDIR(path.stat().st_mode):
+                    matches.append(path)
+            except (FileNotFoundError, NotADirectoryError):  # Missing suffix or dangling link.
+                continue
         if not matches:
             raise typer.BadParameter(f"no run directory matches {pattern}")
-        dirs.extend(Path(match) for match in matches)
+        dirs.extend(matches)
     return dirs
-
-
-def label_of(dirs: list[Path]) -> str:
-    """A side's default name: its run directory's, the name its chunks share, or their parent's."""
-    names = sorted({d.resolve().name for d in dirs})
-    stems = {re.sub(r"-\d+$", "", name) for name in names}
-    parents = {d.resolve().parent.name for d in dirs}
-    if len(names) == 1:
-        return names[0]
-    if len(stems) == 1:
-        return stems.pop()
-    return parents.pop() if len(parents) == 1 else "+".join(names)
 
 
 @app.command("freeze")
@@ -171,7 +189,14 @@ def run_command(
         new_run_dir,
         run as run_suite,
     )
-    from dimos.navigation.bench.suite import PROBES, FreezeConfig, Manifest, freeze, freeze_probe
+    from dimos.navigation.bench.suite import (
+        PROBES,
+        ConflictingCaseError,
+        FreezeConfig,
+        Manifest,
+        freeze,
+        freeze_probe,
+    )
 
     if split not in ("dev", "held_out", "all"):
         raise typer.BadParameter("split must be dev, held_out or all")
@@ -188,7 +213,10 @@ def run_command(
         suites.append(default)
     several = probes or len(suites) > 1
     if out is None:
-        out = new_run_dir("suites" if several else Manifest.load(suites[0]).suite)
+        try:
+            out = new_run_dir("suites" if several else Manifest.load(suites[0]).suite)
+        except ConflictingCaseError as error:
+            raise typer.BadParameter(str(error)) from error
     if probes:
         out.mkdir(parents=True)
         for name, probe in PROBES.items():
@@ -216,6 +244,8 @@ def run_command(
                 run_suite(replace(config, suite=path, out_dir=run_dir), _report(bar))
             typer.echo(f"run finished -> {run_dir}")
             _finish(run_dir)
+    except ConflictingCaseError as error:
+        raise typer.BadParameter(str(error)) from error
     except (KeyboardInterrupt, LowDiskError) as stop:
         low = isinstance(stop, LowDiskError)
         typer.echo(f"run stopped, {stop} -> {run_dir}" if low else f"run interrupted -> {run_dir}")
@@ -238,7 +268,7 @@ def score_command(
 
     try:
         _summary(rescore(run_dir))
-    except UnscorableRunError as refused:
+    except (OSError, UnscorableRunError) as refused:
         typer.echo(str(refused))
         raise typer.Exit(1) from refused
 
@@ -263,21 +293,15 @@ def report_command(
     ),
 ) -> None:
     """Write the report of the runs, with a comparison against a baseline and its numbers as json beside it."""
-    from dimos.navigation.bench.report import REPORT_FILE, load_side, write
+    from dimos.navigation.bench.report import load_side, write
 
-    new_dirs, base_dirs = run_dirs(runs), run_dirs(baseline)
     try:
-        new = load_side(new_label or label_of(new_dirs), new_dirs)
-        base = load_side(baseline_label or label_of(base_dirs), base_dirs) if base_dirs else None
-    except ValueError as missing:
+        new = load_side(new_label, run_dirs(runs))
+        base = load_side(baseline_label, run_dirs(baseline)) if baseline else None
+        if out is None:
+            out = new.default_output
+    except (OSError, ValueError) as missing:
         raise typer.BadParameter(str(missing)) from missing
-    if out is None:
-        folder = (
-            new_dirs[0]
-            if len(new_dirs) == 1
-            else os.path.commonpath([d.resolve() for d in new_dirs])
-        )
-        out = Path(folder) / REPORT_FILE
     path = write(new, out, base)
     typer.echo(path)
     if base is not None:
@@ -295,8 +319,12 @@ def replay_command(
 ) -> None:
     """Play the episode back: body motion in a MuJoCo viewer, the replay file in Rerun."""
     from dimos.navigation.bench.playback import find_episode, play
+    from dimos.navigation.bench.suite import ConflictingCaseError
 
-    play(find_episode(episode), speed=speed, loop=loop, rerun=rerun)
+    try:
+        play(find_episode(episode), speed=speed, loop=loop, rerun=rerun)
+    except ConflictingCaseError as error:
+        raise typer.BadParameter(str(error)) from error
 
 
 def _interrupt(*_: object) -> None:
@@ -354,9 +382,10 @@ def _finish(run_dir: Path) -> None:
 
 
 def _write_report(run_dir: Path) -> Path:
-    from dimos.navigation.bench.report import REPORT_FILE, load_side, write
+    from dimos.navigation.bench.report import load_side, write
 
-    return write(load_side(run_dir.name, [run_dir]), run_dir / REPORT_FILE)
+    side = load_side(run_dir.name, [run_dir])
+    return write(side, side.default_output)
 
 
 def _summary(results: Path) -> None:
