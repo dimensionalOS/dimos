@@ -11,7 +11,8 @@ Export `TYPESAFENAVIGATIONAGENT__API_KEY` first (see the [TypeSafe navigation ag
 ```bash
 test "$(git rev-parse HEAD)" = "${RELEASE_COMMIT:?Set RELEASE_COMMIT from the release test record}"
 export CYCLONEDDS_HOME=/opt/cyclonedds
-uv sync --locked --all-extras --all-groups
+# The root has no extras: --all-packages takes the extras of the application and of every package.
+uv sync --locked --all-packages --all-extras --all-groups
 uv run playwright install chromium firefox
 git lfs pull --include="misc/DimSim/**"
 # Builds native test dependencies and the DimSim frontend, and fetches test data, before running every pytest marker.
@@ -31,7 +32,7 @@ The daily e2e schedule runs on `main`. If there is no successful run for `RELEAS
 ## 1.2 Type checking
 
 ```bash
-uv run mypy dimos
+uv run mypy
 ```
 
 Expected result: mypy finishes without errors.
