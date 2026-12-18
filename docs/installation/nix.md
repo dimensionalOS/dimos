@@ -8,7 +8,7 @@ cd dimos
 nix develop
 ```
 
-The installer offers to install Nix if needed and enables flakes for a new installation. It also works with an existing Nix installation that has flakes disabled, but running `nix develop` yourself afterwards needs `nix-command` and `flakes` enabled. Choose library mode to install the published package instead; the installer downloads the flake files into that project and writes a `.python-version` file that selects the shell's Python.
+The installer offers to install Nix if needed and enables flakes for a new installation. It also works with an existing Nix installation that has flakes disabled, but running `nix develop` yourself afterwards needs `nix-command` and `flakes` enabled. Choose library mode to install dimOS 0.0.16.post1 from PyPI instead. The installer downloads the flake files into that project and writes a `.python-version` file that selects the shell's Python.
 
 Nix is an option for Arch Linux and other distributions whose package managers the installer does not handle. The Nix CI workflow runs this installer on Linux x86_64, Linux arm64 and macOS. Native Arch dependency installation through pacman is not implemented.
 
@@ -44,6 +44,7 @@ nix develop
 export UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never
 uv venv --python "$(command -v python3)"
 source .venv/bin/activate
+# dimOS 0.0.16.post1, the last release that was one package
 uv pip install --torch-backend cpu 'dimos[base,unitree,sim,drone]'
 uv run dimos --help
 ```

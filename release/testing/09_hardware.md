@@ -140,7 +140,7 @@ Expected result: Rerun shows live Color, Depth, ir_left and ir_right panes, and 
 
 ## 9.13 OAK camera
 
-Needs a Luxonis OAK-D (RVC2, for example an OAK-D S2) and the `oak` extra. On Linux the user needs the Luxonis udev rule (see `packages/dimos-hardware/python/dimos/hardware/sensors/camera/oak/README.md`).
+Needs a Luxonis OAK-D (RVC2, for example an OAK-D S2) and its SDK, which a checkout has (`dimos-hardware[oak]` from PyPI). On Linux the user needs the Luxonis udev rule (see `packages/dimos-hardware/python/dimos/hardware/sensors/camera/oak/README.md`).
 
 ```bash
 uv run dimos run oak-camera-vis --enable-pointcloud true

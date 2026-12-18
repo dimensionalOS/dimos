@@ -307,9 +307,8 @@ uv sync
 ```
 
 Add `--no-default-groups` to omit contributor test dependencies. The `--inexact` flag
-preserves additional packages already installed in your environment. For a new library
-installation, pass `--mode library --extras manipulation` to the official installer.
-Embedding models and unrelated utilities remain available through `misc`.
+preserves additional packages already installed in your environment. Library mode of the
+installer installs dimOS 0.0.16.post1. There, pass `--mode library --extras manipulation`.
 
 Python extras do not install native RealSense binaries, vendor SDK setup,
 system libraries, or robot/model assets. Follow the hardware-specific setup

@@ -198,8 +198,7 @@ a writer does not change the source feature or alignment contract.
 Unlabeled explicit ranges use `output.metadata.default_task_label` (default
 `"task"`) for dataset task metadata. Saved episode labels take precedence.
 Fill-mode exports retain `complementary_info.is_filled` as a boolean feature.
-SQLite recording inspection and HDF5 builds do not require the optional MCAP
-package; MCAP inputs require the `learning` extra.
+MCAP inputs need no extra: the MCAP reader is a requirement of `dimos-core`.
 
 Alignment keeps timestamps, validation results and numeric command history in
 memory. It decodes video values as selected frames are emitted instead of

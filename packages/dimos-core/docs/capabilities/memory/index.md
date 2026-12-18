@@ -4,7 +4,7 @@ Use `dimos.memory` to search recorded camera frames by text and plot the matches
 
 ## Open the recording
 
-Use the `perception` extra included in `base`. The first run downloads the Go2 recording and CLIP weights if needed. With [dimOS 0.0.16.post1](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/docs/capabilities/memory/index.md), omit the hash prefixes in both `get_data` calls.
+The example needs `dimos-models`, which a checkout has. In dimOS 0.0.16.post1 it is the `perception` extra, included in `base`. The first run downloads the Go2 recording and CLIP weights if needed. With [dimOS 0.0.16.post1](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/docs/capabilities/memory/index.md), omit the hash prefixes in both `get_data` calls.
 
 <details>
 <summary>Python</summary>

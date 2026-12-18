@@ -18,8 +18,8 @@ interface.
 
 ## Install
 
-Follow the [official installation guide](/docs/installation/index.md) and select
-the `manipulation` extra. The B601-DM needs a `can-motor-control` release with
+Follow the [official installation guide](/docs/installation/index.md). A checkout has
+what the arm needs. With dimOS 0.0.16.post1, select its `manipulation` extra. The B601-DM needs a `can-motor-control` release with
 `DmSerialBus` and gripper `calibration_travel`.
 
 The bridge enumerates as a serial port (`/dev/ttyACM*` on Linux, owned by the

@@ -113,7 +113,7 @@ Rules dimos code is expected to follow. They address recurring issues found in c
 * `dimos/` is for source code only; non-code files don't belong there.
 * Dependencies:
   - Don't ship deps that block PyPI publishing (git-URL deps, unpublished packages).
-  - Put deps in the right extra group, and include new groups in `all` where expected.
+  - Put a dep in the `pyproject.toml` of the package whose files import it. An extra is only for an optional third-party backend of one package. See [packages](/docs/development/packages.md).
   - Comment non-obvious deps (e.g. why `bitsandbytes` is needed).
 * Don't write state/output files to the repo root or `data/` (that's for local datasets). Use a state dir (`STATE_DIR`, `~/.local/state/dimos`, XDG). Runtime files that must live in the tree use the `.ignore.*` convention so they're git-ignored.
 * Never write under `DIMOS_PROJECT_ROOT`: an installed package cannot write next to its code. Resolve a relative output path from a user against `WRITE_ROOT` (the checkout, or `STATE_DIR` for an install).
