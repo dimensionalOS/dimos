@@ -196,6 +196,30 @@ def test_square_stock_at_both_widths_uses_the_shoulder_not_the_paddle() -> None:
         np.testing.assert_allclose(seen.loose, [(0.21, 0)], atol=0.002)
 
 
+@pytest.mark.parametrize("paddle", [False, True])
+def test_far_bottle_with_neck_at_image_edge_is_counted_once(paddle: bool) -> None:
+    _, depth, camera = observation(0)
+    # The shoulder and a strip of the neck are visible at the far end of
+    # the bench. Only an inward-facing paddle reaches into the image.
+    y, x = np.indices(depth.data.shape)
+    u, v = (x - LENS.cx) / LENS.fx, (LENS.cy - y) / LENS.fy
+    depth.data[(abs(u * 0.58) < 0.0285) & (abs(v * 0.58 - 0.305) < 0.0285)] = 0.58
+    depth.data[(u * 0.532) ** 2 + (v * 0.532 - 0.305) ** 2 < 0.013**2] = 0.532
+    if paddle:
+        depth.data[(abs(u * 0.52 - 0.004) < 0.007) & (abs(v * 0.52 - 0.297) < 0.019)] = 0.52
+    seen = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
+    assert not seen.packed
+    np.testing.assert_allclose(seen.loose, [(0.04, 0.305)], atol=0.003)
+    np.testing.assert_allclose(seen.loose_widths, [0.057], atol=0.004)
+
+
+def test_partial_neck_at_image_edge_does_not_replace_a_body_measurement() -> None:
+    _, depth, camera = observation(0)
+    depth.data[:5, 310:330] = 0.54
+    with pytest.raises(ValueError, match="shoulder is occluded"):
+        inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
+
+
 def test_touching_pump_levers_have_separate_measured_necks() -> None:
     def patch(x: float, z: float, size: float) -> NDArray[np.float32]:
         a, b = np.meshgrid(

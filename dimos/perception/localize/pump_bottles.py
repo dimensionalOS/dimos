@@ -109,6 +109,29 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
     return tuple(result)
 
 
+def _cropped_necks(points: Cloud, bench: WorkSurface) -> list[XY]:
+    """Locate a narrow neck continuing above the head camera's field of view."""
+    x, y, z = points.transpose(2, 0, 1)
+    stems = (
+        (x > bench.x[0])
+        & (x < bench.x[1])
+        & (y > bench.y[0])
+        & (y < bench.y[1])
+        & (z > bench.height + 0.135)
+        & (z < bench.height + 0.158)
+    )
+    if not stems[0].any():
+        return []
+    _, labels = cv2.connectedComponents(stems.astype(np.uint8))
+    result: list[XY] = []
+    for label in np.unique(labels[0, stems[0]]):
+        neck = points[labels == label, :2]
+        center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(neck))
+        if 0.011 < max(sides) < 0.030:
+            result.append((float(center[0]), float(center[1])))
+    return result
+
+
 def _loose_bodies(
     points: Cloud,
     tops: list[XY],
@@ -227,6 +250,14 @@ def inventory(
             outside.append(top)
         else:
             raise ValueError("Pump too close to the rim to assign reliably")
+    # A distant bottle can have its pump paddle above the top image row.
+    # A clipped neck only seeds a measured loose-body fit, never a packed count.
+    for neck in _cropped_necks(points, bench):
+        delta = np.subtract(neck, box[:2, 3]) @ box[:2, :2]
+        if min(tracker.size[:2] * 0.5 - np.abs(delta)) < -0.035 and all(
+            np.linalg.norm(np.subtract(neck, top)) > 0.030 for top in outside
+        ):
+            outside.append(neck)
     bodies = _loose_bodies(points, outside, bench, box, tracker.size)
     return PumpInventory(
         container,
