@@ -67,6 +67,43 @@ def test_project_root_is_the_checkout_or_the_install_folder(
     assert json.loads(result) == [str(tmp_path / root), is_checkout]
 
 
+@pytest.mark.parametrize(
+    ("installed", "imports"),
+    [
+        ([], True),
+        (["dimos-0.0.16.dist-info"], False),
+        (["dimos-0.0.16.post1.dist-info"], False),
+        # What a checkout installed before the application got its own name.
+        (["dimos-0.1.0.dist-info"], True),
+        (["dimos_core-0.1.0.dist-info", "dimos_mapping-0.1.0.dist-info"], True),
+    ],
+    ids=["alone", "old", "old-post-release", "dimos-0.1.0", "packages"],
+)
+def test_import_stops_next_to_an_old_dimos(
+    tmp_path: Path, installed: list[str], imports: bool
+) -> None:
+    site = tmp_path / "site-packages"
+    (site / "dimos").mkdir(parents=True)
+    shutil.copy(_PACKAGE_DIR / "__init__.py", site / "dimos")
+    for name in installed:
+        (site / name).mkdir()
+
+    result = subprocess.run(
+        [sys.executable, "-c", "import dimos"],
+        cwd=tmp_path,
+        env=os.environ | {"PYTHONPATH": str(site)},
+        capture_output=True,
+        text=True,
+    )
+
+    if imports:
+        assert result.returncode == 0, result.stderr
+    else:
+        old = installed[0].removesuffix(".dist-info")
+        assert f"ImportError: {old} is installed next to dimos-core, in {site}." in result.stderr
+        assert "pip uninstall dimos" in result.stderr
+
+
 def test_other_packages_of_the_install_are_merged_but_a_second_copy_is_not(
     tmp_path: Path,
 ) -> None:
