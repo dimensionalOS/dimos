@@ -155,6 +155,13 @@
             });
           };
 
+          # robots is built from its own folder too, and its build hook copies the M20 controller's configuration out of the crate: put it where an sdist has it
+          robotsControllerConfig = final: prev: {
+            dimos-robots = prev.dimos-robots.overrideAttrs (old: {
+              postPatch = (old.postPatch or "") + "cp ${workspaceRoot + "/packages/dimos-robots/crates/dimos-m20-controller/m20_controller.toml"} dimos/simulation/m20_policy_sim/m20_controller.toml\n";
+            });
+          };
+
           # the newest macOS a locked arm64 wheel targets (drake's is macosx_15_0): pyproject-nix skips wheels newer than the SDK
           # so the shell's minimum macOS rises with uv.lock: a locked macosx_26_0 wheel would make it need macOS 26
           newestMacos = lib.foldl' (latest: version: if lib.versionOlder latest version then version else latest) "11.0" (lib.concatMap (package:
@@ -177,6 +184,7 @@
               fixups
               coreMessages
               webRelay
+              robotsControllerConfig
             ]
           );
 
