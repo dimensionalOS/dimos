@@ -19,7 +19,7 @@ from typing import Any, cast, get_type_hints
 
 import pytest
 
-# The tests extra excludes yourdfpy on Linux ARM because embreex has no wheel.
+# dimos-manipulation leaves yourdfpy out on Linux ARM because embreex has no wheel.
 if sys.platform == "linux" and platform.machine() == "aarch64":
     pytest.importorskip(
         "yourdfpy", reason="yourdfpy is unavailable in the Linux ARM test environment"

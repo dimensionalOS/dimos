@@ -3,7 +3,7 @@
 `xarm-perception-sim-agent` runs the xArm perception, planning, MuJoCo
 simulation, MCP server, and built-in agent together. It is **simulation-only**; This guide uses this blueprint to provide a walk-through of dimos's agentic manipulation stack.
 
-See the [manipulation capability overview](/docs/capabilities/manipulation/index.md) for
+See the [manipulation capability overview](/packages/dimos-manipulation/docs/capabilities/manipulation/index.md) for
 the underlying planning and perception stack.
 
 ## Prerequisites

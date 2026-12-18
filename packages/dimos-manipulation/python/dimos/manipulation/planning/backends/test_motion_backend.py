@@ -74,14 +74,14 @@ def _mock_without_cartesian() -> MockMotionBackend:
 
 
 def _roboplan() -> MotionBackend:
-    # RoboPlan's planners ship in the planning extra, which only the self-hosted runner installs.
+    # RoboPlan has no wheel for some platforms, such as macOS on Intel.
     roboplan = pytest.importorskip("dimos.manipulation.planning.backends.roboplan")
     backend: MotionBackend = roboplan.RoboPlanBackend(_WORLD)
     return backend
 
 
 def _drake() -> MotionBackend:
-    # Drake ships in the planning extra, which only the self-hosted runner installs.
+    # Drake has no wheel for Linux aarch64.
     pytest.importorskip("pydrake")
     return DrakeBackend(_WORLD)
 

@@ -1,0 +1,4 @@
+# The modules of dimos-manipulation that do not import with only what it declares, each with
+# the module it misses. There are none: every module of the wheel has to import. On Linux
+# aarch64 the modules of the Viser panel and of Drake do not, because the two libraries are
+# not installed there.

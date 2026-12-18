@@ -16,7 +16,8 @@
 
     dimos run dual-metal-calibrate --calibrationmodule.arm left --calibrationmodule.floor-z-m Z --calibrationmodule.min-x-m X
 
-Drive it from ``dimos shell``. See ``docs/capabilities/manipulation/arm_calibration.md``.
+Drive it from ``dimos shell``. See
+``packages/dimos-manipulation/docs/capabilities/manipulation/arm_calibration.md``.
 """
 
 from dimos.control.calibration.blueprints import calibration_blueprint
