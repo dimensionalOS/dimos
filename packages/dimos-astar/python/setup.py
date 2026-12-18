@@ -82,4 +82,7 @@ setup(
         ),
     ],
     cmdclass={"build_ext": build_ext},
+    # A build leaves its output in build/ here, and the next one would take that file as it
+    # is, also when it was compiled with other flags or on another machine.
+    options={"build_ext": {"force": True}},
 )
