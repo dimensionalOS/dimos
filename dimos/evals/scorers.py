@@ -182,8 +182,11 @@ def lifted(body: str, *, by_m: float) -> Callable[[Outcome], float]:
 def stacked_on(
     top: str, base: str, *, rise_m: tuple[float, float], band_m: float
 ) -> Callable[[Outcome], float]:
-    """``top`` ended resting on ``base``: its centre ``rise_m`` above the base's, 1.0 centred and
-    0.0 at ``band_m`` off. A body held higher than the resting height scores 0.0."""
+    """Final-pose stacking proxy: 1.0 centred, 0.0 at ``band_m`` off.
+
+    Checks centre height but not support contact, gripper release or settling.
+    Use the physical placement evaluator when those are required for success.
+    """
 
     def grade(outcome: Outcome) -> float:
         with recording(outcome) as store:

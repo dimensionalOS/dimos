@@ -39,6 +39,9 @@ Every runner invocation writes one `~/.local/state/dimos/evals/run-*/` directory
 To generate deterministic image questions from recordings, see
 [Visual Question Answering](/docs/usage/vqa.md).
 
+For contact-based grasp, lift, carry and released-placement criteria, see
+[Physical manipulation evaluation](/docs/usage/physical-task-evaluation.md).
+
 ## Baseline without dimOS versus dimcode + dimOS
 
 For the product comparison, run `PiAdapter` with `no_dimos=true` against `DimcodeAdapter`
