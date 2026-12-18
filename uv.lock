@@ -74,6 +74,7 @@ members = [
     "dimos-core",
     "dimos-hardware",
     "dimos-mapping",
+    "dimos-navigation",
     "dimos-orchestration",
     "dimos-perception",
     "dimos-visualization",
@@ -2514,6 +2515,7 @@ dependencies = [
     { name = "dimos-core" },
     { name = "dimos-hardware" },
     { name = "dimos-mapping" },
+    { name = "dimos-navigation" },
     { name = "dimos-orchestration" },
     { name = "dimos-perception" },
     { name = "dimos-web" },
@@ -3066,6 +3068,7 @@ requires-dist = [
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-navigation", editable = "packages/dimos-navigation/python" },
     { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
     { name = "dimos-perception", editable = "packages/dimos-perception/python" },
     { name = "dimos-visualization", marker = "extra == 'visualization'", editable = "packages/dimos-visualization/python" },
@@ -3081,13 +3084,13 @@ requires-dist = [
     { name = "filelock" },
     { name = "ftservo-python-sdk", marker = "extra == 'leader-teleop'" },
     { name = "gitpython" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'mapping') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')", specifier = ">=4.3a1.post1" },
+    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'mapping') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')" },
     { name = "h5py", marker = "extra == 'learning'" },
     { name = "huggingface-hub", marker = "extra == 'perception'", specifier = ">=0.36" },
     { name = "hydra-core", marker = "extra == 'perception'", specifier = ">=1.3.0" },
     { name = "ipykernel", marker = "extra == 'misc'" },
     { name = "ipython" },
-    { name = "jinja2", specifier = ">=3.1.6" },
+    { name = "jinja2" },
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "keyring", specifier = ">=25,<26" },
     { name = "lap", marker = "extra == 'yolo'", specifier = ">=0.5.12" },
@@ -3759,6 +3762,64 @@ requires-dist = [
     { name = "warp-lang", marker = "extra == 'mesh'", specifier = ">=1.13" },
 ]
 provides-extras = ["mesh", "tune"]
+
+[[package]]
+name = "dimos-navigation"
+version = "0.1.0"
+source = { editable = "packages/dimos-navigation/python" }
+dependencies = [
+    { name = "dimos-astar" },
+    { name = "dimos-core" },
+    { name = "dimos-mapping" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "rich" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+]
+
+[package.optional-dependencies]
+bench = [
+    { name = "jinja2" },
+    { name = "mujoco" },
+]
+pgo = [
+    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-navigation", extra = ["pgo"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-astar", directory = "packages/dimos-astar/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'pgo') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'pgo') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'pgo')", specifier = ">=4.3a1.post1" },
+    { name = "jinja2", marker = "extra == 'bench'", specifier = ">=3.1.6" },
+    { name = "mujoco", marker = "extra == 'bench'", specifier = ">=3.3.4" },
+    { name = "numpy" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "rich" },
+    { name = "scipy" },
+    { name = "typer" },
+]
+provides-extras = ["pgo", "bench"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-navigation", extras = ["pgo"], editable = "packages/dimos-navigation/python" }]
 
 [[package]]
 name = "dimos-orchestration"

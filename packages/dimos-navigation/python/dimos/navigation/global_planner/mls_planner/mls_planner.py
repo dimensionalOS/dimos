@@ -18,8 +18,10 @@ from __future__ import annotations
 
 try:
     from dimos_mls_planner import MLSPlanner  # noqa: F401  (re-exported)
-except ImportError as e:
-    raise ImportError(
-        "dimos_mls_planner is not built. Run: "
-        "uv run maturin develop --release --uv -m dimos/navigation/global_planner/mls_planner/rust/py/Cargo.toml"
+except ModuleNotFoundError as e:
+    raise ModuleNotFoundError(
+        "dimos_mls_planner is not built, and it is not on PyPI. In a checkout run: "
+        "uv run maturin develop --release --uv "
+        "-m packages/dimos-navigation/crates/dimos-mls-planner/py/Cargo.toml",
+        name=e.name,
     ) from e

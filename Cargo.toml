@@ -5,10 +5,6 @@
 resolver = "2"
 members = [
     "dimos/experimental/memory/transport_recorder",
-    "dimos/navigation/global_planner/mls_planner/rust",
-    "dimos/navigation/global_planner/mls_planner/rust/py",
-    "dimos/navigation/local_planner/rust",
-    "dimos/navigation/trajectory_follower/rust",
     "dimos/robot/deeprobotics/m20/controller/rust",
     "dimos/robot/deeprobotics/m20/ctrlmcu/rust",
     "dimos/robot/galaxea/r1pro/floor_prior/rust",
@@ -33,6 +29,10 @@ members = [
     "packages/dimos-mapping/crates/dim-slam-module",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py",
+    "packages/dimos-navigation/crates/dimos-local-planner",
+    "packages/dimos-navigation/crates/dimos-mls-planner",
+    "packages/dimos-navigation/crates/dimos-mls-planner/py",
+    "packages/dimos-navigation/crates/dimos-trajectory-follower",
     "packages/dimos-perception/crates/dimos-depth2depth-cloud",
     "packages/dimos-perception/crates/dimos-fiducial-detector",
 ]

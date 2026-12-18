@@ -1,6 +1,6 @@
 # 8. Navigation, mapping and localization
 
-Most checks run in MuJoCo or on replay data from LFS. Checks with a Livox Mid-360 need the lidar on the LAN. Native modules build with nix on first use, and the Cachix cache in [native modules](../../packages/dimos-core/docs/usage/native_modules.md) makes that fast. See the [navigation docs](../../docs/capabilities/navigation/index.md).
+Most checks run in MuJoCo or on replay data from LFS. Checks with a Livox Mid-360 need the lidar on the LAN. Native modules build with nix on first use, and the Cachix cache in [native modules](../../packages/dimos-core/docs/usage/native_modules.md) makes that fast. See the [navigation docs](../../packages/dimos-navigation/docs/capabilities/navigation/index.md).
 
 ## 8.1 Go2 3D navigation in MuJoCo
 
@@ -77,7 +77,7 @@ Expected result: each benchmark run logs `goal+stop (arrived=True, ...)`, the sc
 
 ## 8.7 Habitat simulation
 
-Needs Linux x86_64 with an NVIDIA driver that provides EGL, and nix with flakes. See [Habitat](../../docs/capabilities/navigation/habitat.md).
+Needs Linux x86_64 with an NVIDIA driver that provides EGL, and nix with flakes. See [Habitat](../../packages/dimos-navigation/docs/capabilities/navigation/habitat.md).
 
 ```bash
 # One-time build, 5 to 10 minutes and about 3.5 GB.

@@ -157,7 +157,7 @@ To learn how blueprints are composed, or to write your own, see the [blueprints 
 
     Modules, streams, and blueprints, the building blocks behind every workflow.
 
--   [**Capabilities**](/docs/capabilities/navigation/index.md)
+-   [**Capabilities**](/packages/dimos-navigation/docs/capabilities/navigation/index.md)
 
     Navigation, perception, spatial memory, and manipulation in depth.
 

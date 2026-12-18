@@ -29,7 +29,7 @@ from dimos.navigation.embodiment.base import Embodiment
 
 
 class TrajectoryFollowerNativeConfig(NativeModuleConfig):
-    source_dir: str | None = "dimos/navigation/trajectory_follower/rust"
+    source_dir: str | None = "packages/dimos-navigation/crates/dimos-trajectory-follower"
     executable: str = "result/bin/trajectory_follower"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-trajectory-follower"
     stdin_config: bool = True

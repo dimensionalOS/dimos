@@ -6,7 +6,7 @@ Use dimOS to map and navigate on a Unitree Go2 without ROS. The `unitree-go2-age
 
 - [Setup your Dog](/docs/platforms/quadruped/go2/setup.md): requirements, install, connecting to your Go2, and agentic control
 - [Simulation](/docs/platforms/quadruped/go2/simulation.md): try it with no hardware via replay or MuJoCo
-- [Mapping & Navigation](/docs/capabilities/navigation/index.md): live nav, premap recording, and relocalization
+- [Mapping & Navigation](/packages/dimos-navigation/docs/capabilities/navigation/index.md): live nav, premap recording, and relocalization
 
 ## Available Blueprints
 
@@ -26,9 +26,9 @@ Use dimOS to map and navigate on a Unitree Go2 without ROS. The `unitree-go2-age
 
 ## Deep Dive
 
-- [Navigation overview](/docs/capabilities/navigation/index.md): live mapping vs premap relocalization
-- [Navigation stack](/docs/capabilities/navigation/deep_dive.md): column-carving voxel mapping, costmap generation, A* planning
-- [Mapping and relocalization](/docs/capabilities/navigation/go2/index.md): permanent map, relocalizing on a saved map
+- [Navigation overview](/packages/dimos-navigation/docs/capabilities/navigation/index.md): live mapping vs premap relocalization
+- [Navigation stack](/packages/dimos-navigation/docs/capabilities/navigation/deep_dive.md): column-carving voxel mapping, costmap generation, A* planning
+- [Mapping and relocalization](/packages/dimos-navigation/docs/capabilities/navigation/go2/index.md): permanent map, relocalizing on a saved map
 - [Visualization](/packages/dimos-visualization/docs/usage/visualization.md): Rerun, performance tuning
 - [Data Streams](/packages/dimos-core/docs/usage/data_streams/index.md): RxPY streams, backpressure, quality filtering
 - [Transports](/packages/dimos-core/docs/usage/transports/index.md): Zenoh, LCM, DDS
