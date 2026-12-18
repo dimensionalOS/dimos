@@ -146,6 +146,7 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     ├── navigation/              # Path planning, path following, frontier exploration
     ├── orchestration/           # Orchestrator, runs a workflow file
     ├── perception/              # Markers, tracking, 3D localization, spatial memory. dimos-models has the detectors here
+    ├── robot/manipulators/      # dimos-arms. One folder per arm: xarm/, piper/, openyam/, openarm/, ...
     ├── robot/drone/             # dimos-drone. Drone implementations (MAVLink + DJI)
     │   ├── connection_module.py        # MAVLink connection
     │   ├── camera_module.py            # DJI video stream
@@ -162,7 +163,7 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     └── registry/<name>.py       # Auto-generated list (DO NOT EDIT MANUALLY)
 dimos/                       # The packages that have not moved yet
 ├── registry/                # Auto-generated blueprint, module and CLI command lists, one file per package (DO NOT EDIT MANUALLY)
-└── robot/                   # The arms (manipulators/) and the other robots
+└── robot/                   # The other robots: the M20, the R1 Pro, Alfred, the FlowBase
 docs/                        # The pages about no single package, and of the packages that have not moved yet
 └── development/testing.md   # Fast/slow tests, pytest usage
 ```
@@ -192,7 +193,7 @@ A new file goes below a folder named after what it defines. `dimos/<name>/` is t
 
 If you are a coding agent working on this dimos codebase, our coding agent focused docs are at `docs/coding-agents/index.md`
 
-Adding a robot arm: follow `packages/dimos-manipulation/docs/capabilities/manipulation/adding_a_custom_arm.md`.
+Adding a robot arm: follow `packages/dimos-manipulation/docs/capabilities/manipulation/adding_a_custom_arm.md`. The arms are in `packages/dimos-arms/`.
 
 ---
 

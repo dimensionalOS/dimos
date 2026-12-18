@@ -166,7 +166,7 @@ class A1ZConnection(ConnectionModule):
             raise ImportError(
                 f"A1Z vendor SDK unavailable: {exc}. "
                 "Install the pinned SDK with `bin/hardware/a1z/setup` "
-                "(see docs/capabilities/manipulation/a1z.md)."
+                "(see packages/dimos-arms/docs/capabilities/manipulation/a1z.md)."
             ) from exc
 
     def __init__(self, **kwargs: Any) -> None:

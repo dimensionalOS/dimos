@@ -42,7 +42,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
       <a href="packages/dimos-navigation/docs/capabilities/navigation/index.md"><img src="assets/readme/navigation.gif" alt="Navigation" width="100%"></a>
     </td>
     <td align="center" width="50%">
-      <a href="docs/capabilities/manipulation/agentic.md"><img src="assets/readme/agentic_manipulation.gif" alt="Agentive Manipulation" width="100%"></a>
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/agentic.md"><img src="assets/readme/agentic_manipulation.gif" alt="Agentive Manipulation" width="100%"></a>
     </td>
   </tr>
   <tr>
@@ -51,7 +51,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
       <a href="https://x.com/stash_pomichter/status/2010471593806545367">Watch video</a>
     </td>
     <td align="center" width="50%">
-      <h3><a href="docs/capabilities/manipulation/agentic.md">Agentive Manipulation</a></h3>
+      <h3><a href="packages/dimos-arms/docs/capabilities/manipulation/agentic.md">Agentive Manipulation</a></h3>
       <a href="https://x.com/stash_pomichter/status/2036244936027414711">Watch video</a>
     </td>
   </tr>
@@ -115,13 +115,13 @@ Dimensional is the open-source operating system for general robotics. We are a r
     <td><b>Arms</b></td>
     <td>
       <a href="packages/dimos-manipulation/docs/capabilities/manipulation/index.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;UFactory&nbsp;xArm&nbsp;6/&#8288;7,&nbsp;Lite6</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/piper_integration.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;AgileX&nbsp;Piper</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/openyam_integration.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;OpenYAM</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/openarm_integration.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;OpenArm</a><br>
-      <a href="docs/capabilities/manipulation/a1z.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Galaxea&nbsp;A1Z</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/makermods_metal_integration.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;MakerMods&nbsp;Metal</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/seeed_b601_dm_integration.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Seeed&nbsp;reBot&nbsp;B601-&#8288;DM</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/a750.md"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;A-&#8288;750</a>
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/piper_integration.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;AgileX&nbsp;Piper</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/openyam_integration.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;OpenYAM</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/openarm_integration.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;OpenArm</a><br>
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/a1z.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Galaxea&nbsp;A1Z</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/makermods_metal_integration.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;MakerMods&nbsp;Metal</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/seeed_b601_dm_integration.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Seeed&nbsp;reBot&nbsp;B601-&#8288;DM</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/a750.md"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;A-&#8288;750</a>
     </td>
   </tr>
   <tr>
