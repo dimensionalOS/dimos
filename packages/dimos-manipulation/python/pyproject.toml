@@ -27,8 +27,9 @@ dependencies = [
     "dimos-mapping==0.1.0",
     "dimos-perception==0.1.0",
     "attrs>=25.4", # the IK tasks (control/tasks)
-    # The Drake world and its IK. Drake has no wheel for Linux aarch64.
-    "drake==1.45.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version < '3.14'",
+    # The Drake world and its IK. Drake has no wheel for Linux aarch64, and none for macOS
+    # on Python 3.10 and 3.11.
+    "drake==1.45.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version >= '3.12' and python_version < '3.14'",
     "drake>=1.47.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version >= '3.14'",
     "drake>=1.40.0; sys_platform != 'darwin' and platform_machine != 'aarch64'",
     "numpy",
