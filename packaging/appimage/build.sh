@@ -29,12 +29,13 @@ readonly RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/downloa
 
 ARCH="$(uname -m)"
 readonly ARCH
+# The extras of the application, packages/app. A plain install of it holds everything else.
 # Both builds omit dds and the SDK of Unitree for DDS (CycloneDDS C build dependency) and yolo (AGPL).
 # The image must stay below MAX_IMAGE_MB.
 case "$ARCH" in
   x86_64)
     readonly TARGET_NAME="x86_64"
-    readonly EXTRAS="all"
+    readonly EXTRAS="cpu cuda scene"
     readonly TARGET_UBUNTU=26.04
     readonly MAX_IMAGE_MB=6500
     readonly LDCONFIG_TAG="x86-64"
@@ -50,8 +51,8 @@ case "$ARCH" in
   aarch64)
     # The image only runs on a Thor with JetPack 7.2, so the file is named after it.
     readonly TARGET_NAME="thor"
-    # The all extra includes scene, whose usd-core dependency has no ARM wheel.
-    readonly EXTRAS="apriltag base cuda cpu misc webrtc"
+    # Without scene: its usd-core dependency has no ARM wheel.
+    readonly EXTRAS="cpu cuda"
     readonly TARGET_UBUNTU=24.04
     readonly MAX_IMAGE_MB=2700
     readonly LDCONFIG_TAG="AArch64"
@@ -69,7 +70,8 @@ esac
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { echo "build.sh: $*" >&2; exit 1; }
-project_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1; }
+# The packages share one version, and the root of the workspace has none.
+project_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/packages/dimos-core/python/pyproject.toml" | head -1; }
 site_packages() { "$PY" -c 'import sysconfig; print(sysconfig.get_path("purelib"))'; }
 # download <url> <file>: keeps no partial file.
 download() { [[ -f "$2" ]] || { curl -fL -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
@@ -113,7 +115,7 @@ stage_python() {
 }
 
 stage_wheel() {
-  log "wheel: dimos, the workspace members and the PyO3 extensions"
+  log "wheel: the application, the packages and the PyO3 extensions"
   local manifest module
   rm -rf "$WHEELS"
   # The wheel of dimos-robots holds the meshes of the M20, which are in Git LFS. The check
@@ -137,7 +139,7 @@ stage_deps() {
   for name in $SKIP_PACKAGES; do args+=(--no-install-package "$name"); done
   # copy: files in the image must not be hard links into uv's cache.
   UV_PROJECT_ENVIRONMENT="$APPDIR/opt/python" UV_LINK_MODE=copy \
-    uv sync --project "$REPO" --python "$PY" --frozen --no-default-groups --no-install-workspace "${args[@]}"
+    uv sync --project "$REPO" --python "$PY" --frozen --no-default-groups --no-install-workspace --package app "${args[@]}"
   UV_LINK_MODE=copy uv pip install --python "$PY" --no-deps "$WHEELS"/*.whl
   relocate_scripts
   "$PY" -P -c 'import dimos.navigation.go2.replanning_a_star.min_cost_astar_ext'
