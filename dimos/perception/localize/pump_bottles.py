@@ -179,13 +179,14 @@ def _loose_body(pixels: Cloud, top: XY, bench: WorkSurface) -> tuple[XY, float, 
         offset = fit[:2]
         distances = np.linalg.norm(wall - offset, axis=1)
         radius = float(distances.mean())
-        # A quarter-circle chord distinguishes a visible arc from a sliver.
-        # The radial scatter must fit within half a depth histogram bin.
+        # A nearby bottle can hide part of the barrel. Require the visible
+        # arc to bow by one depth bin, twice the allowed radial scatter.
+        # For chord c, radius r and sagitta s, c² = 4s(2r - s).
         chord = max(cv2.minAreaRect(wall.astype(np.float32))[1])
         if (
             0.042 <= 2 * radius <= MAX_BOTTLE_WIDTH_M
             and np.linalg.norm(offset) <= 0.017
-            and chord >= np.sqrt(2) * radius
+            and chord**2 >= 4 * bin_m * (2 * radius - bin_m)
             and distances.std() <= bin_m / 2
         ):
             return (float(top[0] + offset[0]), float(top[1] + offset[1])), 2 * radius, 0.0

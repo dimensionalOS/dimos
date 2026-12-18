@@ -99,14 +99,16 @@ def test_pump_top_alone_does_not_authorize_a_grasp() -> None:
         inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
 
 
-def test_inventory_measures_the_barrel_below_a_tapered_pump_shoulder() -> None:
+@pytest.mark.parametrize("partly_hidden", [False, True])
+def test_inventory_measures_the_barrel_below_a_tapered_pump_shoulder(partly_hidden: bool) -> None:
     _, depth, camera = observation(1, loose_x=-0.21)
     # Add a second bottle on the opposite side. Intersect the actual
     # pinhole rays with a vertical 64 mm barrel, then draw its narrower
     # shoulder and asymmetric pump. Only the near arc of the wall is visible.
     y, x = np.indices(depth.data.shape)
     u, v = (x - LENS.cx) / LENS.fx, (LENS.cy - y) / LENS.fy
-    dx = 0.21 - camera.translation.x
+    barrel_x = 0.27 if partly_hidden else 0.21
+    dx = barrel_x - camera.translation.x
     a = u**2 + v**2
     b = dx * u
     disc = b**2 - a * (dx**2 - 0.032**2)
@@ -115,11 +117,15 @@ def test_inventory_measures_the_barrel_below_a_tapered_pump_shoulder() -> None:
     depth.data[rays] = np.where((hit >= 0.586) & (hit < 0.68), hit, depth.data[rays])
     for z, radius in ((0.586, 0.032), (0.577, 0.027), (0.568, 0.020)):
         depth.data[(u * z - dx) ** 2 + (v * z) ** 2 <= radius**2] = z
+    if partly_hidden:
+        # A nearer bottle hides one side of the body, leaving a 41 mm chord
+        # on the 64 mm barrel. Its pump head remains in view above the occluder.
+        depth.data[(u > 0.2) & (v * 0.586 > 0.004)] = 0
     depth.data[(abs(u * 0.51 - dx - 0.010) < 0.019) & (abs(v * 0.51) < 0.010)] = 0.51
 
     view = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
     measured = sorted(zip(view.loose, view.loose_widths, strict=True))
-    np.testing.assert_allclose([xy for xy, _ in measured], [(-0.21, 0), (0.21, 0)], atol=0.002)
+    np.testing.assert_allclose([xy for xy, _ in measured], [(-0.21, 0), (barrel_x, 0)], atol=0.002)
     np.testing.assert_allclose([width for _, width in measured], [0.050, 0.064], atol=0.002)
 
 
