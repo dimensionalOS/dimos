@@ -176,7 +176,8 @@ class HostedModuleCoordinator(ModuleCoordinator):
         self._remote_streams: dict[str, list[StreamDescriptor]] = {}
 
     def list_modules(self) -> list[ModuleDescriptor]:
-        return [*super().list_modules(), *self.remote_modules]
+        live = [module for module in self.remote_modules if self._on_live_board(module.rpc_name)]
+        return [*super().list_modules(), *live]
 
     def list_streams(self) -> list[StreamDescriptor]:
         boards = type(self).boards
@@ -192,11 +193,24 @@ class HostedModuleCoordinator(ModuleCoordinator):
                 self._joined = True
             self._refresh_remote_streams(boards)
         local = list(self._deployed_modules.values())
-        modules = [*local, *self._remote_modules]
+        live = [
+            module for module in self._remote_modules if self._on_live_board(module.remote_name)
+        ]
+        modules = [*local, *live]
         for hook in ("on_system_modules", "on_system_modules_ready"):
             for module in local:
                 if hook in getattr(module, "rpcs", ()):
                     getattr(module, hook)(modules)
+
+    def _on_live_board(self, rpc_name: str) -> bool:
+        """Whether the module at ``rpc_name`` is on a board still in the run."""
+        boards = type(self).boards
+        if boards is None:
+            return False
+        return any(
+            rpc_name.startswith(run_module_rpc_namespace(boards.run_id, host) + "/")
+            for host in boards.present()
+        )
 
     def _refresh_remote_streams(self, boards: RunBoards) -> None:
         present = boards.present()

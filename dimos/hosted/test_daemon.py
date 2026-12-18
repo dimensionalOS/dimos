@@ -28,7 +28,7 @@ from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.hosted.config import HostConfig
-from dimos.hosted.coordinator import RunBoards, _streams_until_gone
+from dimos.hosted.coordinator import HostedModuleCoordinator, RunBoards, _streams_until_gone
 from dimos.hosted.daemon import HostDaemon, _run_boards, _run_fragment, _terminate
 from dimos.hosted.fragment import (
     HostFragment,
@@ -762,6 +762,30 @@ def test_closing_one_board_leaves_the_other_boards_session_open() -> None:
         left.wait()
         # Raises if host-b's close took the shared session down with it.
         host_a.mark_ready()
+
+
+def test_a_board_that_left_the_run_drops_out_of_list_modules() -> None:
+    left = threading.Event()
+    remote_adder = ModuleDescriptor(
+        class_name="Adder",
+        qualified_path=f"{__name__}.Adder",
+        rpc_names=["add"],
+        rpc_name=run_module_rpc_name("run-list", "host-b", "adder"),
+        instance_name="Adder",
+    )
+    with _run_boards("run-list", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        host_b = RunBoards("run-list", "host-b", ("host-a",))
+        joiner = threading.Thread(target=host_b.join, daemon=True)
+        joiner.start()
+        host_a.join()
+        joiner.join()
+        coordinator = HostedModuleCoordinator.for_fragment([remote_adder], host_a)()
+        assert [module.instance_name for module in coordinator.list_modules()] == ["Adder"]
+        host_a.when_gone("host-b", left.set)
+        host_b.close()
+        left.wait()
+        assert coordinator.list_modules() == []
 
 
 def test_the_run_coordinator_is_served_only_once_every_other_board_is_ready() -> None:
