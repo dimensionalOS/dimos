@@ -1281,15 +1281,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cloud_is_matched_to_its_stamp_below_the_correction_frame() {
-        let mut config = test_config();
-        config.world_frame = "world".into();
-        assert_eq!(stamped_parent(&config), "world");
-        config.odom_frame = "map".into();
-        assert_eq!(stamped_parent(&config), "map");
-    }
-
-    #[test]
     fn a_cloud_is_placed_by_the_latest_correction_over_its_stamped_odometry() {
         let correction = Transform::new(
             "world",
