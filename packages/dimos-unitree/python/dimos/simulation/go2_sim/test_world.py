@@ -302,3 +302,15 @@ def test_scene_edges_cover_every_box(scene: Scene) -> None:
     corners = scene_edges(turned).reshape(-1, 3)
     assert np.allclose(corners.min(0), [0.5, 0.0, 0.0])
     assert np.allclose(corners.max(0), [1.5, 4.0, 1.0])
+
+
+@pytest.mark.parametrize("policy", [None, "gait.onnx"])
+def test_the_world_asks_for_onnx_runtime_before_it_starts(mocker, policy: str | None) -> None:
+    mocker.patch("dimos.simulation.go2_sim.world.find_spec", return_value=None)
+    with pytest.raises(ImportError, match=r"pip install 'dimos-unitree\[onnx\]'"):
+        SimGo2World.check_dependencies(policy=policy)
+
+
+def test_a_bin_policy_needs_no_onnx_runtime(mocker) -> None:
+    mocker.patch("dimos.simulation.go2_sim.world.find_spec", return_value=None)
+    SimGo2World.check_dependencies(policy="gait.bin")

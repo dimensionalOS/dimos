@@ -1,16 +1,12 @@
 # The modules of dimos-unitree that do not import with only what dimos-unitree declares, each
 # with the module it misses. Every other module of the wheel has to import.
 #
-# onnxruntime is in the extra `onnx`. The whole-body policy of the G1 runs on it, and so do
-# the learned gaits of the Go2 in the simulated world.
+# onnxruntime is in the extra `onnx`. The whole-body policy of the G1 runs on it. The
+# simulated world of the Go2 imports without it and asks for it when it starts.
 dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task onnxruntime
 dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot onnxruntime
 dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc onnxruntime
 dimos.robot.unitree.g1.manip_config onnxruntime
-dimos.robot.unitree.go2.blueprints.basic.go2_sim onnxruntime
-dimos.robot.unitree.go2.blueprints.navigation.go2_sim_nav onnxruntime
-dimos.robot.unitree.go2.blueprints.navigation.go2_sim_nav_episode onnxruntime
-dimos.simulation.go2_sim.world onnxruntime
 # unitree_sdk2py is in the extra `dds`. The G1 itself is driven with it.
 dimos.robot.unitree.g1.blueprints.basic.unitree_g1_onboard unitree_sdk2py
 dimos.robot.unitree.g1.blueprints.unitree_g1 unitree_sdk2py
