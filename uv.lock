@@ -2532,8 +2532,6 @@ dependencies = [
     { name = "fastapi" },
     { name = "filelock" },
     { name = "gitpython" },
-    { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "jinja2" },
     { name = "jsonlines" },
     { name = "keyring" },
@@ -2582,7 +2580,6 @@ all = [
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "ipykernel" },
     { name = "manifold3d" },
-    { name = "mjcf-to-urdf" },
     { name = "mujoco" },
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -2653,7 +2650,6 @@ manipulation = [
     { name = "chromadb" },
     { name = "dimos-visualization" },
     { name = "faster-whisper" },
-    { name = "mjcf-to-urdf" },
     { name = "mujoco" },
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -2696,7 +2692,6 @@ scene = [
     { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
 ]
 sim = [
-    { name = "mjcf-to-urdf" },
     { name = "mujoco" },
     { name = "pygame-ce" },
 ]
@@ -2976,7 +2971,6 @@ requires-dist = [
     { name = "gitpython" },
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'mapping') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')", specifier = ">=4.3a1.post1" },
     { name = "ipykernel", marker = "extra == 'misc'" },
-    { name = "ipython" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "keyring", specifier = ">=25,<26" },
@@ -2985,7 +2979,6 @@ requires-dist = [
     { name = "lcm" },
     { name = "manifold3d", marker = "extra == 'apriltag'" },
     { name = "mcap", marker = "extra == 'unitree-dds'", specifier = ">=1.2.0" },
-    { name = "mjcf-to-urdf", marker = "extra == 'sim'" },
     { name = "mujoco", marker = "extra == 'sim'" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "extra == 'cpu'" },
