@@ -1,6 +1,6 @@
 # 3. Manipulation
 
-These checks need the `manipulation` extra. Most run on mock arms or in MuJoCo without hardware. The first run of an arm blueprint clones the arm's description from GitHub. The planning viewer is Viser at http://127.0.0.1:8095. See the [manipulation docs](../../docs/capabilities/manipulation/index.md).
+These checks need the `manipulation` extra. Most run on mock arms or in MuJoCo without hardware. The first run of an arm blueprint clones the arm's description from GitHub. The planning viewer is Viser at http://127.0.0.1:8095. See the [manipulation docs](../../packages/dimos-manipulation/docs/capabilities/manipulation/index.md).
 
 ## 3.1 Motion planning in Viser
 

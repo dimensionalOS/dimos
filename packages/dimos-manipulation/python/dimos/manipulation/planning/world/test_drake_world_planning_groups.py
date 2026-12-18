@@ -35,10 +35,8 @@ from dimos.robot.assets.model import PlanarBaseDefinition, RobotModel
 
 
 def requires_drake(test: Callable[..., None]) -> Callable[..., None]:
-    # Drake ships with the planning extra, which only the self-hosted CI jobs install.
-    skip = pytest.mark.skipif(
-        not DRAKE_AVAILABLE, reason="Drake planning-group tests require the manipulation extra"
-    )
+    # Drake has no wheel for Linux aarch64.
+    skip = pytest.mark.skipif(not DRAKE_AVAILABLE, reason="Drake is not installed")
     return pytest.mark.self_hosted(skip(test))
 
 

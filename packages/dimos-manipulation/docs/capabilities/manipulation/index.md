@@ -3,7 +3,7 @@
 Motion planning and teleoperation for robotic manipulators. RoboPlan provides
 the default world and native path planner.
 
-For typed client RPCs, see [Manipulation from Python](/docs/capabilities/manipulation/python_api.md).
+For typed client RPCs, see [Manipulation from Python](/packages/dimos-manipulation/docs/capabilities/manipulation/python_api.md).
 
 For demonstration collection, dataset preparation, training, and compatible
 checkpoint rollout, see [Imitation learning](/docs/capabilities/manipulation/imitation-learning.md).
@@ -40,7 +40,7 @@ to 1 open and remain separate from angular arm coordinates. Physical startup
 calibrates the grippers. See [connection testing and CAN selection](/docs/capabilities/manipulation/damiao-connections.md)
 for mock checks, explicit selectors, planner/teleop entries, and hardware acceptance.
 
-[Calibrating a Damiao arm](/docs/capabilities/manipulation/arm_calibration.md) measures gravity, gains and
+[Calibrating a Damiao arm](/packages/dimos-manipulation/docs/capabilities/manipulation/arm_calibration.md) measures gravity, gains and
 drift for OpenYAM, Metal, B601-DM and OpenArm arms: `dimos run <robot>-calibrate`, driven from `dimos shell`.
 
 [MakerMods Metal](/docs/capabilities/manipulation/makermods_metal_integration.md) covers the single- and dual-arm
@@ -105,7 +105,7 @@ arm.joints()
 arm.pose()
 ```
 
-The [Python guide](/docs/capabilities/manipulation/python_api.md) walks through
+The [Python guide](/packages/dimos-manipulation/docs/capabilities/manipulation/python_api.md) walks through
 joint, pose, linear, and gripper commands.
 
 ### Planning backend selection
@@ -484,7 +484,7 @@ arbitrates the resulting joint command.
 For robot-specific control feel, subclass `PinkPoseTargetSolver`, override its
 task-construction hooks, and pass the class through `solver_type`. The
 coordinator constructs a fresh stateful solver for every control task. See
-[Pink IK Configuration and Tuning](/docs/capabilities/manipulation/pink_ik_tuning.md)
+[Pink IK Configuration and Tuning](/packages/dimos-manipulation/docs/capabilities/manipulation/pink_ik_tuning.md)
 for the supported hooks, objective tuning, command bounds, and hardware test
 order.
 
@@ -535,13 +535,13 @@ planner is locked for its whole native call.
 
 ## Adding a Custom Arm
 
-[guide is here](/docs/capabilities/manipulation/adding_a_custom_arm.md)
+[guide is here](/packages/dimos-manipulation/docs/capabilities/manipulation/adding_a_custom_arm.md)
 
 ## Key Files
 
 | File | Description |
 |------|-------------|
-| [`manipulation_module.py`](/dimos/manipulation/manipulation_module.py) | Main module (RPC interface, state machine) |
+| [`manipulation_module.py`](/packages/dimos-manipulation/python/dimos/manipulation/manipulation_module.py) | Main module (RPC interface, state machine) |
 | [`robot/manipulators/common/blueprints.py`](/dimos/robot/manipulators/common/blueprints.py) | Shared planner and mapping helpers |
 | [`robot/manipulators/a750/config.py`](/dimos/robot/manipulators/a750/config.py) | A-750 model and coordinator connection config |
 | [`robot/manipulators/a750/blueprints/teleop.py`](/dimos/robot/manipulators/a750/blueprints/teleop.py) | A-750 keyboard teleop blueprint |
@@ -550,9 +550,9 @@ planner is locked for its whole native call.
 | [`robot/manipulators/xarm/blueprints/basic.py`](/dimos/robot/manipulators/xarm/blueprints/basic.py) | XArm coordinator and planner blueprints |
 | [`robot/manipulators/xarm/blueprints/grasp.py`](/dimos/robot/manipulators/xarm/blueprints/grasp.py) | XArm grasping blueprints, hardware or MuJoCo |
 | [`teleop/keyboard/keyboard_teleop_module.py`](/dimos/teleop/keyboard/keyboard_teleop_module.py) | Keyboard teleop module |
-| [`planning/world/drake_world.py`](/dimos/manipulation/planning/world/drake_world.py) | Drake physics backend |
-| [`planning/world/roboplan_world.py`](/dimos/manipulation/planning/world/roboplan_world.py) | RoboPlan scene, state, and collision backend |
-| [`planning/planners/roboplan_planner.py`](/dimos/manipulation/planning/planners/roboplan_planner.py) | RoboPlan-native joint and Cartesian planner |
-| [`planning/planners/rrt_planner.py`](/dimos/manipulation/planning/planners/rrt_planner.py) | RRT-Connect motion planner |
+| [`planning/world/drake_world.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/world/drake_world.py) | Drake physics backend |
+| [`planning/world/roboplan_world.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/world/roboplan_world.py) | RoboPlan scene, state, and collision backend |
+| [`planning/planners/roboplan_planner.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/planners/roboplan_planner.py) | RoboPlan-native joint and Cartesian planner |
+| [`planning/planners/rrt_planner.py`](/packages/dimos-manipulation/python/dimos/manipulation/planning/planners/rrt_planner.py) | RRT-Connect motion planner |
 
 An xArm's address is `--xarmconnection.ip`. Each arm's connection takes its own address; see [Hardware configuration](/packages/dimos-core/docs/usage/configuration.md#hardware-configuration).

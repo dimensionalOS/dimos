@@ -8,7 +8,7 @@ Related:
 
 - Hardware and C++ reference: [enactic/openarm_can](https://github.com/enactic/openarm_can)
 - Robot model: [enactic/openarm_description](https://github.com/enactic/openarm_description)
-- General arm integration: [adding_a_custom_arm.md](/docs/capabilities/manipulation/adding_a_custom_arm.md)
+- General arm integration: [adding_a_custom_arm.md](/packages/dimos-manipulation/docs/capabilities/manipulation/adding_a_custom_arm.md)
 
 ## Architecture
 

@@ -29,8 +29,7 @@ try:
     import roboplan.rrt as roboplan_rrt
 except ImportError as exc:
     raise ImportError(
-        "RoboPlanPlanner requires the optional roboplan dependency. "
-        "Install the manipulation extra before selecting the roboplan backend."
+        "RoboPlanPlanner needs roboplan. dimos-manipulation requires it: install it again."
     ) from exc
 
 from dimos.manipulation.planning.groups.models import PlanningGroup, PlanningGroupSelection

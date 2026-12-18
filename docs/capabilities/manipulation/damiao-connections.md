@@ -22,7 +22,7 @@ the floating joints, the fitted link masses, the file it runs, the deadman timeo
 robot can float a joint. `set_config(patch, save=False)` takes
 `{arm_id: ArmConfigPatch}` and needs `config_writes=True`, which only the
 `<robot>-calibrate` blueprints set, and never with `--simulation`; see
-[Calibrate a Damiao arm](/docs/capabilities/manipulation/arm_calibration.md).
+[Calibrate a Damiao arm](/packages/dimos-manipulation/docs/capabilities/manipulation/arm_calibration.md).
 
 - It is all or nothing: one bad entry raises an error naming every bad entry,
   and nothing changes.

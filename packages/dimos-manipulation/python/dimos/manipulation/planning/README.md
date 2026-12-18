@@ -32,7 +32,7 @@ help(arm)
 ```
 
 Use `arm.` followed by Tab for completion and `arm.move_linear?` for method help.
-The [manipulation guide](/docs/capabilities/manipulation/python_api.md) covers
+The [manipulation guide](/packages/dimos-manipulation/docs/capabilities/manipulation/python_api.md) covers
 manual motion and explicit planning, preview, and execution through `arm.rpc`.
 
 For a real xArm7 or xArm6, use `xarm7-planner-coordinator` or
@@ -372,8 +372,8 @@ planning/
 
 ```bash
 # Unit tests (fast, no Drake)
-pytest dimos/manipulation/test_manipulation_unit.py -v
+pytest packages/dimos-manipulation/python/dimos/manipulation/test_manipulation_unit.py -v
 
 # Integration tests (requires Drake, marked self_hosted)
-pytest -m self_hosted dimos/manipulation/test_manipulation_module.py -v
+pytest -m self_hosted packages/dimos-manipulation/python/dimos/manipulation/test_manipulation_module.py -v
 ```

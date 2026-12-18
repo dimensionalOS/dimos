@@ -28,9 +28,7 @@ try:
     import pinocchio
     import qpsolvers
 except ImportError as exc:
-    msg = (
-        "Pink IK dependencies not found; install them with: uv sync --extra manipulation --inexact."
-    )
+    msg = "Pink IK dependencies not found. dimos-manipulation requires them: install it again."
     raise ImportError(msg) from exc
 
 from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
@@ -97,8 +95,7 @@ class _PinkSolverCore:
             raise ImportError(
                 f"Pink IK solver '{self.config.solver}' is unavailable. "
                 f"Available solvers: {sorted(qpsolvers.available_solvers)}. "
-                "Install manipulation dependencies with: "
-                "uv sync --extra manipulation --inexact."
+                "dimos-manipulation brings proxqp. Another solver needs its own library."
             )
 
     def _create_tasks(

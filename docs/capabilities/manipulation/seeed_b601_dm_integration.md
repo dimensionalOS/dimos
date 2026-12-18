@@ -50,7 +50,7 @@ dimos --simulation run seeed-b601-dm-planner-coordinator
 ```
 
 Plan, preview and execute arm motions from the Viser page. Open and close the
-gripper from [`dimos shell`](/docs/capabilities/manipulation/python_api.md) with
+gripper from [`dimos shell`](/packages/dimos-manipulation/docs/capabilities/manipulation/python_api.md) with
 `Arm.from_app(app).set_gripper_position(...)`, from 0.0 (closed) to 1.0 (open).
 
 `coordinator-seeed-b601-dm` runs the same coordinator and connection without
