@@ -1,7 +1,7 @@
 name: smoke-wheel
 description: >-
-  Install the built dimos wheel into a fresh venv on this runner and run
-  .github/scripts/wheel_smoke.py against it. The workspace members it
+  Install the built wheel of the application into a fresh venv on this runner
+  and run .github/scripts/wheel_smoke.py against it. The workspace members it
   requires come from the same folder, the A* extension as the wheel of
   this Python version. Linux wheels are tested here
   rather than inside cibuildwheel's manylinux_2_34 container: pip there
@@ -33,7 +33,7 @@ runs:
       run: |
         uv venv --python "$PYTHON_VERSION" "$RUNNER_TEMP/wheel-smoke"
         uv pip install --python "$RUNNER_TEMP/wheel-smoke/bin/python" \
-          --find-links "$WHEELHOUSE" "$WHEELHOUSE"/dimos-*-py3-none-any.whl
+          --find-links "$WHEELHOUSE" "$WHEELHOUSE"/app-*-py3-none-any.whl
     - name: Smoke-test the installed wheel
       shell: bash
       # Outside the checkout, so `import dimos` cannot resolve to the source tree.

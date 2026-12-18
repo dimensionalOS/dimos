@@ -18,7 +18,7 @@ env:
 
 jobs:
   self-hosted-large-tests:
-    # DimSim navigation e2e, the self_hosted e2e under dimos/e2e_tests and the
+    # DimSim navigation e2e, the self_hosted e2e under packages/app/python/dimos/e2e_tests and the
     # memory-hungry replay tests: everything marked self_hosted_large.
     env:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -109,7 +109,7 @@ jobs:
         # skip at import here (no Playwright, no PyO3 extensions).
         env:
           DISPLAY: ":0"
-        run: uv run pytest --cov=dimos/ --cov=packages/ --junitxml=junit.xml -m self_hosted_large --error-for-skips
+        run: uv run pytest --cov=packages/ --junitxml=junit.xml -m self_hosted_large --error-for-skips
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
@@ -224,13 +224,13 @@ jobs:
       - name: Install Playwright browsers  # the e2e runs in both engines
         run: uv run playwright install --with-deps chromium firefox
       - name: Cockpit + SDK browser e2e
-        run: uv run pytest -m web_browser dimos/e2e_tests --no-cov
+        run: uv run pytest -m web_browser packages/app/python/dimos/e2e_tests --no-cov
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
           COLOR: yes
         run: >-  # `exit 1` makes sure that the job remains red with flaky runs
-          uv run pytest --no-cov -vvvvv --lf -m web_browser dimos/e2e_tests && exit 1
+          uv run pytest --no-cov -vvvvv --lf -m web_browser packages/app/python/dimos/e2e_tests && exit 1
         shell: bash
       - name: Print crash diagnostics
         if: failure()
@@ -296,13 +296,13 @@ jobs:
           for _ in $(seq 30); do pgrep -qf "$GITHUB_WORKSPACE/" || exit 0; sleep 0.1; done
           pkill -KILL -f "$GITHUB_WORKSPACE/" || true
       - name: Cockpit + SDK browser e2e
-        run: uv run pytest -m web_browser dimos/e2e_tests --no-cov
+        run: uv run pytest -m web_browser packages/app/python/dimos/e2e_tests --no-cov
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
           COLOR: yes
         run: >-  # `exit 1` makes sure that the job remains red with flaky runs
-          uv run pytest --no-cov -vvvvv --lf -m web_browser dimos/e2e_tests && exit 1
+          uv run pytest --no-cov -vvvvv --lf -m web_browser packages/app/python/dimos/e2e_tests && exit 1
         shell: bash
       - name: Print crash diagnostics
         if: failure()
