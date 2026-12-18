@@ -126,6 +126,7 @@ MODULE_OWNERS = {
     "dimos.robot.roboplan_body_filter": "dimos-manipulation",
     "dimos.robot.test_all_blueprints": "app",
     "dimos.robot.test_all_blueprints_generation": "app",
+    "dimos.robot.test_all_blueprints_merge": "dimos-core",
     "dimos.robot.test_blueprints_cross_processes": "app",
     "dimos.robot.test_external_blueprints": "dimos-core",
     "dimos.robot.test_get_all_blueprints": "dimos-core",
