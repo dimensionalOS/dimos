@@ -48,12 +48,17 @@
           buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
             dimos = lib.genAttrs (map (req: builtins.head (builtins.match "([A-Za-z0-9_.-]+).*" req)) dimosPyproject.build-system.requires) (_: [ ]);
           };
-          # every python dependency of a package, transitively
+          # every python dependency of a package, transitively, with those of the extras it asks for (torch -> cuda-toolkit[cudart] -> nvidia-cuda-runtime-cu12)
           pythonDepsOf = final: name:
             let
-              direct = builtins.attrNames (final.${name}.passthru.dependencies or { });
+              depsOf = name: extras:
+                let
+                  passthru = final.${name}.passthru;
+                  direct = lib.zipAttrsWith (_: lib.concatLists) ([ (passthru.dependencies or { }) ] ++ map (extra: passthru.optional-dependencies.${extra} or { }) extras);
+                in
+                lib.unique (builtins.attrNames direct ++ lib.concatLists (lib.mapAttrsToList depsOf direct));
             in
-            lib.unique (direct ++ lib.concatMap (pythonDepsOf final) direct);
+            depsOf name [ ];
 
           dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
           lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
@@ -173,9 +178,9 @@
           # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
           devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
         };
-        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests
+        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests + lint
         devEnvs = {
-          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" ]; };
+          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" "lint" ]; };
           core = py.devEnv "core" { dimos = [ ]; };
           sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;
@@ -312,6 +317,7 @@
           { vals.pkg=pkgs.libjpeg_turbo; flags.ldLibraryGroup=true; }
           { vals.pkg=pkgs.libpng;        flags={}; }
           { vals.pkg=pkgs.libidn2;       flags.ldLibraryGroup=true; }
+          { vals.pkg=pkgs.libusb1;       flags.ldLibraryGroup=true; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
 
           ### Docs generators
           { vals.pkg=pkgs.pikchr;        flags={}; }
@@ -333,6 +339,9 @@
           { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "nvidia-cufile-cu12" ];    vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          # its MPI, PMIx, UCX and libfabric plugins are optional (multi-node) and loaded on demand
+          { vals.forPython=[ "nvidia-nvshmem-cu12" ];   vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux;
+            vals.ignoreMissingLibs=[ "libmpi.so.40" "libpmix.so.2" "liboshmem.so.40" "libucs.so.0" "libucp.so.0" "libfabric.so.1" ]; }
           # its sdist compiles against it
           { vals.forPython=[ "pyaudio" ];               vals.pythonLib=pkgs.portaudio; }
           # optional parts that link libraries from elsewhere: the machine's CUDA driver, open3d's torch ops
@@ -412,17 +421,23 @@
         # the env-specific part of every dev shell
         pythonHook = env: ''
           PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
-          # the editable env imports dimos from this checkout
-          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
           unset PYTHONPATH
-          # uv may edit uv.lock, but never builds or syncs an env of its own
-          export UV_NO_SYNC=1
           export UV_PYTHON="${py.python}/bin/python"
           export UV_PYTHON_DOWNLOADS=never
-          # `uv run` uses the nix env instead of making an empty .venv
-          export UV_PROJECT_ENVIRONMENT="${env}"
           # nix's glibc can't find the system's zoneinfo, so a named TZ would fall back to UTC
           export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
+        '' + pkgs.lib.optionalString (!isCheckout && pkgs.stdenv.hostPlatform.isLinux) ''
+          # uv installs nixpkgs' pyaudio wheel instead of building the sdist, whose setup.py puts the host's /usr/include before nix's glibc headers
+          export UV_FIND_LINKS="${py.python.pkgs.pyaudio.dist}"
+        '' + pkgs.lib.optionalString isCheckout ''
+          # the editable env imports dimos from this checkout
+          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
+          # uv may edit uv.lock, but never builds or syncs an env of its own
+          export UV_NO_SYNC=1
+          # `uv run` uses the nix env instead of making an empty .venv
+          export UV_PROJECT_ENVIRONMENT="${env}"
+          # dimos.msgs.raw is generated from dimos/messages, which setup.py does only when uv builds dimos
+          ${py.python}/bin/python "$PROJECT_ROOT/dimos/messages/generate_python.py" "$PROJECT_ROOT/dimos/msgs/raw" || echo "warning: could not generate dimos/msgs/raw" >&2
         '';
         shellHook = env: (pythonHook env) + ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error
@@ -448,6 +463,9 @@
           HOOKS_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-path hooks 2>/dev/null)
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
+        # a dimos source checkout, not a library project that only downloaded this flake
+        isCheckout = builtins.pathExists ./pyproject.toml
+          && ((builtins.fromTOML (builtins.readFile ./pyproject.toml)).project.name or null) == "dimos";
         devShell = env: pkgs.mkShell {
           # first, so its python wins over any a tool brings along
           buildInputs = [ env ] ++ devPackages;
@@ -455,7 +473,8 @@
         };
         devShells = {
           # basic shell (blends with your current environment)
-          default = devShell devEnvs.default;
+          # a library project (no dimos pyproject next to this flake, even with a uv.lock of its own) gets plain python, and uv makes its .venv
+          default = devShell (if isCheckout then devEnvs.default else py.python);
           # dimos with no extras, and nothing else but uv and git
           core = pkgs.mkShell {
             buildInputs = [ devEnvs.core pkgs.uv pkgs.git ];

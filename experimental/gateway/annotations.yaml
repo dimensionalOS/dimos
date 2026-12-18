@@ -113,7 +113,6 @@ modules:
   arm-twist-coordinator: {abilities: [arm-control]}
   basic-path-follower: {abilities: [navigation]}
   camera-mux-module: {abilities: [remote-teleop]}
-  cartesian-motion-controller: {abilities: [arm-control]}
   collection-recorder: {abilities: [data-collection]}
   cost-mapper: {abilities: [costmap]}
   dan-holonomic-tc: {abilities: [navigation]}
@@ -142,7 +141,6 @@ modules:
   hand-teleop-module: {abilities: [vr-teleop]}
   heuristic-grasp-module: {abilities: [grasping]}
   hosted-stats-module: {abilities: [remote-teleop]}
-  joint-trajectory-controller: {abilities: [arm-control]}
   joystick-module: {abilities: [keyboard-teleop]}
   keyboard-teleop: {abilities: [keyboard-teleop]}
   keyboard-teleop-module: {abilities: [keyboard-teleop]}
