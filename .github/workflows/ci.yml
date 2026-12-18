@@ -1166,8 +1166,6 @@ jobs:
         run: |
           bin/install-test-clis "$RUNNER_TEMP/test-clis"
           echo "$RUNNER_TEMP/test-clis/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Build C++ extensions in-place
-        run: uv run python setup.py build_ext --inplace
       - name: Source ROS environment
         # The uv venv is sealed (include-system-site-packages = false), so
         # `import rclpy` / `ament_index_python` would fail. Sourcing the ROS
