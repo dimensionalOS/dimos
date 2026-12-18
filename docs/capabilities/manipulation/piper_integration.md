@@ -63,3 +63,5 @@ These blueprints drive the arm with its own position controller and its gripper.
 `PiperConnection` with `mit: true` drives it joint by joint in MIT mode instead,
 gravity compensated, with its calibration file applied, but without the gripper:
 these blueprints turn the gripper on, so they cannot switch to MIT mode.
+`piper-calibrate` uses that mode. See
+[Calibrate an MIT-mode arm](/docs/capabilities/manipulation/arm_calibration.md#the-agilex-piper).
