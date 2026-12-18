@@ -215,6 +215,7 @@ all_blueprints = {
     "xarm-policy": "dimos.robot.manipulators.xarm.blueprints.policy:xarm_policy",
     "xarm-sim": "dimos.robot.manipulators.xarm.blueprints.simulation:xarm_sim",
     "xarm-sim-policy": "dimos.robot.manipulators.xarm.blueprints.policy:xarm_sim_policy",
+    "xarm6": "dimos.robot.xarm.blueprints:xarm6",
     "xarm6-grasp": "dimos.robot.manipulators.xarm.blueprints.grasp:xarm6_grasp",
     "xarm6-grasp-graspgenx": "dimos.robot.manipulators.xarm.blueprints.grasp:xarm6_grasp_graspgenx",
     "xarm6-planner-coordinator": "dimos.robot.manipulators.xarm.blueprints.basic:xarm6_planner_coordinator",
@@ -450,6 +451,8 @@ all_modules = {
     "x-arm-jog-coordinator": "dimos.robot.manipulators.xarm.blueprints.teleop.XArmJogCoordinator",
     "x-arm-teleop-coordinator": "dimos.robot.manipulators.xarm.blueprints.teleop.XArmTeleopCoordinator",
     "x-arm-twist-coordinator": "dimos.robot.manipulators.xarm.blueprints.teleop.XArmTwistCoordinator",
+    "x-arm6": "dimos.robot.xarm.module.XArm6",
+    "x-arm7": "dimos.robot.xarm.module.XArm7",
     "yesense-imu": "dimos.hardware.sensors.imu.yesense.module.YesenseImu",
     "zed-camera": "dimos.hardware.sensors.camera.zed.camera.ZEDCamera",
 }

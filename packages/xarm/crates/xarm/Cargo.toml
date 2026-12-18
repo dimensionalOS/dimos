@@ -1,0 +1,17 @@
+[package]
+name = "xarm"
+version = "0.1.0"
+edition = "2021"
+description = "What the xArm 6 and 7 drivers share: the arm's TCP protocol, its client, the driver thread and the dimos module"
+license = "Apache-2.0"
+
+[lib]
+
+[dependencies]
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
