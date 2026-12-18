@@ -516,6 +516,11 @@ impl DimSlam {
         if self.unplaced_body.is_some() {
             self.place_body();
         }
+        // a sweep before the body mask is placed would map the robot's own returns
+        if self.config.body_mask.enabled && !self.body_placed {
+            self.unmasked_scans_dropped += 1;
+            return;
+        }
         let early = match lock(&self.slam).as_mut() {
             Some(slam) => {
                 slam.push_cloud(&scan, &tf_lookup(&self.tf));
