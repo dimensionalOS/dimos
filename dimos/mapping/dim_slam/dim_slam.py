@@ -149,6 +149,8 @@ class LidarConfig(_Strict):
     max_wait_periods: float = Field(default=2.0, ge=0)
     # m: points nearer than this are dropped
     min_range: float = Field(default=0.5, ge=0)
+    # every input_decimate-th point of a sweep is kept as it arrives, before the deskewed cloud, the body mask and keep_every
+    input_decimate: int = Field(default=1, ge=1)
     # every keep_every-th usable point is kept
     keep_every: int = Field(default=3, ge=1)
     # m: then one point per cube of this side; 0 keeps every point
