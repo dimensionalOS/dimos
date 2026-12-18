@@ -108,7 +108,9 @@ def estimate_marker_pose(
         solve_dist,
         flags=cv2.SOLVEPNP_IPPE_SQUARE,
     )
-    if not ok:
+    # IPPE can report success with NaNs for a degenerate planar view.
+    # Such a rotation must never reach the world transform.
+    if not ok or not np.isfinite(rvec).all() or not np.isfinite(tvec).all():
         return None
     return rvec, tvec
 
