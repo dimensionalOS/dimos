@@ -119,8 +119,8 @@ def _run(command: list[str] | str, cwd: Path = REPO_ROOT) -> subprocess.Complete
         ) from None
 
 
-# The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
-PACKAGE_DIRS = [REPO_ROOT / "dimos", *sorted(REPO_ROOT.glob("packages/*/python/dimos"))]
+# The folders whose files are imported as dimos.*, as in packages/app/python/dimos/codebase_checks/sources.py.
+PACKAGE_DIRS = sorted(REPO_ROOT.glob("packages/*/python/dimos"))
 IGNORED_DIRS = {"result", "build", "target", "__pycache__", ".git", "node_modules"}
 # Captured at import time; forked workers inherit it
 _T0 = time.monotonic()

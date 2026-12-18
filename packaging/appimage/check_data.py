@@ -22,8 +22,8 @@ import sys
 
 MANIFEST = Path(__file__).with_name("data.tsv")
 ROOT = MANIFEST.resolve().parents[2]
-# The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
-CODE = [ROOT / "dimos", *sorted(ROOT.glob("packages/*/python/dimos"))]
+# The folders whose files are imported as dimos.*, as in packages/app/python/dimos/codebase_checks/sources.py.
+CODE = sorted(ROOT.glob("packages/*/python/dimos"))
 
 
 def main() -> None:

@@ -17,14 +17,13 @@ import pkgutil
 import sys
 
 # The CLI needs the installation location before .env sets the XDG directories.
-# A checkout holds this folder at <repo>/dimos or at <repo>/packages/dimos-core/python/dimos,
-# and so does a copy without .git, such as the evals image. Only these two exact places are
-# tried: a search upward would take a virtual environment inside somebody else's repository
-# for a checkout.
+# A checkout holds this folder at <repo>/packages/dimos-core/python/dimos, and so does a copy
+# without .git, such as the evals image. The sim app of flake.nix links an installed dimos
+# to <root>/dimos. Only these two exact places are tried: a search upward would take a
+# virtual environment inside somebody else's repository for a checkout.
 _package_dir = Path(__file__).parent
-DIMOS_PROJECT_ROOT = _package_dir.parent
-if _package_dir.parts[-4:-1] == ("packages", "dimos-core", "python"):
-    DIMOS_PROJECT_ROOT = _package_dir.parents[3]
+_in_repository = _package_dir.parts[-4:-1] == ("packages", "dimos-core", "python")
+DIMOS_PROJECT_ROOT = _package_dir.parents[3] if _in_repository else _package_dir.parent
 IS_CHECKOUT = (DIMOS_PROJECT_ROOT / ".git").exists()
 
 # Editable members contribute namespace directories. A different checkout may
@@ -35,10 +34,14 @@ for _entry in sys.path:
     if _spec is None or _spec.loader is not None:
         continue
     for _location in _spec.submodule_search_locations or ():
-        # A member's folder is <root>/packages/<name>/python/dimos, the root tree's <root>/dimos.
+        # A member's folder is <root>/packages/<name>/python/dimos.
         _root = Path(_location).parent
         if _root.name == "python" and _root.parent.parent.name == "packages":
             _root = _root.parent.parent.parent
+        elif _in_repository and _root.resolve() == DIMOS_PROJECT_ROOT.resolve():
+            # <root>/dimos held the code before it moved into packages/. A checkout from then
+            # keeps the folder, with what git ignores: a built extension, __pycache__.
+            continue
         if (
             IS_CHECKOUT
             and (_root / ".git").exists()

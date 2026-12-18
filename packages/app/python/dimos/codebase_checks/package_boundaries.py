@@ -23,7 +23,6 @@ from pathlib import Path
 from dimos.codebase_checks.import_paths import is_type_checking, module_name, resolve_from
 from dimos.codebase_checks.sources import python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.core import packages
 from dimos.core.packages import REQUIRES, owner
 
 WHITELIST = Path(__file__).with_name("package_boundaries_whitelist.txt")
@@ -114,36 +113,28 @@ def shared(files: list[tuple[Path, Path]], package: str) -> list[str]:
     return lines
 
 
-def map_entry(module: str) -> str:
-    """The line of the map that gives a module its owner, or the module itself."""
-    prefix = module
-    while prefix:
-        if prefix in packages.MODULE_OWNERS:
-            return prefix
-        prefix = prefix.rpartition(".")[0]
-    return module
-
-
 def misplaced(files: list[tuple[Path, Path]], root: Path = DIMOS_PROJECT_ROOT) -> list[str]:
-    """Files that are not where their package keeps its code.
-
-    A member, `packages/<package>/python/`, holds only files of its package. Once a member
-    holds a file of a map line, the root tree holds no file of that line. So a file that a
-    pull request adds to the old place of moved code fails.
-    """
-    placed = [(path.relative_to(root), name, module_name(name)) for path, name in files]
-    members: dict[str, set[str]] = {}
-    for relative, _, module in placed:
-        if relative.parts[0] == "packages":
-            members.setdefault(map_entry(module), set()).add(relative.parts[1])
+    """Files in the folder of another package: `packages/<package>/python/` holds only its own."""
     errors = []
-    for relative, name, module in placed:
-        package = owner(module)
-        if relative.parts[0] == "packages":
-            if relative.parts[1] != package:
-                errors.append(f"{relative}: the map gives it to {package}")
-        elif package in members.get(map_entry(module), ()):
-            errors.append(f"{relative}: move it to packages/{package}/python/{name.as_posix()}")
+    for path, name in files:
+        relative = path.relative_to(root)
+        package = owner(module_name(name))
+        if relative.parts[1] != package:
+            errors.append(f"{relative}: the map gives it to {package}")
+    return errors
+
+
+def left_behind(files: list[Path]) -> list[str]:
+    """Files in the folders of the root that held the code before it moved into packages/.
+
+    `files` are relative to the root. A pull request from before the move adds its files
+    there without a conflict, and nothing reads them.
+    """
+    errors = []
+    for file in files:
+        package = owner(module_name(file))
+        place = f"packages/{package}/python/{file.as_posix()}" if package else "a package"
+        errors.append(f"{file}: move it to {place}")
     return errors
 
 

@@ -23,6 +23,8 @@ import subprocess
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 
+OLD_PLACES = ("dimos", "experimental/gateway")
+
 
 def source_dirs() -> dict[Path, str]:
     """Every folder that holds first-party code, with the package its files are imported as.
@@ -33,7 +35,7 @@ def source_dirs() -> dict[Path, str]:
     """
     return {
         **dict.fromkeys(dimos_dirs(), "dimos"),
-        DIMOS_PROJECT_ROOT / "experimental" / "gateway": "experimental.gateway",
+        DIMOS_PROJECT_ROOT / "packages/app/python/experimental/gateway": "experimental.gateway",
     }
 
 
@@ -44,11 +46,21 @@ def docs_dirs() -> list[Path]:
 
 def dimos_dirs() -> list[Path]:
     """The folders whose files are imported as `dimos.*`."""
-    roots = [
-        DIMOS_PROJECT_ROOT / "dimos",
-        *sorted(DIMOS_PROJECT_ROOT.glob("packages/*/python/dimos")),
-    ]
-    return [root for root in roots if root.is_dir()]
+    return sorted(DIMOS_PROJECT_ROOT.glob("packages/*/python/dimos"))
+
+
+def old_place_files() -> list[Path]:
+    """What git does not ignore in the root folders that held the code before packages/ did.
+
+    Relative to the root. A checkout from before the move keeps ignored files there.
+    """
+    output = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *OLD_PLACES],
+        cwd=DIMOS_PROJECT_ROOT,
+    )
+    names = [name for name in output.decode().split("\0") if name]
+    # A file deleted from the working tree is still in the index.
+    return [Path(name) for name in sorted(names) if (DIMOS_PROJECT_ROOT / name).is_file()]
 
 
 def python_files() -> list[tuple[Path, Path]]:

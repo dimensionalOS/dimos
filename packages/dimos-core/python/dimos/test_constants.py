@@ -36,7 +36,7 @@ def _run(code: str, tmp_path: Path, *path: Path) -> str:
 @pytest.mark.parametrize(
     ("package_dir", "git_dir", "root", "is_checkout"),
     [
-        ("repo/dimos", "repo", "repo", True),
+        ("root/dimos", "root", "root", True),
         ("repo/packages/dimos-core/python/dimos", "repo", "repo", True),
         ("copy/packages/dimos-core/python/dimos", None, "copy", False),
         ("site-packages/dimos", None, "site-packages", False),
@@ -47,7 +47,7 @@ def _run(code: str, tmp_path: Path, *path: Path) -> str:
             False,
         ),
     ],
-    ids=["checkout", "workspace-member", "source-copy", "wheel", "venv-in-another-repository"],
+    ids=["linked-install", "checkout", "source-copy", "wheel", "venv-in-another-repository"],
 )
 def test_project_root_is_the_checkout_or_the_install_folder(
     tmp_path: Path, package_dir: str, git_dir: str | None, root: str, is_checkout: bool
@@ -90,7 +90,8 @@ def test_other_packages_of_the_install_are_merged_but_a_second_copy_is_not(
     assert result.split() == ["True", "False"]
 
 
-def test_members_and_root_trees_come_from_the_selected_checkout(tmp_path: Path) -> None:
+def test_members_come_from_the_selected_checkout_and_no_root_tree_is_read(tmp_path: Path) -> None:
+    """<repo>/dimos held the code once. A checkout from then keeps what git ignores there."""
     paths = []
     for name in ("active", "other"):
         repo = tmp_path / name
@@ -113,7 +114,7 @@ def test_members_and_root_trees_come_from_the_selected_checkout(tmp_path: Path) 
         *paths,
     )
 
-    assert result.split() == ["True", "True", "False", "False"]
+    assert result.split() == ["True", "False", "False", "False"]
 
 
 @pytest.mark.parametrize("checkout", [True, False], ids=["checkout", "installed"])
