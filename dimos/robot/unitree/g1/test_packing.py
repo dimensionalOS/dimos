@@ -422,7 +422,8 @@ def test_pick_carry_and_place_have_separate_receipts_and_one_continuous_grasp(
     inputs = PackingFeedback(SITE)
     for t in (10.0, 10.12):
         inputs.count(t, observed(t, full=preloaded))
-    owner = PackingActions(POLICY, "1" * 64, inputs)
+    policy = POLICY.model_copy(update={"rim_opening": 0.23, "release_opening": 0.58})
+    owner = PackingActions(policy, "1" * 64, inputs)
     pose = standing()
     before = owner.context(10.13, None, pose)
     routine = Routine(
@@ -472,6 +473,15 @@ def test_pick_carry_and_place_have_separate_receipts_and_one_continuous_grasp(
         assert previous.possession.state == ("held" if action == CARRY else "released")
     assert previous.state == ("delivered" if preloaded else "loaded")
     assert program.verified and run.state == "completed"
+    if preloaded:
+        # The final command stays active after the routine exits. Feed that
+        # aperture back to the same status query used by Spatial Desktop.
+        assert program.openings == (policy.release_opening,) * 2
+        left, right = map(Dex1Calibration().opening_position, program.openings)
+        now += 0.02
+        inputs.hands(now, motor(now, "left", left, 0), motor(now, "right", right, 0))
+        final = owner.context(now, None, pose)
+        assert final.possession and final.possession.state == "released"
 
 
 @pytest.mark.parametrize(

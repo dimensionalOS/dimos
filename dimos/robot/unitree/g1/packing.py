@@ -1221,7 +1221,12 @@ class PackingProgram(PoseProgram):
         # its lip. A wide opening can sweep the adjacent pumps on withdrawal.
         if not self.opening:
             return 0.0, 0.0
-        gap = self.policy.release_opening if self.phase in _PLACING else self.policy.rim_opening
+        # The last target remains in force after the action receipt.
+        gap = (
+            self.policy.release_opening
+            if self.done or self.phase in _PLACING
+            else self.policy.rim_opening
+        )
         return gap, gap
 
     @property
