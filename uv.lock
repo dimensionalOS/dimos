@@ -14565,6 +14565,7 @@ docs = [
     { name = "mkdocstrings", extra = ["python"], marker = "python_full_version >= '3.11'" },
 ]
 gateway = [
+    { name = "av" },
     { name = "dimos-core" },
     { name = "dimos-web" },
     { name = "eclipse-zenoh" },
@@ -14748,6 +14749,7 @@ docs = [
     { name = "mkdocstrings", extras = ["python"], marker = "python_full_version >= '3.11'", specifier = "==1.0.7" },
 ]
 gateway = [
+    { name = "av" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "eclipse-zenoh" },

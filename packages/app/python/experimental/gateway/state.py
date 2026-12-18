@@ -88,9 +88,12 @@ class State:
             # introspect.py also runs alone in other checkouts, so its error can't import errors.py's StatusError
             raise ApiError(500, str(error))
 
+    async def list_blueprints(self) -> None:
+        self.listed = (await introspect.run_child(self.dimos_dir, ["list"]))["blueprints"]
+
     async def relist(self) -> list[str]:
         try:
-            self.listed = (await introspect.run_child(self.dimos_dir, ["list"]))["blueprints"]
+            await self.list_blueprints()
         except introspect.IntrospectError as error:
             # a checkout mid-edit can fail to list: keep the last listing, and say why
             logger.warning("listing the blueprints failed", error=str(error))
