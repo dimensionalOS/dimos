@@ -727,7 +727,9 @@ def blueprint_list() -> dict[str, Any]:
 
     builtin = sorted(all_blueprints)
     return {
-        "blueprints": [{"name": name, "kind": "builtin"} for name in builtin]
+        "blueprints": [
+            {"name": name, "kind": "builtin", "ref": all_blueprints[name]} for name in builtin
+        ]
         + [{"name": name, "kind": "external"} for name in list_external_blueprint_names()]
     }
 
