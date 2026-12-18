@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
+import time
 from typing import Any, ClassVar, TypeVar
 
 import numpy as np
@@ -43,14 +44,14 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.perception.fiducial.registration import CameraIntrinsics
+from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.perception.localize.pump_bottles import (
     RGBD_SYNC_TOLERANCE_S,
     PumpInventory,
     RimClearance,
 )
-from dimos.robot.unitree.g1.lio import OdometryHistory, simulated_lidar_mount
-from dimos.robot.unitree.g1.motion_reference import FloatArray
+from dimos.robot.unitree.g1.lio import OdometryHistory, g1_lidar_mount
+from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingSite
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry
@@ -71,6 +72,16 @@ def _latest_rgbd(
             if color is not None:
                 return color, depth
     return None
+
+
+@dataclass(frozen=True)
+class PickupCameraInfo:
+    """Registered head and measured body at one depth exposure. Pixels travel once on depth_image."""
+
+    ts: float
+    lens: CameraIntrinsics
+    mount: Registration
+    keypoints: KeypointPoses
 
 
 @dataclass(frozen=True)
@@ -153,6 +164,20 @@ class G1PackingSensorsConfig(TfModuleConfig):
     site_file: Path
     survey_file: Path
     optical_frame: str
+    simulation: bool = True
+    camera: Registration | None = None
+
+    def head_mount(self) -> Registration:
+        if self.simulation:
+            return simulated_head_mount(self.optical_frame)
+        camera = self.camera
+        if (
+            camera is None
+            or camera.frame_id != "torso_link"
+            or camera.optical_frame != self.optical_frame
+        ):
+            raise ValueError(f"Supply the torso_link to {self.optical_frame} head registration")
+        return camera
 
 
 class G1PackingSensors(TfModule):
@@ -164,7 +189,7 @@ class G1PackingSensors(TfModule):
 
     dedicated_worker: ClassVar[bool] = True
     config: G1PackingSensorsConfig
-    _simulation: SimulationConfigSpec
+    _simulation: SimulationConfigSpec | None = None
     imu: In[Imu]
     joint_state: In[JointState]
     lidar: In[PointCloud2]
@@ -174,10 +199,11 @@ class G1PackingSensors(TfModule):
     depth_image: In[Image]
     odom: Out[Odometry]
     packing_view: Out[PackingView]
+    pickup_camera: Out[PickupCameraInfo]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._sensor_clock = SensorClock.start()
+        self._sensor_clock: SensorClock | None = None
         # Module already owns an RPC loop. An invalid station must not leak it
         # while the rest of the blueprint is unwinding.
         try:
@@ -186,7 +212,8 @@ class G1PackingSensors(TfModule):
                 raise ValueError("Point map differs from the selected packing survey")
             self._feedback = PackingFeedback(site, register_heights=True)
             self._station = site.frame
-            self._lidar_mount = simulated_lidar_mount()
+            self._mount = self.config.head_mount()
+            self._lidar_mount = g1_lidar_mount()
             self._tracker = SurveyOdometry(
                 PositionICP(np.load(self.config.survey_file, allow_pickle=False).astype(float)),
                 site.frame,
@@ -200,7 +227,8 @@ class G1PackingSensors(TfModule):
         self._inertial: deque[Imu] = deque(maxlen=150)
         self._torso = OdometryHistory(maximum_gap=0.09)
         self._lens: CameraIntrinsics | None = None
-        self._mount = simulated_head_mount(self.config.optical_frame)
+        self._roots = OdometryHistory(maximum_gap=0.09)
+        self._last_depth = 0.0
         self._colors: deque[Image] = deque(maxlen=5)
         self._depths: deque[Image] = deque(maxlen=5)
         self._phase: str | None = None
@@ -215,7 +243,8 @@ class G1PackingSensors(TfModule):
     @rpc
     def build(self) -> None:
         super().build()
-        self._sensor_clock = SensorClock.from_world(self._simulation)
+        if self._simulation is not None:
+            self._sensor_clock = SensorClock.from_world(self._simulation)
 
     def _reject(self, error: ValueError) -> None:
         # Some validators include measured values in the message. Keep the
@@ -263,6 +292,7 @@ class G1PackingSensors(TfModule):
                 register_station=PackingFeedback.receiving_view(self._phase),
             )
             self.odom.publish(reading.root)
+            self._roots.add(reading.root)
             # The surveyed room is authored in survey coordinates. The policy
             # works in the fixed floor-mark frame. Both are needed for display.
             self.tf.publish(
@@ -284,6 +314,7 @@ class G1PackingSensors(TfModule):
                 self._max_gap = max(self._max_gap, stamp - self._last_scan)
             self._last_scan = stamp
             self._fixes += 1
+            self._register_depth()
             survey = self._feedback.survey
             if survey and survey.pending and self._phase == "start" and self._lens:
                 feedback = await asyncio.to_thread(
@@ -318,6 +349,26 @@ class G1PackingSensors(TfModule):
 
     async def handle_depth_image(self, msg: Image) -> None:
         self._depths.append(msg)
+        self._register_depth()
+
+    def _register_depth(self) -> None:
+        """Join depth to bracketed measurements regardless of which stream arrived first."""
+        if self._lens is None or self._calibration_error:
+            return
+        for image in reversed(self._depths):
+            if self._last_depth < image.ts <= self._last_scan:
+                self._last_depth = image.ts
+                try:
+                    pose = self._tracker.keypoints(
+                        _joints(self._encoders, image.ts), self._roots.at(image.ts)
+                    )
+                except ValueError as exc:
+                    self._reject(exc)
+                    return
+                self.pickup_camera.publish(
+                    PickupCameraInfo(image.ts, self._lens, self._mount, pose)
+                )
+                return
 
     async def handle_packing_capture(self, msg: String) -> None:
         """Process one stamped RGB-D pair per request, independently of the odometry loop."""
@@ -345,7 +396,14 @@ class G1PackingSensors(TfModule):
                 rotation=sensor.orientation,
             )
             observation = await asyncio.to_thread(
-                self._feedback.camera, stamp, phase, lens, camera, rgb, depth
+                self._feedback.camera,
+                stamp,
+                phase,
+                lens,
+                camera,
+                rgb,
+                depth,
+                depth_bias_m=self._mount.depth_bias_m,
             )
             if self._calibration_error:
                 return
@@ -369,8 +427,13 @@ class G1PackingSensors(TfModule):
             "survey_error": survey.failure,
             "rejections": dict(self._rejections.most_common(10)),
             "max_fix_gap": self._max_gap,
-            "scan_age": self._sensor_clock.now() - self._last_scan if self._last_scan else None,
-            "sensor_clock_offset_ns": self._sensor_clock.offset_ns,
+            "scan_age": (self._sensor_clock.now() if self._sensor_clock else time.time())
+            - self._last_scan
+            if self._last_scan
+            else None,
+            "sensor_clock_offset_ns": self._sensor_clock.offset_ns if self._sensor_clock else None,
+            "head_registration": self._mount.model_dump(),
+            "intrinsics": self._lens.model_dump() if self._lens else None,
             "calibrated": self._lens is not None,
             "color": len(self._colors),
             "depth": len(self._depths),

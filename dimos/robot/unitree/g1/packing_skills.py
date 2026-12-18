@@ -96,6 +96,7 @@ class G1PackingSkillsConfig(ModuleConfig):
     packing_bundle: Path
     packing_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     site_file: Path
+    bottle_only: bool = False
 
 
 class G1PackingSkills(Module):
@@ -103,7 +104,7 @@ class G1PackingSkills(Module):
 
     dedicated_worker: ClassVar[bool] = True
     config: G1PackingSkillsConfig
-    _simulation: SimulationConfigSpec
+    _simulation: SimulationConfigSpec | None = None
     _pickup: PickupSpec
     left_motor_state: In[JointState]
     right_motor_state: In[JointState]
@@ -119,7 +120,7 @@ class G1PackingSkills(Module):
         path, selected = self.config.packing_bundle, self.config.packing_sha256
         try:
             self._site = PackingSite.model_validate_json(self.config.site_file.read_bytes())
-            self._feedback = PackingFeedback(self._site)
+            self._feedback = PackingFeedback(self._site, bottle_only=self.config.bottle_only)
             if digest(path) != selected:
                 raise ValueError("Packing archive differs from the selected SHA-256")
             with open_packing_candidate(path) as (program, _):
@@ -136,9 +137,7 @@ class G1PackingSkills(Module):
         self._captured: float | None = None
         self._max_age = 0.0
         self._min_age = float("inf")
-        self._last_skew = 0.0
-        self._last_positions: tuple[float, float] | None = None
-        self._last_efforts: tuple[float, float] | None = None
+        self._shaft_samples = [0, 0]
         self._latest_count: tuple[int, int, float] | None = None
         self._views = 0
         self._rejection: str | None = None
@@ -148,7 +147,8 @@ class G1PackingSkills(Module):
     @rpc
     def build(self) -> None:
         super().build()
-        self._sensor_clock = SensorClock.from_world(self._simulation)
+        if self._simulation is not None:
+            self._sensor_clock = SensorClock.from_world(self._simulation)
         if self._pickup.pickup_enabled():
             self._reference.guidance = PickupGuidance(self.pickup_request.publish)
 
@@ -190,6 +190,17 @@ class G1PackingSkills(Module):
         return self._reference.cancel_action(action_id)
 
     def _motor(self, side: str, message: JointState) -> None:
+        if self.config.bottle_only:
+            hand = 0 if side == "left" else 1
+            try:
+                with self._reference.lock:
+                    captured = _capture_time(message.ts, self._sensor_clock)
+                    self._feedback.hand(hand, captured, message)
+                    self._shaft_samples[hand] += 1
+                    self._record_age(captured)
+            except ValueError as exc:
+                self._rejection = str(exc)
+            return
         # Wrist subscriptions are individually ordered but can interleave as
         # L0, L1, R0, R1. A single slot per hand would lose the first pair.
         queue = self._motors[side]
@@ -212,16 +223,16 @@ class G1PackingSkills(Module):
                 stamp = min(left.ts, right.ts)
                 captured = _capture_time(stamp, self._sensor_clock)
                 self._feedback.hands(captured, left, right)
-                age = time.perf_counter() - captured
-                self._captured = captured
-                self._min_age = min(age, self._min_age)
-                self._max_age = max(age, self._max_age)
-                self._last_skew = left.ts - right.ts
-                self._last_positions = left.position[0], right.position[0]
-                self._last_efforts = left.effort[0], right.effort[0]
-            self._paired += 1
+                self._paired += 1
+                self._record_age(captured)
         except ValueError as exc:
             self._rejection = str(exc)
+
+    def _record_age(self, captured: float) -> None:
+        age = time.perf_counter() - captured
+        self._captured = captured
+        self._min_age = min(age, self._min_age)
+        self._max_age = max(age, self._max_age)
 
     async def handle_left_motor_state(self, msg: JointState) -> None:
         self._motor("left", msg)
@@ -282,9 +293,19 @@ class G1PackingSkills(Module):
     @rpc
     def packing_status(self) -> dict[str, Any]:
         """Report observation, action and decision counts without querying any controller."""
-        now = time.perf_counter()
-        captured = self._captured
-        run = self._reference.execution
+        with self._reference.lock:
+            now = time.perf_counter()
+            captured = self._captured
+            run = self._reference.execution
+            left, right = self._feedback.shafts
+            samples = (
+                tuple(self._shaft_samples)
+                if self.config.bottle_only
+                else (self._paired, self._paired)
+            )
+            if self.config.bottle_only and run and isinstance(run.program, PackingProgram):
+                selected = (left, right)[run.program.hand]
+                captured = selected.captured if selected else None
         return {
             "program_bound": self._actions.feedback is self._feedback,
             "pid": os.getpid(),
@@ -296,9 +317,11 @@ class G1PackingSkills(Module):
             "clock_drift_s": time.time() - now - self._origin,
             "sensor_clock_offset_ns": self._sensor_clock.offset_ns if self._sensor_clock else None,
             "age_range_s": (self._min_age, self._max_age) if captured is not None else None,
-            "shaft_skew_s": self._last_skew,
-            "shaft_position_rad": self._last_positions,
-            "shaft_effort_nm": self._last_efforts,
+            "shaft_samples": samples,
+            "shaft_age_by_hand_s": tuple(now - s.captured if s else None for s in (left, right)),
+            "shaft_skew_s": left.motor.ts - right.motor.ts if left and right else None,
+            "shaft_position_rad": tuple(s.motor.position[0] if s else None for s in (left, right)),
+            "shaft_effort_nm": tuple(s.motor.effort[0] if s else None for s in (left, right)),
             "pumps_packed_loose_height": self._latest_count,
             "candidate_sha256": self.config.packing_sha256,
             "paired_shafts": self._paired,

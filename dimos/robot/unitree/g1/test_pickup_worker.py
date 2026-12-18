@@ -28,10 +28,10 @@ from pytest_mock import MockerFixture
 
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.perception.fiducial.registration import Registration
+from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.protocol.rpc.pubsubrpc import LCMRPC
-from dimos.robot.unitree.g1 import pickup_worker
 from dimos.robot.unitree.g1.motion_reference import KeypointPoses, SparseReference
+from dimos.robot.unitree.g1.packing_sensors import PickupCameraInfo
 from dimos.robot.unitree.g1.pickup_policy import PickupCommand, PickupRequest, PickupResponse
 from dimos.robot.unitree.g1.pickup_worker import PickupWorker
 from dimos.utils.testing.waiting import wait_until
@@ -50,20 +50,23 @@ def model(mocker: MockerFixture) -> Mock:
 
 
 @pytest.fixture
-def worker(tmp_path: Path, mocker: MockerFixture, model: Mock) -> Iterator[PickupWorker]:
-    mount = Registration(
+def mount() -> Registration:
+    return Registration(
         frame_id="torso_link",
         optical_frame="camera_optical",
         origin_m=(0.154, 0, 0),
         rotation_xyzw=(0, 0, 0, 1),
         depth_bias_m=0,
     )
-    mocker.patch.object(pickup_worker, "simulated_head_mount", return_value=mount)
+
+
+@pytest.fixture
+def worker(tmp_path: Path, model: Mock) -> Iterator[PickupWorker]:
     path = tmp_path / "pickup.onnx"
     path.write_bytes(b"test")
     module = PickupWorker(pickup_onnx=path, rpc_transport=_MemoryRPC)
     try:
-        for port in ("depth_image", "pickup_request", "pickup_response"):
+        for port in ("depth_image", "pickup_camera", "pickup_request", "pickup_response"):
             module.set_transport(port, LocalTransport())
         module.start()
         yield module
@@ -72,7 +75,7 @@ def worker(tmp_path: Path, mocker: MockerFixture, model: Mock) -> Iterator[Picku
 
 
 def test_metric_depth_and_hand_feedback_drive_one_decision_per_stride(
-    worker: PickupWorker, model: Mock
+    worker: PickupWorker, model: Mock, mount: Registration
 ) -> None:
     assert worker.pickup_enabled()
     replies: Queue[PickupResponse] = Queue()
@@ -85,7 +88,11 @@ def test_metric_depth_and_hand_feedback_drive_one_decision_per_stride(
 
     def frame(ts: float) -> None:
         count = worker.pickup_status()["pickup_depth_frames"]
-        worker.depth_image.transport.publish(Image(data=depth, ts=ts, format=ImageFormat.DEPTH))
+        lens = CameraIntrinsics(width=640, height=480, fx=415.69, fy=415.69, cx=320, cy=240)
+        worker.pickup_camera.transport.publish(PickupCameraInfo(ts, lens, mount, poses))
+        worker.depth_image.transport.publish(
+            Image(data=depth, ts=ts, frame_id=mount.optical_frame, format=ImageFormat.DEPTH)
+        )
         wait_until(
             lambda: worker.pickup_status()["pickup_depth_frames"] > count, timeout=2, interval=0.005
         )
@@ -127,6 +134,7 @@ def test_metric_depth_and_hand_feedback_drive_one_decision_per_stride(
         "execution_id": "second",
         "pickup_sha256": sha256(b"test").hexdigest(),
         "pickup_depth_frames": 4,
+        "depth_stamp": 1.4,
         "pickup_requests": 6,
         "pickup_decisions": 3,
         "decision": 1,
@@ -154,3 +162,40 @@ def test_no_model_subscribes_to_neither_camera_nor_requests(model: Mock) -> None
         model.run.assert_not_called()
     finally:
         worker.stop()
+
+
+def test_live_depth_matches_exposure_pose_in_millimetres(
+    worker: PickupWorker, model: Mock, mount: Registration
+) -> None:
+    lens = CameraIntrinsics(
+        width=848, height=480, fx=607.1734, fy=607.1395, cx=431.1035, cy=242.5128
+    )
+    mount = mount.model_copy(
+        update={"optical_frame": "camera_color_optical_frame", "depth_bias_m": 0.002}
+    )
+    poses = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    goal = SparseReference("five_point", poses.positions[None], poses.orientations[None])
+    moved = KeypointPoses(poses.positions.copy(), poses.orientations.copy())
+    moved.positions[4, 0] = 0.22
+    pick = PickupRequest("real", 0.4, 0.9, 1.8, 0.1, False, moved, goal, 0.8)
+    replies: Queue[PickupResponse] = Queue()
+    worker.pickup_response.subscribe(replies.put)
+    depth = np.zeros((480, 848), dtype=np.uint16)
+    depth[243, 431] = 892
+    worker.depth_image.transport.publish(
+        Image.from_numpy(depth, ImageFormat.DEPTH16, mount.optical_frame, 1.25)
+    )
+    worker.pickup_camera.transport.publish(PickupCameraInfo(1.2, lens, mount, poses))
+    worker.pickup_request.transport.publish(pick)
+    wait_until(lambda: worker.pickup_status()["pickup_requests"] == 1, timeout=2)
+    assert worker.pickup_status()["pickup_depth_frames"] == 0
+    worker.pickup_camera.transport.publish(PickupCameraInfo(1.25, lens, mount, poses))
+    wait_until(lambda: worker.pickup_status()["pickup_depth_frames"] == 1, timeout=2)
+    worker.pickup_request.transport.publish(pick)
+    assert replies.get(timeout=2).execution_id == "real"
+    inputs = model.run.call_args.args[1]
+    assert inputs["depth"].max() == pytest.approx(0.5)
+    assert np.count_nonzero(inputs["depth"]) == 1
+    assert inputs["history"][0, 1, 0] == pytest.approx(0.0)
+    assert worker.pickup_status()["depth_stamp"] == 1.25
+    assert depth[243, 431] == 892

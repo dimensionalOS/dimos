@@ -38,6 +38,8 @@ from dimos.utils.generic import high_rate_worker_gc, pin_worker
 
 
 class G1BodyConfig(HardwareModuleConfig, G1WholeBodyConnectionConfig):
+    # An external odometry source publishes the pelvis pose instead of the USD wrapper.
+    measured_odometry: bool = False
     feedback_cpu: int | None = None
     writer_cpu: int | None = None
     usd: UsdModel = Field(default_factory=g1_dex1_usd)
@@ -57,7 +59,9 @@ class G1Body(HardwareModule, G1WholeBodyConnection):
     ) -> set[tuple[str, str]]:
         """Measured odometry owns the pelvis. USD wrapper prims are not physical links."""
         edges = super().hardware_edge_ids(config, frames, namespace)
-        if not isinstance(config, G1BodyConfig) or not config.commissioning:
+        if not isinstance(config, G1BodyConfig) or not (
+            config.measured_odometry or config.commissioning
+        ):
             return edges
         usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
         below = f"{config.usd.root_link}/"

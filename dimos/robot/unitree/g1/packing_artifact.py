@@ -89,7 +89,7 @@ def packing_contract(*, anchor_runtime: Path | None = None) -> bytes:
         root="Survey odometry, inertial propagation from calibrated pelvis IMU. Preserve capture age.",
         privileged_inputs=[],
         lifecycle=(
-            "One simulated episode. No automatic retries. Operator or stale feedback cancels. "
+            "Observed transfer. The hardware SONIC selection exposes only the bottle step. Operator or stale feedback cancels. "
             "Home returns empty arms at the current stance. Only a verified supported pickup may open in place."
         ),
         assets=assets,

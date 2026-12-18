@@ -43,6 +43,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.g1.body_sim import G1_IMU, G1_TORSO, G1BodySimConfig
 from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
+from dimos.robot.unitree.sim_assets import g1_usd
 from dimos.sim2.livox import LivoxSimConfig
 from dimos.utils.generic import high_rate_worker_gc, pin_worker
 
@@ -95,9 +96,9 @@ def simulated_pelvis_imu_offset() -> Array:
     return np.array(mount.origin()[:3, 3], dtype=np.float64)
 
 
-def simulated_lidar_mount() -> Array:
+def g1_lidar_mount() -> Array:
     """Torso to the MID-360 point cloud origin, before the internal IMU offset."""
-    robot = G1BodySimConfig().usd.with_named_frames([f"{G1_TORSO}/lidar"])
+    robot = g1_usd().with_named_frames([f"{G1_TORSO}/lidar"])
     lidar = next(j for j in robot.prim_edges if j.child_link == f"{G1_TORSO}/lidar")
     return lidar.origin()
 
@@ -106,7 +107,7 @@ def simulated_lidar_imu_mount() -> Pose:
     """Torso->IMU from the same declared USD mounts used by the simulator."""
     sensor = LivoxSimConfig().usd
     imu = next(j for j in sensor.joints if j.child_link == f"{sensor.root_link}/imu_link")
-    transform = simulated_lidar_mount() @ imu.origin()
+    transform = g1_lidar_mount() @ imu.origin()
     return Pose(
         position=transform[:3, 3], orientation=Rotation.from_matrix(transform[:3, :3]).as_quat()
     )

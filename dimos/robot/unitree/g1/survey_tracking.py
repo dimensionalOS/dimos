@@ -38,7 +38,12 @@ from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.kitchen_workspace import TaskFrame
 from dimos.robot.unitree.g1.manip_config import G1_URDF_PATH
-from dimos.robot.unitree.g1.motion_reference import KEYPOINT_NAMES, FloatArray, finite
+from dimos.robot.unitree.g1.motion_reference import (
+    KEYPOINT_NAMES,
+    FloatArray,
+    KeypointPoses,
+    finite,
+)
 
 
 @dataclass(frozen=True)
@@ -120,6 +125,27 @@ class SurveyOdometry:
         """Constant rotation from the source IMU's yaw reference into the surveyed world."""
         return self._yaw
 
+    def _local(self, joints: JointState) -> KeypointPoses:
+        if len(set(joints.name)) != len(joints.name) or not set(G1_JOINT_NAMES).issubset(
+            joints.name
+        ):
+            raise ValueError("Incomplete or duplicated G1 encoders")
+        readings = dict(zip(joints.name, joints.position, strict=True))
+        encoders = finite(
+            np.array([readings[name] for name in G1_JOINT_NAMES]),
+            (len(G1_JOINT_NAMES),),
+            "encoders",
+        )
+        return self._kinematics.local(encoders)
+
+    def keypoints(self, joints: JointState, root: Pose) -> KeypointPoses:
+        """Place measured joints in the controller frame at a camera exposure."""
+        return self._kinematics.to_world(
+            self._local(joints),
+            np.array(tuple(root.position)),
+            np.array(tuple(root.orientation))[[3, 0, 1, 2]],
+        )
+
     def observe(
         self,
         stamp: float,
@@ -140,17 +166,7 @@ class SurveyOdometry:
         # Registration against the map validates this capture independently.
         if self._previous and stamp <= self._previous[0]:
             raise ValueError("Repeated or out-of-order survey update")
-        if len(set(joints.name)) != len(joints.name) or not set(G1_JOINT_NAMES).issubset(
-            joints.name
-        ):
-            raise ValueError("Incomplete or duplicated G1 encoders")
-        readings = dict(zip(joints.name, joints.position, strict=True))
-        encoders = finite(
-            np.array([readings[name] for name in G1_JOINT_NAMES]),
-            (len(G1_JOINT_NAMES),),
-            "encoders",
-        )
-        local = self._kinematics.local(encoders)
+        local = self._local(joints)
         q = finite(np.array(tuple(imu.orientation)), (4,), "registered IMU attitude")
         if abs(np.linalg.norm(q) - 1) > 1e-3:
             raise ValueError("Expected a unit pelvis orientation")

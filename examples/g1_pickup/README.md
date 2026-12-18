@@ -10,7 +10,7 @@ a stance and controls the transition into lift. SONIC tracks the whole body.
 The example owns training, perturbations and scoring. DimOS owns the robot
 observations and commands in `dimos/robot/unitree/g1/pickup_{observation,policy}.py`.
 The same policy runs in the stepped pilot and, optionally, in the surveyed
-room simulation. The generic DimOS learning and candidate interfaces are unchanged.
+room and [SONIC bottle configuration](../../docs/usage/g1-packing.md#bottle-to-tote-on-the-normal-sonic-blueprint). The generic DimOS learning and candidate interfaces are unchanged.
 The pilot and audit APIs are internal. Use a matching DimOS revision and wheel.
 
 ## Try a frozen candidate
@@ -82,7 +82,7 @@ and `policy=sonic`, configure `packing_bundle`, `packing_sha256` and `site_file`
 on `main/g1packingskills`. Set `main/pickupworker.pickup_onnx` to the matching
 graph to enable learned corrections. The dedicated worker reports the model
 digest, frames and decisions through `pickup_status()`. Omitting the graph
-keeps the ordinary grasp. Only simulated left-hand pickup uses the graph.
+keeps the ordinary grasp. Only left-hand pickup uses the graph on either backend.
 The benchmark ends at lift. Hardware deployment remains unverified.
 
 The actor uses one registered depth patch plus two wrist tracking samples.

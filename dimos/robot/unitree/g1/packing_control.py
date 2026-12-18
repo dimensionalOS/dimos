@@ -77,7 +77,7 @@ class PickupGuidance:
         progress: float,
     ) -> None:
         if program.phase in ("lower", "close"):
-            hand = program.feedback._fresh_hands(now)[program.hand]
+            (hand,) = program.feedback._fresh_hands(now, hand=program.hand)
             self.submit(
                 PickupRequest(
                     execution_id=self.execution_id,

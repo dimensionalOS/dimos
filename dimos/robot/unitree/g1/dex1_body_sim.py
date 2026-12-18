@@ -26,8 +26,35 @@ from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1_TORSO, G1BodySim, G1BodySimConfig
 from dimos.robot.unitree.sim_assets import g1_usd
+from dimos.sim2.camera import SimCameraConfig
 from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+# Keep the original colliding housing and its mass distribution in the G1 model.
+_WRIST_CAMERA_HOUSING_M = (0.035, 0.0, 0.045)
+
+
+def wrist_camera_config() -> SimCameraConfig:
+    """Approximate both optical centers from Unitree G1 Advanced service CAD.
+
+    The lens ring is 90 mm forward, 61.982 mm above each wrist_yaw link and
+    tilted 35 degrees down. The aperture center approximates the entrance
+    pupil. Image roll and intrinsics remain nominal pending calibration.
+    """
+    camera = SimCameraConfig(mass_kg=0.02, size_m=(0.025, 0.025, 0.02))
+    pxr = load_pxr()
+    layer = layer_from(pxr, camera.usd.usd, "G1 wrist camera", None)
+    stage = pxr.Usd.Stage.Open(layer)
+    optical = pxr.UsdGeom.Xform.Get(stage, "/" + camera.tf_frames_local["camera_optical"])
+    # The standard optical convention is +Z forward, +X right, +Y down.
+    convention = optical.GetOrderedXformOps()
+    offset = optical.AddTranslateOp()
+    offset.Set(pxr.Gf.Vec3d(0.090, 0, 0.061982) - pxr.Gf.Vec3d(*_WRIST_CAMERA_HOUSING_M))
+    pitch = optical.AddRotateYOp()
+    pitch.Set(35.0)
+    optical.SetXformOpOrder([offset, pitch, *convention])
+    camera.usd = UsdModel.from_layer(layer.ExportToString())
+    return camera
 
 
 def wrist_path(side: str) -> str:
@@ -82,10 +109,8 @@ def g1_dex1_usd() -> UsdModel:
         )
         mount = pxr.UsdGeom.Xform.Define(stage, f"{path}/dex1_mount")
         mount.AddTranslateOp().Set((0.0415, 0, 0))
-        # Simulation placement above the gripper, looking along wrist +x. This is
-        # a nominal mount, not a measured extrinsic for the physical USB cameras.
         camera = pxr.UsdGeom.Xform.Define(stage, f"{path}/wrist_camera_mount")
-        camera.AddTranslateOp().Set((0.035, 0, 0.045))
+        camera.AddTranslateOp().Set(_WRIST_CAMERA_HOUSING_M)
     return UsdModel.from_layer(layer.ExportToString(), source_path=model.source_path)
 
 

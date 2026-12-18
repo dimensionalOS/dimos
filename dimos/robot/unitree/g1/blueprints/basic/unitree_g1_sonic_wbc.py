@@ -18,6 +18,9 @@ The same composition supports SONIC (default), Humanoid-GPT and Holosoma.
 Use holosoma_global_superodom with onboard lidar and holosoma_global_mocap
 with a surveyed camera. Both hardware trackers default to shadow.
 
+For the surveyed bottle skill, select manipulation=bottle with real SONIC or
+the packing scene. Hardware defaults to driving, the scene to the full routine.
+
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco --choice scene=kitchen_living
     dimos run unitree-g1-sonic-wbc --choice backend=real
@@ -53,6 +56,7 @@ from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.hardware.sensors.camera.module import WebcamModule
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
+from dimos.hardware.sensors.lidar.livox.module import Mid360
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
 from dimos.imitation.collection.episode import EpisodeStatus
@@ -82,14 +86,14 @@ from dimos.robot.unitree.g1.body_sim import G1_ODOM_FRAME, G1_ODOM_TF
 from dimos.robot.unitree.g1.commissioning import CommissioningMode
 from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
-from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
+from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim, wrist_camera_config
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
     G1MotorWrite,
     G1WholeBodyConnectionConfig,
 )
 from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.onboard_workspace import HEAD_RGBD, OnboardWorkspace
-from dimos.robot.unitree.g1.packing_sensors import G1PackingSensors, PackingView
+from dimos.robot.unitree.g1.packing_sensors import G1PackingSensors, PackingView, PickupCameraInfo
 from dimos.robot.unitree.g1.packing_skills import G1PackingSkills
 from dimos.robot.unitree.g1.pickup_policy import PickupRequest, PickupResponse
 from dimos.robot.unitree.g1.pickup_worker import PickupWorker
@@ -401,15 +405,16 @@ def _robot(
     policy: str = "sonic",
     scene: type[SimScene] = Office555,
     switching: bool = False,
+    bottle_only: bool = False,
     commissioning: CommissioningMode | None = None,
 ) -> MetaBlueprint:
     if bool(commissioning) != (not simulation and policy.startswith("holosoma_global_")):
         raise ValueError("Global tracker hardware requires explicit commissioning")
     if switching and (not simulation or policy != "sonic"):
         raise ValueError("Only stationary SONIC to HGPT simulation switching is qualified")
-    packing = scene is SurveyedRoom
-    if packing and (not simulation or policy != "sonic" or switching):
-        raise ValueError("Packing requires SONIC in a simulated surveyed room")
+    packing = scene is SurveyedRoom or bottle_only
+    if packing and (policy != "sonic" or switching):
+        raise ValueError("The surveyed manipulation tasks use SONIC")
     body = G1Dex1BodySim if simulation else G1Body
     hand = Dex1Sim if simulation else Dex1
     spawn = scene.mounts.main if simulation else None
@@ -472,6 +477,8 @@ def _robot(
 
     def sensors(source: Localization) -> MetaBlueprint:
         rgbd = source in ("premap", "packing")
+        if simulation:
+            wrist = wrist_camera_config()
         return (
             autoconnect(
                 CameraRenderModule.blueprint(
@@ -496,10 +503,9 @@ def _robot(
                     on_mount(
                         SimCamera.blueprint(
                             attached_to=getattr(body.mounts, f"{side}_wrist_camera").name,
-                            # Small nominal USB camera housing; physical mass/extrinsics
-                            # still require measurement. Rendering shares one Filament scene.
-                            mass_kg=0.02,
-                            size_m=(0.025, 0.025, 0.02),
+                            usd=wrist.usd,
+                            mass_kg=wrist.mass_kg,
+                            size_m=wrist.size_m,
                             shared_renderer=True,
                         ).remappings(
                             [
@@ -515,9 +521,9 @@ def _robot(
             )
             if simulation
             else autoconnect(
-                RealSenseCamera.blueprint(frame_id="camera").remappings(
-                    [(RealSenseCamera, "imu", "head_camera_imu")]
-                ),
+                RealSenseCamera.blueprint(
+                    frame_id="camera", align_depth_to_color=True, require_metric_rgbd=rgbd
+                ).remappings([(RealSenseCamera, "imu", "head_camera_imu")]),
                 ChoiceAtom(
                     name="wrist_cameras",
                     choices={"off": autoconnect(), "usb": _usb_wrist_cameras()},
@@ -526,7 +532,7 @@ def _robot(
             )
         )
 
-    onboard_drive = commissioning == "operator"
+    onboard_drive = commissioning == "operator" or (packing and not simulation)
 
     def recording(source: Localization) -> MetaBlueprint:
         workspace = source in ("workspace", "premap", "packing")
@@ -550,8 +556,9 @@ def _robot(
             G1SonicRecorder.blueprint(
                 record_tf=True,
                 inline_streams=inline
-                + (["motor_write", "joint_state", "imu"] if onboard_drive else []),
-                record_motor_writes=onboard_drive,
+                + (["motor_write"] if commissioning == "operator" else [])
+                + (["joint_state", "imu"] if onboard_drive else []),
+                record_motor_writes=commissioning == "operator",
                 record_kitchen_actions=kitchen_actions or packing,
                 record_workspace=workspace,
                 stream_remapping={"object_contacts": "simulator_object_contacts"},
@@ -633,7 +640,7 @@ def _robot(
             *(
                 [
                     ContextualSkills.blueprint(),
-                    G1PackingSkills.blueprint(),
+                    G1PackingSkills.blueprint(bottle_only=bottle_only),
                     PickupWorker.blueprint(),
                 ]
                 if packing
@@ -645,9 +652,8 @@ def _robot(
             coordinator.blueprint(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
-                # Point-LIO and attitude history consume 100 Hz. Step the
-                # 50 Hz policy on every second complete DDS sample. In packing
-                # Sim2 provides timestamp-paired IMU and joint feedback at 500 Hz.
+                # Both paths advance the 50 Hz policy on complete joint/IMU
+                # pairs. Hardware reports at 100 Hz and Sim2 at 500 Hz.
                 feedback_clock="g1" if onboard_drive or packing else None,
                 feedback_decimation=2 if onboard_drive else 10 if packing else 1,
                 reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
@@ -720,6 +726,7 @@ def _robot(
             **(
                 {
                     "network_interface": "eth0",
+                    "measured_odometry": packing,
                     # Use the same 100 Hz feedback as the other onboard policies
                     # (2 samples/control tick, 4/scan). Survey capture needs the
                     # full 2 ms grid. Both retain the 500 Hz DDS command pump.
@@ -846,9 +853,26 @@ def _robot(
         )
 
     if packing:
+        # Survey registration consumes raw scans in the torso-mounted lidar frame.
+        # Keep the lidar IMU separate from the pelvis IMU used by the controller.
+        scanner = (
+            lidar(25)
+            if simulation
+            else Mid360.blueprint(
+                frame_id=body.mounts.lidar.name,
+                host_ip=G1.lidar_host_ip,
+                lidar_ip=G1.lidar_ip,
+                frequency=25,
+            ).remappings([(Mid360, "imu", "lidar/imu")])
+        )
         robot = with_control(
-            lidar(25),
-            G1PackingSensors.blueprint(optical_frame=f"{mounted}/camera/camera_optical"),
+            scanner,
+            G1PackingSensors.blueprint(
+                simulation=simulation,
+                optical_frame=f"{mounted}/camera/camera_optical"
+                if simulation
+                else "camera_color_optical_frame",
+            ),
             source="packing",
         )
     elif simulation:
@@ -1012,6 +1036,7 @@ def _robot(
                 for port, message in (
                     ("body_state", BodyState),
                     ("body_target", BodyTarget),
+                    ("pickup_camera", PickupCameraInfo),
                     ("pickup_request", PickupRequest),
                     ("pickup_response", PickupResponse),
                 )
@@ -1066,56 +1091,46 @@ def _hardware_tracker(policy: str) -> MetaBlueprint:
     )
 
 
-def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBlueprint:
-    if scene is SurveyedRoom:
-        policy = "sonic"
+def _sonic(*, simulation: bool, scene: type[SimScene]) -> MetaBlueprint:
+    if simulation and scene is not SurveyedRoom:
         return autoconnect(
             ChoiceAtom(
-                name="policy",
-                default=policy,
-                choices={policy: _robot(simulation=simulation, policy=policy, scene=scene)},
+                name="switching",
+                default="off",
+                choices={
+                    "off": _robot(simulation=True, scene=scene),
+                    "stationary_hgpt": _robot(simulation=True, scene=scene, switching=True),
+                },
             )
         )
+    default = "full" if simulation else "drive"
     return autoconnect(
         ChoiceAtom(
-            name="policy",
+            name="manipulation",
+            default=default,
             choices={
-                policy: autoconnect(
-                    ChoiceAtom(
-                        name="switching",
-                        default="off",
-                        choices={
-                            "off": _robot(simulation=True, policy=policy, scene=scene),
-                            "stationary_hgpt": _robot(
-                                simulation=True, policy=policy, scene=scene, switching=True
-                            ),
-                        },
-                    )
-                )
-                if simulation and policy == "sonic"
-                else _hardware_tracker(policy)
-                if not simulation and policy.startswith("holosoma_global_")
-                else _robot(simulation=simulation, policy=policy, scene=scene)
-                for policy in (
-                    (
-                        "sonic",
-                        "humanoid_gpt",
-                        "holosoma_local",
-                        "holosoma_global_mocap",
-                        "holosoma_global_superodom",
-                    )
-                    if simulation
-                    else (
-                        "sonic",
-                        "humanoid_gpt",
-                        "holosoma_global_mocap",
-                        "holosoma_global_superodom",
-                    )
-                )
+                default: _robot(simulation=simulation, scene=scene),
+                "bottle": _robot(simulation=simulation, scene=scene, bottle_only=True),
             },
-            default="sonic",
         )
     )
+
+
+def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBlueprint:
+    choices = {"sonic": _sonic(simulation=simulation, scene=scene)}
+    if scene is not SurveyedRoom:
+        choices["humanoid_gpt"] = _robot(simulation=simulation, policy="humanoid_gpt", scene=scene)
+        if simulation:
+            choices["holosoma_local"] = _robot(
+                simulation=True, policy="holosoma_local", scene=scene
+            )
+        for policy in ("holosoma_global_mocap", "holosoma_global_superodom"):
+            choices[policy] = (
+                _robot(simulation=True, policy=policy, scene=scene)
+                if simulation
+                else _hardware_tracker(policy)
+            )
+    return autoconnect(ChoiceAtom(name="policy", default="sonic", choices=choices))
 
 
 unitree_g1_sonic_wbc = (

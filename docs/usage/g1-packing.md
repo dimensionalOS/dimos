@@ -2,7 +2,7 @@
 
 The G1 starts at a floor mark. A thin blue tote on the first worktop contains five upright pumps. A square pump is beside it. One hand inserts the loose pump. Both hands pinch the rim and carry the six bottles across the aisle, turn, set down and retract. The public example creates the station from primitives. It needs no phone video or private map.
 
-Practice runs a local Sim2 plant on a virtual clock. SONIC and Anchor receive the same measured observations, program stages and Dex1 grasp commands. Each controller owns its planner, reference format, inference and gains. The [live simulation blueprint](#run-a-frozen-program-in-the-g1-blueprint) uses SONIC with independent Sim2, camera, tracking and control workers. Both workflows are simulation only.
+Practice runs a local Sim2 plant on a virtual clock. SONIC and Anchor receive the same measured observations, program stages and Dex1 grasp commands. Each controller owns its planner, reference format, inference and gains. The [live simulation blueprint](#run-a-frozen-program-in-the-g1-blueprint) uses SONIC with independent Sim2, camera, tracking and control workers. The [bottle step](#bottle-to-tote-on-the-normal-sonic-blueprint) also connects to physical G1 sensors and actuators through the same blueprint.
 
 ## Run the public example
 
@@ -148,6 +148,71 @@ pass the exact reason as `expected_failure=...`. It is compared after control
 returns, never provided as sensor input. The original bundle, calibration,
 survey, all inputs, commands and references must match. External cancellation
 and changing which observations were published require their own event log.
+
+## Bottle to tote on the normal SONIC blueprint
+
+Select `manipulation=bottle` on `unitree-g1-sonic-wbc` for one loose pump
+and a blue tote. This uses the same `ContextualSkills` actions, measured
+`G1PackingSkills` program and dedicated `PickupWorker` on both backends.
+The coordinator tracks body references and routes both Dex1 targets. The
+routine ends after the release, withdrawal and recount at the first table.
+The hardware default remains driving. The two-bench routine remains in Sim2.
+
+Keep the following files together in a private input directory.
+
+* `site.json` and `survey.npy` describe the two registered worktops, the
+  floor mark, tote size and aligned point map. Start at the surveyed mark,
+  facing the source. Both worktops must register. The insertion pocket
+  must be free. The tote can start empty or partially filled.
+* `program.json` is the reviewed SONIC program from the packing bundle.
+  `adaptive.onnx` is its matching learned pickup graph. Compare the selected
+  worker digest with the reviewed graph. Learned corrections apply to the
+  left hand. A right-hand pick uses the programmed trajectory.
+* For hardware, `head.json` is a measured `Registration` from `torso_link`
+  to `camera_color_optical_frame`, with translation in metres, rotation in
+  XYZW order and axial depth bias in metres. The driver supplies the aligned
+  color intrinsics. The depth worker converts 16-bit millimetres to metres
+  and projects the measured wrist at the exposure timestamp. The two USB
+  wrist cameras supply RGB for display and recording. They provide no
+  depth input to this graph.
+
+Run the preparation script on the target with that installation's Python,
+the matching DimOS source revision, lockfile and SONIC models. It builds
+the local candidate archive, config and saved routine without connecting to
+devices. The config has absolute paths. Generating it on a laptop verifies
+neither installation nor inference on a Jetson.
+
+```bash
+python examples/g1_pickup/station.py "$inputs" "$station" \
+  --revision "$(git rev-parse HEAD)" --lockfile uv.lock --scene "$staged_usd"
+dimos --simulation mujoco --transport zenoh --viewer none run unitree-g1-sonic-wbc \
+  --choice backend=mujoco --choice scene=packing --choice policy=sonic \
+  --choice manipulation=bottle --config "$station/sim.json"
+```
+
+For the hardware installation use a separate station directory. The second
+command starts the **physical** SONIC stack. It uses the onboard MID-360,
+pelvis IMU, encoders, RealSense, and real Dex1 drivers. There is no USD or
+simulator clock in the hardware inputs.
+
+```bash
+python examples/g1_pickup/station.py "$inputs" "$station" \
+  --revision "$(git rev-parse HEAD)" --lockfile uv.lock
+dimos --transport zenoh --viewer none run unitree-g1-sonic-wbc \
+  --choice backend=real --choice policy=sonic --choice manipulation=bottle \
+  --config "$station/real.json"
+```
+
+Launching does not submit a task. In Spatial Desktop use **Arm Input**,
+**Activate**, then **Routines → Saved → Bottle to tote → Review → Run once**.
+The two steps are `pick(bottle)` and `place(tote)`. A measured grasp on the
+chosen hand is required for handoff. Placement checks for one additional
+packed bottle and no loose bottle. The two independently sampled shafts
+retain their original timestamps. Home and recovery check both hands.
+Use `packing_sensor_status()`, `packing_status()` and `pickup_status()` for
+registration, hand evidence and policy decisions. Hardware modules omit
+the simulation namespace `main/`. A hardware graph check alone cannot
+establish tracking, contact, placement or latency on a physical G1.
 
 ## Run a frozen program in the G1 blueprint
 

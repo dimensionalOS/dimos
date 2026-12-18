@@ -127,7 +127,11 @@ class PackingActions:
             elif action.verb == "carry":
                 success = "Both jaws loaded and tote centered above the receiving worktop"
             elif program.loading:
-                success = "Six pumps visible in the source tote"
+                if self.feedback.bottle_only and program.stock is not None:
+                    count = program.stock.packed_count
+                    success = f"Source tote verified, {count} → {count + 1} packed and none loose"
+                else:
+                    success = "Six pumps visible in the source tote"
             else:
                 success = "Six pumps on the receiving bench, tote within tolerance, both jaws open"
         state: Literal["running", "succeeded", "failed", "cancelled"] = "running"
@@ -166,13 +170,25 @@ class PackingActions:
         return Possession(
             pickup=self._pickup or receipt,
             acquired_at=program.picked_at,
-            observed_at=self.feedback.grasp_observed_at,
+            observed_at=self.feedback.grasp_observed_at(program.hand),
             observed_action_id=receipt.id,
             state=state,
             gripper=("left", "right")[program.hand] if program.loading else "both",
             method="Dex1 shaft position and effort",
             detail=detail,
         )
+
+    def _supports(self, action: Action) -> bool:
+        roles = self.feedback.site.roles
+        return not self.feedback.bottle_only or (action.verb, action.target) in (
+            ("load", roles.item),
+            ("pick", "bottle"),
+            ("place", roles.item),
+            ("recover", roles.source),
+        )
+
+    def _offers(self, *offers: ActionOffer) -> tuple[ActionOffer, ...]:
+        return tuple(offer for offer in offers if self._supports(offer))
 
     def context(
         self, now: float, blocked: str | None, actual: KeypointPoses | None = None
@@ -205,8 +221,18 @@ class PackingActions:
                     state = "loaded" if action.target == site.roles.item else "delivered"
             else:
                 state = receipt.state
-        elif self.feedback.source_loaded(now):
+        elif not self.feedback.bottle_only and self.feedback.source_loaded(now):
             state = "loaded"
+        if self.feedback.bottle_only and state == "loaded":
+            # Keep the completed receipt until the camera sees a new bottle
+            # and the insertion pocket is vacant again.
+            assert receipt and self.execution and self.execution.finished_at is not None
+            try:
+                self.feedback.stock(now, "ready", after=self.execution.finished_at)
+            except ValueError:
+                blocked = blocked or receipt.detail
+            else:
+                state = "ready"
         # Bind every offer to this receipt. After a return to the same bench
         # an old Load or Recover request must never become valid again.
         revision = f"{self._session}-{receipt.id if receipt else 'start'}-{state}"
@@ -239,7 +265,7 @@ class PackingActions:
         slot: Position | None = None
         destination = (*site.goal_xy_m, site.destination.height)
         alignment = False
-        if state in ("ready", "loaded"):
+        if state == "ready" or (state == "loaded" and not self.feedback.bottle_only):
             try:
                 approach = self._plan(now, state == "ready", actual)
                 position = tuple(approach.tote)
@@ -256,10 +282,13 @@ class PackingActions:
             stock = self.execution.program.stock
             assert stock is not None
             slot = tuple(stock.insertion)
-        elif state not in ("holding_tote", "at_destination"):
+        elif state not in ("holding_tote", "at_destination", "loaded"):
+            assert receipt is not None
             blocked = blocked or (
                 "Motion in progress"
                 if state == "running"
+                else receipt.detail
+                if self.feedback.bottle_only
                 else "Reset scene via Control → Expand → Restart Stack"
             )
 
@@ -292,7 +321,7 @@ class PackingActions:
             state=state,
             detail=detail,
             possession=possession,
-            offers=(
+            offers=self._offers(
                 *recovery,
                 ActionOffer(
                     verb="load",
@@ -306,7 +335,9 @@ class PackingActions:
                         "ready",
                         "Tote already loaded" if state == "loaded" else "Finish the current grasp",
                     ),
-                    method="Line up with the observed tote, grasp the loose pump and verify six inside",
+                    method="Line up with the observed tote, grasp the loose pump and verify one more inside"
+                    if self.feedback.bottle_only
+                    else "Line up with the observed tote, grasp the loose pump and verify six inside",
                 ),
                 ActionOffer(
                     verb="deliver",
@@ -420,6 +451,8 @@ class PackingActions:
     def prepare(
         self, action: Action, now: float, initial: KeypointPoses
     ) -> PackingProgram | PackingRecovery:
+        if not self._supports(action):
+            raise ValueError("This action and target are unavailable")
         if action.verb == "recover":
             pickup = self.interrupted_pickup
             if pickup is None or action.target != self.feedback.site.roles.source:

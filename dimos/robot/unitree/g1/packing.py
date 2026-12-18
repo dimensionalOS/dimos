@@ -435,6 +435,7 @@ class Stock:
     bottle: FloatArray | None
     yaw_rad: float = 0.0
     pickup_opening: float = 1.0
+    packed_count: int = 0
 
     @property
     def hand(self) -> int:
@@ -455,6 +456,13 @@ class InventoryOccludedError(ValueError):
     """No complete count yet. Do not treat a failed fit or occupied pocket as occlusion."""
 
 
+@dataclass(frozen=True)
+class _Shaft:
+    captured: float
+    motor: JointState
+    open_since: float | None
+
+
 class PackingFeedback:
     """Short, episode-local history of measured hand states and independent camera captures.
 
@@ -467,11 +475,15 @@ class PackingFeedback:
         """A receiving-bench capture ties the tote to the second surveyed table."""
         return phase in ("carry", "center", "place", "rest")
 
-    def __init__(self, site: PackingSite, *, register_heights: bool = False) -> None:
+    def __init__(
+        self, site: PackingSite, *, register_heights: bool = False, bottle_only: bool = False
+    ) -> None:
         self.site = site
+        self.bottle_only = bottle_only
         self.survey = PackingSurvey(site) if register_heights else None
+        self.shafts: list[_Shaft | None] = [None, None]
+        # The stepped pickup experiment records each synchronized input pair.
         self._hands: tuple[float, JointState, JointState] | None = None
-        self._open_since: float | None = None
         self._counts: deque[tuple[float, PumpInventory]] = deque(maxlen=8)
         self._rims: deque[tuple[float, RimClearance]] = deque(maxlen=8)
 
@@ -486,55 +498,65 @@ class PackingFeedback:
         if self.survey is not None and self.survey.result is None:
             raise ValueError(self.survey.failure or "Waiting for both registered worktops")
 
-    def hands(self, captured: float, left: JointState, right: JointState) -> None:
-        if (
-            not np.isfinite([captured, left.ts, right.ts]).all()
-            or abs(left.ts - right.ts) > HAND_SKEW_S
-            or (
-                self._hands
-                and (
-                    captured <= self._hands[0]
-                    or left.ts <= self._hands[1].ts
-                    or right.ts <= self._hands[2].ts
-                )
-            )
+    def _sample(self, hand: int, captured: float, motor: JointState) -> _Shaft:
+        previous = self.shafts[hand]
+        if not np.isfinite([captured, motor.ts]).all() or (
+            previous and (captured <= previous.captured or motor.ts <= previous.motor.ts)
         ):
             raise ValueError("Missing or repeated Dex1 observation")
-        for side, motor in (("left", left), ("right", right)):
-            if (
-                list(motor.name) != [f"{side}_dex1/motor"]
-                or any(len(field) != 1 for field in (motor.position, motor.velocity, motor.effort))
-                or not np.isfinite([motor.position[0], motor.velocity[0], motor.effort[0]]).all()
-            ):
-                raise ValueError(f"Invalid {side} Dex1 feedback")
-        # A shaft can cross the opening threshold at speed and rebound under
-        # load. Measure settling in distinct shaft captures, never policy ticks.
-        if not all(self._open(hand) and abs(hand.velocity[0]) <= 0.25 for hand in (left, right)):
-            self._open_since = None
-        elif (
-            self._open_since is None
-            or self._hands is None
-            or captured - self._hands[0] > HAND_MAX_AGE_S
+        side = ("left", "right")[hand]
+        if (
+            list(motor.name) != [f"{side}_dex1/motor"]
+            or any(len(field) != 1 for field in (motor.position, motor.velocity, motor.effort))
+            or not np.isfinite([motor.position[0], motor.velocity[0], motor.effort[0]]).all()
         ):
-            self._open_since = captured
+            raise ValueError(f"Invalid {side} Dex1 feedback")
+        # A jaw can cross the opening threshold at speed and rebound. Measure
+        # settling in distinct captures of this motor, never policy ticks.
+        since = None
+        if self._open(motor) and abs(motor.velocity[0]) <= 0.25:
+            since = captured
+            if (
+                previous
+                and captured - previous.captured <= HAND_MAX_AGE_S
+                and previous.open_since is not None
+            ):
+                since = previous.open_since
+        return _Shaft(captured, motor, since)
+
+    def hand(self, hand: int, captured: float, motor: JointState) -> None:
+        """A bottle grasp uses the selected driver's own acquisition clock."""
+        self.shafts[hand] = self._sample(hand, captured, motor)
+
+    def hands(self, captured: float, left: JointState, right: JointState) -> None:
+        """For bimanual manipulation accept both shafts together at the older timestamp."""
+        if abs(left.ts - right.ts) > HAND_SKEW_S:
+            raise ValueError("Missing or repeated Dex1 observation")
+        self.shafts = [self._sample(0, captured, left), self._sample(1, captured, right)]
         self._hands = captured, left, right
 
-    def _fresh_hands(self, now: float) -> tuple[JointState, JointState]:
-        if self._hands is None or not 0 <= now - self._hands[0] <= HAND_MAX_AGE_S:
+    def _fresh_shaft(self, now: float, hand: int) -> _Shaft:
+        sample = self.shafts[hand]
+        if sample is None or not 0 <= now - sample.captured <= HAND_MAX_AGE_S:
             raise ValueError("Dex1 motor evidence expired")
-        return self._hands[1], self._hands[2]
+        return sample
+
+    def _fresh_hands(self, now: float, *, hand: int | None = None) -> tuple[JointState, ...]:
+        required = (0, 1) if hand is None else (hand,)
+        return tuple(self._fresh_shaft(now, index).motor for index in required)
 
     @staticmethod
     def _open(motor: JointState) -> bool:
         return motor.position[0] >= 4.8 and abs(motor.effort[0]) <= 0.08
 
     def both_open(self, now: float, *, after: float, settling: bool) -> bool:
-        left, right = self._fresh_hands(now)
-        assert self._hands is not None
-        captured = self._hands[0]
+        shafts = self._fresh_shaft(now, 0), self._fresh_shaft(now, 1)
         if settling:
-            return self._open_since is not None and captured - max(after, self._open_since) >= 0.04
-        return captured > after and self._open(left) and self._open(right)
+            return all(
+                s.open_since is not None and s.captured - max(after, s.open_since) >= 0.04
+                for s in shafts
+            )
+        return all(s.captured > after and self._open(s.motor) for s in shafts)
 
     def require_empty(self, now: float) -> None:
         left, right = self._fresh_hands(now)
@@ -553,15 +575,14 @@ class PackingFeedback:
         ):
             raise ValueError("Check both grippers before returning to ready")
 
-    @property
-    def grasp_observed_at(self) -> float:
-        """Capture time of the paired shafts used to verify a grasp."""
-        assert self._hands is not None
-        return self._hands[0]
+    def grasp_observed_at(self, hand: int) -> float:
+        """Acquisition time of the selected shaft or the synchronized pair."""
+        sample = self.shafts[hand]
+        assert sample is not None
+        return sample.captured
 
     def held(self, now: float, *, bottle: bool, released: bool = False, hand: int = 0) -> bool:
-        hands = self._fresh_hands(now)
-        for motor in (hands[hand],) if bottle else hands:
+        for motor in self._fresh_hands(now, hand=hand if bottle else None):
             shaft, effort = motor.position[0], motor.effort[0]
             if released:
                 if shaft < (4.8 if bottle else 2.65) or abs(effort) > 0.08:
@@ -649,10 +670,15 @@ class PackingFeedback:
         return True
 
     def stock(
-        self, now: float, stage: Literal["ready", "loaded", "delivered"], *, after: float = -np.inf
+        self,
+        now: float,
+        stage: Literal["ready", "loaded", "delivered"],
+        *,
+        after: float = -np.inf,
+        before: Stock | None = None,
     ) -> Stock:
         """Only complete, fresh inventories can authorize a reach or confirm a transfer."""
-        return self._measure(now, stage, after=after)
+        return self._measure(now, stage, after=after, before=before)
 
     def source_rim(self, now: float, *, after: float = -np.inf) -> FloatArray:
         """Return a viewpoint cue even when turning has just put the rim out of view.
@@ -677,16 +703,27 @@ class PackingFeedback:
         stage: Literal["ready", "loaded", "delivered", "rim"],
         *,
         after: float = -np.inf,
+        before: Stock | None = None,
     ) -> Stock:
         self._require_supports()
         expected = 5 if stage == "ready" else 6
+        if self.bottle_only and stage == "ready":
+            # Use the latest count only if a second independent view agrees below.
+            if not self._counts:
+                raise InventoryOccludedError(
+                    "Need two recent views of the tote and one loose bottle"
+                )
+            expected = len(self._counts[-1][1].packed)
+        elif self.bottle_only and stage == "loaded" and before is not None:
+            expected = before.packed_count + 1
+        loose = 1 if stage == "ready" else 0
         bench = self.site.destination if stage == "delivered" else self.site.source
         recent = [
             v
             for t, v in self._counts
             if t > after
             and 0 <= now - t <= 0.55
-            and (stage == "rim" or (len(v.packed) == expected and len(v.loose) == 6 - expected))
+            and (stage == "rim" or (len(v.packed) == expected and len(v.loose) == loose))
             and abs(v.surface_z - bench.height) < 0.009
         ]
         if (
@@ -697,7 +734,7 @@ class PackingFeedback:
             if stage == "rim":
                 raise ValueError("Bring the tote rim into view")
             raise InventoryOccludedError(
-                f"Need two recent views of {expected} packed and {6 - expected} loose bottles"
+                f"Need two recent views of {expected} packed and {loose} loose bottles"
             )
         xyz = np.array([tuple(v.container.translation) for v in recent])
         center = np.median(xyz, axis=0)
@@ -730,17 +767,22 @@ class PackingFeedback:
         angle = float(np.median(offsets))
         if not bench.fits(tuple(center), self.site.tote_m, np.pi / 2 + angle):
             raise ValueError("Measured tote extends beyond the worktop")
-        stock = Stock(center, None, angle if abs(angle) * self.site.tote_m[0] / 2 >= 0.001 else 0.0)
-        if expected == 6:
+        stock = Stock(
+            center,
+            None,
+            angle if abs(angle) * self.site.tote_m[0] / 2 >= 0.001 else 0.0,
+            packed_count=len(recent[-1].packed),
+        )
+        if stage != "ready":
             return stock
         xy = np.array([v.loose[0] for v in recent])
         bottle = np.array([*np.median(xy, axis=0), center[2]])
-        stock = Stock(center, bottle, stock.yaw_rad)
+        stock = replace(stock, bottle=bottle)
         if (
             not np.isfinite(xy).all()
             or np.ptp(xy, axis=0).max() > 0.008
             or not bench.contains(tuple(bottle), margin=0.045)
-            or np.linalg.norm(recent[-1].packed - stock.insertion[:2], axis=1).min() < 0.045
+            or any(np.linalg.norm(xy_m - stock.insertion[:2]) < 0.045 for xy_m in recent[-1].packed)
         ):
             raise ValueError("Check bottle pickup and vacant insertion pocket")
         local = Rotation.from_euler("z", -angle).apply(bottle - center)
@@ -1202,7 +1244,9 @@ class PackingProgram(PoseProgram):
             if not self.feedback.held(now, hand=self.hand, bottle=self.loading, released=True):
                 raise ValueError("Open hand and unloaded motor not confirmed")
             if self.phase in ("retract", "rest"):
-                self.feedback.stock(now, "loaded" if self.loading else "delivered")
+                self.feedback.stock(
+                    now, "loaded" if self.loading else "delivered", before=self.stock
+                )
                 self.verified = True
         elif self.phase in ("hold", "carry", "center", "place"):
             center, gap = self.feedback.clearance(now, at_grip=self.phase == "hold")
@@ -1339,7 +1383,7 @@ class PackingProgram(PoseProgram):
                 if self.phase == self.stop_after:
                     self.require_grasp(now)
                     if self.phase in ("lift", "hold"):
-                        self.picked_at = self.feedback.grasp_observed_at
+                        self.picked_at = self.feedback.grasp_observed_at(self.hand)
                     self.waiting = True
                     return None
             except ValueError as exc:

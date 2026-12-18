@@ -56,7 +56,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.robot.unitree.g1.body_reference import BodyState
 from dimos.robot.unitree.g1.body_sim import G1BodySim
-from dimos.robot.unitree.g1.lio import simulated_lidar_mount
+from dimos.robot.unitree.g1.lio import g1_lidar_mount
 from dimos.robot.unitree.g1.motion_reference import FloatArray
 from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingSite
@@ -175,7 +175,7 @@ class _Sensors:
         body = next(part for part in plant.parts if isinstance(part, G1BodySim))
         self.low_state = BodyFeedback(stack, body, plant.backend)
         # Perturb calibration used by the localizer, never the rays acquired by the device.
-        self.lidar_mount = simulated_lidar_mount()
+        self.lidar_mount = g1_lidar_mount()
         if settings.lidar_mount_error:
             self.lidar_mount = settings.lidar_mount_error.apply(self.lidar_mount)
         self.odometry = SurveyOdometry(
