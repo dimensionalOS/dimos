@@ -4,8 +4,6 @@ set -euo pipefail
 
 . .venv/bin/activate
 
-python setup.py build_ext --inplace
-
 # PyO3 Rust extension modules (separate distributions installed into the venv).
 # The rust native-module binaries the livox e2e tests spawn are nix builds, below.
 if command -v cargo &>/dev/null; then

@@ -79,7 +79,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bubblewrap \
-            `# Compiler toolchain for the in-tree pybind11 C++ extension.` \
+            `# Compiler toolchain for the A* extension, which uv builds (packages/dimos-astar).` \
             build-essential \
             `# Runtime lib for opencv-python (cv2 loads libGL.so.1 on import).` \
             libgl1 \
@@ -95,8 +95,6 @@ jobs:
       - name: Install dependencies
         # See the ci.yml self-hosted-tests job.
         run: uv sync --group tests-self-hosted --frozen --reinstall-package dimos-core
-      - name: Build C++ extensions in-place
-        run: uv run python setup.py build_ext --inplace
       - name: Build DimSim and install its headless Chromium
         # Without this, it gets built in the test, creating race conditions.
         run: ./bin/dimsim-prepare

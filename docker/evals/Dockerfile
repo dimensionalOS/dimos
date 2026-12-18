@@ -62,8 +62,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --python "${PYTHON_VERSION}" --group tests-self-hosted \
-        --reinstall-package dimos-core \
-    && uv run python setup.py build_ext --inplace
+        --reinstall-package dimos-core
 
 # DimSim's frontend and bridge dependencies, so nothing downloads at run time.
 RUN cd misc/DimSim \
