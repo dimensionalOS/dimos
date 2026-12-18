@@ -811,3 +811,63 @@ def test_the_run_coordinator_is_served_only_once_every_other_board_is_ready() ->
         host_b.mark_ready()
         served.wait()
     assert order == ["host-b ready", "served"]
+
+
+def test_serve_run_returns_only_once_the_run_coordinator_is_served(mocker: MockerFixture) -> None:
+    order: list[str] = []
+    mocker.patch(
+        "dimos.hosted.coordinator._serve_run_coordinator",
+        side_effect=lambda _coordinator: order.append("served"),
+    )
+    with (
+        _run_boards("run-serve", "host-a", ("host-b",)) as host_a,
+        _run_boards("run-serve", "host-b", ("host-a",)) as host_b,
+    ):
+        assert host_a is not None and host_b is not None
+        joiner = threading.Thread(target=host_a.join, daemon=True)
+        joiner.start()
+        host_b.join()
+        joiner.join()
+        coordinator = HostedModuleCoordinator.for_fragment((), host_a)()
+        serving = threading.Thread(
+            target=lambda: (coordinator.serve_run(), order.append("startup reported")),
+            daemon=True,
+        )
+        serving.start()
+        order.append("host-b ready")
+        host_b.mark_ready()
+        serving.join()
+    assert order == ["host-b ready", "served", "startup reported"]
+
+
+def test_a_shutdown_while_waiting_for_other_boards_serves_nothing(mocker: MockerFixture) -> None:
+    serve = mocker.patch("dimos.hosted.coordinator._serve_run_coordinator")
+    with _run_boards("run-quit", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        host_b = RunBoards("run-quit", "host-b", ("host-a",))
+        joiner = threading.Thread(target=host_b.join, daemon=True)
+        joiner.start()
+        host_a.join()
+        joiner.join()
+        coordinator = HostedModuleCoordinator.for_fragment((), host_a)()
+        serving = threading.Thread(target=coordinator.serve_run, daemon=True)
+        serving.start()
+        coordinator.shutdown()
+        serving.join()
+        host_b.close()
+    serve.assert_not_called()
+
+
+def test_stopping_withdraws_the_run_coordinator_before_the_workers(mocker: MockerFixture) -> None:
+    order: list[str] = []
+    service = mocker.MagicMock()
+    service.stop.side_effect = lambda: order.append("run coordinator withdrawn")
+    mocker.patch("dimos.hosted.coordinator._serve_run_coordinator", return_value=service)
+    mocker.patch(
+        "dimos.core.coordination.module_coordinator.ModuleCoordinator.stop",
+        side_effect=lambda: order.append("workers stopped"),
+    )
+    coordinator = HostedModuleCoordinator.for_fragment((), None)()
+    coordinator.serve_run()
+    coordinator.stop()
+    assert order == ["run coordinator withdrawn", "workers stopped"]

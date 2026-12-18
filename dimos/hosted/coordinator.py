@@ -22,7 +22,9 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import zenoh
 
+from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
+from dimos.core.global_config import global_config
 from dimos.core.rpc_client import RPCClient
 from dimos.hosted.protocol import RUN_READY_KEY, RUN_WIRED_KEY, run_module_rpc_namespace
 from dimos.protocol.service.zenohservice import ZenohConfig, default_session_pool
@@ -155,6 +157,31 @@ class HostedModuleCoordinator(ModuleCoordinator):
             cls.__name__, (cls,), {"remote_modules": tuple(remote_modules), "boards": boards}
         )
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._run_ready = threading.Event()
+        self._run_service: CoordinatorRPC | None = None
+
+    def serve_run(self) -> None:
+        """Answer ``Coordinator`` for the whole run once every other board is ready, unless shut down first."""
+        boards = type(self).boards
+        if boards is not None:
+            boards.when_all_ready(self._run_ready.set)
+            self._run_ready.wait()
+        if not self._shutdown_event.is_set():
+            self._run_service = _serve_run_coordinator(self)
+
+    def shutdown(self, *, requesting_module: str | None = None) -> None:
+        super().shutdown(requesting_module=requesting_module)
+        self._run_ready.set()
+
+    def stop(self) -> None:
+        # Outside clients lose the run's Coordinator before its workers stop.
+        if self._run_service is not None:
+            self._run_service.stop()
+            self._run_service = None
+        super().stop()
+
     def start(self) -> None:
         super().start()
         self._joined = False
@@ -225,6 +252,17 @@ class HostedModuleCoordinator(ModuleCoordinator):
         for (_module, host), found in zip(joined, fetched, strict=True):
             streams.setdefault(host, []).extend(found)
         self._remote_streams = streams
+
+
+def _serve_run_coordinator(coordinator: ModuleCoordinator) -> CoordinatorRPC | None:
+    """Answer ``Coordinator`` for the whole run, unless off or another stack owns the name."""
+    if not global_config.serve_coordinator_rpc:
+        return None
+    try:
+        return CoordinatorRPC.serve(coordinator)
+    except RuntimeError as error:
+        logger.warning(f"hosted run: not serving Coordinator: {error}")
+        return None
 
 
 def _streams_until_gone(boards: RunBoards, module: RPCClient, host: str) -> list[StreamDescriptor]:
