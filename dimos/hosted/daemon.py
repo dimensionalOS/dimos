@@ -448,6 +448,7 @@ def _run_fragment(
                 config,
                 run_id=fragment.run_id,
                 log_dir=log_dir,
+                # Its own name keeps fragments off the run's shared Coordinator name.
                 rpc_name=run_coordinator_rpc_name(fragment.run_id, fragment.host_id),
                 module_rpc_namespace=run_module_rpc_namespace(fragment.run_id, fragment.host_id),
                 remote_module_refs=remote_module_refs,
