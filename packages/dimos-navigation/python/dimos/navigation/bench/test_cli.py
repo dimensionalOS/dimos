@@ -19,6 +19,7 @@ import pytest
 from typer.testing import CliRunner
 
 from dimos.core.packages import MissingPackageError
+from dimos.navigation.bench import cli
 from dimos.navigation.bench.cli import DEFAULT_BLUEPRINT, app
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.robot.get_all_blueprints import get_module_by_name
@@ -66,6 +67,8 @@ def test_only_the_default_blueprint_needs_unitree(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     pytest.importorskip("dimos.registry.simulation")
+    # A headless checkout has no viewer, and that check comes first.
+    monkeypatch.setattr(cli, "require_viewer", lambda: None)
     monkeypatch.delitem(all_blueprints, DEFAULT_BLUEPRINT)
 
     run = ["run", "--suite", str(tmp_path)]
