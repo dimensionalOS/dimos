@@ -140,6 +140,7 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
     ├── control/                 # Control loop, its tasks, calibration of arms
     ├── hardware/                # Camera, lidar, IMU and controller drivers
     ├── mapping/                 # Voxel maps, cost maps, SLAM, relocalization
+    ├── navigation/              # Path planning, path following, frontier exploration
     ├── orchestration/           # Orchestrator, runs a workflow file
     ├── perception/              # Markers, tracking, 3D localization, spatial memory
     ├── visualization/rerun/     # Rerun bridge
@@ -157,7 +158,6 @@ dimos/                       # The packages that have not moved yet
 │       ├── camera_module.py            # DJI video stream
 │       ├── drone_tracking_module.py    # Visual object tracking
 │       └── drone_visual_servoing_controller.py  # Visual servoing
-├── navigation/              # Path planning, frontier exploration
 └── perception/detection/detectors/  # Object detectors that run a model
 docs/                        # The pages about no single package, and of the packages that have not moved yet
 └── development/testing.md   # Fast/slow tests, pytest usage

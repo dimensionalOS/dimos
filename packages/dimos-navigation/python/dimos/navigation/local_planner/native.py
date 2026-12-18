@@ -28,7 +28,7 @@ from dimos.navigation.embodiment.base import Embodiment
 
 
 class LocalPlannerNativeConfig(NativeModuleConfig):
-    source_dir: str | None = "dimos/navigation/local_planner/rust"
+    source_dir: str | None = "packages/dimos-navigation/crates/dimos-local-planner"
     executable: str = "result/bin/local_planner"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-local-planner"
     stdin_config: bool = True

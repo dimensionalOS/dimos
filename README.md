@@ -39,7 +39,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/capabilities/navigation/index.md"><img src="assets/readme/navigation.gif" alt="Navigation" width="100%"></a>
+      <a href="packages/dimos-navigation/docs/capabilities/navigation/index.md"><img src="assets/readme/navigation.gif" alt="Navigation" width="100%"></a>
     </td>
     <td align="center" width="50%">
       <a href="docs/capabilities/manipulation/agentic.md"><img src="assets/readme/agentic_manipulation.gif" alt="Agentive Manipulation" width="100%"></a>
@@ -47,7 +47,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
   </tr>
   <tr>
     <td align="center" width="50%">
-      <h3><a href="docs/capabilities/navigation/index.md">Navigation and Mapping</a></h3>
+      <h3><a href="packages/dimos-navigation/docs/capabilities/navigation/index.md">Navigation and Mapping</a></h3>
       <a href="https://x.com/stash_pomichter/status/2010471593806545367">Watch video</a>
     </td>
     <td align="center" width="50%">
@@ -133,7 +133,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
   <tr>
     <td><b>Sensors&nbsp;&amp;&nbsp;teleop</b></td>
     <td>
-      <a href="docs/capabilities/navigation/ray_tracing.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
+      <a href="packages/dimos-navigation/docs/capabilities/navigation/ray_tracing.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
       <a href="packages/dimos-hardware/python/dimos/hardware/sensors/camera/realsense/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Intel&nbsp;RealSense</a>&nbsp;·
       <a href="dimos/teleop/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Meta&nbsp;Quest&nbsp;/&nbsp;PICO</a>&nbsp;·
       <a href="https://github.com/dimensionalOS/openFT-sensor"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;Force&nbsp;Torque&nbsp;Sensor</a>

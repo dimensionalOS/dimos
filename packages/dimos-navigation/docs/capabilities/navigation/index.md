@@ -8,8 +8,8 @@ The Go2 navigation stack uses a simple **column-carving voxel map** strategy: ea
 
 | Workflow                    | When to use                                                            | Blueprint                    | Docs                                                               |
 |-----------------------------|------------------------------------------------------------------------|------------------------------|--------------------------------------------------------------------|
-| **Live mapping**            | Explore a new space, closing loops live to correct drift               | `unitree-go2`                | [Navigation deep dive](/docs/capabilities/navigation/deep_dive.md) |
-| **Permanent map**           | Return to a known space, relocalize and keep the map up to date        | `unitree-go2-map`            | [Go2 mapping and relocalization](/docs/capabilities/navigation/go2/index.md) |
+| **Live mapping**            | Explore a new space, closing loops live to correct drift               | `unitree-go2`                | [Navigation deep dive](/packages/dimos-navigation/docs/capabilities/navigation/deep_dive.md) |
+| **Permanent map**           | Return to a known space, relocalize and keep the map up to date        | `unitree-go2-map`            | [Go2 mapping and relocalization](/packages/dimos-navigation/docs/capabilities/navigation/go2/index.md) |
 
 `unitree-go2` closes loops live with pose-graph optimization (PGO). `unitree-go2-map` also keeps a map across runs, relocalizing against it and saving what it learns.
 
@@ -19,4 +19,4 @@ For hardware setup, simulation, and the full blueprint list, see the [Go2 platfo
 
 | Workflow                 | When to use                                                            | Blueprint     | Docs                                                |
 |--------------------------|------------------------------------------------------------------------|---------------|-----------------------------------------------------|
-| **Simulation, no robot** | Run the raycaster and planner against a photoreal scan of a real house | `habitat-nav` | [Habitat](/docs/capabilities/navigation/habitat.md) |
+| **Simulation, no robot** | Run the raycaster and planner against a photoreal scan of a real house | `habitat-nav` | [Habitat](/packages/dimos-navigation/docs/capabilities/navigation/habitat.md) |
