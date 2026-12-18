@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, contextmanager
 import sys
 import threading
@@ -133,8 +133,10 @@ def deployed(
         raise ValueError("Nothing to place: every module of the Blueprint is disabled")
     placement = {module: names[host_id] for module, host_id in sorted(assignments.items())}
     logger.info("Placement", run_id=run_id, placement=placement)
-    # A Host answers a start within its own limit, which may exceed the RPC default.
-    start_timeouts = {d.host_id: max(rpc_timeout, d.start_timeout) for d in descriptors}
+    # A Host answers within its own limit, the elected board once every board is ready: the slowest Host's limit.
+    start_timeout = max(
+        rpc_timeout, *(d.start_timeout for d in descriptors if d.host_id in fragments)
+    )
 
     def deliver(sample: Any) -> None:
         host_id = str(sample.key_expr).rsplit("/", 1)[1]
@@ -168,14 +170,16 @@ def deployed(
             cleanup.callback(subscriber.undeclare)
         # Registered before any start: a Host keeps an accepted run even if its reply never arrives.
         started = [
-            (HostClient(rpc, host_id, timeout=start_timeouts[host_id]), fragment)
+            (HostClient(rpc, host_id, timeout=start_timeout), fragment)
             for host_id, fragment in fragments.items()
         ]
         cleanup.callback(safe_thread_map, started, stop)
         # Side by side: a module may call a remote ref on another Host while starting.
         pool = ThreadPoolExecutor(max_workers=len(started))
         try:
-            list(pool.map(start, started))
+            # In the order they finish, so the first failure ends the wait.
+            for finished in as_completed([pool.submit(start, item) for item in started]):
+                finished.result()
         finally:
             # A failure or Ctrl-C stops the run at once; the stop cuts the starts still in flight.
             pool.shutdown(wait=False)

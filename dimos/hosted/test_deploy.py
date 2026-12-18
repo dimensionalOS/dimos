@@ -148,7 +148,7 @@ def _deploy(rpc: Any, blueprint: Any, descriptors: tuple[HostDescriptor, ...]) -
     )
 
 
-def test_a_start_is_given_the_hosts_own_limit(mocker: MockerFixture) -> None:
+def test_every_start_is_given_the_slowest_placed_hosts_limit(mocker: MockerFixture) -> None:
     mocker.patch("dimos.hosted.deploy.code_revision", return_value="r")
     rpc = mocker.MagicMock()
     timeouts: dict[str, float] = {}
@@ -158,12 +158,17 @@ def test_a_start_is_given_the_hosts_own_limit(mocker: MockerFixture) -> None:
         return DeploymentStatus("running", "run-1", 1, "/logs", None), mocker.Mock()
 
     rpc.call_sync.side_effect = call_sync
-    slow = replace(_host("a"), start_timeout=600.0)
+    blueprint = autoconnect(
+        Left.blueprint().hosted(host="a"), Right.blueprint().hosted(host="b")
+    ).solidify()
+    slow = replace(_host("b"), start_timeout=600.0)
+    unplaced = replace(_host("c"), start_timeout=900.0)
 
-    with _deploy(rpc, Left.blueprint().hosted(host="a"), (slow,)):
+    with _deploy(rpc, blueprint, (_host("a"), slow, unplaced)):
         pass
 
-    assert timeouts["hosts/a/start"] == 600.0
+    # The elected board answers only once every board is ready.
+    assert timeouts["hosts/a/start"] == timeouts["hosts/b/start"] == 600.0
 
 
 def test_a_start_answered_with_starting_is_followed_until_it_is_running(
@@ -241,3 +246,33 @@ def test_a_failed_start_stops_the_run_without_waiting_for_the_other_starts(
 
     assert elapsed < 5.0
     assert sorted(stopped) == ["hosts/a/stop", "hosts/b/stop"]
+
+
+def test_a_later_hosts_failed_start_ends_the_wait_on_an_earlier_one_still_starting(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch("dimos.hosted.deploy.code_revision", return_value="r")
+    blueprint = autoconnect(
+        Left.blueprint().hosted(host="a"), Right.blueprint().hosted(host="b")
+    ).solidify()
+    rpc = mocker.MagicMock()
+    a_stopped = threading.Event()
+
+    def call_sync(name: str, arguments: Any, rpc_timeout: float) -> tuple[Any, Any]:
+        if name == "hosts/a/start":
+            # Like an elected board waiting on the other boards: it answers once the run stops it.
+            a_stopped.wait()
+            return DeploymentStatus("absent", None, None, None, None), mocker.Mock()
+        if name == "hosts/b/start":
+            raise RuntimeError("on_system_modules_ready failed")
+        if name == "hosts/a/stop":
+            a_stopped.set()
+        return DeploymentStatus("absent", None, None, None, None), mocker.Mock()
+
+    rpc.call_sync.side_effect = call_sync
+
+    with (
+        pytest.raises(RuntimeError, match="on_system_modules_ready failed"),
+        _deploy(rpc, blueprint, (_host("a"), _host("b"))),
+    ):
+        pass

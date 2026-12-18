@@ -339,6 +339,9 @@ class HostDaemon:
             if not ready.poll(self.config.startup_timeout):
                 return f"Deployment startup timed out after {self.config.startup_timeout}s"
             started, error = ready.recv()
+            if started is None:
+                # The elected board started; its wait for the other boards ends with them, or when the run stops.
+                started, error = ready.recv()
             return None if started else error or "Deployment failed during startup"
         except EOFError:
             return "Deployment process exited before reporting startup status"
@@ -437,11 +440,21 @@ def _run_fragment(
             def on_ready(coordinator: ModuleCoordinator) -> None:
                 if boards is not None:
                     boards.mark_ready()
-                if payload.serves_coordinator:
-                    # Outside clients reach the run once every board's modules ran their discovery hooks.
-                    assert isinstance(coordinator, HostedModuleCoordinator)
-                    coordinator.serve_run()
-                ready.send((True, None))
+                if not payload.serves_coordinator:
+                    ready.send((True, None))
+                    return
+                assert isinstance(coordinator, HostedModuleCoordinator)
+                # Its own startup is done: the Host's startup limit ends here, and recording starts now.
+                ready.send((None, None))
+                threading.Thread(
+                    target=report_run_served, args=(coordinator,), name="serve-run", daemon=True
+                ).start()
+
+            def report_run_served(coordinator: HostedModuleCoordinator) -> None:
+                # Outside clients reach the run once every board's modules ran their discovery hooks.
+                error = coordinator.serve_run()
+                with contextlib.suppress(OSError):
+                    ready.send((error is None, error))
 
             run_coordinator(
                 payload.blueprint,
