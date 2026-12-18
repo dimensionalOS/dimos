@@ -28,6 +28,7 @@ from grade import grade
 import numpy as np
 from numpy.typing import NDArray
 from pickup import Control, PickupCamera, pickup_model
+from reach_data import ReachPilot, events
 from scipy.spatial.transform import Rotation
 from station import packing_steps
 
@@ -112,14 +113,20 @@ class _Delivery(_Routine):
         self._barrier()
 
 
-def _trace(env: PackingRun, path: Path) -> None:
+def _trace(env: PackingRun, output: Path, trial: str) -> None:
     """Save 50 Hz kinematics and the 500 Hz pad forces for diagnosing a failed grip."""
     poses = [row.data for row in env.store.streams["poses"]]
+    refs = [row.data for row in env.store.streams["reference"]]
+    qpos = np.asarray([row["qpos"] for row in poses])
+    loads = np.asarray(env.audit._loads)[::10]
+    with (output / "reach.jsonl").open("w") as stream:
+        for event in events(trial, env.settings.observed_site.frame, refs, qpos, loads):
+            print(json.dumps(event), file=stream)
     np.savez_compressed(
-        path,
+        output / "trajectory.npz",
         phase=[row["phase"] for row in poses],
-        qpos=np.asarray([row["qpos"] for row in poses], dtype=np.float32),
-        loads=np.asarray(env.audit._loads, dtype=np.float32)[::10],
+        qpos=qpos.astype(np.float32),
+        loads=loads.astype(np.float32),
         pads=np.asarray(env.audit._forces, dtype=np.float32)[:, _Force.TOTE : _Force.BOTTOM],
     )
 
@@ -152,7 +159,8 @@ def run(
         stack.callback(scenario.stop)
         env = scenario.start([])
         plant = env.plant
-        pilot = _Pilot(
+        pilot_type = ReachPilot if trace else _Pilot
+        pilot = pilot_type(
             stack,
             env.settings.observed_site,
             bundle,
@@ -252,7 +260,7 @@ def run(
         (output / "audit.json").write_text(json.dumps(physics, indent=2) + "\n")
         (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         if trace:
-            _trace(env, output / "trajectory.npz")
+            _trace(env, output, case)
         return result
 
 

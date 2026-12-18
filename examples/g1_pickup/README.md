@@ -107,6 +107,49 @@ loose. For multiple pickups inspect every receipt and the final outcome.
 `decisions.json` records policy commands. `--trace` adds recorded poses
 and contact channels for replay. The scripts keep all scores in the experiment.
 
+### Learn an approach and reach from development runs
+
+Run the wrist command above on development starts with an empty tote. Save
+each case in a separate directory. Keep every reset of the same approach
+together when separating training and evaluation. Use both arms and include
+examples with and without a step, missed grasps, and releases to both rows
+and columns. The fitter needs observations for each of those choices.
+
+```sh
+cat "$R"/results/development/*/reach.jsonl > "$R/development.jsonl"
+"$D" "$X/train_reach.py" "$R/development.jsonl" "$R/input/program.json" "$R/learned.json"
+```
+
+In the candidate's own input directory use the resulting file as
+`program.json`. Package it with the same installed runtime, lockfile, site
+and wrist models used for evaluation. Pass the resulting candidate as
+`--bundle` to `delivery.py`. For example, with `I` pointing to those inputs,
+`SCENE` to the staged office USD and `REV` to the installed source revision,
+
+```sh
+"$D" "$X/station.py" "$I" "$R/learned" --revision "$REV" --lockfile uv.lock \
+  --scene "$SCENE" --bottles 6 --wrist --delivery
+"$D" "$X/delivery.py" --root "$R" --assets "$I" --case "$CASE" --method wrist \
+  --bundle "$R/learned/candidate.zip" --output "$R/results/learned/$CASE" --trace
+```
+
+The trainer uses the shared affine fitter in `dimos.autoresearch.regression`.
+The G1 example owns features and labels. It fits two scores for a direct
+reach and an extra approach, a pinch correction from the measured wrist
+relative to the bottle, a lateral arc for clearing the pump, and a release
+offset per pocket class. `lifted` means the program entered the transfer
+phase. These are observational examples. Harder starts can be more likely
+to need steps. Compare frozen programs on the same fresh starts to measure
+the net effect.
+
+The only new runtime input is the optional `reach_actor` in the candidate.
+The actor sees the surveyed camera measurements and body feedback already
+available to the skill. The trace exporter uses simulated object poses and
+root pose **after** a rollout to label grasp and placement error. Keep these
+out of the policy. Score inventory receipts, physical retention and empty
+start delivery separately. An isolated lift or a preloaded carry cannot
+establish end-to-end success.
+
 ## Adaptive pickup
 
 The v4 adaptive candidate contains a packing archive, `adaptive.onnx` and the
