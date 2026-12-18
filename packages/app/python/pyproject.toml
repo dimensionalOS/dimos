@@ -179,7 +179,9 @@ DEP003 = ["click", "coverage", "dimos_cdrgen", "httpx", "pexpect", "playwright",
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.
 # Explicit mappings also work when an optional dependency is not installed.
+bosdyn-api = "bosdyn"
 bosdyn-client = "bosdyn"
+bosdyn-core = "bosdyn"
 eclipse-zenoh = "zenoh"
 opencv-contrib-python = "cv2"
 Pillow = "PIL"
