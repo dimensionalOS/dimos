@@ -734,12 +734,26 @@ def blueprint_list() -> dict[str, Any]:
 
 
 def missing_module(error: BaseException) -> str | None:
+    """What an import did not find: a dimos package by its name, a library by its module."""
     seen: BaseException | None = error
     while seen is not None:
         if isinstance(seen, ModuleNotFoundError) and seen.name:
-            return seen.name.split(".")[0]
+            return missing_dimos_package(seen) or seen.name.split(".")[0]
         seen = seen.__cause__ or seen.__context__
     return None
+
+
+def missing_dimos_package(error: ModuleNotFoundError) -> str | None:
+    """The dimos package that owns the module, such as dimos-models, when it is not installed.
+
+    An extra of the root brings it, and `providing_extras` finds that extra by this name. The
+    top-level module, `dimos`, would name none. None from a checkout that predates the packages.
+    """
+    try:
+        from dimos.core.packages import missing_package
+    except ImportError:
+        return None
+    return missing_package(error)
 
 
 def traits(cls: Any) -> list[str]:
