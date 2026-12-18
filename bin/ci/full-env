@@ -53,8 +53,8 @@ for dir in "$HOME/.cargo/bin" /nix/var/nix/profiles/default/bin; do
   if [[ -d $dir ]]; then PATH="$dir:$PATH"; fi
 done
 export PATH
-# The C++ extension, then the PyO3 extensions, test CLIs and Nix modules if this
-# host has cargo, npm and nix (it warns about each one it skips).
+# The PyO3 extensions, test CLIs and Nix modules if this host has cargo, npm and
+# nix (it warns about each one it skips).
 bin/build-test-natives
 
 # DimSim's frontend, built as on a cold checkout (no dist/, no node_modules/) when
