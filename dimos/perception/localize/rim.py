@@ -222,27 +222,31 @@ class RimTracker:
         self,
         points: Cloud,
         depth: Cloud,
-        rectangle: tuple[Sequence[float], Sequence[float], float],
         region: NDArray[np.bool_],
-        *,
-        rim_band_m: float,
-    ) -> Array:
-        """Locate the base below a partly occluded lip, without assuming it is level.
-
-        A color silhouette identifies the rectangle in the table plane. Fit the
-        surface from depth along that rectangle, independent of how many pixels
-        on each side match the color. The grippers can hide both short edges.
-        """
-        center, sides, angle = rectangle
-        c, s = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
-        local = (points[..., :2] - center) @ np.array([[c, -s], [s, c]])
-        edge = np.max(np.abs(local) - np.array(sides) / 2, axis=-1)
-        strips = self._planar(points[..., 2], depth, region) & (np.abs(edge) < rim_band_m)
-        basis, offset = _rim_plane(points[strips].astype(float), None)
-        normal = basis[:, 2]
-        height = (offset - normal[:2] @ center) / normal[2]
-        base: Array = np.array([*center, height]) - self.size[2] * normal
-        return base
+        visible: NDArray[np.bool_],
+    ) -> tuple[Array, Array]:
+        """Measure the lip and base centers in the plane of a held container."""
+        # The table is no longer a slope prior. Use local depth tangents to
+        # seed the same plane estimator as a tracked rim. Grippers and the
+        # visible floor inside the container must not bias a global slope.
+        strips = self._planar(points[..., 2], depth, region)
+        v, u = np.where(strips)
+        normals = np.cross(points[v, u + 1] - points[v, u - 1], points[v + 1, u] - points[v - 1, u])
+        if len(normals) < 64:
+            raise ValueError("Too little planar rim visible")
+        normal = np.median(normals * np.sign(normals[:, 2:]), axis=0)
+        prior, _ = Rotation.align_vectors([0, 0, 1], normal)
+        basis, offset = _rim_plane(prior.apply(points[strips]), None)
+        basis = prior.inv().as_matrix() @ basis
+        # Fit the outline on the measured plane, not its foreshortened
+        # projection onto the worktop or the silhouette of the side walls.
+        local = points[visible] @ basis
+        outline = local[abs(local[:, 2] - offset) < 0.0025, :2]
+        center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(outline, np.float32))
+        if np.max(np.abs(sorted(sides, reverse=True) - self.size[:2])) > 0.025:
+            raise ValueError("Visible rim dimensions disagree with the reviewed tote")
+        lip: Array = basis @ np.array([*center, offset])
+        return lip, lip - self.size[2] * basis[:, 2]
 
     def _fit(self, image: Cloud, depth: Cloud, prior: Array) -> Array:
         """Fit plane normal first, then yaw and translation within that plane."""

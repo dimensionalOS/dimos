@@ -43,7 +43,12 @@ def test_nearby_lip_is_excluded_from_the_bottle_shoulder_fit(x: float) -> None:
 
 
 def observation(
-    count: int, *, gap: float = 0, loose_width: float = 0.05, loose_x: float = 0.21
+    count: int,
+    *,
+    gap: float = 0,
+    loose_width: float = 0.05,
+    loose_x: float = 0.21,
+    yaw: float = 0.0,
 ) -> tuple[Image, Image, Transform]:
     pose = np.diag([1.0, -1.0, -1.0, 1.0])
     pose[:3, 3] = (0.04, 0, 1.43)
@@ -62,8 +67,10 @@ def observation(
         ]
     ):
         if not i:
-            mask = (abs(u * 0.58 + 0.04 - a) < loose_width / 2) & (
-                abs(v * 0.58 - b) < loose_width / 2
+            c, s = np.cos(yaw), np.sin(yaw)
+            dx, dy = u * 0.58 + 0.04 - a, v * 0.58 - b
+            mask = (abs(c * dx + s * dy) < loose_width / 2) & (
+                abs(-s * dx + c * dy) < loose_width / 2
             )
             depths[mask] = 0.58
         crown = (abs(u * 0.51 + 0.04 - a) < 0.019) & (abs(v * 0.51 - b) < 0.010)
@@ -90,6 +97,56 @@ def test_pump_top_alone_does_not_authorize_a_grasp() -> None:
     _, depth, camera = observation(1, loose_width=0.032)
     with pytest.raises(ValueError, match="square body"):
         inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
+
+
+def test_inventory_measures_the_barrel_below_a_tapered_pump_shoulder() -> None:
+    _, depth, camera = observation(1, loose_x=-0.21)
+    # Add a second bottle on the opposite side. Intersect the actual
+    # pinhole rays with a vertical 64 mm barrel, then draw its narrower
+    # shoulder and asymmetric pump. Only the near arc of the wall is visible.
+    y, x = np.indices(depth.data.shape)
+    u, v = (x - LENS.cx) / LENS.fx, (LENS.cy - y) / LENS.fy
+    dx = 0.21 - camera.translation.x
+    a = u**2 + v**2
+    b = dx * u
+    disc = b**2 - a * (dx**2 - 0.032**2)
+    rays = (disc > 0) & (b > 0)
+    hit = (b[rays] - np.sqrt(disc[rays])) / a[rays]
+    depth.data[rays] = np.where((hit >= 0.586) & (hit < 0.68), hit, depth.data[rays])
+    for z, radius in ((0.586, 0.032), (0.577, 0.027), (0.568, 0.020)):
+        depth.data[(u * z - dx) ** 2 + (v * z) ** 2 <= radius**2] = z
+    depth.data[(abs(u * 0.51 - dx - 0.010) < 0.019) & (abs(v * 0.51) < 0.010)] = 0.51
+
+    view = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
+    measured = sorted(zip(view.loose, view.loose_widths, strict=True))
+    np.testing.assert_allclose([xy for xy, _ in measured], [(-0.21, 0), (0.21, 0)], atol=0.002)
+    np.testing.assert_allclose([width for _, width in measured], [0.050, 0.064], atol=0.002)
+
+
+def test_adjacent_bottles_keep_separate_body_fits_after_a_bump() -> None:
+    _, depth, camera = observation(0)
+    # 76 mm centre separation. The left paddle extends towards its neighbour,
+    # so assigning pixels by the paddle alone inflates the measured width.
+    y, x = np.indices(depth.data.shape)
+    u, v = (x - LENS.cx) / LENS.fx, (LENS.cy - y) / LENS.fy
+    tracker = RimTracker(LENS, SIZE, [BENCH])
+    spans = []
+    dx = 0.21 - camera.translation.x
+    for b, width, offset in ((-0.038, 0.057, 0.014), (0.038, 0.064, 0.009)):
+        body = (abs(u * 0.58 - dx) < width / 2) & (abs(v * 0.58 - b) < width / 2)
+        depth.data[body] = 0.58
+        # The measured span runs between the outermost sampled pixel centres.
+        rows = np.argwhere(body[:: tracker.stride, :: tracker.stride])
+        spans.append(np.ptp(rows, axis=0).max() * tracker.stride * 0.58 / LENS.fx)
+        depth.data[(u * 0.535 - dx) ** 2 + (v * 0.535 - b) ** 2 < 0.012**2] = 0.535
+        depth.data[(abs(u * 0.51 - dx) < 0.010) & (abs(v * 0.51 - b - offset) < 0.019)] = 0.51
+
+    seen = inventory(tracker, BENCH, depth, camera)
+    order = np.argsort(np.asarray(seen.loose)[:, 1])
+    np.testing.assert_allclose(
+        np.asarray(seen.loose)[order], [(0.21, -0.038), (0.21, 0.038)], atol=0.002
+    )
+    np.testing.assert_allclose(np.asarray(seen.loose_widths)[order], spans, atol=1e-6)
 
 
 def test_lift_estimate_requires_the_rim_and_synchronized_support() -> None:
@@ -153,7 +210,7 @@ def test_touching_pump_levers_have_separate_measured_necks() -> None:
     assert not pump_tops(np.concatenate(heads), BENCH)
 
 
-@pytest.mark.parametrize("pitch", [-12, 9])
+@pytest.mark.parametrize("pitch", [-24, -18, -12, 9, 18, 24])
 def test_center_of_a_tilted_base_is_below_its_rim_along_the_normal(pitch: float) -> None:
     rgb, depth, camera = observation(0)
     gap = 0.095
@@ -179,3 +236,27 @@ def test_center_of_a_tilted_base_is_below_its_rim_along_the_normal(pitch: float)
     rgb.data[lip & (u > 0.1) & (abs(v) < 0.1)] = 0
     second = blue_rim_clearance(tracker, BENCH, rgb, depth, camera)
     assert second.gap_m == pytest.approx(view.gap_m, abs=1e-6)
+
+
+def test_held_rim_plane_excludes_non_blue_gripper_faces_and_blue_floor() -> None:
+    rgb, depth, camera = observation(0, gap=0.1)
+    y, x = np.indices(depth.data.shape)
+    u, v = (x - LENS.cx) / LENS.fx, (LENS.cy - y) / LENS.fy
+    # A strip of the interior floor seen between bottles, well below the lip.
+    floor = (abs(u * 0.59 + 0.04) < 0.108) & (abs(v * 0.59) < 0.012)
+    depth.data[floor] = 0.59
+    rgb.data[floor] = [25, 80, 155]
+    # The hands obscure part of both short edges, at a different elevation.
+    fingers = (abs(abs(u * 0.36 + 0.04) - 0.14) < 0.02) & (abs(v * 0.36) < 0.045)
+    depth.data[fingers] = 0.36
+    rgb.data[fingers] = [100, 100, 100]
+    view = blue_rim_clearance(RimTracker(LENS, SIZE, [BENCH]), BENCH, rgb, depth, camera)
+    np.testing.assert_allclose(view.base_center, (0.0, 0.0), atol=0.002)
+    assert view.gap_m == pytest.approx(0.1, abs=0.002)
+
+
+def test_bumped_bottle_keeps_its_center_and_exposes_a_graspable_face() -> None:
+    _, depth, camera = observation(1, yaw=np.deg2rad(56))
+    found = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
+    np.testing.assert_allclose(found.loose, [(0.21, 0)], atol=0.002)
+    assert np.rad2deg(found.loose_yaws[0]) == pytest.approx(-34, abs=1.5)

@@ -15,7 +15,7 @@
 
 """Inventory one open tote and upright pump bottles on a surveyed worktop.
 
-The known stock has a square loose bottle and narrower necks above
+The known stock has square and cylindrical bottles with narrow necks above
 the tote rim. A neck confined to the image is not sufficient. Check the
 pump in metric 3-D and fit the loose bottle's *body* for the grasp.
 """
@@ -43,6 +43,8 @@ class PumpInventory:
     surface_z: float
     packed: tuple[XY, ...]
     loose: tuple[XY, ...]
+    loose_widths: tuple[float, ...] = ()  # full body widths in metres, in loose order
+    loose_yaws: tuple[float, ...] = ()  # nearest square face, radians. Round bodies use zero
 
 
 def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
@@ -107,36 +109,81 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
     return tuple(result)
 
 
-def _loose_body(
-    points: Cloud, top: XY, bench: WorkSurface, rim: NDArray[np.float64], size: NDArray[np.float64]
-) -> XY:
-    near = np.linalg.norm(points[:, :, :2] - np.array(top, dtype=np.float32), axis=-1)
-    # The pump paddle is asymmetric. It only seeds a search, it is not
-    # the body centre. Find the horizontal shoulder below the collar rather
-    # than cropping a fixed circle sized for the old 50 mm stock.
+def _loose_bodies(
+    points: Cloud,
+    tops: list[XY],
+    bench: WorkSurface,
+    rim: NDArray[np.float64],
+    size: NDArray[np.float64],
+) -> list[tuple[XY, float, float]]:
+    """Partition the visible bodies by pump axis before fitting adjacent bottles."""
+    if not tops:
+        return []
     z = points[:, :, 2] - bench.height
-    shoulder = (near < 0.065) & (z > 0.074) & (z < 0.135)
-    pixels = points[shoulder]
-    # The loose shoulder and lip can appear connected in a depth image.
-    # Exclude the measured outer rim in its own frame before fitting the body.
+    pixels = points[(z > 0.042) & (z < 0.135)]
+    # Exclude the measured outer rim before assigning shoulder and wall points.
     local = (pixels[:, :2] - rim[:2, 3]) @ rim[:2, :2]
     pixels = pixels[np.any(abs(local) > size[:2] * 0.5 + 0.005, axis=1)]
-    if len(pixels) < 50:
-        raise ValueError("Loose bottle shoulder is occluded")
+    axes = np.array(tops, dtype=np.float32)
+    if len(tops) > 1:
+        # The asymmetric paddle can overhang the shoulder. Refine its axis
+        # with the visible stem between the shoulder and the lowest crown.
+        stems = points[(z > 0.135) & (z < 0.158), :2]
+        for i, top in enumerate(axes):
+            neck = stems[np.linalg.norm(stems - top, axis=1) < 0.030]
+            if len(neck):
+                axes[i] = cv2.minAreaRect(np.ascontiguousarray(neck))[0]
+    owner = np.argmin(np.sum((pixels[:, None, :2] - axes) ** 2, axis=2), axis=1)
+    return [_loose_body(pixels[owner == i], top, bench) for i, top in enumerate(tops)]
+
+
+def _loose_body(pixels: Cloud, top: XY, bench: WorkSurface) -> tuple[XY, float, float]:
+    """Measure a square shoulder or a round barrel below the observed pump."""
+    pixels = pixels[np.linalg.norm(pixels[:, :2] - top, axis=1) < 0.065]
     heights = pixels[:, 2] - bench.height
-    counts, edges = np.histogram(heights, bins=np.arange(0.074, 0.138, 0.003))
-    level = edges[counts.argmax()] + 0.0015
+    if np.count_nonzero(heights > 0.074) < 50:
+        raise ValueError("Loose bottle shoulder is occluded")
+
+    # The round stock tapers above its barrel. The shoulder alone is both
+    # too narrow and foreshortened. Fit the vertical wall below the taper
+    # in the common straight-sided band of the stock. For wall points p,
+    # 2 p.c + (r² - c.c) = p.p, in horizontal axes about the pump.
+    bin_m = 0.003
+    wall = pixels[heights < 0.090, :2] - top
+    if len(wall) >= 50:
+        design = np.column_stack((2 * wall, np.ones(len(wall))))
+        fit = np.linalg.lstsq(design, np.sum(wall**2, axis=1), rcond=None)[0]
+        offset = fit[:2]
+        distances = np.linalg.norm(wall - offset, axis=1)
+        radius = float(distances.mean())
+        # A quarter-circle chord distinguishes a visible arc from a sliver.
+        # The radial scatter must fit within half a depth histogram bin.
+        chord = max(cv2.minAreaRect(wall.astype(np.float32))[1])
+        if (
+            0.042 <= 2 * radius <= MAX_BOTTLE_WIDTH_M
+            and np.linalg.norm(offset) <= 0.017
+            and chord >= np.sqrt(2) * radius
+            and distances.std() <= bin_m / 2
+        ):
+            return (float(top[0] + offset[0]), float(top[1] + offset[1])), 2 * radius, 0.0
+
+    counts, edges = np.histogram(heights, bins=np.arange(0.074, 0.138, bin_m))
+    level = edges[counts.argmax()] + bin_m / 2
     crown = pixels[np.abs(heights - level) < 0.006]
     center, sides, degrees = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
     if (
         min(sides) < 0.042
         or max(sides) > MAX_BOTTLE_WIDTH_M
         or max(sides) - min(sides) > 0.009
-        or abs((degrees + 45) % 90 - 45) > 9
         or np.linalg.norm(np.subtract(center, top)) > 0.017
     ):
-        raise ValueError("Loose bottle needs a visible, aligned square body")
-    return (float(center[0]), float(center[1]))
+        raise ValueError("Loose bottle needs a visible square body or cylindrical barrel")
+    # Include the vertical faces as well as the rounded shoulder when
+    # measuring the span between opposed pads along the fitted square axes.
+    angle = np.deg2rad(degrees)
+    axes = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+    width = float(np.ptp(pixels[:, :2] @ axes, axis=0).max())
+    return (float(center[0]), float(center[1])), width, float(np.deg2rad((degrees + 45) % 90 - 45))
 
 
 def filter_depth(depth: Image) -> Image:
@@ -170,17 +217,25 @@ def inventory(
     extrinsic = camera.to_matrix().astype(np.float32)
     points = tracker.backproject(depth) @ extrinsic[:3, :3].T + extrinsic[:3, 3]
     packed: list[XY] = []
-    loose: list[XY] = []
+    outside: list[XY] = []
     for top in pump_tops(points, bench):
         delta = np.subtract(top, box[:2, 3]) @ box[:2, :2]
         margin = tracker.size[:2] * 0.5 - np.abs(delta)
         if min(margin) > 0.008:
             packed.append(top)
         elif min(margin) < -0.035:
-            loose.append(_loose_body(points, top, bench, box, tracker.size))
+            outside.append(top)
         else:
             raise ValueError("Pump too close to the rim to assign reliably")
-    return PumpInventory(container, datum, tuple(packed), tuple(loose))
+    bodies = _loose_bodies(points, outside, bench, box, tracker.size)
+    return PumpInventory(
+        container,
+        datum,
+        tuple(packed),
+        tuple(center for center, _, _ in bodies),
+        tuple(width for _, width, _ in bodies),
+        tuple(yaw for _, _, yaw in bodies),
+    )
 
 
 @dataclass(frozen=True)
@@ -238,18 +293,13 @@ def blue_rim_clearance(
     sample = points[visible]
     if len(sample) < 120:
         raise ValueError("Insufficient visible blue rim")
-    rectangle = cv2.minAreaRect(np.ascontiguousarray(sample[:, :2]))
-    center, sides, _ = rectangle
-    if np.max(np.abs(sorted(sides, reverse=True) - tracker.size[:2])) > 0.025:
-        raise ValueError("Visible rim dimensions disagree with the reviewed tote")
+    center, base = tracker.raised_base(points, optical[..., 2], region, visible)
     inside = span_y & (x > bench.x[0]) & (x < bench.x[1])
     outside = (abs(x - center[0]) > tracker.size[1] / 2 + 0.036) | (
         abs(y - center[1]) > tracker.size[0] / 2 + 0.04
     )
     support = refine_level_support(points[inside & outside].astype(float), bench.height)
     high, peak = np.percentile(sample[:, 2], [95, 99])
-    # The reviewed blue tote has an 18 mm wide lip. Include its boundary pixels.
-    base = tracker.raised_base(points, optical[..., 2], rectangle, above_bench, rim_band_m=0.020)
     gap = base[2] + support.coefficients[3]
     return RimClearance(
         depth.ts,
