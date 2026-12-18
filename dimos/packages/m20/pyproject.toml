@@ -39,7 +39,7 @@ include = ["dimos.packages.m20*"]
 exclude = ["dimos.packages.m20.modules.airy*", "dimos.packages.m20.modules.yesense*", "dimos.packages.m20.modules.rockchip_h264*"]
 
 [tool.setuptools.package-data]
-"dimos.packages.m20" = ["assets/*.usda", "assets/meshes/**/*", "blueprints/*.toml", "modules/controller/**/*.toml", "modules/controller/**/*.json", "modules/ctrlmcu/**/*.toml", "modules/ctrlmcu/**/*.json"]
+"dimos.packages.m20" = ["assets/*.usda", "blueprints/*.toml", "modules/controller/**/*.toml", "modules/controller/**/*.json", "modules/ctrlmcu/**/*.toml", "modules/ctrlmcu/**/*.json"]
 
 # A package outside the in-repo registry: dimos finds these as dimos-m20.<name> (dimos run dimos-m20.m20).
 [project.entry-points."dimos.blueprints"]

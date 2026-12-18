@@ -51,7 +51,6 @@ from dimos.packages.sim2.protocols.world_msgs.WorldObservations import WorldObse
 from dimos.robot.assets.model import TfEdge
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
-from dimos.utils.usd_utils.lfs import pull_model_assets
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 logger = setup_logger()
@@ -248,8 +247,6 @@ class SimBody(SimHardware):
 
     @rpc
     def start(self) -> None:
-        # Before the world asks for its USD, which opens a stage of every mesh layer it references.
-        pull_model_assets(self.config.usd)
         super().start()
 
     async def main(self) -> AsyncIterator[None]:

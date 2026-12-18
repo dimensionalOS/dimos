@@ -30,7 +30,6 @@ from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
 from dimos.utils.usd_utils.joints import weld
-from dimos.utils.usd_utils.lfs import pull_usd_assets
 from dimos.utils.usd_utils.pxr import (
     Layer,
     Prim,
@@ -55,8 +54,6 @@ def usd_layer(model: UsdModel, transform: Callable[[str], str] | None = None) ->
 
     root = model.asset_root
     layer = resolve_usd_assets(model.usd, str(root) if root is not None else "")
-    # Before the transform opens a stage of it, and as MuJoCo reads a Git LFS pointer as an empty mesh.
-    pull_usd_assets([layer])
     if transform is not None:
         layer = transform(layer)
     return layer_file(layer, called=_name_of(model))
@@ -205,9 +202,6 @@ def scene_spawn_points(usd: str, root: Path | str | None = None) -> list[SpawnPo
 
 def spawn_frames_in_file(path: Path) -> list[str]:
     """The spawn points' frames in a scene file's own layer, read without composing it (so without opening a mesh)."""
-    from dimos.utils.usd_utils.lfs import pull_lfs_files
-
-    pull_lfs_files([path])
     pxr = load_pxr()
     layer = pxr.Sdf.Layer.FindOrOpen(str(path))
     if layer is None:
@@ -303,17 +297,12 @@ if importlib.util.find_spec("pxr") is not None:
 
 
 def scene_usd(path: Path) -> UsdModel:
-    """A scene file as a scene's USD, its Git LFS files fetched; each spawn point is a tf frame."""
-    from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
-
-    pull_lfs_files([path])
-    text = path.read_text()
-    pull_usd_assets([text], root=path.parent)
-    return UsdModel.from_layer(text, path)
+    """A scene file as a scene's USD; each spawn point is a tf frame."""
+    return UsdModel.from_layer(path.read_text(), path)
 
 
 class SpawnMounts(Mounts):
-    """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for; the ``spawns`` frames and ``named`` prims are mounts before it is read (no Git LFS fetch), and reading it refuses a spawn that is not its spawn point."""
+    """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for; the ``spawns`` frames and ``named`` prims are mounts before it is read (no download), and reading it refuses a spawn that is not its spawn point."""
 
     def __init__(self, path: Path, *spawns: str, **named: str) -> None:
         self._path, self._spawns, self._named = path, spawns, named
@@ -361,7 +350,7 @@ class Environment:
         return cls(data["path"], *data["spawns"], **data["named"])
 
     def usd(self) -> UsdModel:
-        """Its scene file as the world's USD, its Git LFS files fetched."""
+        """Its scene file as the world's USD."""
         return scene_usd(self.path)
 
     def __repr__(self) -> str:

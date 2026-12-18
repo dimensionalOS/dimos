@@ -28,7 +28,7 @@ import pytest
 pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd")
 
-# Each builds its native binary with nix, and the Mid-360's scan pattern is Git LFS data.
+# Each builds its native binary with nix, and the Mid-360's scan pattern is a data archive.
 pytestmark = pytest.mark.self_hosted
 
 # The scene frame the dog mounts on, and its heading; the world holds its base 0.3 m above it.

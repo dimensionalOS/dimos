@@ -25,7 +25,7 @@ from dimos.packages.sim2_mujoco.tests.test_native_lidars import LIDAR_MOUNT, _ru
 pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd")
 
-# Each builds its native binary with nix, and the AgX LUT is Git LFS data.
+# Each builds its native binary with nix, and the AgX LUT is a data archive.
 pytestmark = pytest.mark.self_hosted
 
 WIDTH, HEIGHT = 64, 48

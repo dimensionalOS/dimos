@@ -32,7 +32,7 @@ from dimos.packages.sim2.protocols.sim import SimSensor, compose_usds
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
-# The M20 itself (its meshes are Git LFS data) stood in for by one body holding each mount the twins sit on.
+# The M20 itself (its meshes are a data archive) stood in for by one body holding each mount the twins sit on.
 _M20 = """#usda 1.0
 (defaultPrim = "m20")
 def Xform "m20" {

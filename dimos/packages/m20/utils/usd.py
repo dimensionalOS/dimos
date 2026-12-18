@@ -23,7 +23,9 @@ from numpy.typing import NDArray
 from dimos.hardware.hardware_module import Mount, Mounts, hardware_frame_ids
 from dimos.packages.m20.modules.airy.frames import AIRY_FRAMES, AIRY_USD_PATH
 from dimos.robot.assets.model import UsdModel
+from dimos.utils.data import get_data
 from dimos.utils.usd_utils.frames import usd_frame_pose
+from dimos.utils.usd_utils.pxr import load_pxr
 
 M20_USD_PATH = Path(__file__).parents[1] / "assets" / "m20.usda"
 # Its root link; named here so building a blueprint needs no USD read.
@@ -40,6 +42,17 @@ M20_MOUNTS = Mounts(
 
 def m20_usd() -> UsdModel:
     return UsdModel.from_file(M20_USD_PATH)
+
+
+def m20_sim_usd() -> UsdModel:
+    """m20.usda with its meshes (visual only, in the data bucket so the robot, which reads only m20.usda, fetches nothing), for a sim to draw."""
+    pxr = load_pxr()
+    visuals = get_data("b63a03191a5b9ad9a7d3b2efb45ba715/m20_visuals")
+    layer = pxr.Sdf.Layer.CreateAnonymous(".usda")
+    layer.ImportFromString(M20_USD_PATH.read_text())
+    pxr.UsdUtils.StitchLayers(layer, pxr.Sdf.Layer.FindOrOpen(str(visuals / "visuals.usda")))
+    # the meshes' paths resolve from the archive, where they are
+    return UsdModel.from_layer(layer.ExportToString(), visuals / M20_USD_PATH.name)
 
 
 def _device_frame(usd_path: Path, frames: dict[str, str], mount: Mount) -> str:
