@@ -1,6 +1,7 @@
 # release.yml is dispatch-only, so changes to it (including dependabot bumps of
 # pypa/cibuildwheel) merge without ever being executed. This smoke-builds one wheel
-# and the sdist at PR time so release-build breakage surfaces before release day.
+# of the A* extension, the wheels that hold no compiled code and the sdist at PR time
+# so release-build breakage surfaces before release day.
 name: release-build-check
 
 on:
@@ -15,6 +16,7 @@ on:
       - pyproject.toml
       - packages/*/python/pyproject.toml
       - packages/*/python/hatch_build.py
+      - packages/*/python/setup.py
       - setup.py
       - MANIFEST.in
       - web/cockpit/**
@@ -39,17 +41,22 @@ jobs:
         uses: actions/checkout@v7.0.1
       - name: Build cockpit dist  # the wheel of dimos-web holds it
         uses: $/.github/actions/build-cockpit
-      - name: Build one wheel
+      - name: Build one wheel of the A* extension  # the only wheel with compiled code
         uses: pypa/cibuildwheel@v4.2.1
         with:
+          package-dir: packages/dimos-astar/python
           only: cp314-manylinux_x86_64
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
-      # The wheel requires them, and they are not on PyPI.
-      - name: Build the wheels of the workspace members
+      # cibuildwheel refuses a wheel without compiled code. The wheel of the root requires
+      # the members, and they are not on PyPI.
+      - name: Build the wheels of the root and of the other workspace members
         run: |
+          uv build --wheel --out-dir wheelhouse
           for member in packages/*/python; do
-            uv build --wheel --out-dir wheelhouse "$member"
+            if [[ "$member" != packages/dimos-astar/python ]]; then
+              uv build --wheel --out-dir wheelhouse "$member"
+            fi
           done
       - name: Upload wheel
         uses: actions/upload-artifact@v7.0.2

@@ -1,8 +1,9 @@
 name: smoke-wheel
 description: >-
-  Install one built dimos wheel into a fresh venv on this runner and run
+  Install the built dimos wheel into a fresh venv on this runner and run
   .github/scripts/wheel_smoke.py against it. The workspace members it
-  requires come from the same folder. Linux wheels are tested here
+  requires come from the same folder, the A* extension as the wheel of
+  this Python version. Linux wheels are tested here
   rather than inside cibuildwheel's manylinux_2_34 container: pip there
   cannot install open3d>=0.20 (tagged manylinux_2_35, the only release with
   cp313/cp314 wheels) nor any open3d for cp312 on aarch64, so the in-container
@@ -11,7 +12,7 @@ description: >-
 
 inputs:
   python-version:
-    description: Python version whose wheel to test, e.g. "3.14"
+    description: Python version to install the wheels for, e.g. "3.14"
     required: true
   wheelhouse:
     description: Directory holding the built wheels
@@ -30,10 +31,9 @@ runs:
         PYTHON_VERSION: ${{ inputs.python-version }}
         WHEELHOUSE: ${{ inputs.wheelhouse }}
       run: |
-        tag="cp${PYTHON_VERSION//./}"
         uv venv --python "$PYTHON_VERSION" "$RUNNER_TEMP/wheel-smoke"
         uv pip install --python "$RUNNER_TEMP/wheel-smoke/bin/python" \
-          --find-links "$WHEELHOUSE" "$WHEELHOUSE"/dimos-*-"$tag"-"$tag"-*.whl
+          --find-links "$WHEELHOUSE" "$WHEELHOUSE"/dimos-*-py3-none-any.whl
     - name: Smoke-test the installed wheel
       shell: bash
       # Outside the checkout, so `import dimos` cannot resolve to the source tree.
