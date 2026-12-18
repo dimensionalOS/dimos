@@ -12,12 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Point-LIO's inputs must each come from one Mid360, stamped in its sensor frame.
+"""Point-LIO's inputs must each come from one Mid360, stamped in a frame under its sensor frame.
 
 autoconnect merges same-named streams, so a second IMU on the topic would feed the
 estimator two sensors and it would silently stop publishing.
 """
 
+from dataclasses import replace
 import warnings
 
 from pydantic import BaseModel
@@ -67,9 +68,13 @@ def test_every_pointlio_input_has_one_producer(monkeypatch: pytest.MonkeyPatch) 
                 assert len(producers) == 1, f"{name}: {atom.name}.{port} fed by {names}"
                 assert producers[0].module is Mid360, f"{name}: {atom.name}.{port} fed by {names}"
             driver = _producers(blueprint, atom.name, "lidar_raw")[0]
-            driver_frame = _frame(driver, "frame_id", Mid360Config)
+            # A replay with no capture set still names its frames; the capture is irrelevant here.
+            driver = replace(driver, kwargs={**driver.kwargs, "pcap": None})
+            # The frame its clouds are stamped with hangs off Point-LIO's moving sensor frame.
+            cloud_frame = Mid360.frame_ids_of(driver)["lidar_link"]
             sensor_frame = _frame(atom, "sensor_frame_id", PointLioConfig)
-            assert driver_frame == sensor_frame, f"{name}: {driver_frame} != {sensor_frame}"
+            edge = (sensor_frame, cloud_frame)
+            assert edge in Mid360.edge_ids_of(driver), f"{name}: no tf edge {edge}"
             assert _frame(driver, "point_format", Mid360Config) == "full", name
             checked.append(name)
     assert checked, "no registered blueprint runs PointLio"

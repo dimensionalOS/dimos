@@ -177,6 +177,10 @@ dependencies = [
     "websocket-client>=1.8",
     "websockets>=16.0", # Rerun viewer bridge (visualization/rerun/websocket_server.py)
     "simplejpeg==1.10.1",
+    # HardwareModules (the Mid360, ...) read their USD. 26.11 is the first with linux-aarch64
+    # wheels and needs Python 3.11, so a 3.10 arm machine has no usd-core.
+    "usd-core>=26.11; python_full_version >= '3.11'",
+    "usd-core>=23.11; python_full_version < '3.11' and (platform_system != 'Linux' or platform_machine != 'aarch64')",
 ]
 
 
@@ -403,11 +407,8 @@ apriltag = [
     "manifold3d>=2.5.0",
 ]
 
-# USD support for loading robot and scene assets.
+# USD support for loading robot and scene assets: usd-core is a core dependency now, so this extra adds nothing; kept so `dimos[scene]` still installs.
 scene = [
-    "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
-    # 26.11 is the first usd-core with linux-aarch64 wheels, and only for Python 3.11 and up.
-    "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 
 all = [

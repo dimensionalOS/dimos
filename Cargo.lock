@@ -1221,6 +1221,7 @@ dependencies = [
 name = "dimos-livox"
 version = "0.1.0"
 dependencies = [
+ "dimos-hardware-loader",
  "dimos-module",
  "livox-wire",
  "nix 0.29.0",
