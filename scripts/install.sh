@@ -858,8 +858,11 @@ do_install_dev() {
     local extra
     IFS=',' read -r -a extras <<< "$EXTRAS"
     for extra in "${extras[@]}"; do
-        # A checkout always has the agents and the web packages. Only the release on PyPI has these extras.
-        case "$extra" in agents|web) continue;; esac
+        # A checkout that has the agents or the web package always installs it and has no extra of
+        # that name. A checkout from before the package still has the extra.
+        if [[ "$extra" == agents || "$extra" == web ]] && [[ -f "$dir/packages/dimos-$extra/python/pyproject.toml" ]]; then
+            continue
+        fi
         sync_args+=(--extra "$extra")
     done
     info "Developer installs use locked PyTorch builds; Linux x86_64 includes CUDA libraries even for CPU use."
