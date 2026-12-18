@@ -212,4 +212,4 @@ plot_mosaic(matches.map(lambda obs: obs.data).to_list(), "assets/grid.png")
 
 ![output](assets/grid.png)
 
-For live cameras, [`SemanticSearch`](/dimos/memory/semantic_search.py) indexes incoming frames. To ask about the current view instead, see [Visual questions on a Unitree Go2](/docs/capabilities/agents/vision.md).
+For live cameras, [`SemanticSearch`](/dimos/memory/semantic_search.py) indexes incoming frames. To ask about the current view instead, see [Visual questions on a Unitree Go2](/packages/dimos-agents/docs/capabilities/agents/vision.md).

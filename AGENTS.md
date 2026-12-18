@@ -72,7 +72,7 @@ dimos agent-send "walk forward 2 meters then wave"
 
 The MCP server runs at `http://localhost:9990/mcp` (`McpServerConfig.port`).
 
-To connect a coding agent (Claude Code, Codex, Cursor, …) to it, see `dimos/agents/mcp/README.md`.
+To connect a coding agent (Claude Code, Codex, Cursor, …) to it, see `packages/dimos-agents/python/dimos/agents/mcp/README.md`.
 
 ### Adding McpServer to a blueprint
 
@@ -131,12 +131,19 @@ packages/dimos-<name>/       # The other packages that have moved. Each has only
 ├── docs/                    # The pages about the package
 ├── crates/                  # Its Rust crates
 └── python/dimos/            # One of these folders, and the package's list
+    ├── agents/                  # dimos-agents, with stream/ for the audio
+    │   ├── system_prompt.py         # Default Go2 system prompt
+    │   ├── agent.py                 # Agent, the LangGraph LLM agent module
+    │   ├── base_agent.py            # BaseAgent, the chat streams
+    │   ├── mcp/                     # McpServer, McpAdapter
+    │   └── skills/                  # NavigationSkillContainer, SpeakSkill, etc.
     ├── control/                 # Control loop, its tasks, calibration of arms
     ├── hardware/                # Camera, lidar, IMU and controller drivers
     ├── mapping/                 # Voxel maps, cost maps, SLAM, relocalization
     ├── orchestration/           # Orchestrator, runs a workflow file
     ├── perception/              # Markers, tracking, 3D localization, spatial memory
     ├── visualization/rerun/     # Rerun bridge
+    ├── web/                     # cockpit() and the relay bridge. The relay itself is web/ at the root
     └── registry/<name>.py       # Auto-generated list (DO NOT EDIT MANUALLY)
 dimos/                       # The packages that have not moved yet
 ├── registry/                # Auto-generated blueprint, module and CLI command lists, one file per package (DO NOT EDIT MANUALLY)
@@ -150,17 +157,10 @@ dimos/                       # The packages that have not moved yet
 │       ├── camera_module.py            # DJI video stream
 │       ├── drone_tracking_module.py    # Visual object tracking
 │       └── drone_visual_servoing_controller.py  # Visual servoing
-├── agents/
-│   ├── system_prompt.py     # Default Go2 system prompt
-│   ├── agent.py             # Agent, the LangGraph LLM agent module
-│   ├── base_agent.py        # BaseAgent, the chat streams
-│   ├── mcp/                 # McpServer, McpAdapter
-│   └── skills/              # NavigationSkillContainer, SpeakSkill, etc.
 ├── navigation/              # Path planning, frontier exploration
 └── perception/detection/detectors/  # Object detectors that run a model
 docs/                        # The pages about no single package, and of the packages that have not moved yet
-├── development/testing.md   # Fast/slow tests, pytest usage
-└── capabilities/agents/     # Agent system documentation
+└── development/testing.md   # Fast/slow tests, pytest usage
 ```
 
 ---
@@ -342,7 +342,7 @@ my_skill_container = MySkillContainer.blueprint()
 
 | Robot | File | Variable |
 |-------|------|----------|
-| Go2 (default) | `dimos/agents/system_prompt.py` | `SYSTEM_PROMPT` |
+| Go2 (default) | `packages/dimos-agents/python/dimos/agents/system_prompt.py` | `SYSTEM_PROMPT` |
 
 
 ### RPC Wiring
@@ -373,11 +373,11 @@ If multiple modules match the spec, use `.remappings()` to resolve. Source: `pac
 
 ### Adding a New Skill
 
-1. Pick the right container (robot-specific or `dimos/agents/skills/`). A new container is a module, so its file goes below a `modules/` folder.
+1. Pick the right container (robot-specific or `packages/dimos-agents/python/dimos/agents/skills/`). A new container is a module, so its file goes below a `modules/` folder.
 2. `@skill` + mandatory docstring + type annotations on all params.
 3. If it needs another module's RPC, use the Spec pattern.
 4. Return a descriptive `str`, or a `SkillResult`.
-5. Update the system prompt if the skill needs usage guidance — `dimos/agents/system_prompt.py`, or the robot-specific prompt.
+5. Update the system prompt if the skill needs usage guidance — `packages/dimos-agents/python/dimos/agents/system_prompt.py`, or the robot-specific prompt.
 6. Add `MySkillContainer.blueprint()` to the agentic blueprint's `autoconnect(...)`.
 
 ---
@@ -453,4 +453,4 @@ A command is a file in the `subcommands/` folder of the package it belongs to. `
 - CLI / dimos run: `packages/dimos-core/docs/usage/cli.md`
 - Web (cockpit, web SDK, relay): `packages/dimos-web/docs/web/index.md`
 - Datasets: `docs/development/large_file_management.md`
-- Agent system: `docs/capabilities/agents/`
+- Agent system: `packages/dimos-agents/docs/capabilities/agents/`

@@ -3540,10 +3540,10 @@ provides:
         - type
         title: ValidationError
 # Run in the copy of this tag Desktop keeps for itself (~/.dimos/desktop/dimos-gateway), apart from the user's checkout:
-# `setup:` makes the copy's own .venv with only what the gateway imports (dimos's base dependencies and the web extra,
-# not dimos itself nor the heavy extras), and `start:` serves DIMOS_DIR, the user's checkout, whose blueprints, venv and
+# `setup:` makes the copy's own .venv with what the gateway imports (dimos's base dependencies, not dimos itself nor
+# the heavy extras), and `start:` serves DIMOS_DIR, the user's checkout, whose blueprints, venv and
 # runs it introspects and launches in child processes. A dev branch there can't break the gateway Desktop talks to.
 setup: |
-  uv sync --frozen --no-install-project --no-default-groups --extra web
+  uv sync --frozen --no-install-project --no-default-groups
 start: |
   .venv/bin/python -m experimental.gateway --detach ${DIMOS_DIR:+--dimos-dir "$DIMOS_DIR"}

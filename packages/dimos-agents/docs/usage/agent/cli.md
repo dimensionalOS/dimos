@@ -1,8 +1,8 @@
 # Command line
 
-`dimos agent` is the command line for the agent. Python's `dimos agent` in [agent.py](/dimos/agents/subcommands/agent.py)
-builds this package when it changed and runs `node dist/cli.js`, which [build.mjs](/dimos/agents/build.mjs) bundles from
-[main.ts](/dimos/agents/cli/main.ts). `main.ts` parses the arguments and runs one command from [commands/](/dimos/agents/cli/commands/). You come here to
+`dimos agent` is the command line for the agent. Python's `dimos agent` in [agent.py](/packages/dimos-agents/python/dimos/agents/subcommands/agent.py)
+builds this package when it changed and runs `node dist/cli.js`, which [build.mjs](/packages/dimos-agents/python/dimos/agents/build.mjs) bundles from
+[main.ts](/packages/dimos-agents/python/dimos/agents/cli/main.ts). `main.ts` parses the arguments and runs one command from [commands/](/dimos/agents/cli/commands/). You come here to
 add a command.
 
 Source: [dimos/agents/cli/](/dimos/agents/cli/). TypeScript examples use `#dimos/agents/...` package subpaths.
@@ -13,14 +13,14 @@ Those checks treat saved examples as package code and may reject their imports.
 ## Built on the SDK
 
 A command is a client of the gateway. It connects with `connect(unixSocket({ path, label }))` from the
-[SDK](/docs/usage/agent/sdk.md), holds the gateway's objects with `client.host.get`, and reads their cells. `connect` redials
+[SDK](/packages/dimos-agents/docs/usage/agent/sdk.md), holds the gateway's objects with `client.host.get`, and reads their cells. `connect` redials
 until a gateway answers, so a command first checks for one with `gatewayState` or starts one with `startGateway`.
 
 ## Commands
 
 | Command                                               | What it does                                                                                                                |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `[--conversation ID] [--view] [--cwd DIR]`            | Opens the [terminal](/docs/development/agent/tui.md) on a new conversation, or on `--conversation`. `--view` opens it read-only |
+| `[--conversation ID] [--view] [--cwd DIR]`            | Opens the [terminal](/packages/dimos-agents/docs/development/agent/tui.md) on a new conversation, or on `--conversation`. `--view` opens it read-only |
 | `run [--conversation ID] [--cwd DIR] [--json] PROMPT` | Sends `PROMPT` to a new conversation, or to `--conversation`, and streams the answer, or JSON lines with `--json`           |
 | `status [--json]`                                     | Prints the gateway, its dimOS link, modules, jobs and streams                                                               |
 | `conversations`                                       | Lists the conversations, newest first                                                                                       |
@@ -29,13 +29,13 @@ until a gateway answers, so a command first checks for one with `gatewayState` o
 | `version`                                             | Prints this build                                                                                                           |
 
 `dimos agent` with no command starts the gateway in the background when none runs, then opens the terminal through
-[tui.ts](/dimos/agents/cli/commands/tui.ts), which only draws it. `run` and `conversations` also start the gateway when none runs. Python
+[tui.ts](/packages/dimos-agents/python/dimos/agents/cli/commands/tui.ts), which only draws it. `run` and `conversations` also start the gateway when none runs. Python
 runs `load` and `service` itself and hands every other command line to Node unparsed.
 
 ## Quickstart
 
 A command takes a `CommandContext` and returns its exit code. This one prints the gateway's pid without connecting, the
-way [status.ts](/dimos/agents/cli/commands/status.ts) first checks for a gateway. Add it to `commands` and `USAGE` in `main.ts`.
+way [status.ts](/packages/dimos-agents/python/dimos/agents/cli/commands/status.ts) first checks for a gateway. Add it to `commands` and `USAGE` in `main.ts`.
 
 ```ts
 import type { Command } from "#dimos/agents/cli/commands/base.ts";
@@ -50,7 +50,7 @@ export const runPid: Command = async ({ paths }) => {
 ```
 
 A command that reads the gateway's state connects through the SDK, as
-[conversations.ts](/dimos/agents/cli/commands/conversations.ts) does.
+[conversations.ts](/packages/dimos-agents/python/dimos/agents/cli/commands/conversations.ts) does.
 
 ```ts
 import { GatewayContract } from "#dimos/agents/shared/protocol/gateway/contract.ts";
@@ -71,7 +71,7 @@ export const runLink: Command = async ({ paths, startGateway }) => {
 
 ## API
 
-[process.ts](/dimos/agents/cli/process.ts) finds, starts and stops the gateway from outside it:
+[process.ts](/packages/dimos-agents/python/dimos/agents/cli/process.ts) finds, starts and stops the gateway from outside it:
 
 - `gatewayState(paths, timeoutMs)` returns `running`, `other_build`, `stopped`, `starting`, `stale_socket` or
   `not_answering`. `starting` means `ensureGateway` has spawned a gateway that has not bound the socket yet, so
@@ -82,10 +82,10 @@ export const runLink: Command = async ({ paths, startGateway }) => {
 - `stopGateway(paths)` stops the gateway through `LifecycleContract`, which stays at version 1, so it also stops a
   gateway of another build.
 
-[commands/base.ts](/dimos/agents/cli/commands/base.ts) declares `CommandContext`: `paths` from `agentPaths(env)`, `env`, the parsed
+[commands/base.ts](/packages/dimos-agents/python/dimos/agents/cli/commands/base.ts) declares `CommandContext`: `paths` from `agentPaths(env)`, `env`, the parsed
 `--conversation`, `--cwd`, `--view`, `--json` and `--daemon`, the remaining positionals as `args`, `bundledSkillsDir`, and
 `startGateway`. A new flag needs an entry in the `parseArgs` options in `main.ts` and a field here.
-[boundaries.test.ts](/dimos/agents/test/boundaries.test.ts) fails when a file in `commands/` does not import `base.ts`.
+[boundaries.test.ts](/packages/dimos-agents/python/dimos/agents/test/boundaries.test.ts) fails when a file in `commands/` does not import `base.ts`.
 
 ### What Python does first
 
@@ -103,5 +103,5 @@ there stay out of the gateway, and adds six that say where dimOS is. Then it rep
 | `DIMOS_RUNS_DIR`  | The run registry, `~/.local/state/dimos/runs/`                                  |
 | `DIMOS_STATE_DIR` | dimOS's state directory, `~/.local/state/dimos/`                                |
 
-`gateway` reads them with `parseDimosInstall` from [gateway/config/environment.ts](/dimos/agents/gateway/config/environment.ts),
+`gateway` reads them with `parseDimosInstall` from [gateway/config/environment.ts](/packages/dimos-agents/python/dimos/agents/gateway/config/environment.ts),
 and a gateway that `startGateway` spawns inherits them.

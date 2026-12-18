@@ -23,13 +23,8 @@ include-package-data = false
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["dimos*", "experimental.gateway*"]
-# Web frontends / vendored node_modules: not part of the Python runtime
-# (MANIFEST.in already prunes these from the sdist; this keeps their stray
-# .py modules out of the wheel too).
 exclude = [
     "experimental.gateway.tests*",
-    "dimos.agents.node_modules*",
-    "dimos.agents.dist*",
     # dimos-core ships the generated message classes. A checkout from before that
     # still has them in dimos/msgs/raw/.
     "dimos.msgs.raw*",
@@ -58,18 +53,8 @@ exclude = [
 "experimental.gateway" = ["annotations.yaml", "assets/**/*"]
 
 [tool.setuptools.exclude-package-data]
-# Trims data the recursive globs above would otherwise pull in: test fixtures,
-# the on-robot agent's Node package (it runs from a checkout) and the native
-# (C++/nix) build tree, which is built separately.
+# Trims data the recursive globs above would otherwise pull in: test fixtures.
 "dimos" = [
-    "agents/node_modules/**",
-    "agents/dist/**",
-    "agents/package.json",
-    "agents/package-lock.json",
-    "agents/tsconfig.json",
-    "agents/.prettierrc.json",
-    "agents/fixtures/**",
-    "agents/mcp/fixtures/**",
     "robot/unitree/fixtures/**",
 ]
 
@@ -107,6 +92,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "dimos-agents==0.1.0",
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "dimos-hardware==0.1.0",
@@ -147,8 +133,6 @@ dependencies = [
     # CLI
     "pydantic-settings",
     "textual",
-    "textual-serve>=1.1.1,<2",
-    "terminaltexteffects==0.12.2",
     "typer",
     "keyring>=25,<26",
     "ipython",
@@ -160,24 +144,18 @@ dependencies = [
     # DimSim scene client (dimos/simulation/dimsim/scene_client.py) imports `websocket`
     # at module load; DimSim is a non-extra-gated robot connection backend.
     "websocket-client>=1.8",
-    "simplejpeg",
-    # Web servers: teleop, McpServer and the gateway
-    "fastapi>=0.115.6",
-    "starlette",
+    # Web servers: teleop and the gateway
+    "fastapi",
+    "starlette", # the gateway (experimental/gateway/app.py)
     "uvicorn",
     "watchfiles>=1.0", # the file watchers of the gateway
     "jinja2>=3.1.6", # the report of a navigation benchmark (navigation/bench/report.py)
-    # The audio of the agents (stream/audio)
-    "av>=16.1",
-    "soundfile",
+    "openevals>=0.1", # eval scorers, LLM-as-judge and others (evals)
 ]
 
 
-# dimos, lcmspy, dtop and doclinks are scripts of dimos-core, rerun-bridge of
-# dimos-visualization.
-[project.scripts]
-agentspy = "dimos.agents.agentspy.agentspy:main"
-humancli = "dimos.agents.humancli.humanclianim:main"
+# The scripts belong to the members: dimos, lcmspy, dtop and doclinks to dimos-core,
+# rerun-bridge to dimos-visualization, agentspy and humancli to dimos-agents.
 
 [project.urls]
 Homepage = "https://dimensional.org"
@@ -210,25 +188,6 @@ learning = [
     "pyarrow",  # LeRobot v3.0 data/episodes parquet
     "pandas",   # LeRobot v3.0 tasks.parquet (task-indexed)
     "h5py",     # HDF5 writer
-]
-
-agents = [
-    "langchain>=1.2.11,<2",
-    "langchain-core>=1.2.22,<2",
-    "langchain-openai>=1,<2",
-    "langchain-huggingface>=1,<2",
-    "langchain-ollama>=1,<2",
-    "ollama>=0.6.0",
-    "openevals>=0.1",  # eval scorers (LLM-as-judge etc.) — dimos/evals
-    # Older LangGraph accepts langgraph-prebuilt releases that import names it
-    # lacks (langchain-ai/langgraph#7404). LangChain before 1.2.11 needs LangGraph 1.0.
-    "langgraph>=1.1.5",  # agents/agent.py
-    "httpx>=0.28",  # LLM trace (agents/llm_trace.py)
-
-    # Audio
-    "openai",
-    "sounddevice",
-    "faster-whisper>=1.0.0",
 ]
 
 perception = [
@@ -363,7 +322,7 @@ webrtc = [
 ]
 
 base = [
-    "dimos[agents,perception,visualization]",
+    "dimos[perception,visualization]",
 ]
 
 # All extras except dds and unitree-dds (which require special system setup).
@@ -437,6 +396,7 @@ tests = [
     "dimos-cdrgen==0.1.0",
     "build>=1.2.2",
     "click>=8.3",  # click.testing in cli tests
+    "httpx",  # the test of the model trace proxy (evals/agents/lib)
     "pexpect>=4.9; sys_platform != 'win32'",
 
     # Misc dev tools
@@ -571,6 +531,7 @@ override-dependencies = [
 members = ["packages/*/python"]
 
 [tool.uv.sources]
+dimos-agents = { workspace = true }
 dimos-control = { workspace = true }
 dimos-core = { workspace = true }
 dimos-hardware = { workspace = true }
@@ -746,6 +707,7 @@ runtime-evaluated-base-classes = ["dimos.core.module.Module"]
 files = ["dimos/", "packages/*/python/dimos/", "experimental/gateway/"]
 mypy_path = [
     "stubs/",
+    "packages/dimos-agents/python",
     "packages/dimos-control/python",
     "packages/dimos-core/python",
     "packages/dimos-hardware/python",

@@ -38,8 +38,8 @@ def whisper_pipeline() -> "tuple[rx.subject.Subject[AudioEvent], Observable[str]
     Loads the Whisper model, which blocks for seconds: callers keep it off
     the worker's deploy path.
     """
-    # Here to prevent unwanted imports in the file: whisper backends belong
-    # to the optional [agents] extra and load a model at construction.
+    # Here to prevent unwanted imports in the file: a whisper backend is slow
+    # to import and loads a model at construction.
     from dimos.stream.audio.stt.node_whisper import WhisperNode
 
     audio_subject: rx.subject.Subject[AudioEvent] = rx.subject.Subject()

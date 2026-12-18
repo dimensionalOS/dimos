@@ -4,15 +4,15 @@
 
 Use `McpServer` to expose `@skill` methods on dimOS modules as Model Context Protocol (MCP) tools, with or without the built-in `Agent`.
 
-To run the built-in agent, see [The on-robot agent](/docs/usage/agent.md).
-To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
-[client SDK](/docs/usage/agent/sdk.md).
+To run the built-in agent, see [The on-robot agent](/packages/dimos-agents/docs/usage/agent.md).
+To integrate with a running system, see the [Python agent runtime](/packages/dimos-agents/docs/usage/agent/runtime.md) and
+[client SDK](/packages/dimos-agents/docs/usage/agent/sdk.md).
 
 ## Architecture
 
 The built-in agent runs as a dimOS module. It calls tools to request a camera frame, query spatial memory or give a navigation goal. The robot's controllers handle motion.
 
-For example, the [`observe()` skill](/docs/capabilities/agents/vision.md) reads one frame from the camera stream when called. The model gets an image, not the continuous feed. The default [Zenoh transport](/packages/dimos-core/docs/usage/transports/index.md#choosing-a-backend) does not require ROS 2.
+For example, the [`observe()` skill](/packages/dimos-agents/docs/capabilities/agents/vision.md) reads one frame from the camera stream when called. The model gets an image, not the continuous feed. The default [Zenoh transport](/packages/dimos-core/docs/usage/transports/index.md#choosing-a-backend) does not require ROS 2.
 
 <details>
 <summary>Pikchr</summary>
@@ -174,7 +174,7 @@ npx add-mcp list
 
 Stop the demo with Ctrl+C before switching blueprints. To expose Go2 skills on recorded data without the built-in agent, start `dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill`.
 
-`dimos run mcp-server` alone exposes the server's own tools but no Go2 skills. Even if `agent_send` is listed, it only publishes a message; it does not start an agent. See the [MCP server README](/dimos/agents/mcp/README.md) for global setup and MCP Inspector.
+`dimos run mcp-server` alone exposes the server's own tools but no Go2 skills. Even if `agent_send` is listed, it only publishes a message; it does not start an agent. See the [MCP server README](/packages/dimos-agents/python/dimos/agents/mcp/README.md) for global setup and MCP Inspector.
 
 ## Input Methods
 
