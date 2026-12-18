@@ -1,13 +1,18 @@
 # The M20 controller on AOS like rl_deploy.service: holds the robot whether or not a run is up (install.sh installs it).
 [Unit]
 Description=M20 controller (dimos pure-Rust rl_deploy replacement)
-After=network-online.target dimos-host-router.service
+# the zenoh router it connects to: AOS's Host
+After=network-online.target dimos-host.service dimos-host-router.service m20-imu.service
+# its IMU: without one a standing robot faults and lies down
+Wants=m20-imu.service
 Conflicts=rl_deploy.service
 
 [Service]
 User=user
 SupplementaryGroups=dialout video
 Environment=HOME=/home/user
+# the transport a native module's run_with_transport reads (it panics without one)
+Environment=DIMOS_TRANSPORT=zenoh
 ExecStart=/var/opt/robot/data/dimos_host/dimos/robot/deeprobotics/m20/controller/rust/result/bin/m20_controller_module
 StandardInput=file:/var/opt/robot/data/m20_controller/launch.json
 # the motor bus (raw eth1), the 1 kHz loop's SCHED_FIFO and pinning ([realtime] in m20_controller.toml)

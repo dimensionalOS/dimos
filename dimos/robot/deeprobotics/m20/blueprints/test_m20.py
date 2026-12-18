@@ -27,7 +27,7 @@ from dimos.core.coordination.module_coordinator import stream_name_types, verify
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
-from dimos.hardware.sensors.imu.yesense.module import YesenseImuConfig
+from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -48,6 +48,11 @@ from dimos.robot.deeprobotics.m20.blueprints.m20 import (
 )
 from dimos.robot.deeprobotics.m20.constants import MAP_FRAME, NOS_SLAM_CPUS
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller
+from dimos.robot.deeprobotics.m20.controller.service import (
+    M20_IMU,
+    M20ControllerClient,
+    launch_config,
+)
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
 from dimos.simulation.m20_sim.world import SIM_M20, STEP_LIMIT
 from dimos.spec.utils import Spec
@@ -63,7 +68,7 @@ _HOSTS = (
         host_id="nos", name="nos", tags={"board": "nos"}, revision=_REVISION, active_run_ids=()
     ),
 )
-_AOS_DRIVERS = {"m20controller", "yesenseimu", "rockchiph264cameras", "m20ctrlmcu"}
+_AOS_DRIVERS = {"m20controllerclient", "rockchiph264cameras", "m20ctrlmcu"}
 # one driver per Airy reads the multicast on NOS, dimSLAM and the dock detector beside them on the same raw sweeps
 _NOS_LIDARS = {"front_lidar/airy", "rear_lidar/airy"}
 _NOS_DRIVERS = _NOS_LIDARS | {"dimslam", "m20dockdetector"}
@@ -96,9 +101,9 @@ def test_drivers_on_aos_lidars_and_dimslam_on_nos_and_the_rest_where_the_run_sta
 def test_the_dock_detector_reads_the_lidars_raw_sweeps() -> None:
     blueprint = _solid()
     assert _readers(blueprint, "lidar") == {"dimslam", "m20dockdetector"}
-    assert _readers(blueprint, "dock_pose") == {"m20controller"}
-    assert _readers(blueprint, "dock_obstacle") == {"m20controller"}
-    assert _readers(blueprint, "charge_manager_config") == {"m20controller"}
+    assert _readers(blueprint, "dock_pose") == {"m20controllerclient"}
+    assert _readers(blueprint, "dock_obstacle") == {"m20controllerclient"}
+    assert _readers(blueprint, "charge_manager_config") == {"m20controllerclient"}
     assert _readers(blueprint, "body_height") == {"m20dockdetector"}
     assert "m20dockdetector" in _readers(blueprint, "dock_state")
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
@@ -187,7 +192,7 @@ def test_each_airys_power_cycle_reaches_the_ctrlmcu_on_aos() -> None:
 def test_the_controllers_status_leds_reach_the_ctrlmcu() -> None:
     blueprint = _solid()
     assert (
-        _topic(blueprint, "m20controller", "led_status")
+        _topic(blueprint, "m20controllerclient", "led_status")
         == _topic(blueprint, "m20ctrlmcu", "led_status")
         == "led_status"
     )
@@ -250,10 +255,20 @@ def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_i
 
 
 def test_the_controller_walks_on_cmd_vel_and_never_sends_gains() -> None:
-    (controller,) = (a for a in _solid().active_blueprints if a.name == "m20controller")
-    assert controller.kwargs["policy"] is True
-    assert controller.kwargs.get("allow_gains", False) is False
-    assert controller.kwargs["command_timeout_s"] == 0.4
+    """The service the run's client reaches, as install.sh launches it by default."""
+    config = launch_config([])
+    assert config.policy is True
+    assert config.allow_gains is False
+    assert config.command_timeout_s == 0.4
+
+
+def test_the_run_starts_no_controller_of_its_own() -> None:
+    """The motor bus has one owner, the m20-controller service: a run only brings its client."""
+    modules = [atom.module for atom in _solid().active_blueprints]
+    assert M20ControllerClient in modules
+    assert M20Controller not in modules
+    # nor its IMU, which stopping would take from the controller (a standing robot lies down on a stale IMU)
+    assert YesenseImu not in modules
 
 
 def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars() -> None:
@@ -296,8 +311,7 @@ def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:
 
 
 def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
-    (atom,) = (a for a in _solid().active_blueprints if a.name == "yesenseimu")
-    config = YesenseImuConfig(**{k: v for k, v in atom.kwargs.items() if k != "instance_name"})
+    config = M20_IMU
     assert (config.device, config.frame_id, config.imu_xyz) == (
         "/dev/ttyS9",
         "imu_link",
@@ -372,7 +386,7 @@ def test_only_the_controller_takes_velocity_on_the_real_robot() -> None:
         and stream.direction == "in"
         and _REAL.remapping_map.get((atom.name, stream.name), stream.name) == "cmd_vel"
     ]
-    assert readers == [M20Controller]
+    assert readers == [M20ControllerClient]
 
 
 def test_one_movement_manager() -> None:

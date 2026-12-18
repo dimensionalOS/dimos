@@ -22,9 +22,10 @@ locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` 
 M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against
 it (``dimos nav-bench`` runs it).
 
-AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor bus, batteries and the walking policy
-that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the
-cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs one driver per
+AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller's client (the controller itself, the motor bus,
+batteries and the walking policy that takes ``cmd_vel``, and the Yesense body IMU it walks on are the m20-controller
+and m20-imu services there and outlive the run; it refuses the bus while the vendor's rl_deploy runs), the cameras and
+the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs one driver per
 Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the
 ray tracer, planners, relocalization and the orchestrator.
 
@@ -44,7 +45,6 @@ from typing import Any
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
-from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.mapping.dim_slam.dim_slam import (
     BodyMaskConfig,
@@ -77,7 +77,7 @@ from dimos.robot.deeprobotics.m20.constants import (
     WORLD_FRAME,
 )
 from dimos.robot.deeprobotics.m20.controller.dock_detector import M20DockDetector
-from dimos.robot.deeprobotics.m20.controller.module import M20Controller
+from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClient
 from dimos.robot.deeprobotics.m20.ctrlmcu.module import M20CtrlMcu
 from dimos.robot.deeprobotics.m20.model import M20_MODEL
 from dimos.robot.deeprobotics.m20.rerun import m20_sim_rerun_config
@@ -315,13 +315,9 @@ def _airys(**both: Any) -> MetaBlueprint:
 
 
 _m20_real = autoconnect(
-    # the motor bus, batteries and walking policy on AOS; gains reach the motors only once an operator allows them
-    M20Controller.blueprint(
-        policy=True,
-        # the vendor bridge's cmd_vel timeout (it resends at 10 Hz, so rl_deploy's 0.15 s never fires)
-        command_timeout_s=0.4,
-    )
-    .remappings([(M20Controller, "joint_state", "coordinator_joint_state")])
+    # the m20-controller service on AOS (motor bus, batteries, walking policy) outlives runs as rl_deploy does
+    M20ControllerClient.blueprint()
+    .remappings([(M20ControllerClient, "joint_state", "coordinator_joint_state")])
     .hosted(tags=AOS),
     # dock(): the reflector posts' pose, beside the Airy drivers on NOS so their sweeps never leave it
     M20DockDetector.blueprint().hosted(tags=NOS),
@@ -332,17 +328,6 @@ _m20_real = autoconnect(
         # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
         fused_multiply_add=True,
     ).hosted(tags=NOS),
-    # the Yesense body IMU on AOS's 16550 UART, at its mount on the M20
-    YesenseImu.blueprint(
-        device="/dev/ttyS9",
-        # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls), never read(2)
-        read_syscall=0x1CB,
-        # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
-        frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
-        frame_id=constants.IMU_FRAME,
-        imu_xyz=constants.IMU_XYZ_M,
-        mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
-    ).hosted(tags=AOS),
     # AOS's two cameras at full 1080p30, centers from the Deep Robotics docs; bitrate is the 720p 4 Mb/s times the pixel ratio
     RockchipH264Cameras.blueprint(
         width=1920,

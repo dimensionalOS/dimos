@@ -34,12 +34,12 @@ streak = 0
 
 [[stream_value]]
 name = "battery"
-stream = "M20Controller.battery"
+stream = "M20ControllerClient.battery"
 field = "percentage"
 
 [[stream_value]]
 name = "power"
-stream = "M20Controller.battery"
+stream = "M20ControllerClient.battery"
 field = "power_supply_status"
 
 [[stream_value]]
@@ -69,19 +69,19 @@ start = "PremapModule.location"
 
 [[activity]]
 name = "dock"
-start = "M20Controller.dock"
+start = "M20ControllerClient.dock"
 
 [[activity]]
 name = "undock"
-start = "M20Controller.undock"
+start = "M20ControllerClient.undock"
 
 [[activity]]
 name = "sit"
-start = "M20Controller.liedown"
+start = "M20ControllerClient.liedown"
 
 [[activity]]
 name = "stand"
-start = "M20Controller.standup"
+start = "M20ControllerClient.standup"
 
 # Idle until an operator sends "patrol" on orchestrator_request, so launching m20 never moves the robot on its own.
 [[node]]

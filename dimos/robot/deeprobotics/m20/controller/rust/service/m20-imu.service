@@ -1,0 +1,21 @@
+# The M20's Yesense body IMU on AOS like the vendor's yesense_node: the controller's IMU whether or not a run is up (install.sh installs it).
+[Unit]
+Description=M20 body IMU (dimos Yesense reader for the M20 controller)
+After=network-online.target dimos-host.service dimos-host-router.service
+# the vendor stack's reader of the same UART comes with rl_deploy's boot mode
+Conflicts=rl_deploy.service
+
+[Service]
+User=user
+SupplementaryGroups=dialout
+Environment=HOME=/home/user
+# the transport a native module's run_with_transport reads (it panics without one)
+Environment=DIMOS_TRANSPORT=zenoh
+WorkingDirectory=/var/opt/robot/data/dimos_host/dimos/hardware/sensors/imu/yesense/rust
+ExecStart=/var/opt/robot/data/dimos_host/dimos/hardware/sensors/imu/yesense/rust/result/bin/yesense_imu
+StandardInput=file:/var/opt/robot/data/m20_controller/imu_launch.json
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

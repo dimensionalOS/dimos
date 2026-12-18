@@ -64,6 +64,8 @@ IMU_XYZ_M = (0.0632, -0.0268, -0.0435)
 IMU_MOUNT_RPY_RAD = (math.pi / 2, 0.0, 0.0)
 # the M20 Yesense's output frame length (yesense_node's data_proc length)
 YESENSE_FRAME_BYTES = 0x31
+# AOS's vendor kernel hands the Yesense UART's bytes only to this syscall (what yesense_node calls), never read(2)
+YESENSE_READ_SYSCALL = 0x1CB
 
 # NOS cores for DimSLAM: two of its isolated A76s (4-7); the Host and everything else stay on 0-3 (install_dimos_host.sh).
 NOS_SLAM_CPUS = (4, 5)
