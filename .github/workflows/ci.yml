@@ -622,6 +622,8 @@ jobs:
         include:
           - check_name: isolated-lerobot-tests
             project: native/python/lerobot
+            # The package that the contract of this project names in dimos_project_dir.
+            dimos_project: packages/dimos-imitation/python
             tests: [dimos_lerobot]
             system_packages: [portaudio19-dev, ffmpeg]
     timeout-minutes: 30
@@ -649,11 +651,12 @@ jobs:
       - name: Test isolated Python project
         working-directory: ${{ matrix.project }}
         env:
+          DIMOS_PROJECT: ${{ matrix.dimos_project }}
           TEST_PATHS: ${{ toJSON(matrix.tests) }}
         run: |
           mapfile -t tests < <(python3 -c 'import json, os; print("\n".join(json.loads(os.environ["TEST_PATHS"])))')
           env -u VIRTUAL_ENV -u UV_PYTHON -u UV_PROJECT_ENVIRONMENT \
-            uv run --frozen --group tests --with-editable "$GITHUB_WORKSPACE" pytest "${tests[@]}"
+            uv run --frozen --group tests --with-editable "$GITHUB_WORKSPACE/$DIMOS_PROJECT" pytest "${tests[@]}"
 
 
   # The PyO3 extensions, the one rust artefact nix does not build: pytest imports them, so they must

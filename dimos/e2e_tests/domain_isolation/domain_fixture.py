@@ -87,6 +87,8 @@ class ControlCoordinator(Module):
 
 class IsolatedProbe(IsolatedPythonModule):
     project_dir = "."
+    # The fixture is a file of the application, which is the root project.
+    dimos_project_dir = "."
     implementation = "domain_fixture:IsolatedImplementation"
 
     @rpc

@@ -22,13 +22,13 @@ from dimos.core.core import rpc
 from dimos.experimental.isolated_python.module import (
     IsolatedPythonModule,
     IsolatedPythonModuleConfig,
-    isolated_python_run_command,
 )
 from dimos.utils import data
 
 
 class Contract(IsolatedPythonModule):
     project_dir = "native/python/test"
+    dimos_project_dir = "packages/dimos-core/python"
     implementation = "runtime:Runtime"
     config: IsolatedPythonModuleConfig
 
@@ -91,12 +91,14 @@ def test_runtime_uses_shared_checkout(tmp_path, monkeypatch, installed):
     module = Contract()
     try:
         assert module.runtime_project == project
-        assert isolated_python_run_command(project, "python") == [
+        assert module._prepare_command() == [
             "uv",
             "run",
             "--with-editable",
-            str(checkout),
+            str(checkout / Contract.dimos_project_dir),
             "python",
+            "-c",
+            "pass",
         ]
     finally:
         module.stop()
@@ -111,7 +113,7 @@ def test_uv_lock_enables_frozen_commands(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[2]),
+            str(project.parents[2] / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",
@@ -121,19 +123,18 @@ def test_uv_lock_enables_frozen_commands(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[2]),
+            str(project.parents[2] / Contract.dimos_project_dir),
         ]
     finally:
         module.stop()
 
 
-def test_a_contract_names_the_project_its_runtime_installs(project, monkeypatch):
-    monkeypatch.setattr(Contract, "dimos_project_dir", "packages/dimos-core/python")
+def test_a_contract_without_a_dimos_project_fails_at_its_first_build(project, monkeypatch):
+    monkeypatch.delattr(Contract, "dimos_project_dir")
     module = Contract()
     try:
-        installed = str(project.parents[2] / "packages/dimos-core/python")
-        assert module._prepare_command()[3:5] == ["--with-editable", installed]
-        assert module._launch_command(7)[3:5] == ["--with-editable", installed]
+        with pytest.raises(AttributeError, match="dimos_project_dir"):
+            module._prepare_command()
     finally:
         module.stop()
 
@@ -150,7 +151,7 @@ def test_pixi_supplies_uv_when_manifest_exists(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[2]),
+            str(project.parents[2] / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",
@@ -226,9 +227,7 @@ def test_preparation_warms_the_launch_environment(project: Path, mocker: MockerF
     try:
         module._run_prepare()
 
-        assert [call.args[0] for call in run.call_args_list] == [
-            isolated_python_run_command(project, "python", "-c", "pass"),
-        ]
+        assert [call.args[0] for call in run.call_args_list] == [module._prepare_command()]
         assert module._launch_command(7)[:5] == run.call_args.args[0][:5]
         for call in run.call_args_list:
             assert call.kwargs["cwd"] == project
