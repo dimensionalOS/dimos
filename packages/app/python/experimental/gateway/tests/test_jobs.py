@@ -301,6 +301,22 @@ def test_the_catalog_answers_from_its_cache_and_only_a_scan_changes_it(
     assert during["modules"] and during["scan"]["state"] in ("scanning", "idle")
 
 
+def test_the_blueprints_are_the_served_checkouts_before_its_first_listing(
+    client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the gateway's own process has only the packages it imports, so its names are not the checkout's
+    async def child(dimos_dir: Path, args: list[str], *rest: Any, **named: Any) -> Any:
+        assert (dimos_dir, args) == (state.dimos_dir, ["list"])
+        return {"blueprints": [{"name": "served", "kind": "builtin", "ref": "x.y:served"}]}
+
+    monkeypatch.setattr(introspect, "run_child", child)
+    assert state.listed is None
+    found = client.get("/catalog/blueprints").json()["blueprints"]
+    assert [(blueprint["name"], blueprint["ref"]) for blueprint in found] == [
+        ("served", "x.y:served")
+    ]
+
+
 def test_extras_status_from_pyproject(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "dimos"\nversion = "1"\n[project.optional-dependencies]\n'

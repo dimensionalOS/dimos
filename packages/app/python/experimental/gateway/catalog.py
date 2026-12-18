@@ -73,8 +73,6 @@ def labelled_choices(
 def blueprints(
     listed: list[dict[str, Any]], cache: dict[str, Any] | None, notes: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    from dimos.robot.all_blueprints import all_blueprints
-
     results = (cache or {}).get("results", {})
     annotated = {
         name: blueprint
@@ -85,7 +83,7 @@ def blueprints(
     for entry in listed:
         name = entry["name"]
         record, note = results.get(name) or {}, annotated.get(name) or {}
-        ref = record.get("ref") or all_blueprints.get(name)
+        ref = record.get("ref") or entry.get("ref")
         found.append(
             {
                 "name": name,
