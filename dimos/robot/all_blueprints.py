@@ -369,6 +369,7 @@ all_modules = {
     "open-yam-coordinator": "dimos.robot.manipulators.openyam.coordinator.OpenYamCoordinator",
     "open-yam-sim": "dimos.packages.openyam_sim.module.OpenYamSim",
     "open-yam-teleop-coordinator": "dimos.robot.manipulators.openyam.coordinator.OpenYamTeleopCoordinator",
+    "open-yam-urdf-on-sim": "dimos.packages.openyam_sim.blueprints.OpenYamUrdfOnSim",
     "operator-hold-coordinator": "dimos.robot.manipulators.xarm.blueprints.hybrid_teleop_sim.OperatorHoldCoordinator",
     "orbbec-camera": "dimos.hardware.sensors.camera.orbbec.camera.OrbbecCamera",
     "orbbec-mount-tf": "dimos.hardware.sensors.camera.orbbec.blueprints.OrbbecMountTf",
