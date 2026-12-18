@@ -17,7 +17,7 @@
 
 The relay and the pre-built Cockpit are in dimos-web, and bin/check-packages checks them.
 
-Usage: check_sdist.py dist/dimos-*.tar.gz
+Usage: check_sdist.py dist/app-*.tar.gz
 """
 
 import sys

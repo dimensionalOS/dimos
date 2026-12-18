@@ -18,8 +18,6 @@ on:
       - packages/*/python/pyproject.toml
       - packages/*/python/hatch_build.py
       - packages/*/python/setup.py
-      - setup.py
-      - MANIFEST.in
       - web/cockpit/**
       - web/sdk/**
       - web/shared/**
@@ -53,11 +51,10 @@ jobs:
           only: cp314-manylinux_x86_64
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
-      # cibuildwheel refuses a wheel without compiled code. The wheel of the root requires
-      # the members, and they are not on PyPI.
-      - name: Build the wheels of the root and of the other workspace members
+      # cibuildwheel refuses a wheel without compiled code. The wheel of the application
+      # requires the other members, and they are not on PyPI.
+      - name: Build the wheels of the application and of the other workspace members
         run: |
-          uv build --wheel --out-dir wheelhouse
           for member in packages/*/python; do
             if [[ "$member" != packages/dimos-astar/python ]]; then
               uv build --wheel --out-dir wheelhouse "$member"
@@ -108,6 +105,6 @@ jobs:
           enable-cache: true
           prune-cache: true
       - name: Build sdist
-        run: uv build --sdist
+        run: uv build --sdist --package app
       - name: Check sdist contents
         run: python3 .github/scripts/check_sdist.py dist/*.tar.gz

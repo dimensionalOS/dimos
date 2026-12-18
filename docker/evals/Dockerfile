@@ -1,4 +1,4 @@
-# Eval worker image for `dimos evals run --docker`; see docs/usage/evals-docker.md.
+# Eval worker image for `dimos evals run --docker`; see packages/app/docs/usage/evals-docker.md.
 # Build from the repo root after `git lfs pull --include="misc/DimSim/**"`.
 FROM ubuntu:26.04
 
@@ -40,7 +40,7 @@ RUN deno run --allow-all "npm:playwright@${PLAYWRIGHT_VERSION}" install chromium
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:${PATH}"
 
-# The Pi eval agent (dimos/evals/agents/pi.py) shells out to the `pi` coding-agent CLI.
+# The Pi eval agent (packages/app/python/dimos/evals/agents/pi.py) shells out to the `pi` coding-agent CLI.
 ARG NODE_MAJOR=22
 RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
     && apt-get install -y --no-install-recommends nodejs \
@@ -51,7 +51,7 @@ WORKDIR /app
 
 # Dependencies first so code edits don't invalidate the deps layer. The workspace members
 # are installed with the code below.
-COPY pyproject.toml uv.lock README.md setup.py ./
+COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv python install "${PYTHON_VERSION}" \
     && uv sync --frozen --no-install-workspace --python "${PYTHON_VERSION}" \

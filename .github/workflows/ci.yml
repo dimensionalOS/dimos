@@ -444,10 +444,12 @@ jobs:
       - name: Install lint dependencies
         run: uv sync --only-group lint --frozen
       - name: Check declared dependencies
-        # Each tree against the pyproject.toml of its own project.
+        # Each tree against the pyproject.toml of its own project. The application also
+        # holds the gateway, experimental/.
         run: |
-          uv run --no-sync deptry dimos --config pyproject.toml --github-output
-          for member in packages/*/python; do
+          app=packages/app/python
+          uv run --no-sync deptry "$app/dimos" "$app/experimental" --config "$app/pyproject.toml" --github-output
+          for member in packages/dimos-*/python; do
             uv run --no-sync deptry "$member/dimos" --config "$member/pyproject.toml" --github-output
           done
       - name: Mypy
@@ -616,10 +618,6 @@ jobs:
         # `uv sync --package` does not see a group of the root, so they come from the lock.
         run: uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
         shell: bash  # For pipefail
-      - name: Delete the packages that are not installed
-        # The root tree holds every package that has not moved. A test cannot import it, but
-        # a subprocess started in the repository root can, and a test can read its files.
-        run: rm -r dimos
       - name: Run the tests
         # From the repository root, for the root pyproject.toml and conftest.py. --no-sync:
         # a sync would install the whole workspace.
@@ -1010,7 +1008,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --group tests --frozen
       - name: Run tests
-        run: uv run pytest --numprocesses=logical --cov=dimos/ --cov=packages/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
+        run: uv run pytest --numprocesses=logical --cov=packages/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
       # Serial and after the parallel run: it binds the livox SDK's fixed ports.
       - name: Native module e2e tests
         if: steps.native-marker.outcome == 'success'
@@ -1176,7 +1174,7 @@ jobs:
         with:
           node-version: 24
       - name: Install the Pi and dimcode CLIs
-        # The agent eval tests (dimos/evals/agents) drive both. Installed outside
+        # The agent eval tests (packages/app/python/dimos/evals/agents) drive both. Installed outside
         # the workspace: the no_dimos evals drop PATH entries with a "dimos" path
         # component, and the CLIs must survive that.
         run: |
@@ -1315,7 +1313,7 @@ jobs:
           for _ in $(seq 30); do pgrep -qf "$GITHUB_WORKSPACE/" || exit 0; sleep 0.1; done
           pkill -KILL -f "$GITHUB_WORKSPACE/" || true
       - name: Run tests
-        run: uv run pytest --cov=dimos/ --cov=packages/ --junitxml=junit.xml -m '${{ matrix.markers }}'
+        run: uv run pytest --cov=packages/ --junitxml=junit.xml -m '${{ matrix.markers }}'
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:

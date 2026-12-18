@@ -45,9 +45,7 @@
 
           # the lock doesn't record sdists' build systems: setuptools for any built from an sdist
           withSdist = map (p: p.name) (builtins.filter (p: p ? sdist) lockPackages);
-          buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
-            dimos = lib.genAttrs (map (req: builtins.head (builtins.match "([A-Za-z0-9_.-]+).*" req)) dimosPyproject.build-system.requires) (_: [ ]);
-          };
+          buildSystems = lib.genAttrs withSdist (_: { setuptools = [ ]; wheel = [ ]; });
           # every python dependency of a package, transitively, with those of the extras it asks for (torch -> cuda-toolkit[cudart] -> nvidia-cuda-runtime-cu12)
           pythonDepsOf = final: name:
             let
@@ -60,7 +58,6 @@
             in
             depsOf name [ ];
 
-          dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
           lock = builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"));
           lockPackages = lock.package;
           lockNames = map (p: p.name) lockPackages;
@@ -189,11 +186,12 @@
           );
 
           # dimos-astar is compiled: an editable install would look for the extension in the checkout, where nothing builds it
-          editableMembers = lib.remove "dimos-astar" lock.manifest.members;
+          # the root, `workspace`, is no package: it only names what the environment holds
+          editableMembers = lib.subtractLists [ "dimos-astar" "workspace" ] lock.manifest.members;
           # DIMOS_-prefixed so the checkout path survives dimos's env scrubbing in child processes
           editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; members = editableMembers; };
-          # these members build with hatchling, whose editable build imports editables (the root builds with setuptools)
-          editablesOverlay = final: prev: lib.genAttrs (lib.remove "dimos" editableMembers) (name:
+          # these members build with hatchling, whose editable build imports editables
+          editablesOverlay = final: prev: lib.genAttrs editableMembers (name:
             prev.${name}.overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ final.resolveBuildSystem { editables = [ ]; };
             }));
@@ -202,23 +200,24 @@
         {
           inherit python pythonSet workspace;
 
-          # dimos installed into a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
-          env = (pythonSet.mkVirtualEnv "dimos-env" { dimos = [ "cpu" ]; }).overrideAttrs (old: {
+          # the Go2 and the packages it requires in a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
+          env = (pythonSet.mkVirtualEnv "dimos-env" go2Spec).overrideAttrs (old: {
             meta = (old.meta or { }) // { mainProgram = "dimos"; };
           });
 
-          # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
+          # a `nix develop` env from a spec ({ package = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
           devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
         };
-        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + tests + lint
+        # python envs for the dev shells: `nix develop` gets the application (on CPU) + tests + lint
         devEnvs = {
-          default = py.devEnv "dev" { dimos = [ "apriltag" "base" "misc" "scene" "webrtc" "cpu" "tests" "lint" ]; };
-          core = py.devEnv "core" { dimos = [ ]; };
-          sim = py.devEnv "sim" { dimos = [ "cpu" ]; };
+          default = py.devEnv "dev" { workspace = [ "tests" "lint" ]; app = [ "cpu" "scene" ]; };
+          core = py.devEnv "core" { dimos-core = [ ]; };
+          sim = py.devEnv "sim" go2Spec;
           go2 = py.devEnv "go2" go2Spec;
         };
-        # without the `base` extra (perception, rerun, speech to text), small enough for the browser
-        go2Spec = { dimos = [ "cpu" ]; };
+        # the Go2 and the packages it requires, with ONNX Runtime for its simulated policy: no models, no rerun
+        # and no speech to text, small enough for the browser. The application would bring PyTorch
+        go2Spec = { dimos-unitree = [ "onnx" ]; };
 
         # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each data archive is its own store path
         # archives: the sha256 of each archive's .tar.gz by its name; the first 32 digits are the hash in the code's get_data("<hash>/<name>")
@@ -507,7 +506,7 @@
           # basic shell (blends with your current environment)
           # a library project (no dimos pyproject next to this flake, even with a uv.lock of its own) gets plain python, and uv makes its .venv
           default = devShell (if isCheckout then devEnvs.default else py.python);
-          # dimos with no extras, and nothing else but uv and git
+          # dimos-core alone, and nothing else but uv and git
           core = pkgs.mkShell {
             buildInputs = [ devEnvs.core pkgs.uv pkgs.git ];
             shellHook = pythonHook devEnvs.core;
@@ -578,7 +577,7 @@
         ## Local dev shell
         devShells = devShells;
 
-        ## dimos and its python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
+        ## the Go2's packages and their python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
         packages.dimos = py.env;
         ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
         apps.tests = {
