@@ -20,6 +20,7 @@ bin/check-packages runs it in an environment that holds only the wheel and what 
 from importlib.util import find_spec
 
 from dimos.robot.get_all_blueprints import get_blueprint_by_name
+from dimos.simulation.m20_policy_sim.config import load_config
 from dimos.simulation.m20_sim.world import SimM20World
 
 # What a user gets after `pip install dimos-robots`.
@@ -40,3 +41,9 @@ if __name__ == "__main__":
     else:
         raise AssertionError("the simulated M20 did not ask for ONNX Runtime")
     print(f"{', '.join(DEFAULT_BLUEPRINTS)} load without ROS and without ONNX Runtime")
+
+    # The reference simulation of the M20 controller reads the configuration of the crate,
+    # which a wheel holds as a copy.
+    decimation = load_config()["timing"]["policy_decimation"]
+    assert decimation > 0
+    print(f"the configuration of the M20 controller loads, policy decimation {decimation}")

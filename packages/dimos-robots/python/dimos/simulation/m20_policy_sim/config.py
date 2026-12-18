@@ -30,8 +30,14 @@ if sys.version_info >= (3, 11):
 else:  # Python 3.10: pyproject's tomli
     import tomli as tomllib
 
+# The crate of the controller holds the file. An installed dimos-robots has no crate, and
+# its wheel has a copy next to this module (hatch_build.py).
+_PACKAGED = Path(__file__).with_name("m20_controller.toml")
 CONFIG_PATH = (
-    DIMOS_PROJECT_ROOT / "packages/dimos-robots/crates/dimos-m20-controller/m20_controller.toml"
+    _PACKAGED
+    if _PACKAGED.is_file()
+    else DIMOS_PROJECT_ROOT
+    / "packages/dimos-robots/crates/dimos-m20-controller/m20_controller.toml"
 )
 # where m20tool setup unpacks the policies on the robot; off it, extract_policies.py's default
 BOARD_POLICY_DIR = Path("/var/opt/robot/data/m20_policies")
