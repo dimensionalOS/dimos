@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 YOLO_INSTALL_HINT = (
     "The YOLO detectors need Ultralytics, which is not installed. Install the yolo "
-    "extra: `uv sync --extra yolo --inexact`, or `pip install 'dimos[yolo]'`. "
+    "extra: `uv sync --extra yolo --inexact`, or `pip install 'dimos-models[yolo]'`. "
     "Ultralytics is licensed under AGPL-3.0."
 )
 
