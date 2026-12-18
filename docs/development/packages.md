@@ -367,7 +367,8 @@ from it.
 The `package-tests` job of CI runs the tests of each public package in an environment that
 holds only the package, what it requires and the test tools. A test that needs another
 package fails there, also when no import shows it. The job runs once for every folder
-`packages/dimos-*/`.
+`packages/dimos-*/` that holds a test. `dimos-astar` holds none: the tests of
+`dimos-navigation` run the extension.
 
 To do the same for core, in an environment of its own:
 
