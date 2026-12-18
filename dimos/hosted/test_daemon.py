@@ -748,6 +748,22 @@ def test_a_stream_list_fetch_ends_when_its_board_leaves_the_run() -> None:
     assert found == [[]]
 
 
+def test_closing_one_board_leaves_the_other_boards_session_open() -> None:
+    left = threading.Event()
+    with _run_boards("run-close", "host-a", ("host-b",)) as host_a:
+        assert host_a is not None
+        host_b = RunBoards("run-close", "host-b", ("host-a",))
+        joiner = threading.Thread(target=host_b.join, daemon=True)
+        joiner.start()
+        host_a.join()
+        joiner.join()
+        host_a.when_gone("host-b", left.set)
+        host_b.close()
+        left.wait()
+        # Raises if host-b's close took the shared session down with it.
+        host_a.mark_ready()
+
+
 def test_the_run_coordinator_is_served_only_once_every_other_board_is_ready() -> None:
     order: list[str] = []
     served = threading.Event()

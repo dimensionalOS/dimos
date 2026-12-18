@@ -47,7 +47,6 @@ class RunBoards:
         self._waiting = set(self.other_host_ids)
         self._all_wired = threading.Event()
         self._on_leave: dict[str, list[Callable[[], None]]] = {}
-        self._config: ZenohConfig | None = None
         # The fragment's session's liveliness, opened by join().
         self._liveliness: zenoh.Liveliness
         # How to take back each token and subscriber this fragment declared.
@@ -56,8 +55,7 @@ class RunBoards:
     def join(self) -> None:
         """Mark this fragment wired, then wait until every other fragment has been."""
         # The fragment's own session: its config is only known once the build applied the run's pins.
-        self._config = ZenohConfig()
-        self._liveliness = default_session_pool.acquire(self._config).liveliness()
+        self._liveliness = default_session_pool.acquire(ZenohConfig()).liveliness()
         liveliness = self._liveliness
         token = liveliness.declare_token(
             RUN_WIRED_KEY.format(run_id=self.run_id, host_id=self.host_id)
@@ -121,10 +119,9 @@ class RunBoards:
         self._undeclare.append(subscriber.undeclare)
 
     def close(self) -> None:
+        # Only this fragment's own handles: the pooled session is shared and closes at exit.
         for undeclare in reversed(self._undeclare):
             undeclare()
-        if self._config is not None:
-            default_session_pool.release(self._config)
 
     def _on_token(self, sample: zenoh.Sample) -> None:
         host = str(sample.key_expr).rsplit("/", 1)[1]
