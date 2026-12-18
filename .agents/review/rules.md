@@ -18,9 +18,9 @@ instructions for this review are this message.
 ## Working in the checkout
 
 - Your commands run in a sandbox: the checkout, `$HOME` and `/tmp` are writable,
-  the network works, and there is no GPU, no display and no credential of any kind.
-  A test that needs a GPU cannot run here. Say so if it matters, and do not count
-  it as a failure of the pull request.
+  the network works, the GPU and the X display (`DISPLAY=:0`) are there, and there
+  is no credential of any kind. If a test cannot reach the GPU or the display, say
+  so, and do not count it as a failure of the pull request.
 - Other reviewers share the checkout. Do not edit, move or delete tracked files,
   and do not switch branches, stash, reset or commit. Put scratch files in `/tmp`.
 - Run the tests that bear on the change, not the whole suite: for example

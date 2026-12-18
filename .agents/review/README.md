@@ -12,12 +12,28 @@ never from the pull request. A change here takes effect once it is merged.
 
 | File | What it is |
 | --- | --- |
-| `reviewers/*.md` | One reviewer per file. The first line (`# Title`) names it in the comment, the rest is its brief. All reviewers run at the same time. |
+| `reviewers/*.md` | One reviewer per file. The first line (`# Title`) names it in the comment, the rest is its brief. It can start with a model and effort of its own, as below. All reviewers run at the same time. |
 | `rules.md` | What every reviewer is told: how to work in the checkout, what to report and how to rate it. |
 | `findings.schema.json` | The form of a reviewer's answer. `bin/ci/review` turns it into the comment. |
-| `config.toml` | The model, the time limit per reviewer, the pull request's setup command and extra environment. |
+| `config.toml` | The default model and effort, the time limit per reviewer, the pull request's setup command, the devices its tests need and extra environment. |
 
 To add a reviewer, add a file to `reviewers/`, named in lower case with hyphens.
+
+A reviewer uses the model and reasoning effort of `config.toml` unless its file
+starts with its own, between two `---` lines. Either line can be left out:
+
+```markdown
+---
+model: gpt-5-codex
+effort: high
+---
+# Correctness
+
+Look for bugs in the changed code ...
+```
+
+The names are the ones `codex exec -m` and Codex's `model_reasoning_effort` take,
+of what the account the runners are signed in with offers.
 
 ## What a reviewer can do
 
@@ -27,8 +43,9 @@ installed and built everything. It can read the code and run it.
 
 Whatever it runs, and `bin/ci/full-env` before it, runs in the runner's sandbox:
 the checkout, the home directory and `/tmp` are writable, `.git` is not, the
-network works, and there is no credential to find. The sandbox has no GPU and no
-display yet, so tests that need one cannot run in a review.
+network works, and there is no credential to find. It has the runner's GPU and
+its X display, with the `DISPLAY` that `config.toml` sets, so tests that need
+them can run in a review.
 
 What an agent writes ends up in a public comment and may repeat what the pull
 request's author wrote, so `bin/ci/review` strips HTML, links, mentions and issue
