@@ -1,6 +1,6 @@
 # For Agents
 
-To call robot skills from a coding agent, [connect to the dimOS MCP server](/docs/capabilities/agents/index.md#mcp). The local example needs neither a robot nor an LLM.
+To call robot skills from a coding agent, [connect to the dimOS MCP server](/packages/dimos-agents/docs/capabilities/agents/index.md#mcp). The local example needs neither a robot nor an LLM.
 
 When changing dimOS, coding agents should follow the applicable rules below and update the relevant docs alongside the code.
 

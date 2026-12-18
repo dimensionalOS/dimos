@@ -4,9 +4,9 @@
 
 The agent has two parts. The gateway is one Node process that hosts every conversation and keeps running when no terminal is attached and when dimOS restarts. HarnessRuntime is a dimOS module that the gateway loads into each running system and reaches through McpServer.
 
-For API details, see the [Python runtime](/docs/usage/agent/runtime.md), [agent harness](/docs/usage/agent/harness.md),
-[gateway](/docs/usage/agent/gateway.md), [client SDK](/docs/usage/agent/sdk.md), and [CLI](/docs/usage/agent/cli.md) guides.
-The [agent development guide](/docs/development/agent/index.md) covers the architecture and contributor documentation.
+For API details, see the [Python runtime](/packages/dimos-agents/docs/usage/agent/runtime.md), [agent harness](/packages/dimos-agents/docs/usage/agent/harness.md),
+[gateway](/packages/dimos-agents/docs/usage/agent/gateway.md), [client SDK](/packages/dimos-agents/docs/usage/agent/sdk.md), and [CLI](/packages/dimos-agents/docs/usage/agent/cli.md) guides.
+The [agent development guide](/packages/dimos-agents/docs/development/agent/index.md) covers the architecture and contributor documentation.
 
 ## Set up and start the agent
 
@@ -83,7 +83,7 @@ If your installation includes `/skill:autoresearch`, use it to compare candidate
 
 Keep task instructions in `SKILL.md` and reusable Python behavior in `modules/`. The starter file and its Python class take their names from the profile, for example `piper_snack_sorter.py` and `PiperSnackSorter`. Each new conversation receives the profile instructions and paths of the Python modules present at creation, including while disconnected. Before repeating an inline script, the agent checks inventory for an existing RPC. If it needs a new operation, it can write a parameterized RPC in a profile module and deploy it for the next attempt. Restart the module after editing its source to run the changes. Each module is deployed as a single file and can import installed packages.
 
-The starter is an idle `AgentModule`. Add the RPCs and stream handlers your deployment needs. The [runtime guide](/docs/usage/agent/runtime.md) includes a working RPC that notifies the conversation.
+The starter is an idle `AgentModule`. Add the RPCs and stream handlers your deployment needs. The [runtime guide](/packages/dimos-agents/docs/usage/agent/runtime.md) includes a working RPC that notifies the conversation.
 
 Up and Down move between form fields. Within the role text, the arrows move between lines, including wrapped lines. At the first or last line, they move to the previous or next field. Tab and Shift+Tab also move between controls.
 
@@ -193,7 +193,7 @@ loginctl enable-linger "$USER"
 | `dimos agent load` | Load missing HarnessRuntime, McpServer, and RelayBridgeModule instances; reuse an existing relay bridge |
 | `dimos agent service install\|status\|uninstall` | Manages `dimos-agent.service`. |
 
-Every command except `load` and `service` runs `node dimos/agents/dist/cli.js` with the same arguments. Before it starts Node, `dimos` checks the Node version and the build. It sets `DIMOS_ROOT`, `DIMOS_PYTHON`, `DIMOS_CLI`, `DIMOS_MCP_URL` and `DIMOS_RUNS_DIR` to tell the gateway where dimOS is.
+Every command except `load` and `service` runs `node packages/dimos-agents/python/dimos/agents/dist/cli.js` with the same arguments. Before it starts Node, `dimos` checks the Node version and the build. It sets `DIMOS_ROOT`, `DIMOS_PYTHON`, `DIMOS_CLI`, `DIMOS_MCP_URL` and `DIMOS_RUNS_DIR` to tell the gateway where dimOS is.
 
 `DIMOS_MCP_URL` gives the gateway its initial server address. `McpServer` uses `listen_host` and port 9990 by default. If that port is busy, the server records its assigned port in the run registry. The gateway uses the address returned by `dimos agent load` after each restart. Setting only `MCPSERVER__HOST` still allows the port to change. Set `MCPSERVER__PORT` in the environment or `.env` to require a specific port. See [Configuration](/packages/dimos-core/docs/usage/configuration.md).
 

@@ -1,7 +1,7 @@
 # Python agent runtime
 
 Inspect a running dimOS system, deploy Python modules, and send notices to the conversation that created them through
-[HarnessRuntime](/dimos/agents/harness/runtime/harness_runtime.py).
+[HarnessRuntime](/packages/dimos-agents/python/dimos/agents/harness/runtime/harness_runtime.py).
 
 ## Quickstart
 
@@ -112,7 +112,7 @@ notices; without the metadata, the owner is `null`.
 ### Runtime loading and configuration
 
 The Python entry points are `load()`, `mcp_server_blueprint()`, and `mcp_server_url()` in
-[load.py](/dimos/agents/harness/runtime/load.py). The blueprint helper applies `MCPSERVER__*` environment settings when
+[load.py](/packages/dimos-agents/python/dimos/agents/harness/runtime/load.py). The blueprint helper applies `MCPSERVER__*` environment settings when
 composing a system in Python. `load()` also applies `RELAYBRIDGEMODULE__*` settings to a newly loaded relay bridge and
 preserves an existing authored bridge. A running MCP server must match the configured client endpoint.
 
@@ -125,7 +125,7 @@ native streams, and saved agent modules. The environment includes the connected 
 Passing `module` returns, as text, its documentation, RPC signatures, and stream types with import paths where
 available. Passing both `module` and `rpc` returns that RPC's full documentation. A module can be named by its instance name or unique
 class name. An RPC name without a module is an error. The result types and formatting live in
-[inventory.py](/dimos/agents/harness/runtime/inventory.py).
+[inventory.py](/packages/dimos-agents/python/dimos/agents/harness/runtime/inventory.py).
 
 ### `agent_module(op, name="", path="")`
 
@@ -173,7 +173,7 @@ Recording follows the system's normal topic selection and retention; the count d
 
 ### Files on disk
 
-The paths are defined in [constants.py](/dimos/agents/harness/runtime/constants.py) and the shared [dimOS constants](/packages/dimos-core/python/dimos/constants.py).
+The paths are defined in [constants.py](/packages/dimos-agents/python/dimos/agents/harness/runtime/constants.py) and the shared [dimOS constants](/packages/dimos-core/python/dimos/constants.py).
 
 | Path | Contents |
 | --- | --- |
@@ -188,7 +188,7 @@ By default, `RUNTIME_MODULES_DIR` is `~/.local/state/dimos/modules` and `HARNESS
 
 ## See also
 
-- [The MCP server README](/dimos/agents/mcp/README.md), for the server and its tool protocol.
+- [The MCP server README](/packages/dimos-agents/python/dimos/agents/mcp/README.md), for the server and its tool protocol.
 - [Modules](/packages/dimos-core/docs/usage/modules.md), for streams, lifecycle, and typed RPC dependencies.
 - [The Python API](/packages/dimos-core/docs/usage/python-api.md), for connecting to and changing a running system.
 - [Configuration](/packages/dimos-core/docs/usage/configuration.md), for module settings and environment variables.

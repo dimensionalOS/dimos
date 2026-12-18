@@ -355,7 +355,7 @@ def _commit() -> str | None:
 def environment(relay: dict[str, str] | None = None) -> Environment:
     guide = DIMOS_PROJECT_ROOT / "packages/dimos-core/docs/usage/python-api.md"
     try:
-        version: str | None = importlib.metadata.version("dimos")
+        version: str | None = importlib.metadata.version("dimos-agents")
     except importlib.metadata.PackageNotFoundError:
         version = None
     return Environment(

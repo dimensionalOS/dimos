@@ -1,8 +1,8 @@
 # Python package boundaries
 
-The repository is a uv workspace. Seven packages are members of it, each in its own folder
-below `packages/`: core, control, hardware, mapping, orchestration, perception and
-visualization. The other packages still sit in one Python tree, `dimos/`. The following
+The repository is a uv workspace. Nine packages are members of it, each in its own folder
+below `packages/`: core, agents, control, hardware, mapping, orchestration, perception,
+visualization and web. The other packages still sit in one Python tree, `dimos/`. The following
 rules and table describe the planned distributions. The boundary test applies the map to
 the current checkout.
 
@@ -138,14 +138,14 @@ that move.
 | `dimos-mapping` | `mapping` | None | numba |
 | `dimos-navigation` | `navigation` | mapping | `dimos-astar`, gtsam (backend `pgo`) |
 | `dimos-control` | `control` without the IK tasks, the teleop coordinator and the policy of the G1 | None | pinocchio |
-| `dimos-web` | `web`, with the built relay, SDK and cockpit | None | fastapi, aioquic, av |
+| `dimos-web` | `web`, with the built relay, SDK and cockpit | None | aioquic, uvloop |
 | `dimos-hardware` | `hardware` | None | vendor SDKs from outside PyPI |
 | `dimos-perception` | `perception` without the model-backed detectors | None | |
 | `dimos-models` | `models`, `perception/detection/detectors`, `memory/semantic_search.py` | None | torch, transformers |
 | `dimos-orchestration` | `orchestration`: the `Orchestrator` module and the engine that runs a workflow file | None | cel-expr-python |
 | `dimos-simulation` | `simulation` without the Habitat blueprints, the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
 | `dimos-manipulation` | `manipulation`, the IK tasks and the teleop coordinator of `control`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser, pink |
-| `dimos-agents` | `agents`, `stream` | web | langchain, openai, whisper |
+| `dimos-agents` | `agents`, `stream` | web | langchain, openai, faster-whisper |
 | `dimos-teleop` | `teleop` | control | fastapi, pygame |
 | `dimos-imitation` | `imitation` | control, manipulation | h5py |
 | `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation with its extra `pgo`, perception, simulation | Unitree SDKs |
@@ -344,6 +344,14 @@ file, add its file type to `include` of the wheel target.
 
 The smoke test of core replays a recording twice and stops a run that takes longer than
 5 minutes. Each recording it makes must hold messages of every stream.
+
+The wheel of `dimos-web` holds the relay, a Deno program in `web/` at the repository root,
+with the built cockpit and SDK. Its build hook,
+[`packages/dimos-web/python/hatch_build.py`](/packages/dimos-web/python/hatch_build.py),
+copies them and refuses to build without the two bundles. Build them first with
+`(cd web && deno task -r build)`, as the job does. An editable install gets no copy and uses
+`web/` of the checkout. The smoke test starts the relay of the wheel and fetches the cockpit
+from it.
 
 ## The tests of one package
 

@@ -47,11 +47,20 @@ def test_server_json_names_the_package_at_the_workspace_version() -> None:
 
 def test_readme_proves_package_ownership() -> None:
     # The registry reads this token from the PyPI description, which is the README verbatim.
-    # The root README keeps the line until the package exists.
     readme = DIMOS_PROJECT_ROOT / "packages" / PACKAGE / "python" / "README.md"
-    if not readme.exists():
-        readme = DIMOS_PROJECT_ROOT / "README.md"
     assert f"<!-- mcp-name: {_server()['name']} -->" in readme.read_text()
+
+
+def test_the_package_has_a_command_of_its_name() -> None:
+    # A client runs `uvx dimos-agents run mcp-server`, and uvx only runs a command that is
+    # named like the package. `dimos` belongs to dimos-core.
+    project = tomllib.loads(
+        (DIMOS_PROJECT_ROOT / "packages" / PACKAGE / "python" / "pyproject.toml").read_text()
+    )["project"]
+    core = tomllib.loads(
+        (DIMOS_PROJECT_ROOT / "packages/dimos-core/python/pyproject.toml").read_text()
+    )["project"]
+    assert project["scripts"][PACKAGE] == core["scripts"]["dimos"]
 
 
 def test_server_json_run_target_exists() -> None:
