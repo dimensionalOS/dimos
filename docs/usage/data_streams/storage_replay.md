@@ -6,6 +6,10 @@ Record sensor streams to disk and replay them with original timing. Useful for t
 
 ## Quick Start
 
+[Record and replay three readings in Python](#record-and-replay-a-sqlite-stream-in-python)
+without a robot or a downloaded dataset. The **Recording** and **Replaying**
+examples below use legacy pickle files and require your own data and callback.
+
 ### Recording
 
 ```python skip
@@ -184,6 +188,42 @@ dimos --replay run unitree-go2
 
 Replay your own recording with
 `dimos --replay --replay-db recordings/<run-id>/memory.db run unitree-go2`.
+
+## Record and replay a SQLite stream in Python
+
+Store three simulated temperatures with timestamps a quarter second apart.
+Close the temporary database, then reopen it to play the readings back.
+
+```python no-result
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from reactivex import operators as ops
+
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.utils.testing.replay import timed_playback
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "readings.db"
+    with SqliteStore(path=path) as writer:
+        temperatures = writer.stream("temperature", int)
+        temperatures.append(20, ts=10.0)
+        temperatures.append(21, ts=10.25)
+        temperatures.append(19, ts=10.5)
+
+    with SqliteStore(path=path) as reader:
+        def readings():
+            for obs in reader.stream("temperature", int).order_by("ts"):
+                yield obs.ts, obs
+
+        replay = timed_playback(readings)
+        replay.pipe(ops.do_action(lambda obs: print(obs.ts, obs.data))).run()
+```
+
+Expect `10.0 20`, `10.25 21` and `10.5 19` on separate lines (seconds and °C).
+Iteration alone reads the samples without pausing. `timed_playback` uses the
+timestamps to schedule each reading. `.run()` waits for playback to finish
+before the store closes.
 
 ## Data Format
 
