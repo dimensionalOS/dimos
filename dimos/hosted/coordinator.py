@@ -273,12 +273,30 @@ class HostedModuleCoordinator(ModuleCoordinator):
         self._remote_streams = streams
 
 
+class RunCoordinatorListings:
+    """The run's public ``Coordinator``: listings only, since one board cannot stop or change the whole run."""
+
+    def __init__(self, coordinator: ModuleCoordinator) -> None:
+        # Served by attribute name, so each RPC is an attribute here too.
+        self.ping = coordinator.ping
+        self.list_modules = coordinator.list_modules
+        self.list_streams = coordinator.list_streams
+
+    @property
+    def rpcs(self) -> dict[str, Callable[..., Any]]:
+        return {
+            "ping": self.ping,
+            "list_modules": self.list_modules,
+            "list_streams": self.list_streams,
+        }
+
+
 def _serve_run_coordinator(coordinator: ModuleCoordinator) -> CoordinatorRPC | None:
     """Answer ``Coordinator`` for the whole run, unless off or another stack owns the name."""
     if not global_config.serve_coordinator_rpc:
         return None
     try:
-        return CoordinatorRPC.serve(coordinator)
+        return CoordinatorRPC.serve(RunCoordinatorListings(coordinator))
     except RuntimeError as error:
         logger.warning(f"hosted run: not serving Coordinator: {error}")
         return None

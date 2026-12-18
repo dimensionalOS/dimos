@@ -976,3 +976,16 @@ def test_a_board_leaving_before_it_is_ready_ends_the_wait_with_an_error(
         serving.join()
     assert outcome == ["A board left the run before it was ready"]
     serve.assert_not_called()
+
+
+def test_the_runs_coordinator_offers_listings_only(mocker: MockerFixture) -> None:
+    from dimos.hosted.coordinator import _serve_run_coordinator
+
+    serve = mocker.patch("dimos.hosted.coordinator.CoordinatorRPC.serve")
+    coordinator = HostedModuleCoordinator.for_fragment((), None)()
+
+    _serve_run_coordinator(coordinator)
+
+    (served,) = serve.call_args.args
+    assert set(served.rpcs) == {"ping", "list_modules", "list_streams"}
+    assert served.ping() == "pong"
