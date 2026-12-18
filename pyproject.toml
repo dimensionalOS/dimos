@@ -206,11 +206,14 @@ perception = [
     "tokenizers",
 ]
 
-# What the YOLO detectors of dimos-models need besides `perception`: the extra `yolo` of
-# that package. The lines are repeated here and not taken from there, because the gateway
-# finds this extra by the name of the library. Ultralytics and its weights are AGPL-3.0,
-# so this is opt-in: no other extra includes it, `all` neither.
+# The YOLO detectors: dimos-models, through `perception`, and its extra `yolo`. The lines
+# of that extra are repeated here and not taken from there, because the gateway finds this
+# extra by the name of the library. It names `perception` and not dimos-models for the
+# gateway too, which then offers `perception` alone when only the models are missing.
+# Ultralytics and its weights are AGPL-3.0, so this is opt-in: no other extra includes it,
+# `all` neither.
 yolo = [
+    "dimos[perception]",
     "ultralytics>=8.3.70",
     "lap>=0.5.12",  # the Ultralytics trackers
     "clip-anytorch>=2.6",  # clip.tokenize for YOLO-E text prompts
