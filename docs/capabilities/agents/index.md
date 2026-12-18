@@ -65,7 +65,7 @@ Every agent subclasses `BaseAgent[Input, Output]` and answers `infer(x: Input) -
 ```python skip
 from dimos.agents.agent import Agent
 
-Agent.input_type, Agent.output_type            # (HumanMessage, AIMessage)
+Agent.input_type, Agent.output_type  # (HumanMessage, AIMessage)
 Agent.accepts(HumanMessage("walk to the door"))  # True
 app.get_module("Agent").infer(HumanMessage("what do you see?")).text
 ```
@@ -81,6 +81,7 @@ class RobotQuery:
     odom: Odometry
     command: str
 
+
 class RobotAgent(BaseAgent[RobotQuery, str]):
     @rpc
     def infer(self, x: RobotQuery) -> str: ...
@@ -95,6 +96,7 @@ To expose a Python method as an MCP tool, decorate it with `@skill` and include 
 ```python
 from dimos.agents.annotation import skill
 from dimos.core.module import Module
+
 
 class MySkillContainer(Module):
     @skill
