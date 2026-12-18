@@ -167,8 +167,9 @@ def test_every_start_is_given_the_slowest_placed_hosts_limit(mocker: MockerFixtu
     with _deploy(rpc, blueprint, (_host("a"), slow, unplaced)):
         pass
 
-    # The elected board answers only once every board is ready.
+    # The elected board answers its start only once every board is ready; a stop keeps the Host's own limit.
     assert timeouts["hosts/a/start"] == timeouts["hosts/b/start"] == 600.0
+    assert timeouts["hosts/a/stop"] == deploy.DEFAULT_RPC_TIMEOUT
 
 
 def test_a_start_answered_with_starting_is_followed_until_it_is_running(
@@ -271,8 +272,12 @@ def test_a_later_hosts_failed_start_ends_the_wait_on_an_earlier_one_still_starti
 
     rpc.call_sync.side_effect = call_sync
 
-    with (
-        pytest.raises(RuntimeError, match="on_system_modules_ready failed"),
-        _deploy(rpc, blueprint, (_host("a"), _host("b"))),
-    ):
-        pass
+    try:
+        with (
+            pytest.raises(RuntimeError, match="on_system_modules_ready failed"),
+            _deploy(rpc, blueprint, (_host("a"), _host("b"))),
+        ):
+            pass
+    finally:
+        # Lets a's start go even if the stop never came, so no worker is left waiting.
+        a_stopped.set()
