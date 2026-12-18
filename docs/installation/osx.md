@@ -8,7 +8,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 Python 3.14 needs Drake 1.47 or newer, which only ships Apple Silicon wheels for macOS 15; that sets the minimum. Older macOS releases are not supported or validated.
 
-The installer sets up Homebrew dependencies, uv, Python, and dimOS. Choose **library** for the published package or **dev** for a source checkout. Follow the printed activation command when it finishes.
+The installer sets up Homebrew dependencies, uv, Python, and dimOS. Choose **dev** for a source checkout, or **library** for dimOS 0.0.16.post1 from PyPI. See [choose a mode](/docs/installation/index.md#choose-a-mode). Follow the printed activation command when it finishes.
 
 Package and hardware support can differ from Linux. Check the [system requirements](/docs/requirements.md) before choosing a robot.
 
@@ -16,7 +16,7 @@ See [installer options](/docs/installation/index.md).
 
 ## First run without a robot
 
-Choose the `unitree` extra during installation. After activating your environment, run the Go2 navigation stack on recorded data:
+A checkout has what this needs. In library mode, choose the `unitree` extra. After activating your environment, run the Go2 navigation stack on recorded data:
 
 ```sh skip
 dimos --replay run unitree-go2
@@ -24,7 +24,7 @@ dimos --replay run unitree-go2
 
 You do not need a robot, GPU or ROS 2 installation. See [Run your first replay](/docs/quickstart.md#run-your-first-replay) for what to expect.
 
-To run the same stack on a simulated Go2 in MuJoCo, use `dimos --simulation run unitree-go2` with the `sim` extra. See [Simulation](/docs/quickstart.md#simulation-mujoco).
+To run the same stack on a simulated Go2 in MuJoCo, use `dimos --simulation run unitree-go2`. Library mode needs the `sim` extra for it. See [Simulation](/docs/quickstart.md#simulation-mujoco).
 
 ## Transport note for macOS
 
@@ -55,6 +55,7 @@ Use the newest Python that the latest release supports ("Requires: Python" on [P
 mkdir dimos-app && cd dimos-app
 uv venv --python 3.12
 source .venv/bin/activate
+# dimOS 0.0.16.post1, the last release that was one package
 uv pip install --torch-backend cpu 'dimos[base,unitree,sim,drone]'
 uv run dimos --help
 ```

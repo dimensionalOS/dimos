@@ -14,7 +14,7 @@ If you use a coding agent such as Claude Code or OpenClaw, point it at the repos
 
 ## Install dimOS
 
-The installer script walks you through the whole setup interactively. It installs the system packages dimOS needs (such as git-lfs and portaudio), installs the [uv](https://docs.astral.sh/uv/) Python package manager if you don't have it, creates a virtual environment, and installs dimOS into it with the extras you choose.
+The installer script walks you through the whole setup interactively. It installs the system packages dimOS needs (such as git-lfs and portaudio), installs the [uv](https://docs.astral.sh/uv/) Python package manager if you don't have it, creates a virtual environment, and installs dimOS into it.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
@@ -24,7 +24,7 @@ If you prefer to read the script before running it, it lives at [scripts/install
 
 When the installer finishes, follow its activation command and continue to [Run your first replay](#run-your-first-replay). Python is installed automatically if needed.
 
-See [installation](/docs/installation/index.md) for library/developer modes, platform support, and extras.
+See [installation](/docs/installation/index.md) for library and developer modes and platform support. [What to install](/docs/installation/packages.md) says what the AppImage, a checkout and the `dimos-*` packages each give you.
 
 ## Run your first replay
 
@@ -64,7 +64,7 @@ This prints information about one recorded camera frame. Change `color_image` to
 
 ### Simulation (MuJoCo)
 
-The installer's default extras include `sim`. To try the Go2 in MuJoCo:
+A checkout includes the simulation. So does library mode with the installer's default extras. To try the Go2 in MuJoCo:
 
 ```bash
 dimos --simulation run unitree-go2
@@ -117,12 +117,13 @@ Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`.
 
 ### Cockpit in the browser
 
-Add `--local-relay` to view the replay in your browser. This needs the `web` extra.
+Add `--local-relay` to view the replay in your browser.
 
 ```bash
-uv pip install 'dimos[base,unitree,web]'
 dimos --replay run unitree-go2 --local-relay
 ```
+
+A checkout has what this needs. dimOS 0.0.16.post1 needs its `web` extra: `uv pip install 'dimos[base,unitree,web]'`.
 
 The page opens at `http://127.0.0.1:7780/`. The [web guide](/packages/dimos-web/docs/web/index.md) covers the cockpit, the web SDK for pages of your own, and hosting a relay so a robot can be reached from anywhere.
 
@@ -136,9 +137,11 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/packages/dimos-web/
 | `dimos --replay run drone-basic` | Drone video and telemetry replay (requires `dimos[drone]`) |
 | `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed (requires `dimos[drone]`) |
 | `dimos run demo-camera` | Webcam demo, no robot needed |
-| `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun (needs the `oak` extra) |
-| `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 (needs the `manipulation` extra) |
+| `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun |
+| `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agent using a local LLM (needs Ollama running via `ollama serve`) |
+
+A checkout runs all of these. dimOS 0.0.16.post1 needs its `oak` extra for the OAK-D and its `manipulation` extra for the xArm7.
 
 To learn how blueprints are composed, or to write your own, see the [blueprints guide](/packages/dimos-core/docs/usage/blueprints.md).
 

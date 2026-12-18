@@ -166,6 +166,8 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 > See [`scripts/install.sh --help`](scripts/install.sh) for non-interactive and advanced options.
 
+The whole system is a checkout or the AppImage. The libraries are the `dimos-*` packages. [What to install](docs/installation/packages.md) says which one you need.
+
 See [installer options](docs/installation/index.md), or platform notes:
 
 - <img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable"> [Ubuntu 22.04 / 24.04 / 26.04](docs/installation/ubuntu.md)
@@ -191,7 +193,6 @@ dimos --replay run unitree-go2
 ```
 
 ```bash
-# The installer's default extras include simulation support.
 # Run Go2 mapping and navigation in MuJoCo without ROS
 dimos --simulation run unitree-go2
 ```
@@ -212,15 +213,15 @@ dimos run unitree-go2
 | `dimos --replay run unitree-go2` | Quadruped navigation replay — SLAM, costmap, A* planning |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped agentic + MCP server in simulation |
 | `dimos --simulation run unitree-g1` | G1 in MuJoCo on `main` ([choose the blueprint for your version](docs/quickstart.md#simulation-mujoco)) |
-| `dimos --replay run drone-basic` | Drone video + telemetry replay (requires `dimos[drone]` extra) |
-| `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay, requires `dimos[drone]` extra) |
+| `dimos --replay run drone-basic` | Drone video + telemetry replay |
+| `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay) |
 | `dimos run demo-camera` | Webcam demo — no hardware needed |
-| `dimos run keyboard-teleop-xarm7` | Keyboard teleop with mock xArm7 (requires `dimos[manipulation]` extra) |
+| `dimos run keyboard-teleop-xarm7` | Keyboard teleop with mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agentic with local LLM (requires [Ollama](https://ollama.com) + `ollama serve`) |
 
 To search recorded frames by text and see where the camera was, follow the [Go2 recording search example](packages/dimos-core/docs/capabilities/memory/index.md).
 
-Drone replay needs the `drone` extra even without hardware. If it is missing, run `uv pip install 'dimos[drone]'` in your active environment.
+A checkout runs all of these. dimOS 0.0.16.post1 from PyPI needs its `drone` extra for the drone replays and its `manipulation` extra for the xArm7. See [what to install](docs/installation/packages.md).
 
 > Full blueprint docs: [Blueprints](packages/dimos-core/docs/usage/blueprints.md)
 

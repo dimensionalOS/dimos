@@ -268,6 +268,10 @@ with name_missing_package("an SVG of a PointCloud2"):
 MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping
 ```
 
+In a checkout the command in the message is `uv sync --package dimos-mapping --inexact`.
+A plain `uv sync` installs every package, so a package is missing there only after a sync
+of one package.
+
 Import the sibling before a library that comes with it, such as torch with `dimos-models`.
 Otherwise the missing library fails first, and the error does not name the package. At the
 top of a file, `# isort: split` between the two keeps ruff from sorting them.

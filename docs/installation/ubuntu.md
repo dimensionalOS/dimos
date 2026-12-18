@@ -8,7 +8,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 Choose system packages for the CI-tested path. The installer sets up apt dependencies, uv, Python, and dimOS, then verifies the CLI and native libraries.
 
-Choose **library** for the published package or **dev** for a source checkout. For example:
+Choose **dev** for a source checkout, or **library** for dimOS 0.0.16.post1 from PyPI. See [choose a mode](/docs/installation/index.md#choose-a-mode). For example:
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --mode dev --no-nix --project-dir ./dimos
@@ -27,7 +27,7 @@ See [installer options](/docs/installation/index.md).
 Until a fixed wheel ships, install from a developer checkout that includes the [headless Unitree fix](https://github.com/dimensionalOS/dimos/pull/5358). If your clone predates the fix, `git fetch origin pull/5358/head` followed by `git switch --detach FETCH_HEAD` selects the PR revision. Run the installer from the checkout root.
 
 ```sh skip
-bash scripts/install.sh --mode dev --project-dir . --no-nix --extras base,unitree
+bash scripts/install.sh --mode dev --project-dir . --no-nix
 ```
 
 ## Manual installation
@@ -51,6 +51,7 @@ Use the newest Python that the latest release supports ("Requires: Python" on [P
 mkdir dimos-app && cd dimos-app
 uv venv --python 3.12
 source .venv/bin/activate
+# dimOS 0.0.16.post1, the last release that was one package
 uv pip install --torch-backend cpu 'dimos[base,unitree,sim,drone]'
 uv run dimos --help
 ```
