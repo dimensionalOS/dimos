@@ -222,6 +222,7 @@ class ManipulationModule(Module):
     """Primitive manipulation RPCs; agent skills live in a separate adapter."""
 
     config: ManipulationModuleConfig
+    cpu_request = 0.25
     _control_coordinator: ControlCoordinator
     _box_filter: PointCloudBoxFilterSpec | None = None
     _riding: RidingBoxFilterSpec | None = None

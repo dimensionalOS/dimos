@@ -39,6 +39,7 @@ class StartRelay(Module):
     RETRY_PERIOD_S = 1.0
 
     config: StartRelayConfig
+    cpu_request = 0.05
 
     tf: In[TFMessage]
 

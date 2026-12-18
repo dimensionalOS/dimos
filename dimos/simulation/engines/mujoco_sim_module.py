@@ -328,6 +328,7 @@ class MujocoSimModule(
     """
 
     config: MujocoSimModuleConfig
+    cpu_request = 0.25
     color_image: Out[Image]
     depth_image: Out[Image]
     pointcloud: Out[PointCloud2]

@@ -377,6 +377,7 @@ class McpServerConfig(ModuleConfig):
 
 class McpServer(Module):
     config: McpServerConfig
+    cpu_request = 0.05
     _uvicorn_server: uvicorn.Server | None = None
     _serve_future: concurrent.futures.Future[None] | None = None
     _socket: socket.socket | None = None

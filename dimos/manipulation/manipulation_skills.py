@@ -42,6 +42,8 @@ def _status(result: PlanResult | ExecutionResult | CommandResult) -> str:
 class ManipulationSkills(Module):
     """Legacy LLM tools kept separate from the primitive RPC module."""
 
+    cpu_request = 0.05
+
     manipulation: ManipulationSpec
 
     @staticmethod

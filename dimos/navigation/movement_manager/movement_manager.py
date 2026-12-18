@@ -54,6 +54,7 @@ class MovementManager(Module):
     """Combine tele_cmd_vel (keyboard controls) and nav_cmd_vel in a sane way, output cmd_vel"""
 
     config: MovementManagerConfig
+    cpu_request = 0.05
 
     clicked_point: In[PointStamped]
     nav_cmd_vel: In[Twist]
