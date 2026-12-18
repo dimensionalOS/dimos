@@ -330,7 +330,11 @@ def _remove_write_permission(tree: Path) -> None:
     for directory, _, filenames in os.walk(tree):
         for path in (Path(directory), *(Path(directory, filename) for filename in filenames)):
             if not path.is_symlink():
-                path.chmod(path.stat().st_mode & ~0o222)
+                _remove_write_permission_of(path)
+
+
+def _remove_write_permission_of(path: Path) -> None:
+    path.chmod(path.stat().st_mode & ~0o222)
 
 
 def _remove_tree(tree: Path) -> None:
@@ -426,10 +430,10 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(staging, filter="data")
         _remove_write_permission(staging)
-        # macOS refuses to rename a directory that holds a directory unless it is writable, so it loses write permission once in place.
-        staging.chmod(0o755)
+        # macOS renames a directory only while it is writable, so the top one loses its write permission once in place.
+        staging.chmod(staging.stat().st_mode | 0o200)
         staging.rename(store / reference_hash)
-        (store / reference_hash).chmod(0o555)
+        _remove_write_permission_of(store / reference_hash)
     finally:
         archive.unlink(missing_ok=True)
         _remove_tree(staging)
