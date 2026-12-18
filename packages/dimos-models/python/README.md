@@ -3,8 +3,8 @@
 The models of [DimOS](https://github.com/dimensionalOS/dimos), the agentic operating system
 for generalist robotics. Vision language models (Moondream, Florence-2, Qwen and OpenAI,
 local or hosted), image and text embeddings (CLIP, SigLIP, DINO), segmentation (EdgeTAM),
-object detectors (D-FINE, Grounding DINO, OmDet, OWLv2), and a semantic search over what a
-robot recorded. They run on PyTorch and Transformers.
+object detectors (D-FINE, Grounding DINO, OmDet, OWLv2), and `SemanticSearch`, which finds
+what a camera saw from a description in words. They run on PyTorch and Transformers.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
 needs `dimos-core`. A module of another package that needs a model names this package when
