@@ -58,6 +58,7 @@ IMPORT_ALIASES: dict[str, tuple[str, ...]] = {
     "serial": ("pyserial",),
     "usb": ("pyusb",),
     "OpenGL": ("pyopengl",),
+    "scservo_sdk": ("ftservo-python-sdk",),
 }
 
 
@@ -436,39 +437,74 @@ def applies(requirement: Requirement, environment: dict[str, str], extra: str = 
         return True
 
 
+# the package of a workspace checkout whose extras go by their bare names, as the extras of dimos did before the
+# packages were split; an extra of another package is named with it: dimos-unitree[dds]
+APPLICATION = "app"
+
+
+def extra_name(package: str, extra: str) -> str:
+    return extra if package in (APPLICATION, "dimos") else f"{package}[{extra}]"
+
+
+def split_extra(name: str) -> tuple[str | None, str]:
+    """The package and the extra of a name: (None, "cuda") for cuda, ("dimos-unitree", "dds") for dimos-unitree[dds]."""
+    package, bracket, extra = name.partition("[")
+    return (package, extra.rstrip("]")) if bracket else (None, name)
+
+
+def workspace_extras(dimos_dir: Path) -> dict[str, list[str]]:
+    """The extras of every package of a workspace checkout, from the pyproject.toml files of its members."""
+    members = store.read_toml(dimos_dir / "pyproject.toml")["tool"]["uv"]["workspace"].get(
+        "members", []
+    )
+    found: dict[str, list[str]] = {}
+    for file in sorted(
+        file for member in members for file in dimos_dir.glob(member + "/pyproject.toml")
+    ):
+        project = store.read_toml(file).get("project", {})
+        for extra, requirements in project.get("optional-dependencies", {}).items():
+            found[extra_name(project.get("name", ""), extra)] = list(requirements)
+    # the application's first, as they are the ones a checkout is documented with
+    return dict(sorted(found.items(), key=lambda item: split_extra(item[0])[0] is not None))
+
+
 def declared(dimos_dir: Path, probe: dict[str, Any]) -> dict[str, list[str]]:
+    """Each extra's requirements by its name: from the checkout's files, else from what is installed (the probe)."""
     try:
         project = tomllib.loads((dimos_dir / "pyproject.toml").read_text())["project"]
         if not isinstance(project, dict):
             raise ValueError("pyproject.toml: project must be a table")
         if project.get("name") == "dimos":
             return {
-                extra_name: list(requirements)
-                for extra_name, requirements in project.get("optional-dependencies", {}).items()
+                name: list(requirements)
+                for name, requirements in project.get("optional-dependencies", {}).items()
             }
+        if store.is_workspace(dimos_dir):
+            return workspace_extras(dimos_dir)
     except (OSError, KeyError, tomllib.TOMLDecodeError):
         pass
     environment = probe.get("environment", {})
-    parsed = []
-    for text in probe.get("dimos_requires", []):
-        try:
-            parsed.append((text, Requirement(text)))
-        except InvalidRequirement:
-            continue
-    return {
-        extra: [
-            text
-            for text, requirement in parsed
-            if requirement.marker is not None
-            and applies(requirement, environment, extra)
-            and not applies(requirement, environment)
-        ]
-        for extra in probe.get("dimos_extras", [])
-    }
+    found: dict[str, list[str]] = {}
+    for package, distribution in probe.get("dimos", {}).items():
+        parsed = []
+        for text in distribution["requires"]:
+            try:
+                parsed.append((text, Requirement(text)))
+            except InvalidRequirement:
+                continue
+        for extra in distribution["extras"]:
+            found[extra_name(package, extra)] = [
+                text
+                for text, requirement in parsed
+                if requirement.marker is not None
+                and applies(requirement, environment, extra)
+                and not applies(requirement, environment)
+            ]
+    return found
 
 
 def parse_extras(extras: dict[str, list[str]]) -> dict[str, tuple[list[Requirement], list[str]]]:
-    """Each extra's requirements, and the other extras it includes through `dimos[...]`."""
+    """Each extra's requirements, and the other extras it includes through `dimos[...]` or `dimos-models[...]`."""
     parsed: dict[str, tuple[list[Requirement], list[str]]] = {}
     for name, texts in extras.items():
         requirements, includes = [], []
@@ -477,8 +513,10 @@ def parse_extras(extras: dict[str, list[str]]) -> dict[str, tuple[list[Requireme
                 requirement = Requirement(text)
             except InvalidRequirement:
                 continue
-            if canonicalize_name(requirement.name) == "dimos":
-                includes += sorted(requirement.extras)
+            package = canonicalize_name(requirement.name)
+            included = sorted(extra_name(package, extra) for extra in requirement.extras)
+            if package == "dimos" or (included and all(extra in extras for extra in included)):
+                includes += included
             else:
                 requirements.append(requirement)
         parsed[name] = (requirements, includes)
@@ -532,32 +570,55 @@ def read_lock(dimos_dir: Path) -> dict[str, Any] | None:
         return None
 
 
-def lock_closures(dimos_dir: Path) -> dict[str, set[str]]:
+def lock_closures(dimos_dir: Path, extras: list[str]) -> dict[str, set[str]]:
+    """What uv.lock installs for a plain sync of the checkout (under ""), and for each of `extras`."""
     lock = read_lock(dimos_dir) or {}
     by_name: dict[str, Any] = {
         canonicalize_name(package["name"]): package for package in lock.get("package", [])
     }
-    dimos = by_name.get("dimos")
-    if dimos is None:
+    # the root project: dimos itself (editable), or the workspace that requires the application (virtual)
+    root = next(
+        (
+            name
+            for name, package in by_name.items()
+            if package.get("source") in ({"editable": "."}, {"virtual": "."})
+        ),
+        None,
+    )
+    if root is None:
         return {}
-    closures = {}
-    every = {"": dimos.get("dependencies", []), **dimos.get("optional-dependencies", {})}
-    for extra, dependencies in every.items():
-        seen: set[str] = set()
-        stack = list(dependencies)
+    application = root if root == "dimos" else APPLICATION
+
+    def closure(package: str, extra: str) -> set[str]:
+        seen: set[tuple[str, str]] = set()
+        stack = [(package, extra)]
         while stack:
-            name = canonicalize_name(stack.pop()["name"])
-            if name in seen or name == "dimos" or name not in by_name:
+            part = stack.pop()
+            name, of = part
+            if part in seen or name not in by_name:
                 continue
-            seen.add(name)
-            stack += by_name[name].get("dependencies", [])
-        closures[extra] = seen
+            seen.add(part)
+            dependencies = (
+                by_name[name].get("optional-dependencies", {}).get(of, [])
+                if of
+                else by_name[name].get("dependencies", [])
+            )
+            for dependency in dependencies:
+                needed = canonicalize_name(dependency["name"])
+                # an extra of a dependency brings that package's extra too: dimos-models[yolo]
+                stack += [(needed, ""), *((needed, inner) for inner in dependency.get("extra", []))]
+        return {name for name, _ in seen} - {package}
+
+    closures = {"": closure(root, "")}
+    for name in extras:
+        package, extra = split_extra(name)
+        closures[name] = closure(package or application, extra)
     return closures
 
 
 def providing_extras(dimos_dir: Path) -> Callable[[str | None], list[str]]:
     extras = parse_extras(declared(dimos_dir, {}))
-    closures = lock_closures(dimos_dir)
+    closures = lock_closures(dimos_dir, list(extras))
     direct = {
         extra_name: {canonicalize_name(requirement.name) for requirement in requirements}
         for extra_name, (requirements, _) in extras.items()
@@ -610,14 +671,27 @@ def find_uv() -> str | None:
 
 
 def install_command(dimos_dir: Path, extras: list[str], uv: str) -> list[str]:
+    chosen = [split_extra(extra) for extra in extras]
     if is_checkout(dimos_dir):
-        flags = [arg for extra in extras for arg in ("--extra", extra)]
+        packages = (
+            dict.fromkeys(package or APPLICATION for package, _ in chosen)
+            if store.is_workspace(dimos_dir)
+            else ()
+        )
+        # uv gives an extra to each of the packages that has one of that name
+        flags = [arg for package in packages for arg in ("--package", package)] + [
+            arg
+            for extra in dict.fromkeys(extra for _, extra in chosen)
+            for arg in ("--extra", extra)
+        ]
         return [uv, "sync", "--locked", "--inexact", "--no-progress", *flags]
     version = store.checkout_version(dimos_dir)[1]
-    spec = f"dimos[{','.join(extras)}]" + (f"=={version}" if version else "")
+    own = [extra for package, extra in chosen if package is None]
+    specs = [f"dimos[{','.join(own)}]" + (f"=={version}" if version else "")] if own else []
+    specs += [extra for extra in extras if split_extra(extra)[0] is not None]
     python = ["--python", store.python_for(dimos_dir)]
     torch = ["--torch-backend", "cu128" if "cuda" in extras else "cpu"]
-    return [uv, "pip", "install", "--no-progress", *python, *torch, spec]
+    return [uv, "pip", "install", "--no-progress", *python, *torch, *specs]
 
 
 @dataclass

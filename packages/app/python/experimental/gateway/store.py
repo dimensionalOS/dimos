@@ -105,22 +105,45 @@ _versions: dict[Path, tuple[Any, tuple[bool, str | None]]] = {}
 _git_ids: dict[Path, tuple[Any, tuple[str | None, str | None]]] = {}
 
 
+# a checkout holds its packages in packages/ since they were split: the root project is a workspace without code,
+# and core has the version; before that the root project was dimos itself
+CORE_PROJECT = Path("packages", "dimos-core", "python", "pyproject.toml")
+
+
+def read_toml(path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def is_workspace(dimos_dir: Path) -> bool:
+    """Whether the checkout holds dimos as packages (False for one whose root project is dimos, and for no checkout)."""
+    root = read_toml(dimos_dir / "pyproject.toml")
+    project, core = root.get("project"), read_toml(dimos_dir / CORE_PROJECT).get("project")
+    return (
+        isinstance(project, dict)
+        and project.get("name") != "dimos"
+        and "workspace" in root.get("tool", {}).get("uv", {})
+        and isinstance(core, dict)
+        and core.get("name") == "dimos-core"
+    )
+
+
 def checkout_version(dimos_dir: Path) -> tuple[bool, str | None]:
-    pyproject = dimos_dir / "pyproject.toml"
-    key = _stat_key(pyproject)
+    key = _stat_key(dimos_dir / "pyproject.toml", dimos_dir / CORE_PROJECT)
     cached = _versions.get(dimos_dir)
     if cached is None or cached[0] != key:
-        cached = (key, _read_version(pyproject))
+        cached = (key, _read_version(dimos_dir))
         _versions[dimos_dir] = cached
     return cached[1]
 
 
-def _read_version(pyproject: Path) -> tuple[bool, str | None]:
-    try:
-        project = tomllib.loads(pyproject.read_text()).get("project", {})
-    except (OSError, tomllib.TOMLDecodeError):
-        return False, None
-    if not isinstance(project, dict) or project.get("name") != "dimos":
+def _read_version(dimos_dir: Path) -> tuple[bool, str | None]:
+    project = read_toml(dimos_dir / "pyproject.toml").get("project", {})
+    if is_workspace(dimos_dir):
+        project = read_toml(dimos_dir / CORE_PROJECT)["project"]
+    elif not isinstance(project, dict) or project.get("name") != "dimos":
         return False, None
     version = project.get("version")
     return True, str(version) if version else None

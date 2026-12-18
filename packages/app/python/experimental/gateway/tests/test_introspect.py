@@ -17,6 +17,7 @@ import base64
 from io import StringIO
 import json
 from pathlib import Path
+import subprocess
 import sys
 from typing import Any, Literal
 
@@ -236,6 +237,24 @@ def test_a_blueprints_source_is_found_without_importing_its_missing_dependencies
     for name, line in (("unitree-go2", 7), ("go2-connection", 4)):
         found = asyncio.run(run_child(tmp_path, ["source", name], python=sys.executable))
         assert found == {"name": name, "file": "dimos/robot/go2/blueprints.py", "line": line}
+
+
+def test_the_child_gets_the_gateways_helpers_and_nothing_else_of_its_checkout(
+    tmp_path: Path,
+) -> None:
+    # dimos.cloud is in the folder that holds this gateway. Without the installed packages (-S),
+    # only that folder on the path would make it importable.
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import importlib.util\n"
+        "from experimental.gateway import constants\n"
+        "print(importlib.util.find_spec('dimos') is None)\n"
+    )
+    python, *run = introspect.foreign_command(sys.executable)
+    done = subprocess.run(
+        [python, "-S", *run[:-1], str(script)], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert done.stdout.strip() == "True", done.stderr
 
 
 class SceneConfig(ModuleConfig):
