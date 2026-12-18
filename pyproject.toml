@@ -105,6 +105,7 @@ dependencies = [
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "dimos-hardware==0.1.0",
+    "dimos-imitation==0.1.0",
     "dimos-manipulation==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-navigation==0.1.0",
@@ -192,12 +193,9 @@ visualization = [
     "rerun-sdk", # what the robots and their tools draw in the viewer
 ]
 
+# dimos-imitation brings the dataset writers. The LeRobot one runs in its own environment.
 learning = [
-    # dimos.imitation.dataprep dataset writers (lazy-imported per format)
-    "mcap>=1.2",  # read native collection artifacts directly
-    "pyarrow",  # LeRobot v3.0 data/episodes parquet
-    "pandas",   # LeRobot v3.0 tasks.parquet (task-indexed)
-    "h5py",     # HDF5 writer
+    "pandas", # a recorded session of the M20 (simulation/m20_policy_sim/replay.py)
 ]
 
 perception = [
@@ -533,6 +531,7 @@ dimos-astar = { workspace = true, editable = false }
 dimos-control = { workspace = true }
 dimos-core = { workspace = true }
 dimos-hardware = { workspace = true }
+dimos-imitation = { workspace = true }
 dimos-manipulation = { workspace = true }
 dimos-mapping = { workspace = true }
 dimos-navigation = { workspace = true }
@@ -710,6 +709,7 @@ mypy_path = [
     "packages/dimos-control/python",
     "packages/dimos-core/python",
     "packages/dimos-hardware/python",
+    "packages/dimos-imitation/python",
     "packages/dimos-manipulation/python",
     "packages/dimos-mapping/python",
     "packages/dimos-navigation/python",
@@ -768,8 +768,6 @@ module = [
     "pycuda.*",
     "pydrake",
     "pydrake.*",
-    "pyarrow",
-    "pyarrow.*",
     "pyorbbecsdk",
     "pyorbbecsdk.*",
     "pyzed",
@@ -829,10 +827,6 @@ follow_imports_for_stubs = true
 
 [[tool.mypy.overrides]]
 module = ["transformers", "transformers.*"]
-follow_imports = "skip"
-
-[[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
 follow_imports = "skip"
 
 [tool.pytest.ini_options]

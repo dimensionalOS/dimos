@@ -58,7 +58,7 @@ The panel discovers episode and rollout controls in a stack launched with
 an active episode must first be saved or discarded. `dimos stop` also shuts down
 the runtime.
 
-See [Imitation learning](/docs/capabilities/manipulation/imitation-learning.md)
+See [Imitation learning](/packages/dimos-imitation/docs/capabilities/manipulation/imitation-learning.md)
 for tutorials, task guides, and compatibility limits.
 
 ### `dimos run`
