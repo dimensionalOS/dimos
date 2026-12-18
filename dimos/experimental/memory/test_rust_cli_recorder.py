@@ -24,7 +24,9 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.module import Module
 from dimos.core.run_registry import RunEntry
+from dimos.core.stream import Out
 from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import (
     RecorderConfig,
@@ -32,6 +34,7 @@ from dimos.experimental.memory.rust_cli_recorder import (
     RecorderStartError,
     RunZenoh,
     check_mcap_recording,
+    recorded_stream_names,
     recorder_state,
     run_recorders,
     save_run_zenoh,
@@ -229,6 +232,19 @@ def test_mcap_is_recorded_only_over_zenoh() -> None:
     check_mcap_recording(GlobalConfig(record="mcap", transport="zenoh"))
     with pytest.raises(ValueError, match="records zenoh, not lcm"):
         check_mcap_recording(GlobalConfig(record="mcap", transport="lcm"))
+
+
+class _Odometry:
+    pass
+
+
+class _Odom(Module):
+    odom: Out[_Odometry]
+
+
+def test_a_namespaced_stream_is_named_as_the_recorder_names_it() -> None:
+    blueprint = _Odom.blueprint().namespace("robot0")
+    assert recorded_stream_names(blueprint) == {"robot0_odom"}
 
 
 def test_prepare_reuses_the_built_recorder(

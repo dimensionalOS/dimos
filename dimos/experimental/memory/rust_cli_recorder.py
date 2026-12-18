@@ -197,7 +197,7 @@ def recorded_stream_names(blueprint: Blueprint, g: GlobalConfig = global_config)
             pinned = pinned.build()
         if pinned is None:
             if sum(1 for other, _ in streams if other == name) == 1:
-                names.add(name)
+                names.add(stream_name(name))
         elif type(pinned) in (LCMTransport, ZenohTransport, pLCMTransport, pZenohTransport):
             topic: str = pinned.topic if isinstance(pinned.topic, str) else pinned.topic.topic
             prefix = next((p for p in (zenoh_prefix(g), "dimos/") if topic.startswith(p)), "")
@@ -307,7 +307,10 @@ def start_recorder(
         process.kill()
         process.wait()
         raise
-    recorder.entry_file.write_text(json.dumps(asdict(recorder)))
+    # Written beside it and renamed, so a reader of the run's entries never sees half of one.
+    partial = recorder.entry_file.with_suffix(".tmp")
+    partial.write_text(json.dumps(asdict(recorder)))
+    partial.replace(recorder.entry_file)
     threading.Thread(
         target=_watch, args=(process, recorder), daemon=True, name="rust-recorder"
     ).start()
