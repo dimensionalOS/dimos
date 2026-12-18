@@ -24,5 +24,10 @@ with its extra `pgo`, `dimos-perception` and `dimos-simulation`.
   `unitree-go2-agentic`. The error names the one that is missing.
 - The SDK for WebRTC requires `pyaudio`, which pip compiles on Linux. It needs the PortAudio
   headers: `sudo apt-get install portaudio19-dev`.
+- The SDK also asks for `opencv-python`, which installs the same `cv2` folder as the
+  `opencv-contrib-python` of `dimos-core`. When pip adds `dimos-unitree` to an environment
+  that has dimos already, the plain build lands on top, and the contrib modules are gone,
+  such as the CSRT tracker of the drone. Put them back with
+  `pip install --force-reinstall --no-deps 'opencv-contrib-python>=4.8,<5'`.
 
 See the [documentation](https://docs.dimensional.org/) to get started.
