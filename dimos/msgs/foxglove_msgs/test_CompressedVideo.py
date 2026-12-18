@@ -65,9 +65,11 @@ ENCODERS = {
         "libx265",
         {"preset": "ultrafast", "tune": "zerolatency", "x265-params": "log-level=error"},
     ),
+    # libaom, not SVT-AV1: SVT-AV1 before 4.3.0 can kill the process with SIGTRAP on macOS when
+    # the encoder is freed (upstream issue #2251); see VIDEO_ENCODERS in dimos/cloud/test_preview.py
     "av1": (
-        "libsvtav1",
-        {"preset": "8", "crf": "10", "svtav1-params": "pred-struct=1:lookahead=0:scd=0"},
+        "libaom-av1",
+        {"usage": "realtime", "cpu-used": "8", "lag-in-frames": "0", "crf": "10"},
     ),
     "vp8": ("libvpx", {"deadline": "realtime", "lag-in-frames": "0"}),
     "vp9": ("libvpx-vp9", {"deadline": "realtime", "lag-in-frames": "0"}),
