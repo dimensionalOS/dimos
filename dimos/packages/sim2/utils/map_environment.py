@@ -77,7 +77,7 @@ def to_world(poses: np.ndarray, points, body_frame: bool) -> np.ndarray:
     return np.concatenate(out)
 
 
-def occupancy(world: np.ndarray, voxel: float, min_hits: int):
+def occupancy(world: np.ndarray, voxel: np.ndarray, min_hits: int):
     keys = np.floor(world / voxel).astype(np.int64)
     origin = keys.min(axis=0)
     keys -= origin
@@ -119,15 +119,15 @@ def greedy_boxes(grid: np.ndarray) -> list[tuple[int, int, int, int, int, int]]:
 
 
 def ground_under(
-    grid: np.ndarray, origin: np.ndarray, voxel: float, x: float, y: float, below: float
+    grid: np.ndarray, origin: np.ndarray, voxel: np.ndarray, x: float, y: float, below: float
 ) -> float:
     """The top of the highest occupied voxel at (x, y) under height ``below`` (the floor a person stands on)."""
-    i, j = math.floor(x / voxel) - origin[0], math.floor(y / voxel) - origin[1]
-    top = math.floor(below / voxel) - origin[2]
+    i, j = math.floor(x / voxel[0]) - origin[0], math.floor(y / voxel[1]) - origin[1]
+    top = math.floor(below / voxel[2]) - origin[2]
     for k in range(min(top, grid.shape[2] - 1), -1, -1):
         if 0 <= i < grid.shape[0] and 0 <= j < grid.shape[1] and grid[i, j, k]:
-            return (k + 1 + origin[2]) * voxel
-    return (origin[2]) * voxel
+            return float((k + 1 + origin[2]) * voxel[2])
+    return float(origin[2] * voxel[2])
 
 
 def height_color(z: float, low: float, high: float) -> tuple[float, float, float]:
@@ -175,6 +175,8 @@ def main() -> None:
     parser.add_argument("--odometry", default="lio_odometry")
     parser.add_argument("--lidar", default="lio_lidar")
     parser.add_argument("--voxel", type=float, default=0.2)
+    # Finer in height, so a slope is steps a legged robot's planner climbs (Go2: 0.16 m), not walls.
+    parser.add_argument("--voxel-height", type=float, default=0.05)
     parser.add_argument("--min-hits", type=int, default=5)
     parser.add_argument("--pedestrians", type=int, default=4)
     parser.add_argument("--route-length", type=float, default=10.0)
@@ -221,12 +223,13 @@ def main() -> None:
     poses[:, 1:4] -= shift
     path_xy = poses[:, 1:3]
     print(f"{len(world):,} points")
-    grid, origin = occupancy(world, args.voxel, args.min_hits)
+    size = np.array([args.voxel, args.voxel, args.voxel_height])
+    grid, origin = occupancy(world, size, args.min_hits)
     boxes = greedy_boxes(grid)
     print(f"{int(grid.sum()):,} voxels -> {len(boxes):,} boxes")
 
-    v = args.voxel
-    low, high = origin[2] * v, (origin[2] + grid.shape[2]) * v
+    v = size
+    low, high = origin[2] * v[2], (origin[2] + grid.shape[2]) * v[2]
     cubes = []
     for n, (i0, j0, k0, i1, j1, k1) in enumerate(boxes):
         x0, y0, z0 = (np.array([i0, j0, k0]) + origin) * v
@@ -257,7 +260,7 @@ def main() -> None:
 
     def spawn_at(name: str, index: int, size: float, height: float) -> tuple[float, float, float]:
         x, y, z = poses[index, 1:4]
-        ground = ground_under(grid, origin, v, x, y, z - args.sensor_height + 2 * v)
+        ground = ground_under(grid, origin, v, x, y, z - args.sensor_height + 2 * args.voxel)
         spawns.append(
             SPAWN.format(name=name, x=x, y=y, z=ground + 0.02, vz=height / 2, vx=size, vh=height)
         )
@@ -280,7 +283,7 @@ def main() -> None:
     usda = f"""#usda 1.0
 (
     defaultPrim = "{name}"
-    doc = "A sim2 environment from a Point-LIO map of {args.db.name}: {len(boxes)} boxes at {v} m voxels"
+    doc = "A sim2 environment from a Point-LIO map of {args.db.name}: {len(boxes)} boxes, voxels {args.voxel} m across and {args.voxel_height} m high"
     kilogramsPerUnit = 1
     metersPerUnit = 1
     upAxis = "Z"
