@@ -319,7 +319,8 @@ The application, `packages/app/`, requires every package. It carries the classif
   files with it. Then `import onnxruntime` fails until the command of the extra runs again,
   or until `uv sync --reinstall-package onnxruntime` puts the CPU build back.
 - Every member has the same version, and a member that requires another pins it exactly, as
-  in `dimos-core==0.1.0`. A test checks both. The root has no version of its own.
+  in `dimos-core==0.1.0`. A test checks both, and
+  [`bin/set-version`](/bin/set-version) writes both. The root has no version of its own.
 - Only the root `pyproject.toml` configures pytest, mypy, ruff and coverage.
 - An optional backend of a package is an extra of it, such as `dimos-core[dds]`. A module
   that does not import without one is listed in `optional_modules.txt` next to the
