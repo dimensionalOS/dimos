@@ -85,8 +85,8 @@ echo "native executables and Python package loaders passed"
 /app/AppRun --help > /dev/null
 /app/AppRun list > /dev/null
 echo "dimos --help and dimos list run"
-# Imports the A* extension.
-/app/AppRun bundle-exec python3 /wheel_smoke.py
+# Runs a search with the A* extension of the installed wheel of dimos-astar.
+/app/AppRun bundle-exec python3 /astar_smoke.py
 # Starts the relay from the installed wheel of dimos-web and fetches the cockpit from it.
 /app/AppRun bundle-exec python3 /web_smoke.py
 
