@@ -19,6 +19,8 @@ from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 
+from dimos import IS_CHECKOUT
+
 # Every package lists its blueprints and modules in a file of this folder, named after it.
 REGISTRY = "dimos.registry"
 
@@ -258,6 +260,17 @@ def missing_package(error: ImportError) -> str | None:
     return package
 
 
+def install_command(package: str) -> str:
+    """The command that installs a dimos package into this environment.
+
+    A plain `uv sync` of a checkout installs every package. Only a sync of one package
+    leaves others out, so the command adds the missing one and keeps the rest as it is.
+    """
+    if IS_CHECKOUT:
+        return f"uv sync --package {package} --inexact"
+    return f"pip install {package}"
+
+
 class MissingPackageError(ModuleNotFoundError):
     """An import failed because a dimos package is not installed."""
 
@@ -267,6 +280,7 @@ def name_missing_package(what: str) -> Iterator[None]:
     """Name the dimos package to install when an import in the block does not find it.
 
     `what` starts the message: "<what> needs dimos-mapping: pip install dimos-mapping".
+    In a checkout the command is the one of `install_command()`.
     Any other failed import passes through unchanged.
     """
     try:
@@ -276,5 +290,5 @@ def name_missing_package(what: str) -> Iterator[None]:
         if package is None:
             raise
         raise MissingPackageError(
-            f"{what} needs {package}: pip install {package}", name=error.name
+            f"{what} needs {package}: {install_command(package)}", name=error.name
         ) from error

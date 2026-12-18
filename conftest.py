@@ -324,9 +324,14 @@ def retry_until():
 
 @pytest.fixture
 def uninstall(monkeypatch):
-    """Hide a package's distribution metadata, registry file and named modules."""
+    """Hide a package's distribution metadata, registry file and named modules.
+
+    The environment then counts as an install from PyPI, which is where a package can be
+    missing: the hint for it is `pip install`.
+    """
 
     def hide(package, *modules):
+        monkeypatch.setattr(packages, "IS_CHECKOUT", False)
         installed_version = packages.installed_version
         monkeypatch.setattr(
             packages,
