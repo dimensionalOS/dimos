@@ -72,6 +72,10 @@ class RecorderConfig(BaseModel):
         default=0,
         description="zstd worker threads; 0 compresses on the writer thread, so the recorder never takes a CPU per core",
     )
+    max_recorded_bytes: int | None = Field(
+        default=None,
+        description="Payload bytes after which the recorder finishes its file; None records until stopped",
+    )
     log_level: str = Field(
         default="info", description="Rust log level of the recorder's log, unless RUST_LOG is set"
     )
@@ -117,6 +121,10 @@ class RunZenoh:
 
 class RecorderStartError(RuntimeError):
     """The recorder did not get as far as recording."""
+
+
+class RecordingNameTakenError(RecorderStartError):
+    """Another recording of the run has the file name."""
 
 
 class RecorderBinaryConfig(NativeModuleConfig):
@@ -250,7 +258,9 @@ def start_recorder(
     executable = prepare_rust_recorder()
     path = recording_path(entry, file_name)
     if path.exists():
-        raise RecorderStartError(f"{path} already exists, and a recording is never overwritten")
+        raise RecordingNameTakenError(
+            f"{path} already exists, and a recording is never overwritten"
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     log = Path(entry.log_dir) / f"recorder-{path.stem}.log"
     recorder = RecorderEntry(pid=0, path=str(path), log=str(log))
@@ -273,7 +283,7 @@ def start_recorder(
         # The log is this recorder's alone, which also makes its name a claim on the file name.
         errors = log.open("xb")
     except FileExistsError as error:
-        raise RecorderStartError(
+        raise RecordingNameTakenError(
             f"{log} is another recorder's log, so {path.name} is taken"
         ) from error
     with errors:

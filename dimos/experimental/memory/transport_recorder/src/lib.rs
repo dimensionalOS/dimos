@@ -26,6 +26,12 @@
 //! - the byte budget, or one message when a single message is larger than it
 //! - one open chunk, `Options::chunk_bytes` plus the message that filled it
 //! - the MCAP index, which grows with the file by an entry per chunk for each channel in it
+//! - a name and counts for each key with a message queued, at most `MAX_KEYS` of them
+//!
+//! # Disk
+//!
+//! With `Options::max_recorded_bytes` set, `record` fails with `Error::Full` once the payloads
+//! queued would pass it, and what was queued before is still written by `finish`.
 //! - whatever the caller's transport buffers before it calls `record`
 
 use std::collections::{BTreeMap, HashMap};
@@ -47,6 +53,9 @@ mod stamp;
 /// The prefix dimos readers expect on a dimos topic.
 const TOPIC_PREFIX: &str = "dimos/";
 
+/// The most keys a file holds: one channel each, and MCAP numbers its channels with a u16.
+pub const MAX_KEYS: usize = u16::MAX as usize + 1;
+
 pub struct Options {
     /// The prefix of the run's keys, `dimos/` or `dimos-domains/<domain>/`.
     pub key_prefix: String,
@@ -58,6 +67,8 @@ pub struct Options {
     pub zstd_level: u32,
     /// zstd worker threads. Zero compresses on the writer thread.
     pub compression_threads: u32,
+    /// The most payload bytes the file takes, or None to record until `finish`.
+    pub max_recorded_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -70,6 +81,8 @@ pub struct Stats {
     pub received_bytes: u64,
     /// Payload bytes written since the recording started.
     pub written_bytes: u64,
+    /// Messages dropped on keys that had none queued before, which `keys` leaves out.
+    pub dropped_on_new_keys: u64,
     pub keys: BTreeMap<String, KeyStats>,
 }
 
@@ -86,6 +99,8 @@ pub enum Error {
     Write(McapError),
     /// The writer thread ended early. `finish` returns why.
     WriterStopped,
+    /// The file has taken `Options::max_recorded_bytes`.
+    Full,
 }
 
 impl fmt::Display for Error {
@@ -101,6 +116,7 @@ impl fmt::Display for Error {
                 }
             }
             Self::WriterStopped => write!(f, "the recording's writer has stopped"),
+            Self::Full => write!(f, "the recording has taken its most bytes"),
         }
     }
 }
@@ -110,7 +126,7 @@ impl std::error::Error for Error {
         match self {
             Self::Create(_, error) => Some(error),
             Self::Write(error) => Some(error),
-            Self::WriterStopped => None,
+            Self::WriterStopped | Self::Full => None,
         }
     }
 }
@@ -124,7 +140,11 @@ struct Key {
 /// What the callers of `record` and the writer thread both touch.
 struct Shared {
     byte_budget: usize,
+    max_recorded_bytes: Option<u64>,
     bytes_in_flight: AtomicUsize,
+    /// Payload bytes queued since the recording started.
+    queued_bytes: AtomicU64,
+    dropped_on_new_keys: AtomicU64,
     newest_written_ns: AtomicU64,
     received_bytes: AtomicU64,
     written_bytes: AtomicU64,
@@ -134,10 +154,18 @@ struct Shared {
 }
 
 impl Shared {
-    fn key(&self, name: &str) -> Arc<Key> {
+    fn known_key(&self, name: &str) -> Option<Arc<Key>> {
+        self.keys.lock().unwrap().get(name).cloned()
+    }
+
+    /// The key called `name`, added when it is new. None when the file has no room for a key.
+    fn key(&self, name: &str) -> Option<Arc<Key>> {
         let mut keys = self.keys.lock().unwrap();
         if let Some(key) = keys.get(name) {
-            return key.clone();
+            return Some(key.clone());
+        }
+        if keys.len() >= MAX_KEYS {
+            return None;
         }
         let key = Arc::new(Key {
             name: name.to_owned(),
@@ -145,7 +173,7 @@ impl Shared {
             dropped: AtomicU64::new(0),
         });
         keys.insert(name.to_owned(), key.clone());
-        key
+        Some(key)
     }
 
     fn stats(&self) -> Stats {
@@ -155,6 +183,7 @@ impl Shared {
             newest_written_ns: self.newest_written_ns.load(Ordering::Relaxed),
             received_bytes: self.received_bytes.load(Ordering::Relaxed),
             written_bytes: self.written_bytes.load(Ordering::Relaxed),
+            dropped_on_new_keys: self.dropped_on_new_keys.load(Ordering::Relaxed),
             keys: keys
                 .values()
                 .map(|key| {
@@ -177,6 +206,30 @@ impl Shared {
                 fits.then_some(in_flight + bytes)
             })
             .is_ok()
+    }
+
+    /// Take a message of `payload_bytes` out of the bytes in flight.
+    fn release(&self, payload_bytes: usize) {
+        self.bytes_in_flight
+            .fetch_sub(held_bytes(payload_bytes), Ordering::Relaxed);
+    }
+
+    /// Count `bytes` as queued, unless that passes `max_recorded_bytes`.
+    fn take(&self, bytes: u64) -> bool {
+        self.queued_bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |queued| {
+                let fits = self
+                    .max_recorded_bytes
+                    .is_none_or(|max| queued + bytes <= max);
+                fits.then_some(queued + bytes)
+            })
+            .is_ok()
+    }
+
+    /// Count a dropped message against its key, or against the new keys when it has none yet.
+    fn dropped(&self, key: Option<&Key>) {
+        let counter = key.map_or(&self.dropped_on_new_keys, |key| &key.dropped);
+        counter.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -232,7 +285,10 @@ impl Recorder {
             .map_err(Error::Write)?;
         let shared = Arc::new(Shared {
             byte_budget: options.byte_budget,
+            max_recorded_bytes: options.max_recorded_bytes,
             bytes_in_flight: AtomicUsize::new(0),
+            queued_bytes: AtomicU64::new(0),
+            dropped_on_new_keys: AtomicU64::new(0),
             newest_written_ns: AtomicU64::new(0),
             received_bytes: AtomicU64::new(0),
             written_bytes: AtomicU64::new(0),
@@ -265,7 +321,9 @@ impl Recorder {
     /// `pieces` gives the payload's bytes in order, in as many pieces as the transport holds
     /// them in. It is asked twice: to measure the message, and to copy it once it has room.
     ///
-    /// False when the message was dropped, because the byte budget had no room for it.
+    /// False when the message was dropped, because the byte budget had no room for it, or the
+    /// file has `MAX_KEYS` keys and it is on another. Only a key with a message queued is kept,
+    /// so keys that only ever have messages dropped take no memory.
     pub fn record<'a, Pieces>(
         &self,
         key: &str,
@@ -279,13 +337,22 @@ impl Recorder {
             return Err(Error::WriterStopped);
         }
         let bytes: usize = pieces().map(<[u8]>::len).sum();
-        let key = self.shared.key(key);
-        self.shared
+        let shared = &self.shared;
+        shared
             .received_bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
-        if !self.shared.admit(held_bytes(bytes)) {
-            key.dropped.fetch_add(1, Ordering::Relaxed);
+        if !shared.admit(held_bytes(bytes)) {
+            shared.dropped(shared.known_key(key).as_deref());
             return Ok(false);
+        }
+        let Some(key) = shared.key(key) else {
+            shared.release(bytes);
+            shared.dropped(None);
+            return Ok(false);
+        };
+        if !shared.take(bytes as u64) {
+            shared.release(bytes);
+            return Err(Error::Full);
         }
         let mut payload = Vec::with_capacity(bytes);
         pieces().for_each(|piece| payload.extend_from_slice(piece));
@@ -371,9 +438,7 @@ fn write_samples(
         shared
             .written_bytes
             .fetch_add(sample.payload.len() as u64, Ordering::Relaxed);
-        shared
-            .bytes_in_flight
-            .fetch_sub(held_bytes(sample.payload.len()), Ordering::Relaxed);
+        shared.release(sample.payload.len());
     }
     Ok(())
 }
@@ -510,6 +575,7 @@ mod tests {
             chunk_bytes: 1024 * 1024,
             zstd_level: 1,
             compression_threads: 0,
+            max_recorded_bytes: None,
         };
         let recorder = Recorder::create(&path, options()).unwrap();
         assert!(matches!(
@@ -619,6 +685,7 @@ mod tests {
             chunk_bytes: 1024 * 1024,
             zstd_level: 1,
             compression_threads: 0,
+            max_recorded_bytes: None,
         };
         // The writer waits for a release before each message.
         let (release, released) = mpsc::channel::<()>();
@@ -667,6 +734,7 @@ mod tests {
             chunk_bytes: 1024 * 1024,
             zstd_level: 1,
             compression_threads: 0,
+            max_recorded_bytes: None,
         };
         // The writer never gets to a message.
         let (release, released) = mpsc::channel::<()>();
@@ -686,6 +754,63 @@ mod tests {
         recorder.finish().unwrap();
     }
 
+    #[test]
+    fn keys_that_only_had_messages_dropped_are_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            key_prefix: "dimos/".into(),
+            byte_budget: held_bytes(10),
+            chunk_bytes: 1024 * 1024,
+            zstd_level: 1,
+            compression_threads: 0,
+            max_recorded_bytes: None,
+        };
+        let (release, released) = mpsc::channel::<()>();
+        let file = File::create(dir.path().join("memory.mcap")).unwrap();
+        let recorder = Recorder::start(file, options, move || {
+            // A dropped sender releases every message after it.
+            released.recv().unwrap_or(());
+        })
+        .unwrap();
+
+        assert!(recorder.record("dimos/odom", whole(&[0; 10]), 1).unwrap());
+        for number in 0..100 {
+            let key = format!("dimos/flood_{number}");
+            assert!(!recorder.record(&key, whole(&[0; 10]), 2).unwrap());
+        }
+        let stats = recorder.stats();
+        assert_eq!(stats.keys.len(), 1);
+        assert_eq!(stats.dropped_on_new_keys, 100);
+
+        drop(release);
+        recorder.finish().unwrap();
+    }
+
+    #[test]
+    fn finishes_taking_messages_at_the_most_recorded_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("memory.mcap");
+        let options = Options {
+            key_prefix: "dimos/".into(),
+            byte_budget: 1024,
+            chunk_bytes: 1024 * 1024,
+            zstd_level: 1,
+            compression_threads: 0,
+            max_recorded_bytes: Some(20),
+        };
+        let recorder = Recorder::create(&path, options).unwrap();
+        assert!(recorder.record("dimos/scan", whole(&[0; 10]), 1).unwrap());
+        assert!(recorder.record("dimos/scan", whole(&[0; 10]), 2).unwrap());
+        let full = recorder.record("dimos/scan", whole(&[0; 1]), 3);
+        assert!(matches!(full, Err(Error::Full)));
+        // What was queued before is still written, and the file is finished.
+        let stats = recorder.finish().unwrap();
+        assert_eq!(stats.written_bytes, 20);
+        let bytes = std::fs::read(&path).unwrap();
+        let summary = mcap::Summary::read(&bytes).unwrap().unwrap();
+        assert_eq!(summary.stats.unwrap().message_count, 2);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn stops_recording_when_the_file_cannot_be_written() {
@@ -695,6 +820,7 @@ mod tests {
             chunk_bytes: 1024 * 1024,
             zstd_level: 1,
             compression_threads: 0,
+            max_recorded_bytes: None,
         };
         let (release, released) = mpsc::channel::<()>();
         // Every write to this device fails as a full disk does.

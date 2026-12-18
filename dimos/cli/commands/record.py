@@ -26,6 +26,8 @@ from dimos.core.global_config import global_config
 from dimos.core.run_registry import RunEntry, get_most_recent, list_runs
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from dimos.experimental.memory.rust_cli_recorder import RecorderEntry
 
 record_app = typer.Typer(help="Record a running DimOS instance")
@@ -78,17 +80,11 @@ def _running(run_id: str) -> RunEntry:
     return entry
 
 
-def _new_file_name(entry: RunEntry) -> str:
-    """A file name the run has not used: its start time, with a number when that is taken."""
-    from dimos.experimental.memory.rust_cli_recorder import recording_path
-
+def _file_names() -> Iterator[str]:
+    """The names a new recording tries in turn: the start time, then numbered after it."""
     stamp = time.strftime("%H%M%S")
     numbered = (f"memory-{stamp}-{number}.mcap" for number in count(2))
-    return next(
-        name
-        for name in chain([f"memory-{stamp}.mcap"], numbered)
-        if not recording_path(entry, name).exists()
-    )
+    return chain([f"memory-{stamp}.mcap"], numbered)
 
 
 @record_app.command()
@@ -99,14 +95,23 @@ def start(
     ),
 ) -> None:
     """Start recording a running instance to a new MCAP file."""
-    from dimos.experimental.memory.rust_cli_recorder import RecorderStartError, start_recorder
+    from dimos.experimental.memory.rust_cli_recorder import (
+        RecorderStartError,
+        RecordingNameTakenError,
+        start_recorder,
+    )
 
     entry = _running(run_id)
-    try:
-        recorder = start_recorder(entry, file_name=_new_file_name(entry), topics=topics)
-    except (RecorderStartError, OSError) as error:
-        typer.echo(f"Error: {error}", err=True)
-        raise typer.Exit(1) from error
+    # start_recorder claims a name atomically, so a start racing this one makes it try the next.
+    for file_name in _file_names():
+        try:
+            recorder = start_recorder(entry, file_name=file_name, topics=topics)
+            break
+        except RecordingNameTakenError:
+            continue
+        except (RecorderStartError, OSError) as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(1) from error
     typer.echo(f"Recording {entry.run_id} to {recorder.path}")
     typer.echo("  Stop:      dimos record stop")
 

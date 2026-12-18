@@ -55,6 +55,8 @@ struct Config {
     chunk_bytes: u64,
     zstd_level: u32,
     compression_threads: u32,
+    /// The most payload bytes the file takes before the recorder finishes it. None records until stopped.
+    max_recorded_bytes: Option<u64>,
     /// How often it checks whether the watched process is still there.
     watch_period_s: f64,
     /// How often it logs its health.
@@ -74,7 +76,7 @@ type Recording = Arc<RwLock<Option<Recorder>>>;
 struct Selection {
     key_prefix: String,
     topics: Topics,
-    /// The keys recorded so far, so each is logged once.
+    /// The keys recorded so far, so each is logged once. Only keys the recorder kept are added.
     seen: RwLock<HashSet<String>>,
 }
 
@@ -147,6 +149,7 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         chunk_bytes: config.chunk_bytes,
         zstd_level: config.zstd_level,
         compression_threads: config.compression_threads,
+        max_recorded_bytes: config.max_recorded_bytes,
     };
     let drop_warning_period = Duration::from_secs_f64(config.drop_warning_period_s);
     let _lock = hold_lock(&config.lock)?;
@@ -154,7 +157,7 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         &config.output,
         options,
     )?)));
-    let writer_failed = Arc::new(Notify::new());
+    let stopped_taking = Arc::new(Notify::new());
     // Before the ready line, which says that a signal now finishes the file.
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut sigint = signal(SignalKind::interrupt())?;
@@ -162,12 +165,13 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
     let session = open_session(&config.session).await?;
     let key_expr = format!("{}**", config.key_prefix);
     let subscriber = {
-        let (recording, writer_failed) = (Arc::clone(&recording), Arc::clone(&writer_failed));
+        let (recording, stopped_taking) = (Arc::clone(&recording), Arc::clone(&stopped_taking));
         session
             .declare_subscriber(&key_expr)
             .callback(move |sample| {
-                if !record(&recording, &sample, &selection, drop_warning_period) {
-                    writer_failed.notify_one();
+                if let Err(error) = record(&recording, &sample, &selection, drop_warning_period) {
+                    warn_throttled!(drop_warning_period, %error, "the recorder takes no more messages");
+                    stopped_taking.notify_one();
                 }
             })
             .await?
@@ -188,7 +192,7 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         _ = sigterm.recv() => "SIGTERM",
         _ = sigint.recv() => "SIGINT",
         () = exited(config.watch_pid, Duration::from_secs_f64(config.watch_period_s)) => "the watched process exited",
-        () = writer_failed.notified() => "the writer stopped",
+        () = stopped_taking.notified() => "the writer stopped or the file took its most bytes",
     };
     write_state(&config.state, "finishing")?;
     info!(reason, "finishing the recording");
@@ -209,7 +213,8 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
     let stats = recorder.finish()?;
     info!(
         written = stats.keys.values().map(|key| key.written).sum::<u64>(),
-        dropped = stats.keys.values().map(|key| key.dropped).sum::<u64>(),
+        dropped =
+            stats.keys.values().map(|key| key.dropped).sum::<u64>() + stats.dropped_on_new_keys,
         file_mb = megabytes(file_bytes(&config.output)),
         "transport recorder finished"
     );
@@ -238,42 +243,38 @@ fn write_state(path: &Path, state: &str) -> io::Result<()> {
     fs::rename(&written, path)
 }
 
-/// Hand one sample to the recorder. False when the recorder's writer has stopped.
+/// Hand one sample to the recorder. An error when the recorder takes no more messages.
 fn record(
     recording: &Recording,
     sample: &Sample,
     selection: &Selection,
     drop_warning_period: Duration,
-) -> bool {
+) -> Result<(), dimos_transport_recorder::Error> {
     if sample.kind() != SampleKind::Put {
-        return true;
+        return Ok(());
     }
     let key = sample.key_expr().as_str();
     if !selection.selects(key) {
-        return true;
+        return Ok(());
     }
     let recording = recording.read().unwrap();
     let Some(recorder) = recording.as_ref() else {
-        return true;
+        return Ok(());
     };
     // A large message arrives in pieces, and joining them is a copy the recorder makes only when it keeps the message.
-    let recorded = match recorder.record(key, || sample.payload().slices(), now_ns()) {
-        Ok(true) => true,
-        Ok(false) => {
-            warn_throttled!(
-                drop_warning_period,
-                key,
-                "dropped a message: the byte budget is full"
-            );
-            true
+    if recorder.record(key, || sample.payload().slices(), now_ns())? {
+        // Logged once the message is with the recorder, so a key in the log is a key in the file.
+        if selection.is_new(key) {
+            info!(key, "recording a key");
         }
-        Err(_) => false,
-    };
-    // Logged once the message is with the recorder, so a key in the log is a key in the file.
-    if selection.is_new(key) {
-        info!(key, "recording a key");
+    } else {
+        warn_throttled!(
+            drop_warning_period,
+            key,
+            "dropped a message: the byte budget or the file's keys are full"
+        );
     }
-    recorded
+    Ok(())
 }
 
 fn now_ns() -> u64 {
@@ -350,7 +351,7 @@ async fn report_health(recording: Recording, output: PathBuf, period: Duration) 
         };
         let seconds = last_at.elapsed().as_secs_f64();
         last_at = Instant::now();
-        let (mut written, mut dropped) = (0, 0);
+        let (mut written, mut dropped) = (0, stats.dropped_on_new_keys - last.dropped_on_new_keys);
         for (key, counts) in &stats.keys {
             let before = last.keys.get(key).copied().unwrap_or_default();
             let (key_written, key_dropped) = (

@@ -36,3 +36,5 @@ zenoh = ["dep:dimos-module", "dep:libc", "dep:mimalloc", "dep:serde", "dep:serde
 # Encodes real messages for the stamp tests.
 dimos-module = { workspace = true }
 tempfile = { workspace = true }
+# Reads cargo metadata in the dependency test.
+serde_json = { workspace = true }

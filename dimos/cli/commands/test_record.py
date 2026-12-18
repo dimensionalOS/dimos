@@ -84,7 +84,10 @@ def test_a_second_start_in_the_same_second_writes_its_own_file(
     def started(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
         path = rust_cli_recorder.recording_path(entry, file_name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
+        try:
+            path.touch(exist_ok=False)
+        except FileExistsError as error:
+            raise rust_cli_recorder.RecordingNameTakenError(file_name) from error
         names.append(file_name)
         return RecorderEntry(pid=7, path=str(path), log="recorder.log")
 

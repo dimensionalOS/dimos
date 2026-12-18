@@ -42,8 +42,8 @@ pub fn __dimos_module_messages(_input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn stamp_offsets(input: TokenStream) -> TokenStream {
     match messages::stamp_offsets::expand(input.into()) {
-        Ok(ts) => ts.into(),
-        Err(e) => e.to_compile_error().into(),
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
     }
 }
 

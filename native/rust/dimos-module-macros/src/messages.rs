@@ -427,16 +427,20 @@ fn lcm_fingerprint(structs: &BTreeMap<String, LcmStruct>, ty: &str) -> u64 {
         ty: &str,
         parents: &mut Vec<&'a str>,
     ) -> u64 {
-        let (name, s) = structs
+        let (name, definition) = structs
             .get_key_value(ty)
             .unwrap_or_else(|| panic!("dimos/messages does not define {ty}"));
         if parents.contains(&name.as_str()) {
             return 0;
         }
         parents.push(name);
-        let mut hash = s.hash;
-        for member in s.members.iter().filter(|m| !is_primitive(&m.ty)) {
-            let member_type = qualified(&member.ty, &s.package);
+        let mut hash = definition.hash;
+        for member in definition
+            .members
+            .iter()
+            .filter(|member| !is_primitive(&member.ty))
+        {
+            let member_type = qualified(&member.ty, &definition.package);
             hash = hash.wrapping_add(nested(structs, &member_type, parents));
         }
         parents.pop();
