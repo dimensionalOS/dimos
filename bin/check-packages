@@ -31,7 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CORE = "dimos-core"
 # The one __init__.py. It joins the dimos/ folders of the installed packages.
 CORE_INIT = "dimos/__init__.py"
-# Test data, which no wheel holds.
+# Test data, which no wheel and no sdist holds.
 FIXTURE_FOLDERS = (
     "dimos/agents/fixtures/",
     "dimos/agents/mcp/fixtures/",
@@ -134,6 +134,10 @@ def sdist_errors(sizes: dict[str, int]) -> list[str]:
     downloads = sorted(path for path in sizes if "node_modules" in path.split("/"))
     if downloads:
         errors.append(f"{len(downloads)} files below node_modules, such as {downloads[0]}")
+    # A path in an sdist starts with the folder of the project, such as dimos_agents-0.1.0/.
+    recordings = sorted(p for p in sizes if p.partition("/")[2].startswith(FIXTURE_FOLDERS))
+    if recordings:
+        errors.append(f"{len(recordings)} files of test data, such as {recordings[0]}")
     megabytes = sum(sizes.values()) / 1e6
     if megabytes > MAX_SDIST_MB:
         errors.append(f"{megabytes:.0f} MB unpacked, more than {MAX_SDIST_MB} MB")
