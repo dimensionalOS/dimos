@@ -35,9 +35,7 @@ import psutil
 
 from dimos.constants import LOG_DIR
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.daemon import run_coordinator
-from dimos.core.global_config import global_config
 from dimos.hosted.config import HostConfig
 from dimos.hosted.coordinator import HostedModuleCoordinator, RunBoards
 from dimos.hosted.fragment import HostFragment
@@ -434,40 +432,15 @@ def _run_fragment(
             overrides=payload.overrides,
             global_overrides={**(payload.global_overrides or {}), **_pins(fragment.run_id, router)},
         )
-        with ExitStack() as cleanup:
-            boards = cleanup.enter_context(
-                _run_boards(fragment.run_id, fragment.host_id, payload.other_host_ids)
-            )
-            served: list[CoordinatorRPC] = []
-            serving = threading.Lock()
-            stopped = threading.Event()
-
-            def stop_served() -> None:
-                with serving:
-                    stopped.set()
-                    for service in served:
-                        service.stop()
-
-            cleanup.callback(stop_served)
-
-            def serve(coordinator: ModuleCoordinator) -> None:
-                # The other boards can become ready after this fragment began stopping.
-                with serving:
-                    if stopped.is_set():
-                        return
-                    service = _serve_run_coordinator(coordinator)
-                    if service is not None:
-                        served.append(service)
+        with _run_boards(fragment.run_id, fragment.host_id, payload.other_host_ids) as boards:
 
             def on_ready(coordinator: ModuleCoordinator) -> None:
                 if boards is not None:
                     boards.mark_ready()
                 if payload.serves_coordinator:
                     # Outside clients reach the run once every board's modules ran their discovery hooks.
-                    if boards is None:
-                        serve(coordinator)
-                    else:
-                        boards.when_all_ready(lambda: serve(coordinator))
+                    assert isinstance(coordinator, HostedModuleCoordinator)
+                    coordinator.serve_run()
                 ready.send((True, None))
 
             run_coordinator(
@@ -494,17 +467,6 @@ def _run_fragment(
         sys.stderr.flush()
         # ponytail: fixed grace for the tee thread to publish the last lines.
         time.sleep(0.3)
-
-
-def _serve_run_coordinator(coordinator: ModuleCoordinator) -> CoordinatorRPC | None:
-    """Answer ``Coordinator`` for the whole run, unless off or another stack owns the name."""
-    if not global_config.serve_coordinator_rpc:
-        return None
-    try:
-        return CoordinatorRPC.serve(coordinator)
-    except RuntimeError as error:
-        logger.warning(f"hosted run: not serving Coordinator: {error}")
-        return None
 
 
 @contextmanager

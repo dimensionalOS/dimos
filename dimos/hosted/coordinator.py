@@ -22,7 +22,9 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import zenoh
 
+from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
+from dimos.core.global_config import global_config
 from dimos.core.rpc_client import RPCClient
 from dimos.hosted.protocol import RUN_READY_KEY, RUN_WIRED_KEY, run_module_rpc_namespace
 from dimos.protocol.service.zenohservice import ZenohConfig, default_session_pool
@@ -47,7 +49,6 @@ class RunBoards:
         self._waiting = set(self.other_host_ids)
         self._all_wired = threading.Event()
         self._on_leave: dict[str, list[Callable[[], None]]] = {}
-        self._config: ZenohConfig | None = None
         # The fragment's session's liveliness, opened by join().
         self._liveliness: zenoh.Liveliness
         # How to take back each token and subscriber this fragment declared.
@@ -56,8 +57,7 @@ class RunBoards:
     def join(self) -> None:
         """Mark this fragment wired, then wait until every other fragment has been."""
         # The fragment's own session: its config is only known once the build applied the run's pins.
-        self._config = ZenohConfig()
-        self._liveliness = default_session_pool.acquire(self._config).liveliness()
+        self._liveliness = default_session_pool.acquire(ZenohConfig()).liveliness()
         liveliness = self._liveliness
         token = liveliness.declare_token(
             RUN_WIRED_KEY.format(run_id=self.run_id, host_id=self.host_id)
@@ -121,10 +121,9 @@ class RunBoards:
         self._undeclare.append(subscriber.undeclare)
 
     def close(self) -> None:
+        # Only this fragment's own handles: the pooled session is shared and closes at exit.
         for undeclare in reversed(self._undeclare):
             undeclare()
-        if self._config is not None:
-            default_session_pool.release(self._config)
 
     def _on_token(self, sample: zenoh.Sample) -> None:
         host = str(sample.key_expr).rsplit("/", 1)[1]
@@ -158,6 +157,31 @@ class HostedModuleCoordinator(ModuleCoordinator):
             cls.__name__, (cls,), {"remote_modules": tuple(remote_modules), "boards": boards}
         )
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._run_ready = threading.Event()
+        self._run_service: CoordinatorRPC | None = None
+
+    def serve_run(self) -> None:
+        """Answer ``Coordinator`` for the whole run once every other board is ready, unless shut down first."""
+        boards = type(self).boards
+        if boards is not None:
+            boards.when_all_ready(self._run_ready.set)
+            self._run_ready.wait()
+        if not self._shutdown_event.is_set():
+            self._run_service = _serve_run_coordinator(self)
+
+    def shutdown(self, *, requesting_module: str | None = None) -> None:
+        super().shutdown(requesting_module=requesting_module)
+        self._run_ready.set()
+
+    def stop(self) -> None:
+        # Outside clients lose the run's Coordinator before its workers stop.
+        if self._run_service is not None:
+            self._run_service.stop()
+            self._run_service = None
+        super().stop()
+
     def start(self) -> None:
         super().start()
         self._joined = False
@@ -179,7 +203,8 @@ class HostedModuleCoordinator(ModuleCoordinator):
         self._remote_streams: dict[str, list[StreamDescriptor]] = {}
 
     def list_modules(self) -> list[ModuleDescriptor]:
-        return [*super().list_modules(), *self.remote_modules]
+        live = [module for module in self.remote_modules if self._on_live_board(module.rpc_name)]
+        return [*super().list_modules(), *live]
 
     def list_streams(self) -> list[StreamDescriptor]:
         boards = type(self).boards
@@ -195,11 +220,24 @@ class HostedModuleCoordinator(ModuleCoordinator):
                 self._joined = True
             self._refresh_remote_streams(boards)
         local = list(self._deployed_modules.values())
-        modules = [*local, *self._remote_modules]
+        live = [
+            module for module in self._remote_modules if self._on_live_board(module.remote_name)
+        ]
+        modules = [*local, *live]
         for hook in ("on_system_modules", "on_system_modules_ready"):
             for module in local:
                 if hook in getattr(module, "rpcs", ()):
                     getattr(module, hook)(modules)
+
+    def _on_live_board(self, rpc_name: str) -> bool:
+        """Whether the module at ``rpc_name`` is on a board still in the run."""
+        boards = type(self).boards
+        if boards is None:
+            return False
+        return any(
+            rpc_name.startswith(run_module_rpc_namespace(boards.run_id, host) + "/")
+            for host in boards.present()
+        )
 
     def _refresh_remote_streams(self, boards: RunBoards) -> None:
         present = boards.present()
@@ -214,6 +252,17 @@ class HostedModuleCoordinator(ModuleCoordinator):
         for (_module, host), found in zip(joined, fetched, strict=True):
             streams.setdefault(host, []).extend(found)
         self._remote_streams = streams
+
+
+def _serve_run_coordinator(coordinator: ModuleCoordinator) -> CoordinatorRPC | None:
+    """Answer ``Coordinator`` for the whole run, unless off or another stack owns the name."""
+    if not global_config.serve_coordinator_rpc:
+        return None
+    try:
+        return CoordinatorRPC.serve(coordinator)
+    except RuntimeError as error:
+        logger.warning(f"hosted run: not serving Coordinator: {error}")
+        return None
 
 
 def _streams_until_gone(boards: RunBoards, module: RPCClient, host: str) -> list[StreamDescriptor]:
