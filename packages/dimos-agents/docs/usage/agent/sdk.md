@@ -5,10 +5,10 @@ socket, as [Agent gateway](/packages/dimos-agents/docs/usage/agent/gateway.md) s
 redialing with backoff under one terminal identity, a connection state to show, an `ended` signal for the end of the
 client, one mapping from every failure to a `Refusal`, a safe retry for deduplicated actions, waits on cells, and live
 stream frames. The `dimos agent` commands and the terminal are built on it. The entry is `connect` in
-[main.ts](/packages/dimos-agents/python/dimos/agents/sdk/main.ts). Everything except [node.ts](/packages/dimos-agents/python/dimos/agents/sdk/node.ts), [relay.ts](/packages/dimos-agents/python/dimos/agents/sdk/relay.ts), and [streams/](/dimos/agents/sdk/streams/) runs in a browser too.
+[main.ts](/packages/dimos-agents/python/dimos/agents/sdk/main.ts). Everything except [node.ts](/packages/dimos-agents/python/dimos/agents/sdk/node.ts), [relay.ts](/packages/dimos-agents/python/dimos/agents/sdk/relay.ts), and [streams/](/packages/dimos-agents/python/dimos/agents/sdk/streams/) runs in a browser too.
 
-Source: [dimos/agents/sdk/](/dimos/agents/sdk/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs sdk/demo_example.ts`.
+Source: [dimos/agents/sdk/](/packages/dimos-agents/python/dimos/agents/sdk/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs sdk/demo_example.ts`.
 Remove the temporary file with `rm sdk/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 

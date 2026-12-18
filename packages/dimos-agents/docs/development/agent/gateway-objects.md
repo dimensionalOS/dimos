@@ -1,6 +1,6 @@
 # Chord objects the gateway serves
 
-`dimos/agents/gateway/server/objects/` holds every Chord object a client can hold: the gateway's shared state, one conversation, the gateway
+`packages/dimos-agents/python/dimos/agents/gateway/server/objects/` holds every Chord object a client can hold: the gateway's shared state, one conversation, the gateway
 process and the inventory. `GatewayServer.serve` in [host.ts](/packages/dimos-agents/python/dimos/agents/gateway/server/host.ts) calls each `serve…` function in its `OBJECTS`
 list once, on the gateway's one Chord host. Each function registers a factory with `host.serve`. The four served
 objects implement contracts from [shared/protocol](/packages/dimos-agents/docs/development/agent/protocol.md), and store.ts and room.ts declare
@@ -8,8 +8,8 @@ local types of their own. The factories read the harness and the gateway's
 stores through `ObjectDeps` and turn catalog actions into methods with `bind`. [base.ts](/packages/dimos-agents/python/dimos/agents/gateway/server/objects/base.ts) defines `ServeObject`,
 the type every file here implements.
 
-Source: [dimos/agents/gateway/server/objects/](/dimos/agents/gateway/server/objects/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs gateway/server/objects/demo_example.ts`.
+Source: [dimos/agents/gateway/server/objects/](/packages/dimos-agents/python/dimos/agents/gateway/server/objects/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs gateway/server/objects/demo_example.ts`.
 Remove the temporary file with `rm gateway/server/objects/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 

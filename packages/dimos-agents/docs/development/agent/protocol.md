@@ -7,8 +7,8 @@ read the records, and the harness builds the records. You come here to add an ac
 exact shape of what a client sends and receives. Start at a `contract.ts`, such as
 [gateway/contract.ts](/packages/dimos-agents/python/dimos/agents/shared/protocol/gateway/contract.ts), and at [actions/catalog.ts](/packages/dimos-agents/python/dimos/agents/shared/protocol/actions/catalog.ts).
 
-Source: [dimos/agents/shared/protocol/](/dimos/agents/shared/protocol/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs shared/protocol/demo_example.ts`.
+Source: [dimos/agents/shared/protocol/](/packages/dimos-agents/python/dimos/agents/shared/protocol/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs shared/protocol/demo_example.ts`.
 Remove the temporary file with `rm shared/protocol/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 

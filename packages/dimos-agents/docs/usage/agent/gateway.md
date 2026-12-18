@@ -6,8 +6,8 @@ terminal closes and while dimOS restarts. A client connects to its Unix socket a
 state, one conversation, the process itself, and the inventory. This guide is what you need to write a client. The
 entry for running the gateway is `runGateway` in [main.ts](/packages/dimos-agents/python/dimos/agents/gateway/main.ts).
 
-Source: [dimos/agents/gateway/](/dimos/agents/gateway/). TypeScript examples use `#dimos/agents/...` package subpaths.
-Save temporary example files there and run them from `dimos/agents` with `node --import=./test/web-sdk.mjs gateway/demo_example.ts`.
+Source: [dimos/agents/gateway/](/packages/dimos-agents/python/dimos/agents/gateway/). TypeScript examples use `#dimos/agents/...` package subpaths.
+Save temporary example files there and run them from `packages/dimos-agents/python/dimos/agents` with `node --import=./test/web-sdk.mjs gateway/demo_example.ts`.
 Remove the temporary file with `rm gateway/demo_example.ts` before running `npm run typecheck` or `npm test`.
 Those checks treat saved examples as package code and may reject their imports.
 
@@ -178,6 +178,6 @@ user service runs that command on a robot. It exits 1 when serving fails or the 
 `gateway.log`, so the service restarts it. `dimos agent`, `run` and `conversations` spawn it detached when nothing
 answers the socket. `agentPaths(env)` in [config/paths.ts](/packages/dimos-agents/python/dimos/agents/gateway/config/paths.ts) gives the socket path and every other file
 the gateway owns. `buildInfo()` in [config/build.ts](/packages/dimos-agents/python/dimos/agents/gateway/config/build.ts) is the build a client compares against. The rest
-of this folder is the daemon's own machinery: the socket server and the retry cache in [server/](/dimos/agents/gateway/server/), who a
-connection is and the model logins in [auth/](/dimos/agents/gateway/auth/), and the objects clients hold in
+of this folder is the daemon's own machinery: the socket server and the retry cache in [server/](/packages/dimos-agents/python/dimos/agents/gateway/server/), who a
+connection is and the model logins in [auth/](/packages/dimos-agents/python/dimos/agents/gateway/auth/), and the objects clients hold in
 [server/objects/](/packages/dimos-agents/docs/development/agent/gateway-objects.md).
