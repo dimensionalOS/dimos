@@ -17,7 +17,7 @@ sudo ip route add 10.21.31.0/24 via 10.21.41.1
    revision):
 
    ```bash
-   bash dimos/robot/deeprobotics/m20/onboard/install_dimos_host.sh gos aos nos
+   bash packages/dimos-robots/python/dimos/robot/deeprobotics/m20/onboard/install_dimos_host.sh gos aos nos
    ```
 
 ## Run
@@ -38,5 +38,5 @@ joint_damping) and `gait_cmd`. It refuses the bus while rl_deploy runs (a vendor
 (`allow_gains`) until an operator turns them on, so out of the box it runs the state machine without moving anything.
 It also serves the joint state and batteries, with the charge-enable request while docked.
 
-Offline: `controller/rust` has the MuJoCo backend and its tests (`cargo test`), and the dry-run shadow beside
-rl_deploy (`controller/deploy/shadow`, a dev tool, not in the blueprint).
+Offline: the crate `dimos-m20-controller` has the MuJoCo backend and its tests (`cargo test`), and the dry-run
+shadow beside rl_deploy (`controller/deploy/shadow`, a dev tool, not in the blueprint).

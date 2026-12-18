@@ -31,7 +31,7 @@ else:  # Python 3.10: pyproject's tomli
     import tomli as tomllib
 
 CONFIG_PATH = (
-    DIMOS_PROJECT_ROOT / "dimos/robot/deeprobotics/m20/controller/rust/m20_controller.toml"
+    DIMOS_PROJECT_ROOT / "packages/dimos-robots/crates/dimos-m20-controller/m20_controller.toml"
 )
 # where m20tool setup unpacks the policies on the robot; off it, extract_policies.py's default
 BOARD_POLICY_DIR = Path("/var/opt/robot/data/m20_policies")

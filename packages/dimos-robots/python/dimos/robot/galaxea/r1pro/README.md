@@ -11,7 +11,7 @@ every R1 Pro.
 
 `galaxea-dimos` is Galaxea's own ROS 2 driver with local bug fixes applied; it
 is not part of dimos. `R1ProConnection` boots it, when it is not running, with
-[`vendor_setup.sh`](/dimos/robot/galaxea/r1pro/vendor_setup.sh): the standalone stack
+[`vendor_setup.sh`](/packages/dimos-robots/python/dimos/robot/galaxea/r1pro/vendor_setup.sh): the standalone stack
 (no `moca_adapter`, chassis gatekeeper on-robot) without the vendor head camera,
 wrist camera and Livox drivers. HDAS brings up CAN FD itself, so `~/canfd.sh` is not
 needed. Pick a vendor profile instead with

@@ -41,7 +41,7 @@ impl Drop for Server {
 
 fn repo_root() -> PathBuf {
     common::crate_dir()
-        .join("../../../../../..")
+        .join("../../../..")
         .canonicalize()
         .unwrap()
 }

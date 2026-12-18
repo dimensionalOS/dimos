@@ -13,7 +13,7 @@ path = "src/lib.rs"
 name = "r1pro_head_depth"
 path = "src/bin/r1pro_head_depth.rs"
 [dependencies]
-dimos-depth2depth-cloud = { path = "../../../../../../packages/dimos-perception/crates/dimos-depth2depth-cloud" }
+dimos-depth2depth-cloud = { path = "../../../dimos-perception/crates/dimos-depth2depth-cloud" }
 dimos-module = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 serde = { workspace = true, features = ["derive"] }

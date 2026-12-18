@@ -95,7 +95,8 @@ mod tests {
     use super::*;
 
     fn m20() -> Option<Links> {
-        let usda = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/m20.usda");
+        let usda = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../python/dimos/robot/deeprobotics/m20/assets/m20.usda");
         Some(Links::from_usd(&std::fs::read_to_string(usda).ok()?).unwrap())
     }
 

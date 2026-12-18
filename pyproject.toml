@@ -47,10 +47,7 @@ exclude = [
     "**/*.css",
     "**/*.js",
     "**/*.svg",
-    # workflow files (not every Cargo.toml / pyproject.toml)
-    "robot/**/blueprints/**/*.toml",
     "**/*.pyi",
-    "robot/galaxea/r1pro/vendor_setup.sh",
 ]
 
 "experimental.gateway" = ["annotations.yaml", "assets/**/*"]
@@ -111,6 +108,7 @@ dependencies = [
     "dimos-navigation==0.1.0",
     "dimos-orchestration==0.1.0",
     "dimos-perception==0.1.0",
+    "dimos-robots==0.1.0",
     "dimos-simulation==0.1.0",
     "dimos-teleop==0.1.0",
     "dimos-unitree==0.1.0",
@@ -124,23 +122,19 @@ dependencies = [
     # Core
     "numpy",
     "scipy",
-    "pin", # Pinocchio IK library
     "reactivex",
     "pydantic",
     "packaging",
     "pyyaml", # config.yaml (experimental/gateway/shared_config.py)
     "requests",
-    "filelock",
     "annotation-protocol>=1.4.0",
     "lazy_loader",
     "typing_extensions",
-    "tomli; python_version < '3.11'", # tomllib fallback (simulation/m20_policy_sim/config.py)
-    "GitPython",
+    "tomli; python_version < '3.11'", # tomllib fallback (experimental/gateway/discovery.py)
+    "mujoco", # a test of the evals builds a scene (evals/test_benchmark_scene_smoke.py)
     # Core Msgs
     "opencv-contrib-python",
     "Pillow",
-    "open3d-unofficial-arm; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
-    "open3d; platform_system != 'Linux' or platform_machine != 'aarch64' or python_version >= '3.13'",
     # CLI
     "pydantic-settings",
     "textual",
@@ -179,7 +173,6 @@ Changelog = "https://github.com/dimensionalOS/dimos/releases"
 [project.optional-dependencies]
 misc = [
     "ipykernel",
-    "portal",
 ]
 
 spot = [
@@ -192,11 +185,6 @@ spot = [
 visualization = [
     "dimos-visualization==0.1.0",
     "rerun-sdk", # what the robots and their tools draw in the viewer
-]
-
-# dimos-imitation brings the dataset writers. The LeRobot one runs in its own environment.
-learning = [
-    "pandas", # a recorded session of the M20 (simulation/m20_policy_sim/replay.py)
 ]
 
 # The models, which run on PyTorch, and the spatial memory
@@ -230,12 +218,6 @@ cpu = [
 cuda = [
     "onnxruntime-gpu>=1.21; platform_machine == 'x86_64'",  # >=1.21 for onnxruntime.preload_dlls()
     "warp-lang", # MeshModule's marching cubes (dimos-mapping[mesh])
-]
-
-sim = [
-    # dimos-simulation brings MuJoCo, and dimos-teleop pygame. The robots import both.
-    "mujoco",
-    "pygame-ce",
 ]
 
 # NOTE: jetson-jp6-cuda126 extra is disabled due to 404 errors from wheel URLs
@@ -284,7 +266,7 @@ scene = [
 ]
 
 all = [
-    "dimos[apriltag,base,cpu,cuda,misc,oak,scene,sim,webrtc]",
+    "dimos[apriltag,base,cpu,cuda,misc,oak,scene,webrtc]",
 ]
 
 [dependency-groups]
@@ -346,7 +328,7 @@ tests = [
 
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
-    "dimos[apriltag,cpu,learning]",
+    "dimos[apriltag,cpu]",
     # DDS tests. Not on Linux arm64 or Python 3.14: no wheels there, so it needs CycloneDDS
     # built from source (packages/dimos-core/docs/usage/transports/dds.md).
     "cyclonedds>=11.1.0; python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
@@ -394,7 +376,7 @@ lint = [
 # GPU, ROS-dependent integration tests, simulation).
 tests-self-hosted = [
     {include-group = "tests"},
-    "dimos[base,misc,sim,yolo]",
+    "dimos[base,misc,yolo]",
     "dim-odom>=0.4.1",
     # Needed for ROS Lyrical's generated message modules
     "empy>=4",
@@ -464,6 +446,7 @@ dimos-models = { workspace = true }
 dimos-navigation = { workspace = true }
 dimos-orchestration = { workspace = true }
 dimos-perception = { workspace = true }
+dimos-robots = { workspace = true }
 dimos-simulation = { workspace = true }
 dimos-teleop = { workspace = true }
 dimos-unitree = { workspace = true }
@@ -639,6 +622,7 @@ mypy_path = [
     "packages/dimos-navigation/python",
     "packages/dimos-orchestration/python",
     "packages/dimos-perception/python",
+    "packages/dimos-robots/python",
     "packages/dimos-simulation/python",
     "packages/dimos-teleop/python",
     "packages/dimos-unitree/python",
@@ -801,7 +785,7 @@ ignore = [
     "Cargo.lock",
     "*/Cargo.lock",
     # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
-    "dimos/robot/*/*/assets/*.usda",
+    "packages/dimos-robots/python/dimos/robot/*/*/assets/*.usda",
     "packages/dimos-manipulation/python/dimos/manipulation/manipulation_module.py",
     "packages/dimos-manipulation/python/dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",

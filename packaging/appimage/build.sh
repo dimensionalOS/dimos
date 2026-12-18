@@ -34,7 +34,7 @@ readonly ARCH
 case "$ARCH" in
   x86_64)
     readonly TARGET_NAME="x86_64"
-    readonly EXTRAS="all learning"
+    readonly EXTRAS="all"
     readonly TARGET_UBUNTU=26.04
     readonly MAX_IMAGE_MB=6500
     readonly LDCONFIG_TAG="x86-64"
@@ -51,7 +51,7 @@ case "$ARCH" in
     # The image only runs on a Thor with JetPack 7.2, so the file is named after it.
     readonly TARGET_NAME="thor"
     # The all extra includes scene, whose usd-core dependency has no ARM wheel.
-    readonly EXTRAS="apriltag base cuda cpu misc sim webrtc learning"
+    readonly EXTRAS="apriltag base cuda cpu misc webrtc"
     readonly TARGET_UBUNTU=24.04
     readonly MAX_IMAGE_MB=2700
     readonly LDCONFIG_TAG="AArch64"

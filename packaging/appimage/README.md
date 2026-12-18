@@ -112,12 +112,12 @@ A robot description that is not in the image is cloned into `~/.cache/dimos` on 
 use. That needs git and network.
 
 Not in the image: DimSim, Ultralytics (YOLO, YOLOE and FastSAM, which are AGPL-3.0),
-recordings, the `dds` extra, the SDK of Unitree for DDS, the `dimos agent` Node harness and the
-isolated Python modules under `native/python`.
+recordings, the `dds` extra, the SDK of Unitree for DDS, the `dimos agent` Node harness
+and the isolated Python modules under `native/python`.
 
 Both images ship the same data, models and robot descriptions. On x86_64 the
-build installs the `all` and `learning` extras. The ARM build omits the `scene`
-extra because USD has no ARM wheel. Drake-based manipulation planning is also
+build installs the `all` extra. The ARM build omits the `scene` extra because USD
+has no ARM wheel. Drake-based manipulation planning is also
 unavailable. On ARM the lock takes torch from the PyTorch CPU index and Open3D
 from its official aarch64 wheel. Numba uses OpenMP on ARM.
 

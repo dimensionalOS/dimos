@@ -8,7 +8,7 @@ Conflicts=rl_deploy.service
 User=user
 SupplementaryGroups=dialout video
 Environment=HOME=/home/user
-ExecStart=/var/opt/robot/data/dimos_host/dimos/robot/deeprobotics/m20/controller/rust/result/bin/m20_controller_module
+ExecStart=/var/opt/robot/data/dimos_host/packages/dimos-robots/crates/dimos-m20-controller/result/bin/m20_controller_module
 StandardInput=file:/var/opt/robot/data/m20_controller/launch.json
 # the motor bus (raw eth1), the 1 kHz loop's SCHED_FIFO and pinning ([realtime] in m20_controller.toml)
 AmbientCapabilities=CAP_NET_RAW CAP_SYS_NICE

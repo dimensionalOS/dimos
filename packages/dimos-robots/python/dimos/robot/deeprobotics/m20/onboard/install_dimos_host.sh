@@ -34,7 +34,7 @@ stage() {
     # LFS assets stay pointers: dimos fetches the data it needs on first use.
     GIT_LFS_SKIP_SMUDGE=1 git -c advice.detachedHead=false checkout -q --force --detach FETCH_HEAD
     # The robot's meshes are the exception: the controller serves them to viewers as-is, and a pointer would not render.
-    meshes=dimos/robot/deeprobotics/m20/assets/meshes
+    meshes=packages/dimos-robots/python/dimos/robot/deeprobotics/m20/assets/meshes
     git -C "$src" lfs pull --include="$meshes/*"
     if grep -rlq '^version https://git-lfs' "$src/$meshes"; then
         echo "the M20 meshes in $src/$meshes are still LFS pointers; run 'git lfs pull' there" >&2
@@ -46,8 +46,9 @@ stage() {
     git -C "$src" diff HEAD --binary > "$dest/.gos_uncommitted.patch"
     [ ! -s "$dest/.gos_uncommitted.patch" ] || git apply "$dest/.gos_uncommitted.patch"
     rm -f "$dest/.gos_uncommitted.patch"
-    # The base install is all `dimos host` and native-module launching need; no extras, no dev groups.
-    UV_CACHE_DIR="$dest/.uv-cache" nice -n 15 "$HOME/.local/bin/uv" sync --frozen --no-dev --no-default-groups --link-mode=copy
+    # dimos-robots and what it requires is all `dimos host` and native-module launching need; no extras, no dev
+    # groups. The whole workspace would also bring the SDK of Unitree, whose pyaudio has to be compiled.
+    UV_CACHE_DIR="$dest/.uv-cache" nice -n 15 "$HOME/.local/bin/uv" sync --frozen --package dimos-robots --no-dev --no-default-groups --link-mode=copy
     rm -rf "$dest/.uv-cache"
     echo "staged revision: $(cd "$dest" && .venv/bin/python -c 'from dimos.hosted.machine import code_revision; print(code_revision())')"
 }

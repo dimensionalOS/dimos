@@ -268,6 +268,17 @@ def test_modules_of():
     assert check_packages.modules_of(files) == {"dimos", "dimos.core.module"}
 
 
+def test_lfs_pointers(tmp_path):
+    pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:40db\nsize 1218198\n"
+    wheel = tmp_path / "dimos_robots-0.1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("dimos/robot/m20/assets/meshes/knee.usdc", pointer)
+        archive.writestr("dimos/robot/m20/assets/meshes/wheel.usdc", b"PXR-USDC" + bytes(2000))
+        archive.writestr("dimos/robot/m20/assets/m20.usda", "#usda 1.0\n")
+
+    assert check_packages.lfs_pointers(wheel) == ["dimos/robot/m20/assets/meshes/knee.usdc"]
+
+
 def test_required_siblings(tmp_path):
     def wheel(package: str, *requirements: str) -> Path:
         path = tmp_path / f"{package}.whl"
