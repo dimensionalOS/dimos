@@ -954,6 +954,39 @@ def test_occupied_insertion_cannot_be_authorized_by_the_count() -> None:
         inputs.stock(1.13, "ready")
 
 
+def test_off_center_crown_cannot_reopen_the_same_pocket() -> None:
+    stock = packing.Stock(np.array([0.0, 0.0, 0.75]), np.array([-0.10, -0.24, 0.75]))
+    # Each pump belongs to one rear slot. The third crown leans over the
+    # midpoint between the columns and is >45 mm from its nominal center.
+    packed = np.array([[-0.038, -0.082], [-0.038, 0.091], [-0.001, 0.027]])
+    for points in (packed, packed[::-1]):
+        assert packing._vacancy(stock, points).pocket == (0.0387, -0.084, 0.007)
+
+
+def test_middle_insertion_uses_the_measured_gap_in_the_rotated_tote() -> None:
+    stock = packing.Stock(
+        np.array([-0.45, 0.1, 0.75]), np.array([-0.61, -0.18, 0.75]), yaw_rad=0.28, loose_count=1
+    )
+    packed = np.vstack(
+        [
+            stock.in_survey(np.array([x, y, 0.007]))[:2]
+            for x, y in (
+                (-0.0387, 0.084),
+                (-0.0387, -0.084),
+                (-0.0387, 0),
+                (0.0387, -0.043),
+                (0.0387, 0.095),
+            )
+        ]
+    )
+    loaded = packing._vacancy(stock, packed)
+    assert loaded.pocket == (0.0387, 0.0, 0.007)
+    np.testing.assert_allclose(loaded.pocket_center, [0.0387, 0.026, 0.007])
+    assert (
+        np.min(np.linalg.norm(packed - loaded.in_survey(loaded.pocket_center)[:2], axis=1)) >= 0.045
+    )
+
+
 def test_six_loads_seat_the_far_column_before_closing_the_front() -> None:
     inputs = PackingFeedback(SITE)
     # The closest loose bottle alternates between the right and left wrists.

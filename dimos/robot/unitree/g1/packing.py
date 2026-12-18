@@ -468,6 +468,7 @@ class Stock:
     loose_count: int = 0
     bottle_yaw: float = 0.0
     pocket: tuple[float, float, float] | None = None
+    row_shift_m: float = 0.0
 
     @property
     def hand(self) -> int:
@@ -485,7 +486,14 @@ class Stock:
         if self.pocket is None:
             return self.in_survey(nominal)
         anchor = np.array([-_COLUMN_M if self.hand else _COLUMN_M, -_ROW_M, nominal[2]])
-        return self.in_survey(nominal + (np.asarray(self.pocket) - anchor))
+        return self.in_survey(nominal + (self.pocket_center - anchor))
+
+    @property
+    def pocket_center(self) -> FloatArray:
+        """Insertion point in the measured tote, retaining the logical row for the actor."""
+        assert self.pocket is not None
+        x, y, z = self.pocket
+        return np.array([x, y + self.row_shift_m, z])
 
     def in_survey(self, offsets: FloatArray) -> FloatArray:
         """Offsets are specified for a tote with the long side parallel to the worktop."""
@@ -520,18 +528,32 @@ def _rim_registration(
     return odom, (openings[0], openings[1])
 
 
-def _vacancy(stock: Stock, packed: FloatArray) -> tuple[float, float, float]:
-    """Keep the front approach open, preferring the working shoulder's side."""
+def _vacancy(stock: Stock, packed: FloatArray) -> Stock:
+    """Reserve each pump's nearest cell, including crowns that have tilted off center."""
     side = _ROW_M if stock.hand else -_ROW_M
     # A front bottle can obstruct the wrist on its way to a deeper one.
     # On the last load there is no later reach to keep clear.
     first_x = _COLUMN_M if stock.loose_count == 1 and not stock.hand else -_COLUMN_M
-    for x in (first_x, -first_x):
-        for y in (side, -side, 0.0):
-            pocket = (x, y, 0.007)
-            center = stock.in_survey(np.asarray(pocket))
-            if all(np.linalg.norm(center[:2] - p) >= 0.045 for p in packed):
-                return pocket
+    cells = [(x, y) for x in (first_x, -first_x) for y in (side, -side, 0.0)]
+    local = (packed.reshape(-1, 2) - stock.tote[:2]) @ Rotation.from_euler(
+        "z", stock.yaw_rad
+    ).as_matrix()[:2, :2]
+    cost = np.sum((local[:, None] - np.asarray(cells)) ** 2, axis=2)
+    occupied = cost.argmin(axis=1)
+    for index, (x, y) in enumerate(cells):
+        if index in occupied:
+            continue
+        # A pump can settle between two nominal points. Center the middle
+        # insertion between its measured neighbours, preserving the same
+        # clearance test against every pump and the original row ordering.
+        center = y
+        if y == 0:
+            left = local[occupied == cells.index((x, -_ROW_M)), 1]
+            right = local[occupied == cells.index((x, _ROW_M)), 1]
+            if left.size and right.size:
+                center = float(np.clip((left.max() + right.min()) / 2, -_ROW_M / 2, _ROW_M / 2))
+        if np.all(np.linalg.norm(local - [x, center], axis=1) >= 0.045):
+            return replace(stock, pocket=(x, y, 0.007), row_shift_m=center - y)
     raise ValueError("No visible vacant insertion pocket")
 
 
@@ -888,7 +910,7 @@ class PackingFeedback:
         # last loose bottle. The wrist offset is not a second occupancy test.
         packed = recent[-1].packed
         if not self.bottle_only:
-            stock = replace(stock, pocket=_vacancy(stock, np.asarray(packed)))
+            stock = _vacancy(stock, np.asarray(packed))
         elif any(np.linalg.norm(p - stock.insertion[:2]) < 0.045 for p in packed):
             raise ValueError("Check bottle pickup and vacant insertion pocket")
         if (
@@ -1334,8 +1356,8 @@ class PackingProgram(PoseProgram):
         if stock is None or stock.pocket is None:
             return None
         frame = self.feedback.site.frame
-        pocket = np.asarray(stock.pocket)
-        if not pocket[1]:
+        pocket = stock.pocket_center
+        if not stock.pocket[1]:
             # Leave clearance for opening the fingers between the two rows.
             pocket[0] -= 0.006
         target = stock.in_survey(pocket)

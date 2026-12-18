@@ -136,7 +136,7 @@ def events(
             turn = Rotation.from_quat(tote[3:], scalar_first=True)
             local = turn.inv().apply(loads[end, obj, :3] - tote[:3])
             # Tote local +X follows the long rail, +Y points away from the work edge.
-            error = np.array([-local[1], local[0]]) - stock.pocket[:2]
+            error = np.array([-local[1], local[0]]) - stock.pocket_center[:2]
             yield dict(
                 trial=trial, event="release", hand=hand, pocket=stock.pocket, error=error.tolist()
             )
