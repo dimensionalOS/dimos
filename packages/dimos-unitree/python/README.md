@@ -17,6 +17,9 @@ with its extra `pgo`, `dimos-perception` and `dimos-simulation`.
 - `dimos-unitree[onnx]` adds ONNX Runtime for the whole-body policy of the G1 and the
   learned gait of the simulated Go2. Install `onnxruntime-gpu` in its place for an NVIDIA
   GPU.
+- The G1 in MuJoCo, `dimos --simulation run unitree-g1`, also needs `dimos-manipulation`,
+  which has the coordinator of its arm teleoperation:
+  `pip install 'dimos-unitree[onnx]' dimos-manipulation`.
 - A heavier blueprint needs more packages, such as `dimos-agents` for
   `unitree-go2-agentic`. The error names the one that is missing.
 - The SDK for WebRTC requires `pyaudio`, which pip compiles on Linux. It needs the PortAudio
