@@ -178,7 +178,12 @@ class HostDaemon:
         """Reap exited fragments; stop a run whose blueprint root has been gone for the grace period."""
         with self._lock:
             self._refresh_locked()
-            run_ids = [r for r, d in self._deployments.items() if d.state == "running"]
+            # A starting one too: the elected board's start waits on the run until it is served.
+            run_ids = [
+                run_id
+                for run_id, deployment in self._deployments.items()
+                if deployment.state in ("starting", "running")
+            ]
         for run_id in run_ids:
             if self._root_alive(run_id):
                 lost.pop(run_id, None)
@@ -452,7 +457,11 @@ def _run_fragment(
 
             def report_run_served(coordinator: HostedModuleCoordinator) -> None:
                 # Outside clients reach the run once every board's modules ran their discovery hooks.
-                error = coordinator.serve_run()
+                try:
+                    error = coordinator.serve_run()
+                except Exception as exc:
+                    # Still answered, so the Host's start never waits on a report that will not come.
+                    error = f"Serving the run's Coordinator failed: {exc}"
                 with contextlib.suppress(OSError):
                     ready.send((error is None, error))
 
