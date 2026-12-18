@@ -60,7 +60,10 @@ HEAVY = {
     "bosdyn-core",
     "ftservo-python-sdk",
 }
-BRINGS = {"dimos-visualization": {"rerun-sdk", "dimos-viewer"}}
+BRINGS = {
+    "dimos-models": {"torch", "transformers"},
+    "dimos-visualization": {"rerun-sdk", "dimos-viewer"},
+}
 # The largest sdist unpacks to a few megabytes. A folder of downloads or of a build is far
 # beyond that: node_modules below web/ alone has 74 MB.
 MAX_SDIST_MB = 40

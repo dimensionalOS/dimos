@@ -37,6 +37,7 @@ updates:
       - dependency-name: "dimos-imitation"
       - dependency-name: "dimos-manipulation"
       - dependency-name: "dimos-mapping"
+      - dependency-name: "dimos-models"
       - dependency-name: "dimos-navigation"
       - dependency-name: "dimos-orchestration"
       - dependency-name: "dimos-perception"
