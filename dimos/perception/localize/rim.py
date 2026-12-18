@@ -236,11 +236,16 @@ class RimTracker:
             raise ValueError("Too little planar rim visible")
         normal = np.median(normals * np.sign(normals[:, 2:]), axis=0)
         prior, _ = Rotation.align_vectors([0, 0, 1], normal)
-        basis, offset = _rim_plane(prior.apply(points[strips]), None)
+        # A loaded tote can expose more of the lower rail than the lip.
+        # Separate them along the measured normal before fitting a plane.
+        high = np.percentile(points[visible] @ prior.as_matrix()[2], 95)
+        aligned = prior.apply(points[strips])
+        upper = aligned[:, 2] > high - self.size[2] / 2
+        basis, offset = _rim_plane(aligned[upper], None)
         basis = prior.inv().as_matrix() @ basis
-        # Fit the outline on the measured plane, not its foreshortened
-        # projection onto the worktop or the silhouette of the side walls.
-        local = points[visible] @ basis
+        # Erosion can remove the last visible corners of the far lip.
+        # Recover boundary pixels only where depth agrees with the plane.
+        local = points[region] @ basis
         outline = local[abs(local[:, 2] - offset) < 0.0025, :2]
         center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(outline, np.float32))
         if np.max(np.abs(sorted(sides, reverse=True) - self.size[:2])) > 0.025:

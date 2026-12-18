@@ -17,6 +17,7 @@
 import numpy as np
 from numpy.typing import NDArray
 import pytest
+from scipy.spatial.transform import Rotation
 
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -266,6 +267,47 @@ def test_center_of_a_tilted_base_is_below_its_rim_along_the_normal(pitch: float)
     rgb.data[lip & (u > 0.1) & (abs(v) < 0.1)] = 0
     second = blue_rim_clearance(tracker, BENCH, rgb, depth, camera)
     assert second.gap_m == pytest.approx(view.gap_m, abs=1e-6)
+
+
+def test_oblique_view_of_loaded_tote_distinguishes_its_lip_from_the_lower_rail() -> None:
+    rgb, depth, _ = observation(0)
+    # Downward-looking head, tote tilted across both axes. Both rails are
+    # blue, but the bottles and grippers obscure most of the far lip.
+    pose = np.eye(4)
+    pose[:3, :3] = (
+        Rotation.from_euler("ZY", [6, 41], degrees=True)
+        * Rotation.from_quat([0.5, -0.5, 0.5, -0.5], scalar_first=True)
+    ).as_matrix()
+    pose[:3, 3] = (-0.374, -0.061, 1.234)
+    camera = Transform.from_matrix(pose, ts=2.0, frame_id="survey", child_frame_id="head")
+    y, x = np.indices(depth.data.shape)
+    rays = (
+        np.stack(((x - LENS.cx) / LENS.fx, (y - LENS.cy) / LENS.fy, np.ones_like(x)), axis=-1)
+        @ pose[:3, :3].T
+    )
+    rgb.data[:] = 0
+    depth.data[:] = (BENCH.height - pose[2, 3]) / rays[..., 2]
+    frame = Rotation.from_euler("YX", [16, 9], degrees=True).as_matrix()
+    origin = (pose[:3, 3] - [0, 0, BENCH.height + 0.09]) @ frame
+    direction = rays @ frame
+    for height in (0.010, SIZE[2]):
+        distance = (height - origin[2]) / direction[..., 2]
+        across = origin[0] + distance * direction[..., 0]
+        along = abs(origin[1] + distance * direction[..., 1])
+        if height == SIZE[2]:
+            visible = (abs(across) < 0.095) & (
+                (across < -0.081) | ((along > 0.130) & ((across < -0.050) | (across > 0.081)))
+            )
+        else:
+            visible = (across > -0.095) & (across < -0.076)
+        visible &= along < 0.145
+        depth.data[visible] = distance[visible]
+        rgb.data[visible] = [25, 80, 155]
+
+    tracker = RimTracker(LENS, SIZE, [BENCH])
+    seen = blue_rim_clearance(tracker, BENCH, rgb, depth, camera)
+    np.testing.assert_allclose(seen.base_center, (0, 0), atol=0.003)
+    assert seen.gap_m == pytest.approx(0.09, abs=0.002)
 
 
 def test_held_rim_plane_excludes_non_blue_gripper_faces_and_blue_floor() -> None:
