@@ -92,7 +92,6 @@ function setupWebSocket() {
 
         setStatus('Connecting to server...');
         ws = new WebSocket(wsUrl);
-        ws.binaryType = 'blob';
 
         ws.onopen = () => {
             hudOffline = false;
@@ -684,7 +683,6 @@ async function startWebXRSession(clientConfig) {
         session.requestAnimationFrame(onXRFrame);
 
     } catch (error) {
-        setStatus('WebXR failed: ' + error.message);
         console.error('WebXR session error:', error);
         throw error;
     }
