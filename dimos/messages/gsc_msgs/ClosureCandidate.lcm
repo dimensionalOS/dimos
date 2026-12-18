@@ -1,0 +1,21 @@
+package gsc_msgs;
+
+// One older keyframe a place-recognition source matched to a new keyframe (see dimos/msgs/gsc_msgs/ClosureCandidate.py).
+struct ClosureCandidate {
+    std_msgs.Header header;
+    string source;
+    double query_time;
+    double match_time;
+    geometry_msgs.Pose guess;
+    double guess_covariance[36];
+    double score;
+    int32_t look_alikes;
+    double distinctiveness;
+    int32_t rank;
+    boolean proposed;
+    double guess_yaw;
+    int32_t walked;
+    boolean has_inlier_probability;
+    double inlier_probability;
+    string match_map;
+}

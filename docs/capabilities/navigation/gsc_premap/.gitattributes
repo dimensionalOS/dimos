@@ -1,0 +1,2 @@
+# GitHub only shows images it stores itself, not ones in dimos's LFS server.
+*.webp -filter -diff -merge binary

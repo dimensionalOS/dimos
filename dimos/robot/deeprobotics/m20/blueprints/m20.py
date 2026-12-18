@@ -16,11 +16,11 @@
 """The M20: one blueprint for the real robot and its simulation, picked with ``--choice M20Mode=...``.
 
 ``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
-voxel map, MLS planning, local planner, follower, continuous relocalization and the patrol orchestrator
-(``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``, then patrols the premap's named
-locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` leaves it out). ``sim`` drives the simulated walking
-M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against
-it (``dimos nav-bench`` runs it).
+voxel map, MLS planning, local planner, follower, continuous relocalization and, with the default cloud
+relocalization, the patrol orchestrator (``m20_patrol.toml``: it waits until "patrol" arrives on
+``orchestrator_request``, then patrols the premap's named locations and docks to charge; "stop" ends it;
+``--choice M20Orchestrator=off`` leaves it out). ``sim`` drives the simulated walking M20 with the same navigation stack
+to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against it (``dimos nav-bench`` runs it).
 
 AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor bus, batteries and the walking policy
 that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the
@@ -62,8 +62,10 @@ from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
 from dimos.navigation.embodiment.m20 import M20
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
+from dimos.navigation.gsc_pgo.module import GscPGO
 from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
+from dimos.navigation.scan_context.module import ScanContext
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.deeprobotics.m20 import constants
@@ -147,7 +149,7 @@ def m20_relocalization(
     """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
     return PremapModule.blueprint(
         world_frame=WORLD_FRAME,
-        map_frame="premap",
+        map_frame=constants.PREMAP_FRAME,
         # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
@@ -361,19 +363,52 @@ _m20_real = autoconnect(
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
     m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME),
-    # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
-    m20_relocalization(
-        lidar="deskewed_cloud",
-        attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
-        attempt_every_sweeps=10,
-    ),
-    # patrols the premap's named locations and docks to charge, idle until "patrol" arrives on orchestrator_request
     ChoiceAtom(
-        name="M20Orchestrator",
-        default="on",
+        name="M20Relocalization",
+        default="cloud",
         choices={
-            "on": Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
-            "off": autoconnect(),
+            # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
+            "cloud": autoconnect(
+                m20_relocalization(
+                    lidar="deskewed_cloud",
+                    attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
+                    attempt_every_sweeps=10,
+                ),
+                # the patrol, idle until "patrol" arrives; only here, as it looks locations up on PremapModule
+                ChoiceAtom(
+                    name="M20Orchestrator",
+                    default="on",
+                    choices={
+                        "on": Orchestrator.blueprint(
+                            file=Path(__file__).parent / "m20_patrol.toml"
+                        ),
+                        "off": autoconnect(),
+                    },
+                ),
+            ),
+            # GSC against the Map Editor's GSC premap (--gscpgo.premap-file): Scan Context + ICP loops into its keyframes
+            "gsc": autoconnect(
+                GscPGO.blueprint(
+                    # live, each job lands when it is done (deterministic mode holds jobs to replay estimates)
+                    mode="fast",
+                    # GSC's loop-closure correction sits between world and the odometry frame dimSLAM poses base_link in
+                    map_frame=constants.GSC_MAP_FRAME,
+                    odom_frame=MAP_FRAME,
+                    body_frame=constants.BASE_FRAME,
+                    # as the cloud relocalizer: world -> premap fixed at the first placement, later corrections move world -> gsc_map
+                    premap_tf_mode="relocalization_module",
+                    premap_frame=constants.PREMAP_FRAME,
+                    premap_world_frame=WORLD_FRAME,
+                    # it wakes on the charger: one confident fit places it, but only near the Map Editor's "charging station"
+                    relocalization_instant=True,
+                    relocalization_start_location="charging station",
+                    relocalization_start_radius_m=1.0,
+                    # two of GOS's eight cores: a relocalizer on every core starved the planners
+                    worker_threads=2,
+                ).remappings([(GscPGO, "cloud", "deskewed_cloud")]),
+                # GSC's loop and premap candidates (it runs no place recognition of its own)
+                ScanContext.blueprint(),
+            ),
         },
     ),
 ).global_config(
