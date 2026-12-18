@@ -192,9 +192,11 @@ def runner_section(name: str, spec: dict[str, Any], cfg: dict[str, Any]) -> str:
             f = spec["feet"]
             lines += [
                 "",
-                f"Feet: nominal (x, y) FL, FR, HL, HR = {f['nominal']} m, yaw_deg {fmt(f['yaw_deg'])} "
-                f"(fixed_y {f['fixed_y']}), dx_scale {fmt(f['dx_scale'])} m, dy_scale {fmt(f['dy_scale'])} m. "
-                f"Params (operator inputs): {', '.join(f'{k} = {fmt(v)}' for k, v in spec['command_params'].items())}.",
+                (
+                    f"Feet: nominal (x, y) FL, FR, HL, HR = {f['nominal']} m, yaw_deg {fmt(f['yaw_deg'])} "
+                    f"(fixed_y {f['fixed_y']}), dx_scale {fmt(f['dx_scale'])} m, dy_scale {fmt(f['dy_scale'])} m. "
+                    f"Params (operator inputs): {', '.join(f'{k} = {fmt(v)}' for k, v in spec['command_params'].items())}."
+                ),
             ]
         if "wz_speed_limit" in spec:
             w = spec["wz_speed_limit"]

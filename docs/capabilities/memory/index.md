@@ -11,7 +11,11 @@ Use the `perception` extra included in `base`. The first run downloads the Go2 r
 
 ```python title="Python" fold session=mem output=none
 import pickle
-from dimos.mapping.pointclouds.occupancy import general_occupancy, simple_occupancy, height_cost_occupancy
+from dimos.mapping.pointclouds.occupancy import (
+    general_occupancy,
+    simple_occupancy,
+    height_cost_occupancy,
+)
 from dimos.mapping.occupancy.inflation import simple_inflate
 from dimos.memory.vis.color import Color
 from dimos.memory.transform import downsample, throttle, speed, smooth
@@ -30,7 +34,7 @@ from dimos.utils.data import get_data
 store = SqliteStore(path=get_data("e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice.db"))
 
 for name, stream in store.streams.items():
-   print(stream.summary())
+    print(stream.summary())
 ```
 
 ```results
@@ -58,7 +62,9 @@ Check `match.data` to verify each image and `match.ts` for the time. Without [re
 ## Plot the camera stream
 
 ```python title="Python" session=mem output=none
-global_map = pickle.loads(get_data("68adb344ae040c3f94d61dd058beb39c/unitree_go2_bigoffice_map.pickle").read_bytes())
+global_map = pickle.loads(
+    get_data("68adb344ae040c3f94d61dd058beb39c/unitree_go2_bigoffice_map.pickle").read_bytes()
+)
 
 drawing = Space()
 
@@ -75,16 +81,16 @@ our drawing system applies turbo color scheme to timestamps by default
 we can create new streams by querying existing streams, and we can save, further transform or draw those
 
 ```python title="Python" session=mem output=none
-
 drawing = Space()
 drawing.add(global_map)
 
 drawing.add(
-  store.streams.color_image \
-  # calculate speed in m/s by checking distance between poses and timestamps of observations
-  .transform(speed()) \
-  # rolling window average
-  .transform(smooth(50)))
+    store.streams.color_image
+    # calculate speed in m/s by checking distance between poses and timestamps of observations
+    .transform(speed())
+    # rolling window average
+    .transform(smooth(50))
+)
 
 drawing.to_svg("assets/speed.svg")
 ```
@@ -98,13 +104,14 @@ drawing = Space()
 drawing.add(global_map)
 
 drawing.add(
-  store.streams.color_image \
-  # here we will take 4fps because brightness calculation loads the actual image
-  # observation.data triggers another db query to fetch the data
-  # otherwise observations only hold positions and timestamps
-  .transform(throttle(0.25)) \
-  # we calculate brightness
-  .map(lambda obs: obs.derive(data=obs.data.brightness)))
+    store.streams.color_image
+    # here we will take 4fps because brightness calculation loads the actual image
+    # observation.data triggers another db query to fetch the data
+    # otherwise observations only hold positions and timestamps
+    .transform(throttle(0.25))
+    # we calculate brightness
+    .map(lambda obs: obs.derive(data=obs.data.brightness))
+)
 
 drawing.to_svg("assets/brightness.svg")
 ```
@@ -144,6 +151,7 @@ To focus on the top 30 matches, draw only the LiDAR scans near their timestamps.
 
 ```python title="Python" session=mem output=none
 from dimos.mapping.voxels.module import VoxelMapTransformer
+
 drawing = Space()
 
 # this is defined here, but not executed
@@ -153,9 +161,11 @@ print(matches)
 
 # here we execute it once, and feed it into a global mapper, then draw the map
 drawing.add(
-   matches.map(lambda obs: store.streams.lidar.at(obs.ts).last()) \
-   .transform(VoxelMapTransformer()) \
-   .last().data)
+    matches.map(lambda obs: store.streams.lidar.at(obs.ts).last())
+    .transform(VoxelMapTransformer())
+    .last()
+    .data
+)
 
 # then we add matches to the map
 drawing.add(matches)
@@ -178,6 +188,7 @@ import matplotlib
 import matplotlib.pyplot as plt
 import math
 
+
 def plot_mosaic(frames, path, cols=5):
     matplotlib.use("Agg")
     rows = math.ceil(len(frames) / cols)
@@ -199,7 +210,6 @@ def plot_mosaic(frames, path, cols=5):
     plt.subplots_adjust(wspace=0.02, hspace=0.02, left=0, right=1, top=1, bottom=0)
     plt.savefig(path, facecolor="black", dpi=100, bbox_inches="tight", pad_inches=0)
     plt.close()
-
 ```
 
 </details>

@@ -186,17 +186,17 @@ def run_sequence(
                 tilt = math.acos(max(-1.0, min(1.0, -g[2])))
                 pos, _ = world.base_pose()
                 roll, pitch = roll_pitch(s.quat)
-                rec = dict(
-                    roll=roll,
-                    pitch=pitch,
-                    t=t,
-                    seg=seg.name,
-                    cmd=velocity.tolist(),
-                    v=world.base_velocity_body().tolist(),
-                    pos=pos.tolist(),
-                    tilt=tilt,
-                    trunk_contact=world.body_contacts_ground(),
-                )
+                rec = {
+                    "roll": roll,
+                    "pitch": pitch,
+                    "t": t,
+                    "seg": seg.name,
+                    "cmd": velocity.tolist(),
+                    "v": world.base_velocity_body().tolist(),
+                    "pos": pos.tolist(),
+                    "tilt": tilt,
+                    "trunk_contact": world.body_contacts_ground(),
+                }
                 log.append(rec)
                 in_policy = seg.target == "rl_control" and seg.name not in ("lying", "stand_up")
                 if in_policy and fell_at is None and (tilt > FALL_TILT_RAD or rec["trunk_contact"]):
@@ -238,19 +238,19 @@ def score(
         half = rows[len(rows) // 2 :]
         cmd = np.array(half[-1]["cmd"]) if half else np.zeros(3)
         v = np.mean([r["v"] for r in half], 0) if half else np.zeros(3)
-        entry = dict(
-            seg=name,
-            cmd=np.round(cmd, 3).tolist(),
-            true=np.round(v, 3).tolist(),
-            max_tilt_deg=round(math.degrees(max(r["tilt"] for r in rows)), 1),
-            z=round(float(np.mean([r["pos"][2] for r in half])), 3) if half else None,
-            roll_deg=round(math.degrees(float(np.mean([r["roll"] for r in half]))), 1)
+        entry = {
+            "seg": name,
+            "cmd": np.round(cmd, 3).tolist(),
+            "true": np.round(v, 3).tolist(),
+            "max_tilt_deg": round(math.degrees(max(r["tilt"] for r in rows)), 1),
+            "z": round(float(np.mean([r["pos"][2] for r in half])), 3) if half else None,
+            "roll_deg": round(math.degrees(float(np.mean([r["roll"] for r in half]))), 1)
             if half
             else None,
-            pitch_deg=round(math.degrees(float(np.mean([r["pitch"] for r in half]))), 1)
+            "pitch_deg": round(math.degrees(float(np.mean([r["pitch"] for r in half]))), 1)
             if half
             else None,
-        )
+        }
         segment_def = next(s for s in seq.segments if s.name == name)
         if segment_def.track and segment_def.steer is None:
             err = np.abs(v - cmd)
@@ -267,12 +267,12 @@ def score(
         z = float(np.mean(stand[len(stand) // 2 :]))
         checks["stand_z_m"] = (z, z > MIN_STAND_HEIGHT)
     ok = ok and completed and all(v[1] for v in checks.values())
-    return dict(
-        expected_failure=seq.expected_failure,
-        sequence=seq.name,
-        runner=seq.runner,
-        passed=ok,
-        fell_at=fell_at,
-        segments=segments,
-        checks={k: (round(float(v[0]), 3), bool(v[1])) for k, v in checks.items()},
-    )
+    return {
+        "expected_failure": seq.expected_failure,
+        "sequence": seq.name,
+        "runner": seq.runner,
+        "passed": ok,
+        "fell_at": fell_at,
+        "segments": segments,
+        "checks": {k: (round(float(v[0]), 3), bool(v[1])) for k, v in checks.items()},
+    }
