@@ -63,6 +63,7 @@ HEAVY = {
 BRINGS = {
     "dimos-drone": {"pymavlink"},
     "dimos-models": {"torch", "transformers"},
+    "dimos-unitree": {"unitree-webrtc-connect"},
     "dimos-visualization": {"rerun-sdk", "dimos-viewer"},
 }
 # The largest sdist unpacks to a few megabytes. A folder of downloads or of a build is far

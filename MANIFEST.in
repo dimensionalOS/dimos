@@ -13,9 +13,6 @@ recursive-include dimos/robot/*/*/blueprints *.toml
 include dimos/robot/galaxea/r1pro/vendor_setup.sh
 
 # --- Exclusions (must come after the includes above so they win) ---
-# Test fixtures must never ship.
-recursive-exclude dimos/robot/unitree/fixtures *
-
 # What npm left where the agents and the web were: git keeps an ignored folder in place
 # when the tracked files around it move.
 prune dimos/agents/node_modules

@@ -1,10 +1,10 @@
 # Python package boundaries
 
-The repository is a uv workspace. Seventeen packages are members of it, each in its own
+The repository is a uv workspace. Eighteen packages are members of it, each in its own
 folder below `packages/`: core, agents, astar, control, drone, hardware, imitation,
 manipulation, mapping, models, navigation, orchestration, perception, simulation, teleop,
-visualization and web. The other robots and the application still sit in one Python tree,
-`dimos/`.
+unitree, visualization and web. The arms, the other robots and the application still sit in
+one Python tree, `dimos/`.
 The following rules and table describe the planned distributions. The boundary test applies
 the map to the current checkout.
 

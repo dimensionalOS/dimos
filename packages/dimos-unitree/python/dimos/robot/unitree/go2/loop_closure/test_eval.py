@@ -21,7 +21,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.unitree.go2.loop_closure.eval import _eval_recording
 
-# TODO(PY311): drop; the mapping extra has no gtsam-extended wheels on py3.10 Linux.
+# TODO(PY311): drop; gtsam-extended has no wheel for Python 3.10 on Linux.
 pytest.importorskip("gtsam")
 
 

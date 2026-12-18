@@ -91,7 +91,7 @@ dimos run unitree-go2
 
 !!! warning
 
-    Before driving real hardware, read the [Unitree Go2 platform guide](/docs/platforms/quadruped/go2/index.md). It covers network setup, latency, time sync, and the safety habits that keep you and the robot out of trouble. Do not skip it.
+    Before driving real hardware, read the [Unitree Go2 platform guide](/packages/dimos-unitree/docs/platforms/quadruped/go2/index.md). It covers network setup, latency, time sync, and the safety habits that keep you and the robot out of trouble. Do not skip it.
 
 
 ### LLM agent
@@ -150,7 +150,7 @@ To learn how blueprints are composed, or to write your own, see the [blueprints 
 
     Natural language control, agent configuration, and MCP-exposed skills.
 
--   [**Pick your platform**](/docs/platforms/quadruped/go2/index.md)
+-   [**Pick your platform**](/packages/dimos-unitree/docs/platforms/quadruped/go2/index.md)
 
     Hardware support and bring-up guides for the Go2 quadruped and G1 humanoid.
 

@@ -44,6 +44,7 @@ updates:
       - dependency-name: "dimos-perception"
       - dependency-name: "dimos-simulation"
       - dependency-name: "dimos-teleop"
+      - dependency-name: "dimos-unitree"
       - dependency-name: "dimos-visualization"
       - dependency-name: "dimos-web"
     schedule:

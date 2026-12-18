@@ -77,6 +77,12 @@ jobs:
         with:
           name: wheel
           path: wheelhouse
+      - name: Install system dependencies
+        # The headers of PortAudio are for pyaudio, which the SDK of Unitree requires and
+        # which has no wheel.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends portaudio19-dev
       - name: Smoke-test the wheel
         uses: $/.github/actions/smoke-wheel
         with:

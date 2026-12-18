@@ -64,7 +64,6 @@ from dimos.utils.executable import find_executable
 from dimos.utils.logging_config import setup_logger
 
 ODOM_FREQUENCY = 50
-SIM_INSTALL_HINT = "Simulation dependencies are not installed. Run `uv sync --extra sim --inexact` to install them."
 
 # DimOS console output is uncolored when the child writes to our pipe.
 _SUBPROCESS_LOG_LINE = re.compile(
@@ -87,11 +86,6 @@ class MujocoConnection:
     """MuJoCo simulator connection that runs in a separate subprocess."""
 
     def __init__(self, config: MujocoConfig, *, robot_model: str | None = None) -> None:
-        try:
-            import mujoco  # noqa: F401
-        except ImportError as exc:
-            raise ImportError(SIM_INSTALL_HINT) from exc
-
         # Fetch the robot data before starting the simulator subprocess.
         get_data("4232d61e4af19dee0c0e3a8f55f2c1b4/mujoco_sim")
         get_data("5d19265c8aefb6e80b92b803ae164f18/mujoco_menagerie")
