@@ -170,3 +170,17 @@ async def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame()
     assert await tick(slow) == 0.102
     await fast.aclose()
     await slow.aclose()
+
+
+def test_rate_limited_frame_listener_uses_simulation_time_and_preserves_acquisition_time() -> None:
+    seen = DeviceState()
+    every: list[float] = []
+    sampled: list[float] = []
+    seen.on_frame(lambda frame: every.append(frame.time))
+    seen.on_frame(lambda frame: sampled.append(frame.time), rate_hz=50.0)
+    for index, ms in enumerate((0, 12, 20, 28, 40)):
+        frame = acquisition(10.0 + index, {"hand": (0, 0, 1, 0, 0, 0, 1)})
+        frame.header.time_ns = ms * 1_000_000
+        seen.apply(frame)
+    assert every == [10, 11, 12, 13, 14]
+    assert sampled == [10, 12, 14]

@@ -21,7 +21,7 @@ Those row indices stay local to the observation; actions use canonical names.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from threading import RLock
 from typing import Any
@@ -88,7 +88,7 @@ class DeviceState:
         self.received: list[tuple[int, str, Any]] = []
         self._mirrored = WorldMirror()
         self._waiters: dict[asyncio.Future[None], Acquisition | None] = {}
-        self._listeners: list[Callable[[DeviceState], None]] = []
+        self._listeners: list[tuple[Callable[[DeviceState], None], Acquisition | None]] = []
         self._body_indices: dict[int, int] = {}
         self._joint_indices: dict[int, int] = {}
         self._members: dict[str, list[int]] = {}
@@ -103,8 +103,11 @@ class DeviceState:
         self._mirrored = WorldMirror(snapshot)
         stream.subscribe(self.apply)
 
-    def on_frame(self, listener: Callable[["DeviceState"], None]) -> None:
-        self._listeners.append(listener)
+    def on_frame(
+        self, listener: Callable[["DeviceState"], None], *, rate_hz: float | None = None
+    ) -> None:
+        """Read the arriving frame synchronously, optionally at a simulation-clock rate."""
+        self._listeners.append((listener, Acquisition(rate_hz) if rate_hz is not None else None))
 
     def _index(self, packet: WorldState, layout: bytes) -> None:
         self.entities = {WORLD: Entity("world")}
@@ -202,8 +205,9 @@ class DeviceState:
             loop = future.get_loop()
             if not loop.is_closed():
                 loop.call_soon_threadsafe(_resolve, future)
-        for listener in self._listeners:
-            listener(self)
+        for listener, sampling in self._listeners:
+            if sampling is None or sampling.due(h):
+                listener(self)
 
     def entity(self, path: str) -> Entity | None:
         with self.lock:
@@ -235,7 +239,7 @@ class DeviceState:
         """Wait for the first full sample. Snapshot RPCs are only needed after a gap."""
         await self._next(None)
 
-    async def ticks(self, rate_hz: float) -> AsyncIterator[float]:
+    async def ticks(self, rate_hz: float) -> AsyncGenerator[float, None]:
         """Sample on the simulation clock. Slow readers skip periods without delaying other sensors."""
         timer = Acquisition(rate_hz)
         while True:

@@ -15,7 +15,8 @@
 """Dex1 IO through sim2 world actions, sharing the hardware command contract."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import suppress
 from typing import Any, ClassVar, Self
 
 from pydantic import Field, model_validator
@@ -68,6 +69,7 @@ class Dex1Sim(Dex1Base):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._world = DeviceState()
+        self._sample_ready = asyncio.Event()
 
     def connect(self) -> None:
         # DeviceState subscribes in main, once Module's event loop is running.
@@ -77,22 +79,26 @@ class Dex1Sim(Dex1Base):
     def simulated_robot(self) -> SimulatedRobot:
         return SimulatedRobot(self.namespace, self.config.usd, free=False)
 
-    async def main(self) -> AsyncIterator[None]:
-        self._world.on_frame(lambda _: self._read_motor())
+    async def main(self) -> AsyncGenerator[None, None]:
+        loop = asyncio.get_running_loop()
+
+        def sample(_: DeviceState) -> None:
+            # Latch the same physics boundary on both wrists before waking the
+            # publisher. A later frame can arrive before its event loop runs.
+            self._read_motor()
+            loop.call_soon_threadsafe(self._sample_ready.set)
+
+        self._world.on_frame(sample, rate_hz=50.0)
         self._world.subscribe(self.observations, self.world.snapshot)
         async for _ in super().main():
             yield
 
     async def _feedback_ticks(self) -> AsyncIterator[None]:
-        # Both wrists sample the same 50 Hz physics boundaries. Two free-running
-        # sleep loops drift by half a period and cannot be paired at capture.
-        ticks = self._world.ticks(50.0)
         while True:
-            try:
-                await asyncio.wait_for(anext(ticks), timeout=0.04)
-            except asyncio.TimeoutError:
-                # Keep checking the wall-clock watchdog if the world stops.
-                ticks = self._world.ticks(50.0)
+            # Keep checking the wall-clock watchdog if the world stops.
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._sample_ready.wait(), timeout=0.04)
+            self._sample_ready.clear()
             yield
 
     def _read_motor(self) -> None:
