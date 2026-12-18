@@ -30,8 +30,8 @@ dimos --simulation run teleop-webxr-dual-openyam
 
 `OpenYamConnection` runs the learned tracker by default on a physical, non-teaching
 single OpenYAM. Dual OpenYAM, calibration, teaching, and simulation do not load
-this policy. Install the `cpu` extra for ONNX Runtime and ensure `huggingface-hub`
-is installed. On first startup the connection pulls the pinned N53@20k ONNX
+this policy. It needs ONNX Runtime, which a checkout has. From PyPI it comes with
+`dimos-control[onnx]`. On first startup the connection pulls the pinned N53@20k ONNX
 from the [dimOS checkpoints repository](https://huggingface.co/dimoshf/checkpoints)
 on Hugging Face; subsequent starts can reuse its local Hub cache.
 The default model's SHA-256 is verified before enabling
@@ -47,7 +47,7 @@ Datasets, use `hf://spaces/…` or `hf://datasets/…`. Downloads use the standa
 Hugging Face Hub cache. Pass `--model-sha256` to verify the artifact's digest.
 For an offline copy of the default
 artifact, pass its published digest explicitly. This command requires a local
-artifact, physical CAN hardware, and the `manipulation` and `cpu` extras:
+artifact, physical CAN hardware and ONNX Runtime:
 
 ```sh skip
 dimos run teleop-webxr-openyam --can-port can0 \

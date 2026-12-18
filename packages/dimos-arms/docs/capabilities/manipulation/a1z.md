@@ -22,7 +22,7 @@ package instead of selecting a package manager for you.
 
 ## Add the vendor SDK to a library environment
 
-Follow the [official installation guide](/docs/installation/index.md) and select the `manipulation` extra. In that environment, add the A1Z vendor SDK with the package manager that owns it:
+Follow the [official installation guide](/docs/installation/index.md). Library mode installs dimOS 0.0.16.post1: select its `manipulation` extra. In that environment, add the A1Z vendor SDK with the package manager that owns it:
 
 ```bash
 python -m pip install 'a1z @ git+https://github.com/userguide-galaxea/GALAXEA-A1Z.git@e931ecd0e25ad35df251097ba42921b3d2fa7224'

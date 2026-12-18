@@ -12,6 +12,11 @@ The agentic operating system for generalist robotics. `Modules` communicate via 
 # Set up the current checkout, including test and lint dependencies
 bash scripts/install.sh --mode dev --project-dir .
 
+# With the system packages in place, a plain sync installs every package
+uv sync
+# The few libraries it leaves out are extras of the application: cuda, dds, scene, spot, yolo
+uv sync --package app --extra cuda --inexact
+
 # List all runnable blueprints
 dimos list
 
@@ -48,6 +53,8 @@ dimos restart          # stop + re-run with same original args
 | `dual-xarm6-planner-coordinator` | xArm6×2 | mock | — | — | Dual-arm motion planner |
 
 Run `dimos list` for the full list.
+
+Do not `pip install dimos`. That is 0.0.16.post1, the last release that was one package. The whole system is this checkout, and the libraries are the `dimos-*` packages below `packages/`. See `docs/installation/packages.md`.
 
 ---
 
@@ -407,6 +414,9 @@ uv run pytest
 # Single file
 uv run pytest packages/dimos-core/python/dimos/core/coordination/test_blueprints.py -v
 
+# One package
+uv run pytest packages/dimos-mapping
+
 # Mypy
 uv run mypy
 ```
@@ -457,6 +467,7 @@ A command is a file in the `subcommands/` folder of the package it belongs to. `
 
 ## Further Reading
 
+- What to install (AppImage, checkout, `dimos-*` packages): `docs/installation/packages.md`
 - Python package boundaries: `docs/development/packages.md`
 - Module system: `packages/dimos-core/docs/usage/modules.md`
 - Blueprints: `packages/dimos-core/docs/usage/blueprints.md`

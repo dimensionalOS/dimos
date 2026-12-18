@@ -15,7 +15,7 @@ Or the blueprint composes `cockpit(...)` itself, as the Go2 cockpit blueprints d
 
 The default cockpit is built from the streams the blueprint has: a video panel when a module publishes `color_image`, a map when one publishes `global_costmap` (with the pose marker when `odom` exists too), and teleop when a module consumes `tele_cmd_vel`.
 
-A checkout has what both ways need. From pip they need the `web` extra (`dimos[web]`).
+A checkout has what both ways need. From PyPI they need `dimos-web`.
 
 ## Robot-side options
 
@@ -125,7 +125,7 @@ An encoding id names a codec pair: the encoder in the bridge and the decoder in 
 | `audio.json.v1` | `AudioChunk` | tx | the Chat microphone |
 | `twist.json.v1` | `Twist` | tx | Teleop (its own protocol path, not a codec) |
 
-Behind a relay with Cloudflare video ([Relay hosting](/packages/dimos-web/docs/web/relay_hosting.md#video-through-cloudflare)), and with aiortc installed (`dimos[webrtc]`), the bridge advertises every `jpeg.v1` channel as `video.webrtc.v1`. The frames become one H.264 WebRTC track per channel, pulled by the browser from Cloudflare instead of forwarded by the relay. Odd frame sizes lose their last row or column (H.264 encodes even sizes). A camera that pauses for 30 s or more (Cloudflare's track timeout) is pulled afresh by the relay when its frames resume. `--rtc false` keeps JPEG.
+Behind a relay with Cloudflare video ([Relay hosting](/packages/dimos-web/docs/web/relay_hosting.md#video-through-cloudflare)), and with aiortc installed (`dimos-web[webrtc]`), the bridge advertises every `jpeg.v1` channel as `video.webrtc.v1`. The frames become one H.264 WebRTC track per channel, pulled by the browser from Cloudflare instead of forwarded by the relay. Odd frame sizes lose their last row or column (H.264 encodes even sizes). A camera that pauses for 30 s or more (Cloudflare's track timeout) is pulled afresh by the relay when its frames resume. `--rtc false` keeps JPEG.
 
 Two more need no registration:
 
