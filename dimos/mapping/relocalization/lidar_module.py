@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -103,6 +103,14 @@ class Config(ModuleConfig):
     fix_wait_s: float = 5.0
 
 
+class _PlacedScan(NamedTuple):
+    """A scan's points in the live frame, with its stamp and where the robot was."""
+
+    points: NDArray[np.float32]
+    stamp: float
+    robot_xy: tuple[float, float]
+
+
 class LidarRelocalization(Module):
     """Matches live lidar against the premap and publishes where that puts the map."""
 
@@ -137,7 +145,7 @@ class LidarRelocalization(Module):
         # Stamp of the newest cloud in the kept live map
         self._live_stamp = 0.0
         # lidar_live_map: scans placed since the last fold, and the frames that have joined the live map since the last attempt
-        self._scans: list[NDArray[np.float32]] = []
+        self._scans: list[_PlacedScan] = []
         self._frames_since_attempt: set[str] = set()
         # when each listed frame last added a scan (monotonic s), counted from the module's start for a frame never heard
         self._started_s = time.monotonic()
@@ -219,8 +227,11 @@ class LidarRelocalization(Module):
 
     def _live_cloud(self) -> PointCloud2:
         """The kept live map near the robot, stamped with the newest cloud in it."""
-        cloud = self.live.cloud(self.config.live_frame, self._center, self.config.match_radius_m)
-        cloud.ts = self._live_stamp
+        with self._lock:
+            cloud = self.live.cloud(
+                self.config.live_frame, self._center, self.config.match_radius_m
+            )
+            cloud.ts = self._live_stamp
         return cloud
 
     def _scan_to_live(self, scan: PointCloud2) -> Transform | None:
@@ -247,13 +258,15 @@ class LidarRelocalization(Module):
         to_live = self._scan_to_live(scan)
         if to_live is None:
             return False
-        points = moved(scan.points_f32().reshape(-1, 3), to_live)
+        placed = _PlacedScan(
+            moved(scan.points_f32().reshape(-1, 3), to_live),
+            scan.ts,
+            (float(to_live.translation.x), float(to_live.translation.y)),
+        )
         with self._lock:
-            self._scans.append(points)
+            self._scans.append(placed)
             self._frames_since_attempt.add(scan.frame_id)
             self._frame_seen_s[scan.frame_id] = time.monotonic()
-            self._live_stamp = scan.ts
-        self._center = (float(to_live.translation.x), float(to_live.translation.y))
         return True
 
     def _keep_scans(self) -> None:
@@ -275,10 +288,13 @@ class LidarRelocalization(Module):
                 complete = self._sweeps_since_attempt >= self.config.attempt_every_sweeps
                 if complete:
                     self._sweeps_since_attempt = 0
-        if scans:
-            self.live.add(np.concatenate(scans))
-            if complete:
-                self._live_changed.on_next(None)
+            if scans:
+                self.live.add(np.concatenate([scan.points for scan in scans]))
+                newest = max(scans, key=lambda scan: scan.stamp)
+                if newest.stamp >= self._live_stamp:
+                    self._live_stamp, self._center = newest.stamp, newest.robot_xy
+        if scans and complete:
+            self._live_changed.on_next(None)
 
     def _on_local_map(self, cloud: PointCloud2) -> None:
         to_live = self.tfbuffer.get(self.config.live_frame, cloud.frame_id)
@@ -287,8 +303,7 @@ class LidarRelocalization(Module):
                 f"local_map skipped: no transform from {cloud.frame_id!r} to {self.config.live_frame!r}"
             )
             return
-        self.live.fold(cloud, to_live)
-        self._live_stamp = cloud.ts
+        center = self._center
         points = cloud.points_f32().reshape(-1, 3)
         if len(points):
             # The local map is a window around the robot, so its xy middle is close enough.
@@ -296,7 +311,10 @@ class LidarRelocalization(Module):
             middle = to_live.to_matrix() @ np.array(
                 [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, 0.0, 1.0]
             )
-            self._center = (float(middle[0]), float(middle[1]))
+            center = (float(middle[0]), float(middle[1]))
+        with self._lock:
+            self.live.fold(cloud, to_live)
+            self._live_stamp, self._center = cloud.ts, center
         self._live_changed.on_next(None)
 
     def _log_point_count_change(self, msg: PointCloud2) -> None:
@@ -383,7 +401,9 @@ class LidarRelocalization(Module):
                     refusals=n_global,
                 )
             return
-        self._refusals = 0
+        # After a search of the whole premap one more refusal searches again: fusion may not have taken
+        # the match, and the next refinement then starts from the fix that was already refused
+        self._refusals = n_global - 1 if lost else 0
         logger.info("relocalize lidar: accepted", time_cost_s=round(dt, 1), n_pts=len(msg))
         attempt.fix.transform.ts = msg.ts
         self._published_at = time.monotonic()

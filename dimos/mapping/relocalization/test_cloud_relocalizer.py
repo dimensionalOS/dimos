@@ -141,6 +141,26 @@ def test_a_near_fix_is_refined_by_icp_alone():
     assert (fix.translation - truth.translation).length() < 0.05
 
 
+def test_a_match_holds_no_tilt_and_still_places_the_cloud_where_it_matched():
+    rng = np.random.default_rng(0)
+    # A room 30 m from the map's origin, where a tilt about that origin moves it most
+    room = _room(rng) + np.array([30.0, 0.0, 0.0], dtype=np.float32)
+    relocalizer = CloudRelocalizer(PointCloud2.from_numpy(room).pointcloud, MID360)
+    truth = Transform(
+        rotation=Quaternion.from_euler(Vector3(0.0, np.radians(0.5), 0.0)),
+        frame_id="world",
+        child_frame_id="map",
+    )
+    world_room = (truth.to_matrix() @ np.c_[room, np.ones(len(room))].T).T[:, :3]
+    live = PointCloud2.from_numpy(world_room.astype(np.float32)).pointcloud
+    near = Transform(frame_id="world", child_frame_id="map")
+    fix = relocalizer.attempt(live, "world", "map", MapFix(near, np.eye(4) * 1e-4)).fix.transform
+    assert abs(fix.rotation.euler.x) < 1e-9 and abs(fix.rotation.euler.y) < 1e-9
+    middle = np.array([*room.mean(axis=0), 1.0])
+    apart = (fix.to_matrix() - truth.to_matrix()) @ middle
+    assert np.linalg.norm(apart[:3]) < 0.05
+
+
 def test_from_matrix_inverse_matches_linalg_inv():
     T = np.eye(4)
     T[:3, :3] = Rotation.from_euler("xyz", [0.1, -0.2, 1.3]).as_matrix()

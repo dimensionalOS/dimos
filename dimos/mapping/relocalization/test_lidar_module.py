@@ -235,11 +235,14 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     def send(n):
         local_maps.on_next(local_map([[i, 0, 0] for i in range(1, n + 1)]))
 
+    # Subscribed after the worker, so a change seen here has reached the worker first
+    sizes_told = []
+    m._live_changed.subscribe(lambda _: sizes_told.append(len(m.live)))
     send(1)
     busy.wait(5.0)
     for n in (2, 3, 4):
         send(n)
-    wait_for(lambda: len(m.live) == 4)
+    wait_for(lambda: sizes_told[-1] == 4)
     release.set()
     wait_for(lambda: len(seen) == 2)
     # One attempt on the first map, then one on the latest, none for those between
@@ -405,12 +408,15 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
 
     m._relocalizer, m._map_frame = FakeRelocalizer(), "premap"
     cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map")
-    for _ in range(4):
+    for _ in range(5):
         m._relocalize(cloud)
-    # two refused refinements, then a global search that is accepted, then refining again
-    assert seen == [False, False, True, False]
-    (estimate,) = published
-    np.testing.assert_allclose(read_pose(estimate.pose, "premap")[0].translation.x, 5.0)
+    # Two refused refinements, then a global search that is accepted. The fix has not taken it, so the
+    # next refinement is refused and the search runs again
+    assert seen == [False, False, True, False, True]
+    assert [read_pose(estimate.pose, "premap")[0].translation.x for estimate in published] == [
+        5.0,
+        5.0,
+    ]
 
 
 def robot_moving_along_map(m, stamp):
@@ -461,10 +467,19 @@ def test_folded_scans_are_placed_in_the_live_frame_by_tf_at_their_stamp(module):
     m._keep_scans()
     assert held(m.live) == [(3, 0, 0)]
     assert m._center == (1.0, 0.0)
+    # A later scan that has not joined the live map yet moves neither its stamp nor its middle
+    m._on_scan(
+        PointCloud2.from_numpy(
+            np.asarray([[2, 0, 0]], dtype=np.float32), frame_id="base_link", timestamp=6.0
+        )
+    )
+    assert (m._live_cloud().ts, m._center) == (5.0, (1.0, 0.0))
 
 
 def _scan_from(frame: str) -> PointCloud2:
-    return PointCloud2.from_numpy(np.asarray([[2, 0, 0]], dtype=np.float32), frame_id=frame)
+    return PointCloud2.from_numpy(
+        np.asarray([[2, 0, 0]], dtype=np.float32), frame_id=frame, timestamp=1.0
+    )
 
 
 @pytest.mark.parametrize(

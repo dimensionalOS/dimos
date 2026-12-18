@@ -71,6 +71,16 @@ class _Alignment(NamedTuple):
     result: RegistrationResult
     source: PointCloud
     target: PointCloud
+    # Roll and pitch (deg) the registration had before they were left out
+    tilt_deg: float = 0.0
+
+
+def _level(placement: Matrix, about: Matrix) -> Matrix:
+    """*placement* without its roll and pitch, turned about the point *about* so that point lands where it did."""
+    level = np.eye(4)
+    level[:3, :3] = yaw_rotation(math.atan2(placement[1, 0], placement[0, 0]))
+    level[:3, 3] = placement[:3, :3] @ about + placement[:3, 3] - level[:3, :3] @ about
+    return level
 
 
 class RelocAttempt(NamedTuple):
@@ -233,7 +243,24 @@ class CloudRelocalizer:
             coarse_T = result.transformation
         return _Alignment(result, source, target)
 
+    def _leveled(self, aligned: _Alignment) -> _Alignment:
+        """*aligned* without its roll and pitch, which a fix does not hold, scored again as it then lies."""
+        import open3d as o3d
+
+        cfg = self.config
+        placement = np.asarray(aligned.result.transformation)
+        middle = np.asarray(aligned.source.points).mean(axis=0)
+        result = o3d.pipelines.registration.evaluate_registration(
+            aligned.source,
+            aligned.target,
+            cfg.voxel_fine * cfg.icp_dist_factor,
+            _level(placement, middle),
+        )
+        tilt_deg = math.degrees(math.acos(min(max(float(placement[2, 2]), -1.0), 1.0)))
+        return _Alignment(result, aligned.source, aligned.target, tilt_deg)
+
     def _align(self, local_map: PointCloud, initial: Matrix | None) -> _Alignment:
+        """The best registration, level: its fitness is that of the placement a fix can hold."""
         import open3d as o3d
 
         cfg = self.config
@@ -241,7 +268,7 @@ class CloudRelocalizer:
         _limit_openmp_threads(cfg.threads)
 
         if initial is not None:
-            return self._refine(self._fine(local_map), initial)
+            return self._leveled(self._refine(self._fine(local_map), initial))
         source = self._prepare(local_map)
         dist = cfg.voxel_coarse * cfg.coarse_dist_factor
 
@@ -263,7 +290,7 @@ class CloudRelocalizer:
             )
 
         scored = [
-            self._refine(source.fine, np.asarray(hypothesis().transformation))
+            self._leveled(self._refine(source.fine, np.asarray(hypothesis().transformation)))
             for _ in range(max(cfg.ransac_restarts, 1))
         ]
         return max(scored, key=lambda aligned: aligned.result.fitness)
@@ -313,11 +340,16 @@ class CloudRelocalizer:
             return np.zeros((4, 4))
         target = aligned.target if moved <= _ICP_MARGIN_M else None
         found = xyz_yaw(Transform.from_matrix(np.linalg.inv(aligned.result.transformation)))
+        middle = points.mean(axis=0)
         spread = np.zeros((4, 4))
         for motion in motions:
             start = transform_of(motion, "", "", 0.0).to_matrix()
             rerun = self._refine(aligned.source, initial @ np.linalg.inv(start), target).result
-            landed = xyz_yaw(Transform.from_matrix(np.linalg.inv(rerun.transformation)))
+            landed = xyz_yaw(
+                Transform.from_matrix(
+                    np.linalg.inv(_level(np.asarray(rerun.transformation), middle))
+                )
+            )
             off = motion_between(found, landed)
             spread += np.outer(off, off)
         return spread / len(motions)
@@ -343,7 +375,10 @@ class CloudRelocalizer:
         start = None if initial is None else np.asarray(initial.transform.inverse().to_matrix())
         aligned = self._align(local_map, start)
         result = aligned.result
-        logger.info(f"align: fitness={result.fitness:.3f} rmse={result.inlier_rmse:.3f}")
+        logger.info(
+            f"align: fitness={result.fitness:.3f} rmse={result.inlier_rmse:.3f} "
+            f"without its {aligned.tilt_deg:.2f} deg of tilt"
+        )
         if result.fitness < self.config.fitness_threshold:
             return RelocAttempt(None, result)
         covariance = self._match_covariance(aligned)
