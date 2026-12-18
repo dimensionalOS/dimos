@@ -201,12 +201,13 @@
           editableSet = pythonSet.overrideScope (lib.composeManyExtensions [ editableOverlay editablesOverlay opencvAlias ]);
         in
         {
-          inherit python pythonSet workspace;
+          inherit python pythonSet workspace lock;
 
-          # the Go2 and the packages it requires in a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
-          env = (pythonSet.mkVirtualEnv "dimos-env" go2Spec).overrideAttrs (old: {
+          # every package but the models (PyTorch) and the viewer in a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
+          env = (pythonSet.mkVirtualEnv "dimos-env" cliSpec).overrideAttrs (old: {
             meta = (old.meta or { }) // { mainProgram = "dimos"; };
           });
+          go2Env = pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec;
 
           # a `nix develop` env from a spec ({ package = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
           devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
@@ -221,6 +222,8 @@
         # the Go2 and the packages it requires, with ONNX Runtime for its simulated policy: no models, no rerun
         # and no speech to text, small enough for the browser. The application would bring PyTorch
         go2Spec = { dimos-unitree = [ "onnx" ]; };
+        # what `nix run .#dimos` lists and runs. The application is not in it: it requires the models
+        cliSpec = lib.genAttrs (lib.subtractLists [ "app" "workspace" "dimos-models" "dimos-visualization" ] py.lock.manifest.members) (_: [ ]) // go2Spec;
 
         # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each data archive is its own store path
         # archives: the sha256 of each archive's .tar.gz by its name; the first 32 digits are the hash in the code's get_data("<hash>/<name>")
@@ -580,7 +583,7 @@
         ## Local dev shell
         devShells = devShells;
 
-        ## the Go2's packages and their python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
+        ## the packages without the models and the viewer, and their python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
         packages.dimos = py.env;
         ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
         apps.tests = {
@@ -604,10 +607,10 @@
           }}/bin/dimos-tests";
         };
         ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
-        packages.sim = simApp { env = py.env; archives = { go2_sim = "f4a154d8be7ba9855c8292fde5e051dda591a35d58a1d74b63484b8ef679575c"; }; };
+        packages.sim = simApp { env = py.go2Env; archives = { go2_sim = "f4a154d8be7ba9855c8292fde5e051dda591a35d58a1d74b63484b8ef679575c"; }; };
         ## the go2 sim with the `.#go2` shell's packages (no rerun): `SIMULATION=mujoco nix run .#go2 -- unitree-go2`
         packages.go2 = simApp {
-          env = py.pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec;
+          env = py.go2Env;
           archives = {
             mujoco_sim = "4232d61e4af19dee0c0e3a8f55f2c1b48b28a70f810ff17039876a48b999d6d2";
             mujoco_menagerie = "5d19265c8aefb6e80b92b803ae164f18d214b827f9f090436eccdf831c5db236";
