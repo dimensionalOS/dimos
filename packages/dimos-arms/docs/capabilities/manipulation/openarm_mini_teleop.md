@@ -9,7 +9,7 @@ connection publishes the arms' joint targets and jaw openings directly.
 ## Install
 
 ```bash
-uv sync --extra leader-teleop --extra manipulation
+uv sync --package dimos-arms --extra feetech --inexact
 ```
 
 ## Calibration
