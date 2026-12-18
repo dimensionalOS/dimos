@@ -1533,6 +1533,15 @@ def test_receiver_landing_selects_nearest_clear_footprint_once() -> None:
         stroke("place", 15.0, (x, 0.34), 0.04)
 
 
+def test_receiver_inset_moves_inward_and_preserves_the_far_edge_clearance() -> None:
+    center = np.array([SITE.destination.x[0], 0.28])
+    assert SITE.nearest_landing(center, 0.027)[0] == pytest.approx(
+        SITE.nearest_landing(center)[0] + 0.027
+    )
+    center[0] = SITE.destination.x[1]
+    np.testing.assert_array_equal(SITE.nearest_landing(center, 0.027), SITE.nearest_landing(center))
+
+
 def test_delivery_inventory_must_match_the_selected_landing() -> None:
     feedback = PackingFeedback(SITE)
     for stamp in (10, 10.12):
@@ -1658,6 +1667,31 @@ def test_reach_scores_choose_between_feasible_stances() -> None:
     assert fast.stock is not None and not fast.stages
     for actual in (_approaching(0.3, 0.0, 0.0), _approaching(0.0, -0.18, 0.0)):
         assert PackingApproach.plan(inputs, 10.13, True, actual, policy=policy).stages
+
+
+def test_extended_pinch_keeps_one_face_offset_and_near_servo_is_unchanged() -> None:
+    policy = _learned_program()
+    original = policy.model_copy(update={"reach_actor": None})
+
+    def targets(x: float, actor: PackingCandidate) -> dict[str, FloatArray]:
+        stock = packing.Stock(
+            np.array([-0.455, 0.0, 0.75]),
+            np.array([x, -0.24, 0.75]),
+            pocket=(0.0387, 0.0, 0.007),
+        )
+        return {
+            step.name: step.target.positions[0]
+            for step in packing._stages(SITE, actor, stock, standing())
+        }
+
+    new = targets(-0.56, policy)
+    old = targets(-0.56, original)
+    for stage in ("lower", "close"):
+        np.testing.assert_allclose(new[stage] - old[stage], [0.017, 0, 0])
+    assert new["set"][2] - old["set"][2] == pytest.approx(0.019)
+    near = targets(-0.40, policy)
+    for stage, position in targets(-0.40, original).items():
+        np.testing.assert_array_equal(near[stage], position)
 
 
 @pytest.mark.parametrize("hand", [0, 1])

@@ -134,11 +134,13 @@ class PackingSite(BaseModel):
         length, width, height = self.tote_m
         return width + 0.06, length + 0.06, height
 
-    def nearest_landing(self, center: FloatArray) -> FloatArray:
-        """Project the observed base center onto the feasible receiver rectangle."""
+    def nearest_landing(self, center: FloatArray, inset_m: float = 0.0) -> FloatArray:
+        """Project onto the receiver and allow for measured rollback on opening."""
         half = np.array(self.landing_size[:2]) / 2
         lower, upper = np.array([self.destination.x, self.destination.y]).T
-        return np.clip(center, lower + half, upper - half)
+        goal = np.clip(center, lower + half, upper - half)
+        goal[0] = min(goal[0] + inset_m, upper[0] - half[0])
+        return goal
 
     @model_validator(mode="after")
     def check_fit(self) -> Self:
@@ -445,6 +447,7 @@ class PackingCandidate(BaseModel):
     level_deg: float = Field(default=6, ge=0, le=10)
     landing_bias_m: XY = (0.006, -0.002)
     nearest_landing: bool = False
+    landing_inset_m: float = Field(default=0.0, ge=0)
     landing_gain: float = Field(default=0.94, ge=0.4, le=1)
     descent_m: float = Field(default=0.12, ge=0.10, le=0.15)
 
@@ -1156,16 +1159,19 @@ def _stages(
                     slot[:2] += [0.004, 0.022 if stock.hand else -0.022]
                 height_m = 0.24
                 seat_m = 0.093
-        if stock.pocket and policy.reach_actor:
+        if stock.pocket and policy.reach_actor and stock.past_center:
+            # The near pickups use the existing depth servo. Their grip
+            # height, release and approach were trained together.
             slot += policy.reach_actor.insertion(stock.hand, stock.pocket, stock.yaw_rad)
-            if stock.past_center and front and stock.pocket[1]:
+            if front and stock.pocket[1]:
                 # The outer finger can pull on the wall as the jaws open.
                 # Lift the release and leave clearance on the outside.
                 seat_m += 0.016
                 slot[:2] += [0.003, -0.012 if stock.hand else 0.012]
-            if stock.past_center and not front and not stock.pocket[1]:
-                # Seat below the pump shoulders before opening between neighbours.
-                seat_m = 0.055
+            elif front:
+                # The center has two neighbours. Keep the jaws above their
+                # shoulders as they open.
+                seat_m += 0.019
         # Beyond the rim, the G1 reaches the pump collar before its
         # barrel. Lower the pinch into the wall band and use a flatter
         # transfer from the rear edge so the loaded elbow stays unfolded.
@@ -1198,9 +1204,14 @@ def _stages(
             if rear and front and key == "move":
                 # Cross the shoulder of the previous bottle before descending.
                 hands[0, 0] += 0.015
-            if descent and not stock.hand and key in ("lower", "close"):
-                # The left finger sweeps under the pump lever while pitching
-                # down. Center on the near face until the pads close.
+            if (
+                descent
+                and not stock.hand
+                and key in ("lower", "close")
+                and not (policy.reach_actor and rear)
+            ):
+                # At full extension the learned pinch already accounts for
+                # the left finger's sweep. A second offset grasps the corner.
                 hands[0, 0] += 0.017
             order = [stock.hand, 1 - stock.hand]
             add(key, hands[order], Rotation.concatenate([attitude, ready])[order], duration, opened)
@@ -1548,7 +1559,7 @@ class PackingProgram(PoseProgram):
             if self.phase == "carry" and self.policy.nearest_landing:
                 # The destination is the worktop. Choose once at arrival,
                 # then retain the same target through descent and inspection.
-                self.placement_goal = site.nearest_landing(center)
+                self.placement_goal = site.nearest_landing(center, self.policy.landing_inset_m)
             residual = self.placement_goal - center
             if self.phase == "carry":
                 # Center above the table before descending. Use the first
@@ -1761,21 +1772,6 @@ class PackingProgram(PoseProgram):
             stage.target.positions + self._translation,
             self._rotation * _rotation(stage.target.orientations),
         )
-        if (
-            self.policy.reach_actor
-            and self.wrist_led
-            and stage.name == "move"
-            and self.stock is not None
-            and self.stock.pocket
-            and self.stock.pocket[0] > 0
-        ):
-            # A correction for an extended lift rotates the bottle into the
-            # rim at the near pocket. Rebase orientation at the transfer
-            # waypoint and blend out the measured lift displacement.
-            self._target.orientations[self.hand] = stage.target.orientations[self.hand]
-            self._target.positions[self.hand] = (
-                stage.target.positions[self.hand] + 0.5 * self._translation[self.hand]
-            )
         if self.policy.reach_actor and self.wrist_led and stage.name in ("lower", "close"):
             if stage.name == "lower":
                 self._pinch_offset = self._reach_offset(self.policy.reach_actor)
