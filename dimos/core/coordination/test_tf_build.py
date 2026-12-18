@@ -121,9 +121,22 @@ def test_one_tree_passes() -> None:
     _verify(autoconnect(Odom.blueprint(), Lidar.blueprint()))
 
 
-def test_two_parents_is_refused() -> None:
+def test_two_parents_with_one_path_between_any_two_frames_pass() -> None:
+    _verify(
+        autoconnect(
+            Odom.blueprint(),
+            Lidar.blueprint(
+                tf_frames_local={"body": "base_link", "lidar": "odom_frame"},
+                tf_edges=[("lidar", "body")],
+            ),
+        )
+    )
+
+
+def test_a_second_path_between_two_frames_is_refused() -> None:
     with pytest.raises(
-        ValueError, match=r"'base_link' has several parents: odom_frame \(from lidar\), world"
+        ValueError,
+        match=r"'world' -> 'odom_frame' \(from backupodom\) is a second path between frames already joined by 'world' - 'base_link' - 'odom_frame'",
     ):
         _verify(
             autoconnect(
@@ -132,6 +145,7 @@ def test_two_parents_is_refused() -> None:
                     tf_frames_local={"body": "base_link", "lidar": "odom_frame"},
                     tf_edges=[("lidar", "body")],
                 ),
+                BackupOdom.blueprint(tf_frames_local={"body": "odom_frame"}),
             )
         )
 
@@ -144,7 +158,7 @@ def test_same_edge_from_two_modules_warns(mocker: MockerFixture) -> None:
 
 
 def test_cycle_is_refused() -> None:
-    with pytest.raises(ValueError, match="form a cycle"):
+    with pytest.raises(ValueError, match="is a second path between"):
         _verify(
             autoconnect(
                 Lidar.blueprint(),
@@ -182,9 +196,12 @@ def test_build_checks_the_namespaced_tree() -> None:
         Odom.blueprint().namespace("robot0"),
         Odom.blueprint().namespace("robot1"),
         Odom.blueprint(),
-        BackupOdom.blueprint(tf_frames_global={"world": "map"}),
+        BackupOdom.blueprint(tf_frames_global={"world": "robot0/base_link"}),
     ).solidify()
-    with pytest.raises(ValueError, match="'base_link' has several parents"):
+    with pytest.raises(
+        ValueError,
+        match="'world' -> 'robot0/base_link' .* is a second path between frames already joined by 'world' - 'base_link' - 'robot0/base_link'",
+    ):
         ModuleCoordinator.build(
             blueprint,
             BlueprintConfigParser(blueprint).parse(environ={}, overrides={"g": {"viewer": "none"}}),

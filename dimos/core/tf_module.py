@@ -14,7 +14,7 @@
 
 """A module whose tf frames are declared in its config, so a blueprint can namespace and check them."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from functools import cached_property
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, TypeAlias, TypeVar, cast, get_type_hints
@@ -144,53 +144,41 @@ class TfModule(Module):
 
     @staticmethod
     def blueprint_checks(atoms: "list[BlueprintAtom]") -> None:
-        """Refuse a frame with two parents or declared edges that form a cycle; warn on an edge with two owners or several trees. Modules with skip_tf_checks are left out."""
-        publishers: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+        """Refuse declared edges giving two frames more than one path between them (a frame may have several parents); warn on an edge with two owners or several trees. Modules with skip_tf_checks are left out."""
+        owners: dict[tuple[str, str], list[str]] = defaultdict(list)
         for atom in atoms:
             if not _is_checked(atom):
                 continue
-            for parent, child in cast("type[TfModule]", atom.module).edge_ids_of(atom):
-                publishers[child][parent].append(atom.name)
-        if not publishers:
+            for edge in cast("type[TfModule]", atom.module).edge_ids_of(atom):
+                owners[edge].append(atom.name)
+        if not owners:
             return
 
-        errors = []
-        for child, parents in sorted(publishers.items()):
-            if len(parents) > 1:
-                listed = ", ".join(
-                    f"{parent} (from {', '.join(names)})"
-                    for parent, names in sorted(parents.items())
+        for (parent, child), names in sorted(owners.items()):
+            if len(names) > 1:
+                logger.warning(
+                    f"tf edge '{parent}' -> '{child}' is declared by several modules "
+                    f"({', '.join(names)}); only one module should own an edge"
                 )
-                errors.append(f"    - '{child}' has several parents: {listed}")
-            for parent, names in parents.items():
-                if len(names) > 1:
-                    logger.warning(
-                        f"tf edge '{parent}' -> '{child}' is declared by several modules "
-                        f"({', '.join(names)}); only one module should own an edge"
-                    )
 
-        # Union-find over the declared edges: one component per tree.
-        component: dict[str, str] = {}
+        # Each edge joins two trees; one joining frames already connected is a second path between them.
+        neighbors: dict[str, set[str]] = defaultdict(set)
+        errors = []
+        for (parent, child), names in sorted(owners.items()):
+            path = _path_between(neighbors, parent, child)
+            if path is not None:
+                errors.append(
+                    f"    - '{parent}' -> '{child}' (from {', '.join(names)}) is a second path between "
+                    f"frames already joined by {' - '.join(repr(frame) for frame in path)}"
+                )
+                continue
+            neighbors[parent].add(child)
+            neighbors[child].add(parent)
 
-        def root_of(frame: str) -> str:
-            while component.setdefault(frame, frame) != frame:
-                frame = component[frame]
-            return frame
-
-        for child, parents in publishers.items():
-            for parent in parents:
-                component[root_of(child)] = root_of(parent)
-        trees: dict[str, set[str]] = defaultdict(set)
-        for frame in list(component):
-            trees[root_of(frame)].add(frame)
-        for tree in trees.values():
-            if not tree - publishers.keys():
-                errors.append(f"    - frames {sorted(tree)} form a cycle (none of them is a root)")
-
+        trees = _connected_frames(neighbors)
         if len(trees) > 1:
-            roots = sorted(
-                sorted(tree - publishers.keys()) or sorted(tree)[:1] for tree in trees.values()
-            )
+            children = {child for _, child in owners}
+            roots = sorted(sorted(tree - children) or sorted(tree)[:1] for tree in trees)
             # Only a warning: separate robots' odometry stays disconnected until something localizes them.
             undeclared_publishers = sorted(
                 atom.name
@@ -241,6 +229,39 @@ def _frame_ids(local: dict[str, str], shared: dict[str, str], prefix: str) -> di
     if prefix:
         local = {role: f"{prefix}/{frame}" for role, frame in local.items()}
     return {**shared, **local}
+
+
+def _path_between(neighbors: dict[str, set[str]], start: str, goal: str) -> list[str] | None:
+    """The frames from ``start`` to ``goal`` along ``neighbors``' edges, or None when they are not connected."""
+    previous: dict[str, str | None] = {start: None}
+    queue = deque([start])
+    while queue:
+        frame = queue.popleft()
+        if frame == goal:
+            path = [frame]
+            while (step := previous[path[-1]]) is not None:
+                path.append(step)
+            return path[::-1]
+        for neighbor in sorted(neighbors.get(frame, ())):
+            if neighbor not in previous:
+                previous[neighbor] = frame
+                queue.append(neighbor)
+    return None
+
+
+def _connected_frames(neighbors: dict[str, set[str]]) -> list[set[str]]:
+    """The frames ``neighbors`` connects, one set per tree."""
+    trees: list[set[str]] = []
+    for start in neighbors:
+        if any(start in tree for tree in trees):
+            continue
+        tree, stack = {start}, [start]
+        while stack:
+            for neighbor in neighbors[stack.pop()] - tree:
+                tree.add(neighbor)
+                stack.append(neighbor)
+        trees.append(tree)
+    return trees
 
 
 def _is_checked(atom: "BlueprintAtom") -> bool:

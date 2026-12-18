@@ -49,12 +49,12 @@ alfred_mls_nav_lidar = autoconnect(
             # Gyro yaw halved final drift on drive_2026-08-18_23-05-04.db, 2.66 m out to 1.33 m
             # against a 0.59 m floor on the lidar reference's own heading. Datasheet-class
             # figures for the part, not an Allan variance of this particular camera.
-            ImuConfig(frame_id="camera_front_imu_optical_frame", **IMU_BMI055),
+            ImuConfig(frame="camera_front_imu_optical_frame", **IMU_BMI055),
             # The Mid-360's built-in IMU, an order of magnitude quieter than the D455's BMI055, which is
             # the point of the pairing: the filter keeps a bias pair per IMU, so the good gyro keeps its
             # say instead of being averaged into the cheap one.
             ImuConfig(
-                frame_id=MID360_IMU_FRAME,
+                frame=MID360_IMU_FRAME,
                 gyro_noise_density=7.9e-5,
                 gyro_random_walk=2e-6,
                 accel_noise_density=9.8e-4,

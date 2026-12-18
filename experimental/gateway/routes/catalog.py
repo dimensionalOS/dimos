@@ -41,15 +41,18 @@ async def listed(state: State) -> list[dict[str, Any]]:
 
 async def blueprint_list(state: State) -> list[dict[str, Any]]:
     entries = await listed(state)
-    notes = await asyncio.to_thread(
-        catalog.notes_for, state.dimos_dir, [entry["name"] for entry in entries]
-    )
+    notes = await asyncio.to_thread(catalog.notes_for, state.dimos_dir, entries)
     return catalog.blueprints(entries, state.scanner.cache(), notes)
 
 
+async def canonical(state: State, name: str) -> str:
+    """The name the catalog lists a blueprint by, given it or one of its aliases (m20 -> dimos-m20.m20)."""
+    return catalog.canonical_name(await listed(state), check_name(name))
+
+
 async def find_blueprint(state: State, name: str) -> dict[str, Any]:
-    """A blueprint the gateway's checkout has, or one running from another checkout."""
-    check_name(name)
+    """A blueprint the gateway's checkout has, or one running from another checkout (by its name or an alias)."""
+    name = await canonical(state, name)
     found = next(
         (candidate for candidate in await blueprint_list(state) if candidate["name"] == name), None
     )
@@ -60,14 +63,15 @@ async def find_blueprint(state: State, name: str) -> dict[str, Any]:
     return found
 
 
-async def check_blueprint(state: State, name: str) -> None:
-    """find_blueprint's 404 without building every blueprint's catalog entry (notes_for alone is ~1.5 s on the M20)."""
-    check_name(name)
+async def check_blueprint(state: State, name: str) -> str:
+    """find_blueprint's 404 without building every blueprint's catalog entry (notes_for alone is ~1.5 s on the M20); its listed name."""
+    name = await canonical(state, name)
     if (
         not await has_locally(state, name)
         and await asyncio.to_thread(running_source, state, name) is None
     ):
         raise ApiError(404, f"no blueprint {name}")
+    return name
 
 
 async def has_locally(state: State, name: str) -> bool:
@@ -75,8 +79,8 @@ async def has_locally(state: State, name: str) -> bool:
 
 
 def running_source(state: State, name: str) -> launches.RunSource | None:
-    """Where the live run of this blueprint came from, when that isn't the gateway's checkout."""
-    run = launches.run_of(name)
+    """Where the live run of this blueprint (under its name or an alias) came from, when that isn't the gateway's checkout."""
+    run = launches.run_of(*catalog.names_of(state.listed or [], name))
     source = launches.run_source(str(run["run_id"])) if run else None
     if source is None or source.checkout.resolve() == state.dimos_dir.resolve():
         return None
@@ -110,12 +114,11 @@ async def everything(
     fields: str | None = None,
 ) -> dict[str, Any]:
     entries = await listed(state)
-    notes = await asyncio.to_thread(
-        catalog.notes_for, state.dimos_dir, [entry["name"] for entry in entries]
-    )
+    notes = await asyncio.to_thread(catalog.notes_for, state.dimos_dir, entries)
     cache = state.scanner.cache()
     blueprints, modules = catalog.blueprints(entries, cache, notes), catalog.modules(cache, notes)
     if blueprint is not None:
+        blueprint = catalog.canonical_name(entries, blueprint)
         blueprints = [entry for entry in blueprints if entry["name"] == blueprint]
         names = {name for entry in blueprints for name in entry["modules"]}
         modules = [entry for entry in modules if entry["name"] in names]
@@ -150,7 +153,7 @@ async def scan_all(
 async def scan_blueprint(
     state: GatewayState, name: str, timeout: float = constants.SCAN_ITEM_TIMEOUT_S
 ) -> dict[str, Any]:
-    await check_blueprint(state, name)
+    name = await check_blueprint(state, name)
     state.cache = introspect.Cache()
     return {"job": state.scanner.start_one(name, timeout).id}
 
@@ -170,6 +173,7 @@ async def blueprint(
     format: Literal["yaml", "json"] = "yaml",
 ) -> dict[str, Any]:
     """`composition_yaml`: the blueprint as its code wrote it, a repeated part written once; `?format=json`: `composition`."""
+    name = await canonical(state, name)
     found = await find_blueprint(state, name)
     wanted = {field.strip().split(".")[0] for field in fields.split(",")} if fields else None
     if wanted is None or wanted & {
@@ -198,7 +202,7 @@ async def blueprint(
 
 @router.get("/blueprints/{name}/source", response_model=responses.SourceFile)
 async def blueprint_source(state: GatewayState, name: str) -> dict[str, Any]:
-    await check_blueprint(state, name)
+    name = await check_blueprint(state, name)
     found = await from_run_checkout(state, ["source", name], await has_locally(state, name))
     return await read_source(state, found, name, found)
 
@@ -209,7 +213,7 @@ async def blueprint_source(state: GatewayState, name: str) -> dict[str, Any]:
     openapi_extra={"x-slow": True},
 )
 async def blueprint_config(state: GatewayState, name: str) -> Any:
-    await check_blueprint(state, name)
+    name = await check_blueprint(state, name)
     found = await from_run_checkout(state, ["config", name], await has_locally(state, name))
     found.pop("checkout")
     found.pop("checkoutError")
@@ -227,7 +231,7 @@ async def blueprint_graph(
     choice: Annotated[list[str] | None, Query()] = None,
 ) -> dict[str, Any]:
     """The graph ?choice=<id>=<value> picks resolve to (other choices at their defaults)."""
-    await check_blueprint(state, name)
+    name = await check_blueprint(state, name)
     picks: dict[str, str] = {}
     for pick in choice or []:
         choice_id, equals, value = pick.partition("=")
@@ -287,9 +291,7 @@ async def global_config() -> dict[str, Any]:
 @router.get("/modules", response_model=responses.ModuleList)
 async def modules(state: GatewayState, fields: str | None = None) -> dict[str, Any]:
     entries = await listed(state)
-    notes = await asyncio.to_thread(
-        catalog.notes_for, state.dimos_dir, [entry["name"] for entry in entries]
-    )
+    notes = await asyncio.to_thread(catalog.notes_for, state.dimos_dir, entries)
     return picked(
         {"modules": catalog.modules(state.scanner.cache(), notes), "scan": await scan(state)},
         fields,
@@ -371,7 +373,7 @@ async def module_source(
         found = await importable_module(state, name)
         detail = await state.introspected(["module", found["class"]])
         return await read_source(state, {"checkout": None}, name, detail)
-    await check_blueprint(state, blueprint)
+    blueprint = await check_blueprint(state, blueprint)
     found = await from_run_checkout(
         state, ["blueprint", blueprint], await has_locally(state, blueprint)
     )
@@ -424,9 +426,7 @@ async def rpc(
 @router.get("/robots", response_model=responses.Robots)
 async def robots(state: GatewayState, fields: str | None = None) -> dict[str, Any]:
     entries = await listed(state)
-    notes = await asyncio.to_thread(
-        catalog.notes_for, state.dimos_dir, [entry["name"] for entry in entries]
-    )
+    notes = await asyncio.to_thread(catalog.notes_for, state.dimos_dir, entries)
     return picked({"types": notes.get("types", {}), "robots": catalog.robot_list(notes)}, fields)
 
 

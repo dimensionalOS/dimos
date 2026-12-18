@@ -90,7 +90,13 @@ _go2_nav_stack = autoconnect(
     GO2DDS.blueprint(**_MID360_KWARGS, obstacle_avoidance=False).remappings(_MID360_REMAPPINGS),
     mid360_for_pointlio(),
     _go2_nav,
-    PremapModule.blueprint(world_frame="odom", live_cloud="local_map", relocalize=MID360_NAV),
+    PremapModule.blueprint(
+        tf_frames_global={"world": "odom", "premap": "map"},
+        tf_frames_local={"map": "map"},
+        tf_edges=[("world", "premap")],
+        live_cloud="local_map",
+        relocalize=MID360_NAV,
+    ),
     PointLio.blueprint(),
 )
 

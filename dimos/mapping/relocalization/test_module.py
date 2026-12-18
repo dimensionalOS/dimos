@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dataclasses import replace
 import time
 from types import SimpleNamespace
 from typing import get_type_hints
@@ -20,16 +21,26 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.core.coordination.blueprints import autoconnect, config_defaults
 from dimos.core.stream import In
+from dimos.core.tf_module import TfModule
 from dimos.mapping.relocalization import module as relocalization
 from dimos.mapping.relocalization.cloud_relocalizer import MID360, CloudRelocalizer
-from dimos.mapping.relocalization.module import PremapModule
+from dimos.mapping.relocalization.module import Config, PremapModule
 from dimos.mapping.relocalization.utils import LiveMap
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
+
+# world, map and the premap apart (map -> premap split), and the frames test scans arrive in
+_SPLIT: dict = {
+    "tf_frames_global": {"world": "world", "premap": "premap"},
+    "tf_frames_local": {"map": "map", "front": "front", "rear": "rear"},
+    "tf_edges": [("world", "map"), ("world", "premap")],
+}
 
 
 @pytest.fixture
@@ -118,12 +129,13 @@ def test_premap_defines_the_map_frame_and_waits_for_a_fix(module, tmp_path):
     m._resolve_map(str(path))
     m._load_premap(str(path))
     assert m.premap is not None and len(m.premap) == 5
-    assert m.premap.frame_id == "map/v1"
+    # the premap role's frame, not the recording's map/v1
+    assert m.premap.frame_id == "map"
     assert len(disposables) == 1  # the gated publish
     assert published == []  # ... which stays silent until a fix lands
-    m.submit(Transform.from_matrix(np.eye(4), frame_id="world", child_frame_id="map/v1"))
+    m.submit(Transform.from_matrix(np.eye(4), frame_id="world", child_frame_id="map"))
     assert published == [m.premap]  # ... once, on that fix
-    m.submit(Transform.from_matrix(np.eye(4), frame_id="world", child_frame_id="map/v1"))
+    m.submit(Transform.from_matrix(np.eye(4), frame_id="world", child_frame_id="map"))
     assert published == [m.premap]  # ... and never again
     disposables[0].dispose()
 
@@ -308,7 +320,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
 
     monkeypatch.setattr(relocalization, "CloudRelocalizer", FakeRelocalizer)
     m = module(
-        map_frame="premap",
+        **_SPLIT,
         relocalize_once=False,
         live_cloud="lidar",
         match_interval_s=0.0,
@@ -523,7 +535,7 @@ def test_tf_goes_out_at_start_with_every_scan_at_its_stamp_and_on_every_fix(modu
     """world -> map is on tf from the start; each scan carries it stamped like the scan, for stamped lookups."""
     from reactivex import Subject
 
-    m = module(map_frame="premap")
+    m = module(**_SPLIT)
     sent, scans = [], Subject()
     m.tf = SimpleNamespace(publish=sent.append)
     m.lidar = SimpleNamespace(observable=lambda: scans)
@@ -552,7 +564,7 @@ def _fix(x, yaw_deg=0.0, frame_id="world", child_frame_id="premap"):
 
 
 def test_the_premap_is_placed_once_and_later_fixes_move_world_to_map(module):
-    m = module(map_frame="premap")
+    m = module(**_SPLIT)
     sent = []
     m.tf = SimpleNamespace(publish=sent.append)
 
@@ -577,7 +589,7 @@ def test_the_premap_is_placed_once_and_later_fixes_move_world_to_map(module):
 
 def test_local_map_is_kept_in_map(module):
     """The ray tracer maps in world; its voxels are kept in map, the odometry frame no fix moves."""
-    m = module(map_frame="premap", relocalize_once=False)
+    m = module(**_SPLIT, relocalize_once=False)
     m.tf = SimpleNamespace(publish=lambda _: None)
     m.submit(_fix(2.0))
     m.submit(_fix(2.5))  # world -> map is now -0.5
@@ -588,7 +600,7 @@ def test_local_map_is_kept_in_map(module):
 def test_a_cloud_in_the_map_frame_is_refined_into_a_world_fix(module, monkeypatch):
     """The kept live map is in map, so its fix is map -> premap, and world -> map follows it."""
 
-    m = module(map_frame="premap", relocalize_once=False)
+    m = module(**_SPLIT, relocalize_once=False)
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     m.tf = SimpleNamespace(publish=lambda _: None)
     m.submit(_fix(2.0))
@@ -616,7 +628,7 @@ def test_a_cloud_in_the_map_frame_is_refined_into_a_world_fix(module, monkeypatc
 
 def test_refused_refinements_fall_back_to_a_global_search(module):
     """An error ICP cannot reach (a bad first fix, a jump) is found again by searching the whole premap."""
-    m = module(map_frame="premap", relocalize_once=False, global_after_refusals=2)
+    m = module(**_SPLIT, relocalize_once=False, global_after_refusals=2)
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     m.tf = SimpleNamespace(publish=lambda _: None)
     m.submit(_fix(2.0))
@@ -639,7 +651,7 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
 
 
 def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
-    m = module(map_frame="premap", relocalize_once=False, fix_smoothing_s=2.0)
+    m = module(**_SPLIT, relocalize_once=False, fix_smoothing_s=2.0)
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     m.tf = SimpleNamespace(publish=lambda _: None)
     searches = iter([2.0, 5.0])
@@ -676,7 +688,7 @@ def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
 
 def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
     """A body scan is placed by map -> base_link at its stamp, so a world -> map jump moves nothing kept."""
-    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
+    m = module(**_SPLIT, relocalize_once=False, live_cloud="lidar")
     m.tf = SimpleNamespace(publish=lambda _: None)
     odom = Transform(translation=Vector3(1.0, 0.0, 0.0), frame_id="map", child_frame_id="base_link")
     m._tf = SimpleNamespace(
@@ -692,7 +704,7 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
 
 
 def test_clouds_without_a_transform_are_skipped(module):
-    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
+    m = module(**_SPLIT, relocalize_once=False, live_cloud="lidar")
     m._tf = SimpleNamespace(get=lambda *_: None, dispose=lambda: None)
     scan = PointCloud2.from_numpy(np.zeros((1, 3), dtype=np.float32), frame_id="base_link")
     assert m._place_scan(scan) is None
@@ -705,7 +717,7 @@ def test_clouds_without_a_transform_are_skipped(module):
 
 def test_folded_scans_are_kept_in_map_whatever_world_to_map_does(module):
     """lidar_live_map: a body scan folds into the live map placed by map -> base_link at its stamp."""
-    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar", lidar_live_map=True)
+    m = module(**_SPLIT, relocalize_once=False, live_cloud="lidar", lidar_live_map=True)
     m.tf = SimpleNamespace(publish=lambda _: None)
     odom = Transform(translation=Vector3(1.0, 0.0, 0.0), frame_id="map", child_frame_id="base_link")
     m._tf = SimpleNamespace(
@@ -738,7 +750,7 @@ def test_an_attempt_waits_for_a_scan_from_every_configured_frame(
     module, attempt_after_frames, frames, attempts
 ):
     m = module(
-        map_frame="premap",
+        **_SPLIT,
         relocalize_once=False,
         live_cloud="lidar",
         lidar_live_map=True,
@@ -759,7 +771,7 @@ def test_an_attempt_waits_for_a_scan_from_every_configured_frame(
 
 def test_an_attempt_comes_on_every_nth_complete_sweep(module):
     m = module(
-        map_frame="premap",
+        **_SPLIT,
         relocalize_once=False,
         live_cloud="lidar",
         lidar_live_map=True,
@@ -781,7 +793,7 @@ def test_an_attempt_comes_on_every_nth_complete_sweep(module):
 
 def test_a_silent_lidar_does_not_stop_the_attempts(module):
     m = module(
-        map_frame="premap",
+        **_SPLIT,
         relocalize_once=False,
         live_cloud="lidar",
         lidar_live_map=True,
@@ -804,3 +816,48 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
         m._on_scan(_scan_from("front"))
         m._keep_scans()
     assert len(changes) == 3
+
+
+def test_by_default_the_premap_is_map_under_world() -> None:
+    config = Config()
+    assert config.tf_frames_global == {"world": "world", "premap": "map"}
+    assert config.tf_frames_local == {"map": "map"}
+    assert config.tf_edges == [("world", "premap")]
+
+
+def test_split_publishes_world_to_map_and_world_to_premap(module) -> None:
+    m = module(**_SPLIT)
+    sent = []
+    m._tf = SimpleNamespace(publish=lambda msg: sent.append(msg), dispose=lambda: None)
+    m.tf.publish = lambda msg: sent.extend(msg.transforms)
+    m.submit(Transform(frame_id="world", child_frame_id="premap", ts=1.0), "test")
+    m.publish_tf(1.0)
+    assert {(t.frame_id, t.child_frame_id) for t in sent} == {("world", "map"), ("world", "premap")}
+
+
+def test_a_fix_outside_its_declared_edges_is_refused(module) -> None:
+    m = module(**_SPLIT)
+    with pytest.raises(ValueError, match="publishes undeclared tf edge"):
+        m.tf.publish(TFMessage(Transform(frame_id="world", child_frame_id="elsewhere", ts=1.0)))
+
+
+def test_two_robots_share_the_places_frames_and_each_aligns_its_own_map() -> None:
+    blueprint = autoconnect(
+        PremapModule.blueprint(**_SPLIT).namespace("left"),
+        PremapModule.blueprint(**_SPLIT).namespace("right"),
+    ).solidify()
+    atoms = [
+        replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+        for atom in blueprint.active_blueprints
+    ]
+    left, right = (PremapModule.frame_ids_of(atom) for atom in atoms)
+    assert (
+        (left["world"], left["premap"]) == (right["world"], right["premap"]) == ("world", "premap")
+    )
+    assert (left["map"], right["map"]) == ("left/map", "right/map")
+    assert {edge for atom in atoms for edge in PremapModule.edge_ids_of(atom)} == {
+        ("world", "left/map"),
+        ("world", "right/map"),
+        ("world", "premap"),
+    }
+    TfModule.blueprint_checks(atoms)

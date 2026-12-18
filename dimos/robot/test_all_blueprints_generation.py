@@ -267,11 +267,15 @@ def _check_for_uncommitted_changes(file_path: Path) -> bool:
 def _get_all_python_files(root: Path) -> Generator[Path, None, None]:
     for directory, children, filenames in os.walk(root):
         parent = Path(directory)
+        # A nested project is skipped (its own runtime), except the distributions under dimos/packages, whose modules dimos runs.
         children[:] = [
             name
             for name in children
             if name not in ("__pycache__", "e2e_tests")
-            and not (parent / name / "pyproject.toml").is_file()
+            and (
+                not (parent / name / "pyproject.toml").is_file()
+                or (parent / name).is_relative_to(root / "packages")
+            )
         ]
         for name in filenames:
             path = parent / name
@@ -364,6 +368,24 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
 
     assert blueprints == {"host-blueprint": "dimos.provider.contract:host_blueprint"}
     assert modules == {"host-contract": "dimos.provider.contract.HostContract"}
+
+
+def test_packages_contribute_modules_and_blueprints(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    sensor = root / "packages/robot/modules/sensor"
+    sensor.mkdir(parents=True)
+    (root / "packages/robot/pyproject.toml").write_text('[project]\nname = "robot"\n')
+    (sensor / "pyproject.toml").write_text('[project]\nname = "robot-sensor"\n')
+    (sensor / "module.py").write_text(
+        "class Sensor(Module): pass\nsensor_blueprint = Sensor.blueprint()\n"
+    )
+
+    blueprints, modules = _scan_for_blueprints(root)
+
+    assert blueprints == {
+        "sensor-blueprint": "dimos.packages.robot.modules.sensor.module:sensor_blueprint"
+    }
+    assert modules == {"sensor": "dimos.packages.robot.modules.sensor.module.Sensor"}
 
 
 def test_e2e_tests_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:

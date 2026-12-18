@@ -1,0 +1,15 @@
+package world_msgs;
+
+// What was observed in a simulated world since the last WorldObservations. frame is consecutive per world,
+// so a gap means one was missed; there is no catching up, a missed frame is just missed.
+struct WorldObservations {
+    // Sim time plus the wall time the sim started at, nanoseconds.
+    int64_t ts;
+    int64_t frame;
+    int32_t cbor_key_values_length;
+    world_msgs.CborKeyValue cbor_key_values[cbor_key_values_length];
+    int32_t body_states_length;
+    world_msgs.BodyState body_states[body_states_length];
+    int32_t joint_states_length;
+    world_msgs.JointState joint_states[joint_states_length];
+}

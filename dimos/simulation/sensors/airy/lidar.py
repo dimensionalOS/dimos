@@ -19,7 +19,6 @@ from __future__ import annotations
 from dimos.simulation.sensors.airy.pattern import AiryPattern
 from dimos.simulation.sensors.lidar import Raycaster, ReturnModel, SimLidar
 
-HOUSING_HALF_EXTENTS = (0.03, 0.03, 0.0315)
 LENS_HEIGHT = 0.04532
 
 RETURNS = ReturnModel(

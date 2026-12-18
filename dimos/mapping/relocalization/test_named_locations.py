@@ -215,15 +215,21 @@ def test_locations_are_loaded_from_the_map_recording_at_startup(make, tmp_path):
     second, published = make(map_file=run1)
     begin(second)
     assert positions(published[0]) == {"dock": (1, 2)}
-    assert all(p.header.frame_id == "map/v1" for p in published[0].poses)
+    # in the premap role's frame, whatever frame the recording names
+    assert all(p.header.frame_id == "map" for p in published[0].poses)
     loaded = published[0].poses[0]
-    assert loaded.header.frame_id == "map/v1"
+    assert loaded.header.frame_id == "map"
     assert (
         round(Quaternion(*[getattr(loaded.pose.orientation, a) for a in "xyzw"]).to_euler().z, 6)
         == 0.5
     )
 
-    relabelled, published = make(map_file=run1, map_frame="premap")
+    relabelled, published = make(
+        map_file=run1,
+        tf_frames_global={"world": "world", "premap": "premap"},
+        tf_frames_local={"map": "map"},
+        tf_edges=[("world", "map"), ("world", "premap")],
+    )
     begin(relabelled)
     assert relabelled.map_frame == "premap"
     assert published[0].poses[0].header.frame_id == "premap"
@@ -250,7 +256,7 @@ def write_mcap(path, channels):
         writer.finish()
 
 
-def test_a_named_map_is_found_and_names_the_frame(make, tmp_path):
+def test_a_named_map_is_found_and_put_in_the_premap_roles_frame(make, tmp_path):
     path = tmp_path / "walk.mcap"
     cloud = PointCloud2.from_numpy(np.ones((7, 3), dtype=np.float32), timestamp=2.0)
     write_mcap(
@@ -279,11 +285,11 @@ def test_a_named_map_is_found_and_names_the_frame(make, tmp_path):
     module, _ = make(map_file=str(path))
     module.register_disposable = lambda d: d
     module._resolve_map(str(path))
-    assert module.map_frame == "map/v1"
+    assert module.map_frame == "map"
     module.open_locations()
     module._load_premap(str(path))
     assert module.premap is not None and len(module.premap) == 7
-    assert module.premap.frame_id == "map/v1"
+    assert module.premap.frame_id == "map"
     assert list(module._locations) == ["dock"]
 
 
@@ -412,7 +418,7 @@ def test_a_premap_recording_also_seeds_its_named_locations(make, tmp_path):
     module.open_locations()
     module._load_premap(recording)
     assert module.premap is not None and len(module.premap) == 7
-    assert module.premap.frame_id == "map/v1"
+    assert module.premap.frame_id == "map"
     assert list(module._locations) == ["dock"]
 
 

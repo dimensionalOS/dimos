@@ -1,0 +1,10 @@
+package world_msgs;
+
+// A body's state in the world frame: pose is x, y, z, qx, qy, qz, qw; velocity is linear then angular, in world
+// axes, at the body's origin; acceleration is laid out the same way, its linear part without gravity.
+struct BodyState {
+    int64_t entity_id;
+    double pose[7];
+    double velocity[6];
+    double acceleration[6];
+}

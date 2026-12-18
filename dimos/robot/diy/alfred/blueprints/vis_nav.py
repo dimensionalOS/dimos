@@ -103,14 +103,23 @@ def vis_nav(
     map_max_range: float = DEPTH_MAX_RANGE_METERS,
 ) -> Any:
     """Odometry through to wheel commands. `map_cloud_topic` is what the voxel map raytraces,
-    so it also decides which sensor's origin the free space is carved from."""
+    so it also decides which sensor's origin the free space is carved from. Each sensor's tf role,
+    the IMUs' included, is its frame's name."""
     return autoconnect(
         DimSlam.blueprint(
+            tf_frames_local={
+                "odom": "odom",
+                "body": "base_link",
+                "wheel_odom": "wheel_odom",
+                **{frame: frame for frame in (*IR_ENTITY_BY_FRAME, DEPTH_FRAME)},
+                **{imu.frame: imu.frame for imu in imus},
+            },
+            tf_edges=[("odom", "body")],
             camera_mode="stereo",
             cameras=[
-                *(CameraConfig(frame_id=frame) for frame in IR_ENTITY_BY_FRAME),
+                *(CameraConfig(frame=frame) for frame in IR_ENTITY_BY_FRAME),
                 CameraConfig(
-                    frame_id=DEPTH_FRAME,
+                    frame=DEPTH_FRAME,
                     depth_cloud_max_range=DEPTH_MAX_RANGE_METERS,
                     # A full-resolution D455 cloud is ~400k points a frame at 30 Hz and drowns
                     # the mapper: voxel_ray_tracing handles one cloud at a time and its cost is
@@ -128,8 +137,8 @@ def vis_nav(
             # Only the wheels measure velocity; their yaw rate drifted the heading, so it is left out (1.73 -> 0.28 m on drive_2026-08-16_23-46-03.db).
             odom_sources=[
                 SourceConfig(
-                    parent_frame_id="wheel_odom",
-                    child_frame_id="base_link",
+                    parent="wheel_odom",
+                    child="body",
                     pose_variances=Covariance(x=0.05, y=0.05, z=0.001, roll=0.001, pitch=0.001),
                     twist_variances=Covariance(x=0.02, y=0.02, z=0.01, roll=0.01, pitch=0.01),
                 ),

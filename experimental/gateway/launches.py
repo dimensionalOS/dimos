@@ -443,9 +443,9 @@ def registry_runs() -> list[dict[str, Any]]:
     return sorted(runs, key=lambda run: str(run["run_id"]), reverse=True)
 
 
-def run_of(blueprint: str) -> dict[str, Any] | None:
-    """The newest live run of this blueprint, however it was started (Desktop, a terminal, tmux)."""
-    return next((run for run in registry_runs() if run["blueprint"] == blueprint), None)
+def run_of(*names: str) -> dict[str, Any] | None:
+    """The newest live run of this blueprint (by any of its names), however it was started (Desktop, a terminal, tmux)."""
+    return next((run for run in registry_runs() if run["blueprint"] in names), None)
 
 
 @dataclass(frozen=True)

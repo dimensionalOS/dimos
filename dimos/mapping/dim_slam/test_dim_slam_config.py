@@ -14,13 +14,17 @@
 
 """DimSlamConfig refuses fields it does not have, so an old or misspelled setting fails loudly."""
 
+from dataclasses import replace
 from typing import get_type_hints
 
 from pydantic import ValidationError
 import pytest
 
+from dimos.core.coordination.blueprints import autoconnect, config_defaults
 from dimos.core.stream import In
+from dimos.core.tf_module import TfModule
 from dimos.mapping.dim_slam.dim_slam import (
+    Covariance,
     DimSlam,
     DimSlamConfig,
     ImuConfig,
@@ -48,11 +52,11 @@ def test_an_unknown_top_level_field_is_refused() -> None:
 @pytest.mark.parametrize(
     "build",
     [
-        lambda: ImuConfig(frame_id="imu", gyro_noise=0.1),
-        lambda: LidarConfig(frame_id="lidar", voxel=0.1),
-        lambda: SourceConfig(parent_frame_id="a", child_frame_id="b", variance=1.0),
+        lambda: ImuConfig(frame="imu", gyro_noise=0.1),
+        lambda: LidarConfig(frame="lidar", voxel=0.1),
+        lambda: SourceConfig(parent="a", child="b", variance=1.0),
         lambda: MapConfig(size=1.0),
-        lambda: DimSlamConfig(lidars=[{"frame_id": "lidar", "keep_every": 3, "bogus": 1}]),
+        lambda: DimSlamConfig(lidars=[{"frame": "lidar", "keep_every": 3, "bogus": 1}]),
     ],
 )
 def test_an_unknown_nested_field_is_refused(build) -> None:
@@ -62,8 +66,8 @@ def test_an_unknown_nested_field_is_refused(build) -> None:
 
 def test_a_valid_config_still_builds() -> None:
     config = DimSlamConfig(
-        lidars=[LidarConfig(frame_id="front_lidar")],
-        imus=[ImuConfig(frame_id="front_lidar", gyro_variance=1e-6)],
+        lidars=[LidarConfig(frame="front_lidar")],
+        imus=[ImuConfig(frame="front_lidar", gyro_variance=1e-6)],
         publish_every=4,
     )
     assert config.to_config_dict()["camera_mode"] == ""
@@ -121,3 +125,47 @@ def test_publish_pacing_is_one_of_frame_or_period() -> None:
     assert DimSlamConfig(publish_freq_sec=0.02).to_config_dict()["publish_freq_sec"] == 0.02
     with pytest.raises(ValidationError, match="not both"):
         DimSlamConfig(publish_with="rear_lidar", publish_freq_sec=0.02)
+
+
+def test_its_tf_is_odom_to_body_by_default() -> None:
+    config = DimSlamConfig()
+    assert config.tf_frames_local == {"odom": "odom", "body": "base_link"}
+    assert config.tf_edges == [("odom", "body")]
+    assert config.to_config_dict()["publish_tf"] is True
+
+
+def test_it_publishes_tf_only_when_odom_to_body_is_declared() -> None:
+    assert DimSlamConfig(tf_edges=[]).to_config_dict()["publish_tf"] is False
+
+
+def test_the_process_gets_roles_not_frame_ids() -> None:
+    config = DimSlamConfig(
+        tf_frames_local={"odom": "map", "body": "robot/base_link", "front": "front_lidar/link"},
+        lidars=[LidarConfig(frame="front")],
+        odom_sources=[SourceConfig(parent="odom", child="body", pose_variances=Covariance(x=0.1))],
+    )
+    wire = config.to_config_dict()
+    assert wire["lidars"][0]["frame"] == "front"
+    assert {"odom_frame_id", "output_frame_id"}.isdisjoint(wire)
+    assert config.odom_sources[0].kind == "pose"
+
+
+def test_a_camera_mode_needs_its_cameras_listed() -> None:
+    with pytest.raises(ValidationError, match="needs its cameras listed"):
+        DimSlamConfig(camera_mode="mono")
+
+
+def test_two_robots_each_with_its_own_dimslam_get_their_own_frames() -> None:
+    blueprint = autoconnect(
+        DimSlam.blueprint(tf_frames_local={"odom": "map", "body": "base_link"}).namespace("left"),
+        DimSlam.blueprint(tf_frames_local={"odom": "map", "body": "base_link"}).namespace("right"),
+    ).solidify()
+    atoms = [
+        replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+        for atom in blueprint.active_blueprints
+    ]
+    assert sorted(edge for atom in atoms for edge in DimSlam.edge_ids_of(atom)) == [
+        ("left/map", "left/base_link"),
+        ("right/map", "right/base_link"),
+    ]
+    TfModule.blueprint_checks(atoms)

@@ -53,11 +53,18 @@ blueprint = autoconnect(
     ),
     YourRobotStaticTf.blueprint(),
     DimSlam.blueprint(
+        # every frame it uses, by tf role, under its namespace: odom -> body is the edge it publishes; a sensor's role is named in its config
+        tf_frames_local={
+            "odom": "odom",
+            "body": "base_link",
+            "accel": "camera_accel_optical_frame", # needs to match the frame name from RealSenseCamera (or your camera module)
+        },
+        tf_edges=[("odom", "body")],
         camera_mode="stereo", # pick one of "mono", "stereo", "rgbd", or "multisensor".
         imus=[
             # NOTE: keep the robot still for a moment when powering it on to calibrate IMU gravity
             ImuConfig(
-                frame_id="camera_accel_optical_frame", # needs to match the frame name from RealSenseCamera (or your camera module)
+                frame="accel",
                 gyro_noise_density=2e-4,
                 gyro_random_walk=1e-5,
                 accel_noise_density=1.8e-3,
@@ -79,6 +86,17 @@ This configuration comes from Alfred, a wheeled robot with a D455 and wheel enco
 
 ```python skip
 DimSlam.blueprint(
+    # Every frame by tf role; each role here is named after its frame.
+    tf_frames_local={
+        "odom": "odom",
+        "body": "base_link",
+        "wheel_odom": "wheel_odom",
+        "d455_infra1_optical_frame": "d455_infra1_optical_frame",
+        "d455_infra2_optical_frame": "d455_infra2_optical_frame",
+        "d455_color_optical_frame": "d455_color_optical_frame",
+        "d455_accel_optical_frame": "d455_accel_optical_frame",
+    },
+    tf_edges=[("odom", "body")],
     camera_mode="stereo",
     # Alfred's computer has no GPU, so libcuvslam is built
     # with -DENFORCE_GPU=OFF.
@@ -86,11 +104,11 @@ DimSlam.blueprint(
     # Declare stereo order explicitly. Sorting frame names happens
     # to produce left-then-right here, but that is not a contract.
     cameras=[
-        CameraConfig(frame_id="d455_infra1_optical_frame"),
-        CameraConfig(frame_id="d455_infra2_optical_frame"),
+        CameraConfig(frame="d455_infra1_optical_frame"),
+        CameraConfig(frame="d455_infra2_optical_frame"),
         CameraConfig(
             # Depth is aligned to color and arrives in this frame.
-            frame_id="d455_color_optical_frame",
+            frame="d455_color_optical_frame",
             depth_cloud_max_range=4.0,
             # A full D455 cloud is about 400k points per frame at
             # 30 Hz. Decimation keeps it from drowning the mapper.
@@ -99,7 +117,7 @@ DimSlam.blueprint(
     ],
     imus=[
         ImuConfig(
-            frame_id="d455_accel_optical_frame",
+            frame="d455_accel_optical_frame",
             gyro_noise_density=0.0018,
             gyro_random_walk=2e-5,
             accel_noise_density=0.02,
@@ -120,8 +138,8 @@ DimSlam.blueprint(
     # absolute anchors.
     odom_sources=[
         SourceConfig(
-            parent_frame_id="wheel_odom",
-            child_frame_id="base_link",
+            parent="wheel_odom",
+            child="body",
             pose_variances=Covariance(
                 x=0.05,
                 y=0.05,
@@ -212,12 +230,12 @@ This configuration tells dimSLAM to trust planar translation, ignore visual z, a
 
 ## External odometry
 
-Configure each external source using the exact frames carried by its messages:
+Configure each external source by the tf roles of the frames its messages carry (declared in `tf_frames_local`, under the module's namespace):
 
 ```python skip
 SourceConfig(
-    parent_frame_id="wheel_odom",
-    child_frame_id="base_link",
+    parent="wheel_odom",
+    child="body",
     pose_variances=Covariance(
         x=0.05,
         y=0.05,
@@ -236,7 +254,7 @@ Wheel encoders are good at forward velocity and turn rate. They are weaker as a 
 
 A negative source variance uses the message covariance. A fixed positive variance is usually better for a drifting source because its reported covariance describes accumulated drift, not the measured delta.
 
-A source whose parent is `odom_frame_id` contributes absolute measurements. A source with another parent contributes dimSLAM-anchored deltas because its own pose has drifted.
+A source whose parent is the `odom` role contributes absolute measurements. A source with another parent contributes dimSLAM-anchored deltas because its own pose has drifted.
 
 ## IMUs
 
@@ -263,7 +281,7 @@ Before driving, verify:
 - Stereo cameras are declared explicitly, left first.
 - Sensor timestamps use compatible clocks and meet the configured skew limit.
 - The robot remains still for IMU initialization.
-- External odometry frame IDs match its `SourceConfig`.
+- External odometry's frames, through its `SourceConfig` roles, match its messages.
 - Sensor variances include only dimensions each sensor measures.
 - Ground constraints match the robot's real motion.
 - `world/odom_hist` retraces the driven route in Rerun.
@@ -277,7 +295,7 @@ Before driving, verify:
 | The map has two floors, or the robot appears rolled | z, roll, or pitch are random-walking. Configure `per_dimension_error_variance`. If wheel poses report z, roll, and pitch as zero, keep those dimensions as absolute anchors. |
 | The path jumps sharply or resets | The covariance gate is firing. A CPU-only visual estimate's translation standard deviation can start above 1.0 and grow past 9 during normal driving, leaving no useful threshold. Set `covariance_gate_translation_std=0.0` for that case. |
 | Gravity is misaligned and the estimate diverges | The IMU mount is uncalibrated. One bad mount produced about 2.4 m/s² of gravity misalignment. Correct the tf transform. |
-| Wheel odometry appears to be ignored | Its `parent_frame_id` or `child_frame_id` does not exactly match `header.frame_id` or `child_frame_id` in the messages. Unmatched sources are dropped. |
+| Wheel odometry appears to be ignored | The frames its `parent` or `child` roles name do not exactly match `header.frame_id` or `child_frame_id` in the messages. Unmatched sources are dropped. |
 | Wheel odometry arrives late over Wi-Fi and the estimate stutters | Increase `replay_buffer_seconds`. Alfred uses 2.0 seconds. Late messages make dimSLAM revisit the earlier state and replay subsequent measurements. |
 | The depth map looks plausible but has the wrong scale | Check `depth_units_per_meter`. A 16-bit millimetre depth stream uses `1000.0`. |
 | The mapper falls behind or drops clouds | A full-resolution depth stream can contain about 400,000 points per frame at 30 Hz. Set `depth_cloud_decimation` and `depth_cloud_max_range`. |

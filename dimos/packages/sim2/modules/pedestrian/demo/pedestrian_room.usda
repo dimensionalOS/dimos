@@ -1,0 +1,211 @@
+#usda 1.0
+(
+    defaultPrim = "pedestrian_room"
+    doc = "A 12 m square room for watching walkers: a pedestal at its center with a lidar spawn point on it (`lidar`), three spawn points on the floor sized for a person (`walker_a`, `walker_b`, `walker_c`), and a plain prim in its south-west corner a camera mounts on (`watching`)."
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "pedestrian_room" (
+    kind = "component"
+)
+{
+    def Scope "Geometry"
+    {
+        def Cube "floor" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.55, 0.55, 0.53)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (0, 0, -0.05)
+            float3 xformOp:scale = (12, 12, 0.1)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "north_wall" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.85, 0.83, 0.78)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (0, 6.05, 0.75)
+            float3 xformOp:scale = (12.2, 0.1, 1.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "south_wall" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.85, 0.83, 0.78)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (0, -6.05, 0.75)
+            float3 xformOp:scale = (12.2, 0.1, 1.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "east_wall" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.85, 0.83, 0.78)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (6.05, 0, 0.75)
+            float3 xformOp:scale = (0.1, 12, 1.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "west_wall" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.85, 0.83, 0.78)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (-6.05, 0, 0.75)
+            float3 xformOp:scale = (0.1, 12, 1.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "pedestal" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.3, 0.3, 0.32)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (0, 0, 0.25)
+            float3 xformOp:scale = (0.3, 0.3, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "crate" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            color3f[] primvars:displayColor = [(0.74, 0.28, 0.18)] (
+                interpolation = "constant"
+            )
+            double size = 1
+            double3 xformOp:translate = (-3.5, 1.5, 0.3)
+            float3 xformOp:scale = (0.6, 0.6, 0.6)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    # 2.5 m up in the south-west corner, looking at the room's center 20 degrees down.
+    def Xform "watching"
+    {
+        double3 xformOp:translate = (-5.5, -5.5, 2.5)
+        double3 xformOp:rotateXYZ = (0, 20, 45)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Scope "spawns"
+    {
+        # On the pedestal, 0.5 m up: a lidar there sees the whole room.
+        def Xform "lidar" (
+            prepend apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (0, 0, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 1
+                double3 xformOp:translate = (0, 0, 0.1)
+                float3 xformOp:scale = (0.2, 0.2, 0.2)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+
+        # On the floor, room for one person: walks +x past the pedestal's south side.
+        def Xform "walker_a" (
+            prepend apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (-4, -2, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 1
+                double3 xformOp:translate = (0, 0, 0.95)
+                float3 xformOp:scale = (0.7, 0.7, 1.9)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+
+        # On the floor: walks east along the north wall, then turns south.
+        def Xform "walker_b" (
+            prepend apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (-2, 4, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 1
+                double3 xformOp:translate = (0, 0, 0.95)
+                float3 xformOp:scale = (0.7, 0.7, 1.9)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+
+        # On the floor: walks a 2 x 3 m loop in the south-east corner.
+        def Xform "walker_c" (
+            prepend apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (4.5, -4.5, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 1
+                double3 xformOp:translate = (0, 0, 0.95)
+                float3 xformOp:scale = (0.7, 0.7, 1.9)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+    }
+}
+
+def PhysicsScene "PhysicsScene"
+{
+    vector3f physics:gravityDirection = (0, 0, -1)
+    float physics:gravityMagnitude = 9.81
+}
+
+def DistantLight "sun" (
+    prepend apiSchemas = ["ShadowAPI"]
+)
+{
+    float inputs:intensity = 2.0
+    bool inputs:shadow:enable = 1
+    float3 xformOp:rotateXYZ = (40, 20, 0)
+    uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+}
+
+def DomeLight "ambient"
+{
+    float inputs:intensity = 1.2
+}
