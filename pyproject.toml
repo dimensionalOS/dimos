@@ -109,6 +109,7 @@ dependencies = [
     "dimos-navigation==0.1.0",
     "dimos-orchestration==0.1.0",
     "dimos-perception==0.1.0",
+    "dimos-simulation==0.1.0",
     "dimos-web==0.1.0",
     # A member sets the range of a library that it imports too. Such a library is named here
     # without one.
@@ -151,9 +152,6 @@ dependencies = [
     "psutil",
     "bleak>=3.0.2",
     "cryptography>=46.0.5",
-    # DimSim scene client (dimos/simulation/dimsim/scene_client.py) imports `websocket`
-    # at module load; DimSim is a non-extra-gated robot connection backend.
-    "websocket-client>=1.8",
     # Web servers: teleop and the gateway
     "fastapi",
     "starlette", # the gateway (experimental/gateway/app.py)
@@ -290,9 +288,9 @@ cuda = [
 ]
 
 sim = [
-    # Simulation
-    "mujoco>=3.3.4",
-    "mjcf-to-urdf>=0.1.1",
+    # dimos-simulation brings MuJoCo. The robots import it too.
+    "mujoco",
+    "mjcf-to-urdf",
     "pygame-ce>=2.5.5",
 ]
 
@@ -432,8 +430,6 @@ tests = [
     # in the manipulation extra includes core, RRT, Cartesian and TOPPRA.
     # Tests-only installs need core for native point-cloud Narrowphase queries.
     "roboplan-core==0.8.0",
-    "mujoco>=3.3.4",
-    "mjcf-to-urdf>=0.1.1",
     "pygame-ce>=2.5.5",
     "python-can>=4",
     "unitree-webrtc-connect>=2.1.2",
@@ -554,6 +550,7 @@ dimos-mapping = { workspace = true }
 dimos-navigation = { workspace = true }
 dimos-orchestration = { workspace = true }
 dimos-perception = { workspace = true }
+dimos-simulation = { workspace = true }
 dimos-visualization = { workspace = true }
 dimos-web = { workspace = true }
 # CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
@@ -728,6 +725,7 @@ mypy_path = [
     "packages/dimos-navigation/python",
     "packages/dimos-orchestration/python",
     "packages/dimos-perception/python",
+    "packages/dimos-simulation/python",
     "packages/dimos-visualization/python",
     "packages/dimos-web/python",
 ]

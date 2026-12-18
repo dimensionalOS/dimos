@@ -4,7 +4,7 @@
 # treats the wrapper as the build sentinel, so it is written last.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../../../.." && pwd)
+ROOT=$(cd "$HERE/../../../../../../.." && pwd)
 OUT="$ROOT/target/habitat"
 mkdir -p "$OUT"
 cd "$OUT"
