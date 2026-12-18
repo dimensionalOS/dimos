@@ -42,6 +42,9 @@ exclude = [
     "**/*.yml",
     "**/*.json",
     "**/*.urdf",
+    "**/*.usda",
+    "**/*.usdc",
+    "agents/harness/skills/*/SKILL.md",
     "**/*.html",
     "**/*.css",
     "**/*.js",
@@ -401,6 +404,16 @@ apriltag = [
     # arrives transitively via trimesh[easy], which is excluded on linux-aarch64.
     "trimesh>=4.0.0",
     "manifold3d>=2.5.0",
+]
+
+# Offline preparation only. Neither simulation nor live perception imports COLMAP.
+scene-video = ["av==16.1.0", "pycolmap==4.2.1"]
+
+# Camera recovery, OpenUSD scene authoring, MuJoCo USD collider probes and Filament inspection.
+real2sim = [
+    "dimos[scene-video,scene,sim]",
+    "mujoco>=4.0.0; python_version >= '3.11'",
+    "mujoco-usd>=4.0.0; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
 ]
 
 # USD support for loading robot and scene assets.
@@ -852,6 +865,7 @@ module = [
     "ament_index_python.*",
     "open3d",
     "open3d.*",
+    "pycolmap",
     "pxr",
     "pxr.*",
     "trimesh",
