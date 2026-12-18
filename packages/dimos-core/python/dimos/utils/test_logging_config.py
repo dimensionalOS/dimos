@@ -523,8 +523,12 @@ def test_logger_name_starts_at_the_dimos_folder(
 
     names = [
         logging_config._logger_name(str(tmp_path / file))
-        for file in ("packages/dimos-x/python/dimos/robot/a.py", "experimental/gateway/app.py")
+        for file in (
+            "packages/dimos-x/python/dimos/robot/a.py",
+            "packages/app/python/experimental/gateway/app.py",
+            "bin/tool.py",
+        )
     ]
 
-    assert names == ["dimos/robot/a.py", "experimental/gateway/app.py"]
+    assert names == ["dimos/robot/a.py", "experimental/gateway/app.py", "bin/tool.py"]
     assert logging_config._logger_name("/elsewhere/script.py") == "/elsewhere/script.py"

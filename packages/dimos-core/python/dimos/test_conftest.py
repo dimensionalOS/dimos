@@ -87,7 +87,7 @@ def test_collection_import_skips_respect_error_for_skips(
 @pytest.mark.parametrize(
     "paths, collected",
     [
-        ((), {"dimos", "experimental/gateway/tests", "packages/member/python"}),
+        ((), {"packages/member/python"}),
         (("packages", "native"), {"packages/member/python"}),
     ],
     ids=["testpaths", "packages and native by hand"],
@@ -99,6 +99,7 @@ def test_collection_skips_nested_projects_but_not_workspace_members(
     member = "packages/member/python"
     # Projects with their own pyproject.toml that are not workspace members.
     nested = ["packages/member/python/isolated", "packages/member/crates/y/py", "native/python/x"]
+    # A checkout from before the code moved into packages/ still has the two old places.
     for folder in ["dimos", "experimental/gateway/tests", member, *nested]:
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "test_it.py").write_text("def test_it():\n    assert True\n")

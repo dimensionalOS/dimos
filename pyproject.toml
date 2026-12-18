@@ -1,273 +1,12 @@
-[build-system]
-requires = [
-    "setuptools>=77.0.3",
-    "wheel",
-    "tomli>=2.0; python_version < '3.11'",
-]
-build-backend = "setuptools.build_meta"
-
-[tool.setuptools]
-# Data files (yaml/json/urdf/html/...) are attached to the top-level `dimos`
-# package via [tool.setuptools.package-data] below. They are keyed to `dimos`
-# (not the data file's own subpackage) and use recursive `**` globs on
-# purpose: this is relative-path based and does NOT depend on every data dir
-# having an __init__.py / being discovered as a package. The repo has no
-# __init__.py files, so include-package-data / per-subpackage globs map data
-# into the wheel only nondeterministically (this is how dimos/models/
-# segmentation/configs/edgetam.yaml went missing). MANIFEST.in still governs
-# the sdist; keep its recursive-include extension list in sync with the globs
-# here.
-include-package-data = false
-
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["dimos*", "experimental.gateway*"]
-exclude = [
-    "experimental.gateway.tests*",
-    # What npm left where the agents and the web were. Git keeps an ignored folder in place
-    # when the tracked files around it move, so a checkout from before the move still has it.
-    "dimos.agents.node_modules*",
-    "dimos.agents.dist*",
-    "dimos.web.websocket_vis.node_modules*",
-    # dimos-core ships the generated message classes. A checkout from before that
-    # still has them in dimos/msgs/raw/.
-    "dimos.msgs.raw*",
-]
-
-[tool.setuptools.package-data]
-# Recursive: matches the extension anywhere under dimos/. Add a line when code
-# starts loading a new data type. NOTE: ".txt" is intentionally scoped (a bare
-# "**/*.txt" would grab CMakeLists.txt from native build dirs).
-"dimos" = [
-    "**/*.yaml",
-    "**/*.yml",
-    "**/*.json",
-    "**/*.urdf",
-    "**/*.html",
-    "**/*.css",
-    "**/*.js",
-    "**/*.svg",
-    "**/*.pyi",
-]
-
-"experimental.gateway" = ["annotations.yaml", "assets/**/*"]
-
-[tool.setuptools.exclude-package-data]
-# Trims data the recursive globs above would otherwise pull in: test fixtures, and what npm
-# left where the agents and the web were (see packages.find above).
-"dimos" = [
-    "agents/node_modules/**",
-    "agents/dist/**",
-    "web/websocket_vis/node_modules/**",
-]
-
 [project]
-name = "dimos"
-authors = [
-    {name = "Dimensional Team", email = "build@dimensionalOS.com"},
-]
-version = "0.1.0"
-description = "Powering agentive generalist robotics"
+# The root of the workspace. It is never built and holds no code: the packages are in
+# packages/. The dev groups, the resolver settings and the tool configuration live here.
+name = "workspace"
+version = "0"
 # tarfile's data extraction filter was backported in 3.10.12 and 3.11.4.
 requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
-readme = {file = "README.md", content-type = "text/markdown"}
-license = "Apache-2.0"
-keywords = ["robotics", "ros", "agents", "dimos", "dimensional", "openclaw", "roboclaw", "humanoid", "unitree"]
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Intended Audience :: Developers",
-    "Intended Audience :: Science/Research",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
-    "Topic :: Scientific/Engineering :: Artificial Intelligence",
-    "Topic :: Software Development :: Libraries :: Application Frameworks",
-    "Topic :: Scientific/Engineering :: Image Processing",
-    "Topic :: Scientific/Engineering :: Visualization",
-    "Operating System :: POSIX :: Linux",
-    "Operating System :: MacOS",
-    # PyPI rejects an upload with this classifier. dimos is frozen at its last 0.0.x release.
-    "Private :: Do Not Upload",
-]
-
-dependencies = [
-    "dimos-agents==0.1.0",
-    "dimos-arms==0.1.0",
-    "dimos-astar==0.1.0",
-    "dimos-control==0.1.0",
-    "dimos-core==0.1.0",
-    "dimos-drone==0.1.0",
-    "dimos-hardware==0.1.0",
-    "dimos-imitation==0.1.0",
-    "dimos-manipulation==0.1.0",
-    "dimos-mapping==0.1.0",
-    "dimos-navigation==0.1.0",
-    "dimos-orchestration==0.1.0",
-    "dimos-perception==0.1.0",
-    "dimos-robots==0.1.0",
-    "dimos-simulation==0.1.0",
-    "dimos-teleop==0.1.0",
-    "dimos-unitree==0.1.0",
-    "dimos-web==0.1.0",
-    # A member sets the range of a library that it imports too. Such a library is named here
-    # without one.
-    # Transport Protocols
-    "lcm",
-    "eclipse-zenoh",
-    "jsonlines>=4,<5",
-    # Core
-    "numpy",
-    "scipy",
-    "reactivex",
-    "pydantic",
-    "packaging",
-    "pyyaml", # config.yaml (experimental/gateway/shared_config.py)
-    "requests",
-    "annotation-protocol>=1.4.0",
-    "lazy_loader",
-    "typing_extensions",
-    "tomli; python_version < '3.11'", # tomllib fallback (experimental/gateway/discovery.py)
-    "mujoco", # a test of the evals builds a scene (evals/test_benchmark_scene_smoke.py)
-    # Core Msgs
-    "opencv-contrib-python",
-    "Pillow",
-    # CLI
-    "pydantic-settings",
-    "textual",
-    "typer",
-    "keyring>=25,<26",
-    "rich",
-    "protobuf>=6.33.5,<7",
-    "psutil",
-    # The web server of the gateway
-    "fastapi",
-    "starlette", # the gateway (experimental/gateway/app.py)
-    "uvicorn",
-    "watchfiles>=1.0", # the file watchers of the gateway
-    # The report of a navigation benchmark. The range is repeated here: it is in the extra
-    # `bench` of dimos-navigation, which the root does not take, because it holds MuJoCo.
-    "jinja2>=3.1.6",
-    "openevals>=0.1", # eval scorers, LLM-as-judge and others (evals)
-    # The Viser panel of the arms. dimos-manipulation requires both on every platform but
-    # Linux aarch64, where embreex has no wheel. The override below takes embreex out, so a
-    # checkout has the panel there too.
-    "viser[urdf]>=1.0.29",
-    "yourdfpy",
-]
-
-
-# The scripts belong to the members: dimos, lcmspy, dtop and doclinks to dimos-core,
-# rerun-bridge to dimos-visualization, agentspy and humancli to dimos-agents.
-
-[project.urls]
-Homepage = "https://dimensional.org"
-Documentation = "https://docs.dimensional.org/"
-Repository = "https://github.com/dimensionalOS/dimos"
-Issues = "https://github.com/dimensionalOS/dimos/issues"
-Changelog = "https://github.com/dimensionalOS/dimos/releases"
-
-[project.optional-dependencies]
-misc = [
-    "ipykernel",
-]
-
-spot = [
-    "bosdyn-client>=4.0.0",
-    "bosdyn-api>=4.0.0",
-    "bosdyn-core>=4.0.0",
-]
-
-# The viewer. Without it a robot runs headless, and Rerun opens no port.
-visualization = [
-    "dimos-visualization==0.1.0",
-    "rerun-sdk", # what the robots and their tools draw in the viewer
-]
-
-# The models, which run on PyTorch, and the spatial memory
-# (dimos-perception[spatial-memory]). Without it an install holds no PyTorch.
-perception = [
-    "dimos-models==0.1.0",
-    "chromadb",
-    "tokenizers",
-]
-
-# The YOLO detectors: dimos-models, through `perception`, and its extra `yolo`. The lines
-# of that extra are repeated here and not taken from there, because the gateway finds this
-# extra by the name of the library. It names `perception` and not dimos-models for the
-# gateway too, which then offers `perception` alone when only the models are missing.
-# Ultralytics and its weights are AGPL-3.0, so this is opt-in: no other extra includes it,
-# `all` neither.
-yolo = [
-    "dimos[perception]",
-    "ultralytics>=8.3.70",
-    "lap>=0.5.12",  # the Ultralytics trackers
-    "clip-anytorch>=2.6",  # clip.tokenize for YOLO-E text prompts
-    # clip-anytorch imports pkg_resources, which setuptools 82 removed. Without the cap
-    # Ultralytics installs its own CLIP fork at run time. Drop the cap with clip-anytorch.
-    "setuptools<82",
-]
-
-cpu = [
-    "onnxruntime", # CPU inference backends
-]
-
-cuda = [
-    "onnxruntime-gpu>=1.21; platform_machine == 'x86_64'",  # >=1.21 for onnxruntime.preload_dlls()
-    "warp-lang", # MeshModule's marching cubes (dimos-mapping[mesh])
-]
-
-# NOTE: jetson-jp6-cuda126 extra is disabled due to 404 errors from wheel URLs
-# The pypi.jetson-ai-lab.io URLs are currently unavailable. Update with working URLs when available.
-# jetson-jp6-cuda126 = [
-#     # Jetson Jetpack 6.2 with CUDA 12.6 specific wheels (aarch64 Linux only)
-#     "torch @ https://pypi.jetson-ai-lab.io/jp6/cu126/+f/.../torch-2.8.0-cp310-cp310-linux_aarch64.whl ; platform_machine == 'aarch64' and sys_platform == 'linux'",
-#     "torchvision @ https://pypi.jetson-ai-lab.io/jp6/cu126/+f/.../torchvision-0.23.0-cp310-cp310-linux_aarch64.whl ; platform_machine == 'aarch64' and sys_platform == 'linux'",
-#     "onnxruntime-gpu @ https://pypi.jetson-ai-lab.io/jp6/cu126/+f/.../onnxruntime_gpu-1.23.0-cp310-cp310-linux_aarch64.whl ; platform_machine == 'aarch64' and sys_platform == 'linux'",
-#     "xformers @ https://pypi.jetson-ai-lab.io/jp6/cu126/+f/.../xformers-0.0.33-cp39-abi3-linux_aarch64.whl ; platform_machine == 'aarch64' and sys_platform == 'linux'",
-# ]
-
-oak = [
-    "depthai", # Luxonis OAK cameras (dimos-hardware[oak])
-]
-
-dds = [
-    "cyclonedds>=11.1.0",
-]
-
-webrtc = [
-    # WebRTC DataChannel pubsub (Cloudflare Realtime SFU)
-    "aiortc>=1.14.0",
-    "aiohttp>=3.9.0",
-    "av>=16.1",  # video frames; also the M20 camera and the Go2 DDS H264 decoder
-]
-
-base = [
-    "dimos[perception,visualization]",
-    "faster-whisper", # speech to text of the agents (dimos-agents[whisper])
-]
-
-# All extras except dds (which requires special system setup).
-apriltag = [
-    # dimos apriltag (dimos-perception[apriltag])
-    "reportlab",
-    "trimesh",
-    "manifold3d",
-]
-
-# USD support for loading robot and scene assets.
-scene = [
-    "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
-    # 26.11 is the first usd-core with linux-aarch64 wheels, and only for Python 3.11 and up.
-    "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
-]
-
-all = [
-    "dimos[apriltag,base,cpu,cuda,misc,oak,scene,webrtc]",
-]
+# The application requires every package, so `uv sync` installs the complete system.
+dependencies = ["app"]
 
 [dependency-groups]
 # For autofix.yml
@@ -275,7 +14,9 @@ autofix = ["ruff==0.14.3"]
 
 # Project deps shared by `tests` and `lint`.
 project-deps = [
-    "dimos[perception,visualization,webrtc]",
+    # `uv sync --only-group` leaves out the requirements of the root, so the group names the
+    # application itself.
+    "app",
     # Blackwell (sm_120) needs the pytorch-cu128 index. 2.11 is the last one published for cu128.
     "torch>=2.9,<2.12",
     "torchvision>=0.24,<0.27",
@@ -326,9 +67,8 @@ tests = [
     "python-lsp-server[all]==1.14.0",
     "python-lsp-ruff==2.3.0",
 
-    # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
-    # the real packages are needed at test time, stubs cover mypy.
-    "dimos[apriltag,cpu]",
+    # The CPU build of ONNX Runtime, for the tests of the policies and the simulated worlds.
+    "app[cpu]",
     # DDS tests. Not on Linux arm64 or Python 3.14: no wheels there, so it needs CycloneDDS
     # built from source (packages/dimos-core/docs/usage/transports/dds.md).
     "cyclonedds>=11.1.0; python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
@@ -371,12 +111,12 @@ lint = [
     {include-group = "project-deps"},
 ]
 
-# Full CI test group for the self-hosted runner. Inherits `tests` and adds
-# the heavy ML/perception/sim extras needed for self_hosted-marked tests (LFS,
-# GPU, ROS-dependent integration tests, simulation).
+# Full CI test group for the self-hosted runner. Inherits `tests` and adds what the
+# self_hosted-marked tests need on top of the application: the YOLO detectors and the
+# libraries of the ROS tests.
 tests-self-hosted = [
     {include-group = "tests"},
-    "dimos[base,misc,yolo]",
+    "app[yolo]",
     "dim-odom>=0.4.1",
     # Needed for ROS Lyrical's generated message modules
     "empy>=4",
@@ -396,6 +136,7 @@ docs = {requires-python = ">=3.11"}
 
 [tool.uv]
 required-version = ">=0.9.25"
+package = false
 default-groups = ["tests"]
 exclude-newer = "7 days"
 exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
@@ -430,6 +171,7 @@ override-dependencies = [
 members = ["packages/*/python"]
 
 [tool.uv.sources]
+app = { workspace = true }
 dimos-agents = { workspace = true }
 dimos-arms = { workspace = true }
 # A wheel, not an editable install: that would build the extension into the source folder,
@@ -475,30 +217,6 @@ name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
-[tool.deptry]
-# Scan source and colocated tests, accepting declarations in any extra
-# or development group.
-ignore = ["DEP002", "DEP004", "DEP005"]
-ignore_notebooks = true
-known_first_party = ["dimos"]
-
-[tool.deptry.package_module_name_map]
-# Keys match dependency spelling, including case, in this deptry release.
-# Explicit mappings also work when an optional dependency is not installed.
-bosdyn-client = "bosdyn"
-eclipse-zenoh = "zenoh"
-ipython = "IPython"
-openai-whisper = "whisper"
-opencv-contrib-python = "cv2"
-Pillow = "PIL"
-plum-dispatch = "plum"
-python-dotenv = "dotenv"
-python-socketio = "socketio"
-pyyaml = "yaml"
-rerun-sdk = "rerun"
-usd-core = "pxr"
-warp-lang = "warp"
-
 [tool.ruff]
 line-length = 100
 exclude = [
@@ -539,13 +257,13 @@ ignore = [
 "packages/dimos-web/python/dimos/web/relay_bridge/protocol.py" = ["N815"]
 "packages/dimos-web/python/dimos/web/relay_bridge/topic_protocol.py" = ["N815"]
 "packages/dimos-web/python/dimos/web/relay_bridge/manifest.py" = ["N815"]
-"experimental/gateway/routes/*.py" = ["N815"]
+"packages/app/python/experimental/gateway/routes/*.py" = ["N815"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.ruff.lint.isort]
-known-first-party = ["dimos"]
+known-first-party = ["dimos", "experimental"]
 combine-as-imports = true
 force-sort-within-sections = true
 
@@ -556,9 +274,10 @@ ban-relative-imports = "all"
 runtime-evaluated-base-classes = ["dimos.core.module.Module"]
 
 [tool.mypy]
-files = ["dimos/", "packages/*/python/dimos/", "experimental/gateway/"]
+files = ["packages/*/python/dimos/", "packages/app/python/experimental/gateway/"]
 mypy_path = [
     "stubs/",
+    "packages/app/python",
     "packages/dimos-agents/python",
     "packages/dimos-arms/python",
     "packages/dimos-astar/python",
@@ -586,7 +305,7 @@ strict = true
 warn_unused_ignores = false
 untyped_calls_exclude = ["zenoh"]
 explicit_package_bases = true
-exclude = "^(packages/dimos-core/python/)?dimos/msgs/raw/|.*/test_.|.*/conftest.py*"
+exclude = "^packages/dimos-core/python/dimos/msgs/raw/|.*/test_.|.*/conftest.py*"
 
 [[tool.mypy.overrides]]
 module = [
@@ -690,10 +409,10 @@ module = ["transformers", "transformers.*"]
 follow_imports = "skip"
 
 [tool.pytest.ini_options]
-testpaths = ["dimos", "experimental/gateway/tests", "packages/*/python"]
+testpaths = ["packages/*/python"]
 # Import each test file under its real dotted name. Without this, importlib mode builds
 # the parent modules from the test folder and hides a package that spans two source trees.
-# pytest tries the shorter names first, so collecting dimos/visualization/rerun/ also
+# pytest tries the shorter names first, so collecting a visualization/rerun/ folder also
 # imports the installed rerun package.
 consider_namespace_packages = true
 env = [
@@ -708,10 +427,10 @@ branch = true
 core = "ctrace"
 source = ["dimos", "packages"]
 concurrency = ["multiprocessing", "thread"]
-# Outside the repo root "dimos" and "packages" in source are package names, not
-# directories. A forked child never runs dimos/__init__.py again, so coverage would
-# report dimos as unmeasured on the child's stderr. There is no package named packages,
-# and dimos already covers the members there.
+# "packages" is the folder that holds all the code. "dimos" is a package name, for a process
+# that runs outside the repo root, where "packages" is no folder. A forked child never runs
+# dimos/__init__.py again, so coverage would report dimos as unmeasured on the child's
+# stderr, and there is no package named packages.
 disable_warnings = ["module-not-measured", "module-not-imported"]
 
 [tool.coverage.report]
@@ -729,7 +448,7 @@ ignore = [
     "uv.lock",
     # an evolved planner: one generated rust file, not hand-edited source
     "packages/dimos-navigation/crates/dimos-local-planner/src/planner.rs",
-    # its provides' response schemas are generated from the gateway's OpenAPI (experimental/gateway/provides.py)
+    # its provides' response schemas are generated from the gateway's OpenAPI (packages/app/python/experimental/gateway/provides.py)
     "dimos.yaml",
     "*/uv.lock",
     "*/package-lock.json",

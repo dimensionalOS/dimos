@@ -66,5 +66,5 @@ def test_no_dunder_new() -> None:
             "when the constructor changes. If __init__ does heavy work, mock the "
             "collaborators it needs instead of skipping it. Only if that is truly "
             "impossible, add the call to the WHITELIST in "
-            "dimos/codebase_checks/test_no_dunder_new.py."
+            "packages/app/python/dimos/codebase_checks/test_no_dunder_new.py."
         )

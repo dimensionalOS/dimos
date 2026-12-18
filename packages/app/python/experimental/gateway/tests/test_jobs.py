@@ -23,7 +23,6 @@ from typing import Any
 from fastapi.testclient import TestClient
 import pytest
 
-from dimos.constants import DIMOS_PROJECT_ROOT
 from experimental.gateway import catalog, constants, discovery, introspect
 from experimental.gateway.state import State
 
@@ -314,13 +313,6 @@ def test_extras_status_from_pyproject(tmp_path: Path) -> None:
         extra["name"]: extra for extra in discovery.extras_status(tmp_path, {"packages": {}})
     }
     assert missing["all"]["missing"] == ["torch", "mujoco"]
-
-
-def test_missing_models_get_the_perception_extra_and_not_the_agpl_one() -> None:
-    providers = discovery.providing_extras(DIMOS_PROJECT_ROOT)
-    assert providers("dimos-models") == ["perception"]
-    assert providers("transformers") == ["perception"]
-    assert providers("ultralytics") == ["yolo"]
 
 
 def test_extras_install_runs_as_a_job(

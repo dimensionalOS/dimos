@@ -251,7 +251,7 @@ class PolicySubject(EvalSubject):
         return Trajectory(
             agent=AgentInfo(
                 name=type(self).__name__,
-                version=version("dimos"),
+                version=version("dimos-core"),
                 model_name=self.config.policy_path,
             ),
             steps=tuple(steps),

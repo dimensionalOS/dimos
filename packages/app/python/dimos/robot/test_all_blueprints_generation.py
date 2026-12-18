@@ -89,7 +89,7 @@ def test_all_blueprints_is_current() -> None:
         if diff_str:
             pytest.fail(
                 f"The blueprint registry is out of date. Run "
-                f"`pytest dimos/robot/test_all_blueprints_generation.py` locally to update.\n\n"
+                f"`pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` locally to update.\n\n"
                 f"Diff:\n{diff_str}"
             )
     else:
@@ -324,7 +324,7 @@ def _generate_registry_content(
         "# limitations under the License.",
         "",
         "# This file is auto-generated. Do not edit manually.",
-        "# Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.",
+        "# Run `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` to regenerate.",
         "",
         *_dict_lines("all_blueprints", all_blueprints),
         "",
@@ -484,24 +484,27 @@ def test_each_package_lists_its_own_names_next_to_its_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sources, "DIMOS_PROJECT_ROOT", tmp_path)
-    root = tmp_path / "dimos"
-    member = tmp_path / "packages/dimos-mapping/python/dimos"
-    for folder in (root / "robot/drone", root / "web", member / "mapping"):
+    drone = tmp_path / "packages/dimos-drone/python/dimos"
+    mapping = tmp_path / "packages/dimos-mapping/python/dimos"
+    for folder in (drone / "robot/drone", mapping / "mapping"):
         folder.mkdir(parents=True)
-    (root / "robot/drone/camera.py").write_text(
+    (drone / "robot/drone/camera.py").write_text(
         "class Camera(Module): pass\ncamera = Camera.blueprint()\nfly = autoconnect(camera)\n"
     )
-    (root / "web/server.py").write_text("class Server(Module): pass\n")
-    (member / "mapping/voxels.py").write_text("voxels = Camera.blueprint()\n")
+    (mapping / "mapping/server.py").write_text("class Server(Module): pass\n")
+    (mapping / "mapping/voxels.py").write_text("voxels = Camera.blueprint()\n")
 
     assert _scan_for_blueprints(sources.dimos_dirs()) == {
-        root / "registry/drone.py": (
+        drone / "registry/drone.py": (
             {"camera": "dimos.robot.drone.camera:camera", "fly": "dimos.robot.drone.camera:fly"},
             {},
             {},
         ),
-        root / "registry/web.py": ({}, {"server": "dimos.web.server.Server"}, {}),
-        member / "registry/mapping.py": ({"voxels": "dimos.mapping.voxels:voxels"}, {}, {}),
+        mapping / "registry/mapping.py": (
+            {"voxels": "dimos.mapping.voxels:voxels"},
+            {"server": "dimos.mapping.server.Server"},
+            {},
+        ),
     }
 
 
