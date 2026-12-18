@@ -17,7 +17,7 @@
 for Col, change shares, drop a panel) and rerun - the browser rearranges and
 dropped channels leave the wire entirely.
 
-Separate file on purpose: cockpit() needs the [web] extra at import time,
+Separate file on purpose: cockpit() needs dimos-web at import time,
 and `unitree-go2` itself must stay importable without it.
 """
 

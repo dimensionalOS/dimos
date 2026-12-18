@@ -36,8 +36,8 @@ OPTIONAL_DEPENDENCIES = {"pyzed", "geometry_msgs", "unitree_sdk2py"}
 OPTIONAL_ERROR_SUBSTRINGS = {
     "ZED SDK not installed",
     "Descriptors cannot be created directly",
-    # cockpit() blueprints without the [web] extra installed.
-    "needs the web extra",
+    # cockpit() blueprints without the libraries of dimos-web installed.
+    "needs dimos-web",
 }
 
 

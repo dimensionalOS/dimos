@@ -99,8 +99,6 @@ jobs:
         with:
           enable-cache: true
           prune-cache: true
-      - name: Build cockpit dist  # shipped pre-built in the sdist and wheels
-        uses: ./.github/actions/build-cockpit
       - name: Build sdist
         run: uv build --sdist
       - name: Check sdist contents
@@ -137,7 +135,7 @@ jobs:
       # TODO(PY312): Raise to 2_39.
       CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
       CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_34
-      # Asserts the packaged relay + Cockpit and serves them from the installed wheel.
+      # Imports the A* extension of the installed wheel.
       CIBW_TEST_COMMAND: "python {project}/.github/scripts/wheel_smoke.py"
       # cibuildwheel's macOS CPython 3.10 is python.org's last installer (3.10.11), which
       # requires-python rejects. Build that wheel but skip its install test.
@@ -148,8 +146,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Build cockpit dist  # setup.py copies it into the wheel's _relay_dist
-        uses: ./.github/actions/build-cockpit
       - name: Build wheels
         uses: pypa/cibuildwheel@v4.2.1
       - name: Attestation

@@ -37,7 +37,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Build cockpit dist
+      - name: Build cockpit dist  # the wheel of dimos-web holds it
         uses: $/.github/actions/build-cockpit
       - name: Build one wheel
         uses: pypa/cibuildwheel@v4.2.1
@@ -82,8 +82,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Build cockpit dist
-        uses: $/.github/actions/build-cockpit
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:

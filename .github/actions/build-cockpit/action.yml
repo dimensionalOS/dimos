@@ -2,8 +2,8 @@ name: build-cockpit
 description: >-
   Canonical web build for release artifacts: install the Deno version pinned
   in packages/dimos-core/python/dimos/utils/deno.py, validate the frozen lockfile, and build
-  web/sdk/dist and web/cockpit/dist (shipped in the sdist and copied into
-  wheels by setup.py).
+  web/sdk/dist and web/cockpit/dist (shipped in the sdist and the wheel of
+  dimos-web by its hatch_build.py).
 
 runs:
   using: composite

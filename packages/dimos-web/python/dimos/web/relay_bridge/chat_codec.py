@@ -14,9 +14,9 @@
 
 """chat.json.v1: LangChain agent messages -> chat lines (the Chat panel).
 
-Kept out of builtin_codecs on purpose: langchain-core belongs to the [agents]
-extra, so the generic bridge and authoring modules must import without it.
-The Chat panel imports this module (registering the encoder) only when used.
+Kept out of builtin_codecs on purpose: langchain-core takes 0.15 s to import,
+so the generic bridge and authoring modules do not load it. The Chat panel
+imports this module (registering the encoder) only when used.
 
 Wire contract: one frame per message, the payload a JSON array of lines
 `{"role": str, "text": str, "ts": float, "tool"?: str}` (ts = seconds since

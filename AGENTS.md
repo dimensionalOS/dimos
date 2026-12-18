@@ -451,6 +451,6 @@ A command is a file in the `subcommands/` folder of the package it belongs to. `
 - Configuration: `packages/dimos-core/docs/usage/configuration.md`
 - Testing: `docs/development/testing.md`
 - CLI / dimos run: `packages/dimos-core/docs/usage/cli.md`
-- Web (cockpit, web SDK, relay): `docs/web/index.md`
+- Web (cockpit, web SDK, relay): `packages/dimos-web/docs/web/index.md`
 - Datasets: `docs/development/large_file_management.md`
 - Agent system: `docs/capabilities/agents/`

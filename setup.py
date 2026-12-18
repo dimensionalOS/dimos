@@ -58,29 +58,6 @@ def python_is_macos_universal_binary(executable: str | None = None) -> bool:
 
 TEST_MODULE_PATTERNS = ("test_*.py", "conftest.py")
 
-# The Deno relay (repo-root web/) ships inside the wheel so a pip-installed
-# dimos can run it without a checkout. Copied into build_lib below; editable
-# installs skip the copy and locate.find_web_dir() resolves the checkout.
-# MANIFEST.in grafts web/ so sdist->wheel builds can reproduce this.
-# cockpit/sdk deno.json + package.json must ship even without their sources:
-# the workspace root lists ./cockpit and ./sdk as members and Deno refuses to
-# run the relay when a member's config file is missing.
-RELAY_DIST_SOURCES = (
-    "deno.json",
-    "deno.lock",
-    "relay",
-    "shared",
-    "cockpit/deno.json",
-    "cockpit/package.json",
-    "cockpit/dist",
-    "sdk/deno.json",
-    "sdk/package.json",
-    "sdk/dist",
-    # the gateway's /msgs.js bundles its generated decoders against this one source (experimental/gateway/msgs.py)
-    "sdk/src/decoders/lcm.ts",
-)
-RELAY_DIST_TARGET = os.path.join("dimos", "web", "relay_bridge", "_relay_dist")
-
 
 class build_py(_build_py):
     def find_package_modules(self, package, package_dir):
@@ -91,54 +68,6 @@ class build_py(_build_py):
                 fnmatch.fnmatch(os.path.basename(filepath), pat) for pat in TEST_MODULE_PATTERNS
             )
         ]
-
-    def run(self):
-        super().run()
-        if not getattr(self, "editable_mode", False):
-            self._copy_relay_dist()
-
-    def _copy_relay_dist(self):
-        src = Path(__file__).parent / "web"
-        if not (src / "relay" / "main.ts").is_file():
-            raise RuntimeError(f"relay sources missing at {src}; refusing to build the wheel")
-        missing = [
-            rel
-            for rel in ("cockpit/dist/index.html", "sdk/dist/sdk.js")
-            if not (src / rel).is_file()
-        ]
-        if missing:
-            # Wheels must carry the Cockpit and the SDK bundle: there is no
-            # fallback debug page, so a dist-less wheel's relay serves no UI
-            # (and /sdk.js only a build hint). Building a deliberate
-            # python-only wheel (e.g. where deno is unavailable) requires the
-            # explicit env-var opt-out, which covers both products.
-            if os.environ.get("DIMOS_ALLOW_MISSING_COCKPIT") != "1":
-                raise RuntimeError(
-                    f"web dist missing ({', '.join(missing)}). From the checkout root, "
-                    "run `(cd web && deno task -r build)` (a blueprint run with --local-relay "
-                    "also builds the bundles), or set DIMOS_ALLOW_MISSING_COCKPIT=1 to "
-                    "build a UI-less wheel anyway"
-                )
-            self.warn(
-                f"web dist missing ({', '.join(missing)}); this wheel's relay will have no UI"
-            )
-        dst = Path(self.build_lib) / RELAY_DIST_TARGET
-        for name in RELAY_DIST_SOURCES:
-            entry = src / name
-            if not entry.exists():  # only the dists may be absent (env-var opt-out above)
-                continue
-            for path in sorted(entry.rglob("*")) if entry.is_dir() else [entry]:
-                # Filter on the path below src: matching path.parts would also
-                # hit checkout ancestors (e.g. a build under /work/testdata/).
-                rel = path.relative_to(src)
-                if path.is_dir() or path.name.endswith("_test.ts") or "testdata" in rel.parts:
-                    continue
-                target = dst / rel
-                self.mkpath(str(target.parent))
-                self.copy_file(str(path), str(target))
-        # An over-eager exclusion filter would otherwise ship a broken wheel silently.
-        if not (dst / "relay" / "main.ts").is_file():
-            raise RuntimeError(f"relay copy did not produce {dst / 'relay' / 'main.ts'}")
 
 
 extra_compile_args = [

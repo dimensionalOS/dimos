@@ -25,7 +25,7 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 WEB_DIR_ENV_VAR = "DIMOS_WEB_DIR"
 WEB_DIR_BUILD_ENV_VAR = "DIMOS_WEB_DIR_BUILD"
 
-# Written into the wheel by the build_py hook in setup.py; absent in checkouts.
+# Written into the wheel by hatch_build.py of dimos-web; absent in checkouts.
 _PACKAGED_DIR_NAME = "_relay_dist"
 
 
@@ -52,7 +52,7 @@ def find_web_dir() -> Path:
 
     raise RuntimeError(
         f"DimOS relay sources not found (tried: {', '.join(tried)}). Run from a dimos "
-        "repo checkout or reinstall the dimos wheel (the relay ships inside it); "
+        "repo checkout or reinstall dimos-web (the relay ships inside its wheel); "
         f"{WEB_DIR_ENV_VAR} overrides the location."
     )
 

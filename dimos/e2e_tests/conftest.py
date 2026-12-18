@@ -67,7 +67,7 @@ def serve_channel() -> Iterator[Callable[..., str]]:
     `message` is republished every 100 ms (frames flow only once the bridge
     lazily subscribes); returns the relay's URL. Everything started stops after
     the module's tests."""
-    # The web extra is optional for the other e2e tests in this package.
+    # dimos-web is optional for the other e2e tests in this package.
     from dimos.web.relay_bridge.e2e_support import stop_module
 
     stops: list[Callable[[], None]] = []

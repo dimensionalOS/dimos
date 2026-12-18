@@ -27,8 +27,8 @@ The manifest dict travels through blueprint kwargs into RelayBridgeModule
 errors (unknown streams, conflicting rates, malformed trees) raise at
 blueprint definition time, not at robot start.
 
-Import-light on purpose: the panel/layout classes work without the [web]
-extra; only cockpit() touches the relay bridge module.
+Import-light on purpose: the panel/layout classes load neither the relay bridge
+module nor aioquic; only cockpit() does.
 """
 
 from __future__ import annotations
@@ -580,10 +580,9 @@ class Chat(Panel):
         _check_stream("audio", self.audio)
 
     def _channels(self) -> tuple[Channel, ...]:
-        # Inline on purpose: langchain-core belongs to the optional [agents]
-        # extra, so only a Chat panel pays for it; the codec module imports
-        # register chat.json.v1 and audio.json.v1 for cockpit()'s codec
-        # resolution.
+        # Inline on purpose: langchain-core takes 0.15 s to import, so only a
+        # Chat panel pays for it; the codec module imports register
+        # chat.json.v1 and audio.json.v1 for cockpit()'s codec resolution.
         from langchain_core.messages import BaseMessage
 
         from dimos.web.relay_bridge import chat_codec  # noqa: F401
@@ -929,7 +928,7 @@ def cockpit(
         from dimos.web.relay_bridge.relay_bridge_module import RelayBridgeModule
     except ImportError as e:
         raise RuntimeError(
-            "the cockpit blueprint needs the web extra: `uv sync --extra web --inexact`"
+            "the cockpit blueprint needs dimos-web with its libraries: pip install dimos-web"
         ) from e
     from dimos.web.codecs import resolve_decoder, resolve_encoder
 
