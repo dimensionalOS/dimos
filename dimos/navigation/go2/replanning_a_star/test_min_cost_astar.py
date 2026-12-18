@@ -12,17 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
 import time
 
 import numpy as np
 from open3d.geometry import PointCloud
 import pytest
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.mapping.occupancy.gradient import gradient, voronoi_gradient
 from dimos.mapping.occupancy.visualizations import visualize_occupancy_grid
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.navigation.go2.replanning_a_star import min_cost_astar_ext
 from dimos.navigation.go2.replanning_a_star.min_cost_astar import min_cost_astar
 from dimos.utils.data import get_data
 
@@ -142,3 +145,14 @@ def test_astar_python_and_cpp(costmap) -> None:
         [(p.position.x, p.position.y) for p in path_cpp.poses],
         atol=0.05001,
     )
+
+
+def test_extension_is_the_one_uv_installed() -> None:
+    """The planner falls back to Python without the extension, so no other test misses it.
+
+    uv builds the extension into the environment. An older checkout has a copy in the source
+    folder, and a Python that starts in the repository root takes that copy first.
+    """
+    path = Path(min_cost_astar_ext.__file__)
+    sources = (DIMOS_PROJECT_ROOT / "dimos", DIMOS_PROJECT_ROOT / "packages")
+    assert not any(path.is_relative_to(folder) for folder in sources), f"delete {path}"

@@ -1,7 +1,7 @@
 # Python package boundaries
 
-The repository is a uv workspace. Nine packages are members of it, each in its own folder
-below `packages/`: core, agents, control, hardware, mapping, orchestration, perception,
+The repository is a uv workspace. Ten packages are members of it, each in its own folder
+below `packages/`: core, agents, astar, control, hardware, mapping, orchestration, perception,
 visualization and web. The other packages still sit in one Python tree, `dimos/`. The following
 rules and table describe the planned distributions. The boundary test applies the map to
 the current checkout.
@@ -136,7 +136,8 @@ that move.
 | `dimos-core` | `core`, `protocol`, `msgs`, `messages`, `types`, `utils`, `spec`, `memory`, `porcelain`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, shared contracts and helpers listed in the map | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
 | `dimos-visualization` | `visualization`, including the Rerun bridge, its websocket server, the URDF loader | None | rerun-sdk, dimos-viewer |
 | `dimos-mapping` | `mapping` | None | numba |
-| `dimos-navigation` | `navigation` | mapping | `dimos-astar`, gtsam (backend `pgo`) |
+| `dimos-navigation` | `navigation` | mapping, astar | gtsam (backend `pgo`) |
+| `dimos-astar` | the C++ A* search of `navigation/go2/replanning_a_star/` and its stub. No Python file | nothing, not even core | the only compiled wheel |
 | `dimos-control` | `control` without the IK tasks, the teleop coordinator and the policy of the G1 | None | pinocchio |
 | `dimos-web` | `web`, with the built relay, SDK and cockpit | None | aioquic, uvloop |
 | `dimos-hardware` | `hardware` | None | vendor SDKs from outside PyPI |
@@ -269,8 +270,14 @@ The root `pyproject.toml` lists the members, `packages/*/python`, and is itself 
 project, which holds everything that has not moved yet. It carries the classifier
 `Private :: Do Not Upload`: the `dimos` project on PyPI stays at its last release.
 
-- uv installs every member in editable mode. Run `uv sync` after pulling a change that adds
-  a member.
+- uv installs every member in editable mode, except `dimos-astar`. Run `uv sync` after
+  pulling a change that adds a member.
+- `dimos-astar` is installed as a wheel, because it is compiled: `uv sync` builds the
+  extension and puts it into the environment, not into the source folder. It builds again
+  when the C++ file, the `setup.py` or the `pyproject.toml` of the package changes. The build
+  needs a C++ compiler. A checkout from before the package existed still has the extension
+  in `dimos/navigation/go2/replanning_a_star/`, as a file that git ignores. Delete it: a
+  Python that starts in the repository root takes that copy first.
 - The root requires every member but `dimos-visualization`, which is optional for every
   package (rule 9). It comes with the extra `visualization` of the root, which the extra
   `base` and the `tests` group include. Without it a robot runs headless, and Rerun opens

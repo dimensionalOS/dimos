@@ -116,7 +116,8 @@ stage_wheel() {
   log "wheel: dimos, the workspace members and the PyO3 extensions"
   local manifest module
   rm -rf "$WHEELS"
-  # CIBUILDWHEEL: setup.py drops -march=native, so the A* extension runs on every CPU.
+  # CIBUILDWHEEL: the setup.py of dimos-astar drops -march=native, so the A* extension runs
+  # on every CPU.
   CIBUILDWHEEL=1 uv build --all-packages --wheel --python "$PY" --out-dir "$WHEELS" "$REPO"
   # Found the same way as bin/pyo3-extensions, with its own target folder per module.
   "$PY" "$REPO/bin/pyo3-extensions" --list | while read -r manifest module; do

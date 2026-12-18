@@ -30,6 +30,7 @@ updates:
     # themselves up on PyPI (dependabot-core#14004). They are not there.
     ignore:
       - dependency-name: "dimos-agents"
+      - dependency-name: "dimos-astar"
       - dependency-name: "dimos-control"
       - dependency-name: "dimos-core"
       - dependency-name: "dimos-hardware"
