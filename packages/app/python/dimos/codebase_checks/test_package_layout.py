@@ -222,30 +222,18 @@ def test_only_the_root_configures_pytest() -> None:
     assert [path for path in members if "pytest" in read_toml(path).get("tool", {})] == []
 
 
-def test_the_root_brings_the_viewer_only_with_an_extra() -> None:
-    """Without the extra a robot runs headless, and Rerun opens no port."""
-    project = read_toml(DIMOS_PROJECT_ROOT / "pyproject.toml")["project"]
-    required = {canonicalize_name(Requirement(line).name) for line in project["dependencies"]}
-    assert not required & {"dimos-visualization", "rerun-sdk", "dimos-viewer"}
-
-
-def test_the_root_brings_the_models_only_with_an_extra() -> None:
-    """Without the extra an install holds no PyTorch, and Nix can build it."""
-    project = read_toml(DIMOS_PROJECT_ROOT / "pyproject.toml")["project"]
-    required = {canonicalize_name(Requirement(line).name) for line in project["dependencies"]}
-    assert not required & {"dimos-models", "torch", "transformers"}
-
-
-def test_members_share_the_root_version() -> None:
-    root, *members = pyprojects(DIMOS_PROJECT_ROOT)
-    version = read_toml(root)["project"]["version"]
+def test_members_share_one_version() -> None:
+    # The root is no package: it has no version, and the workspace gives it the members.
+    members = pyprojects(DIMOS_PROJECT_ROOT)[1:]
+    core = DIMOS_PROJECT_ROOT / "packages/dimos-core/python/pyproject.toml"
+    version = read_toml(core)["project"]["version"]
     names = {canonicalize_name(read_toml(path)["project"]["name"]) for path in members}
     errors = [
         f"{path.relative_to(DIMOS_PROJECT_ROOT)}: version {read_toml(path)['project']['version']}"
         for path in members
         if read_toml(path)["project"]["version"] != version
     ]
-    for path in [root, *members]:
+    for path in members:
         for requirement in requirements(read_toml(path)):
             if canonicalize_name(requirement.name) in names and str(requirement.specifier) != (
                 f"=={version}"

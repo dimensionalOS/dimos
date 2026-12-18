@@ -333,7 +333,12 @@ def _logger_name(filename: str) -> str:
         if path.is_relative_to(folder):
             return str("dimos" / path.relative_to(folder))
     if path.is_relative_to(DIMOS_PROJECT_ROOT):
-        return str(path.relative_to(DIMOS_PROJECT_ROOT))
+        parts = path.relative_to(DIMOS_PROJECT_ROOT).parts
+        # What a package holds next to dimos/, such as the gateway, is installed without the
+        # folder of the package.
+        if parts[0] == "packages" and parts[2:3] == ("python",):
+            parts = parts[3:]
+        return str(Path(*parts))
     return filename
 
 

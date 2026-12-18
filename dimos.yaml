@@ -5,7 +5,7 @@ version: "0.0.14"
 install: |
   set -o pipefail; curl -fsSL "https://raw.githubusercontent.com/dimensionalOS/dimos/$REF/scripts/install.sh" | bash -s -- --mode dev --branch "$REF" --project-dir "$DIMOS_DIR" --skip-tests ${NON_INTERACTIVE:+--non-interactive}
 # What this gateway serves (Desktop prefixes /dimos-gateway/); an app's `uses: "@dimos-gateway"` is checked against it.
-# A test keeps it equal to the gateway's routes (experimental/gateway/tests/test_config.py).
+# A test keeps it equal to the gateway's routes (packages/app/python/experimental/gateway/tests/test_config.py).
 provides:
   openapi: 3.1.0
   info:

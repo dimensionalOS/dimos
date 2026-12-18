@@ -27,7 +27,7 @@ import yaml
 if TYPE_CHECKING:
     from experimental.gateway.state import State
 
-DIMOS_YAML = Path(__file__).resolve().parents[2] / "dimos.yaml"
+DIMOS_YAML = Path(__file__).resolve().parents[5] / "dimos.yaml"
 # provides' operations and its components sit at these indents; what's generated is rewritten whole each time
 INDENT = {"operation": 6, "responses": 8, "components": 2}
 OPERATION = re.compile(rf"^ {{{INDENT['operation']}}}(get|post|put|patch|delete):\s*$")
