@@ -130,7 +130,7 @@ def _with_relay_bridge(blueprint: Blueprint) -> Blueprint:
 
             blueprint = with_relay_bridge(blueprint)
     except ImportError as e:
-        # Or dimos-web is there and one of its libraries is not.
+        # No package is missing when dimos-web is there and one of its libraries is not.
         package = missing_package(e) or "dimos-web"
         raise RuntimeError(
             f"--local-relay, --relay-url and --topic-metadata need {package}: pip install {package}"
