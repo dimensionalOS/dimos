@@ -269,6 +269,7 @@ MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: pip install di
 ```
 
 In a checkout the command in the message is `uv sync --package dimos-mapping --inexact`.
+Outside the folder of the checkout it also has `--project` with the path of the checkout.
 A plain `uv sync` installs every package, so a package is missing there only after a sync
 of one package.
 

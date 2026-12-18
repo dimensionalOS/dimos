@@ -379,10 +379,14 @@ class PGOState:
         try:
             import gtsam  # type: ignore[import-not-found,import-untyped]
         except ModuleNotFoundError as error:
+            if error.name != "gtsam":  # gtsam is installed, and one of its own imports failed
+                raise
             raise ModuleNotFoundError(
                 "The pose graph needs gtsam, the extra `pgo` of dimos-navigation: "
-                "pip install 'dimos-navigation[pgo]'. gtsam-extended has no wheel for "
-                "Python 3.10 on Linux, so use Python 3.11 or newer there.",
+                "pip install 'dimos-navigation[pgo]', or "
+                "uv sync --package dimos-navigation --extra pgo --inexact in a checkout. "
+                "gtsam-extended has no wheel for Python 3.10 on Linux, so use Python 3.11 "
+                "or newer there.",
                 name=error.name,
             ) from error
 

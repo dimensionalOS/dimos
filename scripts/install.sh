@@ -792,10 +792,13 @@ resolve_extras() {
 }
 
 # Whether the install has what an extra of the frozen release stood for. A checkout with the
-# application has every package, whatever extras were named.
+# application has every package, whatever extras were named. In the release unitree-dds
+# includes unitree, and manipulation includes sim.
 has_feature() {
-    [[ ",$EXTRAS," == *",$1,"* ]] && return 0
-    [[ "$INSTALL_MODE" == dev && -f "$INSTALL_DIR/packages/app/python/pyproject.toml" ]]
+    local includes="$1"
+    [[ "$INSTALL_MODE" == dev && -f "$INSTALL_DIR/packages/app/python/pyproject.toml" ]] && return 0
+    case "$1" in unitree) includes=unitree-dds ;; sim) includes=manipulation ;; esac
+    [[ ",$EXTRAS," == *",$1,"* || ",$EXTRAS," == *",$includes,"* ]]
 }
 
 do_install_library() {
@@ -1100,7 +1103,7 @@ print_quickstart() {
         printf "    %s# activate the environment%s\n    cd %s && source .venv/bin/activate\n\n" "$DIM" "$RESET" "$dir"
     fi
 
-    if has_feature unitree || has_feature base; then
+    if has_feature unitree; then
         printf "    %s# replay a recorded session (no hardware needed)%s\n    dimos --replay run unitree-go2\n\n" "$DIM" "$RESET"
         printf "    %s# real hardware%s\n    ROBOT_IP=192.168.1.100 dimos run unitree-go2\n\n" "$DIM" "$RESET"
     fi

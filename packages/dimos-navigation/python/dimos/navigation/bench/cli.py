@@ -36,7 +36,7 @@ from rich.progress import (
 )
 import typer
 
-from dimos.core.packages import MissingPackageError, name_missing_package
+from dimos.core.packages import MissingPackageError, install_command, name_missing_package
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.visualization.rerun.constants import require_rerun
 
@@ -73,7 +73,8 @@ def require_viewer() -> None:
 def require_default_blueprint() -> None:
     if DEFAULT_BLUEPRINT not in all_blueprints:
         typer.echo(
-            f"blueprint {DEFAULT_BLUEPRINT} needs dimos-unitree: pip install dimos-unitree\n"
+            f"blueprint {DEFAULT_BLUEPRINT} needs dimos-unitree: "
+            f"{install_command('dimos-unitree')}\n"
             "To run another blueprint with an EpisodeDriver, name it with --blueprint.",
             err=True,
         )

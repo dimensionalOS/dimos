@@ -47,7 +47,7 @@ own. They are extras of the application:
 |---|---|---|
 | `cuda` | The GPU build of ONNX Runtime, mesh generation on the GPU | It needs Linux x86_64 with an NVIDIA GPU |
 | `dds` | The DDS transport (CycloneDDS) | cyclonedds lacks a wheel for some Python versions |
-| `scene` | USD scenes | `usd-core` has no wheel for Linux ARM64 |
+| `scene` | USD scenes | `usd-core` has no wheel for Linux ARM64 below Python 3.11 |
 | `spot` | The SDK of the Boston Dynamics Spot | Only a Spot needs it |
 | `yolo` | The YOLO detectors | Ultralytics is [AGPL-3.0](/docs/requirements.md#yolo-is-opt-in) |
 
@@ -114,9 +114,10 @@ What each package requires is in
 
 | To run | Install |
 |---|---|
-| `unitree-go2`, on a robot, in MuJoCo or as a replay | `pip install dimos-unitree` |
+| `unitree-go2`, on a robot or as a replay | `pip install dimos-unitree` |
+| `unitree-go2` with `--simulation` | `pip install 'dimos-unitree[onnx]'` |
 | The same with the 3D viewer | `pip install dimos-unitree dimos-visualization` |
-| `unitree-go2-agentic` | `pip install dimos-unitree dimos-agents dimos-models` |
+| `unitree-go2-agentic` | `pip install dimos-unitree dimos-agents dimos-models 'dimos-perception[spatial-memory]'` |
 | `unitree-g1` on the robot | `pip install 'dimos-unitree[dds]'` |
 | `unitree-g1` with `--simulation` | `pip install 'dimos-unitree[onnx]' dimos-manipulation` |
 | An arm, such as `coordinator-xarm7` | `pip install dimos-arms` |
@@ -135,8 +136,8 @@ What each package requires is in
 ## An old `dimos` in the environment
 
 `dimos` 0.0.16.post1 and the `dimos-*` packages install the same files. They cannot share an
-environment. `dimos-core` checks for the old package when it is imported, and stops with an
-error that names it.
+environment. pip does not know that and installs both. The files of the one installed last
+win, and nothing reports it.
 
 The clean fix is a new virtual environment. To repair the one you have:
 
@@ -169,5 +170,9 @@ See [native modules](/packages/dimos-core/docs/usage/native_modules.md#native-so
 
 Recordings, robot models and model weights are not in the packages. `get_data` downloads a
 dataset from a public bucket on first use and keeps it in `~/.cache/dimos/data`. This works
-the same in every install. It needs no checkout, no git and no Git LFS. See
+the same in a checkout and with the packages. It needs no git and no Git LFS. See
 [large file management](/docs/development/large_file_management.md).
+
+The AppImage is the exception. It reads only the data inside the image, which has no
+recordings, and it downloads nothing. A replay needs the recording copied next to that
+data first. See [what is inside](/packaging/appimage/README.md#what-is-inside).
