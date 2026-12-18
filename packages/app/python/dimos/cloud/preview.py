@@ -24,14 +24,8 @@ import itertools
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+import av
 import numpy as np
-
-try:  # PyAV comes with dimos[unitree] / dimos[webrtc] (aiortc), not the bare base install,
-    import av  # where the preview simply has no timelapse
-
-    HAS_AV = True
-except ImportError:  # pragma: no cover
-    HAS_AV = False
 
 from dimos.cloud.constants import (
     PREVIEW_BAND,
@@ -151,7 +145,7 @@ def _camera(store: Store) -> tuple[Any, Any]:
     a stream of ``Image``. One that recorded video (a ``CompressedVideo``: h264 from the M20 and
     the Go2 front camera, or h265 / AV1) is a stream of encoded packets instead: each P-frame
     refers to earlier ones, so the packets only become pictures by running the ordered stream
-    through a single decoder. That needs PyAV; without it such a recording has no camera.
+    through a single decoder.
 
     The two halves are kept apart because counts and timestamps must come from the packets:
     asking a decoded stream how long it is would decode the whole recording to find out.
@@ -160,7 +154,7 @@ def _camera(store: Store) -> tuple[Any, Any]:
     if direct is not None:
         return direct, direct
     packets = _stream(store, (CompressedVideo, Go2CompressedVideo), "front")
-    if packets is None or not HAS_AV:
+    if packets is None:
         return packets, None
     return packets, packets.transform(_decoded)
 
@@ -279,9 +273,9 @@ def build(store: Store) -> dict[str, Any] | None:
 
 def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
     """H.264 MP4 of the first camera stream: real time up to TIMELAPSE_MAX_S, sped up to fit
-    beyond. Returns {duration_s, speed, bytes, type}, or None without a camera or PyAV."""
+    beyond. Returns {duration_s, speed, bytes, type}, or None without a camera."""
     camera, pictures = _camera(store)
-    if pictures is None or not HAS_AV:
+    if pictures is None:
         return None
     # timed from the packets, pictures from the decode: see _camera
     ts = np.array([o.ts for o in camera])

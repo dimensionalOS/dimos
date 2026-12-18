@@ -422,7 +422,7 @@ class OakCamera(Module, perception.DepthCamera):
             raise ImportError(
                 f"Luxonis DepthAI SDK unavailable: {exc}. "
                 "Install it with: pip install 'dimos-hardware[oak]', or "
-                "uv sync --extra oak --inexact in a checkout."
+                "uv sync --package dimos-hardware --extra oak --inexact in a checkout."
             ) from exc
 
     def __init__(self, **kwargs: Any) -> None:

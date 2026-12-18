@@ -710,7 +710,7 @@ def test_pointcloud_from_depth_aligned_to_color(
 def test_missing_sdk_names_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "depthai", None)
 
-    with pytest.raises(ImportError, match="uv sync --extra oak"):
+    with pytest.raises(ImportError, match="uv sync --package dimos-hardware --extra oak"):
         OakCamera.check_dependencies()
 
 
