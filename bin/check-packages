@@ -75,6 +75,11 @@ BRINGS = {
 }
 # How a file of Git LFS looks in a checkout that did not fetch it.
 LFS_POINTER = b"version https://git-lfs.github.com/spec/v1"
+# A second smoke test of a package, for an install that its README names with more than the
+# package: the script next to smoke.py, and what pip adds to the environment for it.
+MORE_SMOKE_TESTS = {
+    "dimos-unitree": [("smoke_g1_simulation.py", ("dimos-unitree[onnx]", "dimos-manipulation"))],
+}
 # The largest sdist unpacks to a few megabytes. A folder of downloads or of a build is far
 # beyond that: node_modules below web/ alone has 74 MB.
 MAX_SDIST_MB = 40
@@ -370,7 +375,12 @@ def check_install(package: str, wheel: Path, constraints: Path, scratch: Path) -
 
     step(f"{package}: smoke test")
     # A copy: a script that runs from its own folder would import the checkout's dimos/.
-    run(python, shutil.copy(REPO_ROOT / "packages" / package / "python" / "smoke.py", work))
+    project = REPO_ROOT / "packages" / package / "python"
+    run(python, shutil.copy(project / "smoke.py", work))
+    for script, more in MORE_SMOKE_TESTS.get(package, ()):
+        step(f"{package}: {script} with {', '.join(more)}")
+        run(python, "-m", "pip", "install", "--constraint", constraints, *more, env=pip_env)
+        run(python, shutil.copy(project / script, work))
     # An environment takes about 2 GB, and there is one per package.
     shutil.rmtree(venv)
 
