@@ -46,25 +46,11 @@ files = ["dimos_lerobot/"]
 python_version = "3.14"
 strict = true
 explicit_package_bases = true
-# The checkout root, and each folder below packages/ that holds dimos code.
-mypy_path = [
-    "../../..",
-    "../../../packages/dimos-agents/python",
-    "../../../packages/dimos-astar/python",
-    "../../../packages/dimos-control/python",
-    "../../../packages/dimos-core/python",
-    "../../../packages/dimos-hardware/python",
-    "../../../packages/dimos-imitation/python",
-    "../../../packages/dimos-manipulation/python",
-    "../../../packages/dimos-mapping/python",
-    "../../../packages/dimos-navigation/python",
-    "../../../packages/dimos-orchestration/python",
-    "../../../packages/dimos-perception/python",
-    "../../../packages/dimos-simulation/python",
-    "../../../packages/dimos-teleop/python",
-    "../../../packages/dimos-visualization/python",
-    "../../../packages/dimos-web/python",
-]
+
+[[tool.mypy.overrides]]
+module = ["dimos", "dimos.*"]
+# dimos ships annotated source without a py.typed marker.
+follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
 module = [
