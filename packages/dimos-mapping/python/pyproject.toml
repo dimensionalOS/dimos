@@ -61,6 +61,10 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 include = ["dimos/**/*.py", "dimos/**/*.pyi"]
 exclude = ["**/test_*.py", "**/conftest.py"]
 
+[tool.hatch.build.targets.sdist]
+# The recorded answers of Google Maps that the tests replay stay in the repository.
+exclude = ["dimos/mapping/google_maps/fixtures"]
+
 [tool.deptry]
 known_first_party = ["dimos"]
 
