@@ -114,17 +114,24 @@ def test_failed_enable_rolls_back_and_preserves_error(connection_class, boundary
     native = boundary[0]
     native.enable_error = RuntimeError("calibration failed")
     native.disable_error = RuntimeError("disable failed")
+    disable = mocker.spy(arm_module.DamiaoArm, "disable")
     module = connection_class()
     with pytest.raises(RuntimeError, match="calibration failed"):
         module.start()
-    assert module._arm is None
     assert module._reader is None
     module.command({"arm/joint1/position": 0.7})
     assert native.groups["left_arm"].commands == []
     assert not module.status().connected
     assert "startup cleanup failed: RuntimeError: disable failed" in module.status().last_error
-    assert "disable" in native.events
+    with pytest.raises(RuntimeError, match="stop it again"):
+        module.connect()
+    native.disable_error = None
     module.stop()
+    assert native.events.count("disable") == 2
+    assert disable.call_args_list[1].args[0] is disable.call_args_list[0].args[0]
+    assert module._arm is None
+    module.stop()
+    assert native.events.count("disable") == 2
 
 
 def test_initial_bad_feedback_never_enables(connection_class, boundary, mocker):
@@ -156,14 +163,26 @@ def test_topology_mismatch_fails_before_bus(connection_class, boundary):
     boundary[1].assert_not_called()
 
 
-def test_disable_failure_still_releases_all_session_handles(make_rig, boundary):
+def test_disable_failure_keeps_the_handle_for_the_next_stop(make_rig, boundary, mocker):
     module, _, _ = make_rig()
-    boundary[0].disable_error = RuntimeError("disable failed")
+    native = boundary[0]
+    native.disable_error = RuntimeError("disable failed")
+    disable = mocker.spy(arm_module.DamiaoArm, "disable")
     with pytest.raises(RuntimeError, match="disable failed"):
         module.stop()
-    assert module._arm is None
     assert not module.status().connected
+    sent = len(native.groups["left_arm"].commands)
+    module.command({"arm/joint1/position": 0.7})
+    assert len(native.groups["left_arm"].commands) == sent
+    with pytest.raises(RuntimeError, match="stop it again"):
+        module.connect()
+    native.disable_error = None
     module.stop()
+    assert native.events.count("disable") == 2
+    assert disable.call_args_list[1].args[0] is disable.call_args_list[0].args[0]
+    assert module._arm is None
+    module.stop()
+    assert native.events.count("disable") == 2
 
 
 def test_blocked_read_cannot_publish_after_stop_requested(make_rig, monkeypatch):

@@ -151,6 +151,9 @@ class DamiaoConnection(ConnectionModule):
 
     def connect(self) -> None:
         """Validate the deployed model and topology, open the buses and read the calibrations."""
+        with self._hardware_lock:
+            if self._stopping and self._arm is not None:
+                raise RuntimeError("Damiao robot was not disabled by the last stop; stop it again")
         assert self.config.model is not None
         if {joint.name for joint in movable_joints(self.config.model)} != set(self.joint_names):
             raise ValueError("connection model joints must match the vendor topology")
@@ -219,12 +222,11 @@ class DamiaoConnection(ConnectionModule):
                 super().stop()
             finally:
                 with self._hardware_lock:
-                    arm, self._arm = self._arm, None
-                    try:
-                        if arm is not None:
-                            arm.disable()
-                    finally:
-                        self._fault = None
+                    if self._arm is not None:
+                        # If disable raises, the handle stays so the next stop retries it.
+                        self._arm.disable()
+                        self._arm = None
+                    self._fault = None
         finally:
             if (
                 self._reader is not None
