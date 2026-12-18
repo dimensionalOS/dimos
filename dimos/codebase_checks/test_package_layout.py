@@ -229,6 +229,13 @@ def test_the_root_brings_the_viewer_only_with_an_extra() -> None:
     assert not required & {"dimos-visualization", "rerun-sdk", "dimos-viewer"}
 
 
+def test_the_root_brings_the_models_only_with_an_extra() -> None:
+    """Without the extra an install holds no PyTorch, and Nix can build it."""
+    project = read_toml(DIMOS_PROJECT_ROOT / "pyproject.toml")["project"]
+    required = {canonicalize_name(Requirement(line).name) for line in project["dependencies"]}
+    assert not required & {"dimos-models", "torch", "transformers"}
+
+
 def test_members_share_the_root_version() -> None:
     root, *members = pyprojects(DIMOS_PROJECT_ROOT)
     version = read_toml(root)["project"]["version"]
