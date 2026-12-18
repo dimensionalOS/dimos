@@ -832,11 +832,13 @@ do_install_library() {
     ok "dimos installed in $dir"
 }
 
-# The extra to sync for an extra of the frozen release. A checkout that has the package of
-# an extra always installs it and has no extra of that name: then this prints nothing, or
-# base, which unitree and manipulation also stood for. A checkout from before the package
-# still has the extra.
-checkout_extra() {
+# What an extra of the frozen release is in the target checkout, as words: the name of a
+# root extra, or `<package>:<extra>` for an extra of a package. A checkout that has the
+# package of an extra always installs it and has no root extra of that name. Then `unitree`
+# and `manipulation` are only `base`, which they also stood for, and the two SDKs that stayed
+# optional are extras of their package. A checkout from before the package still has the
+# extra.
+checkout_extras() {
     local dir="$1" extra="$2" package
     case "$extra" in
         agents|drone|web) package="dimos-$extra" ;;
@@ -848,8 +850,8 @@ checkout_extra() {
     if [[ ! -f "$dir/packages/$package/python/pyproject.toml" ]]; then echo "$extra"; return; fi
     case "$extra" in
         unitree|manipulation) echo base ;;
-        unitree-dds) echo base; warn "the SDK of Unitree for DDS: uv sync --package dimos-unitree --extra dds --inexact" ;;
-        leader-teleop) warn "the SDK of the Feetech servos: uv sync --package dimos-arms --extra feetech --inexact" ;;
+        unitree-dds) echo base dimos-unitree:dds ;;
+        leader-teleop) echo dimos-arms:feetech ;;
     esac
 }
 
@@ -875,17 +877,29 @@ do_install_dev() {
         return
     fi
     local -a sync_args=(--locked --python "$INSTALL_PYTHON" --group tests --group lint)
-    local -a extras=()
-    local extra
+    # An extra of a package is synced on its own, into the same environment: --inexact keeps
+    # what the first sync installed. --no-default-groups leaves out the tests group of the
+    # package, which can name another build of ONNX Runtime than the one chosen here.
+    local -a package_args=(--locked --python "$INSTALL_PYTHON" --inexact --no-default-groups)
+    local -a extras=() package_extras=()
+    local extra word
     IFS=',' read -r -a extras <<< "$EXTRAS"
     for extra in "${extras[@]}"; do
-        extra=$(checkout_extra "$dir" "$extra")
-        if [[ -n "$extra" ]]; then sync_args+=(--extra "$extra"); fi
+        for word in $(checkout_extras "$dir" "$extra"); do
+            if [[ "$word" == *:* ]]; then package_extras+=("$word"); else sync_args+=(--extra "$word"); fi
+        done
     done
     info "Developer installs use locked PyTorch builds; Linux x86_64 includes CUDA libraries even for CPU use."
     dim "will run: uv sync ${sync_args[*]}"
+    # Bash 3.2 treats empty arrays as unset under nounset.
+    for word in ${package_extras[@]+"${package_extras[@]}"}; do
+        dim "will run: uv sync ${package_args[*]} --package ${word%%:*} --extra ${word##*:}"
+    done
     if ! prompt_confirm "Install dependencies now?" yes; then INSTALL_DEPS=0; return; fi
     project_cmd uv sync "${sync_args[@]}"
+    for word in ${package_extras[@]+"${package_extras[@]}"}; do
+        project_cmd uv sync "${package_args[@]}" --package "${word%%:*}" --extra "${word##*:}"
+    done
     ok "developer environment ready in $dir"
 }
 
