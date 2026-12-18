@@ -106,7 +106,7 @@ _git_ids: dict[Path, tuple[Any, tuple[str | None, str | None]]] = {}
 
 
 # a checkout holds its packages in packages/ since they were split: the root project is a workspace without code,
-# and core has the version; before that the root project was dimos itself
+# and core has the version (before that the root project was dimos itself)
 CORE_PROJECT = Path("packages", "dimos-core", "python", "pyproject.toml")
 
 

@@ -279,6 +279,11 @@ The root `pyproject.toml` lists the members, `packages/*/python`. Its own projec
 installs the complete system. The root also holds the dev groups, the `[tool.uv]` resolver
 settings and the tool configuration.
 
+The group `gateway` is not for development. It is the environment of the copy of dimos that
+dimOS Desktop keeps for the [gateway](/packages/app/docs/usage/gateway.md#running-it-yourself):
+`dimos-core`, `dimos-web` and the libraries that the gateway imports. A test builds it and
+imports the gateway there.
+
 The application, `packages/app/`, requires every package. It carries the classifier
 `Private :: Do Not Upload`, and the `dimos` project on PyPI stays at its last release.
 
