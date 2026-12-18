@@ -356,7 +356,7 @@ def test_visualize_launches_local_viewer(visualization, monkeypatch, flags, epis
         "run",
         "--frozen",
         "--with-editable",
-        str(get_project_root()),
+        str(get_project_root() / "packages/dimos-imitation/python"),
         "--project",
         str(project),
         "lerobot-dataset-viz",

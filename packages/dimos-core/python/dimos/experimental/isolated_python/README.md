@@ -32,6 +32,7 @@ class MultiplierConfig(IsolatedPythonModuleConfig):
 
 class Multiplier(IsolatedPythonModule):
     project_dir = "native/python/my_module"
+    dimos_project_dir = "packages/dimos-my-module/python"
     implementation = "my_runtime.runtime:MultiplierRuntime"
     config: MultiplierConfig
 
@@ -80,9 +81,11 @@ The child installs dimOS from that clone with `--with-editable`. A clone is neve
 updated, so a clone of `main` may differ from the host. The checkout must contain
 the declared project. Restart running modules after editing sources.
 
-The child installs the root project, with every package. A contract that sets
-`dimos_project_dir` installs one project of the checkout instead. The example sets
-`packages/dimos-core/python`, so its child holds only `dimos-core`.
+The child installs one package of the checkout, the one the contract names in
+`dimos_project_dir`, and the packages that one requires. Name the package that holds the
+contract class, because the runtime imports it. The example sets
+`packages/dimos-core/python`, so its child holds only `dimos-core`. A contract without the
+setting fails at its first build.
 
 An installed host without git, or without access to GitHub, cannot clone. The
 build then fails with an error that says the repository is needed.
@@ -126,8 +129,8 @@ checks inside their own environment. For GraspGenX, from the repository root:
 ```bash
 cd native/python/graspgenx
 export UV_PROJECT_ENVIRONMENT="${XDG_CACHE_HOME:-$HOME/.cache}/dimos/graspgenx-tests"
-uv run --frozen --group tests --with-editable ../../.. python -m pytest
-uv run --frozen --group lint --with-editable ../../.. python -m mypy
+uv run --frozen --group tests --with-editable ../../../packages/dimos-manipulation/python python -m pytest
+uv run --frozen --group lint --with-editable ../../../packages/dimos-manipulation/python python -m mypy
 ```
 
 The tests mock the model backend and need no GPU or checkpoints. Runtime mypy

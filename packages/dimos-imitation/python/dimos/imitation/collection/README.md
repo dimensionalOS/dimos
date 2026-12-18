@@ -173,7 +173,7 @@ See [offline alignment](/packages/dimos-imitation/python/dimos/imitation/datapre
 
 ```bash
 cd native/python/lerobot
-uv run --frozen --group tests --with-editable ../../.. pytest dimos_lerobot/test_profile_collection_e2e.py
+uv run --frozen --group tests --with-editable ../../../packages/dimos-imitation/python pytest dimos_lerobot/test_profile_collection_e2e.py
 ```
 
 The test generates typed synthetic data from a collection profile, writes its

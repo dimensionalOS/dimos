@@ -38,17 +38,16 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-def isolated_python_run_command(
-    project: Path, *command: str, dimos_project: Path | None = None
-) -> list[str]:
+def isolated_python_run_command(project: Path, *command: str, dimos_project: Path) -> list[str]:
     """Run a project with dimOS from the shared source checkout.
 
-    The child installs `dimos_project`, by default the root of the checkout.
+    The child installs `dimos_project`, a package of that checkout, and the packages it
+    requires.
     """
     args = ["uv", "run"]
     if (project / "uv.lock").is_file():
         args.append("--frozen")
-    args.extend(("--with-editable", str(dimos_project or get_project_root())))
+    args.extend(("--with-editable", str(dimos_project)))
     args.extend(command)
     if (project / "pixi.toml").is_file():
         return ["pixi", "run", "--executable", *args]
@@ -92,14 +91,15 @@ class IsolatedPythonModule(NativeModule):
     forwarded to the concrete runtime subclass. Framework and lifecycle RPCs
     remain on the host facade.
 
-    The runtime installs dimOS from the project of the checkout that
-    :attr:`dimos_project_dir` names. The default is the root, with every package.
+    The runtime installs dimOS from the package of the checkout that
+    :attr:`dimos_project_dir` names, such as ``packages/dimos-core/python``, with the
+    packages it requires. Name the package that holds the contract class.
     """
 
     config: IsolatedPythonModuleConfig
     implementation: ClassVar[str]
     project_dir: ClassVar[str]
-    dimos_project_dir: ClassVar[str] = ""
+    dimos_project_dir: ClassVar[str]
 
     _isolated_python_runtime: bool
     _runtime_client: RPCClient | None
