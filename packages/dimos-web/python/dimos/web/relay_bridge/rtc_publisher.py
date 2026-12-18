@@ -76,7 +76,8 @@ class RtcPublisher:
                     RTCIceServer(urls=list(s.urls), username=s.username, credential=s.credential)
                     for s in ice_servers
                 ],
-                # Mandatory with the Cloudflare SFU (dimos/teleop/hosted/README.md).
+                # Mandatory with the Cloudflare SFU (the README of dimos/teleop/hosted in
+                # packages/dimos-teleop/python).
                 bundlePolicy=RTCBundlePolicy.MAX_BUNDLE,
             )
         )

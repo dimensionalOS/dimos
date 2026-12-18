@@ -135,7 +135,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
     <td>
       <a href="packages/dimos-navigation/docs/capabilities/navigation/ray_tracing.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
       <a href="packages/dimos-hardware/python/dimos/hardware/sensors/camera/realsense/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Intel&nbsp;RealSense</a>&nbsp;·
-      <a href="dimos/teleop/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Meta&nbsp;Quest&nbsp;/&nbsp;PICO</a>&nbsp;·
+      <a href="packages/dimos-teleop/python/dimos/teleop/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Meta&nbsp;Quest&nbsp;/&nbsp;PICO</a>&nbsp;·
       <a href="https://github.com/dimensionalOS/openFT-sensor"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;Force&nbsp;Torque&nbsp;Sensor</a>
     </td>
   </tr>
@@ -262,7 +262,7 @@ dimos stop                                # Shut down
 | `teleop-hosted-go2-transport` | Browser teleop — drive + camera + minimap + click-to-nav (recommended) |
 | `teleop-hosted-go2-multicam` | Adds a second RealSense, operator-selectable, mux'd into one video track |
 
-> Full guide: [dimTELE](docs/capabilities/teleoperation/hosted.md) • [WebRTC internals](dimos/teleop/hosted/README.md)
+> Full guide: [dimTELE](packages/dimos-teleop/docs/capabilities/teleoperation/hosted.md) • [WebRTC internals](packages/dimos-teleop/python/dimos/teleop/hosted/README.md)
 
 For headset control and demonstration collection:
 

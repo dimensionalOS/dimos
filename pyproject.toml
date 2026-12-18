@@ -111,6 +111,7 @@ dependencies = [
     "dimos-orchestration==0.1.0",
     "dimos-perception==0.1.0",
     "dimos-simulation==0.1.0",
+    "dimos-teleop==0.1.0",
     "dimos-web==0.1.0",
     # A member sets the range of a library that it imports too. Such a library is named here
     # without one.
@@ -151,7 +152,7 @@ dependencies = [
     "psutil",
     "bleak>=3.0.2",
     "cryptography>=46.0.5",
-    # Web servers: teleop and the gateway
+    # The web server of the gateway
     "fastapi",
     "starlette", # the gateway (experimental/gateway/app.py)
     "uvicorn",
@@ -250,7 +251,7 @@ control = [
     "xarm-python-sdk>=1.17.0",
     "can-motor-control==0.0.12",
     "python-can>=4",
-    "pygame-ce>=2.5.5",
+    "pygame-ce",
     "xacro",
 ]
 
@@ -284,7 +285,7 @@ sim = [
     # dimos-simulation brings MuJoCo. The robots import it too.
     "mujoco",
     "mjcf-to-urdf",
-    "pygame-ce>=2.5.5",
+    "pygame-ce",
 ]
 
 mapping = [
@@ -419,7 +420,6 @@ tests = [
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
     "dimos[apriltag,mapping,drone,cpu,learning]",
-    "pygame-ce>=2.5.5",
     "python-can>=4",
     "unitree-webrtc-connect>=2.1.2",
     # DDS tests. Not on Linux arm64 or Python 3.14: no wheels there, so it needs CycloneDDS
@@ -539,6 +539,7 @@ dimos-navigation = { workspace = true }
 dimos-orchestration = { workspace = true }
 dimos-perception = { workspace = true }
 dimos-simulation = { workspace = true }
+dimos-teleop = { workspace = true }
 dimos-visualization = { workspace = true }
 dimos-web = { workspace = true }
 # CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
@@ -715,6 +716,7 @@ mypy_path = [
     "packages/dimos-orchestration/python",
     "packages/dimos-perception/python",
     "packages/dimos-simulation/python",
+    "packages/dimos-teleop/python",
     "packages/dimos-visualization/python",
     "packages/dimos-web/python",
 ]

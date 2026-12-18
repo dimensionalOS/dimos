@@ -15,8 +15,8 @@
 """SDP-string workarounds for the aiortc + Cloudflare Realtime SFU combo.
 
 Pure functions, easy to unit-test in isolation. The *why* lives in
-``dimos/teleop/hosted/README.md`` — these are the workarounds; the
-README explains the bugs.
+``packages/dimos-teleop/python/dimos/teleop/hosted/README.md`` — these are the
+workarounds; the README explains the bugs.
 """
 
 from __future__ import annotations

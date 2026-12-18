@@ -79,6 +79,7 @@ members = [
     "dimos-orchestration",
     "dimos-perception",
     "dimos-simulation",
+    "dimos-teleop",
     "dimos-visualization",
     "dimos-web",
 ]
@@ -2521,6 +2522,7 @@ dependencies = [
     { name = "dimos-orchestration" },
     { name = "dimos-perception" },
     { name = "dimos-simulation" },
+    { name = "dimos-teleop" },
     { name = "dimos-web" },
     { name = "eclipse-zenoh" },
     { name = "fastapi" },
@@ -2925,7 +2927,6 @@ tests = [
     { name = "pexpect", marker = "sys_platform != 'win32'" },
     { name = "pre-commit" },
     { name = "py-spy" },
-    { name = "pygame-ce" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -2982,7 +2983,6 @@ tests-self-hosted = [
     { name = "pexpect", marker = "sys_platform != 'win32'" },
     { name = "pre-commit" },
     { name = "py-spy" },
-    { name = "pygame-ce" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -3047,6 +3047,7 @@ requires-dist = [
     { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
     { name = "dimos-perception", editable = "packages/dimos-perception/python" },
     { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
+    { name = "dimos-teleop", editable = "packages/dimos-teleop/python" },
     { name = "dimos-visualization", marker = "extra == 'visualization'", editable = "packages/dimos-visualization/python" },
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "eclipse-zenoh" },
@@ -3095,8 +3096,8 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'learning'" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
-    { name = "pygame-ce", marker = "extra == 'control'", specifier = ">=2.5.5" },
-    { name = "pygame-ce", marker = "extra == 'sim'", specifier = ">=2.5.5" },
+    { name = "pygame-ce", marker = "extra == 'control'" },
+    { name = "pygame-ce", marker = "extra == 'sim'" },
     { name = "pymavlink", marker = "extra == 'drone'" },
     { name = "python-can", marker = "extra == 'control'", specifier = ">=4" },
     { name = "pyyaml" },
@@ -3251,7 +3252,6 @@ tests = [
     { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
     { name = "pre-commit", specifier = "==4.2.0" },
     { name = "py-spy" },
-    { name = "pygame-ce", specifier = ">=2.5.5" },
     { name = "pytest", specifier = "==8.3.5" },
     { name = "pytest-asyncio", specifier = "==1.4.0" },
     { name = "pytest-cov", specifier = ">=5.0" },
@@ -3310,7 +3310,6 @@ tests-self-hosted = [
     { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
     { name = "pre-commit", specifier = "==4.2.0" },
     { name = "py-spy" },
-    { name = "pygame-ce", specifier = ">=2.5.5" },
     { name = "pytest", specifier = "==8.3.5" },
     { name = "pytest-asyncio", specifier = "==1.4.0" },
     { name = "pytest-cov", specifier = ">=5.0" },
@@ -3983,6 +3982,43 @@ provides-extras = ["onnx"]
 
 [package.metadata.requires-dev]
 tests = [{ name = "dimos-simulation", extras = ["onnx"], editable = "packages/dimos-simulation/python" }]
+
+[[package]]
+name = "dimos-teleop"
+version = "0.1.0"
+source = { editable = "packages/dimos-teleop/python" }
+dependencies = [
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "fastapi" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "pygame-ce" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "fastapi", specifier = ">=0.115.6" },
+    { name = "numpy" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "pygame-ce", specifier = ">=2.5.5" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
 
 [[package]]
 name = "dimos-viewer"

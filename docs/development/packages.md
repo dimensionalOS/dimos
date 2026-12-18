@@ -1,9 +1,9 @@
 # Python package boundaries
 
-The repository is a uv workspace. Thirteen packages are members of it, each in its own
+The repository is a uv workspace. Fourteen packages are members of it, each in its own
 folder below `packages/`: core, agents, astar, control, hardware, manipulation, mapping,
-navigation, orchestration, perception, simulation, visualization and web. The other packages
-still sit in one Python tree, `dimos/`.
+navigation, orchestration, perception, simulation, teleop, visualization and web. The other
+packages still sit in one Python tree, `dimos/`.
 The following rules and table describe the planned distributions. The boundary test applies
 the map to the current checkout.
 
@@ -223,7 +223,7 @@ no line. Fix it in one of these ways:
 - The file belongs to a package above both (rules 2 and 4). Give it to that package.
 - The file does two things. Split it.
 - It needs only a contract. Give it a Spec of its own with the methods it calls, such as
-  the [battery Spec](/dimos/teleop/protocols/battery_spec.py) of teleop, or give the contract
+  the [battery Spec](/packages/dimos-teleop/python/dimos/teleop/protocols/battery_spec.py) of teleop, or give the contract
   to core (rule 3).
 
 `--shared` lists the modules that other packages import, and from how many files. It shows

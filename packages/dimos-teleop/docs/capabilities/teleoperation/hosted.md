@@ -234,4 +234,4 @@ robot                          broker (Cloudflare)                operator brows
 ```
 
 For the broker session, datachannels, and reconnect behavior, see
-[`dimos/teleop/hosted/README.md`](/dimos/teleop/hosted/README.md).
+[`packages/dimos-teleop/python/dimos/teleop/hosted/README.md`](/packages/dimos-teleop/python/dimos/teleop/hosted/README.md).
