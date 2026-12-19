@@ -41,6 +41,7 @@ from dimos.core.global_config import GlobalConfig, global_config
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -581,12 +582,16 @@ def test_odom_to_tf_prefixed() -> None:
 
 @pytest.mark.parametrize("dataset_kind", ["sqlite", "named-sqlite", "mcap"])
 def test_go2_replay_publishes_the_window_and_derives_tf(
-    tmp_path, monkeypatch, mocker, dataset_kind
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, dataset_kind: str
+) -> None:
+    """Replay derives base motion in pose time, even when poses arrive out of order."""
     values = [
-        PoseStamped(ts=12.5, frame_id="world"),
-        PoseStamped(ts=13.5, frame_id="world"),
-        PoseStamped(ts=14.0, frame_id="world"),  # beyond seek + duration
+        PoseStamped(ts=7.0, frame_id="world"),  # before seek
+        PoseStamped(ts=8.0, frame_id="world"),
+        PoseStamped(ts=8.125, frame_id="world", position=[0.125, 0.0, 0.0]),
+        PoseStamped(ts=8.5, frame_id="world", position=[0.5, 0.0, 0.0]),
+        PoseStamped(ts=8.625, frame_id="world", position=[0.75, 0.0, 0.0]),
+        PoseStamped(ts=9.0, frame_id="world"),  # beyond seek + duration
     ]
     if dataset_kind == "mcap":
         path = tmp_path / "native.mcap"
@@ -602,10 +607,12 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
                     "dimos.observation_time": "publish_time",
                 },
             )
-            for value in values:
+            # Receive each in-window pair backwards, preserving the poses' publish times.
+            for arrival, index in enumerate((0, 2, 1, 4, 3, 5), start=20):
+                value = values[index]
                 writer.add_message(
                     channel_id=channel,
-                    log_time=20_000_000_000,
+                    log_time=arrival * 1_000_000_000,
                     publish_time=int(value.ts * 1e9),
                     data=value.lcm_encode(),
                 )
@@ -621,21 +628,59 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
     if dataset_kind == "named-sqlite":
         monkeypatch.chdir(tmp_path)
         dataset = "recording"
-    module = Go2Replay(g=GlobalConfig(replay=True), dataset=dataset, seek=1.0, duration=0.25)
+
+    log = mocker.patch("dimos.memory.replay_module.logger")
+    module = Go2Replay(
+        g=GlobalConfig(replay=True),
+        dataset=dataset,
+        seek=1.0,
+        duration=0.75,
+        speed=50.0,
+        camera=False,
+        lidar=False,
+        odom_timeout_s=0.2,
+    )
     odom: list[PoseStamped] = []
-    tf: list[TFMessage] = []
+    trace: list[tuple[str, float, float]] = []
+
+    def record_tf(msg: TFMessage) -> None:
+        base = next(t for t in msg.transforms if t.child_frame_id == "base_link")
+        trace.append((f"{base.frame_id}->{base.child_frame_id}", base.ts, base.translation.x))
+
+    def record_joint_state(msg: JointState) -> None:
+        trace.append(("joint_state", msg.ts, msg.velocity[0]))
+
+    def record_odometry(msg: Odometry) -> None:
+        trace.append(("odometry", msg.ts, msg.twist.linear.x))
+
     try:
         with (
             Disposable(module.odom.subscribe(odom.append)),
-            Disposable(module.tf.subscribe(tf.append)),
+            Disposable(module.tf.subscribe(record_tf)),
+            Disposable(module.joint_state.subscribe(record_joint_state)),
+            Disposable(module.odometry.subscribe(record_odometry)),
         ):
             module.start()
             module.on_system_modules_ready([])
             assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
     finally:
         module.stop()
-    assert [value.lcm_encode() for value in odom] == [values[1].lcm_encode()]
-    assert len(tf) == 1
+
+    log.error.assert_not_called()
+    log.exception.assert_not_called()
+    # Source time and either base x or forward velocity. The gap exceeds odom_timeout_s,
+    # so the pose at 8.5 starts a new pair without producing a velocity.
+    assert trace == [
+        ("world->base_link", 8.0, 0.0),
+        ("joint_state", 8.125, 1.0),
+        ("odometry", 8.125, 1.0),
+        ("world->base_link", 8.125, 0.125),
+        ("world->base_link", 8.5, 0.5),
+        ("joint_state", 8.625, 2.0),
+        ("odometry", 8.625, 2.0),
+        ("world->base_link", 8.625, 0.75),
+    ]
+    assert [value.lcm_encode() for value in odom] == [v.lcm_encode() for v in values[1:-1]]
 
 
 @pytest.mark.parametrize(
