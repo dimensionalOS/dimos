@@ -954,6 +954,39 @@ def test_a_recorder_that_does_not_start_is_the_daemon_s_startup_error(
     assert "blueprint" not in stubbed_run
 
 
+def test_daemon_flushes_traceback_before_reporting_startup_failure(
+    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        module_coordinator.ModuleCoordinator, "build", side_effect=RuntimeError("boom")
+    )
+    launcher_fd, daemon_fd = os.pipe()
+    monkeypatch.setattr(lifecycle, "fork_daemon", lambda log_dir: (0, daemon_fd))
+    flushed_at_report: list[str] = []
+    real_write = lifecycle.write_daemon_status
+
+    def write_and_snapshot(fd: int, status: dict[str, Any]) -> None:
+        buf = getattr(sys.stderr, "buffer", None)
+        flushed_at_report.append(buf.getvalue().decode() if buf is not None else "")
+        real_write(fd, status)
+
+    monkeypatch.setattr(lifecycle, "write_daemon_status", write_and_snapshot)
+
+    result = CliRunner().invoke(main, ["run", "alpha", "--daemon"])
+
+    assert result.exit_code == 1
+    with pytest.raises(OSError) as closed:
+        os.fstat(daemon_fd)
+    assert closed.value.errno == errno.EBADF
+    assert core_daemon.read_daemon_status(launcher_fd) == {
+        "ok": False,
+        "error": "RuntimeError: boom",
+    }
+    assert len(flushed_at_report) == 1
+    assert "Traceback" in flushed_at_report[0]
+    assert "RuntimeError: boom" in flushed_at_report[0]
+
+
 def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:

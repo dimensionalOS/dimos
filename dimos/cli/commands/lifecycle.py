@@ -550,7 +550,6 @@ def run(
                 raise
             expected_error = isinstance(exc, (CoordinatorAlreadyRunningError, RecorderStartError))
             startup_error = str(exc) if expected_error else f"{type(exc).__name__}: {exc}"
-            report_status({"ok": False, "error": startup_error})
             if not expected_error and sys.stderr is not None:
                 try:
                     traceback.print_exc(file=sys.stderr)
@@ -558,6 +557,7 @@ def run(
                 except Exception:
                     # Replace a broken stderr so shutdown flushing cannot turn exit 1 into 120.
                     sys.stderr = io.StringIO()
+            report_status({"ok": False, "error": startup_error})
             raise typer.Exit(1) from exc
         finally:
             if not status_closed:
