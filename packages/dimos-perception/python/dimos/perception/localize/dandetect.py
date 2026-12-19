@@ -158,9 +158,12 @@ class DanDetector(Resource):
         self._live: list[DisposableBase] = []
 
     def start(self) -> None:
-        # One at a time, so that stop() also releases what was built before a model that fails.
-        for stage, option in zip(STAGES, self.options, strict=True):
-            setattr(self, stage, _build(option))
+        try:
+            for stage, option in zip(STAGES, self.options, strict=True):
+                setattr(self, stage, _build(option))
+        except BaseException:
+            self.stop()
+            raise
 
     def stop(self) -> None:
         for disposable in self._live:

@@ -127,6 +127,7 @@ def test_skills_name_the_package_of_a_model_that_is_missing(mocker, monkeypatch,
     module.start()
     try:
         wait_until(lambda: module.state().startswith("failed"), timeout=10.0)
+        embedder.stop.assert_called_once_with()
         answers = [
             module.state(),
             module.localize("box"),
