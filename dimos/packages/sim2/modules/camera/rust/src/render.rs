@@ -46,6 +46,8 @@ pub struct Options {
     pub headlight: Option<bool>,
     /// The stage's lamps (RectLight, DiskLight, SphereLight) light it.
     pub lamps: bool,
+    /// The stage's grade: AgX look contrast and saturation, and a vignette.
+    pub grade: crate::scene::Grade,
     pub mujoco: Mujoco,
 }
 
@@ -93,6 +95,8 @@ struct ToneUniform {
     egamut: [[f32; 4]; 3],
     /// Low stop, high stop, curve, LUT size.
     range: [f32; 4],
+    /// AgX look contrast and saturation, the vignette's darkening at the corners.
+    grade: [f32; 4],
 }
 
 const SHADER: &str = r#"
@@ -219,7 +223,7 @@ struct Frame { view_proj: mat4x4<f32>, light_view_proj: mat4x4<f32> };
 "#;
 
 const TONE: &str = r#"
-struct Tone { egamut: mat3x3<f32>, range: vec4<f32> };
+struct Tone { egamut: mat3x3<f32>, range: vec4<f32>, grade: vec4<f32> };
 @group(0) @binding(0) var light: texture_2d<f32>;
 @group(0) @binding(1) var lut: texture_3d<f32>;
 @group(0) @binding(2) var lut_sampler: sampler;
@@ -253,7 +257,10 @@ fn neutral(color: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = textureLoad(light, vec2<i32>(p.xy), 0).rgb;
+    // A vignette: the light falls off as the squared distance from the middle, by `grade.z` at the corners.
+    let size = vec2<f32>(textureDimensions(light));
+    let off = (p.xy - 0.5 * size) / (0.5 * size);
+    let c = textureLoad(light, vec2<i32>(p.xy), 0).rgb * (1.0 - tone.grade.z * 0.5 * dot(off, off));
     let curve = tone.range.z;
     // No curve: the light clipped at 1, as MuJoCo writes it.
     if (curve < 0.5) { return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0); }
@@ -263,7 +270,12 @@ fn neutral(color: vec3<f32>) -> vec3<f32> {
     let low = tone.range.x;
     let high = tone.range.y;
     let stops = log2(max(tone.egamut * c, vec3<f32>(exp2(low))));
-    let encoded = clamp((stops - low) / (high - low), vec3<f32>(0.0), vec3<f32>(1.0));
+    var encoded = clamp((stops - low) / (high - low), vec3<f32>(0.0), vec3<f32>(1.0));
+    // An AgX look in its log encoding (Blender's log-style grading): contrast about middle grey, then saturation.
+    let pivot = (log2(0.18) - low) / (high - low);
+    encoded = clamp(vec3<f32>(pivot) + tone.grade.x * (encoded - vec3<f32>(pivot)), vec3<f32>(0.0), vec3<f32>(1.0));
+    let luma = dot(encoded, vec3<f32>(0.2126, 0.7152, 0.0722));
+    encoded = clamp(vec3<f32>(luma) + tone.grade.y * (encoded - vec3<f32>(luma)), vec3<f32>(0.0), vec3<f32>(1.0));
     let n = tone.range.w;
     let at = (encoded * (n - 1.0) + 0.5) / n;
     // The LUT's red runs slowest, so it is the texture's depth.
@@ -968,6 +980,12 @@ impl Renderer {
                 agx.log2_range[1],
                 curve(options.tone_map.as_deref()),
                 agx.size as f32,
+            ],
+            grade: [
+                options.grade.contrast,
+                options.grade.saturation,
+                options.grade.vignette,
+                0.0,
             ],
         };
         let tone_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

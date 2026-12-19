@@ -86,6 +86,24 @@ pub struct Dome {
     pub texture: Option<(String, Mat3)>,
 }
 
+/// The look a stage's RenderSettings grade it with: an AgX look's contrast (about middle grey) and saturation, and a vignette's darkening at the corners.
+#[derive(Clone, Copy, Debug)]
+pub struct Grade {
+    pub contrast: f32,
+    pub saturation: f32,
+    pub vignette: f32,
+}
+
+impl Default for Grade {
+    fn default() -> Self {
+        Grade {
+            contrast: 1.0,
+            saturation: 1.0,
+            vignette: 0.0,
+        }
+    }
+}
+
 pub struct Scene {
     pub materials: Vec<Material>,
     pub parts: Vec<Part>,
@@ -97,6 +115,8 @@ pub struct Scene {
     pub tone_map: Option<String>,
     /// Whether the stage's RenderSettings say its lamps light it (`dimos:look:sceneLamps`), None when they say nothing.
     pub scene_lamps: Option<bool>,
+    /// `dimos:look:agxContrast`, `dimos:look:agxSaturation` and `dimos:look:vignette` on the RenderSettings.
+    pub grade: Grade,
     /// The world's bounds over every drawn part, at rest.
     pub bounds: (Vec3, Vec3),
 }
@@ -887,6 +907,17 @@ pub fn load(
     let scene_lamps = settings
         .as_ref()
         .and_then(|s| flag(s, "dimos:look:sceneLamps"));
+    let graded = |name: &str, fallback: f32| {
+        settings
+            .as_ref()
+            .and_then(|s| number(s, name))
+            .map_or(fallback, |v| v as f32)
+    };
+    let grade = Grade {
+        contrast: graded("dimos:look:agxContrast", 1.0),
+        saturation: graded("dimos:look:agxSaturation", 1.0),
+        vignette: graded("dimos:look:vignette", 0.0),
+    };
     // The camera's exposure scales every light it sees (lights.py's _camera_exposure_scale).
     if let Some(sun) = &mut sun {
         sun.irradiance *= exposure;
@@ -914,6 +945,7 @@ pub fn load(
         lamps,
         tone_map,
         scene_lamps,
+        grade,
         bounds: (low, high),
     })
 }

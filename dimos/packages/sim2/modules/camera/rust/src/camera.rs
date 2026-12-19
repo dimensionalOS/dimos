@@ -255,6 +255,7 @@ pub fn renderer(
         tone_map,
         headlight,
         lamps: look.scene_lamps.or(scene.scene_lamps).unwrap_or(false),
+        grade: scene.grade,
         mujoco: camera.mujoco.clone(),
     };
     Renderer::new(scene, moving, hidden, &agx, options)
