@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 import dataclasses
 import importlib
@@ -71,6 +72,9 @@ if TYPE_CHECKING:
     from dimos.core.rpc_client import ModuleProxy, ModuleProxyProtocol, RPCClient
 
 logger = setup_logger()
+
+# every module is asked at once with this deadline, under the 2 s a hosted run gives each fragment's list_streams
+STREAM_QUERY_TIMEOUT_S = 1.5
 
 
 class ModuleDescriptor(NamedTuple):
@@ -233,20 +237,28 @@ class ModuleCoordinator(Resource):
         # asked outside the lock, so a module that never answers can't stall list_modules and every other call
         with self._modules_lock:
             modules = list(self._deployed_modules.values())
-        descriptors: list[StreamDescriptor] = []
-        for module in modules:
-            ask = module.get_stream_descriptors
+        if not modules:
+            return []
+
+        def ask(module: ModuleProxyProtocol) -> list[StreamDescriptor]:
+            query = module.get_stream_descriptors
             try:
-                answer = ask.call_with_timeout(5.0) if hasattr(ask, "call_with_timeout") else ask()
+                answer = (
+                    query.call_with_timeout(STREAM_QUERY_TIMEOUT_S)
+                    if hasattr(query, "call_with_timeout")
+                    else query()
+                )
             except TimeoutError:
                 logger.warning(
                     "module never answered its stream query", module=module.instance_name
                 )
-                continue
-            descriptors.extend(
-                descriptor._replace(module=module.instance_name) for descriptor in answer
-            )
-        return descriptors
+                return []
+            # None: the module was unloaded or restarted after the snapshot, which closed its client
+            return [descriptor._replace(module=module.instance_name) for descriptor in answer or []]
+
+        with ThreadPoolExecutor(max_workers=len(modules)) as pool:
+            answers = list(pool.map(ask, modules))
+        return [descriptor for answer in answers for descriptor in answer]
 
     def load_blueprint_by_name(self, name: str) -> None:
         # Avoid circular import.

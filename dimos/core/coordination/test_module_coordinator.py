@@ -1558,3 +1558,33 @@ def test_spec_provider_without_rpc_fails_to_resolve() -> None:
 
     with pytest.raises(Exception, match="PlainPingProvider has ping without @rpc"):
         resolve_module_refs(blueprint)
+
+
+def test_list_streams_keeps_healthy_modules_when_one_is_silent_or_closed() -> None:
+    from dimos.core.introspection.module.info import StreamDescriptor
+
+    class Query:
+        def __init__(self, answer: Any) -> None:
+            self.answer = answer
+
+        def call_with_timeout(self, rpc_timeout: float | None) -> Any:
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+
+    class Proxy:
+        def __init__(self, name: str, answer: Any) -> None:
+            self.instance_name = name
+            self.get_stream_descriptors = Query(answer)
+
+    healthy = StreamDescriptor("Healthy", "odom", "out", "Odometry", "odom", None, None)
+    coordinator = object.__new__(ModuleCoordinator)
+    coordinator._modules_lock = threading.RLock()
+    coordinator._deployed_modules = {
+        "silent": Proxy("silent", TimeoutError("never answered")),
+        # a client closed by an unload or restart answers None
+        "closed": Proxy("closed", None),
+        "healthy": Proxy("healthy", [healthy]),
+    }
+
+    assert coordinator.list_streams() == [healthy._replace(module="healthy")]
