@@ -66,15 +66,19 @@
           # wheels link libraries their python deps ship (e.g. torchvision -> torch/lib), outside nix's lib/
           depLibs = final: name: old: lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             # only packages with native code get autoPatchelfHook, so only they have the function
-            preFixup = (old.preFixup or "") + "if declare -F addAutoPatchelfSearchPath >/dev/null; then\n" + lib.concatMapStrings (dep: ''
-              for dir in ${final.${dep}}/${python.sitePackages}/*/lib ${final.${dep}}/${python.sitePackages}/*/*/lib ${final.${dep}}/${python.sitePackages}/*.libs; do
-                if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
-              done
-            '') (pythonDepsOf final name) + ''
-              for dir in $out/${python.sitePackages}/*/lib; do
-                if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
-              done
-            fi
+            preFixup = (old.preFixup or "") + ''
+              if declare -F addAutoPatchelfSearchPath >/dev/null; then
+                # Keep the dependency paths in a file: large packages exceed Linux's
+                # per-environment-variable limit if the whole list is in preFixup.
+                while IFS= read -r site; do
+                  for dir in "$site"/*/lib "$site"/*/*/lib "$site"/*.libs; do
+                    if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
+                  done
+                done < ${pkgs.writeText "${name}-python-sites" (lib.concatMapStrings (dep: "${final.${dep}}/${python.sitePackages}\n") (pythonDepsOf final name))}
+                for dir in $out/${python.sitePackages}/*/lib; do
+                  if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
+                done
+              fi
             '';
           } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
             postFixup = (old.postFixup or "")
