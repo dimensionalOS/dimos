@@ -35,8 +35,12 @@ This is the ACT-original style adapted to one file with multiple episodes.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
+import os
 from pathlib import Path
-from typing import Any
+import stat
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -48,29 +52,22 @@ from dimos.imitation.dataprep.schema import (
     Sample,
 )
 
+if TYPE_CHECKING:
+    import h5py
+
+if os.name == "posix":
+    import fcntl
+
 
 class _Hdf5Writer:
     """Streaming writer for the single-file multi-episode HDF5 layout.
 
-    One instance per dataset, owning the open ``h5py.File``. Drive it as
-    ``append`` per sample, ``flush_episode`` at each episode boundary (and once
-    at the end), then ``finalize`` to write the meta groups and close the file.
-    Per-episode buffers that the old single-function version kept as ``nonlocal``
-    closure state live here as instance fields.
+    Append each sample, flush at episode boundaries and at the end, then
+    finalize the metadata before the caller closes the file.
     """
 
-    def __init__(self, output: OutputConfig) -> None:
-        try:
-            import h5py
-        except ImportError as e:
-            raise RuntimeError("HDF5 writer requires h5py — install with `pip install h5py`") from e
-
+    def __init__(self, output: OutputConfig, h5: h5py.File) -> None:
         self.output = output
-        self.out = Path(output.path)
-        if self.out.suffix not in (".h5", ".hdf5"):
-            self.out = self.out.with_suffix(".hdf5")
-        self.out.parent.mkdir(parents=True, exist_ok=True)
-
         self.stats = stats_from_metadata(output.metadata)
         self.fps = float(output.metadata.get("fps", DEFAULT_FPS))
 
@@ -87,7 +84,7 @@ class _Hdf5Writer:
         self.buf_act: dict[str, list[NDArray[Any]]] = {}
         self.buf_info: dict[str, list[NDArray[Any]]] = {}
 
-        self._h5 = h5py.File(self.out, "w")
+        self._h5 = h5
         self._episodes_g = self._h5.create_group("episodes")
 
     def append(self, sample: Sample) -> None:
@@ -152,7 +149,7 @@ class _Hdf5Writer:
         return True
 
     def finalize(self) -> None:
-        """Write the root attrs + tasks/stats groups, then close the file."""
+        """Write the root attrs and tasks/stats groups."""
         h5 = self._h5
         h5.attrs["codebase_version"] = "dimos-v1"
         h5.attrs["robot"] = self.output.metadata.get("robot", "unknown")
@@ -172,23 +169,88 @@ class _Hdf5Writer:
             for k in ("mean", "std", "min", "max", "q01", "q99"):
                 if k in entry and entry[k] is not None:
                     g.create_dataset(k, data=np.asarray(entry[k], dtype=np.float64))
-        h5.close()
 
-    def close(self) -> None:
-        """Release the file without writing meta — for teardown on a partial write."""
-        if self._h5:
-            self._h5.close()
+
+def _is_open_in_hdf5(fd: int) -> bool:
+    """Check live handles even when HDF5 file locking is disabled."""
+    # Keep h5py optional for other formats.
+    from h5py import h5f, h5fd, h5i, h5t
+
+    # A dataset can outlive its File. Transient datatypes have no owning file.
+    for obj in h5f.get_obj_ids():
+        if isinstance(obj, h5t.TypeID) and not obj.committed():
+            continue
+        file_id = h5i.get_file_id(obj)
+        # SEC2 returns a POSIX descriptor. Other drivers may return pointers.
+        if file_id.get_access_plist().get_driver() != h5fd.SEC2:
+            continue
+        if os.path.sameopenfile(fd, file_id.get_vfd_handle()):
+            return True
+    return False
+
+
+def _check_destination(destination: Path) -> int | None:
+    """Return the mode of a writable regular file, or None for a new output."""
+    try:
+        mode = destination.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(mode):
+        raise FileExistsError(f"Refusing to replace {destination}: expected a regular file")
+    if not mode & 0o222:
+        raise PermissionError(f"Refusing to replace read-only file {destination}")
+    # Check access and locks without parsing a potentially damaged export.
+    with destination.open("r+b") as existing:
+        if _is_open_in_hdf5(existing.fileno()):
+            raise OSError(f"Refusing to replace {destination}: file is already open")
+        if os.name == "posix":
+            fcntl.flock(existing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return stat.S_IMODE(mode)
+
+
+def prepare_replacement(staged: Path, destination: Path) -> None:
+    """Recheck after streaming and preserve the destination's current permissions."""
+    mode = _check_destination(destination)
+    if mode is not None:
+        staged.chmod(mode)
+
+
+@contextmanager
+def staged_write(
+    samples: Iterator[Sample], output: OutputConfig, *, sidecar_suffix: str | None = None
+) -> Iterator[tuple[Path, Path, Path]]:
+    """Yield the closed file, its fixed destination and the caller's logical path."""
+    # h5py is optional for recording inspection and other formats.
+    try:
+        import h5py
+    except ImportError as e:
+        raise RuntimeError("HDF5 writer requires h5py. Install with `pip install h5py`") from e
+
+    requested = Path(output.path)
+    if requested.suffix not in (".h5", ".hdf5"):
+        requested = requested.with_suffix(".hdf5")
+    # Iteration can change cwd. Resolve the parent once but never follow a final symlink.
+    destination = requested.parent.resolve() / requested.name
+    # The stream may close its input on exhaustion. Check before consuming it.
+    _check_destination(destination)
+    if sidecar_suffix is not None:
+        _check_destination(destination.with_suffix(sidecar_suffix))
+
+    requested.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".hdf5-", dir=destination.parent) as temporary:
+        staged = Path(temporary) / destination.name
+        with h5py.File(staged, "w") as h5:
+            writer = _Hdf5Writer(output, h5)
+            for sample in samples:
+                writer.append(sample)
+            writer.flush_episode()
+            writer.finalize()
+        prepare_replacement(staged, destination)
+        yield staged, destination, requested
 
 
 def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
     """Drain `samples` into a single .hdf5 file. Returns the file path."""
-    writer = _Hdf5Writer(output)
-    try:
-        for sample in samples:
-            writer.append(sample)
-        writer.flush_episode()
-        writer.finalize()
-    except BaseException:
-        writer.close()  # release the file handle on a partial/failed write
-        raise
-    return writer.out
+    with staged_write(samples, output) as (staged, destination, requested):
+        staged.replace(destination)
+        return requested
