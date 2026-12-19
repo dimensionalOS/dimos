@@ -372,8 +372,7 @@ _m20_vendor = (
         UrdfManager.blueprint(model=M20_MODEL),
         # the vendor stack reports no joint angles, so the model stands
         M20StandingJointState.blueprint(),
-        # the connection gates the navigation's velocity before it reaches the robot
-        # a wider local map than the Rust stack's median-ray one
+        # velocity goes through the connection's gate; the local map is wider than the Rust stack's median-ray one
         m20_nav_stack(region_percentile=80.0).remappings(
             [(MovementManager, "cmd_vel", "requested_cmd_vel")]
         ),
