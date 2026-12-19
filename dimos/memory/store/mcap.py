@@ -478,6 +478,11 @@ def _payload_bytes(path: str, identity: os.stat_result) -> dict[str, int]:
 _END_SLACK_NS = 1_000_000
 
 
+def _seconds(timestamp_ns: int) -> float:
+    # A float divisor would round epoch nanoseconds before division.
+    return timestamp_ns / 1_000_000_000
+
+
 @dataclass(slots=True)
 class _Location:
     log_time: int
@@ -672,7 +677,7 @@ class McapObservationStore(ObservationStore[Any]):
                     row = rows[index]
                     yield Observation(
                         id=index,
-                        ts=(row.publish_time if publish else row.log_time) / 1e9,
+                        ts=_seconds(row.publish_time if publish else row.log_time),
                         data_type=self._codec.payload_type,
                         _loader=partial(load, row),
                     )
@@ -683,7 +688,7 @@ class McapObservationStore(ObservationStore[Any]):
                 selected = [obs.id for obs in matching.apply(observations())]
                 if sort_publish:
                     selected.sort(
-                        key=lambda index: rows[index].publish_time / 1e9, reverse=descending
+                        key=lambda index: _seconds(rows[index].publish_time), reverse=descending
                     )
                 else:
                     selected.reverse()
@@ -789,7 +794,7 @@ class McapObservationStore(ObservationStore[Any]):
                         )
                         yield Observation(
                             id=count - 1 - index if reverse else index,
-                            ts=timestamp / 1e9,
+                            ts=_seconds(timestamp),
                             data_type=self._codec.payload_type,
                             _loader=partial(self._codec.decode, message.data),
                         )
