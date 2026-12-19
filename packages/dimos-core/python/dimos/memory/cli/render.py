@@ -31,9 +31,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dimos.core.packages import missing_package
+from dimos.msgs.helpers import needs_rerun
 from dimos.utils.data import generated_sibling, writable_data_path
 from dimos.utils.executable import find_executable, spawn_detached
-from dimos.visualization.rerun.constants import mesh_chunk_path, require_rerun
+from dimos.visualization.rerun.constants import mesh_chunk_path
 
 if TYPE_CHECKING:
     from dimos.memory.store.base import Store
@@ -127,6 +128,7 @@ def _open_viewer(rrd: str) -> None:
         print(f"  rerun viewer not found; open manually:\n    rerun {rrd}")
 
 
+@needs_rerun
 def render_store(
     store: Store,
     *,
@@ -142,7 +144,7 @@ def render_store(
     (``<root>/<name>``) — except a stream whose name matches ``root``'s last
     segment, which stays at ``<root>`` itself. Returns the ``.rrd`` path.
     """
-    require_rerun("a Rerun recording")
+    # Load the optional Rerun SDK only when rendering.
     import rerun as rr
 
     from dimos.core.introspection.utils import GROUP_COLORS

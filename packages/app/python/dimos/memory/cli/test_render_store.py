@@ -63,7 +63,8 @@ def _written(rrd: str) -> bool:
     return Path(rrd).is_file() and Path(rrd).stat().st_size > 0
 
 
-def test_render_store_logs_pinhole_on_image_entity(tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
+def test_render_store_logs_pinhole_on_image_entity(tmp_path, capsys, uninstall) -> None:  # type: ignore[no-untyped-def]
+    uninstall("dimos-visualization", "dimos.visualization.rerun.bridge")
     with MemoryStore() as store:
         store.stream("camera_info", CameraInfo).append(_info("camera_optical"), ts=90.0)
         images = store.stream("color_image", Image)

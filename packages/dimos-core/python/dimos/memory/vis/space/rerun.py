@@ -25,10 +25,10 @@ from dimos.memory.vis.space.elements import Arrow, Box3D, Camera, Point, Polylin
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.executable import find_executable
-from dimos.visualization.rerun.constants import require_rerun
 
 if TYPE_CHECKING:
     from dimos.memory.vis.space.space import Space
@@ -55,9 +55,10 @@ _BASE_TO_OPTICAL = Transform(
 )
 
 
+@needs_rerun
 def render(space: Space, app_id: str = "space", spawn: bool = True) -> None:
     """Render a Space to a Rerun viewer."""
-    require_rerun("drawing a Space in Rerun")
+    # Load the optional Rerun SDK only when rendering.
     import rerun as rr
     import rerun.blueprint as rrb
 
