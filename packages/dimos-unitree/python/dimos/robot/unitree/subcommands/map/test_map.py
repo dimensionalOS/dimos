@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from click import unstyle
 import pytest
 from typer.testing import CliRunner
 
@@ -22,8 +23,9 @@ def test_map_lists_the_commands_of_mapping_and_unitree() -> None:
     result = CliRunner().invoke(main, ["map", "--help"])
 
     assert result.exit_code == 0, result.output
+    help_text = unstyle(result.output)
     for command in ("rename", "pose-fill", "view", "global", "replay", "replay-marker"):
-        assert f" {command} " in result.output
+        assert f" {command} " in help_text
 
 
 @pytest.mark.parametrize("command", ["global", "replay", "replay-marker"])
