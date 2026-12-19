@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime
 import json
 import socket
@@ -108,8 +109,12 @@ class BasicServerLink:
     def start(self) -> None:
         self._stop.clear()
         self._peer = (socket.gethostbyname(self._host), self._udp_port)
+        # bound to the one interface that reaches the robot, not to every interface
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(self._peer)
+            local_ip = probe.getsockname()[0]
         udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        udp.bind(("", 0))
+        udp.bind((local_ip, 0))
         self._udp = udp
         self._threads = [
             Thread(target=self._heartbeat, name="m20-heartbeat", daemon=True),
@@ -121,9 +126,11 @@ class BasicServerLink:
     def stop(self) -> None:
         self._stop.set()
         if self._udp is not None:
-            # Wakes the report reader, which ignores a datagram that is not from the robot.
+            # wakes the report reader: shutdown does on Linux, and a datagram to itself (ignored, not from the robot) elsewhere
+            with suppress(OSError):
+                self._udp.shutdown(socket.SHUT_RD)
             try:
-                self._udp.sendto(b"", ("127.0.0.1", self._udp.getsockname()[1]))
+                self._udp.sendto(b"", self._udp.getsockname())
             except OSError as exc:
                 logger.warning("M20 basic_server could not wake its report reader: %s", exc)
         for thread in self._threads:
