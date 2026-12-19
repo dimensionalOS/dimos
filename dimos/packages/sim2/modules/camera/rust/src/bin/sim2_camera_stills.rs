@@ -17,11 +17,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, Write};
 
-use glam::{Mat3, Vec3};
 use serde::Deserialize;
 use sim2_camera::camera::{renderer, Camera};
-use sim2_camera::probe::Probe;
-use sim2_camera::scene;
+use usdcam::glam::{Mat3, Vec3};
+use usdcam::probe::Probe;
+use usdcam::Pinhole;
 
 #[derive(Deserialize)]
 struct Setup {
@@ -56,9 +56,10 @@ fn run() -> Result<(), String> {
         .map(|(i, p)| (p.as_str(), i))
         .collect();
     let body_of = |path: &str| index.get(path).map(|&body| (body, false));
-    let loaded = scene::load(
+    let loaded = usdcam::cache::load(
         &setup.usd,
         &body_of,
+        &format!("{:?}", setup.bodies),
         look.textures,
         look.sun_strength,
         &setup.camera.mujoco,
@@ -86,9 +87,7 @@ fn run() -> Result<(), String> {
     let mut probe = if setup.probe {
         Some(Probe::new(
             &loaded,
-            setup.camera.width,
-            setup.camera.height,
-            setup.camera.fovy,
+            Pinhole::from_fovy(setup.camera.width, setup.camera.height, setup.camera.fovy),
             look.near,
         )?)
     } else {

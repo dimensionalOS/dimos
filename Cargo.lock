@@ -1548,18 +1548,13 @@ dependencies = [
  "dimos-sim2",
  "dimos-sim2-livox",
  "glam 0.30.10",
- "image",
  "openh264",
- "openusd",
- "openusd-schemas",
- "pollster",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "usdcam",
  "validator",
- "wgpu",
- "zip 9.9.0",
 ]
 
 [[package]]
@@ -2556,6 +2551,9 @@ name = "glam"
 version = "0.30.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "glam"
@@ -6773,6 +6771,25 @@ checksum = "e9dce34ad996489951d5e89801286d05fa69f6ba7f3b8c5e7f552b1dfc02cce7"
 dependencies = [
  "openusd",
  "openusd-schemas",
+]
+
+[[package]]
+name = "usdcam"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3fc665e72aee50c49e515720f7bc994d35bba429e43ced3e9b5716289923ba65"
+dependencies = [
+ "bytemuck",
+ "glam 0.30.10",
+ "image",
+ "openusd",
+ "openusd-schemas",
+ "pollster",
+ "serde",
+ "serde_json",
+ "tracing",
+ "wgpu",
+ "zip 9.9.0",
 ]
 
 [[package]]

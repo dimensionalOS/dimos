@@ -51,15 +51,10 @@ dimos-module = { workspace = true }
 dimos-sim2-livox = { version = "=0.1.0", path = "../../livox/rust" }
 dimos-sim2 = { version = "=0.1.0", path = "../../.." }
 glam = "0.30"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 openh264 = "0.9"
-openusd = { workspace = true }
-openusd-schemas = { workspace = true, features = ["geom", "lux", "shade"] }
-pollster = "0.4"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 tracing = { workspace = true }
+usdcam = { version = "0.1.0", default-features = false }
 validator = { workspace = true, features = ["derive"] }
-wgpu = "25"
-zip = { version = "9", default-features = false, features = ["deflate"] }

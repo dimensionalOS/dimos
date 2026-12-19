@@ -29,47 +29,10 @@ use sim2_livox::shaped::{world_shapes, Started};
 use sim2_livox::shapes::Shapes;
 use sim2_livox::view::{View, ROBOT};
 
-use crate::lut::Agx;
-use crate::render::{Options, Renderer};
-use crate::scene;
+use usdcam::render::Renderer;
+use usdcam::{Agx, Pinhole};
 
-/// The tone curve a camera shows its light through.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum ToneMap {
-    /// The curve the stage's RenderSettings name, else MuJoCo's raw clipped light.
-    Stage,
-    Agx,
-    Neutral,
-    Linear,
-    None,
-}
-
-/// MuJoCo's headlight, a light from the camera itself.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum Headlight {
-    On,
-    Off,
-    /// On only when the stage brings no lights of its own.
-    Unlit,
-}
-
-/// How a camera draws (renders.py's RenderQuality, as the Python wrapper gives it).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Look {
-    pub shadows: bool,
-    pub shadow_size: u32,
-    pub samples: u32,
-    pub textures: bool,
-    pub tone_map: ToneMap,
-    pub headlight: Headlight,
-    pub near: f32,
-    pub sun_strength: f32,
-    /// None: as the stage's RenderSettings say (`dimos:look:sceneLamps`), else off.
-    pub scene_lamps: Option<bool>,
-}
+pub use usdcam::look::{Headlight, Look, ToneMap};
 
 /// What every camera twin is configured with.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,7 +50,8 @@ pub struct Camera {
     /// look.py's agx_base_srgb.npz.
     pub agx_lut: String,
     pub look: Look,
-    pub mujoco: scene::Mujoco,
+    /// MuJoCo's own renderer's defaults, which the camera draws as.
+    pub mujoco: usdcam::Style,
 }
 
 pub fn locked(world: &Mutex<WorldMirror>) -> MutexGuard<'_, WorldMirror> {
@@ -200,9 +164,12 @@ pub fn open(
     };
     let started = std::time::Instant::now();
     let look = &camera.look;
-    let scene = scene::load(
+    // What body_of answers depends on the world's bodies and robots, so a cached load is kept per those.
+    let bodies_key = format!("{:?} {:?} {robots:?}", shapes.body_names, shapes.body_weld);
+    let scene = usdcam::cache::load(
         usd,
         &body_of,
+        &bodies_key,
         look.textures,
         look.sun_strength,
         &camera.mujoco,
@@ -226,38 +193,13 @@ pub fn open(
 /// The renderer of a loaded `scene` as `camera` draws it, `moving` bodies posed each frame and `hidden` ones left out.
 pub fn renderer(
     camera: &Camera,
-    scene: &scene::Scene,
+    scene: &usdcam::Scene,
     moving: &BTreeSet<usize>,
     hidden: &BTreeSet<usize>,
 ) -> Result<Renderer, String> {
-    let look = &camera.look;
     let agx = Agx::read(Path::new(&camera.agx_lut))?;
-    let tone_map = match look.tone_map {
-        ToneMap::Stage => scene.tone_map.clone(),
-        ToneMap::Agx => Some("agx".into()),
-        ToneMap::Neutral => Some("neutral".into()),
-        ToneMap::Linear => Some("linear".into()),
-        ToneMap::None => Some("none".into()),
-    };
-    let headlight = match look.headlight {
-        Headlight::On => Some(true),
-        Headlight::Off => Some(false),
-        Headlight::Unlit => None,
-    };
-    let options = Options {
-        width: camera.width,
-        height: camera.height,
-        fovy: camera.fovy,
-        near: look.near,
-        shadows: look.shadows,
-        shadow_size: look.shadow_size,
-        samples: look.samples,
-        tone_map,
-        headlight,
-        lamps: look.scene_lamps.or(scene.scene_lamps).unwrap_or(false),
-        grade: scene.grade,
-        mujoco: camera.mujoco.clone(),
-    };
+    let lens = Pinhole::from_fovy(camera.width, camera.height, camera.fovy);
+    let options = camera.look.options(scene, lens, &camera.mujoco);
     Renderer::new(scene, moving, hidden, &agx, options)
 }
 

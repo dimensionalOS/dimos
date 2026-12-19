@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! sim2's simulated cameras in Rust: the world's USD loaded once and drawn with wgpu each tick from the camera's frame, the world's bodies posed from its observations (no MuJoCo of their own).
+//! sim2's simulated cameras in Rust: the world's USD loaded once and drawn with usdcam (wgpu) each tick from the camera's frame, the world's bodies posed from its observations (no MuJoCo of their own).
 
 #![cfg_attr(
     not(test),
@@ -28,7 +28,3 @@
 pub mod camera;
 pub mod color;
 pub mod h264;
-pub mod lut;
-pub mod probe;
-pub mod render;
-pub mod scene;
