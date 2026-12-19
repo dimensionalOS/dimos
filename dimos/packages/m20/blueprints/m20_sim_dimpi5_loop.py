@@ -88,5 +88,50 @@ m20_sim_dimpi5_loop_0 = autoconnect(m20_sim(DIMPI5_LOOP[0], MOUNTS.robot), *_WAL
 m20_sim_dimpi5_loop_10 = autoconnect(m20_sim(DIMPI5_LOOP[10], MOUNTS.robot), *_WALKING)
 m20_sim_dimpi5_loop_100 = autoconnect(m20_sim(DIMPI5_LOOP[100], MOUNTS.robot), *_WALKING)
 m20_sim_dimpi5_loop_1000 = autoconnect(m20_sim(DIMPI5_LOOP[1000], MOUNTS.robot), *_WALKING)
-# The loop as modelled objects placed where the walk saw them.
-m20_sim_dimpi5_loop_models = autoconnect(m20_sim(DIMPI5_LOOP_MODELS, MOUNTS.robot), *_WALKING)
+# The loop as models made from the recording (its corrected map's odom frame): its own walkers, on routes along that walk (assemble_scene.py writes them).
+MODELS_MOUNTS = DIMPI5_LOOP_MODELS.mounts
+MODELS_WALKERS = [
+    (
+        MODELS_MOUNTS.walker_0,
+        1.3,
+        [
+            (0.0, 0.0),
+            (1.28, -0.91),
+            (2.47, -1.8),
+            (3.69, -2.62),
+            (4.93, -3.41),
+            (6.25, -4.28),
+            (7.47, -5.04),
+        ],
+    ),
+    (
+        MODELS_MOUNTS.walker_1,
+        1.1,
+        [
+            (0.0, 0.0),
+            (0.67, 1.43),
+            (1.25, 2.8),
+            (1.79, 4.21),
+            (2.4, 5.55),
+            (3.1, 6.87),
+            (3.78, 8.18),
+        ],
+    ),
+    (
+        MODELS_MOUNTS.walker_2,
+        1.4,
+        [(0.0, 0.0), (-0.63, -1.43), (-1.08, -2.89), (-1.29, -4.34), (-1.29, -5.86), (-1.29, -7.3)],
+    ),
+    (
+        MODELS_MOUNTS.walker_3,
+        1.2,
+        [(0.0, 0.0), (-1.26, 0.88), (-2.58, 1.68), (-3.76, 2.48), (-5.09, 3.25), (-6.45, 3.96)],
+    ),
+]
+m20_sim_dimpi5_loop_models = autoconnect(
+    m20_sim(DIMPI5_LOOP_MODELS, MODELS_MOUNTS.robot),
+    *(
+        PedestrianSim.attach(mount, route=route, speed=speed)
+        for mount, speed, route in MODELS_WALKERS
+    ),
+)
