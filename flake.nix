@@ -473,8 +473,8 @@
           export UV_NO_SYNC=1
           # `uv run` uses the nix env instead of making an empty .venv
           export UV_PROJECT_ENVIRONMENT="${env}"
-          # dimos.msgs.raw is generated from dimos/messages, which setup.py does only when uv builds dimos
-          ${py.python}/bin/python "$PROJECT_ROOT/dimos/messages/generate_python.py" "$PROJECT_ROOT/dimos/msgs/raw" || echo "warning: could not generate dimos/msgs/raw" >&2
+          # dimos.msgs.raw is generated from packages/dimos-core/msgs, which the build hook does only when uv builds dimos-core
+          ${py.python}/bin/python "$PROJECT_ROOT/packages/dimos-core/python/dimos/messages/generate_python.py" "$PROJECT_ROOT/packages/dimos-core/python/dimos/msgs/raw" "$PROJECT_ROOT/packages/dimos-core/msgs" || echo "warning: could not generate dimos/msgs/raw" >&2
         '';
         shellHook = env: (pythonHook env) + ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error
@@ -500,9 +500,8 @@
           HOOKS_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-path hooks 2>/dev/null)
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
-        # a dimos source checkout, not a library project that only downloaded this flake
-        isCheckout = builtins.pathExists ./pyproject.toml
-          && ((builtins.fromTOML (builtins.readFile ./pyproject.toml)).project.name or null) == "dimos";
+        # a dimos source checkout, which has the packages, not a library project that only downloaded this flake
+        isCheckout = builtins.pathExists ./packages/dimos-core/python/pyproject.toml;
         devShell = env: pkgs.mkShell {
           # first, so its python wins over any a tool brings along
           buildInputs = [ env ] ++ devPackages;
@@ -510,7 +509,7 @@
         };
         devShells = {
           # basic shell (blends with your current environment)
-          # a library project (no dimos pyproject next to this flake, even with a uv.lock of its own) gets plain python, and uv makes its .venv
+          # a library project (no dimos packages next to this flake, even with a uv.lock of its own) gets plain python, and uv makes its .venv
           default = devShell (if isCheckout then devEnvs.default else py.python);
           # dimos-core alone, and nothing else but uv and git
           core = pkgs.mkShell {
