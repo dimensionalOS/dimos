@@ -1027,7 +1027,15 @@ def test_velocity_sent_while_the_late_cancel_goes_out_is_dropped(robot: Robot) -
         if len(robot.sent("goal")) != 2:
             return
         robot.conn._charge_busy = noted_charge_busy  # type: ignore[method-assign]
-        sender = Thread(target=robot.publish, args=("requested_cmd_vel", velocity))
+
+        def send() -> None:
+            try:
+                robot.publish("requested_cmd_vel", velocity)
+            finally:
+                # also set when the handler drops it without reaching the lock, so nothing hangs
+                waiting.set()
+
+        sender = Thread(target=send)
         late_sends.append(sender)
         sender.start()
         # it has read the job as running and now waits for the lock the cancel holds
