@@ -167,18 +167,31 @@ def teacher(
 def examples(
     path: Path, images: Path, mark: Float, height: float, kin: KeypointKinematics
 ) -> dict[str, Any]:
+    """Join rendered RGB or MotionTrace queries to the 50 Hz trial at inference time.
+
+    A recorded query already contains the actor's normalized crop and history.
+    Capture can precede inference, especially on the first update after a miss.
+    """
     with np.load(path / "trajectory.npz") as trace:
         ph, q, loads = trace["phase"], trace["qpos"].astype(float), trace["loads"].astype(float)
-    with np.load(path / "motion.npz") as m:
+    with np.load(images) as rows, np.load(path / "motion.npz") as m:
         wire = m["wire"].astype(float)
-        actual = m["hand"] * [-1.0, -1.0, 1.0] + mark
-        reference = m["target"] * [-1.0, -1.0, 1.0] + mark
+        hands = rows["hand"]
+        recorded = "inference" in rows
+        if recorded:
+            ticks = rows["inference"]
+            assert np.array_equal(rows["phase"], ph[ticks])
+            frames = rows["image"]
+            histories = rows["history"]
+            captures = rows["capture"]
+            actions = rows["action"]
+        else:
+            ticks = rows["tick"]
+            rgb = rows["rgb"]
+            actual = m["hand"] * [-1.0, -1.0, 1.0] + mark
+            reference = m["target"] * [-1.0, -1.0, 1.0] + mark
     stages = [json.loads(line) for line in (path / "stages.jsonl").read_text().splitlines()]
     steps = np.r_[np.flatnonzero(np.r_[True, ph[1:] != ph[:-1]]), len(ph)]
-    with np.load(images) as rows:
-        ticks = rows["tick"]
-        hands = rows["hand"]
-        rgb = rows["rgb"]
     history: list[Tensor] = []
     records = []
     attempt = 0
@@ -201,6 +214,9 @@ def examples(
             stops = {}
             for n in range(i, len(stages)):
                 stage = stages[n]["phase"]
+                # Recovery opens without an actor query, then clears with the same hand.
+                if recorded and stage == "open":
+                    continue
                 if stage not in PHASES or (n > i and stage == "over"):
                     break
                 stops[stage] = int(steps[n + 1])
@@ -208,18 +224,27 @@ def examples(
         if not attempt or phase not in stops:
             continue
         assert hands[j] == hand and phase == stages[i]["phase"]
-        state = context(
-            phase,
-            hand,
-            actual[tick, 0],
-            actual[tick, 4 + hand],
-            reference[tick, 4 + hand],
-            source,
-            slot,
-        )
-        if not history:
-            history = [state] * (HISTORY - 1)
-        history.append(state)
+        if recorded:
+            observation = dict(
+                image=frames[j],
+                history=histories[j],
+                capture=captures[j],
+                recorded_action=actions[j],
+            )
+        else:
+            state = context(
+                phase,
+                hand,
+                actual[tick, 0],
+                actual[tick, 4 + hand],
+                reference[tick, 4 + hand],
+                source,
+                slot,
+            )
+            if not history:
+                history = [state] * (HISTORY - 1)
+            history.append(state)
+            observation = dict(image=view(rgb[j]), history=np.stack(history[-HISTORY:]))
         privileged, command, drive = teacher(
             kin,
             hand,
@@ -237,8 +262,7 @@ def examples(
         )
         records.append(
             dict(
-                image=view(rgb[j]),
-                history=np.stack(history[-HISTORY:]),
+                **observation,
                 privileged=privileged,
                 command=command,
                 drive=drive,
