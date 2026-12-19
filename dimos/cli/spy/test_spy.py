@@ -158,13 +158,24 @@ def test_topic_stats_non_monotonic_callbacks_preserve_order_and_last_seen():
     assert (view.total_msgs, view.last_seen) == (4, pytest.approx(101.5))
     assert view.max_gap == pytest.approx(0.6)  # max(0.4, 0.6, 0.5), not 1.1 or negative
 
+    # Out-of-order arrival earlier than every retained entry (still in history_window) prepends.
+    s.record(10, 99.0)
+    prepended = s.window_stats(5.0, now=101.5)
+    assert (prepended.total_msgs, prepended.freq, prepended.last_seen, prepended.max_gap) == (
+        5,
+        pytest.approx(1.0),
+        pytest.approx(101.5),
+        pytest.approx(1.0),
+    )
+
     # Late sample older than history_window still counts totals without regressing state.
     s.record(10, 20.0)
     after = s.window_stats(5.0, now=101.5)
-    assert (after.total_msgs, after.last_seen, after.max_gap) == (
-        5,
+    assert (after.total_msgs, after.freq, after.last_seen, after.max_gap) == (
+        6,
+        pytest.approx(1.0),
         pytest.approx(101.5),
-        pytest.approx(0.6),
+        pytest.approx(1.0),
     )
 
 
