@@ -26,5 +26,6 @@ def test_a_missing_recording_fails_and_asks_no_model(
     monkeypatch.delenv("RECORD", raising=False)
 
     with agent_runner(tmp_path, "missing", mcp_port, lcm_url) as run:
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(FileNotFoundError) as error:
             run(blueprints=[], messages=[HumanMessage("Hello")])
+    assert str(tmp_path / "missing.json") in str(error.value.__cause__)
