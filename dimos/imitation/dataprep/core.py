@@ -27,7 +27,8 @@ from __future__ import annotations
 import bisect
 from collections import deque
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 from itertools import pairwise
 import math
 from typing import TYPE_CHECKING, Any
@@ -298,11 +299,12 @@ def _alignment_plan(
 class _FeatureSeries:
     source_kind: SourceKind
     timestamps: list[float]
+    oldest_command_ts: list[float | None] = field(default_factory=list, init=False)
     values: list[NDArray[Any] | None]
     errors: list[str | None]
 
 
-def _source_messages(
+def _recorded_messages(
     store: Store, episode: Episode, stream: str, source_kind: SourceKind
 ) -> Iterator[tuple[float, Any]]:
     """Read a recorded source once, independently of its feature projections."""
@@ -346,6 +348,34 @@ def _joint_position_updates(
         yield start_ts, JointState(ts=start_ts, name=list(targets), position=list(targets.values()))
 
 
+def _timed_position_messages(
+    specs: dict[str, FeatureSpec],
+    result: dict[str, _FeatureSeries],
+    store: Store,
+    episode: Episode,
+    stream: str,
+    source_kind: SourceKind,
+) -> Iterator[tuple[float, Any]]:
+    """Observe sparse position commands before projection loses the updated names."""
+    latest: dict[str, float] = {}
+
+    def snapshot() -> None:
+        for key, spec in specs.items():
+            times = [latest[name] for name in spec.names if name in latest]
+            oldest = min(times) if len(times) == len(spec.names) else None
+            result[key].oldest_command_ts.append(oldest)
+
+    for timestamp, message in _recorded_messages(store, episode, stream, source_kind):
+        # Snapshot before each in-episode update so the first row is the prior history.
+        if timestamp >= episode.start_ts:
+            snapshot()
+        yield timestamp, message
+        # Reconstruction has now validated the raw update, including its joint names.
+        for name in message.name:
+            latest[name] = timestamp
+    snapshot()  # Last update, or just the seed if all commands preceded this episode.
+
+
 def _episode_features(
     store: Store,
     episode: Episode,
@@ -360,6 +390,9 @@ def _episode_features(
         projections.setdefault(spec.stream, {})[key] = spec
     for stream, specs in projections.items():
         source_kind = next(iter(specs.values())).source_kind
+        _source_messages = _recorded_messages
+        if not retain_values and source_kind == "joint_position_updates":
+            _source_messages = partial(_timed_position_messages, specs, result)
         messages = _source_messages(store, episode, stream, source_kind)
         if source_kind == "joint_position_updates":
             messages = _joint_position_updates(messages, episode.start_ts, stream)
@@ -423,7 +456,7 @@ def iter_episode_samples(
     plan = _alignment_plan(features, sync, quality)
     video_streams = {spec.stream for spec in streams.values() if spec.dtype == "video"}
     videos = {
-        stream: _source_messages(store, episode, stream, "snapshot") for stream in video_streams
+        stream: _recorded_messages(store, episode, stream, "snapshot") for stream in video_streams
     }
     video_indices = dict.fromkeys(video_streams, -1)
     video_messages: dict[str, Any] = {}
@@ -502,6 +535,11 @@ def inspect_episode_quality(
         report.valid = False
         return report
     timestamps = {key: series.timestamps for key, series in features.items()}
+    command_times = {
+        key: series.oldest_command_ts
+        for key, series in features.items()
+        if series.oldest_command_ts
+    }
     video_keys: dict[str, str] = {}
     for key, spec in streams.items():
         values = timestamps[key]
@@ -546,6 +584,14 @@ def inspect_episode_quality(
             continue
         report.emitted_frames += 1
         report.filled_frames += frame.filled
+
+        for key, times in command_times.items():
+            oldest = times[frame.indices[key]]
+            if oldest is not None:
+                age_ms = (frame.ts - oldest) * 1000.0
+                report.max_command_age_ms[key] = max(
+                    report.max_command_age_ms.get(key, 0.0), age_ms
+                )
 
         selected_times = []
         for stream, key in video_keys.items():

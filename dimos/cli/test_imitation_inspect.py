@@ -77,20 +77,28 @@ def test_recording_summary_rounds_metrics_and_omits_successful_episode_details(r
     assert "30.000210029462686" not in output
     assert "Camera spread" not in output
     assert "Video reuse" not in output
+    assert "Command age" not in output
 
 
-def test_camera_metrics_summarize_measured_episodes(recording_info: dict[str, Any]) -> None:
+def test_timing_metrics_summarize_measured_episodes(recording_info: dict[str, Any]) -> None:
     first = recording_info["quality"][0]
     first.update(max_camera_spread_ms=0.0, reused_video_frames={"top": 1, "side": 2})
+    first["max_command_age_ms"] = {"action": 0.0}
     recording_info.update(saved_episodes=3, episodes=3)
     recording_info["quality"].extend(
         [
-            dict(first, episode_id="ep_000001", max_camera_spread_ms=30.0),
+            dict(
+                first,
+                episode_id="ep_000001",
+                max_camera_spread_ms=30.0,
+                max_command_age_ms={"arm": 3.0, "grip": 30.333},
+            ),
             dict(
                 first,
                 episode_id="ep_000002",
                 max_camera_spread_ms=None,
                 reused_video_frames={"top": 0},
+                max_command_age_ms={},
             ),
         ]
     )
@@ -102,6 +110,8 @@ def test_camera_metrics_summarize_measured_episodes(recording_info: dict[str, An
     assert "Video reuse 6" in output
     assert output.count("Video reuse 3") == 2
     assert "Video reuse 0" in output
+    assert output.count("Command age 30.33 ms") == 2
+    assert output.count("Command age 0.00 ms") == 1
 
 
 def test_summary_aggregates_metrics_and_always_shows_issues(recording_info):

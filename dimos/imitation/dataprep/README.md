@@ -160,8 +160,9 @@ rates and maximum gaps, alignment errors, and rejection reasons. Export
 excludes invalid saved episodes and raises an error if none remain.
 
 Use `dimos imitation inspect /path/to/recording --verbose` for per-episode
-camera timing or `--json` for the unrounded values in `quality`. These diagnostics
-use the frames selected for emitted samples and do not affect acceptance.
+camera and command timing or `--json` for the unrounded values in `quality`.
+These diagnostics use the frames selected for emitted samples and do not
+affect acceptance.
 
 - `max_camera_spread_ms` is the largest difference between the earliest and
   latest selected video timestamps **within one sample**. Views 15 ms before
@@ -171,6 +172,13 @@ use the frames selected for emitted samples and do not affect acceptance.
   source frame as in the previous emitted sample. Multiple features from one
   stream count once. Reuse can happen within tolerance or during fill.
   The CLI shows the total across streams.
+- `max_command_age_ms` gives the maximum age for each `joint_position_updates`
+  feature across its configured joints and emitted samples. Age is the dataset
+  timestamp minus the joint's last recorded update time, in milliseconds.
+  Repeating a value refreshes that joint’s time. Starting an episode or
+  updating another joint leaves it unchanged.
+  The CLI shows the maximum across features, including a measured zero. With
+  no emitted held commands the map is empty and the CLI omits the row.
 
 ## Export and provenance
 
