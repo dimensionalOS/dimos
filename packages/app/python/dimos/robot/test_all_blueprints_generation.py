@@ -1,0 +1,585 @@
+# Copyright 2025-2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import ast
+from collections.abc import Generator, Iterator
+import difflib
+import keyword
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from dimos.codebase_checks import sources
+from dimos.core.packages import REGISTRY, owner
+from dimos.robot import all_blueprints as merged
+from dimos.robot.get_all_blueprints import class_name_to_registry_key
+
+# The blueprints, the modules and the commands of one package, each by its name.
+Registry = tuple[dict[str, str], dict[str, str], dict[str, str]]
+REGISTRY_FOLDER = REGISTRY.rpartition(".")[2]
+# A package keeps its CLI commands in a folder of this name, one file per command.
+COMMANDS_FOLDER = "subcommands"
+
+IGNORED_FILES: set[str] = {
+    "dimos/robot/all_blueprints.py",
+    "dimos/robot/get_all_blueprints.py",
+    "dimos/robot/test_all_blueprints.py",
+    "dimos/robot/test_all_blueprints_generation.py",
+    "dimos/core/blueprints.py",
+    "dimos/core/test_blueprints.py",
+}
+# Terminal builder methods that mark a top-level blueprint expression. "blueprint"
+# is included so a bare single-module `X.blueprint(...)` (no transports/remappings
+# override needed) is still discovered as a runnable blueprint.
+BLUEPRINT_METHODS = {
+    "blueprint",
+    "transports",
+    "global_config",
+    "remappings",
+    "requirements",
+    "configurators",
+}
+_EXCLUDED_MODULE_NAMES = {
+    "AgentModule",
+    "BaseAgent",
+    "Module",
+    "ModuleBase",
+    "StreamModule",
+    "ConnectionModule",
+    "DamiaoConnection",
+    "FeetechConnection",
+    "SimWorld",
+    "CollectionModule",  # Requires profile-owned ports; compose with collect(profile=...).
+}
+
+
+def test_all_blueprints_is_current() -> None:
+    roots = sources.dimos_dirs()
+    folders = [root / REGISTRY_FOLDER for root in roots]
+    registries = _scan_for_blueprints(roots)
+    generated = {
+        path: _generate_registry_content(*registry) for path, registry in registries.items()
+    }
+    current = {path: path.read_text() for folder in folders for path in folder.glob("*.py")}
+
+    if "CI" in os.environ:
+        diff_str = "".join(
+            line
+            for path in sorted(generated.keys() | current.keys())
+            for line in difflib.unified_diff(
+                current.get(path, "").splitlines(keepends=True),
+                generated.get(path, "").splitlines(keepends=True),
+                fromfile=f"{path.name} (current)",
+                tofile=f"{path.name} (generated)",
+            )
+        )
+        if diff_str:
+            pytest.fail(
+                f"The blueprint registry is out of date. Run "
+                f"`pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` locally to update.\n\n"
+                f"Diff:\n{diff_str}"
+            )
+    else:
+        for path in current.keys() - generated.keys():
+            path.unlink()
+        for path, content in generated.items():
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(content)
+
+        if _has_uncommitted_changes(folders):
+            pytest.fail(
+                "The blueprint registry was updated and has uncommitted changes. "
+                "Please commit the changes."
+            )
+
+    # The files are current, so the merged view has to hold what they list.
+    for index, view in enumerate((merged.all_blueprints, merged.all_modules, merged.all_commands)):
+        assert view == {
+            name: path for registry in registries.values() for name, path in registry[index].items()
+        }
+
+
+def _get_base_class_names(node: ast.ClassDef) -> list[str]:
+    """Extract base class names from a ClassDef, handling Name, Attribute, and Subscript."""
+    names: list[str] = []
+    for base in node.bases:
+        if isinstance(base, ast.Name):
+            names.append(base.id)
+        elif isinstance(base, ast.Attribute):
+            names.append(base.attr)
+        elif isinstance(base, ast.Subscript):
+            # Handle Generic[T] style: class Module(ModuleBase[ConfigT])
+            value = base.value
+            if isinstance(value, ast.Name):
+                names.append(value.id)
+            elif isinstance(value, ast.Attribute):
+                names.append(value.attr)
+    return names
+
+
+def _build_module_class_set(paths: list[Path]) -> set[str]:
+    """Build the set of all class names that are Module subclasses.
+
+    Uses the same transitive-closure approach as dimos.core.test_modules:
+    start from {"Module", "ModuleBase"} and iteratively add any class whose
+    base appears in the known set until convergence.
+    """
+    known: set[str] = {"Module", "ModuleBase"}
+    all_classes: list[tuple[str, list[str]]] = []
+
+    for path in paths:
+        try:
+            tree = ast.parse(path.read_text("utf-8"), str(path))
+        except Exception:
+            continue
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                all_classes.append((node.name, _get_base_class_names(node)))
+
+    changed = True
+    while changed:
+        changed = False
+        for name, bases in all_classes:
+            if name not in known and any(base_class in known for base_class in bases):
+                known.add(name)
+                changed = True
+
+    return known
+
+
+def is_test_file(file_path: Path) -> bool:
+    """A file that pytest reads: `test_*.py`, `*_test.py` or `conftest.py`."""
+    stem = file_path.stem
+    return stem.startswith("test_") or stem.endswith("_test") or stem == "conftest"
+
+
+def _is_production_module_file(file_path: Path, root: Path) -> bool:
+    """Return True if this file should contribute to the all_modules registry.
+
+    Excludes tests, test helpers, deprecated code, and framework base classes in core/.
+    """
+    relative_path = file_path.relative_to(root)
+    rel = str(relative_path)
+    stem = file_path.stem
+    return not (
+        is_test_file(file_path)
+        or "_test_" in stem
+        or stem.startswith("tool_")
+        or stem.startswith("fake_")
+        or stem.startswith("mock_")
+        or "deprecated" in rel
+        or "/testing/" in rel
+        or "example" in relative_path.parts
+        or relative_path == Path("experimental/isolated_python/module.py")
+        or rel.startswith("core/")
+    )
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "experimental/isolated_python/example/contract.py",
+        "experimental/isolated_python/example/support.py",
+        "experimental/isolated_python/module.py",
+    ],
+)
+def test_isolated_python_framework_is_not_a_production_module(
+    tmp_path: Path,
+    relative_path: str,
+) -> None:
+    assert _is_production_module_file(tmp_path / relative_path, tmp_path) is False
+
+
+def find_definitions(roots: list[Path]) -> Iterator[tuple[str, Path, Path, list[str], list[str]]]:
+    """Every file of the folders that together hold the dimos package.
+
+    Each comes as its module name, its path, its folder of `roots`, and the blueprints and
+    the module classes it defines. The role folder check reads them too.
+    """
+    # Ordered by module name, so the result does not depend on which folder holds a file.
+    files = sorted(
+        (_path_to_module_name(path, root), path, root)
+        for root in roots
+        for path in _get_all_python_files(root)
+    )
+    module_classes = _build_module_class_set([path for _, path, _ in files])
+    for module_name, file_path, root in files:
+        blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
+        # Only register modules from production files (skip test, deprecated, core)
+        if not _is_production_module_file(file_path, root):
+            module_vars = []
+        yield module_name, file_path, root, blueprint_vars, module_vars
+
+
+def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
+    """Scan the folders that together hold the dimos package.
+
+    Returns what each package defines, by the file that lists it. The file sits in the
+    source folder of the package's own files, so it moves with them.
+    """
+    registries: dict[Path, Registry] = {}
+
+    command_files: dict[str, str] = {}
+    for module_name, _, root, blueprint_vars, module_vars in find_definitions(roots):
+        command = _command_name(module_name)
+        if not blueprint_vars and not module_vars and command is None:
+            continue
+
+        package = owner(module_name)
+        if package is None:
+            raise ValueError(f"No package owns {module_name}. See docs/development/packages.md.")
+        registry_file = root / REGISTRY_FOLDER / f"{package.removeprefix('dimos-')}.py"
+        all_blueprints, all_modules, all_commands = registries.setdefault(
+            registry_file, ({}, {}, {})
+        )
+
+        for var_name in blueprint_vars:
+            full_path = f"{module_name}:{var_name}"
+            cli_name = var_name.replace("_", "-")
+            all_blueprints[cli_name] = full_path
+
+        for class_name in module_vars:
+            all_modules[class_name_to_registry_key(class_name)] = f"{module_name}.{class_name}"
+
+        if command is not None:
+            if command in command_files:
+                raise ValueError(
+                    f"Two files define the command {command!r}: "
+                    f"{command_files[command]} and {module_name}"
+                )
+            command_files[command] = module_name
+            all_commands[command] = module_name
+
+    for module_name in command_files.values():
+        # Python finds the file first, so nothing below a folder of the same name imports.
+        hidden = [other for other in command_files.values() if other.startswith(f"{module_name}.")]
+        if hidden:
+            raise ValueError(
+                f"{module_name} is a file, so {hidden[0]} cannot be imported. "
+                f"Add the command in the file, or keep the folder in another {COMMANDS_FOLDER}/."
+            )
+
+    owners: dict[str, Path] = {}
+    for registry_file, (blueprints, modules, _) in registries.items():
+        for name in sorted(blueprints.keys() | modules.keys()):
+            if name in owners:
+                raise ValueError(
+                    f"Two packages define {name!r}: {owners[name].stem} and {registry_file.stem}"
+                )
+            owners[name] = registry_file
+        # A package's configured blueprint takes precedence over its raw module.
+        for name in blueprints.keys() & modules.keys():
+            del modules[name]
+
+    return registries
+
+
+def _command_name(module_name: str) -> str | None:
+    """The command that a file below a commands folder is, such as `hardware g1`."""
+    *folders, name = module_name.split(".")
+    if COMMANDS_FOLDER not in folders or name.startswith("test_") or name == "conftest":
+        return None
+    words = [*folders[folders.index(COMMANDS_FOLDER) + 1 :], name]
+    return " ".join(_command_word(word) for word in words)
+
+
+def _command_word(name: str) -> str:
+    """`agent_send` is `agent-send`. `global_` is `global`, which no file can be called."""
+    if name.endswith("_") and keyword.iskeyword(name[:-1]):
+        name = name[:-1]
+    return name.replace("_", "-")
+
+
+def _generate_registry_content(
+    all_blueprints: dict[str, str],
+    all_modules: dict[str, str],
+    all_commands: dict[str, str],
+) -> str:
+    lines = [
+        "# Copyright 2025-2026 Dimensional Inc.",
+        "#",
+        '# Licensed under the Apache License, Version 2.0 (the "License");',
+        "# you may not use this file except in compliance with the License.",
+        "# You may obtain a copy of the License at",
+        "#",
+        "#     http://www.apache.org/licenses/LICENSE-2.0",
+        "#",
+        "# Unless required by applicable law or agreed to in writing, software",
+        '# distributed under the License is distributed on an "AS IS" BASIS,',
+        "# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.",
+        "# See the License for the specific language governing permissions and",
+        "# limitations under the License.",
+        "",
+        "# This file is auto-generated. Do not edit manually.",
+        "# Run `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` to regenerate.",
+        "",
+        *_dict_lines("all_blueprints", all_blueprints),
+        "",
+        "",
+        *_dict_lines("all_modules", all_modules),
+        "",
+        "",
+        *_dict_lines("all_commands", all_commands),
+        "",
+    ]
+
+    return "\n".join(lines)
+
+
+def _dict_lines(name: str, entries: dict[str, str]) -> list[str]:
+    if not entries:
+        return [f"{name}: dict[str, str] = {{}}"]
+    return [
+        f"{name}: dict[str, str] = {{",
+        *(f'    "{key}": "{entries[key]}",' for key in sorted(entries)),
+        "}",
+    ]
+
+
+def _has_uncommitted_changes(folders: list[Path]) -> bool:
+    """Whether a file in the folders is changed, new or deleted and not staged."""
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain", "--", *folders],
+            capture_output=True,
+            text=True,
+            cwd=folders[0].parent,
+        )
+        # The second column is the working tree. A staged change has a space there.
+        return any(line[1] != " " for line in result.stdout.splitlines())
+    except Exception:
+        return False
+
+
+def _get_all_python_files(root: Path) -> Generator[Path, None, None]:
+    for directory, children, filenames in os.walk(root):
+        parent = Path(directory)
+        children[:] = [
+            name
+            for name in children
+            if name not in ("__pycache__", "e2e_tests")
+            and not (parent / name / "pyproject.toml").is_file()
+        ]
+        for name in filenames:
+            path = parent / name
+            if path.suffix == ".py" and str(path.relative_to(root.parent)) not in IGNORED_FILES:
+                yield path
+
+
+def _path_to_module_name(path: Path, root: Path) -> str:
+    parts = list(path.relative_to(root.parent).parts)
+    parts[-1] = parts[-1].removesuffix(".py")
+    return ".".join(parts)
+
+
+def _find_blueprints_in_file(
+    file_path: Path, module_classes: set[str] | None = None
+) -> tuple[list[str], list[str]]:
+    blueprint_vars: list[str] = []
+    module_vars: list[str] = []
+
+    try:
+        source = file_path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(file_path))
+    except Exception:
+        return [], []
+
+    # Only look at top-level statements (direct children of the Module node)
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            # Get the variable name(s)
+            for target in node.targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                var_name = target.id
+
+                if var_name.startswith("_"):
+                    continue
+
+                # Check if it's a blueprint
+                if _is_autoconnect_call(node.value) or _ends_with_blueprint_method(node.value):
+                    blueprint_vars.append(var_name)
+
+        # Detect Module subclasses by checking base classes against the known set
+        elif isinstance(node, ast.ClassDef) and module_classes:
+            if node.name.startswith("_") or node.name in _EXCLUDED_MODULE_NAMES:
+                continue
+            if any(base_class in module_classes for base_class in _get_base_class_names(node)):
+                module_vars.append(node.name)
+
+    return blueprint_vars, module_vars
+
+
+def _is_autoconnect_call(node: ast.expr) -> bool:
+    if isinstance(node, ast.Call):
+        func = node.func
+        # Direct call: autoconnect(...)
+        if isinstance(func, ast.Name) and func.id == "autoconnect":
+            return True
+        # Attribute call: module.autoconnect(...)
+        if isinstance(func, ast.Attribute) and func.attr == "autoconnect":
+            return True
+    return False
+
+
+def _ends_with_blueprint_method(node: ast.expr) -> bool:
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr in BLUEPRINT_METHODS:
+            return True
+    return False
+
+
+def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    runtime = root / "mapping/python"
+    runtime.mkdir(parents=True)
+    (runtime / "pyproject.toml").write_text('[project]\nname = "runtime"\n')
+    (root / "mapping/contract.py").write_text(
+        "class HostContract(Module): pass\n"
+        "class RuntimeOnlyBase: pass\n"
+        "class NotAModule(RuntimeOnlyBase): pass\n"
+        "host_blueprint = HostContract.blueprint()\n"
+    )
+    (runtime / "runtime.py").write_text(
+        "class PublicRuntime(HostContract): pass\n"
+        "class RuntimeOnlyBase(Module): pass\n"
+        "runtime_blueprint = PublicRuntime.blueprint()\n"
+    )
+
+    assert _scan_for_blueprints([root]) == {
+        root / "registry/mapping.py": (
+            {"host-blueprint": "dimos.mapping.contract:host_blueprint"},
+            {"host-contract": "dimos.mapping.contract.HostContract"},
+            {},
+        )
+    }
+
+
+def test_e2e_tests_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    fixture_dir = root / "e2e_tests" / "domain_isolation"
+    fixture_dir.mkdir(parents=True)
+    (fixture_dir / "domain_fixture.py").write_text(
+        "class ControlCoordinator(Module): pass\nalpha = ControlCoordinator.blueprint()\n"
+    )
+
+    assert _scan_for_blueprints([root]) == {}
+
+
+def test_each_package_lists_its_own_names_next_to_its_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sources, "DIMOS_PROJECT_ROOT", tmp_path)
+    drone = tmp_path / "packages/dimos-drone/python/dimos"
+    mapping = tmp_path / "packages/dimos-mapping/python/dimos"
+    for folder in (drone / "robot/drone", mapping / "mapping"):
+        folder.mkdir(parents=True)
+    (drone / "robot/drone/camera.py").write_text(
+        "class Camera(Module): pass\ncamera = Camera.blueprint()\nfly = autoconnect(camera)\n"
+    )
+    (mapping / "mapping/server.py").write_text("class Server(Module): pass\n")
+    (mapping / "mapping/voxels.py").write_text("voxels = Camera.blueprint()\n")
+
+    assert _scan_for_blueprints(sources.dimos_dirs()) == {
+        drone / "registry/drone.py": (
+            {"camera": "dimos.robot.drone.camera:camera", "fly": "dimos.robot.drone.camera:fly"},
+            {},
+            {},
+        ),
+        mapping / "registry/mapping.py": (
+            {"voxels": "dimos.mapping.voxels:voxels"},
+            {"server": "dimos.mapping.server.Server"},
+            {},
+        ),
+    }
+
+
+@pytest.mark.parametrize("control_entry", ["shared = autoconnect()", "class Shared(Module): pass"])
+def test_a_name_that_two_packages_define_fails(tmp_path: Path, control_entry: str) -> None:
+    root = tmp_path / "dimos"
+    for folder, entry in (("mapping", "shared = autoconnect()"), ("control", control_entry)):
+        (root / folder).mkdir(parents=True)
+        (root / folder / "blueprints.py").write_text(entry)
+
+    with pytest.raises(ValueError, match="'shared': control and mapping"):
+        _scan_for_blueprints([root])
+
+
+def test_an_empty_dictionary_is_generated_on_one_line() -> None:
+    content = _generate_registry_content({}, {"server": "dimos.web.server.Server"}, {})
+
+    assert "all_blueprints: dict[str, str] = {}\n" in content
+    assert (
+        'all_modules: dict[str, str] = {\n    "server": "dimos.web.server.Server",\n}\n' in content
+    )
+
+
+def _write_empty_files(root: Path, names: list[str]) -> None:
+    for name in names:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("")
+
+
+def test_a_file_in_a_commands_folder_is_a_command_of_its_package(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    _write_empty_files(
+        root,
+        [
+            "mapping/subcommands/map.py",
+            "mapping/subcommands/test_map.py",
+            "mapping/subcommands/conftest.py",
+            "agents/subcommands/agent_send.py",
+            "robot/unitree/subcommands/hardware/g1.py",
+            "robot/unitree/subcommands/map/global_.py",
+        ],
+    )
+
+    assert _scan_for_blueprints([root]) == {
+        root / "registry/agents.py": (
+            {},
+            {},
+            {"agent-send": "dimos.agents.subcommands.agent_send"},
+        ),
+        root / "registry/mapping.py": ({}, {}, {"map": "dimos.mapping.subcommands.map"}),
+        root / "registry/unitree.py": (
+            {},
+            {},
+            {
+                "hardware g1": "dimos.robot.unitree.subcommands.hardware.g1",
+                "map global": "dimos.robot.unitree.subcommands.map.global_",
+            },
+        ),
+    }
+
+
+def test_a_command_that_two_files_define_fails(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    _write_empty_files(root, ["mapping/subcommands/map.py", "robot/unitree/subcommands/map.py"])
+
+    with pytest.raises(
+        ValueError,
+        match=r"'map': dimos\.mapping\.subcommands\.map and dimos\.robot\.unitree\.subcommands\.map",
+    ):
+        _scan_for_blueprints([root])
+
+
+def test_a_command_file_next_to_a_folder_of_its_name_fails(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    _write_empty_files(root, ["evals/subcommands/evals.py", "evals/subcommands/evals/vqa.py"])
+
+    with pytest.raises(ValueError, match=r"dimos\.evals\.subcommands\.evals is a file"):
+        _scan_for_blueprints([root])

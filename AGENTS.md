@@ -12,6 +12,11 @@ The agentic operating system for generalist robotics. `Modules` communicate via 
 # Set up the current checkout, including test and lint dependencies
 bash scripts/install.sh --mode dev --project-dir .
 
+# With the system packages in place, a plain sync installs every package
+uv sync
+# The few libraries it leaves out are extras of the application: cuda, dds, scene, spot, yolo
+uv sync --package app --extra cuda --inexact
+
 # List all runnable blueprints
 dimos list
 
@@ -23,7 +28,7 @@ dimos run unitree-go2-agentic --robot-ip 192.168.123.161  # real Go2 hardware
 
 # --- G1 humanoid ---
 dimos --simulation run unitree-g1   # G1 in MuJoCo sim (GR00T whole-body control)
-dimos run unitree-g1                # real G1 hardware (on the G1, needs unitree-dds extra)
+dimos run unitree-g1                # real G1 hardware (on the G1, needs the dds extra of dimos-unitree)
 
 # --- Inspect & control ---
 dimos status
@@ -49,6 +54,8 @@ dimos restart          # stop + re-run with same original args
 
 Run `dimos list` for the full list.
 
+Do not `pip install dimos`. That is 0.0.16.post1, the last release that was one package. The whole system is this checkout, and the libraries are the `dimos-*` packages below `packages/`. See `docs/installation/packages.md`.
+
 ---
 
 ## Tools available to you (MCP)
@@ -72,7 +79,7 @@ dimos agent-send "walk forward 2 meters then wave"
 
 The MCP server runs at `http://localhost:9990/mcp` (`McpServerConfig.port`).
 
-To connect a coding agent (Claude Code, Codex, Cursor, …) to it, see `dimos/agents/mcp/README.md`.
+To connect a coding agent (Claude Code, Codex, Cursor, …) to it, see `packages/dimos-agents/python/dimos/agents/mcp/README.md`.
 
 ### Adding McpServer to a blueprint
 
@@ -90,58 +97,110 @@ unitree_go2_agentic = autoconnect(
 )
 ```
 
-Reference: `dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic.py`
+Reference: `packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic.py`
 
 ---
 
 ## Repo Structure
 
 ```
-dimos/
-├── core/                    # Module system, blueprints, workers, transports
-│   ├── module.py            # Module base class, In/Out streams
-│   ├── core.py              # @rpc decorator
-│   ├── stream.py            # In[T], Out[T], Transport[T]
-│   ├── transport.py         # Zenoh/LCM/ROS/DDS/Jpeg transports
-│   ├── coordination/
-│   │   ├── blueprints.py           # Blueprint, autoconnect()
-│   │   ├── module_coordinator.py   # Deploy + lifecycle orchestration
-│   │   ├── python_worker.py        # Forkserver workers + Actor IPC
-│   │   └── worker_manager*.py      # Worker pool protocol + Python implementation
-│   ├── global_config.py     # GlobalConfig (env vars, CLI flags, .env)
-│   └── run_registry.py      # Per-run tracking + log paths
-├── cli/                     # `dimos` CLI entry point (typer) + TUI tools (spy, dtop, apriltag)
-├── robot/
-│   ├── all_blueprints.py    # Auto-generated blueprint registry (DO NOT EDIT MANUALLY)
-│   ├── unitree/             # Unitree robot implementations (Go2, G1)
-│   │   ├── unitree_skill_container.py  # Go2 @skill methods
-│   │   ├── go2/             # Go2 blueprints and connection
-│   │   └── g1/              # G1 blueprints, connection, sim, skills
-│   └── drone/               # Drone implementations (MAVLink + DJI)
-│       ├── connection_module.py        # MAVLink connection
-│       ├── camera_module.py            # DJI video stream
-│       ├── drone_tracking_module.py    # Visual object tracking
-│       └── drone_visual_servoing_controller.py  # Visual servoing
-├── agents/
-│   ├── system_prompt.py     # Default Go2 system prompt
-│   ├── annotation.py        # @skill decorator
-│   ├── agent.py             # Agent, the LangGraph LLM agent module
-│   ├── base_agent.py        # BaseAgent, the chat streams
-│   ├── mcp/                 # McpServer, McpAdapter
-│   └── skills/              # NavigationSkillContainer, SpeakSkill, etc.
-├── navigation/              # Path planning, frontier exploration
-├── perception/              # Object detection, tracking, memory
-├── visualization/rerun/     # Rerun bridge
-├── msgs/                    # Message types (geometry_msgs, sensor_msgs, nav_msgs)
-└── utils/                   # Logging, data loading
-docs/
-├── usage/modules.md         # ← Module system deep dive
-├── usage/blueprints.md      # Blueprint composition guide
-├── usage/configuration.md   # GlobalConfig + Configurable pattern
-├── development/testing.md   # Fast/slow tests, pytest usage
-├── usage/cli.md             # CLI usage, adding blueprints
-└── capabilities/agents/     # Agent system documentation
+packages/dimos-core/         # The dimos-core package
+├── docs/                    # The pages about core, on the site at their path below this folder
+│   ├── usage/modules.md         # ← Module system deep dive
+│   ├── usage/blueprints.md      # Blueprint composition guide
+│   ├── usage/configuration.md   # GlobalConfig + Configurable pattern
+│   └── usage/cli.md             # CLI usage, adding blueprints
+├── msgs/                    # Message definitions (.lcm), the source of dimos.msgs.raw
+├── crates/                  # Rust module SDK and memory recorder
+└── python/dimos/            # Imported as dimos.*, like the files of every package
+    ├── core/                    # Module system, blueprints, workers, transports
+    │   ├── module.py            # Module base class, In/Out streams
+    │   ├── core.py              # @rpc decorator
+    │   ├── stream.py            # In[T], Out[T], Transport[T]
+    │   ├── transport.py         # Zenoh/LCM/ROS/DDS/Jpeg transports
+    │   ├── coordination/
+    │   │   ├── blueprints.py           # Blueprint, autoconnect()
+    │   │   ├── module_coordinator.py   # Deploy + lifecycle orchestration
+    │   │   ├── python_worker.py        # Forkserver workers + Actor IPC
+    │   │   └── worker_manager*.py      # Worker pool protocol + Python implementation
+    │   ├── global_config.py     # GlobalConfig (env vars, CLI flags, .env)
+    │   ├── packages.py          # Which package owns which module
+    │   └── run_registry.py      # Per-run tracking + log paths
+    ├── cli/                     # `dimos` CLI entry point (typer), core's commands + TUI tools (spy, dtop)
+    ├── protocol/                # Pub/sub, RPC and TF over the transports
+    ├── memory/                  # Recording, replay and stores
+    ├── msgs/                    # Message types (geometry_msgs, sensor_msgs, nav_msgs)
+    ├── utils/                   # Logging, data loading
+    ├── registry/core.py         # Core's auto-generated list (DO NOT EDIT MANUALLY)
+    ├── robot/all_blueprints.py  # Merged view of the per-package lists in dimos/registry/
+    └── agents/annotation.py     # @skill decorator. Core owns a few files in other packages' folders
+packages/dimos-<name>/       # The other public packages. Each has only the folders it needs
+├── docs/                    # The pages about the package
+├── crates/                  # Its Rust crates
+└── python/dimos/            # One of these folders, and the package's list
+    ├── agents/                  # dimos-agents, with stream/ for the audio
+    │   ├── system_prompt.py         # Default Go2 system prompt
+    │   ├── agent.py                 # Agent, the LangGraph LLM agent module
+    │   ├── base_agent.py            # BaseAgent, the chat streams
+    │   ├── mcp/                     # McpServer, McpAdapter
+    │   └── skills/                  # NavigationSkillContainer, SpeakSkill, etc.
+    ├── control/                 # Control loop, its tasks, calibration of arms
+    ├── hardware/                # Camera, lidar, IMU and controller drivers
+    ├── imitation/               # Demonstration recording, datasets, policies
+    ├── manipulation/            # Motion planning, IK, grasping, pick and place
+    ├── mapping/                 # Voxel maps, cost maps, SLAM, relocalization
+    ├── models/                  # VLMs, embeddings, segmentation
+    ├── navigation/              # Path planning, path following, frontier exploration
+    ├── orchestration/           # Orchestrator, runs a workflow file
+    ├── perception/              # Markers, tracking, 3D localization, spatial memory. dimos-models has the detectors here
+    ├── robot/manipulators/      # dimos-arms. One folder per arm: xarm/, piper/, openyam/, openarm/, ...
+    ├── robot/drone/             # dimos-drone. Drone implementations (MAVLink + DJI)
+    │   ├── connection_module.py        # MAVLink connection
+    │   ├── camera_module.py            # DJI video stream
+    │   ├── drone_tracking_module.py    # Visual object tracking
+    │   └── drone_visual_servoing_controller.py  # Visual servoing
+    ├── robot/unitree/           # dimos-unitree. Unitree robot implementations (Go2, G1)
+    │   ├── unitree_skill_container.py  # Go2 @skill methods
+    │   ├── go2/                     # Go2 blueprints and connection
+    │   └── g1/                      # G1 blueprints, connection, sim, skills
+    ├── robot/<other>/           # dimos-robots: deeprobotics/ (M20), galaxea/ (R1 Pro), diy/ (Alfred), flowbase/, assembly/
+    ├── simulation/              # MuJoCo worlds, simulated sensors, procedural scenes
+    ├── teleop/                  # WebXR, phone, keyboard and hosted teleoperation
+    ├── visualization/rerun/     # Rerun bridge
+    ├── web/                     # cockpit() and the relay bridge. The relay itself is web/ at the root
+    └── registry/<name>.py       # Auto-generated list (DO NOT EDIT MANUALLY)
+packages/app/                # The application: private, requires every package. `uv sync` and the AppImage install it
+├── docs/                    # The pages about the gateway, the evals, the cloud data and the Spot
+└── python/
+    ├── dimos/                   # Imported as dimos.*
+    │   ├── registry/app.py          # Its auto-generated list (DO NOT EDIT MANUALLY)
+    │   ├── codebase_checks/         # The checks on the repository: package boundaries, layout, role folders
+    │   ├── cloud/  evals/  e2e_tests/  experimental/
+    │   └── robot/                   # The registry generator and the tests that go over every blueprint
+    └── experimental/gateway/    # The gateway that dimOS Desktop talks to
+docs/                        # The pages about no single package
+└── development/testing.md   # Fast/slow tests, pytest usage
+pyproject.toml               # The workspace root: no code, only the dev groups, the resolver settings and the tool config
 ```
+
+---
+
+## Where new code goes
+
+A new file goes below a folder named after what it defines. `dimos/<name>/` is the folder of its package below `packages/dimos-<name>/python/`, such as `packages/dimos-mapping/python/dimos/mapping/`. The root has no `dimos/` folder: a file there is read by nothing, and a check fails it.
+
+| The file defines | It goes in |
+|---|---|
+| A `Module` subclass | `dimos/<name>/modules/` |
+| A blueprint | `dimos/<name>/blueprints/` |
+| A Spec protocol | `dimos/<name>/protocols/` |
+| A CLI command | `dimos/<name>/subcommands/` |
+
+- Most existing files are older than this rule and stay where they are. Do not take their place as the model for a new file.
+- Helpers, algorithms and types have no role folder. A test sits next to its code.
+- Do not make a role folder next to a file of its name, such as `blueprints/` next to `blueprints.py`. Python imports the file, not the folder. The check names the folder to use.
+- `pytest packages/app/python/dimos/codebase_checks/test_role_folders.py` fails a new file that breaks the rule. Do not add the file to `role_folders_exceptions.txt`.
+- Details: [role folders](/docs/development/packages.md#role-folders).
 
 ---
 
@@ -149,7 +208,7 @@ docs/
 
 If you are a coding agent working on this dimos codebase, our coding agent focused docs are at `docs/coding-agents/index.md`
 
-Adding a robot arm: follow `docs/capabilities/manipulation/adding_a_custom_arm.md`.
+Adding a robot arm: follow `packages/dimos-manipulation/docs/capabilities/manipulation/adding_a_custom_arm.md`. The arms are in `packages/dimos-arms/`.
 
 ---
 
@@ -203,7 +262,7 @@ if __name__ == "__main__":
     ModuleCoordinator.build(my_blueprint).loop()
 ```
 
-For in-repo DimOS blueprints, expose a module-level variable for `dimos run` to find it and add it to the built-in registry by running `pytest dimos/robot/test_all_blueprints_generation.py`. External packages should not edit `all_blueprints.py`; expose runnable blueprints through installed Python package entry points in the `dimos.blueprints` group.
+For in-repo DimOS blueprints, expose a module-level variable in a file below a `blueprints/` folder for `dimos run` to find it and add it to the built-in registry by running `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py`. External packages should not edit the files in `dimos/registry/`; expose runnable blueprints through installed Python package entry points in the `dimos.blueprints` group.
 
 ### GlobalConfig
 
@@ -215,8 +274,8 @@ Shared runtime config. Values cascade: defaults → blueprint → JSON config �
 - **pZenohTransport**: CBOR-encoded Zenoh for Python values without an LCM form.
 - **LCMTransport**: Opt-in legacy backend. Multicast UDP.
 - **pLCMTransport**: CBOR-encoded LCM for Python values without an LCM form.
-- **ROSTransport**: ROS topic bridge — interop with ROS nodes (`dimos/core/transport.py`).
-- **DDSTransport**: DDS pub/sub. `DDS_AVAILABLE` reports whether cyclonedds is installed, and cyclonedds is imported only when a `DDSTransport` is constructed. Install with `uv sync --extra dds --inexact` (`dimos/protocol/pubsub/impl/ddspubsub.py`).
+- **ROSTransport**: ROS topic bridge — interop with ROS nodes (`packages/dimos-core/python/dimos/core/transport.py`).
+- **DDSTransport**: DDS pub/sub. `DDS_AVAILABLE` reports whether cyclonedds is installed, and cyclonedds is imported only when a `DDSTransport` is constructed. Install with `uv sync --package dimos-core --extra dds --inexact` (`packages/dimos-core/python/dimos/protocol/pubsub/impl/ddspubsub.py`).
 
 ---
 
@@ -254,7 +313,7 @@ Run registry: `~/.local/state/dimos/runs/<run-id>.json`
 
 ### The `@skill` Decorator
 
-`dimos/agents/annotation.py`. Sets `__rpc__ = True` and `__skill__ = True`.
+`packages/dimos-core/python/dimos/agents/annotation.py`. Sets `__rpc__ = True` and `__skill__ = True`.
 
 - `@rpc` alone: callable via RPC, not exposed to LLM
 - `@skill`: implies `@rpc` AND exposes method to the LLM as a tool. **Do not stack both.**
@@ -303,7 +362,7 @@ my_skill_container = MySkillContainer.blueprint()
 
 | Robot | File | Variable |
 |-------|------|----------|
-| Go2 (default) | `dimos/agents/system_prompt.py` | `SYSTEM_PROMPT` |
+| Go2 (default) | `packages/dimos-agents/python/dimos/agents/system_prompt.py` | `SYSTEM_PROMPT` |
 
 
 ### RPC Wiring
@@ -311,7 +370,7 @@ my_skill_container = MySkillContainer.blueprint()
 To call methods on another module, declare a `Spec` Protocol and annotate an attribute with it. The blueprint injects the matching module at build time — fully typed, no strings, fails at build time (not runtime) if no match is found.
 
 ```python
-# my_module_spec.py
+# protocols/navigator_spec.py
 from typing import Protocol
 from dimos.spec.utils import Spec
 
@@ -319,7 +378,7 @@ class NavigatorSpec(Spec, Protocol):
     def set_goal(self, goal: PoseStamped) -> bool: ...
     def cancel_goal(self) -> bool: ...
 
-# my_skill_container.py
+# modules/my_skill_container.py
 class MySkillContainer(Module):
     _navigator: NavigatorSpec   # injected by blueprint at build time
 
@@ -330,15 +389,15 @@ class MySkillContainer(Module):
         return "Navigating"
 ```
 
-If multiple modules match the spec, use `.remappings()` to resolve. Source: `dimos/spec/utils.py`, `dimos/core/coordination/blueprints.py`.
+If multiple modules match the spec, use `.remappings()` to resolve. Source: `packages/dimos-core/python/dimos/spec/utils.py`, `packages/dimos-core/python/dimos/core/coordination/blueprints.py`.
 
 ### Adding a New Skill
 
-1. Pick the right container (robot-specific or `dimos/agents/skills/`).
+1. Pick the right container (robot-specific or `packages/dimos-agents/python/dimos/agents/skills/`). A new container is a module, so its file goes below a `modules/` folder.
 2. `@skill` + mandatory docstring + type annotations on all params.
 3. If it needs another module's RPC, use the Spec pattern.
 4. Return a descriptive `str`, or a `SkillResult`.
-5. Update the system prompt if the skill needs usage guidance — `dimos/agents/system_prompt.py`, or the robot-specific prompt.
+5. Update the system prompt if the skill needs usage guidance — `packages/dimos-agents/python/dimos/agents/system_prompt.py`, or the robot-specific prompt.
 6. Add `MySkillContainer.blueprint()` to the agentic blueprint's `autoconnect(...)`.
 
 ---
@@ -353,13 +412,16 @@ uv run pytest
 ./bin/pytest-slow
 
 # Single file
-uv run pytest dimos/core/coordination/test_blueprints.py -v
+uv run pytest packages/dimos-core/python/dimos/core/coordination/test_blueprints.py -v
+
+# One package
+uv run pytest packages/dimos-mapping
 
 # Mypy
-uv run mypy dimos/
+uv run mypy
 ```
 
-`uv run pytest` excludes the `self_hosted` marker. CI runs `self_hosted`-marked tests on the self-hosted runner only. End-to-end tests (`dimos/e2e_tests/`, markers `web_browser` and `self_hosted_large`) run once a day in the `e2e` workflow, not per PR. See `docs/development/testing.md`.
+`uv run pytest` excludes the `self_hosted` marker. CI runs `self_hosted`-marked tests on the self-hosted runner only. End-to-end tests (`packages/app/python/dimos/e2e_tests/`, markers `web_browser` and `self_hosted_large`) run once a day in the `e2e` workflow, not per PR. See `docs/development/testing.md`.
 
 ---
 
@@ -378,15 +440,19 @@ Code style rules:
 
 ---
 
-## `all_blueprints.py` is auto-generated
+## `dimos/registry/` is auto-generated
 
-`dimos/robot/all_blueprints.py` is generated by `test_all_blueprints_generation.py` for in-repo built-in blueprints and modules. After adding or renaming built-in blueprints:
+`dimos/registry/<package>.py` is generated by `test_all_blueprints_generation.py`, one file for each [package](/docs/development/packages.md) that owns in-repo built-in blueprints, modules or CLI commands. The file sits in its package: core's is `packages/dimos-core/python/dimos/registry/core.py`. `dimos.robot.all_blueprints` merges the files, so read `all_blueprints`, `all_modules` and `all_commands` from there. After adding or renaming built-in blueprints or command files:
 
 ```bash
-pytest dimos/robot/test_all_blueprints_generation.py
+pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py
 ```
 
-CI asserts the file is current — if it's stale, CI fails. Externally packaged blueprints are discovered from installed `dimos.blueprints` entry points and do not require regenerating this file.
+CI asserts the files are current. If one is stale, CI fails. Externally packaged blueprints are discovered from installed `dimos.blueprints` entry points and do not require regenerating these files.
+
+### Adding a CLI command
+
+A command is a file in the `subcommands/` folder of the package it belongs to. `packages/dimos-mapping/python/dimos/mapping/subcommands/map.py` is `dimos map`, and `packages/dimos-unitree/python/dimos/robot/unitree/subcommands/hardware/g1.py` is `dimos hardware g1`. The file defines `main`, a command function, or `app`, a Typer app. Add the file, then run the generator above. Do not register it in `packages/dimos-core/python/dimos/cli/dimos.py`: that file holds only the commands of core, and a test fails on anything else. See [CLI commands](/docs/development/packages.md#cli-commands).
 
 ---
 
@@ -401,12 +467,14 @@ CI asserts the file is current — if it's stale, CI fails. Externally packaged 
 
 ## Further Reading
 
-- Module system: `docs/usage/modules.md`
-- Blueprints: `docs/usage/blueprints.md`
-- Visualization: `docs/usage/visualization.md`
-- Configuration: `docs/usage/configuration.md`
+- What to install (AppImage, checkout, `dimos-*` packages): `docs/installation/packages.md`
+- Python package boundaries: `docs/development/packages.md`
+- Module system: `packages/dimos-core/docs/usage/modules.md`
+- Blueprints: `packages/dimos-core/docs/usage/blueprints.md`
+- Visualization: `packages/dimos-visualization/docs/usage/visualization.md`
+- Configuration: `packages/dimos-core/docs/usage/configuration.md`
 - Testing: `docs/development/testing.md`
-- CLI / dimos run: `docs/usage/cli.md`
-- Web (cockpit, web SDK, relay): `docs/web/index.md`
+- CLI / dimos run: `packages/dimos-core/docs/usage/cli.md`
+- Web (cockpit, web SDK, relay): `packages/dimos-web/docs/web/index.md`
 - Datasets: `docs/development/large_file_management.md`
-- Agent system: `docs/capabilities/agents/`
+- Agent system: `packages/dimos-agents/docs/capabilities/agents/`
