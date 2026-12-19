@@ -34,8 +34,12 @@ async def read_log(
     level: str | None,
     query: str | None,
     limit: int | None,
+    *,
+    registered_only: bool = False,
 ) -> dict[str, Any]:
-    found = await asyncio.to_thread(logs.find, state.dimos_dir, run_id)
+    found = await asyncio.to_thread(
+        logs.find, state.dimos_dir, run_id, registered_only=registered_only
+    )
     if found is None:
         raise ApiError(
             404, "no run has a log yet" if run_id == "latest" else f"no log for run {run_id}"

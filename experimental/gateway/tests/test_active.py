@@ -1007,6 +1007,32 @@ def test_live_run_without_log_does_not_fall_back_to_saved_copy(
     assert [record["event"] for record in history_log_response.json()["records"]] == ["live_ok"]
 
 
+def test_history_recovers_moved_log_after_pid_reuse(client: TestClient, home: Path) -> None:
+    run_id = "20260101-125000-reused"
+    saved_dir = home / "logs" / run_id
+    saved_dir.mkdir(parents=True)
+    (saved_dir / "main.jsonl").write_text(
+        '{"timestamp": "2026-01-01T12:50:05Z", "event": "recovered"}\n'
+    )
+    entry = RunEntry(run_id, os.getpid(), "reused", "2026-01-01T12:50:00Z", str(home / "gone"))
+    entry.save()
+    started = launches.started_time(os.getpid())
+    assert started is not None
+    registered_at = started - 3600
+    os.utime(entry.registry_path, (registered_at, registered_at))
+
+    runs = client.get("/history").json()["runs"]
+    assert [(run["runId"], run["running"], run["endedAt"]) for run in runs] == [
+        (run_id, False, "2026-01-01T12:50:05Z")
+    ]
+    assert client.get("/history/latest").json()["logDir"] == str(saved_dir)
+    for url in (f"/history/{run_id}/logs", "/history/latest/logs"):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert [record["event"] for record in response.json()["records"]] == ["recovered"]
+    assert client.get("/active/log").status_code == 404
+
+
 @pytest.mark.parametrize("swap", ["folder", "file"])
 def test_logs_reject_swapped_symlink(home: Path, swap: str) -> None:
     run_id = "20260101-180000-swap"

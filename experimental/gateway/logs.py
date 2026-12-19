@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 import json
 from operator import itemgetter
 from pathlib import Path
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from dimos.core.run_registry import RunEntry
 
 LEVEL_RANK = {"debug": 10, "warning": 30, "warn": 30, "error": 40, "critical": 50}
+_PID_REUSE_TOLERANCE_S = 1.0
 
 
 def logs_dirs(dimos_dir: Path) -> list[Path]:
@@ -77,7 +78,30 @@ def matches(record: dict[str, Any], query: str | None, min_level: str | None) ->
     return not query or query.lower() in record["raw"].lower()
 
 
-def _run_logs(dimos_dir: Path, registered: Iterable[RunEntry]) -> Iterator[tuple[str, Path]]:
+def _is_live_run(run: RunEntry) -> bool:
+    """True unless the PID is gone or a newer process started after the registry file."""
+    from dimos.core.run_registry import is_pid_alive
+    from experimental.gateway import launches
+
+    if not is_pid_alive(run.pid):
+        return False
+    pid_started = launches.started_time(run.pid)
+    if pid_started is None:
+        return True
+    try:
+        registered_at = run.registry_path.stat().st_mtime
+    except OSError:
+        return True
+    return pid_started <= registered_at + _PID_REUSE_TOLERANCE_S
+
+
+def _run_logs(
+    dimos_dir: Path,
+    registered: Iterable[RunEntry],
+    *,
+    registered_only: bool = False,
+    is_live: Callable[[RunEntry], bool] = _is_live_run,
+) -> Iterator[tuple[str, Path]]:
     """Yield the registry's log location first when a run also appears under a checkout."""
     registered_ids: set[str] = set()
     for run in registered:
@@ -86,26 +110,29 @@ def _run_logs(dimos_dir: Path, registered: Iterable[RunEntry]) -> Iterator[tuple
         try:
             file = safe_log_file(run.log_dir, strict=True)
         except FileNotFoundError:
-            from dimos.core.run_registry import is_pid_alive
-
-            if is_pid_alive(run.pid):
+            if not registered_only and is_live(run):
                 registered_ids.add(run.run_id)
             continue  # stale moved folder may still be found below; live runs wait for their log
         registered_ids.add(run.run_id)
         if file is not None:
             yield run.run_id, file
+    if registered_only:
+        return
     for root in sorted(logs_dirs(dimos_dir), reverse=True):
         for run_id, file in iter_run_logs(root):
             if run_id not in registered_ids:
                 yield run_id, file
 
 
-def find(dimos_dir: Path, run_id: str) -> tuple[str, Path] | None:
+def find(dimos_dir: Path, run_id: str, *, registered_only: bool = False) -> tuple[str, Path] | None:
     from dimos.core.run_registry import list_runs
 
     if run_id != "latest" and not is_safe_run_id(run_id):
         return None
-    files = _run_logs(dimos_dir, list_runs(alive_only=False))
+    registered = list_runs(alive_only=False)
+    if run_id != "latest":
+        registered = [run for run in registered if run.run_id == run_id]
+    files = _run_logs(dimos_dir, registered, registered_only=registered_only)
     if run_id == "latest":
         return max(files, key=itemgetter(0), default=None)
     return next((entry for entry in files if entry[0] == run_id), None)
@@ -116,10 +143,17 @@ def history(dimos_dir: Path) -> list[dict[str, Any]]:
     from dimos.core.run_registry import list_runs
 
     known = {run.run_id: run for run in list_runs(alive_only=False)}
-    alive = {run.run_id for run in list_runs(alive_only=True)}
+    live_cache: dict[str, bool] = {}
+
+    def is_live(run: RunEntry) -> bool:
+        if run.run_id not in live_cache:
+            live_cache[run.run_id] = _is_live_run(run)
+        return live_cache[run.run_id]
+
     files: dict[str, Path] = {}
-    for run_id, file in _run_logs(dimos_dir, known.values()):
+    for run_id, file in _run_logs(dimos_dir, known.values(), is_live=is_live):
         files.setdefault(run_id, file)
+    alive = {run_id for run_id in files if run_id in known and is_live(known[run_id])}
     return [
         {
             "runId": run_id,
