@@ -114,6 +114,8 @@ class ModuleCoordinator(Resource):
         self._deployed_modules = {}
         # in-flight stream queries by proxy: reused while running, so a silent module holds one thread
         self._stream_queries: dict[ModuleProxyProtocol, Future[list[StreamDescriptor]]] = {}
+        # stream queries whose module missed a listing's deadline; guarded by _modules_lock
+        self._missed_queries: set[Future[list[StreamDescriptor]]] = set()
         self._instance_classes: dict[str, type[ModuleBase]] = {}
         self._deployed_atoms: dict[str, BlueprintAtom] = {}
         self._resolved_module_refs: dict[tuple[str, str], str] = {}
@@ -257,34 +259,50 @@ class ModuleCoordinator(Resource):
             threading.Thread(target=run, name="stream-query", daemon=True).start()
             return query
 
-        def missed(query: Future[list[StreamDescriptor]] | None) -> bool:
-            return query is not None and (
-                not query.done() or isinstance(query.exception(), TimeoutError)
-            )
+        def timed_out(query: Future[list[StreamDescriptor]]) -> bool:
+            return query.done() and isinstance(query.exception(), TimeoutError)
 
         # snapshot and cache under one lock, so a stale listing can't replace a restarted module's query
         asks: dict[Future[list[StreamDescriptor]], ModuleProxyProtocol] = {}
-        # a module that missed its last deadline is asked again but not waited on, so it costs later listings nothing
         waited: set[Future[list[StreamDescriptor]]] = set()
         with self._modules_lock:
             for module in self._deployed_modules.values():
                 previous = self._stream_queries.get(module)
-                query = previous if previous is not None and not previous.done() else start(module)
-                if not missed(previous):
+                if previous is None:
+                    query = start(module)
+                elif not previous.done() or previous in self._missed_queries:
+                    # still out, or a retry that answered after it was given up on: read it as it is
+                    query = previous if not timed_out(previous) else start(module)
+                else:
+                    query = start(module)
+                # a module that missed a deadline is asked again but not waited on, so it costs later listings
+                # nothing; a query still within an overlapping listing's budget is waited on as usual
+                gave_up = previous is not None and (
+                    previous in self._missed_queries or timed_out(previous)
+                )
+                if not gave_up:
                     waited.add(query)
+                elif query is not previous:
+                    self._missed_queries.add(query)
                 asks[query] = module
             self._stream_queries = {module: query for query, module in asks.items()}
+            self._missed_queries &= set(asks)
         _done, late = wait(waited, timeout=STREAM_QUERY_TIMEOUT_S)
         descriptors: list[StreamDescriptor] = []
-        for future, module in asks.items():
-            if future not in waited:
-                continue
-            if future in late or isinstance(future.exception(), TimeoutError):
-                logger.warning(
-                    "module never answered its stream query", module=module.instance_name
-                )
-                continue
-            descriptors.extend(future.result())
+        with self._modules_lock:
+            for future, module in asks.items():
+                if future in late or timed_out(future):
+                    if future in waited:
+                        logger.warning(
+                            "module never answered its stream query", module=module.instance_name
+                        )
+                    self._missed_queries.add(future)
+                    continue
+                if not future.done():
+                    continue
+                # answered: it is read now, and the next listing asks this module afresh
+                self._missed_queries.discard(future)
+                descriptors.extend(future.result())
         return descriptors
 
     def load_blueprint_by_name(self, name: str) -> None:

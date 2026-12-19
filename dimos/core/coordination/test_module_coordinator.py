@@ -1623,8 +1623,42 @@ def test_list_streams_waits_only_once_for_a_module_that_missed_its_answer() -> N
     assert coordinator.list_streams() == []
     wait([coordinator._stream_queries[proxy]])
     assert proxy.get_stream_descriptors.asked == 2
-    # once it answers, the next listing asks in the background; the one after waits for it and includes it
+    # once it answers, a background ask picks it up, and a later listing includes it without waiting again
     proxy.get_stream_descriptors.answering = True
-    assert coordinator.list_streams() == []
+    coordinator.list_streams()
     wait([coordinator._stream_queries[proxy]])
     assert coordinator.list_streams() == [late._replace(module="late")]
+
+
+def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline() -> None:
+    from dimos.core.introspection.module.info import StreamDescriptor
+
+    slow = StreamDescriptor("Slow", "map", "out", "Map", "map", None, None)
+    asked = threading.Event()
+    release = threading.Event()
+
+    class Query:
+        def call_with_timeout(self, rpc_timeout: float | None) -> Any:
+            asked.set()
+            release.wait()
+            return [slow]
+
+    class Proxy:
+        def __init__(self) -> None:
+            self.instance_name = "slow"
+            self.get_stream_descriptors = Query()
+
+    coordinator = ModuleCoordinator()
+    # no public way to deploy a module that answers on cue, so the fake goes straight in
+    coordinator._deployed_modules = {"slow": Proxy()}
+    listings: list[list[StreamDescriptor]] = []
+    first = threading.Thread(target=lambda: listings.append(coordinator.list_streams()))
+    first.start()
+    asked.wait()
+    # a second listing while the first's query is still out shares that query and waits for it too
+    second = threading.Thread(target=lambda: listings.append(coordinator.list_streams()))
+    second.start()
+    release.set()
+    first.join()
+    second.join()
+    assert listings == [[slow._replace(module="slow")]] * 2
