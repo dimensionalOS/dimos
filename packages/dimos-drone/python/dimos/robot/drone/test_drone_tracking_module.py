@@ -29,7 +29,9 @@ def test_a_missing_model_is_named_before_the_module_is_deployed(
     with pytest.raises(MissingPackageError) as error:
         DroneTrackingModule.check_dependencies()
 
-    assert str(error.value) == ("DroneTrackingModule needs dimos-models: pip install dimos-models")
+    assert str(error.value) == (
+        "DroneTrackingModule needs dimos-models: pip install dimos-models==1.2.3"
+    )
 
 
 def test_a_plain_opencv_build_is_named_before_the_module_is_deployed(

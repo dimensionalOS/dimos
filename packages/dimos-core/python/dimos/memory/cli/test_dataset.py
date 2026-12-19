@@ -90,7 +90,7 @@ def test_legacy_go2_recording_names_the_package_it_needs(tmp_path, uninstall):
         open_dataset(path)
 
     assert str(error.value) == (
-        "a legacy Go2 DDS recording needs dimos-unitree: pip install dimos-unitree"
+        "a legacy Go2 DDS recording needs dimos-unitree: pip install dimos-unitree==1.2.3"
     )
 
 

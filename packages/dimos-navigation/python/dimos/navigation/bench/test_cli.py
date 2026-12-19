@@ -25,7 +25,7 @@ from dimos.robot.all_blueprints import all_blueprints
 from dimos.robot.get_all_blueprints import get_module_by_name
 from dimos.visualization.rerun.constants import missing_viewer
 
-NEEDS_SIMULATION = "needs dimos-simulation: pip install dimos-simulation"
+NEEDS_SIMULATION = "needs dimos-simulation: pip install dimos-simulation==1.2.3"
 
 
 # The last argument is a folder. A command that gets past the check stops at it and runs nothing.

@@ -339,7 +339,7 @@ class TestSVGRender:
             space.to_svg()
 
         assert str(error.value) == (
-            "an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping"
+            "an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping==1.2.3"
         )
 
     def test_mixed_space(self):

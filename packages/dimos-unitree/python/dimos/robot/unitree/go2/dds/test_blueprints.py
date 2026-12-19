@@ -77,7 +77,7 @@ def test_a_missing_viewer_is_named(uninstall: Callable[..., None]) -> None:
 
     assert needs_viewer("none") == (
         "this blueprint only shows the robot. "
-        "It needs dimos-visualization: pip install dimos-visualization"
+        "It needs dimos-visualization: pip install dimos-visualization==1.2.3"
     )
 
 
