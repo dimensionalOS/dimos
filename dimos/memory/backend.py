@@ -24,6 +24,7 @@ from dimos.core.resource import CompositeResource
 from dimos.memory.codecs.base import Codec, codec_id
 from dimos.memory.notifier.subject import SubjectNotifier
 from dimos.memory.observationstore.base import (
+    _next_and_close,
     iter_first_ts,
     iter_has_timestamp_outside,
     iter_time_bounds,
@@ -281,6 +282,18 @@ class Backend(CompositeResource, Generic[T]):
             return sum(1 for _ in self._iterate_snapshot(query))
         self.metadata_store.warn_if_unposed(query)
         return self.metadata_store.count(query)
+
+    def first_by_metadata(self, query: StreamQuery) -> Observation[T]:
+        """Resolve one row before fetching its payload, even on eager streams."""
+        if _needs_snapshot(query) or query.live_buffer is not None:
+            raise TypeError("Expected a metadata-only snapshot query without pagination")
+        store = self.metadata_store
+        store.warn_if_unposed(query)
+        select = getattr(store, "query_metadata", store.query)
+        row: Observation[T] | None = _next_and_close(select(replace(query, limit_val=1)))
+        if row is None:
+            raise LookupError("No matching observation")
+        return next(self._attach_loaders(iter((row,))))
 
     def first_ts(self, query: StreamQuery | None = None) -> float | None:
         if query is not None and _needs_snapshot(query):

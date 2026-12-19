@@ -419,7 +419,13 @@ class SqliteObservationStore(ObservationStore[T]):
         return getattr(self._tls, "query", None)
 
     def query(self, q: StreamQuery) -> Iterator[Observation[T]]:
-        join = self._join_blobs
+        return self._query(q, join=self._join_blobs)
+
+    def query_metadata(self, q: StreamQuery) -> Iterator[Observation[T]]:
+        """Select rows even when their blobs are missing."""
+        return self._query(q, join=False)
+
+    def _query(self, q: StreamQuery, *, join: bool) -> Iterator[Observation[T]]:
         sql, params, python_filters = _compile_query(q, self._name, join_blob=join)
 
         # Every cursor step runs under the connection lock, so rows stream lazily

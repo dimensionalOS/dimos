@@ -99,6 +99,10 @@ class ZenohRPC(RPCSpec, ZenohService):
     def _get_call_thread_pool(self) -> ThreadPoolExecutor:
         return self._call_pool.get()
 
+    @property
+    def is_call_worker(self) -> bool:
+        return self._call_pool.is_worker
+
     def start(self) -> None:
         with self._call_pool.lock:
             self._call_pool.start()

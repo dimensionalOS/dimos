@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from pathlib import Path
+import sqlite3
 import threading
 import time
 from typing import Any
@@ -31,6 +32,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 
 
 @pytest.fixture
@@ -169,48 +171,50 @@ def test_subclass_payload_gets_the_base_port_type(tmp_path: Path) -> None:
     assert replay_module(str(path)).__annotations__ == {"odom": Out[PoseStamped]}
 
 
+def _record_camera_info(
+    store: SqliteStore, ts: float, *, copies: int = 2, eager_blobs: bool = False
+) -> CameraInfo:
+    camera = CameraInfo.from_intrinsics(320, 320, 320, 240, 640, 480, "cam").with_ts(ts)
+    stream = store.stream("camera_info", CameraInfo, eager_blobs=eager_blobs)
+    for _ in range(copies):
+        stream.append(camera, ts=ts)
+    return camera
+
+
 def test_single_timestamp_stream_is_republished_and_not_the_anchor(tmp_path: Path) -> None:
     """camera_info stamped at import sits 39 s before the run; the run must start at odom."""
     path = tmp_path / "memory.db"
-    store = SqliteStore(path=str(path))
-    store.start()
-    info = store.stream("camera_info", PoseStamped)
-    for _ in range(3):
-        info.append(PoseStamped(ts=1.0), ts=1.0)
-    store.stream("odom", PoseStamped).append(PoseStamped(ts=40.0), ts=40.0)
-    store.stop()
-    module = replay_module(str(path))(dataset=str(path))
-    got: dict[str, int] = {"camera_info": 0, "odom": 0}
+    with SqliteStore(path=str(path)) as store:
+        camera = _record_camera_info(store, 1.0, copies=3)
+        store.stream("odom", PoseStamped).append(PoseStamped(ts=40.0), ts=40.0)
+    cls = replay_module(str(path))
+    assert cls.__annotations__ == {"camera_info": Out[CameraInfo], "odom": Out[PoseStamped]}
+    module = cls(dataset=str(path))
+    cameras: list[CameraInfo] = []
+    odom: list[tuple[float, int]] = []
+    repeated = threading.Event()
 
-    def count(name: str) -> Any:
-        def on_next(_m: Any) -> None:
-            got[name] += 1
+    def on_camera(message: CameraInfo) -> None:
+        cameras.append(message)
+        if len(cameras) == 2:
+            repeated.set()
 
-        return on_next
-
-    for name in got:
-        module.outputs[name].subscribe(count(name))
-    module.start()
-    module.on_system_modules_ready([])
-    deadline = time.time() + 5
-    while time.time() < deadline and (got["camera_info"] < 2 or got["odom"] < 1):
-        time.sleep(0.05)
-    module.stop()
-    assert got["camera_info"] >= 2  # republished at 1 Hz
-    assert got["odom"] == 1  # arrived within the 5 s deadline, not 39 s later
+    module.outputs["camera_info"].subscribe(on_camera)
+    module.outputs["odom"].subscribe(lambda msg: odom.append((msg.ts, len(cameras))))
+    with module:
+        module.on_system_modules_ready([])
+        assert repeated.wait(5)
+    assert odom == [(40.0, 1)]  # after the initial calibration, before its first 1 Hz repeat
+    assert cameras[:2] == [camera, camera]
 
 
 @pytest.mark.parametrize("eager_blobs", [False, True])
 def test_windowed_timestamp_tie_replays_each_frame_without_static_timer(
     tmp_path: Path, mocker: MockerFixture, eager_blobs: bool
 ) -> None:
-    import sqlite3
-
     path = tmp_path / "memory.db"
     with SqliteStore(path=str(path)) as store:
-        info = store.stream("camera_info", PoseStamped, eager_blobs=eager_blobs)
-        for _ in range(2):
-            info.append(PoseStamped(ts=10.6, frame_id="cam"), ts=10.6)
+        camera = _record_camera_info(store, 10.6, eager_blobs=eager_blobs)
         odom = store.stream("odom", PoseStamped, eager_blobs=eager_blobs)
         for frame_id, ts in (("before", 10.0), ("first", 10.6), ("second", 10.6), ("after", 10.8)):
             odom.append(PoseStamped(ts=ts, frame_id=frame_id), ts=ts)
@@ -240,20 +244,15 @@ def test_windowed_timestamp_tie_replays_each_frame_without_static_timer(
         side_effect=lambda period: interval(period, scheduler=scheduler),
     )
     module = replay_module(str(path))(dataset=str(path), seek=0.6, duration=0.01)
-    received: dict[str, list[str]] = {"camera_info": [], "odom": []}
-    module.outputs["camera_info"].subscribe(
-        lambda message: received["camera_info"].append(message.frame_id)
-    )
-    module.outputs["odom"].subscribe(lambda message: received["odom"].append(message.frame_id))
-    try:
-        module.start()
+    received: list[CameraInfo | str] = []
+    module.outputs["camera_info"].subscribe(received.append)
+    module.outputs["odom"].subscribe(lambda message: received.append(message.frame_id))
+    with module:
         module.on_system_modules_ready([])
         assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
-        assert received == {"camera_info": [], "odom": ["first", "second"]}
+        assert received == [camera, "first", "second"]
         scheduler.advance_by(2.25)
-        assert received == {"camera_info": ["cam", "cam"], "odom": ["first", "second"]}
-    finally:
-        module.stop()
+        assert received == [camera, "first", "second", camera, camera]
 
 
 def test_slow_decode_delays_later_frames_but_drops_none(
@@ -351,13 +350,13 @@ def test_exit_on_end_shuts_the_run_down_after_the_last_frame(recording, mocker, 
 
 
 @pytest.mark.parametrize("static", [False, True])
-def test_replay_logs_source_and_finishes_after_all_timed_streams(recording, mocker, static):
+def test_replay_logs_source_and_finishes_after_all_timed_streams(
+    recording: str, mocker: MockerFixture, static: bool
+) -> None:
     # Static metadata must not extend the reported duration or prevent completion.
     with SqliteStore(path=recording) as store:
         if static:
-            info = store.stream("camera_info", PoseStamped)
-            for _ in range(2):
-                info.append(PoseStamped(ts=0.0), ts=0.0)
+            _record_camera_info(store, 0.0)
     log = mocker.patch("dimos.memory.replay_module.logger")
     module = replay_module(recording)(dataset=recording)
     odom: list[float] = []
@@ -380,10 +379,11 @@ def test_replay_logs_source_and_finishes_after_all_timed_streams(recording, mock
         module.stop()
 
 
-def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
+def test_replay_with_only_static_metadata_reports_completion(
+    recording: str, mocker: MockerFixture
+) -> None:
     with SqliteStore(path=recording) as store:
-        for _ in range(2):
-            store.stream("camera_info", PoseStamped).append(PoseStamped(ts=0.0), ts=0.0)
+        camera = _record_camera_info(store, 0.0)
     scheduler = TestScheduler()
     mocker.patch(
         "dimos.memory.replay_module.interval",
@@ -391,11 +391,16 @@ def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
     )
     log = mocker.patch("dimos.memory.replay_module.logger")
     module = replay_module(recording, topics="camera_info")(dataset=recording, topics="camera_info")
-    received = []
+    received: list[CameraInfo] = []
     with Disposable(module.outputs["camera_info"].subscribe(received.append)), module:
         module.on_system_modules_ready([])
-        scheduler.advance_by(2)
-    assert [message.ts for message in received] == [0.0, 0.0]
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+        assert received == [camera]
+        scheduler.advance_by(1)
+        assert received == [camera, camera]
+        scheduler.advance_by(1)
+    assert received == [camera, camera, camera]
+    assert [message.ts for message in received] == [0.0, 0.0, 0.0]
     assert log.info.call_args_list == [
         mocker.call(
             "Replay started",

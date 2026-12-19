@@ -23,6 +23,7 @@ class still ends up with the same ports.
 from __future__ import annotations
 
 from collections import deque
+from contextlib import contextmanager
 from functools import partial
 import heapq
 from math import inf
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import Field
 from reactivex import interval
+from reactivex.disposable import CompositeDisposable
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
@@ -44,11 +46,12 @@ from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, 
 from dimos.memory.store.base import Store
 from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Iterator
 
     from dimos.memory.stream import Stream
 
@@ -121,7 +124,7 @@ class ReplayModule(Module):
     stream_types: dict[str, type] = {}  # set by replay_module()
     topics: str = "*"  # set by replay_module(); carried to workers via the blueprint kwargs
     _store: Store | None = None
-    _static: list[tuple[Out[Any], Any]] = []
+    _static: list[tuple[Out[CameraInfo], CameraInfo]] = []
 
     @classproperty
     def blueprint(cls) -> Any:  # noqa: N805
@@ -132,9 +135,17 @@ class ReplayModule(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._rows: dict[str, Stream[Any]] = {}
+        self._initial: list[tuple[float, str, CameraInfo]] = []
+        self._late_static: set[str] = set()
+        self._late_timers = self.register_disposable(CompositeDisposable())
+        self._pass_id = 0
+        self._repeat_done = Condition()
+        self._repeating: dict[Thread, list[int | None]] = {}
+        self._starting: Thread | None = None
+        self._deferred_stop: Thread | None = None
+        self._stopping: set[Thread] = set()
         self._stopped = Event()
-        # RPCs run on their own threads, so start() and on_system_modules_ready() take turns.
-        self._start_lock = Lock()
+        self._close_lock = Lock()
         self._buffer = _Buffer(self.config.buffer_size, self._stopped)
         self._reader: Thread | None = None
         self._read_done = Event()
@@ -153,14 +164,36 @@ class ReplayModule(Module):
         for name in _port_names(self.config.topics, types):
             setattr(self, name, Out(types[name], name, self))
 
+    @contextmanager
+    def _startup(self, method: str) -> Iterator[bool]:
+        """Serialize start and ready without holding the condition during I/O or callbacks."""
+        timeout = self.config.rpc_timeouts.get(method, self.config.default_rpc_timeout)
+        caller = current_thread()
+        with self._repeat_done:
+            if not self._repeat_done.wait_for(
+                lambda: self._starting in (None, caller) or self._stopped.is_set(), timeout
+            ):
+                raise TimeoutError("Replay startup did not finish")
+            run = self._starting is None and not self._stopped.is_set()
+            if run:
+                self._starting = caller
+        try:
+            yield run
+        finally:
+            if run:
+                with self._repeat_done:
+                    self._starting = None
+                    self._repeat_done.notify_all()
+                self._finish_deferred_stop()
+
     @rpc
     def start(self) -> None:
-        with self._start_lock:
-            if self._store is None:  # a second start() does nothing
+        with self._startup("start") as run:
+            if run and self._store is None:
                 self._start()
 
     def _start(self) -> None:
-        """Open the recording and fill the playback buffer; runs once, under the start lock."""
+        """Open the recording and fill the playback buffer once."""
         super().start()
         if not self.config.dataset:
             raise ValueError("no recording: pass --replay-db <memory.db>")
@@ -195,33 +228,78 @@ class ReplayModule(Module):
             for name, stream in rows.items()
             if (span := _time_bounds(stream)) is not None
         }
-        # A stream whose rows all carry one timestamp (camera_info recorded from a
-        # constant stamped at import, often long before the run) is republished at
-        # 1 Hz instead of replayed, and does not start the timeline: otherwise the
-        # replay would spend that lead time emitting nothing.
-        static = {
-            name
-            for name, (first, last) in bounds.items()
-            if first == last
-            and rows[name].count() > 1
-            and (window == RecordingWindow() or not full[name].has_timestamp_outside(first))
+        calibration = {
+            name: stream
+            for name, stream in full.items()
+            if issubclass(stream.data_type or object, CameraInfo)
         }
-        self._static = [(self.outputs[n], rows[n].first().data) for n in static]
-        self._rows = {n: r for n, r in rows.items() if n not in static}
+        # Neither a port name nor a timestamp tie makes ordinary data calibration.
+        static: dict[str, CameraInfo] = {}
+        for name, (first, last) in bounds.items():
+            if name not in calibration or first != last:
+                continue
+            if window != RecordingWindow() and full[name].has_timestamp_outside(first):
+                continue
+            if (msg := _constant_message(rows[name])) is not None:
+                static[name] = msg
+
+        # Import-time constants must not add idle time. Later constants must
+        # wait for their place on the timeline, even relative to other cameras.
+        start = min((a for n, (a, _) in bounds.items() if n not in static), default=inf)
+        if start == inf and bounds:
+            start = min(a for a, _ in bounds.values())
+        for name, stream in calibration.items():
+            first = bounds[name][0] if name in bounds else inf
+            if name in static:
+                if first <= start:
+                    self._initial.append((first, name, static[name]))
+                else:
+                    del static[name]
+                    self._late_static.add(name)
+                    rows[name] = rows[name].limit(1)
+            elif window.start != -inf and start < first:
+                # Only calibration carries across a seek. Replay the last write
+                # at the latest prior timestamp until an in-window update.
+                prior = stream.before(window.start).time_bounds()
+                if prior is not None:
+                    latest = stream.time_range(prior[1], prior[1]).order_by("id", desc=True)
+                    try:
+                        info = latest.first_by_metadata().data
+                    except Exception as error:
+                        # No reader or timers exist yet. Never play with stale calibration.
+                        self._error = error
+                        self._stopped.set()
+                        store.stop()
+                        self._store = None
+                        self._report_read_failure(name)
+                        return
+                    self._initial.append((prior[1], name, info))
+                    if name not in bounds:
+                        static[name] = info
+
+        # heapq.merge is stable, so calibration wins ties with sensor frames.
+        self._initial.sort(key=lambda row: row[0])
+        self._static = [(self.outputs[n], msg) for n, msg in static.items()]
+        ordered = sorted(rows, key=lambda n: n not in calibration)
+        self._rows = {n: rows[n] for n in ordered if n not in static}
         timed = [bounds[n] for n in self._rows if n in bounds]
+        self._first_ts = start if timed else 0.0
         logger.info(
             "Replay started",
             source=self.config.dataset,
             path=str(path),
-            duration_s=max(b for _, b in timed) - min(a for a, _ in timed) if timed else 0.0,
+            duration_s=max(b for _, b in timed) - self._first_ts if timed else 0.0,
             speed=self.config.speed,
             loop=self.config.loop,
         )
         for name in self._rows:
             logger.debug("Replaying %s -> %s", name, self.outputs[name])
         # Pay the first reads and decodes here, before the clock starts.
-        self._reader = Thread(target=self._read, name="replay-reader", daemon=True)
-        self._reader.start()
+        with self._repeat_done:
+            if self._stopped.is_set():
+                return
+            self._reader = Thread(target=self._read, name="replay-reader", daemon=True)
+            self._reader.start()
         self._buffer.wait_full(self._read_done)
 
     def _stream_name(self, port: str, available: set[str]) -> str | None:
@@ -231,32 +309,87 @@ class ReplayModule(Module):
     @rpc
     def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
         # Every module has started, so every subscriber is listening for the first frame.
-        with self._start_lock:
-            if self._reader is None or self._publisher is not None or self._stopped.is_set():
+        with self._startup("on_system_modules_ready") as run:
+            if not run or self._reader is None or self._publisher is not None:
                 return  # not started, already playing, or stopped
             self._play()
 
     def _play(self) -> None:
         for port, msg in self._static:
-            self.register_disposable(interval(1.0).subscribe(partial(_republish, port, msg)))
+            repeat = partial(self._republish, port, msg, None)
+            self.register_disposable(interval(1.0).subscribe(repeat))
         self._static = []
-        self._publisher = Thread(
-            target=self._publish, args=(time.monotonic(),), name="replay-publisher", daemon=True
-        )
-        self._publisher.start()
+        with self._repeat_done:
+            if self._stopped.is_set():
+                return
+            self._publisher = Thread(
+                target=self._publish, args=(time.monotonic(),), name="replay-publisher", daemon=True
+            )
+            self._publisher.start()
 
     @rpc
     def stop(self) -> None:
-        # Stop reading and publishing before the recording closes.
-        self._stopped.set()
-        self._buffer.wake()
-        for thread in (self._reader, self._publisher):
-            if thread is not None and thread is not current_thread():
-                thread.join()
-        super().stop()
-        if self._store is not None:
-            self._store.stop()
-            self._store = None
+        caller = current_thread()
+        timeout = self.config.rpc_timeouts.get("stop", self.config.default_rpc_timeout)
+        with self._repeat_done:
+            # A listener another stop is draining must return so its broadcast can finish.
+            callback = caller in (self._reader, self._publisher) or caller in self._repeating
+            if caller in self._stopping or (self._stopping and callback):
+                return
+            self._stopped.set()
+            self._repeat_done.notify_all()
+            if caller is self._starting or (
+                caller is self._reader and not self._read_done.is_set()
+            ):
+                # Finish setup or release the current cursor before closing the store.
+                self._deferred_stop = caller
+                return
+            self._stopping.add(caller)
+        try:
+            self._buffer.wake()
+            self._shutdown(timeout)
+            super().stop()
+        finally:
+            with self._repeat_done:
+                self._stopping.remove(caller)
+                self._repeat_done.notify_all()
+
+    def _finish_deferred_stop(self) -> None:
+        with self._repeat_done:
+            if self._deferred_stop is not current_thread():
+                return
+            self._deferred_stop = None
+        self.stop()
+
+    def _shutdown(self, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        with self._repeat_done:
+            # A stopping callback joins this module's admitted RPC handlers during
+            # teardown. Only those handlers can skip it. Everyone else skips just itself.
+            handler = getattr(self.rpc, "is_call_worker", False) is True
+            exempt = self._stopping if handler else {current_thread()}
+            if not self._repeat_done.wait_for(
+                lambda: self._starting is None and exempt.issuperset(self._repeating),
+                timeout,
+            ):
+                raise TimeoutError("Replay startup or calibration broadcast did not finish")
+            workers = [
+                thread
+                for thread in (self._reader, self._publisher)
+                if thread is not None and thread not in exempt
+            ]
+        for thread in workers:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                raise TimeoutError(f"{thread.name} did not stop")
+        if not self._close_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise TimeoutError("Replay store did not close")
+        try:
+            if self._store is not None:
+                self._store.stop()
+                self._store = None
+        finally:
+            self._close_lock.release()
 
     def _read(self) -> None:
         try:
@@ -265,19 +398,23 @@ class ReplayModule(Module):
         finally:
             self._read_done.set()
             self._buffer.wake()
+            self._finish_deferred_stop()
 
     def _read_passes(self) -> bool:
         """Buffer every pass of the recording. False once stopped or failed."""
         offset = 0.0
         while True:
+            if (self._initial or self._late_static) and not self._buffer.put(
+                (self._first_ts + offset, "", _PASS)
+            ):
+                return False
             rows = [self._rows_of(name) for name in self._rows]
-            first = last = None
+            last = None
             try:
                 for ts, name, obs in heapq.merge(*rows, key=lambda row: row[0]):
                     if obs is _FAILED:
                         self._buffer.put((ts, name, _FAILED))
                         return False
-                    first = ts if first is None else first
                     last = ts
                     try:
                         value = obs.data
@@ -290,9 +427,9 @@ class ReplayModule(Module):
             finally:
                 for stream_rows in rows:
                     stream_rows.close()
-            if not self.config.loop or first is None or last is None:
+            if not self.config.loop or last is None:
                 return True
-            offset += last - first + self.config.loop_gap
+            offset += last - self._first_ts + self.config.loop_gap
 
     def _rows_of(self, name: str) -> Generator[tuple[float, str, Any], None, None]:
         """*name*'s rows in ts order; a read error ends it at once."""
@@ -309,7 +446,26 @@ class ReplayModule(Module):
             self._error = error
             yield -inf, name, _FAILED
 
+    def _report_read_failure(self, name: str) -> None:
+        logger.error(
+            "Replay stopped: recording could not be read", stream=name, exc_info=self._error
+        )
+        self.replay_done.set()
+
     def _publish(self, wall_t0: float) -> None:
+        # Bind once per stream. Ordinary frames need no calibration lookup.
+        ports = self.outputs
+        publish = {name: port.publish for name, port in ports.items()}
+        for name in self._late_static:
+            publish[name] = partial(self._publish_late, ports[name])
+
+        def publish_frame(name: str, value: Any) -> None:
+            try:
+                publish[name](value)
+            except Exception:
+                # A subscriber's bug is logged, not allowed to stop the replay for the others.
+                logger.exception("Replay subscriber failed", stream=name)
+
         first_ts: float | None = None
         behind = False
         while (item := self._buffer.get()) is not None:
@@ -322,10 +478,7 @@ class ReplayModule(Module):
                     Thread(target=self._request_shutdown, daemon=True).start()
                 return
             if value is _FAILED:
-                logger.error(
-                    "Replay stopped: recording could not be read", stream=name, exc_info=self._error
-                )
-                self.replay_done.set()
+                self._report_read_failure(name)
                 return
             if first_ts is None:
                 first_ts = ts
@@ -337,11 +490,59 @@ class ReplayModule(Module):
             elif -early > self.config.lag_warning and not behind:
                 behind = True
                 logger.warning("Replay is behind schedule", lag_s=round(-early, 3), stream=name)
-            try:
-                self.outputs[name].publish(value)
-            except Exception:
-                # A subscriber's bug is logged, not allowed to stop the replay for the others.
-                logger.exception("Replay subscriber failed", stream=name)
+            if value is _PASS:
+                if not self._begin_pass():
+                    return
+                for _, port, info in self._initial:
+                    if self._stopped.is_set():
+                        return
+                    publish_frame(port, info)
+            else:
+                publish_frame(name, value)
+
+    def _begin_pass(self) -> bool:
+        # The publisher owns the boundary. The reader may be several passes ahead.
+        self._late_timers.clear()
+        with self._repeat_done:
+            previous = self._pass_id
+            self._pass_id += 1
+            if self._repeat_done.wait_for(
+                lambda: self._stopped.is_set()
+                or all(previous not in passes for passes in self._repeating.values()),
+                self.config.default_rpc_timeout,
+            ):
+                return not self._stopped.is_set()
+        self._error = TimeoutError("Replay calibration broadcast did not finish")
+        logger.error("Replay stopped: calibration broadcast did not finish")
+        self._stopped.set()
+        self._buffer.wake()
+        self.replay_done.set()
+        return False
+
+    def _publish_late(self, port: Out[CameraInfo], value: CameraInfo) -> None:
+        repeat = partial(self._republish, port, value, self._pass_id)
+        self._late_timers.add(interval(1.0).subscribe(repeat))
+        port.publish(value)
+
+    def _republish(
+        self, port: Out[CameraInfo], msg: CameraInfo, pass_id: int | None, _tick: int
+    ) -> None:
+        # Disposal cancels future ticks. Reject queued ones and account for an
+        # entire subscriber broadcast without holding the lock across callbacks.
+        with self._repeat_done:
+            if self._stopped.is_set() or (pass_id is not None and pass_id != self._pass_id):
+                return
+            caller = current_thread()
+            passes = self._repeating.setdefault(caller, [])
+            passes.append(pass_id)
+        try:
+            port.publish(msg)
+        finally:
+            with self._repeat_done:
+                passes.pop()
+                if not passes:
+                    del self._repeating[caller]
+                self._repeat_done.notify_all()
 
     def _request_shutdown(self) -> None:
         logger.info("Requesting coordinator shutdown after replay", source=self.config.dataset)
@@ -359,6 +560,7 @@ class ReplayModule(Module):
 
 # A buffered item is (ts, port, value): ts is recording seconds plus the loop passes before
 # it, and value is a decoded frame or one of these.
+_PASS = object()  # restore calibration before the first frame of this pass
 _END = object()  # the recording has no more frames
 _FAILED = object()  # a stream could not be read or decoded; ReplayModule._error says why
 
@@ -421,14 +623,25 @@ def _time_bounds(rows: Any) -> tuple[float, float] | None:
     return (rows.first().ts, rows.last().ts) if rows.count() else None
 
 
-def _republish(port: Out[Any], msg: Any, _tick: int) -> None:
-    port.publish(msg)
+def _constant_message(rows: Stream[CameraInfo]) -> CameraInfo | None:
+    """Compare complete wire messages, including fields omitted by message equality."""
+    try:
+        observations = iter(rows)
+        first = next(observations).data
+        encoded = first.lcm_encode()
+        return first if all(obs.data.lcm_encode() == encoded for obs in observations) else None
+    except Exception:
+        # Keep unreadable rows on the normal reader path so it reports the
+        # failure in playback order and closes the cursor before the store.
+        return None
 
 
 def _port_names(topics: str, types: dict[str, type]) -> list[str]:
     check_topics(topics, types)
     names = []
     for n in sorted(matching(topics, types)):
+        if n.startswith("_"):  # Module.outputs only exposes public attributes.
+            continue
         if hasattr(ReplayModule, n):
             logger.warning(
                 "Skipping recorded stream %r: it clashes with a ReplayModule attribute", n

@@ -56,6 +56,11 @@ class CallPool:
     def _mark_worker(self) -> None:
         self._worker.active = True
 
+    @property
+    def is_worker(self) -> bool:
+        """Whether the caller runs on this pool's executor."""
+        return bool(getattr(self._worker, "active", False))
+
     def get(self) -> ThreadPoolExecutor:
         with self.lock:
             if self._stopped:
@@ -72,7 +77,7 @@ class CallPool:
             pool = self._executor
         if pool is None:
             return
-        wait = wait and not getattr(self._worker, "active", False)
+        wait = wait and not self.is_worker
         # Workers may call stop() themselves, so never join with lock held.
         pool.shutdown(wait=wait)
         if wait:

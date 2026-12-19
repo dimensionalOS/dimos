@@ -524,6 +524,12 @@ class Stream(CompositeResource, Generic[T, O]):
         except StopIteration:
             raise LookupError("No matching observation") from None
 
+    def first_by_metadata(self) -> Observation[T]:
+        """Like first(), selecting by stored metadata before loading any blob."""
+        if not isinstance(self._source, Backend):
+            raise TypeError("Metadata selection requires a stored stream")
+        return self._source.first_by_metadata(self._query)
+
     def last(self) -> O:
         """Return the last matching observation (by timestamp)."""
         return self.order_by("ts", desc=True).first()

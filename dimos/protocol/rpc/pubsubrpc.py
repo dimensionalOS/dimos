@@ -135,6 +135,10 @@ class PubSubRPCMixin(RPCSpec, PubSub[TopicT, MsgT], Generic[TopicT, MsgT]):
     def _get_call_thread_pool(self) -> ThreadPoolExecutor:
         return self._call_pool.get()
 
+    @property
+    def is_call_worker(self) -> bool:
+        return self._call_pool.is_worker
+
     def _shutdown_thread_pool(self) -> None:
         self._call_pool.shutdown()
 
