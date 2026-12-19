@@ -76,8 +76,13 @@ def test_the_h264_camera_streams_frames_a_decoder_reads() -> None:
     import av
 
     from dimos.packages.sim2.modules.camera.h264 import H264CameraSim
+    from dimos.packages.sim2.modules.camera.module import SimCameraConfig
 
+    # An H.264 camera's body is its hardware's; the plain sim camera's stands in for one.
+    body = SimCameraConfig(width=WIDTH, height=HEIGHT)
     sensor = H264CameraSim(
+        usd=body.usd,
+        tf_frames_local=body.tf_frames_local,
         instance_name=f"{LIDAR_MOUNT}/camera",
         attached_to="lidar",
         stamp_tolerance=1.0,
