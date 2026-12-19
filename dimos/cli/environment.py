@@ -25,6 +25,7 @@ from dimos.core.domain_id import domain_env_alias, workspace_dotenv_paths
 
 # A daemon can re-exec the CLI. Carry the names across exec without copying values.
 DOTENV_KEYS_ENV = "_DIMOS_DOTENV_KEYS"
+_loaded_values: dict[str, str] = {}
 
 
 def dotenv_keys() -> set[str]:
@@ -49,6 +50,31 @@ def load_cli_dotenv() -> None:
     # (load_dotenv keeps the first value set, so more specific directories win).
     for dotenv_path in reversed(workspace_dotenv_paths()):
         load_dotenv(dotenv_path)
-    loaded.update(os.environ.keys() - inherited)
+    added: dict[str, str] = {}
+    for name in os.environ.keys() - inherited:
+        if name == DOTENV_KEYS_ENV or name.upper().startswith("HOST__"):
+            # HostConfig reads HOST_ENV_FILE; working-directory .env must not override it.
+            del os.environ[name]
+        else:
+            added[name] = os.environ[name]
+    if DOTENV_KEYS_ENV not in inherited:
+        _loaded_values.clear()
+    _loaded_values.update(added)
+    loaded.update(added)
     if loaded:
         os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))
+
+
+def clear_cli_dotenv() -> None:
+    """Drop values loaded from .env by this invocation so a restarted CLI reloads them."""
+    if not _loaded_values:
+        return
+    for name, value in _loaded_values.items():
+        if os.environ.get(name) == value:
+            del os.environ[name]
+    remaining = dotenv_keys() - _loaded_values.keys()
+    if remaining:
+        os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(remaining))
+    else:
+        os.environ.pop(DOTENV_KEYS_ENV, None)
+    _loaded_values.clear()

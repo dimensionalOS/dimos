@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from dimos.cli import environment
+from dimos.hosted.config import HostConfig
 
 
 def test_load_cli_dotenv_works_when_the_working_directory_is_gone(
@@ -34,3 +35,25 @@ def test_load_cli_dotenv_works_when_the_working_directory_is_gone(
     environment.load_cli_dotenv()
 
     assert os.environ == {}
+
+
+def test_load_cli_dotenv_keeps_dotenv_host_values_out_of_host_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout, workdir, connect = tmp_path / "checkout", tmp_path / "workdir", "tcp/10.0.0.1:7447"
+    checkout.mkdir()
+    workdir.mkdir()
+    (checkout / ".env").write_text("HOST__NAME=checkout-host\nSHARED=from-checkout\n")
+    (workdir / ".env").write_text("host__name=workdir-host\nHOST__TAGS=workdir-tags\nSHARED=cwd\n")
+    (private := tmp_path / "host.env").write_text("HOST__NAME=private-host\n")
+    monkeypatch.chdir(workdir)
+    monkeypatch.setattr(environment, "IS_CHECKOUT", True)
+    monkeypatch.setattr(environment, "DIMOS_PROJECT_ROOT", checkout)
+    monkeypatch.setattr(os, "environ", {"HOST__CONNECT": connect})
+
+    environment.load_cli_dotenv()
+
+    assert os.environ["SHARED"] == "from-checkout"
+    pkg, repo = HostConfig(_env_file=private), HostConfig(_env_file=checkout / ".env")
+    assert (pkg.name, pkg.tags, pkg.connect) == ("private-host", "", connect)
+    assert (repo.name, repo.tags, repo.connect) == ("checkout-host", "", connect)
