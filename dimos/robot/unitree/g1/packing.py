@@ -22,7 +22,7 @@ the active whole-body controller through the 50 Hz control task.
 """
 
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
@@ -64,7 +64,12 @@ from dimos.robot.unitree.g1.motion_trajectory import (
     refine_wrist_positions,
 )
 from dimos.robot.unitree.g1.reach import ReachActor
-from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps, PlantedFeet
+from dimos.robot.unitree.g1.tote_walk import (
+    MAX_ARRIVAL_RISE_M,
+    OpposingTables,
+    PickupSteps,
+    PlantedFeet,
+)
 from dimos.robot.unitree.g1.visual_motion import MotionSettings
 
 # The insertion point, relative to the measured tote base, leaves room for
@@ -78,6 +83,7 @@ _CROSS_INSERT = np.array([-0.025, -0.080, 0.007])
 _TOTE_BASE_M = (0.261, 0.1585)  # reviewed six-pocket tote floor, inset from the lip
 _COLUMN_M = 0.0387
 _ROW_M = 0.084
+_POCKETS = tuple((y, -x) for x in (-_COLUMN_M, _COLUMN_M) for y in (-_ROW_M, 0.0, _ROW_M))
 _TRACKING_S = 0.43
 # Outer edge of the Dex1-1 collision mesh in finger coordinates. Include
 # both prismatic travel and finger thickness when clearing a rim.
@@ -473,6 +479,7 @@ class Stock:
     pocket: tuple[float, float, float] | None = None
     row_shift_m: float = 0.0
     paddle_xy_m: XY | None = None
+    view: PumpInventory | None = field(default=None, repr=False, compare=False)
 
     @property
     def hand(self) -> int:
@@ -612,6 +619,7 @@ class PackingFeedback:
         self.shafts: list[_Shaft | None] = [None, None]
         # The stepped pickup experiment records each synchronized input pair.
         self._hands: tuple[float, JointState, JointState] | None = None
+        self._last_insertion: Stock | None = None
         self._counts: deque[tuple[float, PumpInventory]] = deque(maxlen=8)
         self._rims: deque[tuple[float, RimClearance]] = deque(maxlen=8)
 
@@ -739,7 +747,7 @@ class PackingFeedback:
         *,
         depth_bias_m: float = 0.0,
     ) -> PumpInventory | RimClearance:
-        """Reacquire independently at each stopped target. No tracking through occlusion."""
+        """Register each stopped view independently against the observed worktop."""
         self._require_supports()
         if camera.frame_id != "survey":
             raise ValueError("Camera is not registered to the worktops")
@@ -754,7 +762,7 @@ class PackingFeedback:
             clearance = blue_rim_clearance(tracker, bench, rgb, depth, camera, base_m=_TOTE_BASE_M)
             self.gap(captured, clearance)
             return clearance
-        observed = inventory(tracker, bench, depth, camera)
+        observed = inventory(tracker, bench, depth, camera, floor_m=_TOTE_BASE_M)
         self.count(captured, observed)
         return observed
 
@@ -796,15 +804,15 @@ class PackingFeedback:
         recent = [r for t, r in self._rims if 0 <= now - t <= 0.36 and 0 <= r.spread_m <= 0.023]
         if len(recent) < 2:
             raise ValueError("Need two fresh depths on the rim and worktop")
-        # Plan the turn around the measured grip. At the receiver, center the
-        # footprint that will contact the table, even when the tote is tilted.
+        # Turn around the measured grip and land on the footprint center.
+        # At both contacts the lowest corner determines whether we are clear.
         centers = [r.center if at_grip else r.base_center for r in recent]
-        gaps = [r.gap_m - r.base_drop_m if landing else r.gap_m for r in recent]
+        gaps = [r.gap_m - r.base_drop_m if landing or at_grip else r.gap_m for r in recent]
         return np.median(centers, axis=0), float(np.median(gaps))
 
     def source_loaded(self, now: float) -> bool:
         """A new session may start at a bench with all six bottles already packed."""
-        if not self._counts or len(self._counts[-1][1].packed) != 6:
+        if not self._counts or self._counts[-1][1].loose:
             return False
         try:
             self.stock(now, "loaded")
@@ -823,6 +831,8 @@ class PackingFeedback:
     ) -> Stock:
         """Only complete, fresh inventories can authorize a reach or confirm a transfer."""
         stock = self._measure(now, stage, after=after, before=before)
+        if stage == "loaded" and before is not None and before.bottle is not None:
+            self._last_insertion = before
         if stage == "delivered" and not nearest_landing:
             if np.linalg.norm(stock.tote[:2] - self.site.goal_xy_m) > 0.025:
                 raise ValueError("Observed delivery is outside the landing tolerance")
@@ -872,12 +882,38 @@ class PackingFeedback:
             expected = before.packed_count + 1
             loose = max(0, before.loose_count - 1)
         bench = self.site.destination if stage == "delivered" else self.site.source
+
+        def matches_view(v: PumpInventory) -> bool:
+            if len(v.loose) != loose:
+                return False
+            if len(v.packed) == expected:
+                return True
+            if self.bottle_only or len(v.packed) > expected:
+                return False
+            # A tipped or stacked bottle can hide several pump heads. Require
+            # fresh body coverage and the observed change since the last pick.
+            # A missing loose bottle alone is never evidence of placement.
+            prior = before if before is not None else self._last_insertion
+            if prior is None or len(v.occupied(_POCKETS)) != expected:
+                return False
+            if stage == "delivered":
+                return prior.packed_count == expected
+            return (
+                prior.packed_count + 1 == expected
+                and prior.view is not None
+                and prior.bottle is not None
+                and all(
+                    np.linalg.norm(prior.bottle[:2] - xy) > MAX_BOTTLE_WIDTH_M / 2 for xy in v.loose
+                )
+                and v.added_body(prior.view)
+            )
+
         recent = [
             v
             for t, v in self._counts
             if t > after
             and 0 <= now - t <= 0.55
-            and (stage == "rim" or (len(v.packed) == expected and len(v.loose) == loose))
+            and (stage == "rim" or matches_view(v))
             and abs(v.surface_z - bench.height) < 0.009
         ]
         if (
@@ -914,12 +950,16 @@ class PackingFeedback:
         angle = float(np.median(offsets))
         if not bench.fits(tuple(center), self.site.tote_m, np.pi / 2 + angle):
             raise ValueError("Measured tote extends beyond the worktop")
+        packed = recent[-1].packed
+        if stage != "rim" and len(packed) < expected:
+            packed = recent[-1].occupied(_POCKETS)
         stock = Stock(
             center,
             None,
             angle if abs(angle) * self.site.tote_m[0] / 2 >= 0.001 else 0.0,
-            packed_count=len(recent[-1].packed),
+            packed_count=len(packed),
             loose_count=loose,
+            view=recent[-1],
         )
         if stage != "ready":
             return stock
@@ -951,7 +991,6 @@ class PackingFeedback:
             stock = replace(stock, paddle_xy_m=(float(px), float(py)))
         # Test occupancy at the physical bottle center, including for the
         # last loose bottle. The wrist offset is not a second occupancy test.
-        packed = recent[-1].packed
         if not self.bottle_only:
             stock = _vacancy(stock, np.asarray(packed))
         elif any(np.linalg.norm(p - stock.insertion[:2]) < 0.045 for p in packed):
@@ -1602,7 +1641,7 @@ class PackingProgram(PoseProgram):
                 center, gap = self.feedback.clearance(now, at_grip=self.phase == "hold")
             site = self.feedback.site
             if self.phase == "hold":
-                if not 0.08 <= gap <= 0.20:
+                if gap <= 0:
                     raise ValueError("Tote did not clear the source")
                 # Use the observed lever arm of the loaded tote about the
                 # stance. After the half turn its horizontal offset reverses.
@@ -1615,8 +1654,11 @@ class PackingProgram(PoseProgram):
                 # Apply the correction during the turn, before the final stride.
                 gait = self.policy.walk
                 rise = site.destination.height - site.source.height + 0.096 - gap - gait.lift_m
+                # A shallow lift can request more rise than the gait supports.
+                # Use its available stroke and remeasure on arrival.
+                rise = min(MAX_ARRIVAL_RISE_M, max(gait.arrival_rise_m, rise))
                 self._gait = OpposingTables.model_validate(
-                    {**gait.model_dump(), "arrival_rise_m": max(gait.arrival_rise_m, rise)}
+                    {**gait.model_dump(), "arrival_rise_m": rise}
                 )
                 return
             if self.phase == "carry" and self.policy.nearest_landing:

@@ -1812,3 +1812,91 @@ def test_pregrasp_is_mirrored_and_seating_leaves_xy_to_the_eye(hand: int, overha
         update.target.positions[hand] - goal.positions[hand], [0.0, 0.0, -0.0077], atol=1e-10
     )
     np.testing.assert_allclose(update.target.orientations, goal.orientations)
+
+
+@pytest.mark.parametrize(("gap", "rise"), [(0.060, 0.08), (0.036, 0.08), (0.205, 0.0)])
+def test_lift_uses_air_under_lowest_corner_and_available_stride(gap: float, rise: float) -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        inputs.count(t, observed(t, full=True))
+        inputs.gap(t, RimClearance(t, (-0.455, 0.0), gap, 0.002, base_drop_m=0.034))
+    pose = standing()
+    approach = PackingApproach.plan(inputs, 1.13, False, None)
+    program = PackingProgram(POLICY, inputs, approach, pose)
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "hold")
+    program._check_effect(1.13)
+    assert inputs.clearance(1.13, at_grip=True)[1] == pytest.approx(gap - 0.034)
+    assert program._gait.arrival_rise_m == pytest.approx(rise)
+
+
+def test_lift_does_not_drag_a_corner_that_is_still_on_the_desk() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        inputs.count(t, observed(t, full=True))
+        inputs.gap(t, RimClearance(t, (-0.455, 0.0), 0.034, 0.002, base_drop_m=0.034))
+    approach = PackingApproach.plan(inputs, 1.13, False, None)
+    program = PackingProgram(POLICY, inputs, approach, standing())
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "hold")
+    with pytest.raises(ValueError, match="clear the source"):
+        program._check_effect(1.13)
+
+
+def _packed_depth(count: int) -> np.ndarray:
+    # Registered 5 mm cells in the measured long/short axes of the floor.
+    depth = np.zeros((54, 32), dtype=np.float32)
+    for row, col in [(10, 8), (27, 8), (44, 8), (10, 24), (27, 24), (44, 24)][:count]:
+        depth[row - 5 : row + 5, col - 5 : col + 5] = 0.11
+    return depth
+
+
+def test_last_release_with_hidden_pumps_remains_observable_for_tote_pickup() -> None:
+    feedback = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        feedback.count(t, replace(observed(t), contents=_packed_depth(5)))
+    before = feedback.stock(1.13, "ready")
+    for t in (3.0, 3.12):
+        feedback.count(
+            t, replace(observed(t, full=True), packed=PACKED[:3], contents=_packed_depth(6))
+        )
+    placed = feedback.stock(3.13, "loaded", before=before)
+    assert placed.packed_count == 6 and placed.loose_count == 0
+    assert feedback.source_loaded(3.14)
+    assert not feedback.source_loaded(4.00)
+    for t in (5.0, 5.12):
+        feedback.count(
+            t, replace(observed(t, full=True), packed=PACKED[:4], contents=_packed_depth(5))
+        )
+    assert not feedback.source_loaded(5.13)
+
+
+@pytest.mark.parametrize(("old", "new"), [(5, 5), (6, 6), (4, 5)])
+def test_missing_loose_bottle_alone_cannot_confirm_six(old: int, new: int) -> None:
+    # Five leaning bottles can cover every pocket even before the pick.
+    feedback = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        feedback.count(t, replace(observed(t), contents=_packed_depth(old)))
+    before = feedback.stock(1.13, "ready")
+    for t in (3.0, 3.12):
+        feedback.count(
+            t, replace(observed(t, full=True), packed=PACKED, contents=_packed_depth(new))
+        )
+    with pytest.raises(packing.InventoryOccludedError):
+        feedback.stock(3.13, "loaded", before=before)
+    assert not feedback.source_loaded(3.14)
+
+
+def test_next_reach_uses_measured_body_when_first_pump_is_hidden() -> None:
+    feedback = PackingFeedback(SITE)
+    loose = tuple((x, y) for x in (-0.40, -0.50, -0.60) for y in (0.25, -0.25))
+    for t in (1.0, 1.12):
+        feedback.count(t, replace(observed(t), packed=(), loose=loose, contents=_packed_depth(0)))
+    before = feedback.stock(1.13, "ready")
+    for t in (3.0, 3.12):
+        feedback.count(
+            t, replace(observed(t), packed=(), loose=loose[1:], contents=_packed_depth(1))
+        )
+    placed = feedback.stock(3.13, "loaded", before=before)
+    assert (placed.packed_count, placed.loose_count) == (1, 5)
+    next_pick = feedback.stock(3.14, "ready")
+    assert next_pick.bottle == pytest.approx((*loose[1], 0.75))
+    assert next_pick.pocket == (-0.0387, -0.084, 0.007)

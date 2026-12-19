@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""Inventory one open tote and upright pump bottles on a surveyed worktop.
+"""Inventory an open tote, its contents and loose pumps on a surveyed worktop.
 
 The known stock has square and cylindrical bottles with narrow necks above
 the tote rim. A neck confined to the image is not sufficient. Check the
@@ -21,7 +21,7 @@ pump in metric 3-D and fit the loose bottle's *body* for the grasp.
 """
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -37,7 +37,13 @@ from dimos.perception.localize.rim import Cloud, RimTracker
 from dimos.perception.localize.support_plane import refine_level_support
 
 XY = tuple[float, float]
+MIN_BOTTLE_WIDTH_M = 0.042
 MAX_BOTTLE_WIDTH_M = 0.076
+_PUMP_HEIGHT_M = 0.192
+# The same metric neighbourhood used to separate adjacent depth surfaces.
+_CELL_M = 0.0025
+_PITCH_M = 2 * _CELL_M
+_MIN_AREA_M2 = np.pi * (MIN_BOTTLE_WIDTH_M / 2) ** 2
 RGBD_SYNC_TOLERANCE_S = 0.001
 
 
@@ -51,6 +57,56 @@ class PumpInventory:
     loose_yaws: tuple[float, ...] = ()  # nearest square face, radians. Round bodies use zero
     loose_pumps: tuple[XY | None, ...] = ()  # visible crown centers, None for cropped necks
 
+    # Observed height above the support inside the measured tote floor.
+    # A pump hidden by a neighbour is still distinct from an empty pocket.
+    contents: Cloud | None = field(default=None, repr=False, compare=False)
+
+    def added_body(self, previous: "PumpInventory") -> bool:
+        """A bottle-sized new surface inside the rim, allowing one cell of registration shift."""
+        if self.contents is None or previous.contents is None:
+            return False
+        prior = cv2.dilate(previous.contents, np.ones((3, 3), dtype=np.uint8))
+        new = self.contents - prior >= MIN_BOTTLE_WIDTH_M
+        return bool(np.count_nonzero(new) * _PITCH_M**2 >= _MIN_AREA_M2)
+
+    def occupied(self, pockets: tuple[XY, ...]) -> tuple[XY, ...]:
+        """Measure body footprints in disjoint pockets given in the tote's long/short axes."""
+        if self.contents is None:
+            return ()
+        xy = (np.argwhere(self.contents > 0) + 0.5 - np.array(self.contents.shape) / 2) * _PITCH_M
+        result = []
+        box = self.container.to_matrix()
+        axes = _floor_axes(box)
+        for pocket in pockets:
+            within = np.linalg.norm(xy - pocket, axis=1) < MAX_BOTTLE_WIDTH_M / 2
+            if np.count_nonzero(within) * _PITCH_M**2 >= _MIN_AREA_M2:
+                x, y = box[:2, 3] + axes @ xy[within].mean(axis=0)
+                result.append((float(x), float(y)))
+        return tuple(result)
+
+
+def _floor_axes(box: NDArray[np.float64]) -> NDArray[np.float64]:
+    # The long axis is defined modulo pi. Keep its sign across views from
+    # opposite ends of the bench so two depth maps use the same cells.
+    axes = box[:2, :2]
+    return axes if axes[np.argmax(abs(axes[:, 0])), 0] > 0 else -axes
+
+
+def _contents(points: Cloud, box: NDArray[np.float64], floor_m: XY, rim_height: float) -> Cloud:
+    """Rasterize only measured surfaces. Leave unseen cells empty."""
+    half = np.array(floor_m) / 2
+    extent = np.ceil(half / _PITCH_M).astype(int)
+    height = np.zeros(tuple(2 * extent), dtype=np.float32)
+    # Include a bottle lying on its side or standing on the lip, not the
+    # room behind it. Use the same height extent as the loose pump detector.
+    z = points[:, :, 2] - box[2, 3]
+    visible = points[(z > MIN_BOTTLE_WIDTH_M) & (z < rim_height + _PUMP_HEIGHT_M)]
+    local = (visible[:, :2] - box[:2, 3]) @ _floor_axes(box)
+    inside = (np.abs(local) < half).all(axis=1)
+    bins = np.floor(local[inside] / _PITCH_M).astype(int) + extent
+    np.maximum.at(height, tuple(bins.T), visible[inside, 2] - box[2, 3])
+    return height
+
 
 def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
     """Segment distinct pump heads on a metric grid. Counts are never prescribed."""
@@ -61,13 +117,13 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
         & (y > bench.y[0])
         & (y < bench.y[1])
         & (z > bench.height + 0.150)
-        & (z < bench.height + 0.192)
+        & (z < bench.height + _PUMP_HEIGHT_M)
     )
     visible = points[mask]
     if not len(visible):
         return ()
     # Separation in the work plane survives overlapping silhouettes in the image.
-    cell_m = 0.0025
+    cell_m = _CELL_M
     bins = np.floor((visible[:, :2] - visible[:, :2].min(axis=0)) / cell_m).astype(int)
     extent = bins.max(axis=0) + 1
     if extent.max() > 1600:
@@ -162,7 +218,7 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
 
 
 def _cropped_necks(points: Cloud, bench: WorkSurface) -> list[XY]:
-    """Locate a narrow neck continuing above the head camera's field of view."""
+    """Locate a narrow neck crossing any edge of the head camera image."""
     x, y, z = points.transpose(2, 0, 1)
     stems = (
         (x > bench.x[0])
@@ -172,11 +228,12 @@ def _cropped_necks(points: Cloud, bench: WorkSurface) -> list[XY]:
         & (z > bench.height + 0.135)
         & (z < bench.height + 0.158)
     )
-    if not stems[0].any():
+    if not (stems[[0, -1], :].any() or stems[:, [0, -1]].any()):
         return []
     _, labels = cv2.connectedComponents(stems.astype(np.uint8))
     result: list[XY] = []
-    for label in np.unique(labels[0, stems[0]]):
+    edges = np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
+    for label in np.unique(edges[edges > 0]):
         neck = points[labels == label, :2]
         center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(neck))
         if 0.011 < max(sides) < 0.030:
@@ -236,7 +293,7 @@ def _loose_body(pixels: Cloud, top: XY, bench: WorkSurface) -> tuple[XY, float, 
         # For chord c, radius r and sagitta s, c² = 4s(2r - s).
         chord = max(cv2.minAreaRect(wall.astype(np.float32))[1])
         if (
-            0.042 <= 2 * radius <= MAX_BOTTLE_WIDTH_M
+            MIN_BOTTLE_WIDTH_M <= 2 * radius <= MAX_BOTTLE_WIDTH_M
             and np.linalg.norm(offset) <= 0.017
             and chord**2 >= 4 * bin_m * (2 * radius - bin_m)
             and distances.std() <= bin_m / 2
@@ -248,7 +305,7 @@ def _loose_body(pixels: Cloud, top: XY, bench: WorkSurface) -> tuple[XY, float, 
     crown = pixels[np.abs(heights - level) < 0.006]
     center, sides, degrees = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
     if (
-        min(sides) < 0.042
+        min(sides) < MIN_BOTTLE_WIDTH_M
         or max(sides) > MAX_BOTTLE_WIDTH_M
         or max(sides) - min(sides) > 0.009
         or np.linalg.norm(np.subtract(center, top)) > 0.017
@@ -281,7 +338,12 @@ def filter_depth(depth: Image) -> Image:
 
 
 def inventory(
-    tracker: RimTracker, bench: WorkSurface, depth: Image, camera: Transform
+    tracker: RimTracker,
+    bench: WorkSurface,
+    depth: Image,
+    camera: Transform,
+    *,
+    floor_m: XY | None = None,
 ) -> PumpInventory:
     """Observe the rim, support and bottles at the same acquisition time."""
     container, datum = tracker.observe(depth, camera)
@@ -304,7 +366,7 @@ def inventory(
         else:
             raise ValueError("Pump too close to the rim to assign reliably")
     visible_pumps = len(outside)
-    # A distant bottle can have its pump paddle above the top image row.
+    # A paddle can extend out of frame while its neck and body remain visible.
     # A clipped neck only seeds a measured loose-body fit, never a packed count.
     for neck in _cropped_necks(points, bench):
         delta = np.subtract(neck, box[:2, 3]) @ box[:2, :2]
@@ -321,6 +383,7 @@ def inventory(
         tuple(width for _, width, _ in bodies),
         tuple(yaw for _, _, yaw in bodies),
         tuple(top if i < visible_pumps else None for i, top in enumerate(outside)),
+        _contents(points, box, floor_m, tracker.size[2]) if floor_m is not None else None,
     )
 
 

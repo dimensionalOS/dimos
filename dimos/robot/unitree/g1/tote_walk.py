@@ -441,6 +441,9 @@ class ToteWalk(BaseModel):
         )
 
 
+MAX_ARRIVAL_RISE_M = 0.08
+
+
 class OpposingTables(BaseModel):
     """Retreat, pivot through a half turn and approach the opposite worktop.
 
@@ -466,7 +469,7 @@ class OpposingTables(BaseModel):
     stance_width_m: FiniteFloat = Field(default=0.205, ge=0.17, le=0.27)
     hand_sway_fraction: FiniteFloat = Field(default=0.28, ge=0, le=1)
     lift_m: FiniteFloat = Field(default=0.01, ge=-0.03, le=0.08)
-    arrival_rise_m: FiniteFloat = Field(default=0, ge=-0.04, le=0.08)
+    arrival_rise_m: FiniteFloat = Field(default=0, ge=-0.04, le=MAX_ARRIVAL_RISE_M)
     carry_inset_m: FiniteFloat = Field(default=0, ge=0, le=0.09)
     lean_back_rad: FiniteFloat = Field(default=0, ge=0, le=0.15)
 

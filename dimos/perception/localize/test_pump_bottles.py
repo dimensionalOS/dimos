@@ -393,3 +393,34 @@ def test_bumped_bottle_keeps_its_center_and_exposes_a_graspable_face() -> None:
     found = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
     np.testing.assert_allclose(found.loose, [(0.21, 0)], atol=0.002)
     assert np.rad2deg(found.loose_yaws[0]) == pytest.approx(-34, abs=1.5)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_neck_at_side_of_head_image_recovers_visible_body(side: int) -> None:
+    _, depth, camera = observation(0)
+    y, x = np.indices(depth.data.shape)
+    u, v = side * (x - LENS.cx) / LENS.fx, (LENS.cy - y) / LENS.fy
+    depth.data[(abs(u * 0.58 - 0.413) < 0.0285) & (abs(v * 0.58) < 0.0285)] = 0.58
+    depth.data[(u * 0.532 - 0.413) ** 2 + (v * 0.532) ** 2 < 0.013**2] = 0.532
+    seen = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera)
+    np.testing.assert_allclose(seen.loose, [(0.04 + side * 0.413, 0.0)], atol=0.003)
+    assert seen.loose_pumps == (None,)
+
+
+def test_sideways_bottle_adds_a_body_without_a_visible_paddle() -> None:
+    _, depth, camera = observation(0)
+    floor = (0.261, 0.1585)
+    empty = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera, floor_m=floor)
+    y, x = np.indices(depth.data.shape)
+    u, v = (x - LENS.cx) / LENS.fx, (LENS.cy - y) / LENS.fy
+    # A horizontal bottle lies low in the tote. A high background patch
+    # projecting into the other pocket must not contribute to occupancy.
+    depth.data[(abs(u * 0.61 + 0.10) < 0.046) & (abs(v * 0.61) < 0.030)] = 0.61
+    depth.data[(abs(u * 0.23 - 0.020) < 0.030) & (abs(v * 0.23) < 0.030)] = 0.23
+    loaded = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera, floor_m=floor)
+    assert loaded.packed == ()
+    assert loaded.added_body(empty)
+    assert not loaded.added_body(loaded)
+    np.testing.assert_allclose(
+        loaded.occupied(((-0.06, 0.0), (0.06, 0.0))), [(-0.06, 0)], atol=0.004
+    )
