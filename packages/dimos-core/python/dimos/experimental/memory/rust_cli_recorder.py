@@ -128,7 +128,7 @@ class RecorderBinaryConfig(NativeModuleConfig):
 
     executable: str = "result/bin/dimos-transport-recorder"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-transport-recorder"
-    source_dir: str | None = "dimos/experimental/memory/transport_recorder"
+    source_dir: str | None = "packages/dimos-core/crates/dimos-transport-recorder"
 
 
 def check_mcap_recording(run_config: GlobalConfig = global_config) -> None:

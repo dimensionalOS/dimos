@@ -429,7 +429,7 @@ fn lcm_fingerprint(structs: &BTreeMap<String, LcmStruct>, ty: &str) -> u64 {
     ) -> u64 {
         let (name, definition) = structs
             .get_key_value(ty)
-            .unwrap_or_else(|| panic!("dimos/messages does not define {ty}"));
+            .unwrap_or_else(|| panic!("packages/dimos-core/msgs does not define {ty}"));
         if parents.contains(&name.as_str()) {
             return 0;
         }
