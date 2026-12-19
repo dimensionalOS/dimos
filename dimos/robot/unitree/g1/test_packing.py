@@ -31,7 +31,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.orchestration.action_routine import Routine
-from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance
+from dimos.perception.localize.pump_bottles import PumpInventory, RimClearance, SideGrasp
 from dimos.robot.unitree.g1 import packing, packing_control
 from dimos.robot.unitree.g1.body_reference import BodyState
 from dimos.robot.unitree.g1.carry import (
@@ -2163,3 +2163,40 @@ def test_two_handed_tote_approach_recenters_after_one_armed_pick() -> None:
     )
     assert [s.name for s in plan.stages] == ["steady", "align"]
     assert plan.stages[-1].target.positions[2, 1] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(("hand", "y"), [(0, -0.25), (1, 0.25)])
+def test_retry_tracks_sideways_barrel_and_holds_angle_over_tote(hand: int, y: float) -> None:
+    feedback = PackingFeedback(SITE)
+    for t, angle in ((12.0, 0.1), (12.12, np.pi + 0.1)):
+        feedback.count(
+            t,
+            replace(
+                observed(t),
+                learned=True,
+                loose=((-0.41, y),),
+                side_grasps=(SideGrasp(angle, 0.031),),
+            ),
+        )
+    stock = feedback.stock(12.13, "ready")
+    assert stock.hand == hand
+    assert stock.side_grasp is not None
+    assert stock.side_grasp.yaw == pytest.approx(0.1)
+    stages = {
+        s.name: SITE.frame.task(s.target) for s in packing._stages(SITE, POLICY, stock, standing())
+    }
+
+    def pinch(phase: str) -> packing.FloatArray:
+        target = stages[phase]
+        turn = Rotation.from_quat(target.orientations[hand], scalar_first=True)
+        return np.asarray(target.positions[hand] + turn.apply([packing.GRIP_PIVOT_M, 0, 0]))
+
+    np.testing.assert_allclose(pinch("close"), [-0.41, y, SITE.source.height + 0.031], atol=1e-8)
+    np.testing.assert_allclose(pinch("lift")[:2], pinch("close")[:2])
+    np.testing.assert_allclose(pinch("release")[:2], stock.tote[:2], atol=1e-8)
+    np.testing.assert_allclose(
+        stages["close"].orientations[hand], stages["release"].orientations[hand]
+    )
+    assert pinch("close")[2] < pinch("over")[2] < pinch("lift")[2]
+    assert pinch("lift")[2] > pinch("release")[2]
+    assert pinch("release")[2] > stock.tote[2] + SITE.tote_m[2]

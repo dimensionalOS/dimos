@@ -303,6 +303,7 @@ def _miss_trial(
     shaft: float = 0.5,
     closing_effort: float = 0.0,
     reopen: float | None = None,
+    wedge_until: str = "",
     inventory: bool = True,
 ) -> tuple[PackingActions, KeypointPoses, float, list[tuple[int, str]]]:
     inputs = PackingFeedback(SITE, bottle_only=True)
@@ -328,15 +329,22 @@ def _miss_trial(
         if program.phase == "close" and (program.attempt == 1 or second_miss):
             # An empty close can reach the commanded stop under drive effort.
             # The actor then reopens and the effort settles at the wider gap.
-            position, effort = (shaft, closing_effort) if first_tick else (4.5, 0.0)
+            position, effort = (
+                (shaft, closing_effort) if first_tick or reopen == 1.0 else (4.5, 0.0)
+            )
             inputs.hands(
                 now,
                 motor(now, "left", position, effort),
                 motor(now, "right", 5.4, 0),
             )
+        elif wedge_until and (
+            program.phase == "open" or (program.phase == "clear" and wedge_until == "clear")
+        ):
+            inputs.hands(now, motor(now, "left", 5.49, -0.15), motor(now, "right", 5.4, 0))
         else:
             _hands(inputs, now, closed=not program.opening)
         if program.phase == "close" and first_tick and reopen is not None:
+            program.observe_close(0.0)
             program.observe_close(reopen)
         if program.phase == stop_at:
             run.cancel("Operator stopped motion", now)
@@ -476,3 +484,23 @@ def test_full_manifest_uses_two_loose_bottles_independent_of_detection_order() -
     next_pick = inputs.stock(11.13, "ready")
     assert next_pick.hand == 0 and next_pick.loose_count == 1
     assert next_pick.insertion == pytest.approx((-0.44, -0.076, 0.757))
+
+
+def test_policy_reopening_wedged_bottle_retries_from_new_view() -> None:
+    owner, _, _, phases = _miss_trial(retry=True, shaft=4.89, closing_effort=-0.31, reopen=1.0)
+    assert owner.execution and owner.execution.running
+    assert (1, "return") in phases and (2, "lift") in phases
+    assert (1, "lift") not in phases
+
+
+@pytest.mark.parametrize("until", ["open", "clear"])
+def test_wedged_full_aperture_only_permits_vertical_disengagement(until: str) -> None:
+    owner, _, _, phases = _miss_trial(
+        retry=True, shaft=5.3, closing_effort=-0.31, reopen=1.0, wedge_until=until
+    )
+    assert (1, "clear") in phases and (1, "lift") not in phases
+    if until == "clear":
+        assert owner.current and "unloaded" in owner.current.detail
+        assert (1, "withdraw") not in phases
+    else:
+        assert (1, "withdraw") in phases and (2, "lift") in phases

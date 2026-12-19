@@ -342,7 +342,11 @@ class PackingControl(ABC):
         actual = self._world(measured)
         program = self.execution.program
         pickup = program if isinstance(program, PackingProgram) and program.loading else None
+        # The upright crown servo has no sideways target. Those reaches use
+        # the learned barrel pose with measured wrist tracking throughout.
         policy = self.guidance
+        if pickup and pickup.stock and pickup.stock.side_grasp:
+            policy = None
         if (
             pickup is not None
             and policy is not None

@@ -46,6 +46,7 @@ from dimos.perception.localize.pump_bottles import (
     XY,
     PumpInventory,
     RimClearance,
+    SideGrasp,
     blue_rim_clearance,
     filter_depth,
     inventory,
@@ -484,6 +485,7 @@ class Stock:
     row_shift_m: float = 0.0
     paddle_xy_m: XY | None = None
     view: PumpInventory | None = field(default=None, repr=False, compare=False)
+    side_grasp: SideGrasp | None = None
 
     @property
     def hand(self) -> int:
@@ -497,6 +499,8 @@ class Stock:
     @property
     def insertion(self) -> FloatArray:
         """Translate the measured pocket to the working wrist's placement reference."""
+        if self.side_grasp:
+            return self.tote.copy()
         nominal = _CROSS_INSERT if self.hand else _INSERT
         if self.pocket is None:
             return self.in_survey(nominal)
@@ -731,6 +735,11 @@ class PackingFeedback:
                 for s in shafts
             )
         return all(s.captured > after and self._open(s.motor) for s in shafts)
+
+    def wedged_open(self, now: float, hand: int) -> bool:
+        """A tilted object can spread the jaws beyond the commanded aperture."""
+        motors = self._fresh_hands(now)
+        return motors[hand].position[0] >= _DEX.command_open_rad and self._open(motors[1 - hand])
 
     def require_empty(self, now: float) -> None:
         left, right = self._fresh_hands(now)
@@ -1052,11 +1061,18 @@ class PackingFeedback:
         # loose detection. Prefer targets confirmed on the source bench
         # before the step, using only live positions to reach.
         rank = latest[:, 0] + 0.06 * latest[:, 1]
+        previous = np.zeros(len(latest), dtype=bool)
         if learned and self._source_loose:
-            previous = associate_centers(latest, np.asarray(self._source_loose), MIN_BOTTLE_WIDTH_M)
-            target = latest[np.lexsort((rank, previous >= 0))[-1]]
-        else:
-            target = latest[np.argmax(rank)]
+            previous = (
+                associate_centers(latest, np.asarray(self._source_loose), MIN_BOTTLE_WIDTH_M) >= 0
+            )
+        # Upright bottles can be seated in a pocket. A horizontal recovery
+        # spans multiple pockets and belongs above those already seated.
+        sides = view.side_grasps or (None,) * len(latest)
+        upright = np.array([side is None for side in sides])
+        chosen = np.lexsort((rank, previous, upright))[-1]
+        target = latest[chosen]
+        side = sides[chosen]
         matches = [
             (view, int(np.linalg.norm(np.asarray(view.loose) - target, axis=1).argmin()))
             for view in recent
@@ -1068,8 +1084,24 @@ class PackingFeedback:
                 if not view.loose_widths
                 or np.linalg.norm(np.asarray(view.loose[i]) - target) <= view.loose_widths[i] / 2
             ]
+        if side:
+            # Base and barrel observations have different origins. Fuse
+            # only the barrel estimates, including across the angle wrap.
+            grasps = [
+                (v, i, v.side_grasps[i])
+                for v, i in matches
+                if v.side_grasps and v.side_grasps[i] is not None
+            ]
+            matches = [(v, i) for v, i, _ in grasps]
+            axis = [g.yaw for _, _, g in grasps if g is not None]
+            height = [g.height_m for _, _, g in grasps if g is not None]
+            side = SideGrasp(
+                float(np.angle(np.exp(2j * np.asarray(axis)).mean()) / 2), float(np.median(height))
+            )
         xy = np.array([view.loose[i] for view, i in matches])
         bottle = np.array([*np.median(xy, axis=0), center[2]])
+        if side:
+            return replace(stock, bottle=bottle, side_grasp=side)
         # Square faces repeat every quarter turn. Average in that frame
         # so a 45-degree face does not flip the wrist between captures.
         angles = [view.loose_yaws[i] for view, i in matches if view.loose_yaws]
@@ -1327,7 +1359,33 @@ def _stages(
             start.positions[1],
             _rotation(start.orientations[1]),
         )
-    if stock.bottle is not None:
+    if stock.bottle is not None and stock.side_grasp:
+        # Keep the fingers across the barrel through lift and transport.
+        # Turning a loaded wrist sideways at full extension displaces the
+        # grip. Lay the bottle down over the center of the seated load.
+        pose = stock.side_grasp
+        wrist = Rotation.from_euler("ZY", [np.pi + pose.yaw, np.deg2rad(policy.pinch_pitch_deg)])
+        pick = stock.bottle + np.array([0.0, 0.0, pose.height_m])
+        release = stock.tote + np.array([0.0, 0.0, site.tote_m[2] + MAX_BOTTLE_WIDTH_M])
+        high = max(pick[2], release[2]) + site.tote_m[2]
+        spare = torso + np.array([-0.224, -0.245 if stock.hand else 0.245, 0.163])
+        order = [stock.hand, 1 - stock.hand]
+        for key, base, height, duration, opened in (
+            ("over", pick, max(release[2], pick[2] + MAX_BOTTLE_WIDTH_M), 2.4, True),
+            ("lower", pick, pick[2], policy.lower_s, True),
+            ("close", pick, pick[2], 1.95, False),
+            ("lift", pick, high, 2.0, False),
+            ("move", release, high, 2.2, False),
+            ("set", release, release[2], 1.9, False),
+            ("release", release, release[2], 1.5, True),
+            ("clear", release, high, 1.6, True),
+        ):
+            point = np.array([*base[:2], height]) - wrist.apply([GRIP_PIVOT_M, 0, 0])
+            hands = np.array([point, spare])
+            add(key, hands[order], Rotation.concatenate([wrist, ready])[order], duration, opened)
+        parked = torso + np.array([[-0.202, -0.293, 0.159], [-0.202, 0.293, 0.159]])
+        add("retract", parked, Rotation.concatenate([ready, ready]), 2.8, True)
+    elif stock.bottle is not None:
         # Keep the second hand clear. Grasp the square body below the collar.
         spare = torso + np.array([-0.224, -0.245 if stock.hand else 0.245, 0.163])
         wrist = Rotation.from_euler("ZY", [180, policy.bottle_pitch_deg], degrees=True)
@@ -1519,6 +1577,7 @@ class PackingProgram(PoseProgram):
         self.attempt = 1
         self.recovery: PackingRecovery | None = None
         self._empty_close = False
+        self._last_close_command = 1.0
 
     @property
     def wrist_led(self) -> bool:
@@ -1526,6 +1585,7 @@ class PackingProgram(PoseProgram):
             self.policy.wrist_descent_s is not None
             and self.stock is not None
             and self.stock.past_center
+            and self.stock.side_grasp is None
         )
 
     @property
@@ -1658,7 +1718,9 @@ class PackingProgram(PoseProgram):
         self.recovery = None
         self.attempt += 1
         self._empty_close = False
+        self._last_close_command = 1.0
         self._target = self.stages[0].target
+        self._sweep.fill(0)
         self._translation[:] = 0
         self._rotation = Rotation.identity(3)
         self.wrist_correction = WristCorrection()
@@ -1676,7 +1738,11 @@ class PackingProgram(PoseProgram):
         sample = self.feedback.shafts[self.hand]
         assert sample is not None
         shaft = sample.motor.position[0]
-        if shaft <= _BOTTLE_SHAFT_MAX and _DEX.opening_position(opening) > shaft:
+        # Only a reversal can mark a wide miss. The last descent command
+        # is still active until the first closure prediction arrives.
+        reopened = opening == 1.0 and self._last_close_command < opening
+        self._last_close_command = opening
+        if reopened or (shaft <= _BOTTLE_SHAFT_MAX and _DEX.opening_position(opening) > shaft):
             self._empty_close = True
 
     def _grip(self, now: float) -> None:
@@ -1737,7 +1803,9 @@ class PackingProgram(PoseProgram):
             if not self.feedback.held(now, hand=self.hand, bottle=self.loading):
                 if not self._empty_close:
                     raise ValueError("Closing did not produce the expected width and effort")
-                self.feedback.require_empty(now)
+                # During reversal the drive can still exert closing effort.
+                # Recovery opens in place and measures both open jaws before
+                # moving away. Requiring unloaded jaws before opening stalls it.
                 self.recovery = PackingRecovery(self, self.last_pose, empty_at=now)
         elif self.phase in ("release", "tote_release", "retract", "rest"):
             if not self.feedback.held(now, hand=self.hand, bottle=self.loading, released=True):
@@ -1814,7 +1882,14 @@ class PackingProgram(PoseProgram):
             and self.stock is not None
             and self.stock.pocket is not None
         )
-        if vertical_only or self.phase in ("tote_over", "tote_lower"):
+        # A horizontal regrasp is registered at the barrel. Correct the
+        # measured pinch position, including wrist tilt, at contact height.
+        barrel = (
+            self.stock is not None
+            and self.stock.side_grasp is not None
+            and self.phase in ("lower", "set")
+        )
+        if vertical_only or barrel or self.phase in ("tote_over", "tote_lower"):
             # Align the distal tips above the lip, then the grasp centers
             # when seated. Include the displacement due to wrist tilt.
             tool = [_HAND_LENGTH_M if self.phase == "tote_over" else GRIP_PIVOT_M, 0.0, 0.0]
@@ -2187,7 +2262,18 @@ class PackingRecovery(PoseProgram):
             # Allow the same opening and settling time as the pickup's release.
             if self.index < 0 and now - self._opened_at < 1.5 + self.settle_seconds:
                 return None
-            raise ValueError("Both grippers must be open and unloaded before withdrawal")
+            # A failed close can wedge a tilted object across both fully
+            # open fingers. Disengage only along the vertical pickup path.
+            # Both drives must be unloaded before the lateral withdrawal.
+            clearing = self.index < 0 or (
+                self.phase == "clear" and now < self.reference_end + self.settle_seconds
+            )
+            if not (
+                clearing
+                and self._pickup.recovery is self
+                and self.feedback.wedged_open(now, self._pickup.hand)
+            ):
+                raise ValueError("Both grippers must be open and unloaded before withdrawal")
         if self.phase == "return" and now >= self.reference_end + self.settle_seconds:
             target = self.stages[-1].target.positions[:2]
             if np.linalg.norm(observed_wrists.positions - target, axis=1).max() > 0.075:
