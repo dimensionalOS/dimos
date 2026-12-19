@@ -416,7 +416,7 @@ def test_no_start_is_sent_once_the_orchestrator_has_stopped(
     go = Call(1, "Going", "start", "sent", frozenset(), "FakeBase.go_to", {"name": "lobby"})
     halt = Call(2, "Going", "cancel", "sent", frozenset(), "FakeBase.halt", {})
     orchestrator._halt()
-    orchestrator._perform([SendStart(go), SendCancel(halt)])
+    orchestrator._perform([SendStart(go), SendCancel(halt)], orchestrator._generation)
     assert [call.args[0] for call in sent.call.call_args_list] == ["FakeBase/halt"]
 
 
@@ -426,10 +426,22 @@ def test_an_engine_error_cancels_every_activity(
     orchestrator, sent = bound
     assert orchestrator._checked is not None
     mocker.patch.object(engine, "step", side_effect=RuntimeError("broken"))
-    orchestrator._add(StreamItem("FakeBase.status"))
-    orchestrator._run(orchestrator._checked)
+    orchestrator._add(StreamItem("FakeBase.status"), orchestrator._generation)
+    orchestrator._run(orchestrator._checked, orchestrator._generation)
     assert [call.args[0] for call in sent.call.call_args_list] == ["FakeBase/go_to"]
-    assert [call.args[0] for call in sent.call_nowait.call_args_list] == ["FakeBase/halt"]
+    # only the activity this run started is cancelled
+    assert [call.args[0] for call in sent.call_sync.call_args_list] == ["FakeBase/halt"]
+
+
+def test_a_reply_from_an_earlier_run_is_dropped(bound: tuple[Orchestrator, Mock]) -> None:
+    orchestrator, _sent = bound
+    go = Call(1, "Going", "start", "sent", frozenset(), "FakeBase.go_to", {"name": "lobby"})
+    orchestrator._generation = 2
+    orchestrator._returned(go, 1, None)
+    orchestrator._on_message(1, "FakeBase.status", (), object())
+    assert not orchestrator._queue
+    orchestrator._returned(go, 2, None)
+    assert list(orchestrator._queue) == [ReturnItem(go)]
 
 
 ARRIVED = {
@@ -490,7 +502,7 @@ def test_a_state_request_repeats_the_last_state_and_false_asks_nothing(
     orchestrator._on_state_request(Bool(True))
     assert heard == []
     mocker.patch.object(orchestrator, "_next", return_value=None)
-    orchestrator._run(orchestrator._checked)
+    orchestrator._run(orchestrator._checked, orchestrator._generation)
     orchestrator._on_state_request(Bool(False))
     orchestrator._on_state_request(Bool(True))
     assert [(state["seq"], state["handled"]) for state in heard] == [
@@ -523,7 +535,7 @@ def test_the_state_stream_has_each_step_that_changed_more_than_a_stream_value(
         lambda: None,
     ]
     mocker.patch.object(orchestrator, "_next", side_effect=lambda: steps.pop(0)())
-    orchestrator._run(orchestrator._checked)
+    orchestrator._run(orchestrator._checked, orchestrator._generation)
 
     going = Call(1, "Going", "start", "sent", frozenset(), "FakeBase.go_to", {"name": "lobby"})
     assert [state["handled"] for state in heard] == [
@@ -590,7 +602,7 @@ def test_the_state_stream_has_each_fault(
     sent.call.side_effect = lambda name, arguments, returned: returned(RuntimeError("no"))
     if engine_breaks:
         mocker.patch.object(engine, "step", side_effect=RuntimeError("broken"))
-    orchestrator._run(orchestrator._checked)
+    orchestrator._run(orchestrator._checked, orchestrator._generation)
     assert heard[-1]["handled"] == handled
     assert heard[-1]["fault"] == fault
     assert heard[-1]["active"] == []
