@@ -131,9 +131,11 @@ class MujocoEnvironment(Sim):
             elif previous is not None and latest.ts > previous.ts and state.ts > previous.data.ts:
                 since, stamp = rest_start
                 ready = now - since >= dwell and latest.ts - stamp >= dwell
-                # Include the last poll even across a gap. Before exiting, also
-                # recheck the full dwell for spikes recorded out of order.
-                start = min(previous.ts, latest.ts - dwell) if ready else previous.ts
+                start = previous.ts
+                if ready:
+                    # Keep the last poll for gap checks and include late predecessors
+                    # up to one dwell before the cutoff. Any earlier one leaves a full gap.
+                    start = min(start, max(stamp, latest.ts - 2 * dwell))
                 if not self._joint_window_at_rest(joints, start, latest):
                     rest_start = now, latest.ts
                 elif ready:
@@ -175,4 +177,6 @@ class MujocoEnvironment(Sim):
                 continue
             if not self._joints_quiet(sample.data) or set(sample.data.name) != names:
                 return False
-        return True
+        # Only incremental checks may start inside the window. A deciding
+        # check needs a sample at or before the cutoff.
+        return start > cutoff or last_ts <= cutoff

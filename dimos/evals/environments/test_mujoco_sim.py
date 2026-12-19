@@ -367,6 +367,31 @@ def test_joint_rest_checks_the_predecessor_of_a_sparse_window(
     assert _settle_elapsed(monkeypatch, samples, budget_s=5.25) == expected_s
 
 
+@pytest.mark.parametrize(
+    ("arrival_s", "speeds", "expected_s"),
+    [
+        (0.499, (-0.12,), 4.25),
+        (0.501, (-0.12,), 4.25),
+        (0.501, (0.0, -0.12), 4.25),
+        (0.501, (0.0,), 2.5),
+    ],
+)
+def test_joint_rest_checks_the_predecessor_across_polls(
+    monkeypatch: pytest.MonkeyPatch, arrival_s: float, speeds: tuple[float, ...], expected_s: float
+) -> None:
+    # The 0.5 s poll sees 0.496 either way. At 2.5 s, 0.486 is the last stamp before
+    # the 0.494 cutoff. With no more samples, a spike must exhaust the budget.
+    samples = [
+        (0.0, JointState(ts=1000.0, name=["j"], velocity=[0.0])),
+        (0.496, JointState(ts=1000.496, name=["j"], velocity=[0.0])),
+    ]
+    for speed in speeds:
+        samples.append((arrival_s, JointState(ts=1000.486, name=["j"], velocity=[speed])))
+    samples.append((2.494, JointState(ts=1002.494, name=["j"], velocity=[0.0])))
+
+    assert _settle_elapsed(monkeypatch, samples) == expected_s
+
+
 def test_joint_rest_skips_window_when_latest_read_exhausts_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
