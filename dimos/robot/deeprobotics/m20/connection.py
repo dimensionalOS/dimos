@@ -300,9 +300,12 @@ class M20Connection(Module):
         del duration
         if self._refuse_while_charging("move"):
             return False
+        # checked and published under the lock, so nothing lands after stop()'s zero
         with self._lock:
+            if self._stopping.is_set():
+                return False
             ready = self._command_ready
-        self.cmd_vel.publish(twist)
+            self.cmd_vel.publish(twist)
         return ready
 
     @rpc
@@ -736,7 +739,10 @@ class M20Connection(Module):
 
     def _on_requested_cmd_vel(self, twist: Twist) -> None:
         if not self._charge_busy():
-            self.cmd_vel.publish(twist)
+            # checked and published under the lock, so nothing lands after stop()'s zero
+            with self._lock:
+                if not self._stopping.is_set():
+                    self.cmd_vel.publish(twist)
             return
         now = time.monotonic()
         with self._lock:
