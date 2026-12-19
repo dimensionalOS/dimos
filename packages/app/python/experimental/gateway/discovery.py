@@ -510,7 +510,9 @@ def declared(dimos_dir: Path, probe: dict[str, Any]) -> dict[str, list[str]]:
     return found
 
 
-def parse_extras(extras: dict[str, list[str]]) -> dict[str, tuple[list[Requirement], list[str]]]:
+def parse_extras(
+    extras: dict[str, list[str]], environment: dict[str, str] | None = None
+) -> dict[str, tuple[list[Requirement], list[str]]]:
     """Each extra's requirements, and the other extras it includes through `dimos[...]` or `dimos-models[...]`."""
     parsed: dict[str, tuple[list[Requirement], list[str]]] = {}
     for name, texts in extras.items():
@@ -520,11 +522,15 @@ def parse_extras(extras: dict[str, list[str]]) -> dict[str, tuple[list[Requireme
                 requirement = Requirement(text)
             except InvalidRequirement:
                 continue
+            if environment is not None and not applies(
+                requirement, environment, split_extra(name)[1]
+            ):
+                continue
             package = canonicalize_name(requirement.name)
             included = sorted(extra_name(package, extra) for extra in requirement.extras)
             if package == "dimos" or (included and all(extra in extras for extra in included)):
                 includes += included
-            else:
+            if package != "dimos" or not included:
                 requirements.append(requirement)
         parsed[name] = (requirements, includes)
     return parsed
@@ -533,18 +539,7 @@ def parse_extras(extras: dict[str, list[str]]) -> dict[str, tuple[list[Requireme
 def extras_status(dimos_dir: Path, probe: dict[str, Any]) -> list[dict[str, Any]]:
     environment, installed = probe.get("environment", {}), probe.get("packages", {})
     extras = declared(dimos_dir, probe)
-    parsed = {
-        name: (
-            # the marker of a requirement has the extra without its package
-            [
-                required
-                for required in requirements
-                if applies(required, environment, split_extra(name)[1])
-            ],
-            includes,
-        )
-        for name, (requirements, includes) in parse_extras(extras).items()
-    }
+    parsed = parse_extras(extras, environment)
 
     def missing(name: str, seen: frozenset[str] = frozenset()) -> list[str]:
         requirements, includes = parsed.get(name, ([], []))
@@ -693,7 +688,13 @@ def install_commands(dimos_dir: Path, extras: list[str], uv: str) -> list[list[s
         for package, extra in chosen:
             by_package.setdefault(package or APPLICATION, []).append(extra)
         return [
-            [*sync, "--package", package, *(arg for extra in found for arg in ("--extra", extra))]
+            [
+                *sync,
+                "--no-default-groups",
+                "--package",
+                package,
+                *(arg for extra in found for arg in ("--extra", extra)),
+            ]
             for package, found in by_package.items()
         ]
     version = store.checkout_version(dimos_dir)[1]

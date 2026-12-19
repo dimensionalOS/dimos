@@ -197,8 +197,11 @@ class Live:
         self._peeking_lock = threading.Lock()
 
     def app(self) -> Any:
-        run = self._run_id()
+        return self._connection()[0]
+
+    def _connection(self) -> tuple[Any, dict[str, list[Any]]]:
         with self._lock:
+            run = self._run_id()
             if self._app is not None and run != self._connected_to:
                 self._app.stop()
                 self._app = None
@@ -211,33 +214,38 @@ class Live:
                 except (RuntimeError, TimeoutError):
                     raise NothingRunningError() from None
                 self._connected_to = run
-            return self._app
+            return self._app, self._signatures
 
-    def rpcs(self, instance: Any) -> list[Any]:
+    def _rpcs(self, instance: Any, app: Any, cache: dict[str, list[Any]]) -> list[Any]:
         """The instance's RPCs with their parameters. `list_modules` reads them from the class, and has only the names
         of a class this environment can't import (a module of a package the gateway runs without): the instance
         describes those itself."""
         name = instance.instance_name
-        if name not in self._signatures:
-            if "get_rpc_signatures" not in {rpc.name for rpc in instance.rpcs}:
-                return list(instance.rpcs)  # its dimos is older than that RPC
-            try:
-                module, _ = instance.qualified_path.rsplit(".", 1)
-                importlib.import_module(module)
-                return list(instance.rpcs)
-            except ImportError:
-                pass
-            try:
-                self._signatures[name] = self.app().get_module(name).get_rpc_signatures()
-            except TimeoutError:
-                return list(instance.rpcs)
-        return self._signatures[name]
+        with self._lock:
+            if name in cache:
+                return cache[name]
+        if "get_rpc_signatures" not in {rpc.name for rpc in instance.rpcs}:
+            return list(instance.rpcs)  # its dimos is older than that RPC
+        try:
+            module, _ = instance.qualified_path.rsplit(".", 1)
+            importlib.import_module(module)
+            return list(instance.rpcs)
+        except ImportError:
+            pass
+        try:
+            signatures: list[Any] = app.get_module(name).get_rpc_signatures()
+        except TimeoutError:
+            return list(instance.rpcs)
+        with self._lock:
+            if cache is self._signatures:
+                cache[name] = signatures
+        return signatures
 
     def modules(self, scanned: dict[str, Any] | None) -> list[dict[str, Any]]:
         """Each instance with its RPCs (doc, params and skill flag as the last scan found them, else params from the instance itself) and streams."""
         from experimental.gateway.introspect import base_rpcs, choices
 
-        app = self.app()
+        app, cache = self._connection()
         by_class = {
             module["class"]: module for module in (scanned or {}).get("modules", {}).values()
         }
@@ -274,7 +282,7 @@ class Live:
                     "module": module_id,
                     "doc": known.get(rpc.name, {}).get("doc") or rpc.documentation or "",
                 }
-                for rpc in sorted(self.rpcs(instance), key=lambda rpc: rpc.name)
+                for rpc in sorted(self._rpcs(instance, app, cache), key=lambda rpc: rpc.name)
                 if rpc.name in known or rpc.name not in base_rpcs()
             ]
             found.append(
@@ -452,13 +460,15 @@ class Live:
         """Restart that one instance (a namespaced robot's, not every copy of its class), with `config` (field ->
         value) merged over its config first, so a changed setting takes effect."""
         self.module(None, module_id)
-        self._signatures = {}  # a reloaded source can change them
         try:
             self.app().restart_instance(
                 module_id.replace(":", "/"), reload_source=reload_source, config=config
             )
         except Exception as error:
             return {"ok": False, "error": f"{type(error).__name__}: {error}"}
+        finally:
+            with self._lock:
+                self._signatures = {}
         return {"ok": True, "error": None}
 
     def unload(self, module_id: str) -> dict[str, Any]:
@@ -468,6 +478,9 @@ class Live:
             self.app().unload_instance(module_id.replace(":", "/"))
         except Exception as error:
             return {"ok": False, "error": f"{type(error).__name__}: {error}"}
+        finally:
+            with self._lock:
+                self._signatures = {}
         return {"ok": True, "error": None}
 
     def peek(

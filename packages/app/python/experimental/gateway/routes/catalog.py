@@ -40,7 +40,7 @@ async def listed(state: State) -> list[dict[str, Any]]:
     # and this process has only the packages of the gateway
     if state.listed is None:
         try:
-            await state.list_blueprints()
+            return await state.list_blueprints()
         except introspect.IntrospectError as error:
             # no earlier listing to answer with: an empty one would say the checkout has no blueprints
             raise ApiError(500, str(error))
