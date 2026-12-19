@@ -200,6 +200,62 @@ def test_single_timestamp_stream_is_republished_and_not_the_anchor(tmp_path: Pat
     assert got["odom"] == 1  # arrived within the 5 s deadline, not 39 s later
 
 
+@pytest.mark.parametrize("eager_blobs", [False, True])
+def test_windowed_timestamp_tie_replays_each_frame_without_static_timer(
+    tmp_path: Path, mocker: MockerFixture, eager_blobs: bool
+) -> None:
+    import sqlite3
+
+    path = tmp_path / "memory.db"
+    with SqliteStore(path=str(path)) as store:
+        info = store.stream("camera_info", PoseStamped, eager_blobs=eager_blobs)
+        for _ in range(2):
+            info.append(PoseStamped(ts=10.6, frame_id="cam"), ts=10.6)
+        odom = store.stream("odom", PoseStamped, eager_blobs=eager_blobs)
+        for frame_id, ts in (("before", 10.0), ("first", 10.6), ("second", 10.6), ("after", 10.8)):
+            odom.append(PoseStamped(ts=ts, frame_id=frame_id), ts=ts)
+    with sqlite3.connect(path) as conn:
+        conn.execute('UPDATE "odom_blob" SET data = ? WHERE id IN (1, 4)', (b"corrupt",))
+    with SqliteStore(path=str(path), read_only=True) as check:
+        odom = check.stream("odom")
+        assert odom.first_ts() == 10.0
+        assert odom.time_bounds() == (10.0, 10.8)
+        assert odom.has_timestamp_outside(10.6)
+        windowed = RecordingWindow.from_store(check, 0.6, 0.01).apply(odom)
+        assert windowed.first_ts() == 10.6
+        assert windowed.time_bounds() == (10.6, 10.6)
+        assert not windowed.has_timestamp_outside(10.6)
+        assert windowed.filter(
+            lambda observation: observation.data.frame_id == "second"
+        ).time_bounds() == (10.6, 10.6)
+        assert (
+            windowed.filter(
+                lambda observation: observation.data.frame_id == "missing"
+            ).time_bounds()
+            is None
+        )
+    scheduler = TestScheduler()
+    mocker.patch(
+        "dimos.memory.replay_module.interval",
+        side_effect=lambda period: interval(period, scheduler=scheduler),
+    )
+    module = replay_module(str(path))(dataset=str(path), seek=0.6, duration=0.01)
+    received: dict[str, list[str]] = {"camera_info": [], "odom": []}
+    module.outputs["camera_info"].subscribe(
+        lambda message: received["camera_info"].append(message.frame_id)
+    )
+    module.outputs["odom"].subscribe(lambda message: received["odom"].append(message.frame_id))
+    try:
+        module.start()
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+        assert received == {"camera_info": [], "odom": ["first", "second"]}
+        scheduler.advance_by(2.25)
+        assert received == {"camera_info": ["cam", "cam"], "odom": ["first", "second"]}
+    finally:
+        module.stop()
+
+
 def test_slow_decode_delays_later_frames_but_drops_none(
     recording: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -351,3 +407,40 @@ def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
         ),
         mocker.call("Replay finished", source=recording),
     ]
+
+
+@pytest.mark.parametrize(("seek", "duration", "loop"), [(None, 0.0, False), (0.5, 0.0, True)])
+def test_zero_duration_finishes_without_reading_streams(
+    recording: str,
+    mocker: MockerFixture,
+    seek: float | None,
+    duration: float,
+    loop: bool,
+) -> None:
+    from dimos.memory import replay_module as rm
+    from dimos.memory.observationstore.sqlite import SqliteObservationStore
+    from dimos.memory.store.base import Store
+
+    cls = replay_module(recording)
+    stream_spy = mocker.spy(Store, "stream")
+    bounds_spy = mocker.spy(rm, "_time_bounds")
+    query_spy = mocker.spy(SqliteObservationStore, "query")
+
+    module = cls(dataset=recording, seek=seek, duration=duration, loop=loop)
+    received: list[Any] = []
+    for port in module.outputs.values():
+        port.subscribe(received.append)
+    try:
+        module.start()
+        assert module._store is not None
+        assert not module.replay_done.is_set()
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+    finally:
+        module.stop()
+
+    assert module._store is None
+    assert received == []
+    assert stream_spy.call_count == 0
+    assert bounds_spy.call_count == 0
+    assert query_spy.call_count == 0

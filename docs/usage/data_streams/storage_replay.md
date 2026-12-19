@@ -116,11 +116,13 @@ replay.stream(speed=2.0).pipe(ops.do_action(process)).run()
 replay.stream(speed=0.5).pipe(ops.do_action(process)).run()
 ```
 
-`.run()` raises `SequenceContainsNoElementsError` if the replay has no frames, and never returns with `stream(loop=True)`. For background playback, see [Observable Stream](#observable-stream) below.
+`.run()` raises `SequenceContainsNoElementsError` if the replay has no frames, and keeps playing a nonempty selection with `stream(loop=True)`. For background playback, see [Observable Stream](#observable-stream) below.
 
 `LegacyPickleStore` also has `iterate_realtime(speed=...)`, which blocks between frames.
 
 ### Seeking and Slicing
+
+A replay window includes its start and excludes its end, so windows that share a floating-point boundary play a sample on that boundary once.
 
 ```python skip
 # Start 10 seconds into the recording

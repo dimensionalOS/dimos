@@ -463,6 +463,56 @@ class SqliteObservationStore(ObservationStore[T]):
             n = min(n, q.limit_val)
         return n
 
+    def _compile_metadata_where(
+        self, query: StreamQuery | None, op: str
+    ) -> tuple[str, list[Any]] | None:
+        if query is None:
+            return ("", [])
+        if query.search_vec is not None:
+            raise NotImplementedError(f"{op} with search_vec must go through Backend")
+        where, params, python_filters = _compile_where(query, self._name)
+        if python_filters:
+            raise NotImplementedError(f"{op} with Python filters must go through Backend")
+        if query.limit_val is not None or query.offset_val:
+            return None
+        return (where, params)
+
+    def first_ts(self, query: StreamQuery | None = None) -> float | None:
+        compiled = self._compile_metadata_where(query, "first_ts")
+        if compiled is None:
+            return super().first_ts(query)
+        where, params = compiled
+        with self._lock:
+            row = self._conn.execute(
+                f'SELECT MIN(ts) FROM "{self._name}"' + where, params
+            ).fetchone()
+        return None if row is None or row[0] is None else float(row[0])
+
+    def time_bounds(self, query: StreamQuery) -> tuple[float, float] | None:
+        compiled = self._compile_metadata_where(query, "time_bounds")
+        if compiled is None:
+            return super().time_bounds(query)
+        where, params = compiled
+        sql = f'SELECT MIN(ts), MAX(ts) FROM "{self._name}"' + where
+        with self._lock:
+            row = self._conn.execute(sql, params).fetchone()
+        if row is None or row[0] is None:
+            return None
+        return (float(row[0]), float(row[1]))
+
+    def has_timestamp_outside(self, ts: float, query: StreamQuery | None = None) -> bool:
+        compiled = self._compile_metadata_where(query, "has_timestamp_outside")
+        if compiled is None:
+            return super().has_timestamp_outside(ts, query)
+        where, params = compiled
+        clause = f"{where} AND ts != ?" if where else " WHERE ts != ?"
+        with self._lock:
+            row = self._conn.execute(
+                f'SELECT EXISTS(SELECT 1 FROM "{self._name}"{clause} LIMIT 1)',
+                (*params, ts),
+            ).fetchone()
+        return bool(row and row[0])
+
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[T]]:
         if not ids:
             return []

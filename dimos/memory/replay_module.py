@@ -30,7 +30,7 @@ from pathlib import Path
 import sys
 from threading import Condition, Event, Lock, Thread, current_thread
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import Field
 from reactivex import interval
@@ -178,17 +178,34 @@ class ReplayModule(Module):
         missing = sorted(n for n, source in sources.items() if source not in available)
         if missing:
             logger.warning("Recording has no stream for these ports", path=str(path), ports=missing)
+        full: dict[str, Stream[Any]] = (
+            {}
+            if window.is_empty
+            else {
+                name: store.stream(source)
+                for name, source in sources.items()
+                if source in available
+            }
+        )
         rows: dict[str, Stream[Any]] = {
-            n: window.apply(store.stream(source)).order_by("ts")
-            for n, source in sources.items()
-            if source in available
+            name: window.apply(stream).order_by("ts") for name, stream in full.items()
         }
-        bounds = {n: (r.first().ts, r.last().ts) for n, r in rows.items() if r.count()}
+        bounds = {
+            name: span
+            for name, stream in rows.items()
+            if (span := _time_bounds(stream)) is not None
+        }
         # A stream whose rows all carry one timestamp (camera_info recorded from a
         # constant stamped at import, often long before the run) is republished at
         # 1 Hz instead of replayed, and does not start the timeline: otherwise the
         # replay would spend that lead time emitting nothing.
-        static = {n for n, (first, last) in bounds.items() if first == last and rows[n].count() > 1}
+        static = {
+            name
+            for name, (first, last) in bounds.items()
+            if first == last
+            and rows[name].count() > 1
+            and (window == RecordingWindow() or not full[name].has_timestamp_outside(first))
+        }
         self._static = [(self.outputs[n], rows[n].first().data) for n in static]
         self._rows = {n: r for n, r in rows.items() if n not in static}
         timed = [bounds[n] for n in self._rows if n in bounds]
@@ -396,6 +413,12 @@ def recording_path(dataset: str) -> Path:
     if not recordings:
         raise FileNotFoundError(f"No .db or .mcap recordings in {path}")
     return max(recordings, key=lambda p: p.stat().st_mtime)
+
+
+def _time_bounds(rows: Any) -> tuple[float, float] | None:
+    if hasattr(rows, "time_bounds"):
+        return cast("tuple[float, float] | None", rows.time_bounds())
+    return (rows.first().ts, rows.last().ts) if rows.count() else None
 
 
 def _republish(port: Out[Any], msg: Any, _tick: int) -> None:

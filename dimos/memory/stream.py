@@ -29,6 +29,11 @@ else:
 from dimos.core.resource import CompositeResource
 from dimos.memory.backend import Backend
 from dimos.memory.buffer import BackpressureBuffer, KeepLast
+from dimos.memory.observationstore.base import (
+    iter_first_ts,
+    iter_has_timestamp_outside,
+    iter_time_bounds,
+)
 from dimos.memory.transform import FnIterTransformer, FnTransformer, Transformer
 from dimos.memory.type.filter import (
     AfterFilter,
@@ -540,6 +545,32 @@ class Stream(CompositeResource, Generic[T, O]):
         first = self.first()
         last = self.last()
         return (first.ts, last.ts)
+
+    def first_ts(self) -> float | None:
+        """Earliest timestamp in this stream, using metadata alone when possible."""
+        if isinstance(self._source, Backend):
+            return self._source.first_ts(self._query)
+        if self.is_live():
+            raise TypeError(".first_ts() on a live transform stream would block forever.")
+        return iter_first_ts(iter(self))
+
+    def time_bounds(self) -> tuple[float, float] | None:
+        """(min_ts, max_ts) for observations in this stream, using metadata alone when possible."""
+        if isinstance(self._source, Backend):
+            return self._source.time_bounds(self._query)
+        if self.is_live():
+            raise TypeError(".time_bounds() on a live transform stream would block forever.")
+        return iter_time_bounds(iter(self))
+
+    def has_timestamp_outside(self, ts: float) -> bool:
+        """True if any observation in this stream carries a timestamp other than *ts*."""
+        if isinstance(self._source, Backend):
+            return self._source.has_timestamp_outside(ts, self._query)
+        if self.is_live():
+            raise TypeError(
+                ".has_timestamp_outside() on a live transform stream would block forever."
+            )
+        return iter_has_timestamp_outside(iter(self), ts)
 
     def size_bytes(self) -> int | None:
         """Total stored payload bytes, or None if unknown or the query narrows the stream."""
