@@ -167,11 +167,11 @@ def format_line(raw: str, *, json_output: bool = False) -> str:
 
 def read_log(path: Path, count: int | None = 50) -> list[str]:
     """Read last *count* lines from a log file (``None`` = all)."""
-    with open(path, opener=open_log_fd) as f:
+    with open(path, opener=open_log_fd) as log_file:
         if count is None:
-            return f.read().splitlines(keepends=True)
+            return log_file.read().splitlines(keepends=True)
         # Only keep the tail — avoids loading the full file into a list.
-        return list(deque(f, maxlen=count))
+        return list(deque(log_file, maxlen=count))
 
 
 def follow_log(
@@ -182,9 +182,9 @@ def follow_log(
     *stop* is an optional callable; when it returns ``True`` the
     generator exits cleanly.
     """
-    with open(path, opener=open_log_fd) as f:
+    with open(path, opener=open_log_fd) as log_file:
         history: deque[str] = deque(maxlen=count)
-        for line in f:
+        for line in log_file:
             if stop is not None and stop():
                 return
             history.append(line)
@@ -193,7 +193,7 @@ def follow_log(
                 return
             yield line
         while stop is None or not stop():
-            line = f.readline()
+            line = log_file.readline()
             if line:
                 yield line
             else:

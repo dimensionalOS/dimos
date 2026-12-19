@@ -86,7 +86,11 @@ def _run_logs(dimos_dir: Path, registered: Iterable[RunEntry]) -> Iterator[tuple
         try:
             file = safe_log_file(run.log_dir, strict=True)
         except FileNotFoundError:
-            continue  # folder moved or deleted: discovery below may still find the run
+            from dimos.core.run_registry import is_pid_alive
+
+            if is_pid_alive(run.pid):
+                registered_ids.add(run.run_id)
+            continue  # stale moved folder may still be found below; live runs wait for their log
         registered_ids.add(run.run_id)
         if file is not None:
             yield run.run_id, file

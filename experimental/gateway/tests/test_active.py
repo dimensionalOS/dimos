@@ -982,6 +982,31 @@ def test_history_lists_run_with_missing_registered_folder(client: TestClient, ho
     assert [record["event"] for record in log_response.json()["records"]] == ["moved_ok"]
 
 
+def test_live_run_without_log_does_not_fall_back_to_saved_copy(
+    client: TestClient, home: Path
+) -> None:
+    run_id = "20260101-124000-live"
+    shadow_dir = home / "logs" / run_id
+    shadow_dir.mkdir(parents=True)
+    (shadow_dir / "main.jsonl").write_text('{"event": "shadow"}\n')
+    custom_dir = home / "custom-live"
+    custom_dir.mkdir()
+    RunEntry(run_id, os.getpid(), "live", "2026-01-01T12:40:00Z", str(custom_dir)).save()
+
+    assert client.get("/history").json()["runs"] == []
+    assert client.get("/active/log").status_code == 404
+    assert client.get(f"/history/{run_id}/logs").status_code == 404
+
+    (custom_dir / "main.jsonl").write_text('{"event": "live_ok"}\n')
+    active_response = client.get("/active/log")
+    history_log_response = client.get(f"/history/{run_id}/logs")
+    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_id]
+    assert active_response.status_code == 200
+    assert [record["event"] for record in active_response.json()["records"]] == ["live_ok"]
+    assert history_log_response.status_code == 200
+    assert [record["event"] for record in history_log_response.json()["records"]] == ["live_ok"]
+
+
 @pytest.mark.parametrize("swap", ["folder", "file"])
 def test_logs_reject_swapped_symlink(home: Path, swap: str) -> None:
     run_id = "20260101-180000-swap"
