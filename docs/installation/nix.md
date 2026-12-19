@@ -27,7 +27,7 @@ nix develop
 dimos --help
 ```
 
-The shell has every extra on CPU, plus the `tests` and `lint` groups. Other Nix shells: `nix develop .#core` (dimos with no extras) and `nix develop .#sim` (MuJoCo simulation).
+The shell has the application on CPU, plus the `tests` and `lint` groups. Other Nix shells: `nix develop .#core` (`dimos-core` alone) and `nix develop .#sim` (the Go2 with its MuJoCo simulation).
 
 For a library environment, download the shell definition instead of cloning. The shell provides the Python version named in `.python-version`.
 
