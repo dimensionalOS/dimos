@@ -28,7 +28,6 @@ from scipy.optimize import minimize
 from scipy.special import expit
 import torch
 from torch import Tensor, nn
-import torch.nn.functional as functional
 from train_scene import inside_tote
 
 from dimos.perception.localize.scene_centers import SceneCenters, surface_image
@@ -48,19 +47,11 @@ class SceneHead(nn.Module):
     @staticmethod
     def pool(logits: Tensor) -> Tensor:
         prob = logits.softmax(1)[:, 1:]
-        # Select maxima before softmax so rounding near tied probabilities
-        # cannot change which cells vote between Torch and ONNX Runtime.
-        margin = logits[:, 1:] - logits[:, :1]
-        peaks = prob * (margin == functional.max_pool2d(margin, 5, 1, 2))
-        return torch.cat(
-            [
-                prob.amax((2, 3)),
-                prob.square().sum((2, 3)),
-                peaks.square().sum((2, 3)),
-                peaks.pow(4).sum((2, 3)),
-            ],
-            1,
-        )
+        # Occlusions can merge neighboring detections. Summarize confidence
+        # and total evidence directly, without estimating a number of peaks.
+        peak = prob.amax((2, 3))
+        mass = prob.square().sum((2, 3)).log1p()
+        return torch.cat([peak, mass, peak * (1 - peak)], dim=1)
 
     def forward(self, logits: Tensor) -> Tensor:
         return self.pool(logits) @ self.weights + self.bias

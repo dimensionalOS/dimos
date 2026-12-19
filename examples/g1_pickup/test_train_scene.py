@@ -93,7 +93,7 @@ def test_scene_score_shares_the_detector_forward_pass(tmp_path: Path) -> None:
         base = tmp_path / "objects.onnx"
         combined = tmp_path / "scene.onnx"
         export(CenterNet(2, 5), base)
-        head = SceneHead(torch.arange(8, dtype=torch.float32), torch.tensor(-1.0))
+        head = SceneHead(torch.arange(6, dtype=torch.float32), torch.tensor(-1.0))
         attach(base, head, combined)
         model = SceneCenters(combined)
         zeros = np.zeros(3, np.float32)
