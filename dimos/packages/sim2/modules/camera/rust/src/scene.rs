@@ -74,6 +74,9 @@ pub struct Lamp {
     pub axis: Vec3,
     pub intensity: Vec3,
     pub omni: bool,
+    /// UsdLux shaping: the cosine of the cone's half-angle (-1: no cone), and the share of it that fades (softness).
+    pub cone: f32,
+    pub softness: f32,
 }
 
 /// A dome (DomeLight): radiance `radiance` from every way, times its latlong texture's along the way when it has one.
@@ -92,6 +95,8 @@ pub struct Scene {
     pub lamps: Vec<Lamp>,
     /// The tone curve the stage's RenderSettings name (look.py's stage_tone_map), None when it names none.
     pub tone_map: Option<String>,
+    /// Whether the stage's RenderSettings say its lamps light it (`dimos:look:sceneLamps`), None when they say nothing.
+    pub scene_lamps: Option<bool>,
     /// The world's bounds over every drawn part, at rest.
     pub bounds: (Vec3, Vec3),
 }
@@ -759,6 +764,12 @@ pub fn load(
                             axis: placed.transform_vector3(DVec3::NEG_Z).normalize().as_vec3(),
                             intensity: light * shown * diffuse,
                             omni: kind == "SphereLight",
+                            cone: number(&prim, "inputs:shaping:cone:angle")
+                                .filter(|a| *a < 90.0)
+                                .map_or(-1.0, |a| (a as f32).to_radians().cos()),
+                            softness: number(&prim, "inputs:shaping:cone:softness")
+                                .unwrap_or(0.0)
+                                .clamp(0.0, 1.0) as f32,
                         });
                     }
                     _ => {
@@ -870,8 +881,12 @@ pub fn load(
             });
         }
     }
-    let (tone_map, exposure) =
-        settings.map_or((None, 1.0), |s| (tone_map(&s), exposure_scale(&stage, &s)));
+    let (tone_map, exposure) = settings
+        .as_ref()
+        .map_or((None, 1.0), |s| (tone_map(s), exposure_scale(&stage, s)));
+    let scene_lamps = settings
+        .as_ref()
+        .and_then(|s| flag(s, "dimos:look:sceneLamps"));
     // The camera's exposure scales every light it sees (lights.py's _camera_exposure_scale).
     if let Some(sun) = &mut sun {
         sun.irradiance *= exposure;
@@ -898,6 +913,7 @@ pub fn load(
         dome,
         lamps,
         tone_map,
+        scene_lamps,
         bounds: (low, high),
     })
 }

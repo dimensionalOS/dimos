@@ -67,7 +67,8 @@ pub struct Look {
     pub headlight: Headlight,
     pub near: f32,
     pub sun_strength: f32,
-    pub scene_lamps: bool,
+    /// None: as the stage's RenderSettings say (`dimos:look:sceneLamps`), else off.
+    pub scene_lamps: Option<bool>,
 }
 
 /// What every camera twin is configured with.
@@ -253,7 +254,7 @@ pub fn renderer(
         samples: look.samples,
         tone_map,
         headlight,
-        lamps: look.scene_lamps,
+        lamps: look.scene_lamps.or(scene.scene_lamps).unwrap_or(false),
         mujoco: camera.mujoco.clone(),
     };
     Renderer::new(scene, moving, hidden, &agx, options)

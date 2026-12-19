@@ -72,7 +72,9 @@ struct FrameUniform {
 struct LampUniform {
     /// Position, and 1 when it shines every way.
     position: [f32; 4],
+    /// The way it faces, and its cone's cosine (-1: none).
     axis: [f32; 4],
+    /// Intensity, and its cone's softness.
     intensity: [f32; 4],
 }
 
@@ -162,7 +164,13 @@ fn shade(v: VOut, front: bool) -> vec4<f32> {
         let to_lamp = lamp.position.xyz - v.world;
         let d2 = max(dot(to_lamp, to_lamp), 1e-6);
         let l = to_lamp * inverseSqrt(d2);
-        let facing = select(max(dot(lamp.axis.xyz, -l), 0.0), 1.0, lamp.position.w > 0.5);
+        let off_axis = dot(lamp.axis.xyz, -l);
+        var facing = select(max(off_axis, 0.0), 1.0, lamp.position.w > 0.5);
+        // UsdLux shaping: nothing outside the cone, its outer `softness` share fading in.
+        if (lamp.axis.w > -1.0) {
+            let edge = lamp.axis.w;
+            facing *= smoothstep(edge, mix(edge, 1.0, lamp.intensity.w) + 1e-4, off_axis);
+        }
         light += lamp.intensity.rgb * facing / d2 * phong(n, l, view, base);
     }
     return vec4<f32>(light, mat.params.y);
@@ -587,8 +595,8 @@ impl Renderer {
                         l.position.z,
                         if l.omni { 1.0 } else { 0.0 },
                     ],
-                    axis: [l.axis.x, l.axis.y, l.axis.z, 0.0],
-                    intensity: [l.intensity.x, l.intensity.y, l.intensity.z, 0.0],
+                    axis: [l.axis.x, l.axis.y, l.axis.z, l.cone],
+                    intensity: [l.intensity.x, l.intensity.y, l.intensity.z, l.softness],
                 })
                 .collect()
         } else {

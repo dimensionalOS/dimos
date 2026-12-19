@@ -50,8 +50,8 @@ class CameraLook(BaseModel):
     near: float = 0.01
     # A sun (DistantLight) shines this many times its USD irradiance, as Blender 5.1 renders one (measured); another renderer to match may need another.
     sun_strength: float = 4.0
-    # The stage's lamps (RectLight, DiskLight, SphereLight) light it too, unshadowed; off, its sun and dome alone light it.
-    scene_lamps: bool = False
+    # The stage's lamps (Rect/Disk/SphereLight, cone shaped) light it too, unshadowed; None: as its RenderSettings say.
+    scene_lamps: bool | None = None
 
 
 class NativeCameraConfig(NativeModuleConfig, SimSensorConfig):
