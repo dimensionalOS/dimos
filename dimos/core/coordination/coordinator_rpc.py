@@ -23,7 +23,9 @@ from filelock import FileLock
 
 from dimos.constants import RUNTIME_DIR
 from dimos.core.global_config import global_config
+from dimos.core.run_registry import adopt_workspace_pinned_domain
 from dimos.core.transport_factory import rpc_backend
+from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -100,6 +102,7 @@ class CoordinatorRPC:
         ``before_retry`` runs after every unanswered ping; raising from it gives
         up early, e.g. once the process meant to serve the Coordinator has exited.
         """
+        adopt_workspace_pinned_domain(global_config)
         selected_name = name or cls.NAME
         rpc = rpc_backend()()
         rpc.start()
@@ -110,8 +113,10 @@ class CoordinatorRPC:
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    domain = rpc.domain if isinstance(rpc, ZenohRPC) else global_config.domain_id
+                    domain_suffix = f" (domain {domain!r})" if domain else ""
                     raise TimeoutError(
-                        f"Coordinator did not respond within {timeout} seconds"
+                        f"Coordinator did not respond within {timeout} seconds{domain_suffix}"
                     ) from last_timeout
                 try:
                     client.call(
@@ -162,9 +167,11 @@ class CoordinatorRPC:
         ]
         try:
             if answered.wait(0.5):
+                domain = rpc.domain if isinstance(rpc, ZenohRPC) else global_config.domain_id
+                domain_suffix = f" (domain {domain!r})" if domain else ""
                 raise CoordinatorAlreadyRunningError(
                     f"another {name} service is already running on the "
-                    f"{global_config.transport} bus. Run `dimos stop` first."
+                    f"{global_config.transport} bus{domain_suffix}. Run `dimos stop` first."
                 )
         finally:
             for cancel in cancels:

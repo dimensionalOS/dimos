@@ -27,7 +27,7 @@ arm.move_joints(q, speed_scale=0.5)
 
 Expected result: the mock arm reaches the target in both planning modes, and `move_joints` turns the first joint in Viser.
 
-For an offline xArm6 check, run `uv run dimos run xarm6-planner-coordinator --choice arm=mock`.
+For an offline xArm6 check, run `uv run dimos run xarm6-planner-coordinator --choice arm=mock --visualization.backend viser`.
 
 ## 3.2 Arms on mock hardware
 
@@ -38,7 +38,6 @@ uv run dimos run keyboard-teleop-xarm7 --choice arm=mock
 ```
 
 * Keyboard teleop: in the "Keyboard Teleop" window hold W and the arm moves in +X in Viser. Press [ and ] to open and close the gripper.
-* Planner: drag the target gizmo in Viser, click Plan, then Execute.
 * Repeat the jog and gripper checks with `keyboard-teleop-xarm6 --choice arm=mock`. With `keyboard-teleop-lite6 --choice arm=mock`, repeat the jog check only. The Lite6 keyboard has no gripper task.
 * `keyboard-teleop-piper` has no mock; run it in MuJoCo as `uv run dimos --simulation run keyboard-teleop-piper` and repeat the keyboard check.
 * The OpenYAM and OpenArm blueprints are mocks only under `--simulation`. Run them as `uv run dimos --simulation run <blueprint>`. Do the keyboard check with `keyboard-teleop-openyam` and `keyboard-teleop-openyam-planner`, and the planner check with `openyam-planner-coordinator`, `dual-openyam-planner-coordinator` and `openarm-planner-coordinator`. Add `--visualization.backend viser` to `keyboard-teleop-openyam-planner` and the three planner blueprints. The OpenArm arms start stretched straight down, so drag the target up.

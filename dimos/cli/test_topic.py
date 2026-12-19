@@ -12,9 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.actionlib_msgs import GoalID, GoalStatus
-from dimos_lcm.foxglove_msgs import Grid
-from dimos_lcm.std_msgs import Float32MultiArray, Time
+from pathlib import Path
+
 import pytest
 from pytest_mock import MockerFixture
 import typer
@@ -27,15 +26,23 @@ from dimos.cli.topic import (
     topic_echo,
     topic_send,
 )
+from dimos.core.domain_id import default_domain_id, lcm_url_for_domain
 from dimos.core.global_config import global_config
+from dimos.core.transport import ZenohTransport
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.foxglove_msgs.Grid import Grid
+from dimos.msgs.raw.std_msgs.Float32MultiArray import Float32MultiArray
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.testing.collector import CallbackCollector
+from dimos.utils.testing.domain_process import run_domain_probe
 
 
 def test_decode_typed_lcm_message_resolves_message_submodule() -> None:
@@ -127,6 +134,38 @@ def test_topic_send_delivers(topic_form: str) -> None:
     assert collector.results[0][0] == Twist(Vector3(0.5, 0, 0), Vector3(0, 0, 0))
 
 
+def test_topic_send_fails_without_zenoh_subscriber(
+    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    monkeypatch.setattr(global_config, "zenoh_multicast", False)
+    monkeypatch.setattr(global_config, "zenoh_connect_timeout", 0.05)
+    broadcast = mocker.spy(ZenohTransport, "broadcast")
+
+    with pytest.raises(typer.Exit) as exc:
+        topic_send("/unobserved", 'String("hello")')
+
+    assert exc.value.exit_code == 1
+    output = capsys.readouterr()
+    assert "No Zenoh subscriber for '/unobserved' within 0.05s" in output.err
+    assert "Sent to" not in output.out
+    broadcast.assert_not_called()
+
+
+def test_topic_send_accepts_existing_subscriber_with_zero_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    monkeypatch.setattr(global_config, "zenoh_connect_timeout", 0.0)
+    collector = CallbackCollector(1)
+    with make_transport("/immediate", str) as receiver:
+        receiver.subscribe(lambda msg: collector(msg, None))
+        topic_send("/immediate", '"hello"')
+        collector.wait()
+
+    assert collector.results == [("hello", None)]
+
+
 @pytest.mark.parametrize("type_name", [None, "Twist"])
 def test_topic_echo_delivers(topic_form: str, type_name: str | None, mocker: MockerFixture) -> None:
     collector = CallbackCollector(1)
@@ -150,6 +189,14 @@ def test_topic_echo_delivers(topic_form: str, type_name: str | None, mocker: Moc
     assert printed == expected
 
 
+def _channel_and_type(topic: str) -> tuple[str, str | None]:
+    channel, message_type = _split_topic(topic)
+    return (
+        channel,
+        f"{message_type.__module__}.{message_type.__qualname__}" if message_type else None,
+    )
+
+
 @pytest.mark.parametrize(
     ("transport", "topic", "expected"),
     [
@@ -167,11 +214,18 @@ def test_topic_echo_delivers(topic_form: str, type_name: str | None, mocker: Moc
     ],
 )
 def test_split_topic(
-    monkeypatch: pytest.MonkeyPatch, transport: str, topic: str, expected: tuple[str, type | None]
+    tmp_path: Path, transport: str, topic: str, expected: tuple[str, type | None]
 ) -> None:
-    monkeypatch.setattr(global_config, "transport", transport)
-
-    assert _split_topic(topic) == expected
+    channel, message_type = expected
+    expected_type = (
+        f"{message_type.__module__}.{message_type.__qualname__}" if message_type else None
+    )
+    assert run_domain_probe(
+        _channel_and_type,
+        topic,
+        cwd=tmp_path,
+        env={"DIMOS_TRANSPORT": transport, "DIMOS_DOMAIN_ID": ""},
+    ) == [channel, expected_type]
 
 
 def test_split_topic_rejects_unknown_type(capsys: pytest.CaptureFixture[str]) -> None:
@@ -196,10 +250,16 @@ def test_topic_echo_reports_invalid_zenoh_key(
     ("backend", "topic"),
     [("lcm", "/test_tf#tf2_msgs.TFMessage"), ("zenoh", "dimos/test_tf/tf2_msgs.TFMessage")],
 )
-def test_topic_send_accepts_equivalent_wire_type(
-    monkeypatch: pytest.MonkeyPatch, backend: str, topic: str
-) -> None:
-    monkeypatch.setattr(global_config, "transport", backend)
+def test_topic_send_accepts_equivalent_wire_type(tmp_path: Path, backend: str, topic: str) -> None:
+    env = {
+        "DIMOS_TRANSPORT": backend,
+        "DIMOS_DOMAIN_ID": "",
+        "LCM_DEFAULT_URL": lcm_url_for_domain(default_domain_id(tmp_path)),
+    }
+    run_domain_probe(_check_equivalent_wire_type, topic, cwd=tmp_path, env=env)
+
+
+def _check_equivalent_wire_type(topic: str) -> None:
     collector = CallbackCollector(1)
     with make_transport("/test_tf", TFMessage) as receiver:
         receiver.subscribe(lambda msg: collector(msg, None))

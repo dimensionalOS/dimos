@@ -17,7 +17,7 @@
 from collections import defaultdict
 from functools import cached_property
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, TypeAlias, TypeVar, cast, get_type_hints
 
 from pydantic import Field, model_validator
 
@@ -61,16 +61,81 @@ class TfModuleConfig(ModuleConfig):
         return self
 
 
+_ModuleClass = TypeVar("_ModuleClass", bound=type[Module])
+
+
+def mixed_in(
+    cls: _ModuleClass, base: type[Module], config_base: type[ModuleConfig]
+) -> _ModuleClass:
+    """``cls`` with ``base`` mixed in after its own bases, under the same name (so pickling finds it); its config must already have ``config_base``'s fields."""
+    config = get_type_hints(cls).get("config")
+    if not (isinstance(config, type) and issubclass(config, config_base)):
+        raise TypeError(
+            f"{cls.__name__}'s config must subclass {config_base.__name__} to be a {base.__name__}"
+        )
+    if issubclass(cls, base):
+        return cls
+    namespace = {
+        "__module__": cls.__module__,
+        "__qualname__": cls.__qualname__,
+        "__doc__": cls.__doc__,
+    }
+    return cast("_ModuleClass", type(cls.__name__, (cls, base), namespace))
+
+
+def native_tf_module(cls: _ModuleClass) -> _ModuleClass:
+    """Make a NativeModule a TfModule: its process gets its frames and edges in the launch line's tf section (Rust ``TF_MODULE`` in ``#[module(traits(...))]``)."""
+    return mixed_in(cls, TfModule, TfModuleConfig)
+
+
 class TfModule(Module):
-    """Its ``tfbuffer`` publishes only the edges in ``tf_edges``, unless ``skip_tf_checks``."""
+    """Its ``tf`` port and ``tfbuffer`` publish only the edges in ``tf_edges``, unless ``skip_tf_checks``."""
 
     config: TfModuleConfig
     tf: IO[TFMessage]
+    # A native process gets these in its launch line's tf section, not its config.
+    native_launch_fields: ClassVar[frozenset[str]] = frozenset(TfModuleConfig.model_fields)
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        if not self.config.skip_tf_checks:
+            self.tf = _DeclaredEdgesIO(TFMessage, "tf", self)
+
+    def native_launch_section(self) -> dict[str, Any]:
+        """A native process's tf section (Rust ``TF_MODULE`` in ``#[module(traits(...))]``): its frames, edges and whether to check them."""
+        return {
+            "tf": {
+                "frames": self.tf_frames,
+                "edges": sorted(self.tf_edge_ids),
+                "skip_tf_checks": self.config.skip_tf_checks,
+            }
+        }
+
+    @cached_property
+    def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
+        """The declared edges as (parent frame id, child frame id)."""
+        frames = self.tf_frames
+        return frozenset((frames[parent], frames[child]) for parent, child in self.config.tf_edges)
 
     @cached_property
     def tf_frames(self) -> dict[str, str]:
         """Every role -> frame id, local (under the namespace) and global together."""
         return _frame_ids(self.config.tf_frames_local, self.config.tf_frames_global, self.namespace)
+
+    @classmethod
+    def frame_ids_of(cls, atom: "BlueprintAtom") -> dict[str, str]:
+        """A blueprint atom's role -> frame id, as the module it builds will have them (``tf_frames``)."""
+        return _frame_ids(
+            atom.kwargs["tf_frames_local"],
+            atom.kwargs["tf_frames_global"],
+            atom.name.rpartition("/")[0],
+        )
+
+    @classmethod
+    def edge_ids_of(cls, atom: "BlueprintAtom") -> set[tuple[str, str]]:
+        """A blueprint atom's tf edges as frame ids, every one the module it builds will publish."""
+        frames = cls.frame_ids_of(atom)
+        return {(frames[parent], frames[child]) for parent, child in atom.kwargs["tf_edges"]}
 
     @cached_property
     def frame(self) -> SimpleNamespace:
@@ -84,13 +149,8 @@ class TfModule(Module):
         for atom in atoms:
             if not _is_checked(atom):
                 continue
-            frames = _frame_ids(
-                atom.kwargs["tf_frames_local"],
-                atom.kwargs["tf_frames_global"],
-                atom.name.rpartition("/")[0],
-            )
-            for parent_role, child_role in atom.kwargs["tf_edges"]:
-                publishers[frames[child_role]][frames[parent_role]].append(atom.name)
+            for parent, child in cast("type[TfModule]", atom.module).edge_ids_of(atom):
+                publishers[child][parent].append(atom.name)
         if not publishers:
             return
 
@@ -153,14 +213,28 @@ class TfModule(Module):
             )
 
     def _create_tfbuffer(self, port: Any) -> TF:
-        frames = self.tf_frames
+        if self.config.skip_tf_checks:
+            return TF(port, module_name=self.config.instance_name or type(self).__name__)
         return TF(
             port,
-            edges=None
-            if self.config.skip_tf_checks
-            else {(frames[parent], frames[child]) for parent, child in self.config.tf_edges},
+            edges=self.tf_edge_ids,
+            frames=self.tf_frames.values(),
             module_name=self.config.instance_name or type(self).__name__,
         )
+
+
+class _DeclaredEdgesIO(IO[TFMessage]):
+    """A TfModule's ``tf`` port: publishing an edge outside its ``tf_edges`` raises."""
+
+    owner: TfModule
+
+    def publish(self, msg: TFMessage) -> None:
+        for t in msg.transforms:
+            if (t.frame_id, t.child_frame_id) not in self.owner.tf_edge_ids:
+                raise ValueError(
+                    f"{self.owner.config.instance_name or type(self.owner).__name__} publishes undeclared tf edge ({t.frame_id!r}, {t.child_frame_id!r}); add it to tf_edges"
+                )
+        super().publish(msg)
 
 
 def _frame_ids(local: dict[str, str], shared: dict[str, str], prefix: str) -> dict[str, str]:

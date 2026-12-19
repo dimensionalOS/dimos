@@ -6,7 +6,7 @@ Full autonomous navigation, mapping, and agentic control on a real Go2. No ROS r
 
 - Unitree Go2 Pro or Air (stock firmware 1.1.7+, no jailbreak needed)
 - Ubuntu 22.04/24.04/26.04 with CUDA GPU (recommended), or macOS (experimental)
-- Python 3.12
+- Python 3.10 or newer, which the installer provides
 
 ## Install
 
@@ -105,7 +105,7 @@ Click on the map in the Rerun viewer to set navigation goals.
 
 ## Agentic Control
 
-Natural language control with an LLM agent that understands physical space:
+The `unitree-go2-agentic` blueprint runs an LLM agent and exposes [robot skills over MCP](/docs/capabilities/agents/index.md#mcp). To try it without a robot, start with the [MuJoCo example](/docs/quickstart.md#llm-agent). For a real Go2:
 
 ```bash
 export OPENAI_API_KEY=<YOUR_KEY>

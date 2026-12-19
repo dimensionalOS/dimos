@@ -9,7 +9,7 @@
  *   wsDepth    → /depth_image
  *
  * Sensor messages are LCM-encoded binary packets using @dimos/msgs, sent over
- * WebSocket to the bridge server which relays them to dimos via LCM/UDP.
+ * WebSocket to the bridge server which relays them to dimos over zenoh.
  */
 
 // @ts-ignore — CDN import (runs in browser, no Deno/Node type resolution)
@@ -18,10 +18,7 @@ import {
   sensor_msgs,
   std_msgs,
 } from "https://esm.sh/jsr/@dimos/msgs@0.1.4";
-
-// -- Channels ----------------------------------------------------------------
-const CH_IMAGE = "/color_image#sensor_msgs.Image";
-const CH_DEPTH = "/depth_image#sensor_msgs.Image";
+import { CH_DEPTH, CH_IMAGE } from "./channels.ts";
 
 // -- Default publish rates (ms) ----------------------------------------------
 const DEFAULT_RATES: PublishRates = { images: 200 }; // 5 Hz images
@@ -97,11 +94,12 @@ export class DimosBridge {
 
     // Control socket: JSON commands out, server pose + embodiment config in
     this.wsControl = new WebSocket(this.wsUrl + "?ch=control" + channelSuffix);
-    this.wsControl.binaryType = "arraybuffer";
 
     this.wsControl.onopen = () => {
       console.log("[DimosBridge] control WS connected");
       this._connected = true;
+      // The headless launcher waits on this, once the page is fully set up (engine.js).
+      if ((window as any).__dimosReady) (window as any).__dimosOnReady?.();
       this._startPublishing();
       this._flushPendingCommands();
     };
@@ -207,7 +205,7 @@ export class DimosBridge {
 
   _startPublishing(): void {
     // Images default 5 Hz (configurable via rates.images).
-    // Odom and lidar are published server-side via LCM directly.
+    // Odom and lidar are published server-side over zenoh directly.
     if (this.rates.images > 0) {
       this._timers["images"] = setInterval(() => this._publishImages(), this.rates.images);
     }

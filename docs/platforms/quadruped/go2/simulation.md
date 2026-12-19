@@ -8,7 +8,7 @@ See [Setup](/docs/platforms/quadruped/go2/setup.md) for installing dimOS first.
 
 ```bash
 # Replay a recorded Go2 navigation session
-# The first run downloads the default Go2 recording (about 84 MB) from Git LFS.
+# The first run downloads the default Go2 recording (about 84 MB).
 dimos --replay run unitree-go2
 ```
 

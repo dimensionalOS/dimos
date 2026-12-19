@@ -18,12 +18,13 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import math
 import threading
+import time
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import attrs
 import numpy as np
@@ -35,6 +36,7 @@ from dimos.control.task import (
     ControlMode,
     CoordinatorState,
     JointCommandOutput,
+    PostArbitrationAction,
     ResourceClaim,
 )
 from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
@@ -44,6 +46,7 @@ from dimos.manipulation.planning.kinematics.pink_solver import (
     _PinkSolverCore,
     _seed_positions_for_mapping,
 )
+from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -180,6 +183,9 @@ class PoseTargetIKTaskConfig:
         converter=string_tuple_converter,
         validator=_validate_unique_names,
     )
+    output_mode: Literal["ik", "pose"] = attrs.field(
+        default="ik", validator=attrs.validators.in_(("ik", "pose"))
+    )
     pink: PinkKinematicsConfig = attrs.field(factory=PinkKinematicsConfig)
     priority: int = attrs.field(default=10, converter=int)
     timeout: float = attrs.field(default=0.5, converter=float)
@@ -226,6 +232,7 @@ class PoseTargetIKTaskParams(BaseConfig):
     """
 
     robot_model: RobotModelConfig
+    output_mode: Literal["ik", "pose"] = "ik"
     pink: PinkKinematicsConfig = Field(default_factory=PinkKinematicsConfig)
     timeout: float = 0.5
     max_joint_velocity_rad_s: float = 5.0
@@ -660,6 +667,7 @@ class PoseTargetIKTask(BaseControlTask):
         additional_claimed_joints: Sequence[str] = (),
         solver: PinkPoseTargetSolver | None = None,
         solver_type: type[PinkPoseTargetSolver] | None = None,
+        publish_pose: Callable[[PoseStamped], None] | None = None,
     ) -> None:
         additional_joints = tuple(additional_claimed_joints)
         if set(config.joint_names) & set(additional_joints):
@@ -676,7 +684,52 @@ class PoseTargetIKTask(BaseControlTask):
         self._feedback_limit_warning_times: dict[tuple[str, str], float] = {}
         if solver is not None and solver_type is not None:
             raise ValueError("PoseTargetIKTask accepts either solver or solver_type, not both")
-        self._solver = solver or (solver_type or PinkPoseTargetSolver)(config)
+        self._direct_pose = config.output_mode == "pose"
+        if self._direct_pose and len(config.target_frames) != 1:
+            raise ValueError("Direct pose output requires one target frame")
+        self._publish_pose = publish_pose
+        self._solver = (
+            None if self._direct_pose else solver or (solver_type or PinkPoseTargetSolver)(config)
+        )
+        self._fk = (
+            PinocchioFK(
+                config.robot_model.model,
+                config.joint_names,
+                config.robot_model.base_link,
+                config.target_frames,
+            )
+            if self._direct_pose
+            else None
+        )
+
+        self._direct_hold_bounds: list[tuple[float, float]] = []
+        if self._direct_pose:
+            robot = config.robot_model.model.load()
+            for name in self._joint_names:
+                joint = robot.get_joint(name)
+                if joint is None:
+                    raise ValueError(f"Unknown direct pose joint: {name}")
+                lower = (
+                    joint.lower
+                    if joint.lower is not None and math.isfinite(joint.lower)
+                    else -math.inf
+                )
+                upper = (
+                    joint.upper
+                    if joint.upper is not None and math.isfinite(joint.upper)
+                    else math.inf
+                )
+                self._direct_hold_bounds.append((lower, upper))
+
+    @property
+    def direct_pose(self) -> bool:
+        return self._direct_pose
+
+    def bind_pose_output(self, publish: Callable[[PoseStamped], None]) -> None:
+        """Bind a direct pose task to the coordinator's typed output."""
+        if not self._direct_pose:
+            raise ValueError("Only direct pose tasks can bind a pose output")
+        self._publish_pose = publish
 
     def claim(self) -> ResourceClaim:
         """Claim IK-controlled and leaf-provided additional joints."""
@@ -687,7 +740,7 @@ class PoseTargetIKTask(BaseControlTask):
         )
 
     def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
-        """Perform at most one bounded Pink update for this coordinator tick."""
+        """Propose a direct pose with a bounded hold, or perform one Pink update."""
         snapshot = self._frame_target_snapshot(state)
         if snapshot is None:
             return None
@@ -702,6 +755,35 @@ class PoseTargetIKTask(BaseControlTask):
         if measured_state is None:
             self._reset_command_state()
             return None
+        if self._direct_pose:
+            # Bound only the scalar fallback; FK and the tracker still use actual feedback.
+            if not all(math.isfinite(q) for q in measured_state.position):
+                return None
+            hold_positions = [
+                max(lo, min(q, hi))
+                for q, (lo, hi) in zip(
+                    measured_state.position, self._direct_hold_bounds, strict=True
+                )
+            ]
+            hold = self._position_output(hold_positions, snapshot)
+            publish = self._publish_pose
+            if hold is not None and publish is not None:
+                (frame,) = self._config.target_frames
+                target = snapshot.targets[frame]
+
+                def publish_target() -> None:
+                    publish(
+                        PoseStamped(
+                            ts=time.time(),
+                            frame_id=target.frame_id,
+                            position=target.position,
+                            orientation=target.orientation,
+                        )
+                    )
+
+                hold.post_arbitration = PostArbitrationAction(self._joint_names, publish_target)
+            return hold
+        assert self._solver is not None
         try:
             result = self._solver.step(snapshot.targets, measured_state, state.dt)
         except PinkJointLimitError as exc:
@@ -734,9 +816,14 @@ class PoseTargetIKTask(BaseControlTask):
             logger.warning("Pink control step returned an invalid joint result", task=self._name)
             return None
 
-        positions = np.asarray(result.position, dtype=np.float64)
+        return self._position_output(result.position, snapshot)
+
+    def _position_output(
+        self, joint_positions: Sequence[float], snapshot: FrameTargetSnapshot
+    ) -> JointCommandOutput | None:
+        positions = np.asarray(joint_positions, dtype=np.float64)
         if not np.all(np.isfinite(positions)):
-            logger.warning("Pink control step returned non-finite positions", task=self._name)
+            logger.warning("Pose-target task produced non-finite joint positions", task=self._name)
             return None
 
         output_names = list(self._joint_names)
@@ -764,6 +851,9 @@ class PoseTargetIKTask(BaseControlTask):
         measured_state = self._measured_joint_state(state)
         if measured_state is None:
             return None
+        if self._fk is not None:
+            return self._fk.frame_poses(measured_state.position, frame_names)
+        assert self._solver is not None
         return self._solver.frame_poses(measured_state, frame_names)
 
     def measured_frame_poses(self, state: CoordinatorState) -> dict[str, PoseStamped]:
@@ -787,7 +877,8 @@ class PoseTargetIKTask(BaseControlTask):
 
     def _reset_command_state(self) -> None:
         """Discard the active command trajectory and clear a tracking fault."""
-        self._solver.reset()
+        if self._solver is not None:
+            self._solver.reset()
 
     @abstractmethod
     def _frame_target_snapshot(self, state: CoordinatorState) -> FrameTargetSnapshot | None:

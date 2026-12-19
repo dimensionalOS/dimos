@@ -55,11 +55,16 @@ dimos --simulation mujoco run unitree-go2 \
   --go2connection.mujoco.start-pos '[2.0, -1.0]' \
   --go2connection.mujoco.shadows off
 
+dimos --simulation run xarm-perception-sim \
+  --mujocosimmodule.shadows on --mujocosimmodule.keep-realtime off
+
 GO2CONNECTION__MUJOCO__STEPS_PER_FRAME=5 dimos --simulation mujoco run unitree-go2
 
 dimos run unitree-go2-temporal-memory --temporalmemory.new-memory true
 dimos run unitree-go2 --help
 ```
+
+Both MuJoCo sims time a shadowed render at start and turn shadows off when the renderer is too slow for them, for example software GL on a machine without a GPU. In that case the arm sim (`mujocosimmodule`) also makes up the physics steps its camera renders held up (`keep-realtime`), so simulated time follows the wall clock. `shadows` and `keep-realtime` take `auto` (the default), `on` or `off`.
 
 Use `--config robot.json` for structured settings:
 
@@ -77,7 +82,7 @@ Python module construction and `.blueprint(...)` accept the same fields as keywo
 
 [`GlobalConfig`](/dimos/core/global_config.py) owns process management, shared transport, and choices that affect stack composition. It retains robot addresses used by shared transport, simulation/replay selection, recording, Zenoh settings, coordinator RPC serving, viewer selection, workers, scene packages, robot models, robot geometry (`robot_width`, `robot_rotation_diameter`, which the navigation and patrol modules share), native builds, dtop, the default listen host, and relay composition (`local_relay`, `relay_url`).
 
-`dimos show-config` shows only these global settings. Global environment names are uppercase field names, such as `ROBOT_IP` and `N_WORKERS`; transport also accepts `DIMOS_TRANSPORT`. Use `dimos run <blueprint> --help` to inspect that stack's module settings.
+`dimos show-config` shows only these global settings. Global environment names are uppercase field names, such as `ROBOT_IP` and `N_WORKERS`; `transport` also accepts `DIMOS_TRANSPORT`, and `domain_id` accepts `DIMOS_DOMAIN_ID` (plus legacy `ZENOH_DOMAIN`). Use `dimos run <blueprint> --help` to inspect that stack's module settings.
 
 `listen_host` defaults to `127.0.0.1`, but does not restrict Rerun's gRPC or
 web viewer listeners. They bind to all interfaces because the pinned SDK has

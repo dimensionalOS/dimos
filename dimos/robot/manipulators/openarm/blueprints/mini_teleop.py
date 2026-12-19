@@ -220,8 +220,10 @@ teleop_openarm_mini = autoconnect(_leader(), _follower())
 
 # Split deployment: leaders on an operator machine, follower on the robot.
 # The robot stack owns the Coordinator name, so the leader half does not claim it.
+# Both halves pin `domain_id=""` so cross-machine leader/follower pairs match out of the box
+# (override with `--domain-id` / `DIMOS_DOMAIN_ID` on both sides to isolate multiple cells).
 teleop_openarm_mini_leader = _leader().global_config(
-    zenoh_mode="client", serve_coordinator_rpc=False
+    zenoh_mode="client", serve_coordinator_rpc=False, domain_id=""
 )
 
 # Joy-Cons in place of the trigger servos: ZL / ZR close the jaws, B / Y run
@@ -229,9 +231,9 @@ teleop_openarm_mini_leader = _leader().global_config(
 teleop_openarm_mini_joycon = autoconnect(_joycon_leader(), _follower())
 
 teleop_openarm_mini_joycon_leader = _joycon_leader().global_config(
-    zenoh_mode="client", serve_coordinator_rpc=False
+    zenoh_mode="client", serve_coordinator_rpc=False, domain_id=""
 )
 
 teleop_openarm_mini_follower = _follower(ViserVisualizationConfig(host="0.0.0.0")).global_config(
-    zenoh_connect=OPENARM_ROUTER
+    zenoh_connect=OPENARM_ROUTER, domain_id=""
 )

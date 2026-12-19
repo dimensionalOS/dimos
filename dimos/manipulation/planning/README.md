@@ -7,17 +7,17 @@ planning from conversion to an executable timed trajectory.
 
 ```bash
 # 1. Verify manipulation dependencies with mock hardware:
-dimos run lite6-planner-coordinator --choice arm=mock
+dimos run lite6-planner-coordinator
 
 # Plan for the mobile, bimanual R1 Pro with fake hardware:
 dimos run r1pro-planar-preview
 
 # 2. Keyboard teleop with mock arm (single command):
-dimos run keyboard-teleop-xarm7 --choice arm=mock
+dimos run keyboard-teleop-xarm7
 
 # 3. SDK and RPCs in the generic Python shell:
-dimos run lite6-planner-coordinator --choice arm=mock  # terminal 1
-dimos shell                                            # terminal 2
+dimos run lite6-planner-coordinator  # terminal 1
+dimos shell                         # terminal 2
 ```
 
 In the shell, import the SDK and reuse the connected `app`:
@@ -35,12 +35,10 @@ Use `arm.` followed by Tab for completion and `arm.move_linear?` for method help
 The [manipulation guide](/docs/capabilities/manipulation/python_api.md) covers
 manual motion and explicit planning, preview, and execution through `arm.rpc`.
 
-For offline xArm6 planning, run `dimos run xarm6-planner-coordinator --choice arm=mock`.
-
 For a real xArm7 or xArm6, use `xarm7-planner-coordinator` or
 `xarm6-planner-coordinator` with `--xarmconnection.ip <arm-ip>` (or set
-`XARMCONNECTION__IP`). For the xArm7 MuJoCo scene, run
-`dimos --simulation run xarm7-planner-coordinator`.
+`XARMCONNECTION__IP`). These planners require hardware even with `--simulation`.
+The Lite6 commands above use a mock when no arm address is configured.
 
 ## Architecture
 
@@ -48,6 +46,12 @@ For a real xArm7 or xArm6, use `xarm7-planner-coordinator` or
 ┌─────────────────────────────────────────────────────────────┐
 │                    ManipulationModule                       │
 │       (RPC interface, state machine, one robot model)       │
+└─────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────┐
+│                  MotionBackend Protocol                     │
+│     RoboPlanBackend or DrakeBackend, chosen at startup:     │
+│   model, joint state, obstacles, IK, planning and timing    │
 └─────────────────────────────────────────────────────────────┘
                               │
 ┌─────────────────────────────────────────────────────────────┐
@@ -103,9 +107,9 @@ config = RobotModelConfig(
 module = ManipulationModule(
     model=config,
     planning_timeout=10.0,
-    visualization={"backend": "meshcat"},  # or "viser"
+    visualization={"backend": "viser"},  # or "none"
     world_backend="drake",                # RoboPlan is the default
-    planner={"backend": "rrt_connect"},    # RoboPlan is the default
+    planner={"backend": "rrt_connect"},    # Drake's only planner, used when omitted
     trajectory_parametrization={"backend": "simple_trapezoid"},
     kinematics={"backend": "drake_optimization"}, # Or "jacobian" / "pink"
 )
@@ -188,10 +192,10 @@ When `trajectory_parametrization` is omitted, the world selects the matching
 default: `RoboPlanWorld` uses `roboplan_toppra`, while `DrakeWorld` uses
 `simple_trapezoid`. An explicit backend always overrides that default.
 
-This boundary is exposed internally as `TrajectoryParametrizerSpec`, alongside
-`PlannerSpec` and `WorldSpec`. Its implementations own conversion, validation,
-and `GeneratedPlan` construction; `ManipulationModule` only supplies the world,
-selected planning groups, planning result, and next-plan speed.
+`ManipulationModule` hands every plan to one `MotionBackend`, which owns the
+world, IK solver, planner and parametrizer. The module only supplies the
+selected planning groups, start and goal, and next-plan speed, and gets back a
+finished `GeneratedPlan`.
 
 A planner may instead return a trajectory that already contains timestamps and
 velocities. That result is already on the trajectory side of the boundary, so
@@ -242,9 +246,9 @@ ManipulationModuleConfig(
 DimOS uses zero-deviation linear fitting so parametrization changes timing,
 not the collision-checked geometric path.
 
-`roboplan_toppra` can parametrize a geometric path from any planner, but only
-when `world_backend="roboplan"`: it reuses the finalized `RoboPlanWorld` model
-and planning groups. Selecting it with another world fails during startup.
+`roboplan_toppra` needs `world_backend="roboplan"`: it reuses the finalized
+`RoboPlanWorld` model and planning groups. Selecting it with another world
+fails during startup.
 DimOS pins RoboPlan `0.8.0` for this integration.
 
 For every selected movable joint, the materialized URDF must provide a finite,
@@ -314,16 +318,16 @@ accepted.
 
 | Backend | Description |
 |---------|-------------|
-| `DrakeWorld` | Drake physics with Meshcat visualization |
+| `DrakeWorld` | Drake model, collision scene, and kinematics |
 | `RoboPlanWorld` | RoboPlan model, collision scene, native planner, and TOPP-RA support |
 
 ## Blueprints
 
 | Blueprint | Description |
 |-----------|-------------|
-| `lite6-planner-coordinator` | Lite6 planner with coordinator, requires an arm IP or `--choice arm=mock` |
-| `xarm7-planner-coordinator` | Real xArm7 (arm IP), mock (`--choice arm=mock`), or MuJoCo (`--simulation mujoco`) |
-| `xarm6-planner-coordinator` | Pass an arm IP for hardware or `--choice arm=mock` for a mock run |
+| `lite6-planner-coordinator` | Lite6 planner with mock hardware when no arm address is configured |
+| `xarm7-planner-coordinator` | Real xArm7 with coordinator, requires an arm IP |
+| `xarm6-planner-coordinator` | Real xArm6 with coordinator, requires an arm IP |
 | `dual-xarm6-planner-coordinator` | Dual XArm 6-DOF with mock coordinator hardware |
 | `r1pro-planar-preview` | R1 Pro planar base, torso, and both arms with fake hardware |
 | `xarm-perception-sim` | XArm 7-DOF simulation perception stack |
@@ -333,7 +337,8 @@ accepted.
 ```
 planning/
 ├── spec/                    # Protocols, configs, enums and models
-├── factory.py               # create_world, create_kinematics, create_planner
+├── factory.py               # create_motion_backend, create_world, create_kinematics, create_planner
+├── backends/                # MotionBackend: RoboPlanBackend, DrakeBackend
 ├── world/
 │   └── drake_world.py       # DrakeWorld implementation
 ├── kinematics/

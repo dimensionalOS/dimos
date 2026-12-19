@@ -21,10 +21,11 @@ dimos stops the way ``dimos stop`` does, so each module's stop() runs (a Go2 lie
 
 from __future__ import annotations
 
+import re
 import sys
 from typing import TYPE_CHECKING
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from dimos.evals.environments.live import LiveEnvironment, LiveEnvironmentConfig
 from dimos.utils.logging_config import setup_logger
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from dimos.e2e_tests.dimos_cli_call import DimosCliCall
     from dimos.evals.agents.base import EvalSubject
     from dimos.evals.types import RunningEnvironment
+    from dimos.porcelain.dimos import Dimos
 
 logger = setup_logger()
 
@@ -44,9 +46,19 @@ class HardwareEnvironmentConfig(LiveEnvironmentConfig):
     """The case's instruction, shown to the operator before the robot starts."""
     stop_tool: str | None = None
     """Skill that halts motion before the robot disconnects, e.g. ``cancel``."""
+    stop_rpc: str | None = None
+    """``Module.method`` that halts motion in a stack without skills,
+    e.g. ``LeRobotPolicyModule.stop_rollout``."""
     module_env: dict[str, str] = Field(default_factory=dict)
     launch_timeout_s: float = 300.0
     graceful_stop: bool = True
+
+    @field_validator("stop_rpc")
+    @classmethod
+    def stop_rpc_names_a_module_and_a_method(cls, stop_rpc: str | None) -> str | None:
+        if stop_rpc is not None and not re.fullmatch(r"\w+\.\w+", stop_rpc):
+            raise ValueError(f"stop_rpc must be 'Module.method', got {stop_rpc!r}")
+        return stop_rpc
 
 
 class HardwareEnvironment(LiveEnvironment):
@@ -75,21 +87,46 @@ class HardwareEnvironment(LiveEnvironment):
     def stop(self) -> None:
         try:
             # A recording means start() finished and the agent may have moved the robot.
-            if self.config.stop_tool is not None and self._recording is not None:
+            halts = self.config.stop_tool or self.config.stop_rpc
+            if halts and self._recording is not None:
                 try:
                     # The client loads OpenCV; only a case that ran needs it.
                     from dimos.porcelain.dimos import Dimos
 
                     app = Dimos.connect(timeout=5.0)
                     try:
-                        getattr(app.skills, self.config.stop_tool)()
+                        # Each halt runs whatever the other did: one that fails must not skip it.
+                        problems: list[str] = []
+                        for halt in (self._halt_by_tool, self._halt_by_rpc):
+                            try:
+                                halt(app)
+                            except Exception as exc:
+                                problems.append(f"{type(exc).__name__}: {exc}")
+                        if problems:
+                            raise RuntimeError("; ".join(problems))
                     finally:
                         app.stop()
                 except Exception as e:
                     logger.error(
                         "HALT FAILED: the robot may still be moving, use the e-stop",
-                        tool=self.config.stop_tool,
+                        tool=halts,
                         error=e,
                     )
         finally:
             super().stop()
+
+    def _halt_by_tool(self, app: Dimos) -> None:
+        if self.config.stop_tool is not None:
+            getattr(app.skills, self.config.stop_tool)()
+
+    def _halt_by_rpc(self, app: Dimos) -> None:
+        if self.config.stop_rpc is None:
+            return
+        module, method = self.config.stop_rpc.split(".")
+        status = getattr(app.get_module(module), method)()
+        if not isinstance(status, dict):
+            return
+        # A policy's own failure stays in last_error after a clean stop; stop_error is the halt's.
+        failed = status.get("stop_error") if "stop_error" in status else status.get("last_error")
+        if status.get("active") or failed:
+            raise RuntimeError(f"{self.config.stop_rpc}: {failed or 'still active'}")

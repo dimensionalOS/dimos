@@ -24,7 +24,7 @@ def test_person_ros_confidence() -> None:
     from dimos.utils.data import get_data
 
     # Load test image
-    image_path = get_data("cafe.jpg")
+    image_path = get_data("b8cf30439b41033ccb04b09b9fc8388d/cafe.jpg")
     image = Image.from_file(image_path)
 
     # Run pose detection
