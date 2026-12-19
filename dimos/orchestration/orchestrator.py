@@ -161,6 +161,8 @@ class Orchestrator(Module):
         self._shut_down = False
         # True while a stop waits for a stuck engine to finish its send, to cancel once more after it.
         self._cleanup_pending = False
+        # Cancels still being sent, guarded by _wake; a restart waits for them so none hits its first goal.
+        self._senders: list[threading.Thread] = []
         # The starts a stop left running because they have no cancel RPC, replayed with every state.
         self._untracked: list[str] = []
 
@@ -226,8 +228,8 @@ class Orchestrator(Module):
                 return "The orchestrator is shutting down."
             if checked is None:
                 return "The orchestrator has not checked its file against the blueprint yet."
-            if self._cleanup_pending:
-                return "The orchestration is still stopping: its engine is finishing an RPC send."
+            if self._still_stopping():
+                return "The orchestration is still stopping: an RPC send has not finished."
             if self._thread is not None and self._thread.is_alive():
                 return "The orchestration is already running."
             self._start_engine(checked)
@@ -238,17 +240,21 @@ class Orchestrator(Module):
         """Stop the orchestration and cancel the activities it started. The module keeps running."""
         with self._control:
             checked = self._checked
+            if self._cleanup_pending:
+                # the first stop's cleanup owns this run until the stuck engine ends
+                return "The orchestration is still stopping: an RPC send has not finished."
             if checked is None or self._thread is None or not self._thread.is_alive():
                 return "The orchestration is not running."
             ended, untracked = self._stop_and_cancel(checked)
             # nothing is owned any more, so a later stop or unload cancels nothing
             self._runtime = replace(self._runtime, active=frozenset(), calls=(), timers=())
-            self._untracked = sorted({call.rpc for call in untracked})
+            names = sorted({call.rpc for call in untracked})
+            self._untracked = names
             # Published under _control, so a restart's first state can't come before it.
             self._publish(checked, self._runtime, time.monotonic(), "stop request", [])
         result = "Stopped the orchestration"
-        if untracked:
-            result += f", but {', '.join(self._untracked)} has no cancel and keeps running"
+        if names:
+            result += f", but {', '.join(names)} has no cancel and keeps running"
         if not ended:
             result += ". Its engine is still finishing an RPC send; it will be cancelled again then"
         return result + "."
@@ -279,6 +285,13 @@ class Orchestrator(Module):
                 daemon=True,
             ).start()
         return ended, untracked
+
+    def _still_stopping(self) -> bool:
+        """True while a stuck engine's cleanup or any cancel send has not finished."""
+        with self._wake:
+            self._senders = [sender for sender in self._senders if sender.is_alive()]
+            sending = bool(self._senders)
+        return self._cleanup_pending or sending
 
     def _cancel_after(
         self, engine_thread: threading.Thread, checked: CheckedDefinition, runtime: Runtime
@@ -602,6 +615,8 @@ class Orchestrator(Module):
         ]
         for sender in senders:
             sender.start()
+        with self._wake:
+            self._senders.extend(senders)
         for sender in senders:
             sender.join(max(0.0, deadline - time.monotonic()))
             if sender.is_alive():
