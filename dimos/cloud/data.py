@@ -50,9 +50,6 @@ from dimos.core.run_registry import blueprint_from_run_id
 from dimos.memory.cli.dataset import open_store
 from dimos.memory.utils.sqlite import read_only_sqlite_uri
 from dimos.utils.data import is_packaged_data, writable_data_path
-from dimos.utils.logging_config import setup_logger
-
-logger = setup_logger()
 
 Progress = Callable[[str, int, int], None]  # (phase, done_bytes, total_bytes)
 
@@ -304,24 +301,22 @@ class MultipartBackend:
         try:
             clip = tmp / "timelapse.mp4"
             note = ""
+            video: dict[str, Any] | None = None
             with open_store(path, read_only=True) as store:
-                doc = preview.build(store)
-                try:  # the preview stands without its clip
-                    video = preview.timelapse(store, clip) if doc is not None else None
-                except Exception as e:
-                    video, note = None, f" (no timelapse: {e})"
+
+                def make_video() -> dict[str, Any] | None:
+                    nonlocal video, note
+                    try:  # the preview stands without its clip
+                        video = preview.timelapse(store, clip)
+                    except Exception as e:
+                        video, note = None, f" (no timelapse: {e})"
+                    return video
+
+                doc = preview.build(store, max_bytes=PREVIEW_MAX_BYTES, video=make_video)
             if doc is None:
                 return "none (no lidar, camera or odometry)"
-            if video:
-                doc["video"] = video
             # The transport sends ASCII-escaped JSON, so its length is the UTF-8 byte count.
             size = len(json.dumps(doc, allow_nan=False))
-            if "timing" in doc and size > PREVIEW_MAX_BYTES:
-                del doc["timing"]
-                if "lidar" in doc["streams"]:
-                    doc["streams"].pop("odom", None)  # only the timing report needed both counts
-                logger.warning("Preview timing omitted: preview exceeds size limit", size=size)
-                size = len(json.dumps(doc, allow_nan=False))
             if size > PREVIEW_MAX_BYTES:
                 return f"failed: preview size {size} exceeds {PREVIEW_MAX_BYTES} bytes"
             sent = self.api.put_preview(upload_id, doc)

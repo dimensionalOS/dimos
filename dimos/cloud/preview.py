@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 from contextlib import closing
 import itertools
+import json
 import math
 from pathlib import Path
 import sqlite3
@@ -69,7 +70,7 @@ from dimos.robot.unitree.go2.dds.msgs.CompressedVideo import CompressedVideo as 
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from dimos.memory.store.base import Store
     from dimos.memory.type.observation import Observation
@@ -244,7 +245,12 @@ def _timing(path: Path, streams: dict[str, Any], t0: float) -> dict[str, Any]:
     return {"version": 1, "gap_threshold_s": PREVIEW_GAP_THRESHOLD_S, "streams": report}
 
 
-def build(store: Store) -> dict[str, Any] | None:
+def build(
+    store: Store,
+    *,
+    max_bytes: int | None = None,
+    video: Callable[[], dict[str, Any] | None] | None = None,
+) -> dict[str, Any] | None:
     """`dimos-spatial-preview-v2`, or None for a recording without LiDAR, camera or poses."""
     lidar = _stream(store, PointCloud2, "lidar")
     camera, pictures = _camera(store)
@@ -287,6 +293,7 @@ def build(store: Store) -> dict[str, Any] | None:
         picked = _evenly(camera.count(), PREVIEW_FRAMES)
         shots = [o for i, o in enumerate(pictures) if i in picked]
     ends += [t for t, _ in poses[:1] + poses[-1:]] + [o.ts for o in shots[:1] + shots[-1:]]
+    spatial_ends = list(ends)
     streams = {
         "lidar": lidar,
         "camera": camera,
@@ -335,13 +342,56 @@ def build(store: Store) -> dict[str, Any] | None:
     if world is not None:
         world = _fit(world.filter_by_height(lo, hi), PREVIEW_MAP_POINTS)
     scans = [(t, _fit(pc.filter_by_height(lo, hi), PREVIEW_SCAN_POINTS)) for t, pc in scans]
+    doc = _assemble_doc(ends, poses, world, scans, shots, sticks, streams, z, timing)
+    clip_meta = video() if video is not None else None
+    if clip_meta:
+        doc["video"] = clip_meta
+    if max_bytes is not None and "timing" in doc:
+        size = len(json.dumps(doc, allow_nan=False))
+        if size > max_bytes and spatial_ends:
+            logger.warning("Preview timing omitted: preview exceeds size limit", size=size)
+            spatial_t0 = min(spatial_ends)
+            spatial_streams = dict(streams)
+            if lidar is not None:
+                spatial_streams.pop("odom", None)
+            fallback = _assemble_doc(
+                spatial_ends, poses, None, [], [], sticks, spatial_streams, z, None
+            )
+            fallback["origin"] = doc["origin"]
+            fallback["bounds"] = doc["bounds"]
+            fallback["map"] = doc["map"]
+            fallback["thumb"] = doc["thumb"]
+            fallback["scans"] = [
+                {"t": round(ts - spatial_t0, 3), "points": scan["points"]}
+                for (ts, _), scan in zip(scans, doc["scans"], strict=True)
+            ]
+            fallback["camera"] = [
+                {"t": round(obs.ts - spatial_t0, 3), "jpeg": shot["jpeg"]}
+                for obs, shot in zip(shots, doc["camera"], strict=True)
+            ]
+            if clip_meta:
+                fallback["video"] = clip_meta
+            doc = fallback
+    return doc
 
+
+def _assemble_doc(
+    ends: list[float],
+    poses: list[tuple[float, Any]],
+    world: PointCloud2 | None,
+    scans: list[tuple[float, PointCloud2]],
+    shots: list[Any],
+    sticks: list[Any],
+    streams: dict[str, Any],
+    base_z: float,
+    timing: dict[str, Any] | None,
+) -> dict[str, Any]:
     t0, t1 = min(ends), max(ends)
     traj = [[t - t0, p.position.x, p.position.y, p.position.z, p.yaw] for t, p in poses]
     traj = [traj[i] for i in sorted(_evenly(len(traj), 3000))]
     pts = world.points_f32().astype(np.float64) if world is not None else np.zeros((0, 3))
     if not len(pts):  # no map: frame the path
-        pts = np.array([r[1:4] for r in traj] or [[0.0, 0.0, z]])
+        pts = np.array([row[1:4] for row in traj] or [[0.0, 0.0, base_z]])
     origin = np.round(pts.mean(axis=0), 2)
     doc = {
         "format": PREVIEW_FORMAT,

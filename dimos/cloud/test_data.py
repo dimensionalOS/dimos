@@ -42,6 +42,7 @@ from dimos.cloud.config import CloudConfig
 from dimos.cloud.data import CloudData, DataApi, MultipartBackend
 from dimos.memory.cli.dataset import open_store
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
@@ -258,6 +259,58 @@ def test_preview_timing_budget_includes_video(
     assert result["skipped"] and "exceeds" in result["preview"]
     assert transport.previews == {}
     assert timing_recording.read_bytes() == original
+
+
+def test_preview_timing_fallback_restores_spatial_timeline(
+    env: tuple[CloudData, FakeTransport, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cloud, transport, _ = env
+    path = tmp_path / "shifted.db"
+    with SqliteStore(path=path) as store:
+        lidar = store.stream("lidar", PointCloud2)
+        for ts in (100.0004, 101.0008):
+            scan = PointCloud2.from_numpy(
+                np.array([[0.1, 0.2, 0.4]], np.float32), frame_id="world", timestamp=ts
+            )
+            lidar.append(scan, ts=ts, pose=Pose())
+        store.stream("color_image", Image).append(
+            Image.from_numpy(np.zeros((8, 8, 3), np.uint8)), ts=100.2504
+        )
+        store.stream("joystick", Joy).append(Joy(axes=[0.5], buttons=[1]), ts=100.5004)
+        store.stream("odom", Pose).append(Pose(), ts=0.0)
+
+    uid = cloud.upload(path)["upload_id"]
+    full = transport.previews[uid]
+    assert "timing" in full and "video" in full
+    assert full["duration_s"] == 101.001 and full["scans"][0]["t"] == 100.0
+
+    transport.previews.clear()
+    monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", len(json.dumps(full)) - 1)
+    assert cloud.upload(path)["skipped"]
+    trimmed = transport.previews[uid]
+    assert "timing" not in trimmed and "video" in trimmed and "odom" not in trimmed["streams"]
+    assert trimmed["duration_s"] == 1.0
+    assert [scan["t"] for scan in trimmed["scans"]] == [0.0, 1.0]
+    assert [row[0] for row in trimmed["trajectory"]] == [0.0, 1.0]
+    assert [shot["t"] for shot in trimmed["camera"]] == [0.25]
+    assert [row[0] for row in trimmed["joy"]] == [0.5]
+
+    cam_only = tmp_path / "camera-only.db"
+    with SqliteStore(path=cam_only) as store:
+        camera = store.stream("front_camera", CompressedVideo)
+        for ts in (110.0, 101.0, 100.0):
+            camera.append(CompressedVideo(data=b"\x00\x00\x01\x09", format="h264"), ts=ts)
+    monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", 4 * 1024 * 1024)
+    cam_doc = transport.previews[cloud.upload(cam_only)["upload_id"]]
+    assert cam_doc["duration_s"] == 10.0 and cam_doc["camera"] == [] and "timing" in cam_doc
+
+    transport.previews.clear()
+    monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", len(json.dumps(cam_doc)) - 1)
+    over_budget = cloud.upload(cam_only)
+    assert over_budget["skipped"] and "exceeds" in over_budget["preview"]
+    assert transport.previews == {}
 
 
 def test_sqlite_upload_timing_with_wal_and_open_transaction(
