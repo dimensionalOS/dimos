@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from click import unstyle
 import pytest
+from typer import unstyle
 from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
