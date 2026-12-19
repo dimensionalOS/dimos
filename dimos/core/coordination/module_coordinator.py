@@ -277,8 +277,7 @@ class ModuleCoordinator(Resource):
                     query = previous if not timed_out(previous) else start(module)
                 else:
                     query = start(module)
-                # a module that missed a deadline is asked again but not waited on, so it costs later listings
-                # nothing; a query still within an overlapping listing's budget is waited on as usual
+                # a module that missed a deadline is asked again unwaited; one still within its time is waited on
                 gave_up = previous is not None and (
                     previous in self._missed_queries or timed_out(previous)
                 )
