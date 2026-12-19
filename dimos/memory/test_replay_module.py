@@ -225,8 +225,15 @@ def test_windowed_timestamp_tie_replays_each_frame_without_static_timer(
         assert windowed.first_ts() == 10.6
         assert windowed.time_bounds() == (10.6, 10.6)
         assert not windowed.has_timestamp_outside(10.6)
-        assert windowed.filter(lambda o: o.data.frame_id == "second").time_bounds() == (10.6, 10.6)
-        assert windowed.filter(lambda o: o.data.frame_id == "missing").time_bounds() is None
+        assert windowed.filter(
+            lambda observation: observation.data.frame_id == "second"
+        ).time_bounds() == (10.6, 10.6)
+        assert (
+            windowed.filter(
+                lambda observation: observation.data.frame_id == "missing"
+            ).time_bounds()
+            is None
+        )
     scheduler = TestScheduler()
     mocker.patch(
         "dimos.memory.replay_module.interval",
@@ -234,8 +241,10 @@ def test_windowed_timestamp_tie_replays_each_frame_without_static_timer(
     )
     module = replay_module(str(path))(dataset=str(path), seek=0.6, duration=0.01)
     received: dict[str, list[str]] = {"camera_info": [], "odom": []}
-    module.outputs["camera_info"].subscribe(lambda m: received["camera_info"].append(m.frame_id))
-    module.outputs["odom"].subscribe(lambda m: received["odom"].append(m.frame_id))
+    module.outputs["camera_info"].subscribe(
+        lambda message: received["camera_info"].append(message.frame_id)
+    )
+    module.outputs["odom"].subscribe(lambda message: received["odom"].append(message.frame_id))
     try:
         module.start()
         module.on_system_modules_ready([])
