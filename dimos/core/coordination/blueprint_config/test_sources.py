@@ -77,6 +77,27 @@ def test_config_file_errors_are_clear(tmp_path: Path) -> None:
             parser.parse(config_path=path, environ={})
         assert str(path) in str(exc.value)
 
+    parser.parse(config_path=tmp_path / "missing.json", missing_config_ok=True, environ={})
+    with pytest.raises(BlueprintConfigError, match="Could not read config file"):
+        parser.parse(config_path=tmp_path, missing_config_ok=True, environ={})
+
+    undecodable = tmp_path / "encoded.json"
+    prefix, suffix = '{"g":{"robot_ips":"', '"}}'
+    for raw in (
+        b"\xff\xfe{\xfd}",
+        b'{"g":{"robot_ips":"\xed\xa0\x80"}}',
+        b"\xff\xfe" + prefix.encode("utf-16-le") + b"\x00\xd8" + suffix.encode("utf-16-le"),
+        prefix.encode("utf-16-be") + b"\xd8\x00" + suffix.encode("utf-16-be"),
+        b"\xff\xfe\x00\x00"
+        + prefix.encode("utf-32-le")
+        + b"\x00\xd8\x00\x00"
+        + suffix.encode("utf-32-le"),
+        prefix.encode("utf-32-be") + b"\x00\x00\xd8\x00" + suffix.encode("utf-32-be"),
+    ):
+        undecodable.write_bytes(raw)
+        with pytest.raises(BlueprintConfigError, match="Invalid JSON encoding"):
+            parser.parse(config_path=undecodable, environ={})
+
     invalid = tmp_path / "invalid.json"
     invalid.write_text("{")
     with pytest.raises(BlueprintConfigError, match="Invalid JSON"):

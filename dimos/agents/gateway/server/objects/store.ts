@@ -33,6 +33,7 @@ export const serveStore: ServeObject = (host, deps) =>
         report: deps.report,
       });
       return {
+        profiles: feed(self, "profiles", GatewayState.profiles, agent.profiles.status),
         link,
         load: feed(self, "load", GatewayState.load, agent.loader.status),
         runs: feed(self, "runs", GatewayState.runs, agent.runs.status),

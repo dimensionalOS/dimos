@@ -14,6 +14,8 @@
 
 
 from pathlib import Path
+import subprocess
+from unittest.mock import call
 
 import pytest
 from pytest_mock import MockerFixture
@@ -66,3 +68,38 @@ def test_a_layers_relative_asset_names_are_fetched_from_beside_it(
     lfs.pull_model_assets(UsdModel.from_file(scene))
 
     assert set(pull.call_args.args[0]) == {hull}
+
+
+def test_initialize_git_lfs_configures_only_repository(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    run = mocker.patch.object(lfs.subprocess, "run")
+
+    lfs._initialize_git_lfs(tmp_path)
+
+    assert run.call_args_list == [
+        call(["git", "--version"], capture_output=True, check=True, text=True),
+        call(["git-lfs", "version"], capture_output=True, check=True, text=True),
+        call(
+            ["git", "lfs", "install", "--local", "--skip-repo"],
+            cwd=tmp_path,
+            capture_output=True,
+            check=False,
+            text=True,
+        ),
+    ]
+
+
+def test_initialize_git_lfs_ignores_configuration_error(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    install_result = subprocess.CompletedProcess(
+        ["git", "lfs", "install", "--local", "--skip-repo"],
+        2,
+        stderr="unable to write repository config",
+    )
+    run = mocker.patch.object(lfs.subprocess, "run", side_effect=[None, None, install_result])
+
+    lfs._initialize_git_lfs(tmp_path)
+
+    assert run.call_count == 3

@@ -37,7 +37,7 @@ from dimos.core.coordination.blueprint_config.schema import (
     normalize_option_name,
 )
 from dimos.core.coordination.blueprint_config.values import deep_set, plain_mapping
-from dimos.core.global_config import ENV_FILE, GlobalConfig
+from dimos.core.global_config import ENV_FILE, GlobalConfig, dotenv_files
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -119,9 +119,11 @@ def configuration_environment(
         if ENV_FILE is None:
             environ = os.environ
         else:
-            from_dotenv = {
-                key: value for key, value in dotenv_values(ENV_FILE).items() if value is not None
-            }
+            from_dotenv: dict[str, str] = {}
+            for dotenv_path in dotenv_files(ENV_FILE):
+                for key, value in dotenv_values(dotenv_path).items():
+                    if value is not None:
+                        from_dotenv[key] = value
             environ = {**from_dotenv, **os.environ}
     removed = sorted(name for name in environ if name.upper() in REMOVED_ENVIRONMENT_NAMES)
     required = [name for name in removed if name.upper() in REQUIRED_ENVIRONMENT_MIGRATIONS]
@@ -167,7 +169,8 @@ def read_config_file(path: Path, *, missing_ok: bool = False) -> Mapping[str, An
             return {}
         raise BlueprintConfigError(f"Could not read config file {path}: {error}") from error
     try:
-        values = json.loads(raw)
+        # json.loads(bytes) decodes with surrogatepass; decode strictly first.
+        values = json.loads(raw.decode(json.detect_encoding(raw)))
     except UnicodeDecodeError as error:
         raise BlueprintConfigError(
             f"Invalid JSON encoding in config file {path}: {error}"
@@ -186,8 +189,9 @@ def merge_global_environment(
     destination: dict[str, Any],
     environ: Mapping[str, str],
 ) -> None:
-    global_env_names = global_environment_names()
+    global_env_priority = global_environment_priority()
     targets = _global_option_targets()
+    applied_rank: dict[str, int] = {}
 
     def set_coerced(path: tuple[str, ...], raw_name: str, value: str) -> None:
         target = targets.get(normalize_option_name(".".join(path)))
@@ -195,13 +199,22 @@ def merge_global_environment(
         deep_set(destination, path, coerced)
 
     for raw_name, value in environ.items():
-        global_field = global_env_names.get(raw_name.lower())
-        if global_field is not None:
-            set_coerced((global_field,), raw_name, value)
+        entry = global_env_priority.get(raw_name.lower())
+        if entry is not None:
+            global_field, rank = entry
+            if global_field not in applied_rank or rank < applied_rank[global_field]:
+                set_coerced((global_field,), raw_name, value)
+                applied_rank[global_field] = rank
             continue
         parts = tuple(part.lower().replace("-", "_") for part in raw_name.split("__"))
         if len(parts) >= 2 and parts[0] == "g":
-            set_coerced(parts[1:], raw_name, value)
+            if len(parts) == 2 and (alias_entry := global_env_priority.get(parts[1])) is not None:
+                global_field, rank = alias_entry
+                if global_field not in applied_rank or rank < applied_rank[global_field]:
+                    set_coerced((global_field,), raw_name, value)
+                    applied_rank[global_field] = rank
+            else:
+                set_coerced(parts[1:], raw_name, value)
 
 
 def _global_option_targets() -> dict[str, OptionTarget]:
@@ -215,6 +228,10 @@ def _global_option_targets() -> dict[str, OptionTarget]:
         )
         targets[normalize_option_name(target.relative_name)] = target
         targets[normalize_option_name(target.qualified_name)] = target
+        if len(path) == 1:
+            for alias in global_cli_aliases(path[0]):
+                targets[normalize_option_name(alias)] = target
+                targets[normalize_option_name(f"g.{alias}")] = target
     return targets
 
 
@@ -266,23 +283,69 @@ def merge_global_cli(
         index += 1
 
 
+def global_cli_aliases(field_name: str) -> tuple[str, ...]:
+    """Lowercase alternate CLI names declared via AliasChoices (e.g. ``zenoh_domain``)."""
+    info = GlobalConfig.model_fields.get(field_name)
+    if info is None or not isinstance(info.validation_alias, AliasChoices):
+        return ()
+    return tuple(
+        choice
+        for choice in info.validation_alias.choices
+        if isinstance(choice, str) and choice.islower() and choice != field_name
+    )
+
+
 def reserved_global_short_names() -> set[str]:
     reserved = set(GlobalConfig.model_fields)
     for name, info in GlobalConfig.model_fields.items():
+        reserved.update(global_cli_aliases(name))
         if scalar_annotation_types(info.annotation) == {bool}:
             reserved.add(f"no_{name}")
     return reserved
 
 
-def global_environment_names() -> dict[str, str]:
-    names: dict[str, str] = {}
+def global_environment_priority() -> dict[str, tuple[str, int]]:
+    """Map lowercase env/alias name to ``(canonical_field_name, priority_rank)``.
+
+    Lower rank wins, matching ``AliasChoices`` order (so ``DIMOS_DOMAIN_ID``
+    takes precedence over ``ZENOH_DOMAIN``, and ``DIMOS_TRANSPORT`` over ``TRANSPORT``).
+    """
+    priorities: dict[str, tuple[str, int]] = {}
     for field_name, info in GlobalConfig.model_fields.items():
-        names[field_name.lower()] = field_name
+        rank = 0
         alias = info.validation_alias
         if isinstance(alias, str):
-            names[alias.lower()] = field_name
+            priorities.setdefault(alias.lower(), (field_name, rank))
+            rank += 1
         elif isinstance(alias, AliasChoices):
             for choice in alias.choices:
                 if isinstance(choice, str):
-                    names[choice.lower()] = field_name
-    return names
+                    priorities.setdefault(choice.lower(), (field_name, rank))
+                    rank += 1
+        priorities.setdefault(field_name.lower(), (field_name, rank))
+    return priorities
+
+
+def global_environment_names() -> dict[str, str]:
+    return {name: field for name, (field, _) in global_environment_priority().items()}
+
+
+def canonicalize_global_mapping(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Translate known GlobalConfig alias keys (e.g. ``zenoh_domain`` -> ``domain_id``).
+
+    Unknown keys are preserved untouched so validation reports them clearly.
+    When both a canonical name and an alias appear, ``AliasChoices`` priority wins.
+    """
+    priorities = global_environment_priority()
+    result: dict[str, Any] = {}
+    best_rank: dict[str, int] = {}
+    for key, value in values.items():
+        entry = priorities.get(key.lower())
+        if entry is None:
+            result[key] = value
+            continue
+        canonical, rank = entry
+        if canonical not in best_rank or rank < best_rank[canonical]:
+            result[canonical] = value
+            best_rank[canonical] = rank
+    return result

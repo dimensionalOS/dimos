@@ -204,7 +204,7 @@ def pytest_make_collect_report(
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        "self_hosted: tests that need the self-hosted runner (LFS, ROS, CUDA, etc.)",
+        "self_hosted: tests that need the self-hosted runner (large datasets, ROS, CUDA, etc.)",
     )
     config.addinivalue_line(
         "markers",
@@ -237,6 +237,8 @@ def pytest_configure(config):
 
     if config.pluginmanager.hasplugin("_cov"):
         os.environ["COVERAGE_PROCESS_START"] = str(config.rootpath / "pyproject.toml")
+        # Children launched from other workspaces must write beside pytest's coverage data.
+        os.environ["COVERAGE_FILE"] = os.path.abspath(os.environ.get("COVERAGE_FILE", ".coverage"))
 
     # Only spawn on the controller, without doing it on xdist workers.
     if not hasattr(config, "workerinput"):
@@ -250,8 +252,11 @@ def _global_config_guard():
     from dimos.core.global_config import global_config
 
     snapshot = global_config.model_dump()
+    fields_set = set(global_config.model_fields_set)
     yield
     global_config.update(**snapshot)
+    global_config.model_fields_set.clear()
+    global_config.model_fields_set.update(fields_set)
 
 
 # Undo global_config mutations when the scope that made them ends. Without
@@ -310,7 +315,10 @@ def pytest_collection_modifyitems(config, items):
             not os.getenv("TYPESAFENAVIGATIONAGENT__API_KEY"),
             "TYPESAFENAVIGATIONAGENT__API_KEY not set",
         ),
-        "skipif_no_ros": (not _has_ros(), "ROS dependencies are not present"),
+        "skipif_no_ros": (
+            not _has_ros() and not (os.getenv("CI") and os.getenv("ROS_DISTRO")),
+            "ROS dependencies are not present",
+        ),
         "skipif_macos_bug": (_is_macos(), "Some tests are buggy on Mac OS"),
         "skipif_macos": (_is_macos(), "Not intended to run on macOS"),
         "skipif_aarch64": (

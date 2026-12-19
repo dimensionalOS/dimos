@@ -261,9 +261,11 @@ stream the running modules publish.
 
 The planner treats every mapped point as an obstacle, including the object you
 pick and the surface you place onto. On the xArm grasp blueprints,
-`ManipulationLocalize` handles both: `add_surface` puts the table in as one flat
-box, and `ignore_object`, `hold_object` and `release_object` keep the object out
-of the map while you grasp, carry and place it. The planner checks the arm and
-gripper, not a held object, so lift it clear before moving sideways.
+`ManipulationLocalize.add_surface` puts the table in as one flat box, and its
+`object_box` gives an object's box. The planner's `ignore_object`, `hold_object`
+and `release_object` take that box and keep the object out of the map while you
+grasp, carry and place it. After `hold_object` the planner
+also checks the held object, as a box on the tool tip, against the map and the
+surfaces.
 [Voxel map obstacles](/docs/capabilities/manipulation/xarm-grasp.md#voxel-map-obstacles)
 explains the map.

@@ -869,9 +869,11 @@ def test_suites_and_agents_importable() -> None:
         "pi",
         "dimcode",
         "dimos_agent",
+        "policy",
     }
+    required = {"dimos.evals.agents.policy": ["policy_path=unused", 'joint_names=["j0"]']}
     for module_name in agents:
-        assert callable(load_agent(module_name).run), module_name
+        assert callable(load_agent(module_name, required.get(module_name, [])).run), module_name
 
 
 def test_load_agent_is_the_module_plus_set_overrides() -> None:

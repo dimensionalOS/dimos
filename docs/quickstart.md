@@ -6,7 +6,7 @@ When you are ready for more, the same install works with physics simulation, a r
 
 ## Before you begin
 
-You need a machine running **Ubuntu 22.04 or newer** or **macOS 14 or newer**, with about **10 GB of free disk**, and **16 GB of RAM**. A GPU is only required later for perception and AI features, so any reasonably modern laptop can run this quickstart.
+You need a machine running **Ubuntu 22.04 or newer** or **macOS 15 or newer**, with about **10 GB of free disk**, and **16 GB of RAM**. A GPU is only required later for perception and AI features, so any reasonably modern laptop can run this quickstart.
 
 The full hardware matrix, including tested configurations and Jetson boards, is on the [system requirements](/docs/requirements.md) page.
 
@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 If you prefer to read the script before running it, it lives at [scripts/install.sh](https://github.com/dimensionalOS/dimos/blob/main/scripts/install.sh) in the repository.
 
-When the installer finishes, follow its activation command and continue to [Run your first replay](#run-your-first-replay). Python 3.12 is installed automatically if needed.
+When the installer finishes, follow its activation command and continue to [Run your first replay](#run-your-first-replay). Python is installed automatically if needed.
 
 See [installation](/docs/installation/index.md) for library/developer modes, platform support, and extras.
 
@@ -40,19 +40,38 @@ dimos --replay run unitree-go2
 
     On the first run, roughly **75 MB** of recorded session data is downloaded before anything appears, so the Rerun window may stay black for a minute or two. That is normal. If it stays black well beyond the download, check the terminal output for errors.
 
+Replay runs the navigation stack on a fixed recording. To send commands that move a virtual robot, try [MuJoCo](#simulation-mujoco). To send natural-language instructions, try the [LLM agent](#llm-agent) in simulation.
 
-Congratulations, you have a full dimOS navigation stack running on recorded data. Everything below is optional and independent, so pick whichever branch matches your goal.
+## Read replay data from Python
+
+Leave the replay running. Open a second terminal in the same directory and activate the same Python environment. Save this as `read_replay.py` and run `python read_replay.py`.
+
+```python skip
+from dimos import Dimos
+
+app = Dimos.connect()
+try:
+    print(app.peek_stream("color_image", timeout=5.0))
+finally:
+    app.stop()
+```
+
+This prints information about one recorded camera frame. Change `color_image` to `odom` and run it again to print a pose from the odometry stream. If you see `None`, no frame or pose arrived within five seconds. Try again while the recording is playing. Press Ctrl+C in the replay terminal when you're done. See the [Python API](/docs/usage/python-api.md#peeking-streams) for more ways to inspect streams.
 
 ## Next steps
 
 ### Simulation (MuJoCo)
 
-The installer's default extras include `sim`. To run a physics simulation, pass `--simulation`:
+The installer's default extras include `sim`. To try the Go2 in MuJoCo:
 
 ```bash
-dimos --simulation run unitree-go2    # quadruped
-dimos --simulation run unitree-g1     # humanoid
+dimos --simulation run unitree-go2
 ```
+
+For the G1, run `dimos list` in the active environment to choose the simulation blueprint:
+
+- If `unitree-g1-sim` is listed (as in dimOS 0.0.16.post1), use `dimos --simulation run unitree-g1-sim`. That release's `unitree-g1` does not support simulation.
+- On `main`, the separate `-sim` blueprint is gone. Use `dimos --simulation run unitree-g1` to select MuJoCo.
 
 !!! note
 
@@ -75,7 +94,7 @@ dimos run unitree-go2
 
 ### LLM agent
 
-The agentic blueprints add an LLM agent that controls the robot through natural language. The default agent uses OpenAI's `gpt-4o`, so you need an `OPENAI_API_KEY` in your environment before starting it. Other providers and local models are covered in the [agents guide](/docs/capabilities/agents/index.md).
+The `unitree-go2-agentic` blueprint pairs the built-in `Agent` with `McpServer` for natural-language control. Set `OPENAI_API_KEY` for the default model or [choose another provider or a local model](/docs/capabilities/agents/index.md#models). To test skills without an LLM or robot, try the [standalone MCP example](/docs/capabilities/agents/index.md#mcp) instead.
 
 ```bash
 export OPENAI_API_KEY=<YOUR_KEY>
@@ -83,18 +102,20 @@ dimos --simulation run unitree-go2-agentic --daemon   # run in the background
 dimos agent-send "explore the room"                   # talk to the agent
 ```
 
-Every robot skill is also exposed over MCP, which means external tools and coding agents can call them directly:
+External clients can also call skills directly. With only the simulated Go2 running, list the tools first, then call `move_to` without asking the LLM:
 
 ```bash
 dimos mcp list-tools
 dimos mcp call move_to --arg x=0.5 --arg relative=true
 ```
 
+To connect a coding agent such as Claude Code, Codex, or Cursor to those skills, see the [MCP server README](/dimos/agents/mcp/README.md).
+
 Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`. The full command reference is in the [CLI guide](/docs/usage/cli.md).
 
 ### Cockpit in the browser
 
-Add `--local-relay` to see the camera and the map in your browser and drive the robot with the keyboard. It needs the `web` extra:
+Add `--local-relay` to view the replay in your browser. This needs the `web` extra.
 
 ```bash
 uv pip install 'dimos[base,unitree,web]'
@@ -108,12 +129,13 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/docs/web/index.md) 
 | Command | What it does |
 | --- | --- |
 | `dimos --replay run unitree-go2` | Quadruped navigation replay with SLAM, costmap, and A-star planning |
-| `dimos --replay --replay-db go2_bigoffice run unitree-go2-memory` | Quadruped spatial memory replay |
+| `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2-memory` | Quadruped spatial memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped LLM agent plus MCP server in simulation (needs `OPENAI_API_KEY`) |
-| `dimos --simulation run unitree-g1` | Humanoid in MuJoCo simulation |
+| `dimos --simulation run unitree-g1` | G1 on `main`. See [Simulation](#simulation-mujoco) for the release command. |
 | `dimos --replay run drone-basic` | Drone video and telemetry replay |
 | `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed |
 | `dimos run demo-camera` | Webcam demo, no robot needed |
+| `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun (needs the `oak` extra) |
 | `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 (needs the `manipulation` extra) |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agent using a local LLM (needs Ollama running via `ollama serve`) |
 

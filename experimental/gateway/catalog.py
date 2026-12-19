@@ -16,10 +16,11 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any
 
-from experimental.gateway import annotations as annotation_file
+from experimental.gateway import annotations as annotation_file, choices
 from experimental.gateway.errors import StatusError
 
 
@@ -43,6 +44,28 @@ def abilities_of(modules: list[str], notes: dict[str, Any]) -> list[str]:
         for ability in notes.get("module_abilities", {}).get(module, [])
     }
     return [ability for ability in notes.get("abilities", {}) if ability in have]
+
+
+def option_modules(option: dict[str, Any]) -> list[str]:
+    """The registry names of the modules an option (or a blueprint) adds, its nested choices' options included."""
+    return [module["module"] for module in option.get("modules") or []] + [
+        name
+        for choice in option.get("choices") or []
+        for nested in choice["options"]
+        for name in option_modules(nested)
+    ]
+
+
+def labelled_choices(
+    record: dict[str, Any], note: dict[str, Any], notes: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The blueprint's choice tree with its annotations.yaml labels, and each option's abilities."""
+    labelled: list[dict[str, Any]] = copy.deepcopy(record.get("choices") or [])
+    choices.annotate({"choices": labelled}, note.get("choices"))
+    for choice in choices.every_choice(labelled):
+        for option in choice["options"]:
+            option["abilities"] = abilities_of(option_modules(option), notes)
+    return labelled
 
 
 def blueprints(
@@ -74,9 +97,9 @@ def blueprints(
                 "hidden": note.get("hidden", annotation_file.HIDDEN_NAME.search(name) is not None),
                 "recommended_config": note.get("recommended_config", []),
                 "modules": [module["module"] for module in record.get("modules") or []],
-                "abilities": abilities_of(
-                    [module["module"] for module in record.get("modules") or []], notes
-                ),
+                # what it can do under some pick of its choices: the default's modules and every option's
+                "abilities": abilities_of(option_modules(record), notes),
+                "choices": labelled_choices(record, note, notes),
                 "importable": record.get("importable"),
                 "import_error": record.get("import_error"),
                 "missing_module": record.get("missing_module"),
@@ -95,7 +118,14 @@ def modules(
     robots_of: dict[str, set[str]] = {}
     blueprints_of: dict[str, set[str]] = {}
     for record in cache.get("results", {}).values():
-        for module in record.get("modules") or []:
+        # what any option runs, not only the default picks
+        optional = [
+            module
+            for choice in choices.every_choice(record.get("choices") or [])
+            for option in choice["options"]
+            for module in option["modules"]
+        ]
+        for module in [*(record.get("modules") or []), *optional]:
             blueprints_of.setdefault(module["class"], set()).add(record["name"])
             if record.get("robot"):
                 robots_of.setdefault(module["class"], set()).add(record["robot"])

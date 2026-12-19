@@ -27,13 +27,11 @@ Assets live under:
     └── drake_meshes/        # content-addressed converted mesh artifacts
 ```
 
-`GitAssetCache` uses the “fresh-when-safe” policy:
-
-- clone when the source is missing;
-- update clean cached repos before use;
-- warn and keep cached content if update fails;
-- warn and skip update for dirty cached repos or checkouts with local-only
-  commits, preserving local work.
+`GitAssetCache` clones missing repositories with a five-minute timeout.
+It reuses a local commit when the source specifies its full hash. For other
+refs, it fetches updates with a 30-second timeout. If the fetch fails or
+the checkout has local changes or local-only commits, it warns and keeps
+the cached checkout.
 
 `dimos cache clean` removes robot assets along with all other DimOS caches.
 Because source entries are Git checkouts, the command preserves checkouts with

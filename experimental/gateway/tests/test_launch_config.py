@@ -69,6 +69,14 @@ def test_parse_takes_both_forms_and_refuses_a_mix() -> None:
         launches.parse([1])
 
 
+def test_choices_are_picked_on_the_command_line() -> None:
+    launch = launches.parse({"global": {}, "choices": {"arm": "mock"}})
+    assert launches.run_args("demo", launch) == ["run", "demo", "--choice=arm=mock"]
+    assert launches.LaunchConfig.from_json(launch.to_json()).choices == {"arm": "mock"}
+    with pytest.raises(ValueError):
+        launches.parse({"choices": {"arm": 1}})
+
+
 def test_secrets_go_in_the_environment_not_the_command_line() -> None:
     launch = LaunchConfig(
         {"robot_ip": "1.2.3.4"},

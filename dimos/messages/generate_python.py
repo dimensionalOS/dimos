@@ -18,9 +18,9 @@
 from __future__ import annotations
 
 import ctypes
+import os
 from pathlib import Path
 import re
-import shutil
 import sys
 from typing import NamedTuple
 
@@ -431,15 +431,24 @@ def emit(struct: Struct) -> str:
 
 
 def generate(out_dir: Path, messages_dir: Path = MESSAGES_DIR) -> None:
-    """Replace out_dir with one module per .lcm, so a deleted .lcm leaves no module behind."""
-    shutil.rmtree(out_dir, ignore_errors=True)
+    """Write one module per .lcm and delete modules whose .lcm is gone; a reinstall while dimos runs never leaves a module missing."""
+    written = set()
     for lcm_file in sorted(messages_dir.glob("*/*.lcm")):
         struct = parse(lcm_file.read_text())
         if struct.name != lcm_file.stem or struct.package != lcm_file.parent.name:
             raise ValueError(f"{lcm_file} defines {struct.package}.{struct.name}")
         target = out_dir / struct.package / f"{struct.name}.py"
+        written.add(target)
+        source = emit(struct) + "\n"
+        if target.is_file() and target.read_text() == source:
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(emit(struct) + "\n")
+        staged = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        staged.write_text(source)
+        os.replace(staged, target)
+    for stale in out_dir.glob("*/*.py"):
+        if stale not in written:
+            stale.unlink()
 
 
 if __name__ == "__main__":
