@@ -476,3 +476,80 @@ correction during descent. Use separate post-contact trials to assess recovery.
 The stepped actor gets a fresh synthetic depth image every tenth tick. The live
 subscriber uses acquisition time. The stepped experiment does not test camera
 dropouts, network delay, the Desktop/WebXR inputs or hardware timing.
+
+## Train head-camera perception for an empty tote
+
+The shared [surface model](../../dimos/perception/localize/scene_centers.py)
+projects registered RGB-D points into a metric grid. Each column holds peak
+and mean height, log return density and mean RGB. The ONNX model predicts a
+class and center offset per grid cell, plus optional object attributes. Its
+metadata gives the grid spacing and output stride. The shared decoder has no
+robot, class vocabulary or expected object count.
+
+Here the example labels each bottle base as loose or contained in tote
+coordinates. Its five attributes describe body width, the face angle as
+cosine and sine of four times yaw, and the two components of the offset to
+the middle of the pump paddle. Width is in centimetres relative to 6 cm.
+Offsets are in centimetres. The simulator supplies poses and mesh dimensions
+only to the renderer, training targets and independent evaluation. At run
+time the G1 uses aligned head RGB-D, camera registration and the measured
+support plane. Geometric rim tracking, pocket selection and wrist motion
+remain separate. A bottle pick needs a visible target. A tote pick can be
+requested independently with free hands. A release only reports what the
+camera currently sees.
+
+Use the installed Sim2 interpreter `D` for rendering. Use an environment
+`T` with the matching DimOS wheel and [training requirements](requirements-training.txt)
+for fitting and validation. Split approaches before rendering. In this example
+each trace is under a split, method and case directory. Record traces with
+`delivery.py` and the same scene configuration. Reserve entirely separate
+starts for the final paired evaluation.
+
+```bash
+"$D" "$X/render_scene.py" "$R/input/office.json" "$R/train" \
+  "$R"/development/*/*/trajectory.npz
+"$D" "$X/render_scene.py" "$R/input/office.json" "$R/draws" \
+  "$R"/development/*/*/trajectory.npz --arrangements 1000 --seed 65391
+"$D" "$X/render_scene.py" "$R/input/office.json" "$R/val" \
+  "$R"/validation/*/*/trajectory.npz
+"$T" "$X/train_scene.py" "$R/train" "$R/fit" --pattern '*.npz' \
+  --additional "$R/draws" --steps 7500 --batch 32 --seed 3249 --device cpu
+"$T" "$X/validate_scene.py" "$R/val" "$R/fit/scene-7500.onnx" --pattern '*.npz'
+```
+
+The additional views reuse recorded camera poses with pose jitter. MuJoCo
+settles randomized partial and full loads for 0.6 seconds before rendering.
+The example uses a six-bottle layout. Validation matches centers one to one
+within each class and reports matches below 25 mm in XY. This tolerance is
+only for the offline localization metric. A delivery is scored independently
+from object poses, destination support and release.
+
+In a **copy** of an existing station input directory `I`, bind the chosen
+model to the program. Keep the existing motion and wrist actors unchanged.
+
+```bash
+"$D" - "$I" "$R/fit/scene-7500.onnx" <<'PY'
+from pathlib import Path
+import shutil
+import sys
+from dimos.autoresearch.artifact import digest
+from dimos.robot.unitree.g1.packing import PackingCandidate
+
+directory, network = map(Path, sys.argv[1:])
+model = directory / "scene.onnx"
+shutil.copyfile(network, model)
+program = directory / "program.json"
+candidate = PackingCandidate.model_validate_json(program.read_bytes())
+candidate = candidate.model_copy(update={"perception_sha256": digest(model)})
+program.write_text(candidate.model_dump_json(indent=2))
+PY
+"$D" "$X/station.py" "$I" "$R/learned" --revision "$REVISION" \
+  --lockfile "$LOCK" --scene "$USD" --bottles 6 --delivery --wrist
+```
+
+Use the revision and lockfile of the installed wheel and the surveyed scene
+USD. The sensor reads `scene.onnx` next to `site.json`. The stepped pilot
+reads it next to the packed candidate. Both verify its digest. Programs
+without a perception selection continue to request the original geometric
+detector. Archive the program, all four networks, site and survey, training
+manifest and split together. Keep the recordings and weights out of git.
