@@ -14,6 +14,7 @@
 
 from collections.abc import Iterator
 from dataclasses import asdict
+import errno
 import json
 import os
 from pathlib import Path
@@ -940,9 +941,11 @@ def test_a_recorder_that_does_not_start_is_the_daemon_s_startup_error(
     monkeypatch.setattr(os, "_exit", sys.exit)
 
     result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha", "--daemon"])
-    os.close(daemon_fd)
 
     assert result.exit_code == 1
+    with pytest.raises(OSError) as closed:
+        os.fstat(daemon_fd)
+    assert closed.value.errno == errno.EBADF
     assert core_daemon.read_daemon_status(launcher_fd) == {
         "ok": False,
         "error": "the recorder exited before it was ready",

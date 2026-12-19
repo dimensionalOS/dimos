@@ -29,29 +29,43 @@ import pytest
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV, fork_daemon, write_daemon_status
 
 
-def test_failed_daemon_releases_startup_resources(tmp_path: Path) -> None:
+@pytest.mark.parametrize("broken_stderr", [False, True], ids=["stderr-open", "stderr-broken"])
+def test_failed_daemon_releases_startup_resources(tmp_path: Path, broken_stderr: bool) -> None:
     # Wait for the re-executed child itself: the launcher returns on the status reply.
     command = [sys.executable, "-m", "dimos.cli.dimos", "--viewer", "none", "--n-workers", "1"]
-    with TemporaryDirectory() as scratch, (tmp_path / "status").open("w+") as status:
-        result = subprocess.run(
-            [*command, "run", "replay-module", "--replaymodule.dataset=", "--daemon"],
-            env=os.environ
-            | {
-                DAEMON_STATUS_FD_ENV: str(status.fileno()),
-                "TMPDIR": scratch,
-                "XDG_STATE_HOME": str(tmp_path),
-                "XDG_CONFIG_HOME": str(tmp_path),
-            },
-            pass_fds=(status.fileno(),),
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        status.seek(0)
-        assert result.returncode == 1, result.stderr
-        assert json.load(status)["ok"] is False
-        assert not list((tmp_path / "dimos/cache-users").glob("*.lock"))
-        assert not list(Path(scratch).glob("pymp-*"))
+    stderr_fd: int | None = None
+    if broken_stderr:
+        read_fd, stderr_fd = os.pipe()
+        os.close(read_fd)
+    try:
+        with TemporaryDirectory() as scratch, (tmp_path / "status").open("w+") as status:
+            result = subprocess.run(
+                [*command, "run", "replay-module", "--replaymodule.dataset=", "--daemon"],
+                env=os.environ
+                | {
+                    DAEMON_STATUS_FD_ENV: str(status.fileno()),
+                    "TMPDIR": scratch,
+                    "XDG_STATE_HOME": str(tmp_path),
+                    "XDG_CONFIG_HOME": str(tmp_path),
+                },
+                pass_fds=(status.fileno(),),
+                stdout=subprocess.PIPE,
+                stderr=stderr_fd if stderr_fd is not None else subprocess.PIPE,
+                text=True,
+                timeout=60,
+            )
+            status.seek(0)
+            payload = json.load(status)
+            assert result.returncode == 1, result.stderr
+            assert payload["ok"] is False
+            assert payload.get("error")
+            if not broken_stderr:
+                assert "Traceback" in result.stderr
+            assert not list((tmp_path / "dimos/cache-users").glob("*.lock"))
+            assert not list(Path(scratch).glob("pymp-*"))
+    finally:
+        if stderr_fd is not None:
+            os.close(stderr_fd)
 
 
 @pytest.mark.parametrize("operation", ["set_inheritable", "fork", "waitpid"])

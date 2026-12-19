@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import datetime, timezone
+import io
 import os
 from pathlib import Path
 import signal
@@ -512,41 +514,56 @@ def run(
             return
 
         # The re-executed daemon holds its own cache guard through @cache_usage_locked.
-        started = False
+        status_closed = False
+
+        def report_status(payload: dict[str, Any]) -> None:
+            nonlocal status_closed
+            if status_closed:
+                return
+            status_closed = True
+            try:
+                write_daemon_status(status_fd, payload)
+            finally:
+                with suppress(OSError):
+                    os.close(status_fd)
 
         def ready(coordinator: ModuleCoordinator) -> None:
-            nonlocal started
             # Workers dup2 /dev/null over the terminal fds they inherited.
             coordinator.suppress_console()
-            write_daemon_status(
-                status_fd,
+            report_status(
                 {
                     "ok": True,
                     "n_modules": coordinator.n_modules,
                     "pid": entry.pid,
                     "mcp_url": entry.mcp_url,
                     "domain_id": entry.domain_id,
-                },
+                }
             )
-            os.close(status_fd)
             redirect_stdio_to_devnull()
-            started = True
 
         entry.pid = os.getpid()
         try:
             _record(entry)
             _run_registered(blueprint, parsed_config, entry, on_ready=ready)
         except Exception as exc:
-            if started:
+            if status_closed:
                 raise
-            if isinstance(exc, (CoordinatorAlreadyRunningError, RecorderStartError)):
-                startup_error = str(exc)
-            else:
-                traceback.print_exc()
-                startup_error = f"{type(exc).__name__}: {exc}"
-            sys.stderr.flush()
-            write_daemon_status(status_fd, {"ok": False, "error": startup_error})
+            expected_error = isinstance(exc, (CoordinatorAlreadyRunningError, RecorderStartError))
+            startup_error = str(exc) if expected_error else f"{type(exc).__name__}: {exc}"
+            report_status({"ok": False, "error": startup_error})
+            if not expected_error and sys.stderr is not None:
+                try:
+                    traceback.print_exc(file=sys.stderr)
+                    sys.stderr.flush()
+                except Exception:
+                    # Replace a broken stderr so shutdown flushing cannot turn exit 1 into 120.
+                    sys.stderr = io.StringIO()
             raise typer.Exit(1) from exc
+        finally:
+            if not status_closed:
+                status_closed = True
+                with suppress(OSError):
+                    os.close(status_fd)
     else:
         try:
             _record(entry)
