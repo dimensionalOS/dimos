@@ -23,10 +23,10 @@ readers/writers. Built-in workflows expose it through `dimos imitation`.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import nullcontext
 from itertools import chain
 import json
 from pathlib import Path
+import shutil
 from typing import Any
 
 from dimos.imitation.dataprep.core import (
@@ -35,6 +35,7 @@ from dimos.imitation.dataprep.core import (
     inspect_episodes,
     iter_episode_samples,
 )
+from dimos.imitation.dataprep.formats.hdf5 import writer as hdf5
 from dimos.imitation.dataprep.formats.lerobot.features import canonical_feature_names
 from dimos.imitation.dataprep.formats.lerobot.publication import staged_dataset
 from dimos.imitation.dataprep.schema import (
@@ -51,6 +52,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+_SIDECAR_SUFFIX = ".dimos_meta.json"
 
 
 def _open_recording(path: str | Path) -> Store:
@@ -61,6 +63,12 @@ def _open_recording(path: str | Path) -> Store:
     if source.suffix == ".mcap":
         return McapStore(path=str(source), decode_metadata=True)
     raise ValueError(f"Unsupported recording {str(source)!r}: expected a .db or .mcap artifact")
+
+
+def _sidecar_path(dataset_path: Path) -> Path:
+    if dataset_path.is_dir():
+        return dataset_path / "dimos_meta.json"
+    return dataset_path.with_suffix(_SIDECAR_SUFFIX)
 
 
 def _write_dimos_meta(
@@ -96,14 +104,33 @@ def _write_dimos_meta(
             {key: spec.dtype for key, spec in config.recording_schema.observation.items()},
             config.recording_schema.action.keys(),
         )
-    # Writers return a directory (lerobot) or a file (hdf5). Put the sidecar
-    # *inside* a directory, or *beside* a file (`<name>.dimos_meta.json`).
-    if dataset_path.is_dir():
-        meta_path = dataset_path / "dimos_meta.json"
-    else:
-        meta_path = dataset_path.with_name(f"{dataset_path.stem}.dimos_meta.json")
-    with open(meta_path, "w") as f:
+    with open(_sidecar_path(dataset_path), "w") as f:
         json.dump(meta, f, indent=2, default=str)
+
+
+def _publish_hdf5(staged: Path, destination: Path) -> None:
+    """Publish the sidecar first and commit the pair with the dataset rename.
+
+    Each replace is atomic on its own. The pair is not crash-atomic.
+    """
+    staged_meta = _sidecar_path(staged)
+    meta = destination.parent / staged_meta.name
+    hdf5.prepare_replacement(staged_meta, meta)
+    previous = staged.parent / "previous.json"
+    if meta.exists():
+        shutil.copy2(meta, previous)
+    try:
+        staged_meta.replace(meta)
+        staged.replace(destination)
+    except BaseException:
+        # A rename can succeed before Python raises on return. The private
+        # staging directory tells us whether only the sidecar moved.
+        if not staged_meta.exists() and staged.exists():
+            if previous.exists():
+                previous.replace(meta)
+            else:
+                meta.unlink()
+        raise
 
 
 def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Path:
@@ -255,37 +282,46 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
                     produced.append(ep)
                 episodes_done += 1
 
-        samples = _all_samples()
-        try:
-            first_sample = next(samples)
-        except StopIteration as error:
-            recorded_streams = sorted({ref.stream for ref in streams.values()})
-            counts = ", ".join(
-                f"{stream_name}={store.stream(stream_name).count()}"
-                for stream_name in recorded_streams
-            )
-            raise RuntimeError(
-                f"No synchronized samples were produced from {total} successful episode(s). "
-                f"Recorded stream counts: {counts}. Check that every configured stream records "
-                "data during each episode before changing the synchronization contract."
-            ) from error
+            if not samples_seen:
+                recorded_streams = sorted({ref.stream for ref in streams.values()})
+                counts = ", ".join(
+                    f"{stream_name}={store.stream(stream_name).count()}"
+                    for stream_name in recorded_streams
+                )
+                raise RuntimeError(
+                    f"No synchronized samples were produced from {total} successful episode(s). "
+                    f"Recorded stream counts: {counts}. Check that every configured stream records "
+                    "data during each episode before changing the synchronization contract."
+                )
 
-        # The writer also supports standalone builds. This outer transaction
-        # includes the sidecar so a failed rebuild preserves the complete dataset.
-        publication = (
-            staged_dataset(output.path) if output.format == "lerobot" else nullcontext(output.path)
-        )
-        with publication as staged_path:
-            staged_output = output.model_copy(update={"path": staged_path})
-            dataset_path = Path(selected_writer(chain((first_sample,), samples), staged_output))
+        def write_metadata(path: Path) -> None:
             written = [e.model_copy(update={"id": f"ep_{i:06d}"}) for i, e in enumerate(produced)]
-            _write_dimos_meta(dataset_path, config, written, quality_reports)
+            _write_dimos_meta(path, config, written, quality_reports)
+
+        stream = _all_samples()
+        # Built-in HDF5 checks both destinations before pulling the first sample.
+        # Other writers still require a nonempty stream before they are called.
+        builtin_hdf5 = output.format == "hdf5" and selected_writer is hdf5.write
+        if not builtin_hdf5:
+            stream = chain((next(stream),), stream)
         if output.format == "lerobot":
+            with staged_dataset(output.path) as staged_path:
+                staged_output = output.model_copy(update={"path": staged_path})
+                write_metadata(Path(selected_writer(stream, staged_output)))
             dataset_path = output.path
+        elif builtin_hdf5:
+            publication = hdf5.staged_write(stream, output, sidecar_suffix=_SIDECAR_SUFFIX)
+            with publication as (staged, destination, dataset_path):
+                write_metadata(staged)
+                _publish_hdf5(staged, destination)
+        else:
+            # Custom writers can return their own file or directory.
+            dataset_path = Path(selected_writer(stream, output))
+            write_metadata(dataset_path)
         logger.info(
             "[dataprep] succeeded — wrote %d samples across %d episodes to %s",
             samples_seen,
-            len(written),
+            len(produced),
             dataset_path,
         )
         return dataset_path

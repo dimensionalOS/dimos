@@ -12,28 +12,36 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Round-trip tests for the HDF5 dataset writer/reader.
-
-Builds a tiny in-memory Sample stream (no SqliteStore), writes it, then reads
-it back through `inspect` and asserts the episode/frame counts, per-feature
-shapes, and that stats landed. h5py is a test dependency (`learning` extra), so
-these always run.
-"""
+"""HDF5 round trips and publication of standalone files and DataPrep builds."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import closing
+from itertools import chain
+import json
 from pathlib import Path
 
 import h5py
 import numpy as np
+import pytest
+import pytest_mock
 
+from dimos.imitation.dataprep import build
+from dimos.imitation.dataprep.build import inspect_dataset, run_dataprep
 from dimos.imitation.dataprep.formats.hdf5.reader import inspect
 from dimos.imitation.dataprep.formats.hdf5.writer import write
 from dimos.imitation.dataprep.schema import (
+    DataPrepConfig,
+    EpisodeExtractor,
+    FeatureSpec,
     OutputConfig,
+    RecordingSchema,
     Sample,
+    SyncConfig,
 )
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.sensor_msgs.JointState import JointState
 
 
 def _samples(n_episodes: int = 2, n_frames: int = 3) -> Iterator[Sample]:
@@ -83,6 +91,262 @@ def test_hdf5_extension_appended_when_missing(tmp_path: Path) -> None:
     out = OutputConfig(format="hdf5", path=tmp_path / "noext")
     path = write(_samples(n_episodes=1, n_frames=2), out)
     assert path.name == "noext.hdf5"
+
+
+def test_failed_stream_preserves_standalone_dataset(tmp_path: Path) -> None:
+    output = OutputConfig(format="hdf5", path=tmp_path / "session.h5")
+
+    def interrupted() -> Iterator[Sample]:
+        yield next(_samples())
+        raise OSError("missing frame")
+
+    with pytest.raises(OSError, match="missing frame"):
+        write(interrupted(), output)
+    assert not list(tmp_path.iterdir())
+
+    path = write(_samples(), output)
+    assert path == output.path
+    previous = path.read_bytes()
+    with pytest.raises(OSError, match="missing frame"):
+        write(interrupted(), output)
+    assert path.read_bytes() == previous
+    assert inspect_dataset(path)["frames"] == 6
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.fixture
+def build_config(tmp_path: Path) -> DataPrepConfig:
+    source = tmp_path / "recording.db"
+    with SqliteStore(path=str(source)) as store:
+        stream = store.stream("joints", JointState, codec="lcm")
+        for ts in (1, 2, 3):
+            stream.append(JointState(ts=ts, name=["elbow"], position=[ts]), ts=ts)
+    state = FeatureSpec(
+        stream="joints", field="position", dtype="float32", shape=(1,), names=["elbow"]
+    )
+    return DataPrepConfig(
+        source=str(source),
+        recording_schema=RecordingSchema(
+            episodes=EpisodeExtractor(extractor="ranges", ranges=[(1, 2)]),
+            observation={"state": state},
+            sync=SyncConfig(anchor="state", rate_hz=1, tolerance_ms=0),
+        ),
+        output=OutputConfig(format="hdf5", path=tmp_path / "out" / "pick"),
+    )
+
+
+@pytest.mark.parametrize("mode", ["r", "r+"])
+def test_open_input_rejected_before_consuming_subset(
+    build_config: DataPrepConfig, mode: str
+) -> None:
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    dataset = run_dataprep(build_config)
+    sidecar = dataset.with_suffix(".dimos_meta.json")
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+    other = OutputConfig(format="hdf5", path=dataset.parent / "subset.h5")
+    other.path.write_bytes(b"old output")
+
+    def first_frame() -> Generator[Sample, None, None]:
+        with h5py.File(dataset, mode) as source:
+            state = source["episodes/episode_000000/observation/state"][0]
+            yield Sample(ts=1, episode_id="first", observation={"state": state}, action={})
+
+    # Exhausting the iterator closes the input, so a check at publication is too late.
+    with closing(first_frame()) as source:
+        samples = chain([next(source)], source)
+        with pytest.raises(OSError, match="already open"):
+            write(samples, build_config.output)
+        subset = write(samples, other)
+
+    assert inspect_dataset(subset)["frames"] == 1
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert inspect_dataset(dataset)["frames"] == 3
+    assert set(dataset.parent.iterdir()) == {dataset, sidecar, subset}
+
+
+def test_failed_rebuild_preserves_dataset_and_metadata(build_config: DataPrepConfig) -> None:
+    path = run_dataprep(build_config)
+    assert path == build_config.output.path.with_suffix(".hdf5")
+    meta = path.parent / "pick.dimos_meta.json"
+    previous = path.read_bytes(), meta.read_bytes()
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+
+    # HDF5 rejects embedded NULs when writing root attributes during finalize.
+    build_config.output.metadata = {"robot": "arm\x00"}
+    with pytest.raises(ValueError, match="NULL"):
+        run_dataprep(build_config)
+    assert (path.read_bytes(), meta.read_bytes()) == previous
+
+    # A tuple key fails JSON encoding after the HDF5 file has been closed.
+    build_config.output.metadata = {"extra": {("joint", 0): "elbow"}}
+    with pytest.raises(TypeError, match="tuple"):
+        run_dataprep(build_config)
+    assert (path.read_bytes(), meta.read_bytes()) == previous
+    assert inspect_dataset(path)["frames"] == 2
+
+    build_config.output.metadata = {"robot": "arm"}
+    assert run_dataprep(build_config) == path
+    info = inspect_dataset(path)
+    assert (info["episodes"], info["frames"], info["robot"]) == (1, 3, "arm")
+    assert info["has_stats"] is True
+    updated = json.loads(meta.read_text())
+    assert updated["episodes"][0]["end_ts"] == 3
+    assert updated["quality_reports"][0]["emitted_frames"] == 3
+    assert updated["metadata"] == {"robot": "arm"}
+    assert set(path.parent.iterdir()) == {path, meta}
+
+
+def test_rebuild_truncated_dataset_and_metadata(build_config: DataPrepConfig) -> None:
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    path = run_dataprep(build_config)
+    path.write_bytes(path.read_bytes()[:-1])
+
+    build_config.recording_schema.episodes.ranges = [(1, 2)]
+    assert run_dataprep(build_config) == path
+    with h5py.File(path) as dataset:
+        assert dataset.attrs["num_frames"] == 2
+        assert dataset["episodes/episode_000000/observation/state"][:, 0].tolist() == [1, 2]
+        assert dataset["stats/observation.state"].attrs["count"] == 2
+    meta = json.loads(path.with_suffix(".dimos_meta.json").read_text())
+    assert meta["quality_reports"][0]["emitted_frames"] == 2
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("name", ["pick.dimos_meta.json", "pick.hdf5"])
+@pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
+def test_publish_failure_keeps_dataset_and_sidecar_together(
+    build_config: DataPrepConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    existing: bool,
+    name: str,
+    after: bool,
+) -> None:
+    destination = build_config.output.path.with_suffix(".hdf5")
+    if existing:
+        run_dataprep(build_config)
+    before = {p: p.read_bytes() for p in destination.parent.glob("*")}
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    replace = Path.replace
+    error = KeyboardInterrupt() if after else PermissionError("destination busy")
+
+    def fail_publish(source: Path, target: Path) -> Path:
+        if target.name != name:
+            return replace(source, target)
+        monkeypatch.setattr(Path, "replace", replace)  # Let rollback proceed.
+        if after:
+            replace(source, target)
+        raise error
+
+    monkeypatch.setattr(Path, "replace", fail_publish)
+    with pytest.raises(type(error)) as caught:
+        run_dataprep(build_config)
+
+    assert caught.value is error
+    if after and name == destination.name:
+        meta = destination.with_suffix(".dimos_meta.json")
+        assert inspect_dataset(destination)["frames"] == 3
+        assert json.loads(meta.read_text())["quality_reports"][0]["emitted_frames"] == 3
+        assert set(destination.parent.iterdir()) == {destination, meta}
+    else:
+        assert {p: p.read_bytes() for p in destination.parent.iterdir()} == before
+
+
+@pytest.mark.parametrize("name", ["pick.hdf5", "pick.dimos_meta.json"])
+def test_build_rejects_output_symlinks(build_config: DataPrepConfig, name: str) -> None:
+    directory = build_config.output.path.parent
+    directory.mkdir()
+    link = directory / name
+    target = directory / "other"
+    link.symlink_to(target)
+
+    with pytest.raises(FileExistsError):
+        run_dataprep(build_config)
+
+    assert link.is_symlink()
+    assert list(directory.iterdir()) == [link]
+
+
+@pytest.mark.parametrize("protected", ["standalone", "dataset", "sidecar"])
+def test_read_only_output_preserves_pair(
+    build_config: DataPrepConfig, protected: str, tmp_path: Path, mocker: pytest_mock.MockerFixture
+) -> None:
+    dataset = run_dataprep(build_config)
+    sidecar = dataset.with_suffix(".dimos_meta.json")
+    read_only = sidecar if protected == "sidecar" else dataset
+    read_only.chmod(0o444)
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+
+    if protected == "standalone":
+        fallback = OutputConfig(format="hdf5", path=tmp_path / "local.h5")
+        write(_samples(1, 3), fallback)
+        consumed: list[float] = []
+
+        def frames() -> Iterator[Sample]:
+            for sample in _samples(1, 2):
+                consumed.append(sample.ts)
+                yield sample
+
+        stream = frames()
+        with pytest.raises(PermissionError):
+            write(stream, build_config.output)
+        assert consumed == []
+        retry = write(stream, fallback)
+        assert inspect_dataset(retry)["frames"] == 2
+        with h5py.File(retry, "r") as result:
+            np.testing.assert_array_equal(
+                result["episodes/episode_000000/observation/state"][:, 0], [0, 1]
+            )
+    else:
+        samples = mocker.spy(build, "iter_episode_samples")
+        with pytest.raises(PermissionError):
+            run_dataprep(build_config)
+        samples.assert_not_called()
+
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert read_only.stat().st_mode & 0o777 == 0o444
+    assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+
+
+def test_staging_respects_symlink_before_parent_directory(
+    build_config: DataPrepConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    physical = tmp_path / "physical"
+    recordings = physical / "recordings"
+    recordings.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    Path("current").symlink_to(recordings, target_is_directory=True)
+    build_config.output.path = Path("current/../pick")
+    expected = Path("current/../pick.hdf5")
+    dataset = physical / "pick.hdf5"
+    sidecar = physical / "pick.dimos_meta.json"
+
+    assert write(_samples(), build_config.output) == expected
+    assert inspect_dataset(dataset)["frames"] == 6
+    assert run_dataprep(build_config) == expected
+    assert inspect_dataset(dataset)["frames"] == 2
+    assert json.loads(sidecar.read_text())["quality_reports"][0]["emitted_frames"] == 2
+    assert set(physical.iterdir()) == {recordings, dataset, sidecar}
+
+
+def test_relative_output_stays_in_starting_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    output = OutputConfig(format="hdf5", path=Path("session.h5"))
+    other = tmp_path / "source" / output.path
+    write(_samples(), output.model_copy(update={"path": other}))
+    previous = other.read_bytes()
+
+    def samples() -> Iterator[Sample]:
+        frames = _samples(n_episodes=1, n_frames=2)
+        yield next(frames)
+        monkeypatch.chdir(other.parent)
+        yield from frames
+
+    assert write(samples(), output) == Path("session.h5")
+    assert other.read_bytes() == previous
+    assert inspect_dataset(tmp_path / "session.h5")["frames"] == 2
 
 
 def test_hdf5_stats_values_match(tmp_path: Path) -> None:
