@@ -441,6 +441,47 @@ fn raw_texture(stage: &usd::Stage, shader: &usd::Prim) -> bool {
     token(&texture, "inputs:sourceColorSpace").as_deref() == Some("raw")
 }
 
+/// A color primvar's value on `prim` or the nearest ancestor authoring it (a placed copy's reaches its meshes).
+fn inherited_color(prim: &usd::Prim, name: &str) -> Option<Vec3> {
+    let mut at = Some(prim.clone());
+    while let Some(here) = at {
+        let attribute = here.attribute(name);
+        if let Some(c) = color(&here, name) {
+            return Some(c);
+        }
+        if let Ok(Some(values)) = attribute.get::<Vec<gf::Vec3f>>() {
+            if let Some(c) = values.first() {
+                return Some(Vec3::new(c.x, c.y, c.z));
+            }
+        }
+        at = here.parent();
+    }
+    None
+}
+
+/// The color a UsdPrimvarReader feeding diffuseColor (directly or as its UsdUVTexture's scale) reads for `gprim`.
+fn primvar_tint(stage: &usd::Stage, shader: &usd::Prim, gprim: &usd::Prim) -> Option<Vec3> {
+    let source = |prim: &usd::Prim, input: &str| {
+        let target = prim
+            .attribute(input)
+            .connections()
+            .ok()?
+            .into_iter()
+            .next()?;
+        stage.prim(target.prim_path()).ok()
+    };
+    let mut reader = source(shader, "inputs:diffuseColor")?;
+    if token(&reader, "info:id").as_deref() == Some("UsdUVTexture") {
+        reader = source(&reader, "inputs:scale")?;
+    }
+    if !token(&reader, "info:id").is_some_and(|id| id.starts_with("UsdPrimvarReader")) {
+        return None;
+    }
+    let varname = token(&reader, "inputs:varname")?;
+    inherited_color(gprim, &format!("primvars:{varname}"))
+        .or_else(|| color(&reader, "inputs:fallback"))
+}
+
 struct Materials<'a> {
     stage: &'a usd::Stage,
     textures: bool,
@@ -456,9 +497,26 @@ impl Materials<'_> {
             .ok()
             .flatten();
         let shown = display_color(prim).unwrap_or(Vec3::splat(0.5));
-        let opacity = number(prim, "primvars:displayOpacity").unwrap_or(1.0) as f32;
+        // displayOpacity is a primvar array (one value, or one per element): its first value, as displayColor's.
+        let opacity = prim
+            .attribute("primvars:displayOpacity")
+            .get::<Vec<f32>>()
+            .ok()
+            .flatten()
+            .and_then(|values| values.first().copied())
+            .or_else(|| number(prim, "primvars:displayOpacity").map(|v| v as f32))
+            .unwrap_or(1.0);
+        let surface_shader = bound.as_ref().and_then(|material| {
+            read_preview_surface(self.stage, material.path())
+                .ok()
+                .flatten()
+                .and_then(|surface| self.stage.prim(surface.shader).ok())
+        });
+        let tint = surface_shader
+            .as_ref()
+            .and_then(|shader| primvar_tint(self.stage, shader, prim));
         let key = match &bound {
-            Some(material) => material.path().to_string(),
+            Some(material) => format!("{} {tint:?}", material.path()),
             None => format!("{shown:?} {opacity}"),
         };
         if let Some(&index) = self.known.get(&key) {
@@ -509,6 +567,9 @@ impl Materials<'_> {
                     Channel::Texture(_) => material.color = [1.0; 3],
                     // UsdPreviewSurface's own default.
                     Channel::Unset => material.color = [0.18; 3],
+                }
+                if let Some(tint) = tint {
+                    material.color = tint.into();
                 }
                 if let Channel::Value(v) = surface.roughness {
                     material.roughness = v;
@@ -604,7 +665,10 @@ pub fn load(
         .map_err(usd_error)?;
     let mut paths = Vec::new();
     stage
-        .traverse(usd::PrimPredicate::DEFAULT, |p| paths.push(p.clone()))
+        // Into instances too: a placed copy is often an instanceable reference.
+        .traverse(usd::PrimPredicate::DEFAULT_PROXIES, |p| {
+            paths.push(p.clone())
+        })
         .map_err(usd_error)?;
     let mut xforms = openusd_schemas::geom::XformCache::new(None);
     let mut world = |prim: &usd::Prim| -> Result<DMat4, String> {

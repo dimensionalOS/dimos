@@ -17,6 +17,10 @@ path = "src/bin/sim2_camera.rs"
 name = "sim2_h264_camera"
 path = "src/bin/sim2_h264_camera.rs"
 
+[[bin]]
+name = "sim2_camera_stills"
+path = "src/bin/sim2_camera_stills.rs"
+
 [package.metadata.dimos.module.sim2_camera]
 path = "sim2_camera::color::SimCamera"
 python = "dimos.packages.sim2.modules.camera.module:SimCamera"

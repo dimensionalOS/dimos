@@ -219,6 +219,17 @@ pub fn open(
         .collect();
     let owner: Vec<String> = view.owner(optical)?.into_iter().collect();
     let hidden = view.blind(Some(optical), &owner)?;
+    renderer(camera, &scene, &moving, &hidden)
+}
+
+/// The renderer of a loaded `scene` as `camera` draws it, `moving` bodies posed each frame and `hidden` ones left out.
+pub fn renderer(
+    camera: &Camera,
+    scene: &scene::Scene,
+    moving: &BTreeSet<usize>,
+    hidden: &BTreeSet<usize>,
+) -> Result<Renderer, String> {
+    let look = &camera.look;
     let agx = Agx::read(Path::new(&camera.agx_lut))?;
     let tone_map = match look.tone_map {
         ToneMap::Stage => scene.tone_map.clone(),
@@ -245,7 +256,7 @@ pub fn open(
         lamps: look.scene_lamps,
         mujoco: camera.mujoco.clone(),
     };
-    Renderer::new(&scene, &moving, &hidden, &agx, options)
+    Renderer::new(scene, moving, hidden, &agx, options)
 }
 
 /// The camera's eye and optical axes, and each moving body's world-from-body, as `view` poses them.

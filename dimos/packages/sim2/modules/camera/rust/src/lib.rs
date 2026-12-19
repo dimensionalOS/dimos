@@ -29,5 +29,6 @@ pub mod camera;
 pub mod color;
 pub mod h264;
 pub mod lut;
+pub mod probe;
 pub mod render;
 pub mod scene;
