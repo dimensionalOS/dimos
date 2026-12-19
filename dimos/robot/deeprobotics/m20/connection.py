@@ -112,7 +112,7 @@ class M20ConnectionConfig(ModuleConfig):
     basic_server_tcp_port: int = Field(default=30001, ge=1, le=65535)
     basic_server_udp_port: int = Field(default=30000, ge=1, le=65535)
     basic_server_timeout_s: float = Field(default=3.0, gt=0.0)
-    sit_timeout_s: float = Field(default=3.0, gt=0.0)
+    sit_timeout_s: float = Field(default=3.0, ge=0.0)
     auto_stand: bool = False
     dock_settle_s: float = Field(default=1.0, ge=0.0)
     dock_start_timeout_s: float = Field(default=5.0, gt=0.0)
@@ -121,10 +121,12 @@ class M20ConnectionConfig(ModuleConfig):
     undock_timeout_s: float = Field(default=45.0, gt=0.0)
     # basic_server's own gait-change wait (its waitForGaitChange timeout); match it if a firmware changes it.
     vendor_gait_wait_s: float = Field(default=3.0, gt=0.0)
+    # A command_ready older than this counts as not ready (the bridge resends it at 10 Hz and may drop one); raise it on a lossy network.
+    command_ready_max_age_s: float = Field(default=0.5, gt=0.0)
     # A basic_server report older than this counts as unknown; raise it on a lossy network.
     report_max_age_s: float = Field(default=3.0, gt=0.0)
     # How long auto_stand waits for a charge status before standing without one; raise it for a slow boot.
-    charge_status_wait_s: float = Field(default=5.0, gt=0.0)
+    charge_status_wait_s: float = Field(default=5.0, ge=0.0)
     # How long set_lights waits for a report showing the new flashlight state; raise it on a lossy network.
     light_confirm_s: float = Field(default=2.0, gt=0.0)
     # Pause before re-reading reports after a socket error; raise it if a broken network floods the log.
@@ -217,6 +219,7 @@ class M20Connection(Module):
         self._lock = RLock()
         self._state_condition = Condition(self._lock)
         self._command_ready = False
+        self._command_ready_at = -math.inf
         self._motion_state: int | None = None
         self._gait_state: int | None = None
         self._navigation_terrain: NavigationTerrain = "stairs"
@@ -313,7 +316,7 @@ class M20Connection(Module):
         with self._lock:
             if self._stopping.is_set():
                 return False
-            ready = self._command_ready
+            ready = self._ready_to_move()
             self.cmd_vel.publish(twist)
         return ready
 
@@ -397,9 +400,7 @@ class M20Connection(Module):
                 )
                 return False
             logger.warning("M20 dropped navigation mode, sending it again")
-        if not self._wait_unless_stopping(
-            lambda: self._command_ready, self.config.control_ready_timeout_s
-        ):
+        if not self._wait_unless_stopping(self._ready_to_move, self.config.control_ready_timeout_s):
             logger.error("M20 robot control path did not become ready")
             return False
         return True
@@ -791,7 +792,15 @@ class M20Connection(Module):
     def _on_command_ready(self, msg: Bool) -> None:
         with self._state_condition:
             self._command_ready = bool(msg.data)
+            self._command_ready_at = time.monotonic()
             self._state_condition.notify_all()
+
+    def _ready_to_move(self) -> bool:
+        # a recent True only: the bridge drops command_ready under congestion, so a lost False must not leave a stale True
+        return (
+            self._command_ready
+            and time.monotonic() - self._command_ready_at <= self.config.command_ready_max_age_s
+        )
 
     def _on_motion_state(self, msg: Int32) -> None:
         with self._state_condition:

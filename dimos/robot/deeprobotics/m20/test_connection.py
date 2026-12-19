@@ -33,6 +33,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.sensor_msgs.BatteryState import BatteryState as LCMBatteryState
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
+from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.UInt32 import UInt32
 from dimos.robot.deeprobotics.m20 import connection as m20_connection
@@ -898,7 +899,7 @@ def test_auto_stand_stands_when_idle(
 def test_auto_stand_stands_without_status(server: FakeBasicServer, mocker: MockerFixture) -> None:
     server.reporting = False
     module = M20Connection(
-        basic_server_host="127.0.0.1", basic_server_udp_port=server.port, charge_status_wait_s=0.05
+        basic_server_host="127.0.0.1", basic_server_udp_port=server.port, charge_status_wait_s=0
     )
     mocker.patch.object(module, "cmd_vel")
     stand = mocker.patch.object(module, "_stand")
@@ -927,7 +928,7 @@ def test_heartbeat_sends_a_type_100_apdu_to_the_udp_port(
 def test_stop_lies_the_robot_down_it_stood_up_and_waits_for_sit(
     started: Callable[..., M20Connection], mocker: MockerFixture, robot_sits: bool
 ) -> None:
-    conn = started(auto_stand=True, sit_timeout_s=0.2)
+    conn = started(auto_stand=True, sit_timeout_s=0)
     motion_state = _transport(conn.motion_state)
 
     def sit() -> bool:
@@ -1011,7 +1012,9 @@ def test_stand_resends_navigation_after_the_late_gait_reset(
     connection.config.vendor_gait_wait_s = 0.3
     connection.config.gait_timeout_s = 0.3
     connection.config.control_ready_timeout_s = 0.1
-    connection._command_ready = True
+    # the fake bridge says ready once, so it must not age out during the stand
+    connection.config.command_ready_max_age_s = math.inf
+    connection._on_command_ready(Bool(True))
     connection._motion_state = MOTION_SIT
     robot = FakeRobot(connection, mocks, late_resets)
     mocker.patch.object(connection._basic_server, "set_usage_mode", side_effect=robot.mode)
