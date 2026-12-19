@@ -15,9 +15,14 @@
 """release.yml publishes every public package, the folders packages/dimos-*/."""
 
 import re
+import sys
 
-import tomllib
 import yaml
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 
