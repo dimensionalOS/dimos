@@ -35,14 +35,47 @@ from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import open_stage
 
 
+def supported_load(bodies: list[int], contacts: list[tuple[int, int]]) -> bool:
+    """Is the entire settled load connected to its container alone?
+
+    Only for gravity-settled piles. A bottle touching the bench or an
+    external prop still has support outside the container.
+    """
+    tote, *items = bodies
+    load = set(bodies)
+    connected = {tote}
+    links: dict[int, set[int]] = {body: set() for body in bodies}
+    for a, b in contacts:
+        if a in load and b in load:
+            links[a].add(b)
+            links[b].add(a)
+        elif a in items or b in items:
+            return False
+    pending = [tote]
+    while pending:
+        neighbours = links[pending.pop()] - connected
+        connected.update(neighbours)
+        pending.extend(neighbours)
+    return connected == load
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("paths", nargs="+", type=Path)
     parser.add_argument("--arrangements", type=int, default=0)
+    parser.add_argument(
+        "--sideways", action="store_true", help="Drop the last object on its side beside the tote"
+    )
+    parser.add_argument(
+        "--stacked",
+        action="store_true",
+        help="Drop the last object across a seated load and record physical support",
+    )
     parser.add_argument("--seed", type=int, default=65391)
     args = parser.parse_args()
+    prone = args.sideways or args.stacked
     rng = np.random.default_rng(args.seed)
     args.output.mkdir(parents=True, exist_ok=True)
     cfg = json.loads(args.config.read_text())
@@ -75,6 +108,7 @@ def main() -> None:
             geometry.append(
                 dict(
                     width=float(2 * barrel.size[0]),
+                    grasp_m=float(barrel.pos[2]),
                     round=barrel.name.endswith("Barrel"),
                     tip=tip.pos.tolist(),
                 )
@@ -103,6 +137,10 @@ def main() -> None:
                 & (points[..., 0] < limits[0])
                 & (points[..., 1] < limits[1])
             )
+            labels = {}
+            if args.stacked:
+                contacts = [tuple(model.geom_bodyid[c.geom]) for c in d.contact if c.dist <= 0]
+                labels["supported"] = supported_load(bodies, contacts)
             np.savez(
                 dest,
                 xyz=points[keep],
@@ -111,6 +149,7 @@ def main() -> None:
                 limits=limits,
                 loads=truth,
                 size=env.settings.site.tote_m,
+                **labels,
             )
 
         bodies = [model.body(x).id for x in [env.settings.bodies.tote, *names]]
@@ -162,7 +201,7 @@ def main() -> None:
             print("viewpoints", len(cameras), len(receivers), poses, flush=True)
             slots = np.array([[x, y] for x in (-0.0387, 0.0387) for y in (-0.084, 0, 0.084)])
             for j in range(args.arrangements):
-                receiving = bool(receivers) and j % 5 == 0
+                receiving = not prone and bool(receivers) and j % 5 == 0
                 views = receivers if receiving else cameras
                 q0, tote = views[rng.integers(len(views))]
                 site = cfg["site"]["destination" if receiving else "source"]
@@ -184,7 +223,7 @@ def main() -> None:
                     scalar_first=True
                 )
                 order = rng.permutation(len(names))
-                num = int(rng.choice([4, 5, 5, 6, 6, 6, 6, 6]))
+                num = len(names) - 1 if prone else int(rng.choice([4, 5, 5, 6, 6, 6, 6, 6]))
                 pockets = rng.permutation(slots) @ turn.as_matrix()[:2, :2].T
                 for ii, idx in enumerate(order):
                     ptr = poses[1 + idx]
@@ -199,6 +238,28 @@ def main() -> None:
                         target = first[idx + 1, :2] + rng.normal(0, 0.012, 2)
                         z = 0.003
                         tilt = np.zeros(2)
+                    if prone and ii == num:
+                        # Point the barrel in either direction and let it
+                        # settle against neighbours, the lip or the table.
+                        yaw = rng.uniform(-np.pi, np.pi)
+                        face = rng.integers(4) * np.pi / 2
+                        orient = Rotation.from_euler("ZYZ", [yaw, np.pi / 2, face])
+                        target = xy + np.array(
+                            [
+                                rng.uniform(-0.15, 0.13),
+                                rng.choice([-1, 1]) * rng.uniform(0.17, 0.34),
+                            ]
+                        )
+                        if args.stacked:
+                            target = xy + rng.normal(0, 0.055, 2)
+                        target -= orient.apply([0.0, 0.0, geometry[idx]["grasp_m"]])[:2]
+                        d.qpos[ptr : ptr + 3] = [
+                            *target,
+                            site["height"]
+                            + (0.32 if args.stacked else geometry[idx]["width"] / 2 + 0.005),
+                        ]
+                        d.qpos[ptr + 3 : ptr + 7] = orient.as_quat(scalar_first=True)
+                        continue
                     d.qpos[ptr : ptr + 3] = [
                         *target,
                         (site["height"] if ii < num else cfg["site"]["source"]["height"]) + z,
@@ -208,7 +269,7 @@ def main() -> None:
                         scalar_first=True
                     )
                 static = d.qpos[: min(poses)].copy()
-                for _ in range(round(0.6 / model.opt.timestep)):
+                for _ in range(round((1.0 if args.stacked else 0.6) / model.opt.timestep)):
                     d.qpos[: len(static)] = static
                     d.qvel[: min(velocities)] = 0
                     mujoco.mj_step(model, d)

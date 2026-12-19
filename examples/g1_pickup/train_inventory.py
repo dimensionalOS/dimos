@@ -86,7 +86,11 @@ def attach(model: Path, head: SceneHead, dest: Path) -> None:
         graph = Path(folder) / "classifier.onnx"
         torch.onnx.export(
             head,
-            (torch.zeros(1, 3, 32, 32),),
+            (
+                torch.zeros(
+                    1, int(base.graph.output[0].type.tensor_type.shape.dim[1].dim_value), 32, 32
+                ),
+            ),
             graph,
             input_names=["heatmap"],
             output_names=["score"],
@@ -120,7 +124,11 @@ def features(
             logits = model.model.run(["logits"], {"surface": image[None]})[0]
             xs.append(SceneHead.pool(torch.from_numpy(logits))[0].numpy())
             # Every load body participates, including those outside the image.
-            ys.append(inside_tote(a["loads"], a["size"]).all())
+            ys.append(
+                bool(a["supported"])
+                if "supported" in a
+                else inside_tote(a["loads"], a["size"]).all()
+            )
     return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
 
 

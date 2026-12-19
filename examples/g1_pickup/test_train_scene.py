@@ -20,6 +20,7 @@ from typing import Any
 
 from center_train import CenterNet, export, objective
 import numpy as np
+from render_scene import supported_load
 from scipy.spatial.transform import Rotation
 import torch
 from train_inventory import SceneHead, attach
@@ -105,3 +106,35 @@ def test_scene_score_shares_the_detector_forward_pass(tmp_path: Path) -> None:
         _, predicted = model.observe(points, colors, zeros, (0.4, 0.3))
         np.testing.assert_allclose(predicted, expected, rtol=1e-5)
         assert SceneCenters(base).observe(points, colors, zeros, (0.4, 0.3))[1] is None
+
+
+def test_regrasp_targets_barrel_and_mirrors_undirected_axis(tmp_path: Path) -> None:
+    path = tmp_path / "fallen.npz"
+    geometry = [{"round": True, "width": 0.06, "tip": [0.0, 0.0, 0.16], "grasp_m": 0.05}]
+    turn = Rotation.from_euler("ZY", [np.pi / 6, np.pi / 2]).as_quat(scalar_first=True)
+    loads = np.array([[0.15, 0.15, 0, 1, 0, 0, 0], [0.4, 0.4, 0.03, *turn]])
+    np.savez(
+        path,
+        loads=loads,
+        origin=np.zeros(3, np.float32),
+        limits=np.ones(2),
+        size=np.array([0.25, 0.18, 0.12]),
+        xyz=np.array([[0.4, 0.4, 0.06]], np.float32),
+        rgb=np.array([[50, 20, 10]], np.uint8),
+    )
+    image, labels, points, _ = sample(path, geometry, None, regrasp=True)
+    np.testing.assert_allclose(points, [[40 + 5 * np.cos(np.pi / 6), 42.5]])
+    x, y = np.floor(points[0]).astype(int)
+    np.testing.assert_allclose(labels[[0, 4, 5, 8], x, y], [3, 0.5, np.sqrt(0.75), 3])
+    _, flipped = reflect(image[None], labels[None], 2)
+    np.testing.assert_allclose(flipped[0, [0, 4, 5, 8], -x - 1, y], [3, 0.5, -np.sqrt(0.75), 3])
+
+
+def test_settled_load_must_be_connected_to_tote_without_external_support() -> None:
+    table, tote, seated, horizontal = range(4)
+    bodies = [tote, seated, horizontal]
+    base = [(table, tote), (seated, tote)]
+    assert not supported_load(bodies, base)
+    pile = [*base, (horizontal, seated)]
+    assert supported_load(bodies, pile)
+    assert not supported_load(bodies, [*pile, (table, horizontal)])

@@ -45,16 +45,25 @@ def inside_tote(loads: NDArray[np.float64], size: NDArray[np.float64]) -> NDArra
 
 
 def sample(
-    path: Path, geometry: list[dict[str, Any]], random: np.random.Generator | None
+    path: Path,
+    geometry: list[dict[str, Any]],
+    random: np.random.Generator | None,
+    *,
+    regrasp: bool = False,
 ) -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float64], NDArray[np.bool_]]:
     """Use poses for labels only. The network input is entirely camera-derived."""
     with np.load(path) as a:
+        supported = regrasp and bool(a.get("supported", False))
         xyz, rgb, origin, loads, size, limits = (
             a[key] for key in ("xyz", "rgb", "origin", "loads", "size", "limits")
         )
     base = loads[1:, :3]
     rotations = Rotation.from_quat(loads[:, 3:], scalar_first=True).as_matrix()
     inside = inside_tote(loads, size)
+    # A settled stack can already be supported by the tote even if a
+    # horizontal base sits above the lip. Do not teach a reach into it.
+    if supported:
+        inside[:] = True
     # Each teacher label is a body base on this worktop or inside this tote.
     ids = (
         (base[:, 2] > origin[2] - 0.01)
@@ -74,9 +83,23 @@ def sample(
         origin += random.uniform([-0.01, -0.01, -0.004], [0.01, 0.01, 0.004])
     image = surface_image(xyz, rgb, origin, shape, PITCH)
     xy = (base[:, :2] - origin[:2]) / STEP
-    target = encode(
-        (shape[0] // 2, shape[1] // 2), xy[ids], 1 + inside[ids].astype(np.int64), attrs[ids]
-    )
+    labels = 1 + inside.astype(np.int64)
+    if regrasp:
+        # Teach the pinch over the barrel of a toppled object, not its base.
+        # Compare the long axis with the surface normal and its projection.
+        axis = rotations[1:, :, 2]
+        side = ~inside & (np.linalg.norm(axis[:, :2], axis=1) > abs(axis[:, 2]))
+        labels[side] = 3
+        barrel = base + axis * np.array([row["grasp_m"] for row in geometry])[:, None]
+        xy[side] = (barrel[side, :2] - origin[:2]) / STEP
+        # Opposite directions along a prone barrel are the same grasp.
+        # A double angle shares the upright face channels and reflection signs.
+        turn = np.arctan2(axis[side, 1], axis[side, 0])
+        attrs[side, 1:3] = np.column_stack((np.cos(2 * turn), np.sin(2 * turn)))
+        attrs[side, 3:] = 0
+        height = np.where(side, (barrel[:, 2] - origin[2]) / STEP, 0.0)
+        attrs = np.column_stack((attrs, height))
+    target = encode((shape[0] // 2, shape[1] // 2), xy[ids], labels[ids], attrs[ids])
     return image, target, xy[ids], inside[ids]
 
 
@@ -99,11 +122,15 @@ def train(args: argparse.Namespace) -> None:
     geometry = json.loads((args.data / "geometry.json").read_text())
     start = time.monotonic()
     device = args.device
-    model = CenterNet(2, 5).to(device)
+    model = (CenterNet(3, 6) if args.regrasp else CenterNet(2, 5)).to(device)
     print("Device", device, "Examples", len(rows), flush=True)
     data = []
     for i, path in enumerate(rows):
-        image, target, xy, _ = sample(path, geometry, gen)
+        image, target, xy, _ = sample(path, geometry, gen, regrasp=args.regrasp)
+        # Sample additional crops around the scarce sideways grasps.
+        if args.regrasp:
+            fallen = np.argwhere(target[0] == 3)
+            xy = np.vstack((xy, fallen))
         data.append((image, target, xy))
         if i % 500 == 0:
             print("Loaded", i, round(time.monotonic() - start, 1), flush=True)
@@ -167,6 +194,7 @@ if __name__ == "__main__":
     parser.add_argument("--additional", type=Path, action="append", default=[])
     parser.add_argument("--pattern", required=True, help="Glob for training exposures only")
     parser.add_argument("--seed", type=int, default=3249)
+    parser.add_argument("--regrasp", action="store_true", help="Predict sideways barrel grasps")
     parser.add_argument("--steps", type=int, default=4000)
     parser.add_argument("--batch", type=int, default=32)
     parser.add_argument("--device", default="cpu")

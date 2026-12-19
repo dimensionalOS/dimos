@@ -49,6 +49,14 @@ RGBD_SYNC_TOLERANCE_S = 0.001
 
 
 @dataclass(frozen=True)
+class SideGrasp:
+    """Axial direction and barrel center height of a bottle lying on the worktop."""
+
+    yaw: float
+    height_m: float
+
+
+@dataclass(frozen=True)
 class PumpInventory:
     container: Transform
     surface_z: float
@@ -64,6 +72,7 @@ class PumpInventory:
 
     learned: bool = False
     completion_logit: float | None = None
+    side_grasps: tuple[SideGrasp | None, ...] = ()
 
     @property
     def load_complete(self) -> bool:
@@ -374,7 +383,7 @@ def inventory(
         origin = np.array([bench.x[0], bench.y[0], datum], dtype=np.float32)
         extent = (bench.x[1] - bench.x[0], bench.y[1] - bench.y[0])
         objects, score = model.observe(points, rgb, origin, extent)
-        free = [o for o in objects if o.label == 1]
+        free = [o for o in objects if o.label in (1, 3)]
         # The auxiliary outputs encode width in cm relative to 6 cm, the
         # quarter-turn face angle as a unit vector, and the stem-to-paddle
         # midpoint displacement in cm. Neither size nor angle filters detections.
@@ -384,12 +393,26 @@ def inventory(
             tuple(o.xy for o in objects if o.label == 2),
             tuple(o.xy for o in free),
             tuple((6 + o.attributes[0]) * 0.01 for o in free),
-            tuple(float(np.arctan2(o.attributes[2], o.attributes[1]) / 4) for o in free),
             tuple(
-                (o.xy[0] + o.attributes[3] * 0.01, o.xy[1] + o.attributes[4] * 0.01) for o in free
+                float(np.arctan2(o.attributes[2], o.attributes[1]) / 4) if o.label == 1 else 0.0
+                for o in free
+            ),
+            tuple(
+                (o.xy[0] + o.attributes[3] * 0.01, o.xy[1] + o.attributes[4] * 0.01)
+                if o.label == 1
+                else None
+                for o in free
             ),
             learned=True,
             completion_logit=score,
+            side_grasps=tuple(
+                SideGrasp(
+                    float(np.arctan2(o.attributes[2], o.attributes[1]) / 2), o.attributes[5] * 0.01
+                )
+                if o.label == 3
+                else None
+                for o in free
+            ),
         )
     packed: list[XY] = []
     outside: list[XY] = []
