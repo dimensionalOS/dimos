@@ -421,7 +421,7 @@ def test_a_missing_model_does_not_stop_the_running_modules(uninstall) -> None:
             app.run(NavigationSkillContainer)
 
         assert str(error.value) == (
-            "NavigationSkillContainer needs dimos-models: pip install dimos-models"
+            "NavigationSkillContainer needs dimos-models: pip install dimos-models==1.2.3"
         )
         assert app.Bystander.ping() == "pong"
     finally:

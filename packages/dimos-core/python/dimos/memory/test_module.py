@@ -86,7 +86,7 @@ module_cases = [
 def test_legacy_semantic_search_export_names_missing_package(uninstall, name):
     uninstall("dimos-models", "dimos.memory.semantic_search")
     with pytest.raises(
-        MissingPackageError, match=rf"{name} needs dimos-models: pip install dimos-models"
+        MissingPackageError, match=rf"{name} needs dimos-models: pip install dimos-models==1.2.3"
     ):
         getattr(memory_module, name)
 

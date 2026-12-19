@@ -72,6 +72,12 @@ def register_import(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.syspath_prepend(tmp_path)
     monkeypatch.setitem(MODULE_OWNERS, "dimos.test_sibling", "dimos-test-sibling")
     monkeypatch.setattr(packages, "IS_CHECKOUT", False)
+    version = packages.installed_version
+    monkeypatch.setattr(
+        packages,
+        "installed_version",
+        lambda name: "1.2.3" if name == "dimos-core" else version(name),
+    )
     monkeypatch.setitem(all_blueprints, "test-robot", "registry_test_entry:blueprint")
     monkeypatch.setitem(all_modules, "test-module", "registry_test_entry.TestModule")
 
@@ -90,7 +96,7 @@ def test_missing_package_is_named(register_import, name, kind) -> None:
 
     assert (
         str(error.value)
-        == f"{kind} {name} needs dimos-test-sibling: pip install dimos-test-sibling"
+        == f"{kind} {name} needs dimos-test-sibling: pip install dimos-test-sibling==1.2.3"
     )
     assert error.value.name == "dimos.test_sibling"
 
@@ -134,7 +140,7 @@ def test_missing_package_is_printed_on_exit(register_import, capsys, lookup, nam
         lookup(name)
 
     assert capsys.readouterr().err.strip() == (
-        f"{kind} {name} needs dimos-test-sibling: pip install dimos-test-sibling"
+        f"{kind} {name} needs dimos-test-sibling: pip install dimos-test-sibling==1.2.3"
     )
 
 
