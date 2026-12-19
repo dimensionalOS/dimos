@@ -1271,6 +1271,32 @@ def test_serve_dir_requires_existing_directory(tmp_path: Path, path: str) -> Non
         parser.parse(["--serve-dir", value], environ={})
 
 
+def test_relay_config_validation_error_hides_raw_input() -> None:
+    marker = "synthetic-marker"
+    with pytest.raises(ValidationError, match="serve_dir") as exc:
+        RelayBridgeConfig(relay_key=marker, serve_dir="")
+    assert marker not in str(exc.value)
+
+
+@pytest.mark.parametrize("field", ["serve_dir", "rtc_file", "relay_ca"])
+def test_relay_config_path_probe_oserror_reports_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    def deny(_self: Path) -> bool:
+        raise PermissionError("denied")
+
+    parser = BlueprintConfigParser(RelayBridgeModule.blueprint())
+    probe, kind = ("is_dir", "directory") if field == "serve_dir" else ("is_file", "file")
+    monkeypatch.setattr(Path, probe, deny)
+    extra = {"relay_url": "https://relay.example"} if field == "relay_ca" else None
+    with pytest.raises(BlueprintConfigError, match=f"{field} must be an existing {kind}"):
+        parser.parse(
+            [f"--{field.replace('_', '-')}", str(tmp_path / "unreadable")],
+            environ={},
+            global_overrides=extra,
+        )
+
+
 def test_relay_ca_must_be_an_existing_file_for_the_relay_it_is_used_with(tmp_path: Path) -> None:
     ca = tmp_path / "ca.pem"
     parser = BlueprintConfigParser(RelayBridgeModule.blueprint())

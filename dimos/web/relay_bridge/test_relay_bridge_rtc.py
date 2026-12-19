@@ -267,3 +267,28 @@ def test_rtc_file_content_fails_before_startup(tmp_path: Path) -> None:
         '{"appId":"dummy", "appSecret":"dummy", "turnKeyId":"dummy", "turnToken":"dummy"}'
     )
     assert RelayBridgeConfig(rtc_file=str(path)).rtc_file == str(path)
+
+
+def test_rtc_file_web_dir_override_uses_legacy_fallback_until_schema_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web_dir = tmp_path / "web"
+    (web_dir / "relay").mkdir(parents=True)
+    (web_dir / "deno.json").write_text("{}")
+    (web_dir / "relay" / "main.ts").write_text("")
+    monkeypatch.setenv("DIMOS_WEB_DIR", str(web_dir))
+
+    rtc = tmp_path / "rtc.json"
+    rtc.write_text("{}")
+    with pytest.raises(ValidationError, match="rtc_file must contain"):
+        RelayBridgeConfig(rtc_file=str(rtc))
+    rtc.write_text('{"appId":"dummy", "appSecret":"dummy"}')
+    assert RelayBridgeConfig(rtc_file=str(rtc)).rtc_file == str(rtc)
+
+    (web_dir / "relay" / "rtc-fields.json").write_text(
+        '{"required": ["appId", "customSecret"], "paired": []}'
+    )
+    with pytest.raises(ValidationError, match="rtc_file must contain"):
+        RelayBridgeConfig(rtc_file=str(rtc))
+    rtc.write_text('{"appId":"dummy", "customSecret":"dummy"}')
+    assert RelayBridgeConfig(rtc_file=str(rtc)).rtc_file == str(rtc)

@@ -19,12 +19,13 @@ from __future__ import annotations
 
 from collections.abc import Collection
 import json
+import os
 from pathlib import Path
 import socket
 import ssl
 from typing import Any
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from dimos.core.module import ModuleConfig
 
@@ -41,11 +42,12 @@ from dimos.web.cockpit import (
     build_manifest_data,
 )
 from dimos.web.relay_bridge.channels import BUILTIN_CHANNELS, TX_CHANNELS, RuntimeChannelSpec
-from dimos.web.relay_bridge.locate import find_web_dir
+from dimos.web.relay_bridge.locate import WEB_DIR_ENV_VAR, find_web_dir
 from dimos.web.relay_bridge.protocol import RobotInfo
 
 
 class RelayBridgeConfig(ModuleConfig):
+    model_config = ConfigDict(hide_input_in_errors=True)
     relay_url: str | None = None
     """HTTP URL of a relay started elsewhere (e.g. http://localhost:7780); its
     WebTransport endpoint is discovered through /api/info on every connect.
@@ -130,18 +132,14 @@ class RelayBridgeConfig(ModuleConfig):
         if self.serve_dir is not None:
             if self.effective_relay_url is not None:
                 raise ValueError("serve_dir requires the spawned local relay (--local-relay)")
-            if not self.serve_dir or not Path(self.serve_dir).is_dir():
-                raise ValueError(f"serve_dir must be an existing directory: {self.serve_dir!r}")
+            _require_existing_path("serve_dir", self.serve_dir, directory=True)
         if self.rtc_file is not None:
             if self.effective_relay_url is not None:
                 raise ValueError("rtc_file requires the spawned local relay (--local-relay)")
-            if not Path(self.rtc_file).is_file():
-                raise ValueError(f"rtc_file must be an existing file: {self.rtc_file!r}")
-            _validate_rtc_file(Path(self.rtc_file))
+            _validate_rtc_file(_require_existing_path("rtc_file", self.rtc_file, directory=False))
         # read only for a relay started elsewhere: with a local relay it is not used
         if self.relay_ca is not None and self.effective_relay_url is not None:
-            if not Path(self.relay_ca).is_file():
-                raise ValueError(f"relay_ca must be an existing file: {self.relay_ca!r}")
+            _require_existing_path("relay_ca", self.relay_ca, directory=False)
             try:
                 ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cafile=self.relay_ca)
             except OSError as exc:
@@ -149,14 +147,44 @@ class RelayBridgeConfig(ModuleConfig):
         return self
 
 
+# Older DIMOS_WEB_DIR overrides predate relay/rtc-fields.json and use this contract.
+_LEGACY_RTC_FIELDS: tuple[frozenset[str], frozenset[str]] = (
+    frozenset({"appId", "appSecret"}),
+    frozenset({"turnKeyId", "turnToken"}),
+)
+
+
+def _require_existing_path(name: str, value: str, *, directory: bool) -> Path:
+    kind = "directory" if directory else "file"
+    path = Path(value)
+    try:
+        exists = bool(value) and (path.is_dir() if directory else path.is_file())
+    except OSError as exc:
+        raise ValueError(f"{name} must be an existing {kind}: {value!r}") from exc
+    if not exists:
+        raise ValueError(f"{name} must be an existing {kind}: {value!r}")
+    return path
+
+
+def _rtc_field_groups() -> tuple[frozenset[str], frozenset[str]]:
+    web_dir = find_web_dir()
+    try:
+        fields = json.loads((web_dir / "relay" / "rtc-fields.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        env = os.environ.get(WEB_DIR_ENV_VAR)
+        if env and Path(env).resolve() == web_dir.resolve():
+            return _LEGACY_RTC_FIELDS
+        raise
+    return frozenset(fields["required"]), frozenset(fields["paired"])
+
+
 def _validate_rtc_file(path: Path) -> None:
     """Use the field groups shipped with the selected relay. Never echo file values."""
     try:
-        fields = json.loads((find_web_dir() / "relay" / "rtc-fields.json").read_text())
+        required, paired = _rtc_field_groups()
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
         raise ValueError("rtc_file could not be read or parsed") from exc
-    required, paired = set(fields["required"]), set(fields["paired"])
     if not isinstance(data, dict) or set(data) not in (required, required | paired):
         raise ValueError("rtc_file must contain the required fields and any paired fields together")
     if not all(isinstance(value, str) and value for value in data.values()):
