@@ -19,9 +19,11 @@ import threading
 import time
 from typing import Any
 
+from pydantic import Field
+
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
-from dimos.core.module import Module
+from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -37,38 +39,45 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# Deep Robotics documents the camera centers relative to the body frame. The
-# intrinsics scale the provisional M20/Whale calibration to the 800x600 images
-# actually emitted by this robot; the vendor documentation does not publish a
-# factory calibration.
+# Deep Robotics documents the camera centers relative to the body frame; the vendor publishes no factory calibration.
 _FRONT_CAMERA_XYZ = (0.37646, 0.0, 0.03738)
 _REAR_CAMERA_XYZ = (-0.37646, 0.0, 0.03738)
 _OPTICAL_ROT = Quaternion(-0.5, 0.5, -0.5, 0.5)
-_CAMERA_WIDTH = 800
-_CAMERA_HEIGHT = 600
-_CAMERA_FOCAL_LENGTH = 607.0 * _CAMERA_WIDTH / 1280.0
-_FRONT_CAMERA_INFO = CameraInfo.from_intrinsics(
-    fx=_CAMERA_FOCAL_LENGTH,
-    fy=_CAMERA_FOCAL_LENGTH,
-    cx=_CAMERA_WIDTH * 0.5,
-    cy=_CAMERA_HEIGHT * 0.5,
-    width=_CAMERA_WIDTH,
-    height=_CAMERA_HEIGHT,
-    frame_id="front_camera_optical",
-)
-_REAR_CAMERA_INFO = CameraInfo.from_intrinsics(
-    fx=_CAMERA_FOCAL_LENGTH,
-    fy=_CAMERA_FOCAL_LENGTH,
-    cx=_CAMERA_WIDTH * 0.5,
-    cy=_CAMERA_HEIGHT * 0.5,
-    width=_CAMERA_WIDTH,
-    height=_CAMERA_HEIGHT,
-    frame_id="rear_camera_optical",
-)
+
+
+def _camera_info(width: int, height: int, frame_id: str) -> CameraInfo:
+    """Intrinsics scaled from the provisional M20/Whale calibration to this image size."""
+    focal_length = 607.0 * width / 1280.0
+    return CameraInfo.from_intrinsics(
+        fx=focal_length,
+        fy=focal_length,
+        cx=width * 0.5,
+        cy=height * 0.5,
+        width=width,
+        height=height,
+        frame_id=frame_id,
+    )
+
+
+class M20CameraRelayConfig(ModuleConfig):
+    """Frame ids, image size and retry timing for the M20's vendor RTSP cameras."""
+
+    base_frame_id: str = "base_link"
+    front_camera_frame_id: str = "front_camera_link"
+    front_camera_optical_frame_id: str = "front_camera_optical"
+    rear_camera_frame_id: str = "rear_camera_link"
+    rear_camera_optical_frame_id: str = "rear_camera_optical"
+    # the size the vendor's push_video.sh asks the cameras for (they can do up to 1920x1080)
+    camera_width: int = Field(default=800, gt=0)
+    camera_height: int = Field(default=600, gt=0)
+    # How long to wait before retrying a dropped RTSP connection.
+    reconnect_retry_s: float = Field(default=2.0, gt=0.0)
 
 
 class M20CameraRelay(Module):
     """Relay both vendor RTSP cameras as compressed H.265 streams."""
+
+    config: M20CameraRelayConfig
 
     front_camera: Out[CompressedVideo]
     rear_camera: Out[CompressedVideo]
@@ -90,6 +99,16 @@ class M20CameraRelay(Module):
         super().__init__(**kwargs)
         self._stop_event = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._front_camera_info = _camera_info(
+            self.config.camera_width,
+            self.config.camera_height,
+            self.config.front_camera_optical_frame_id,
+        )
+        self._rear_camera_info = _camera_info(
+            self.config.camera_width,
+            self.config.camera_height,
+            self.config.rear_camera_optical_frame_id,
+        )
 
     @rpc
     def start(self) -> None:
@@ -126,33 +145,33 @@ class M20CameraRelay(Module):
                 TFMessage(
                     Transform(
                         translation=Vector3(*_FRONT_CAMERA_XYZ),
-                        frame_id="base_link",
-                        child_frame_id="front_camera_link",
+                        frame_id=self.config.base_frame_id,
+                        child_frame_id=self.config.front_camera_frame_id,
                         ts=now,
                     ),
                     Transform(
                         rotation=_OPTICAL_ROT,
-                        frame_id="front_camera_link",
-                        child_frame_id="front_camera_optical",
+                        frame_id=self.config.front_camera_frame_id,
+                        child_frame_id=self.config.front_camera_optical_frame_id,
                         ts=now,
                     ),
                     Transform(
                         translation=Vector3(*_REAR_CAMERA_XYZ),
                         rotation=Quaternion(0.0, 0.0, 1.0, 0.0),
-                        frame_id="base_link",
-                        child_frame_id="rear_camera_link",
+                        frame_id=self.config.base_frame_id,
+                        child_frame_id=self.config.rear_camera_frame_id,
                         ts=now,
                     ),
                     Transform(
                         rotation=_OPTICAL_ROT,
-                        frame_id="rear_camera_link",
-                        child_frame_id="rear_camera_optical",
+                        frame_id=self.config.rear_camera_frame_id,
+                        child_frame_id=self.config.rear_camera_optical_frame_id,
                         ts=now,
                     ),
                 )
             )
-            self.front_camera_info.publish(_FRONT_CAMERA_INFO.with_ts(now))
-            self.rear_camera_info.publish(_REAR_CAMERA_INFO.with_ts(now))
+            self.front_camera_info.publish(self._front_camera_info.with_ts(now))
+            self.rear_camera_info.publish(self._rear_camera_info.with_ts(now))
             self._stop_event.wait(1.0)
 
     def _relay(self, url: str, output: Out[CompressedVideo], camera_name: str) -> None:
@@ -174,9 +193,7 @@ class M20CameraRelay(Module):
                     for packet in container.demux(video):
                         if self._stop_event.is_set():
                             return
-                        # The vendor RTSP stream already contains Annex-B access
-                        # units and emits an IDR about every other frame. Publishing
-                        # only IDRs makes every Zenoh sample independently decodable.
+                        # Publishing only IDRs (the vendor emits one about every other frame) keeps every Zenoh sample independently decodable.
                         if not packet.size or packet.is_corrupt or not packet.is_keyframe:
                             continue
                         output.publish(
@@ -188,14 +205,14 @@ class M20CameraRelay(Module):
                             )
                         )
             except (av.FFmpegError, IndexError, ValueError) as exc:
-                # Warn once per outage; the retries every 2 s go to debug
+                # Warn once per outage; the retries after that go to debug
                 (logger.debug if unavailable else logger.warning)(
                     "M20 camera stream unavailable",
                     camera=camera_name,
                     error=str(exc),
                 )
                 unavailable = True
-                self._stop_event.wait(2.0)
+                self._stop_event.wait(self.config.reconnect_retry_s)
 
     @rpc
     def stop(self) -> None:
