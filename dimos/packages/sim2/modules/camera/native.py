@@ -23,6 +23,7 @@ from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.packages.sim2.protocols.scene import layer_file
 from dimos.packages.sim2.protocols.sim import SimSensor, SimSensorConfig
+from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -63,8 +64,6 @@ class NativeCameraConfig(NativeModuleConfig, SimSensorConfig):
         """The native camera's own config: its lens and rate, when a frame is late, the AgX tables and its look."""
         import mujoco
 
-        from dimos.packages.sim2.modules.view_sensor.look import agx_tables
-
         # MuJoCo's own defaults, which the camera draws as unless its look says otherwise.
         defaults = mujoco.MjSpec()
         quality, headlight = defaults.visual.quality, defaults.visual.headlight
@@ -80,7 +79,8 @@ class NativeCameraConfig(NativeModuleConfig, SimSensorConfig):
             "stamp_tolerance": 1 / rate_hz
             if self.stamp_tolerance is None
             else self.stamp_tolerance,
-            "agx_lut": str(agx_tables()),
+            # Blender's "AgX Base sRGB" LUT (lut: 57^3 [r, g, b] -> Rec.1886 code value at 16 bits), its Linear Rec.709 -> E-Gamut matrix (rec709_to_egamut) and lg2 range (log2_range).
+            "agx_lut": str(get_data("58f60b60ee51aecd98e0c2b35233dd5f/agx_base_srgb.npz")),
             "look": look,
             "mujoco": {
                 "headlight_ambient": float(headlight.ambient[0]),

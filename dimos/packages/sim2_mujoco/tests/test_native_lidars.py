@@ -206,59 +206,23 @@ def test_a_world_off_wall_time_gets_nothing_sent(livox: Any) -> None:
     assert run.published["lidar"] == [] and run.published["imu"] == []
 
 
-def test_each_noiseless_sweep_is_the_one_the_python_twin_cast() -> None:
-    """Each noiseless native sweep is the cloud MujocoView and SimLidar cast from the same frames, the neck turning so the head the lidar rides moves on a joint; noiseless, since SimLidar draws its dropout and noise from numpy."""
-    import dataclasses
+def test_a_lidar_on_a_turning_head_sends_every_sweep_in_its_frame() -> None:
+    """The head the lidar rides turns on the neck joint, so the world moves its frame each sweep."""
+    from dimos.packages.sim2.modules.livox.module import LivoxSim
 
-    from dimos.packages.sim2.modules.livox.module import LivoxSim, LivoxSimConfig
-    from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
-    from dimos.packages.sim2.modules.view_sensor.sensor_world import rotation_matrix
-    from dimos.packages.sim2.modules.view_sensor.view import MujocoView
-    from dimos.packages.sim2.protocols.scene import layer_file
-    from dimos.packages.sim2.protocols.sim import WorldMirror
-    from dimos.simulation.sensors.lidar import SimLidar
-
-    class NoiselessConfig(LivoxSimConfig):
-        def sim_lidar(self) -> SimLidar:
-            lidar = super().sim_lidar()
-            certain = tuple(1.0 for _ in lidar.returns.incidence_p_return)
-            returns = dataclasses.replace(
-                lidar.returns, noise_floor_m=0.0, noise_per_m=0.0, incidence_p_return=certain
-            )
-            return dataclasses.replace(lidar, returns=returns)
-
-    class NoiselessLivox(LivoxSim):
-        config: NoiselessConfig
-
-    livox = NoiselessLivox(
+    livox = LivoxSim(
         instance_name=f"{LIDAR_MOUNT}/livox",
         attached_to="lidar",
         stamp_tolerance=1.0,
         imu_stamp_tolerance=1.0,
     )
-    world_usd = _world_usd(livox, LIDAR_MOUNT)
-    run = _run(livox, world_usd, neck=0.6)
+    try:
+        run = _run(livox, _world_usd(livox, LIDAR_MOUNT), neck=0.6)
+    finally:
+        livox.stop()
     clouds = run.published["lidar"]
-    assert clouds
-    site, config = livox.frame_id, livox.config
-    view = MujocoView(layer_file(world_usd, "toy-world"), [DOG], SensorMount("lidar", site, site))
-    lidar = dataclasses.replace(
-        config.sim_lidar(), raycaster=view.raycaster(config.geom_groups, mounted_at=site)
-    )
-    mirror, frames = WorldMirror(), iter(run.frames)
-    for cloud in clouds:
-        # The world as the sensor read it: every frame up to the one it is stamped with (to the nanosecond its header keeps).
-        while mirror.ts < round(cloud.ts * 1e9) - 1:
-            mirror.apply(next(frames))
-        view.update(mirror)
-        position, orientation = view.pose(site)
-        expected = lidar.cast(
-            position,
-            rotation_matrix(orientation),
-            int(config.point_rate / config.rate_hz),
-            config.keep_every,
-        )
-        assert np.array_equal(cloud.as_numpy()[0], expected)
+    assert clouds and all(len(cloud.as_numpy()[0]) > 0 for cloud in clouds)
+    assert {cloud.frame_id for cloud in clouds} == {livox.frame_id}
 
 
 def test_an_l1_maps_in_the_odometry_of_the_robot_it_rides() -> None:

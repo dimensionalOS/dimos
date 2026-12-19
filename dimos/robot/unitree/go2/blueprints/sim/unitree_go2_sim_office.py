@@ -20,7 +20,7 @@ from dimos.packages.sim2.protocols.environments import OFFICE_555
 from dimos.packages.sim2.protocols.sim import on_mount
 from dimos.packages.sim2_dimsim.modules.dimsim.module import DimSimSim
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
-from dimos.robot.unitree.go2.webrtc_sim import Go2WebRtcSim
+from dimos.robot.unitree.go2.webrtc_sim import Go2FrontCameraSim, Go2WebRtcSim
 
 unitree_go2_sim_office = autoconnect(
     ChoiceAtom(
@@ -39,6 +39,12 @@ unitree_go2_sim_office = autoconnect(
                 SimL1.blueprint(attached_to=Go2WebRtcSim.mounts.l1.name, period=0.1),
                 Go2WebRtcSim.mounts.l1,
                 shared={"lidar"},
+            ),
+            # Its front camera's frames, as a real Go2's GO2Connection sends them.
+            on_mount(
+                Go2FrontCameraSim.blueprint(attached_to=Go2WebRtcSim.mounts.camera_link.name),
+                Go2WebRtcSim.mounts.camera_link,
+                shared={"color_image", "camera_info"},
             ),
         ),
         OFFICE_555.mounts.main,

@@ -493,12 +493,32 @@ def test_frames_offered_while_one_is_in_flight_are_merged_not_lost() -> None:
     assert crate.pose is not None and crate.pose[:3] == pytest.approx([1.0, 0.0, 0.0])
 
 
-def test_a_frame_sits_on_the_body_holding_it_and_a_link_it_rides_is_then_reported() -> None:
-    from dimos.packages.sim2.modules.view_sensor.test_sensor_world import _compose
+def _dog_in_scene() -> Path:
+    """The toy dog on the scene's frame "dog", 1 m up, its IMU and head sites named as frames, as the root.usda it provides names its mounts."""
+    dog, head = "scene/dog", "toy/Geometry/base/head"
+    robot = usd_with_frame_names(
+        UsdModel.from_file(TOY).usd,
+        dog,
+        {"toy/Geometry/base/imu": f"{dog}/toy/Geometry/base/imu"}
+        | {f"{head}/{site}": f"{dog}/{head}/{site}" for site in ("eye", "lidar")},
+    )
+    scene = SCENE.read_text().replace(
+        'def Scope "Geometry"',
+        'def Xform "dog" {\ndouble3 xformOp:translate = (0, 0, 1)\n'
+        'uniform token[] xformOpOrder = ["xformOp:translate"]\n}\ndef Scope "Geometry"',
+        1,
+    )
+    layers = [(scene, None), (usd_under_namespace(robot, dog), dog)]
+    return layer_file(compose_usds(layers).usd, called="sensor-world")
 
+
+def test_a_frame_sits_on_the_body_holding_it_and_a_link_it_rides_is_then_reported() -> None:
     toy = UsdModel.from_file(TOY)
     backend = MujocoBackend(
-        UsdModel.from_file(_compose()), [SimulatedRobot("dog", toy)], **PACING, cache_world=False
+        UsdModel.from_file(_dog_in_scene()),
+        [SimulatedRobot("dog", toy)],
+        **PACING,
+        cache_world=False,
     )
     try:
         # The IMU rides the base, which the world reports as the dog.

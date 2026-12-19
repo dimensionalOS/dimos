@@ -25,8 +25,8 @@ pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd")
 
 from dimos.packages.m20.blueprints.m20 import m20
-from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
-from dimos.packages.sim2.modules.view_sensor.view import MujocoView
+from dimos.packages.sim2.modules.view_sensor.world import compile_world
+from dimos.packages.sim2.protocols.names import resolved
 from dimos.packages.sim2.protocols.scene import layer_file
 from dimos.packages.sim2.protocols.sim import SimSensor, compose_usds
 from dimos.utils.usd_utils.frames import usd_with_frame_names
@@ -80,23 +80,33 @@ def world(twins: list[Any]) -> Path:
     return layer_file(compose_usds(layers).usd, called="m20-twins")
 
 
+def _frame_positions(world: Path, frames: list[str]) -> dict[str, np.ndarray]:
+    """Where the compiled world puts each frame, a site or a body as a native sensor finds it by name; a frame it has not is missing."""
+    model = compile_world(world, ids=["main"]).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    sites = [model.site(site).name for site in range(model.nsite)]
+    bodies = [model.body(body).name for body in range(model.nbody)]
+    found = {}
+    for frame in frames:
+        site, body = resolved(sites, frame), resolved(bodies, frame)
+        if site is not None:
+            found[frame] = data.site(site).xpos.copy()
+        elif body is not None:
+            found[frame] = data.body(body).xpos.copy()
+    return found
+
+
 def test_every_frame_a_twin_names_carries_a_sensor_in_the_world(
     twins: list[Any], world: Path
 ) -> None:
     # A camera's optical frame is named on tf by role, not by its prim's name; a twin mounts on that name.
     frames = sorted(twin.tf_frames[role] for twin in twins for role in twin.config.tf_frames_local)
     assert {"main/front_camera/camera_optical", "main/rear_camera/camera_optical"} <= set(frames)
-    for frame in frames:
-        view = MujocoView(world, ["main"], SensorMount("camera", frame, frame, 60.0))
-        view.close()
+    assert sorted(_frame_positions(world, frames)) == frames
 
 
 def test_a_camera_sits_where_its_optical_prim_is(world: Path) -> None:
     # The front camera's optical prim is at the camera's center, which sits on its mount, here at the robot's origin.
     frame = "main/front_camera/camera_optical"
-    view = MujocoView(world, ["main"], SensorMount("camera", frame, frame, 60.0))
-    # A camera's pose is worked out with the lights, which a view does on its first update.
-    mujoco.mj_forward(view.model, view.data)
-    position, _ = view.pose(frame)
-    view.close()
-    assert np.allclose(position, [0.0, 0.0, 0.0], atol=1e-4)
+    assert np.allclose(_frame_positions(world, [frame])[frame], [0.0, 0.0, 0.0], atol=1e-4)

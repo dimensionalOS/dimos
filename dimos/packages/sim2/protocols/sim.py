@@ -19,7 +19,6 @@ from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 import math
-from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 import time
 from typing import Any, Protocol, TypeVar, cast
@@ -835,15 +834,6 @@ class SimSensor(SimHardware):
         # Stopping releases a wait for a world that never sent a frame.
         self.register_disposable(Disposable(world.built.set))
         return world
-
-    def world_layer(self, world: WorldMirror) -> Path:
-        """The composed world, as a layer file a view can open, once ``world`` shows it built."""
-        from dimos.packages.sim2.protocols.scene import layer_file
-
-        world.built.wait()
-        if not world.frame:
-            raise RuntimeError(f"{self.frame_id} stopped before the world sent a frame")
-        return layer_file(self.world.get_world_usd(), "world")
 
 
 class LatestPublisher:

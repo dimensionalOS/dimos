@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A simulated Go2 as GO2Connection presents one over WebRTC: cmd_vel in; odometry and its front camera's JPEGs out, and a mount for its L1 (SimL1, beside it in a blueprint)."""
+"""A simulated Go2 as GO2Connection presents one over WebRTC: cmd_vel in, odometry out, and mounts for its front camera (Go2FrontCameraSim, the native sim camera with the real one's lens) and its L1 (SimL1), beside it in a blueprint."""
 
 import asyncio
-from collections.abc import Coroutine, Mapping
+from collections.abc import AsyncIterator, Mapping
 from functools import cached_property
 import math
 import time
@@ -23,7 +23,7 @@ from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
@@ -34,15 +34,11 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
-from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
-from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
-from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
+from dimos.packages.sim2.modules.camera.module import SimCamera, SimCameraConfig
 from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.sim import (
     JointCommand,
+    SimSensor,
     SimSensorConfig,
     SimulatedRobot,
     world_action,
@@ -80,28 +76,17 @@ class Go2WebRtcSimConfig(SimSensorConfig):
     odom_frame: str = "odom"
     # How often it reads cmd_vel into its servos and sends its odometry.
     control_rate_hz: float = 50.0
-    # Its camera: the real one's lens (front_camera_720.yaml) at ``scale`` of its 1280x720.
-    camera_rate_hz: float = 75.0
-    camera_scale: float = 0.5
-    # Its frames go out as JPEGs of this quality.
-    jpeg_quality: int = 75
-    # Its frames are drawn on this many views at once (each its own render process on macOS), so one draws while another is tone mapped.
-    camera_views: int = 4
-    # Shadows are off so the camera holds 60 fps next to a Controller on the same Mac.
-    render: RenderQuality = RenderQuality(shadows=False)
 
 
-class Go2WebRtcSim(ViewSensor):
+class Go2WebRtcSim(SimSensor):
     """A Go2 the world moves: cmd_vel sets the velocity its body slides and turns at (until it times out), and walls stop it."""
 
     config: Go2WebRtcSimConfig
-    # Its L1's frame, where an L1 (SimL1) mounts as on the real one.
-    mounts = Mounts(f"{BODY}/l1")
+    # Its L1's frame and its front camera's, where an L1 (SimL1) and the camera (Go2FrontCameraSim) mount as on the real one.
+    mounts = Mounts(f"{BODY}/l1", f"{BODY}/camera_link")
     cmd_vel: In[Twist]
     world_actions: Out[WorldAction]
     odom: Out[Odometry]
-    color_image: Out[CompressedImage]
-    camera_info: Out[CameraInfo]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -160,8 +145,11 @@ class Go2WebRtcSim(ViewSensor):
             self.namespace, self.config.usd, odom_frame=self.odom_frame_id, free=False
         )
 
-    def loops(self) -> list[Coroutine[Any, Any, None]]:
-        return [self._drive(), self._sense()]
+    async def main(self) -> AsyncIterator[None]:
+        self._world = self.mirror_world()
+        driving = asyncio.create_task(self._drive())
+        yield
+        driving.cancel()
 
     async def handle_cmd_vel(self, twist: Twist) -> None:
         desired = np.array([twist.linear.x, twist.linear.y, twist.angular.z])
@@ -240,60 +228,47 @@ class Go2WebRtcSim(ViewSensor):
             twist=Twist(Vector3(forward, leftward, 0.0), Vector3(0.0, 0.0, yaw_rate)),
         )
 
-    def _site(self, frame: str) -> str:
-        """A frame of its USD as the world names its prim: its namespace and its path, whatever tf calls it."""
-        return f"{self.namespace}/{frame}" if self.namespace else frame
 
-    async def _sense(self) -> None:
-        config = self.config
-        camera = self._site(f"{BODY}/camera_link/camera_optical")
-        info = self._camera_info()
-        fovy = math.degrees(2 * math.atan(info.height / 2 / info.K[4]))
-        mount = SensorMount("camera", camera, "go2_front_camera", fovy)
-        # The world it views is composed once the sim runs, which its first frame says.
-        await self._world.ready()
-        view = await asyncio.to_thread(self.open_view, mount, config.render)
-        # The camera on views of its own, so one draws while another is tone mapped.
-        drawers = [view.twin() for _ in range(config.camera_views)]
-        try:
-            filming = self.film(
-                drawers,
-                "go2_front_camera",
-                info.width,
-                info.height,
-                config.camera_rate_hz,
-                config.stamp_tolerance,
-                lambda rgb, stamp: self._publish_frame(info, rgb, stamp),
-            )
-            await filming
-        finally:
-            for drawer in drawers:
-                drawer.close()
+# The front camera's optical frame on its mount (x forward), z forward, x right and y down, as the real Go2's camera_optical sits on its camera_link.
+_FRONT_CAMERA_USD = """#usda 1.0
+(defaultPrim = "go2_front_camera")
+def Xform "go2_front_camera" {
+    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "camera_optical" (prepend apiSchemas = ["IsaacSiteAPI"]) {
+            custom string isaac:description = "optical frame"
+            custom uniform token isaac:forwardAxis = "Z"
+            quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
+            uniform token[] xformOpOrder = ["xformOp:orient"]
+        }
+    }
+}
+"""
 
-    def _publish_frame(self, info: CameraInfo, rgb: NDArray[np.uint8], stamp: float) -> None:
-        """Its camera's frame as a JPEG, with its lens."""
-        self.color_image.publish(
-            CompressedImage.from_image(
-                Image(data=rgb, format=ImageFormat.RGB, frame_id=info.frame_id, ts=stamp),
-                quality=self.config.jpeg_quality,
-            )
-        )
-        self.camera_info.publish(info.with_ts(stamp))
 
-    def _camera_info(self) -> CameraInfo:
-        """The lens it renders with: the real front camera's vertical field of view at its scaled size, centered with square pixels, no distortion."""
-        real, scale = _camera_info_static(), self.config.camera_scale
-        height, width = round(real.height * scale), round(real.width * scale)
-        # MuJoCo renders a centered pinhole from fovy alone, so this is the lens its images have.
-        focal = real.K[4] * height / real.height
-        cx, cy = width / 2, height / 2
-        return CameraInfo(
-            height=height,
-            width=width,
-            distortion_model="plumb_bob",
-            D=[0.0] * 5,
-            K=[focal, 0.0, cx, 0.0, focal, cy, 0.0, 0.0, 1.0],
-            R=list(real.R),
-            P=[focal, 0.0, cx, 0.0, 0.0, focal, cy, 0.0, 0.0, 0.0, 1.0, 0.0],
-            frame_id=self.tf_frames[f"{BODY}/camera_link/camera_optical"],
-        )
+class Go2FrontCameraSimConfig(SimCameraConfig):
+    # No body of its own: the Go2's head holds it.
+    usd: UsdModel = Field(default_factory=lambda: UsdModel.from_layer(_FRONT_CAMERA_USD))
+    tf_frames_local: dict[str, str] = {
+        "camera_optical": "go2_front_camera/camera_link/camera_optical"
+    }
+    # The real one's lens (front_camera_720.yaml) at this scale of its 1280x720, drawn as a centered pinhole of its vertical field of view.
+    scale: float = 0.5
+    rate_hz: float = 30.0
+
+    @model_validator(mode="before")
+    @classmethod
+    def _camera_body(cls, data: Any) -> Any:
+        return data
+
+    @model_validator(mode="after")
+    def _real_lens(self) -> "Go2FrontCameraSimConfig":
+        real = _camera_info_static()
+        self.width, self.height = round(real.width * self.scale), round(real.height * self.scale)
+        self.fovy = math.degrees(2 * math.atan(real.height / 2 / real.K[4]))
+        return self
+
+
+class Go2FrontCameraSim(SimCamera):
+    """The Go2's front camera, on its camera_link mount: color images and their camera_info, as a real Go2's GO2Connection sends them."""
+
+    config: Go2FrontCameraSimConfig
