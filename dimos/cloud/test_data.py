@@ -190,11 +190,11 @@ def timing_recording(tmp_path: Path) -> Path:
         )
         camera = store.stream("color_image", Image)
         image = Image.from_numpy(np.zeros((8, 8, 3), np.uint8))
-        for t in (102.0, 105.0, 103.0, 103.0, 106.0):
-            camera.append(image, ts=t)
+        for ts in (102.0, 105.0, 103.0, 103.0, 106.0):
+            camera.append(image, ts=ts)
         odom = store.stream("odom", Pose)
-        for i in range(8):
-            odom.append(Pose(i, 0, 0.3), ts=100.0 + i)
+        for step in range(8):
+            odom.append(Pose(step, 0, 0.3), ts=100.0 + step)
         store.stream("joystick", Joy).append(Joy(axes=[], buttons=[]), ts=99.0)
     return path
 
@@ -249,8 +249,8 @@ def test_preview_timing_budget_includes_video(
     assert transport.previews[uid] == full
     monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", size - 1)
     assert cloud.upload(timing_recording)["skipped"]
-    expected = {k: v for k, v in full.items() if k != "timing"}
-    expected["streams"] = {k: v for k, v in full["streams"].items() if k != "odom"}
+    expected = {key: value for key, value in full.items() if key != "timing"}
+    expected["streams"] = {key: value for key, value in full["streams"].items() if key != "odom"}
     assert transport.previews[uid] == expected
     transport.previews.clear()
     monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", len(json.dumps(expected)) - 1)
@@ -268,8 +268,8 @@ def test_sqlite_upload_timing_with_wal_and_open_transaction(
     source = db.parent / "wal_open_tx.db"
     with SqliteStore(path=source) as store:
         odom = store.stream("odom", Pose)
-        for i, ts in enumerate((100.0, 101.0, 104.0)):
-            odom.append(Pose(i, 0, 0), ts=ts)
+        for step, ts in enumerate((100.0, 101.0, 104.0)):
+            odom.append(Pose(step, 0, 0), ts=ts)
     with contextlib.closing(sqlite3.connect(source)) as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
@@ -336,14 +336,14 @@ def test_nonfinite_timing_preserves_valid_lidar_preview(
     path = tmp_path / "bad-odom.db"
     with SqliteStore(path=path) as store:
         lidar = store.stream("lidar", PointCloud2)
-        for t in (100.0, 101.0):
+        for ts in (100.0, 101.0):
             scan = PointCloud2.from_numpy(
-                np.zeros((1, 3), np.float32), frame_id="world", timestamp=t
+                np.zeros((1, 3), np.float32), frame_id="world", timestamp=ts
             )
-            lidar.append(scan, ts=t, pose=Pose())
+            lidar.append(scan, ts=ts, pose=Pose())
         odom = store.stream("odom", Pose)
-        for t in timestamps:
-            odom.append(Pose(), ts=t)
+        for ts in timestamps:
+            odom.append(Pose(), ts=ts)
     result = cloud.upload(path)
     doc = transport.previews[result["upload_id"]]
     assert doc["streams"] == {"lidar": {"name": "lidar", "count": 2}}
@@ -358,8 +358,8 @@ def test_nonfinite_spatial_preview_is_not_sent(
     path = tmp_path / "bad-timeline.db"
     with SqliteStore(path=path) as store:
         odom = store.stream("odom", Pose)
-        for t in (0.0, float("inf")):
-            odom.append(Pose(), ts=t)
+        for ts in (0.0, float("inf")):
+            odom.append(Pose(), ts=ts)
     result = cloud.upload(path)
     assert result["state"] == "complete"
     assert result["preview"].startswith("failed:") and "JSON" in result["preview"]

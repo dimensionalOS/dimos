@@ -162,7 +162,7 @@ def _camera(store: Store) -> tuple[Any, Any]:
     a stream of ``Image``. One that recorded video (a ``CompressedVideo``: h264 from the M20 and
     the Go2 front camera, or h265 / AV1) is a stream of encoded packets instead: each P-frame
     refers to earlier ones, so the packets only become pictures by running the ordered stream
-    through a single decoder. That needs PyAV; without it such a recording has no camera.
+    through a single decoder.
 
     The two halves are kept apart because counts and timestamps must come from the packets:
     asking a decoded stream how long it is would decode the whole recording to find out.
@@ -230,7 +230,7 @@ def _timing(path: Path, streams: dict[str, Any], t0: float) -> dict[str, Any]:
             last_s = last - t0
             span = last - first
             # Non-finite timestamps, overflowing intervals, or overflowing offsets fail closed.
-            if not all(math.isfinite(v) for v in (first_s, last_s, span, max_gap)):
+            if not all(math.isfinite(val) for val in (first_s, last_s, span, max_gap)):
                 raise ValueError("Timing timestamps, offsets, and span must be finite")
             report[kind] = {
                 "first_s": first_s,
@@ -287,8 +287,48 @@ def build(store: Store) -> dict[str, Any] | None:
         picked = _evenly(camera.count(), PREVIEW_FRAMES)
         shots = [o for i, o in enumerate(pictures) if i in picked]
     ends += [t for t, _ in poses[:1] + poses[-1:]] + [o.ts for o in shots[:1] + shots[-1:]]
+    streams = {
+        "lidar": lidar,
+        "camera": camera,
+        "odom": odom,
+        "joystick": joy,
+    }
+    timing = None
+    if isinstance(store, SqliteStore) and any(
+        streams[kind] is not None for kind in ("lidar", "camera", "odom")
+    ):
+        try:
+            raw = _timing(Path(store.config.path), streams, 0.0)
+            if raw["streams"]:
+                timing_ends = [
+                    ts
+                    for stats in raw["streams"].values()
+                    for ts in (stats["first_s"], stats["last_s"])
+                ]
+                combined = ends + timing_ends
+                if not all(math.isfinite(ts) for ts in combined):
+                    raise ValueError("Timing timestamps must be finite")
+                origin_t0, end_t1 = min(combined), max(combined)
+                if not math.isfinite(end_t1 - origin_t0):
+                    raise ValueError("Preview duration must be finite")
+                for stats in raw["streams"].values():
+                    first_s = stats["first_s"] - origin_t0
+                    last_s = stats["last_s"] - origin_t0
+                    if not (math.isfinite(first_s) and math.isfinite(last_s)):
+                        raise ValueError("Timing offsets must be finite")
+                    stats["first_s"] = first_s
+                    stats["last_s"] = last_s
+                    stats["gaps"] = [
+                        [start - origin_t0, stop - origin_t0] for start, stop in stats["gaps"]
+                    ]
+                ends = combined
+                timing = raw
+        except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
+            logger.warning("Preview timing unavailable", error=str(exc))
     if not ends:
         return None
+    if timing is None and lidar is not None:
+        streams.pop("odom")  # the spatial preview already reports the LiDAR's path
 
     z = float(np.median([p.position.z for _, p in poses])) if poses else 0.0
     lo, hi = z + PREVIEW_BAND[0], z + PREVIEW_BAND[1]
@@ -303,20 +343,6 @@ def build(store: Store) -> dict[str, Any] | None:
     if not len(pts):  # no map: frame the path
         pts = np.array([r[1:4] for r in traj] or [[0.0, 0.0, z]])
     origin = np.round(pts.mean(axis=0), 2)
-    streams = {
-        "lidar": lidar,
-        "camera": camera,
-        "odom": odom,
-        "joystick": joy,
-    }
-    timing = None
-    if isinstance(store, SqliteStore):
-        try:
-            timing = _timing(Path(store.config.path), streams, t0)
-        except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
-            logger.warning("Preview timing unavailable", error=str(exc))
-    if timing is None and lidar is not None:
-        streams.pop("odom")  # the spatial preview already reports the LiDAR's path
     doc = {
         "format": PREVIEW_FORMAT,
         "duration_s": round(t1 - t0, 3),

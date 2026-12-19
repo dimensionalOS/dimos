@@ -341,8 +341,8 @@ def test_timing_counts_all_gaps_without_decoding_eager_payloads(
         camera = recording.stream("color_image", Image, eager_blobs=True, codec=LcmCodec(Image))
         image = Image.from_numpy(np.zeros((8, 8, 3), np.uint8))
         # Arrivals are reversed, with the largest gap beyond the 64 displayed intervals.
-        for t in reversed([100.0 + 2 * i for i in range(200)] + [510.0]):
-            camera.append(image, ts=t)
+        for ts in reversed([100.0 + 2 * idx for idx in range(200)] + [510.0]):
+            camera.append(image, ts=ts)
 
         def no_decode(*args: Any) -> Any:
             pytest.fail("timestamp scan decoded a payload")
@@ -355,7 +355,7 @@ def test_timing_counts_all_gaps_without_decoding_eager_payloads(
         "last_s": 410.0,
         "span_s": 410.0,
         "max_gap_s": 12.0,
-        "gaps": [[2.0 * i, 2.0 * (i + 1)] for i in range(64)],
+        "gaps": [[2.0 * idx, 2.0 * (idx + 1)] for idx in range(64)],
         "gap_count": 200,
         "truncated": True,
     }
@@ -380,8 +380,8 @@ def test_timing_handles_packaged_readonly_and_live_wal_recordings(
 
     with open_store(pkg_db) as store_rw:
         doc_rw = preview.build(store_rw)
-        assert [p.name for p in pkg_dir.iterdir()] == [pkg_db.name]
-    assert [p.name for p in pkg_dir.iterdir()] == [pkg_db.name]
+        assert [entry.name for entry in pkg_dir.iterdir()] == [pkg_db.name]
+    assert [entry.name for entry in pkg_dir.iterdir()] == [pkg_db.name]
     assert doc_rw is not None and doc_rw["timing"]["streams"]["odom"]["gaps"] == [[0.0, 3.0]]
 
     pkg_db.chmod(0o444)
@@ -390,7 +390,7 @@ def test_timing_handles_packaged_readonly_and_live_wal_recordings(
         with open_store(pkg_db) as store_ro:
             doc_ro = preview.build(store_ro)
         assert doc_ro is not None and doc_ro["timing"]["streams"]["odom"]["gaps"] == [[0.0, 3.0]]
-        assert [p.name for p in pkg_dir.iterdir()] == [pkg_db.name]
+        assert [entry.name for entry in pkg_dir.iterdir()] == [pkg_db.name]
     finally:
         pkg_dir.chmod(0o755)
         pkg_db.chmod(0o644)
@@ -480,3 +480,52 @@ def test_timing_rejects_nonfinite_offsets_and_intervals(
             odom.append(Pose(), ts=ts)
         with pytest.raises(ValueError, match="finite"):
             preview._timing(path, {"odom": odom}, t0)
+
+
+def test_timing_aligns_out_of_order_sqlite_preview_bounds(tmp_path: Path) -> None:
+    with SqliteStore(path=tmp_path / "out_of_order.db") as recording:
+        lidar = recording.stream("lidar", PointCloud2)
+        for ts in (101.0, 108.0, 102.0):
+            lidar.append(cloud(ts, (0.0, 0.0, 0.3)), ts=ts)
+        odom = recording.stream("odom", Pose)
+        for step, ts in enumerate((101.0, 100.0, 104.0, 101.0)):
+            odom.append(Pose(step, 0.0, 0.3), ts=ts)
+        camera = recording.stream("front_camera", CompressedVideo)
+        for ts in (110.0, 102.0, 101.0):
+            camera.append(CompressedVideo(data=b"\x00\x00\x01\x09", format="h264"), ts=ts)
+        doc = preview.build(recording)
+
+    assert doc is not None and doc["duration_s"] == 10.0
+    assert {
+        kind: (stats["first_s"], stats["last_s"], stats["gaps"])
+        for kind, stats in doc["timing"]["streams"].items()
+    } == {
+        "odom": (0.0, 4.0, [[1.0, 4.0]]),
+        "lidar": (1.0, 8.0, [[2.0, 8.0]]),
+        "camera": (1.0, 10.0, [[2.0, 10.0]]),
+    }
+    assert [scan["t"] for scan in doc["scans"]] == [1.0, 8.0, 2.0]
+    assert [row[0] for row in doc["trajectory"]] == [1.0, 0.0, 4.0, 1.0]
+
+
+def test_timing_camera_only_packets_without_decodable_thumbnails(tmp_path: Path) -> None:
+    with SqliteStore(path=tmp_path / "camera_only.db") as recording:
+        camera = recording.stream("front_camera", CompressedVideo)
+        for ts in (110.0, 101.0, 100.0):
+            camera.append(CompressedVideo(data=b"\x00\x00\x01\x09", format="h264"), ts=ts)
+        doc = preview.build(recording)
+
+    assert doc is not None and doc["duration_s"] == 10.0
+    assert doc["streams"] == {"camera": {"name": "front_camera", "count": 3}}
+    assert doc["camera"] == [] and doc["thumb"] is None
+    assert doc["timing"]["streams"] == {
+        "camera": {
+            "first_s": 0.0,
+            "last_s": 10.0,
+            "span_s": 10.0,
+            "max_gap_s": 9.0,
+            "gaps": [[1.0, 10.0]],
+            "gap_count": 1,
+            "truncated": False,
+        }
+    }
