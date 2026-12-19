@@ -163,15 +163,15 @@ def refine_wrist_poses(
     gain: float,
     max_position_offset: float,
     max_orientation_offset: float,
+    saturate_orientation: bool = False,
 ) -> KeypointPoses:
     """Propose bounded wrist position/rotation corrections in one world frame.
 
     Goal/reference contain left wrist, right wrist and prescribed torso; feedback
     contains only the two measured wrists. Preserve the torso and accumulated
-    compensation when the physical goal is reached. Reject cumulative bounds
-    before returning a proposal; never clamp a neural action or command motors.
-    The caller owns contact, freshness, settling, iteration/deadline guards and
-    smooth application through the ordinary world-reference interface.
+    compensation when the physical goal is reached. By default an excessive
+    correction rejects the proposal. A tracking controller can instead saturate
+    its accumulated orientation error, leaving the neural action untouched.
     """
     goal_pos, goal_quat = keypoint_arrays(goal.positions, goal.orientations, (3,), "pose goals")
     ref_pos, ref_quat = keypoint_arrays(
@@ -192,8 +192,14 @@ def refine_wrist_poses(
     actual_rot = Rotation.from_quat(actual_quat, scalar_first=True)
     correction = Rotation.from_rotvec(gain * (goal_rot[:2] * actual_rot.inv()).as_rotvec())
     proposed = correction * ref_rot[:2]
-    if np.max((proposed * goal_rot[:2].inv()).magnitude()) > max_orientation_offset:
-        raise ValueError("Cumulative world-reference orientation correction bound exceeded")
     orientations = goal_quat.copy()
     orientations[:2] = proposed.as_quat(scalar_first=True)
+    offset = proposed * goal_rot[:2].inv()
+    angles = offset.magnitude()
+    for i in np.flatnonzero(angles > max_orientation_offset):
+        if not saturate_orientation:
+            raise ValueError("Cumulative world-reference orientation correction bound exceeded")
+        # Project only the excess wrist onto its shortest arc about the goal.
+        turn = Rotation.from_rotvec(offset[i].as_rotvec() * (max_orientation_offset / angles[i]))
+        orientations[i] = (turn * goal_rot[i]).as_quat(scalar_first=True)
     return KeypointPoses(positions, orientations)

@@ -300,7 +300,7 @@ def _miss_trial(
     retry: bool,
     second_miss: bool = False,
     stop_at: str = "",
-    shaft: float = 1.79,
+    shaft: float = 0.5,
     closing_effort: float = 0.0,
     reopen: float | None = None,
     inventory: bool = True,
@@ -326,7 +326,7 @@ def _miss_trial(
         if first_tick:
             phases.append(phase)
         if program.phase == "close" and (program.attempt == 1 or second_miss):
-            # The shaft can cross the empty width under drive effort.
+            # An empty close can reach the commanded stop under drive effort.
             # The actor then reopens and the effort settles at the wider gap.
             position, effort = (shaft, closing_effort) if first_tick else (4.5, 0.0)
             inputs.hands(
@@ -393,8 +393,10 @@ def test_no_grasp_after_withdrawal_can_start_a_new_pick(retry: bool) -> None:
     assert owner.prepare(PICK_BOTTLE, now + 0.23, pose) is not owner.execution.program
 
 
-def test_policy_reopening_above_empty_width_reobserves_before_retry() -> None:
-    owner, _, _, phases = _miss_trial(retry=True, shaft=2.13, reopen=0.71)
+@pytest.mark.parametrize("shaft", [1.79, 2.13])
+@pytest.mark.parametrize("effort", [0.0, -0.3])
+def test_policy_reopening_reobserves_before_retry(shaft: float, effort: float) -> None:
+    owner, _, _, phases = _miss_trial(retry=True, shaft=shaft, closing_effort=effort, reopen=0.71)
     assert owner.execution and owner.execution.running
     assert (1, "return") in phases and (2, "lift") in phases
     assert (1, "lift") not in phases

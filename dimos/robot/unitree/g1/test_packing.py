@@ -543,6 +543,33 @@ def test_saved_transfer_routines_follow_measured_skill_boundaries(
         skills.stop()
 
 
+def test_narrow_loaded_grasp_survives_until_the_jaws_actually_close() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (10.0, 10.12):
+        inputs.count(t, observed(t))
+    owner = PackingActions(POLICY, "1" * 64, inputs)
+    pose = standing()
+    program = owner.prepare(PICK_BOTTLE, 10.13, pose)
+    run = ProgramExecution(program, "workspace", 10.13, owner.digest)
+    owner.execution = run
+    now = _until_choice(run, pose)
+    for shaft in (2.12, 2.118, 2.115, 2.113, 2.110, 2.103):
+        now += 0.02
+        inputs.hand(0, now, motor(now, "left", shaft, -0.317))
+        run.advance(now, pose)
+    held = owner.context(now, None, pose)
+    held.resolve(PLACE_BOTTLE, held.revision)
+    assert run.running and held.possession and held.possession.state == "held"
+
+    for _ in range(6):
+        now += 0.02
+        inputs.hand(0, now, motor(now, "left", 0.481, -0.317))
+        run.advance(now, pose)
+    lost = owner.context(now, None, pose)
+    assert lost.possession and lost.possession.state == "lost"
+    assert "shaft 0.481 rad, effort -0.317" in str(run.reason)
+
+
 def test_slip_during_choice_revokes_placement_and_keeps_pickup_receipt() -> None:
     inputs = PackingFeedback(SITE)
     for t in (10.0, 10.12):
@@ -1329,14 +1356,27 @@ def test_unconfirmed_landing_surface_blocks_before_bottle_pickup(bad: str, reaso
         feedback.stock(1.0, "ready")
 
 
-def test_square_body_width_and_closing_load_must_agree() -> None:
+@pytest.mark.parametrize(
+    ("shaft", "effort", "held"),
+    [
+        (2.11018, -0.31, True),  # narrow pinch during transfer
+        (2.10342, -0.31, True),
+        (2.64, -0.31, True),
+        (3.85, -0.31, True),
+        (4.88945, -0.31, False),  # over-wide pinch on a tilted bottle
+        (3.85, 0.0, False),
+        (2.11, 0.12, False),
+        (0.4811, -0.31, False),  # dropped bottle
+        (0.5, -0.31, False),
+        (5.4, -0.31, False),
+    ],
+)
+def test_blocked_bottle_grasp_depends_on_stroke_and_load(
+    shaft: float, effort: float, held: bool
+) -> None:
     feedback = PackingFeedback(SITE)
-    for i, (shaft, effort, held) in enumerate(
-        [(2.64, -0.31, True), (3.85, -0.31, True), (3.85, 0.0, False), (5.4, -0.31, False)]
-    ):
-        now = 12.0 + i * 0.02
-        feedback.hands(now, motor(now, "left", shaft, effort), motor(now, "right", 5.4, 0))
-        assert feedback.held(now, bottle=True) is held
+    feedback.hands(12.0, motor(12.0, "left", shaft, effort), motor(12.0, "right", 5.4, 0))
+    assert feedback.held(12.0, bottle=True) is held
 
 
 def test_home_during_raise_uses_current_stance_after_planner_resumes() -> None:
@@ -1777,6 +1817,43 @@ def test_extended_pinch_keeps_one_face_offset_and_near_servo_is_unchanged() -> N
     near = targets(-0.40, policy)
     for stage, position in targets(-0.40, original).items():
         np.testing.assert_array_equal(near[stage], position)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize(("error_rad", "angle"), [(0.21, 0.4), (-0.1, 0.193)])
+def test_visual_transfer_limits_only_the_accumulated_wrist_rotation(
+    side: int, error_rad: float, angle: float
+) -> None:
+    stock = packing.Stock(
+        tote=np.array([-0.455, 0.0, SITE.source.height]),
+        bottle=np.array([-0.566, side * 0.22, SITE.source.height]),
+        pocket=(0.0387, side * 0.084, 0.007),
+    )
+    policy = _learned_program().model_copy(
+        update={"visual_motion": packing.MotionSettings(sha256="b" * 64)}
+    )
+    program = PackingProgram(
+        policy, PackingFeedback(SITE), PackingApproach(True, stock.tote, stock, ()), standing()
+    )
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "move")
+    goal = program.stages[program.index].target
+    hand = stock.hand
+    previous = goal.orientations.copy()
+    nominal = Rotation.from_quat(previous[hand], scalar_first=True)
+    previous[hand] = (Rotation.from_rotvec([0.27, 0, 0]) * nominal).as_quat(scalar_first=True)
+    program._target = KeypointPoses(goal.positions.copy(), previous.copy())
+    actual = Rotation.from_rotvec([-error_rad, 0, 0]) * nominal
+    observed = KeypointPoses(goal.positions[:2].copy(), goal.orientations[:2].copy())
+    observed.orientations[hand] = actual.as_quat(scalar_first=True)
+    error = np.array([0.018, -0.015, 0.01])
+    observed.positions[hand] += error
+    update = program._refine(4.0, observed)
+    expected = goal.positions.copy()
+    expected[hand] -= 0.77 * error
+    np.testing.assert_allclose(update.target.positions, expected, atol=1e-12)
+    desired = goal.orientations.copy()
+    desired[hand] = (Rotation.from_rotvec([angle, 0, 0]) * nominal).as_quat(scalar_first=True)
+    np.testing.assert_allclose(update.target.orientations, desired, atol=1e-12)
 
 
 @pytest.mark.parametrize("hand", [0, 1])

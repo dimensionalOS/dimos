@@ -93,11 +93,9 @@ _TRACKING_S = 0.43
 # Outer edge of the Dex1-1 collision mesh in finger coordinates. Include
 # both prismatic travel and finger thickness when clearing a rim.
 _DEX = Dex1Calibration()
-# Inner gripping face in finger coordinates. Use the same stock as the
-# optical fit. The original upper bound (3.25 radians) admitted only 57 mm.
+# Inner gripping face in finger coordinates, used for approach clearance.
 _PAD_INNER_M = 0.0229
 _PAD_OUTER_M = 0.03894
-_BOTTLE_SHAFT_MIN = 2.12
 _BOTTLE_SHAFT_MAX = _DEX.motor_position(MAX_BOTTLE_WIDTH_M / 2 - _PAD_INNER_M)
 _OPEN_PAD_M = _PAD_OUTER_M + _DEX.finger_position(_DEX.command_open_rad)
 # Wrist to fingertip along the Dex1-1 axis, mount plus collision mesh.
@@ -763,11 +761,11 @@ class PackingFeedback:
             if released:
                 if shaft < (4.8 if bottle else 2.65) or abs(effort) > 0.08:
                     return False
-            # The oblique pinch wedges over the lips at different shaft angles.
-            # Both must remain blocked above the calibrated 0.5 rad empty stop.
+            # A pinch can narrow as a pad slides towards the neck. Require
+            # opposition above the closed command, within the bottle span.
             elif not (
                 (
-                    _BOTTLE_SHAFT_MIN <= shaft <= _BOTTLE_SHAFT_MAX
+                    _DEX.command_closed_rad < shaft <= _BOTTLE_SHAFT_MAX
                     if bottle
                     else 0.56 <= shaft <= 2.28
                 )
@@ -1704,6 +1702,12 @@ class PackingProgram(PoseProgram):
                 center, gap = self.feedback.clearance(now, landing=True)
                 if -0.006 <= gap <= 0.016 and self._on_target(center, 0.025):
                     return
+            if self.loading:
+                motor = self.feedback._fresh_shaft(now, self.hand).motor
+                raise ValueError(
+                    f"{self.phase}: lost blocked jaw or closing effort "
+                    f"(shaft {motor.position[0]:.3f} rad, effort {motor.effort[0]:.3f})"
+                )
             raise ValueError(f"{self.phase}: lost blocked jaw and closing effort")
 
     def _check_effect(self, now: float) -> None:
@@ -1835,6 +1839,7 @@ class PackingProgram(PoseProgram):
                 gain=0.77,
                 max_position_offset=0.12,
                 max_orientation_offset=0.4,
+                saturate_orientation=self.loading and self.policy.visual_motion is not None,
             )
         self._translation = self._target.positions - goal.positions
         self._rotation = _rotation(self._target.orientations) * _rotation(goal.orientations).inv()
@@ -1947,12 +1952,12 @@ class PackingProgram(PoseProgram):
             )
             self._retry(approach)
         if self.phase == "close":
-            # The actor can reopen before the end of the squeeze. Retain the
-            # physical evidence that the fingers closed through the bottle width.
+            # A full empty stroke and a policy-directed reopen are separate
+            # ways to miss. observe_close records the latter.
             sample = self.feedback.shafts[self.hand]
             if sample and sample.captured >= self.reference_end - self.stages[self.index].duration:
                 motor = sample.motor
-                if motor.position[0] < _BOTTLE_SHAFT_MIN:
+                if motor.position[0] <= _DEX.command_closed_rad:
                     self._empty_close = True
         self._grip(now)
         if self.waiting:
