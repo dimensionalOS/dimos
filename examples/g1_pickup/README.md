@@ -480,7 +480,8 @@ dropouts, network delay, the Desktop/WebXR inputs or hardware timing.
 ## Train head-camera perception for an empty tote
 
 The shared [surface model](../../dimos/perception/localize/scene_centers.py)
-projects registered RGB-D points into a metric grid. Each column holds peak
+pools registered RGB-D returns on or above the observed support plane. This
+keeps the floor below a table out of its edge cells. Each column holds peak
 and mean height, log return density and mean RGB. The ONNX model predicts a
 class and center offset per grid cell, plus optional object attributes. Its
 metadata gives the grid spacing and output stride. The shared decoder has no
@@ -495,8 +496,22 @@ only to the renderer, training targets and independent evaluation. At run
 time the G1 uses aligned head RGB-D, camera registration and the measured
 support plane. Geometric rim tracking, pocket selection and wrist motion
 remain separate. A bottle pick needs a visible target. A tote pick can be
-requested independently with free hands. A release only reports what the
-camera currently sees.
+requested independently with free hands.
+
+The optional scene head learns whether the load is complete from pooled
+class evidence across the surface. The label uses every bottle base in the
+simulated scene, including bottles outside the camera view. At inference
+the model has only the image features, so it can still miss a hidden bottle.
+The exported graph returns both the center field and a scene logit in one
+pass. After a successful release the example averages logits across the
+registered views and reports the observed state. The visible counts are
+diagnostics. They do not determine whether the learned routine advances.
+
+With a scene model, `--delivery` uses a version 3 contextual routine. After
+the pick and place pair, `ready` repeats the pair and `loaded` advances to
+tote pickup, carry and placement. A failed action still ends the routine.
+Use `--bottles N` to request a fixed sequence instead. A centers-only
+network uses its observed loose and packed classes without the scene head.
 
 Use the installed Sim2 interpreter `D` for rendering. Use an environment
 `T` with the matching DimOS wheel and [training requirements](requirements-training.txt)
@@ -513,8 +528,12 @@ starts for the final paired evaluation.
 "$D" "$X/render_scene.py" "$R/input/office.json" "$R/val" \
   "$R"/validation/*/*/trajectory.npz
 "$T" "$X/train_scene.py" "$R/train" "$R/fit" --pattern '*.npz' \
-  --additional "$R/draws" --steps 7500 --batch 32 --seed 3249 --device cpu
-"$T" "$X/validate_scene.py" "$R/val" "$R/fit/scene-7500.onnx" --pattern '*.npz'
+  --additional "$R/draws" --steps 10500 --batch 32 --seed 3249 --device cpu --background 0.35
+"$T" "$X/validate_scene.py" "$R/val" "$R/fit/scene-10500.onnx" --pattern '*.npz'
+"$D" "$X/render_scene.py" "$R/input/office.json" "$R/check-load" \
+  "$R"/validation/*/*/trajectory.npz --arrangements 240 --seed 920424
+"$T" "$X/train_inventory.py" "$R/fit/scene-10500.onnx" "$R/fit/scene.onnx" \
+  --validation "$R/check-load"
 ```
 
 The additional views reuse recorded camera poses with pose jitter. MuJoCo
@@ -528,7 +547,7 @@ In a **copy** of an existing station input directory `I`, bind the chosen
 model to the program. Keep the existing motion and wrist actors unchanged.
 
 ```bash
-"$D" - "$I" "$R/fit/scene-7500.onnx" <<'PY'
+"$D" - "$I" "$R/fit/scene.onnx" <<'PY'
 from pathlib import Path
 import shutil
 import sys
@@ -544,7 +563,7 @@ candidate = candidate.model_copy(update={"perception_sha256": digest(model)})
 program.write_text(candidate.model_dump_json(indent=2))
 PY
 "$D" "$X/station.py" "$I" "$R/learned" --revision "$REVISION" \
-  --lockfile "$LOCK" --scene "$USD" --bottles 6 --delivery --wrist
+  --lockfile "$LOCK" --scene "$USD" --delivery --wrist
 ```
 
 Use the revision and lockfile of the installed wheel and the surveyed scene
