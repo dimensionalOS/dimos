@@ -371,8 +371,7 @@ _m20_vendor = (
         M20StandingJointState.blueprint(),
         # the connection gates the navigation's velocity before it reaches the robot
         m20_nav_stack().remappings([(MovementManager, "cmd_vel", "requested_cmd_vel")]),
-        # on 7 raw scans a right office match scores ~0.8 and the best wrong one ~0.6; fewer scans find wrong places
-        # more often, more score right ones under the threshold
+        # 7 raw scans: a right office match scores ~0.8, the best wrong one ~0.6 (fewer find wrong places, more miss right ones)
         m20_relocalization(scan_window=7),
         _patrol(M20Connection),
     )
