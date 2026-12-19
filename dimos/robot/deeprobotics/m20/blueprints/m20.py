@@ -478,8 +478,6 @@ m20 = autoconnect(
         choices={
             "vendor": _m20_vendor,
             "rust": _m20_rust,
-            # the Rust stack's name before the vendor stack existed, so launches saved with it still start
-            "real": _m20_rust,
             "sim": _m20_sim,
             "sim-bench": _m20_sim_bench,
         },
