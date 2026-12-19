@@ -854,7 +854,11 @@ class M20Connection(Module):
             self.battery.publish(state)
 
     def _on_requested_cmd_vel(self, twist: Twist) -> None:
+        # read before waiting on the lock, so velocity that arrives while a job ends stays dropped
+        arrived_during_job = self._charge_job is not None
         if not self._charge_busy():
+            if arrived_during_job:
+                return
             with self._lock:
                 late_goal = self._rearm_goal_cancel()
             if late_goal:

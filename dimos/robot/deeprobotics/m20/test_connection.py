@@ -1004,6 +1004,29 @@ def test_a_goal_started_after_undock_is_not_cancelled(robot: Robot) -> None:
     assert len(robot.sent("goal")) == 2
 
 
+def test_velocity_sent_while_the_late_cancel_goes_out_is_dropped(robot: Robot) -> None:
+    velocity = Twist(linear=Vector3(0.3, 0.0, 0.0))
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    robot.publish("requested_cmd_vel", velocity)
+    undocked = _in_background(robot.conn.undock)
+    robot.server.charge_commands(wait_for=1)
+    robot.publish("requested_cmd_vel", velocity)
+    # the planner sends more of the old goal's velocity just as its late cancel is published
+    robot.stream("goal").subscribe(
+        lambda _goal: robot.publish("requested_cmd_vel", velocity)
+        if len(robot.sent("goal")) == 2
+        else None
+    )
+    robot.clock.settle(1)
+    robot.leave_dock()
+    robot.finish_stand()
+
+    assert undocked.result() is None
+    assert len(robot.sent("goal")) == 2
+    assert robot.sent("cmd_vel") == []
+
+
 def test_undock_fails_when_the_robot_stays_on_the_dock(robot: Robot) -> None:
     robot.charge = CHARGE_CHARGING
     robot.report()
