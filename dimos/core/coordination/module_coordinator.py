@@ -69,7 +69,7 @@ from dimos.utils.safe_thread_map import ExceptionGroup, safe_thread_map
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
     from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
-    from dimos.core.rpc_client import ModuleProxy, ModuleProxyProtocol, RPCClient
+    from dimos.core.rpc_client import ModuleProxy, ModuleProxyProtocol, RpcCall, RPCClient
 
 logger = setup_logger()
 
@@ -241,13 +241,9 @@ class ModuleCoordinator(Resource):
             return []
 
         def ask(module: ModuleProxyProtocol) -> list[StreamDescriptor]:
-            query = module.get_stream_descriptors
             try:
-                answer = (
-                    query.call_with_timeout(STREAM_QUERY_TIMEOUT_S)
-                    if hasattr(query, "call_with_timeout")
-                    else query()
-                )
+                query = cast("RpcCall", module.get_stream_descriptors)
+                answer = query.call_with_timeout(STREAM_QUERY_TIMEOUT_S)
             except TimeoutError:
                 logger.warning(
                     "module never answered its stream query", module=module.instance_name
