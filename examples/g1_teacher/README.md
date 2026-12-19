@@ -97,3 +97,34 @@ A tilted bottle can count. A full tote still touching the robot cannot.
 This is privileged trajectory optimization. It does not provide in-flight
 retries on the real robot. A sensor policy must obtain its own observations,
 choose actions without rehearsal and be evaluated on separate starts.
+
+## Score a camera candidate
+
+[The optical observer](delivery_vision.py) uses the calibrated torso camera,
+measured G1 encoders, pelvis IMU and one active wrist RGB feed. The opening
+model sees five head views. It locates six bottles and the lip. Later head
+views update the rim. While the hand moves a bottle the wrist model estimates
+the base relative to the grip pivot. Only the identity of the next target,
+approach sequence and reference motion are given. This version assumes the
+feet remain planted at the source, the support height is known, and unpicked
+bottles remain near their initial locations. It uses no destination vision.
+
+Package three ONNX models and the chosen motion profiles with the standard
+DimOS candidate manifest. Keep the matching retired reference alongside the
+candidate. The reference supplies the nominal body tape and relative targets.
+The evaluator derives them once, before the new approaches run. The candidate
+contains no per-test action selection or test poses.
+
+```bash
+visual=examples/g1_teacher/run_camera.py
+python "$visual" "$REF" camera.zip pack --revision "$(git rev-parse HEAD)" \
+    --start start.onnx --rim rim.onnx --wrist wrist.onnx
+python "$visual" "$REF" camera.zip run --split dev.json --output camera-dev
+```
+
+The example requires the two mounted Dex1 imagers and the depth-capable
+head camera in the delivery scene. It feeds back measurements from those
+devices in stepped simulation. The viewer or the physical robot is not
+required. Each run saves its camera estimates, the same force and position
+traces, score and candidate digest. Sensor support in simulation does not
+establish calibration, latency or transfer on a real G1.
