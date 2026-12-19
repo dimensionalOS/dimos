@@ -364,6 +364,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 constexpr int64_t kNanosecondsPerSecond = 1'000'000'000LL;
+// the vendor's walking-control motion state; keep equal to MOTION_RL_CONTROL in m20/constants.py
 constexpr int kMotionRlControl = 17;
 
 double clamp(double value, double limit) {
