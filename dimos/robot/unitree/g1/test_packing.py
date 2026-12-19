@@ -1077,6 +1077,36 @@ def test_last_bottle_uses_the_actual_empty_cell_in_the_measured_rim(
     )
 
 
+@pytest.mark.parametrize("yaw", [0.0, 0.28])
+def test_each_rim_pinch_follows_its_own_observed_gap(yaw: float) -> None:
+    site = SITE.model_copy(update={"tote_m": (0.2978, 0.1974, 0.1185)})
+    policy = POLICY.model_copy(
+        update=dict(
+            pinch_along_m=0.012, pinch_pitch_deg=56.0, pinch_yaw_deg=-19.0, rim_opening=0.23
+        )
+    )
+    stock = packing.Stock(np.array([-0.5, 0.1, 0.75]), None, yaw)
+    # Right pump blocks the inside finger. Left pair leaves the nominal jaw clear.
+    local = np.array(
+        [[-0.036, -0.090, 0], [0.050, -0.101, 0], [-0.033, 0.071, 0], [0.041, 0.102, 0]]
+    )
+    packed = tuple((x, y) for x, y, _ in stock.in_survey(local))
+    view = replace(observed(1.0, full=True), packed=packed)
+    loaded = replace(stock, view=view)
+    grip = packing._rim_pinches(site, policy, loaded)
+    expected = stock.in_survey(
+        np.array(
+            [[0.007, -0.1469, policy.pinch_height_m], [-0.01226365, 0.1469, policy.pinch_height_m]]
+        )
+    )
+    np.testing.assert_allclose(grip, expected, atol=1e-7)
+    # Without a pair on that end, a single detection supplies no gap.
+    one_end = replace(stock, view=replace(view, packed=packed[:3]))
+    partial = packing._rim_pinches(site, policy, one_end)
+    np.testing.assert_allclose(partial[0], grip[0])
+    np.testing.assert_allclose(partial[1], packing._rim_pinches(site, policy, stock)[1])
+
+
 def test_grip_needs_fresh_independent_shafts_and_closing_force() -> None:
     inputs = PackingFeedback(SITE)
     left = motor(1.0, "left", 2.63, -0.25)
@@ -1631,7 +1661,7 @@ def test_learned_carry_reads_only_gravity_and_the_last_pitch() -> None:
     assert CarryPitch(actor).step(orientation, 6) == pytest.approx(desired * PITCH_RESPONSE)
 
 
-def test_receiver_landing_selects_nearest_clear_footprint_once() -> None:
+def test_receiver_landing_uses_the_current_footprint_after_lowering() -> None:
     policy = POLICY.model_copy(update={"nearest_landing": True})
     feedback = PackingFeedback(SITE)
     owner = PackingActions(policy, "1" * 64, feedback)
@@ -1651,8 +1681,11 @@ def test_receiver_landing_selects_nearest_clear_footprint_once() -> None:
     x = SITE.destination.x[0] + SITE.tote_m[1] / 2 + 0.03
     np.testing.assert_allclose(program.placement_goal, [x, 0.28])
     np.testing.assert_allclose(program.placement_shift[:2], [(1.31 - x) * policy.landing_gain, 0])
-    stroke("center", 12.0, (x + 0.01, 0.30), 0.11)
-    np.testing.assert_allclose(program.placement_goal, [x, 0.28])
+    # The tote moves more than 95 mm along the table while lowering.
+    # Do not pull back toward a stale point when the new footprint fits.
+    stroke("center", 12.0, (x + 0.01, 0.39), 0.055)
+    np.testing.assert_allclose(program.placement_goal, [x + 0.01, 0.39])
+    np.testing.assert_allclose(program.placement_shift[:2], -np.asarray(policy.landing_bias_m))
     stroke("place", 13.0, (x, 0.34), 0.01)
     with pytest.raises(ValueError, match="not close enough"):
         stroke("place", 14.0, (x - 0.031, 0.34), 0.01)

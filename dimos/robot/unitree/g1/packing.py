@@ -520,6 +520,36 @@ class Stock:
         return self.tote + relative
 
 
+def _rim_pinches(site: PackingSite, policy: PackingCandidate, stock: Stock) -> FloatArray:
+    """Locate each pinch between the observed bottles beside that end of the rim."""
+    half = site.tote_m[0] / 2 - 0.002
+    grip = np.array([[policy.pinch_along_m, s * half, policy.pinch_height_m] for s in (-1, 1)])
+    if stock.view is not None and stock.view.packed:
+        basis = Rotation.from_euler("z", stock.yaw_rad).as_matrix()[:2, :2]
+        local = (np.asarray(stock.view.packed) - stock.tote[:2]) @ basis
+        heel = (
+            (_HAND_LENGTH_M - GRIP_PIVOT_M)
+            * np.cos(np.deg2rad(policy.pinch_pitch_deg))
+            * np.cos(np.deg2rad(policy.pinch_yaw_deg))
+        )
+        inner = (
+            half - _PAD_OUTER_M - _DEX.finger_position(_DEX.opening_position(policy.rim_opening))
+        )
+        for i, side in enumerate((-1, 1)):
+            row = local[side * local[:, 1] > _ROW_M / 2]
+            x = row[:, 0]
+            rear, front = x[x < 0], x[x > 0]
+            if rear.size and front.size:
+                center = (rear.max() + front.min()) / 2
+                distance = np.hypot(
+                    x - policy.pinch_along_m, np.maximum(inner - side * row[:, 1], 0)
+                )
+                # When a pump intersects the descending jaw, center the heel of
+                # the inclined pad in the gap so the outer tip can get under the lip.
+                grip[i, 0] = center - heel if distance.min() < MAX_BOTTLE_WIDTH_M / 2 else center
+    return stock.in_survey(grip)
+
+
 def _rim_registration(
     policy: PackingCandidate, site: PackingSite, stock: Stock, measured: KeypointPoses
 ) -> tuple[FloatArray, tuple[float, float]]:
@@ -1485,11 +1515,8 @@ def _stages(
             ],
             degrees=True,
         )
-        half = site.tote_m[0] / 2 - 0.002
         wrists = Rotation.from_euler("z", stock.yaw_rad) * wrists
-        grip = stock.in_survey(
-            np.array([[policy.pinch_along_m, s * half, policy.pinch_height_m] for s in (-1, 1)])
-        )
+        grip = _rim_pinches(site, policy, stock)
         grip -= wrists.apply([GRIP_PIVOT_M, 0, 0])
         add("tote_over", grip + np.array([0, 0, policy.approach_clearance_m]), wrists, 2.6, True)
         add("tote_lower", grip, wrists, 1.7, True)
@@ -1846,10 +1873,12 @@ class PackingProgram(PoseProgram):
                     {**gait.model_dump(), "arrival_rise_m": rise}
                 )
                 return
-            if self.phase == "carry" and self.policy.nearest_landing:
-                # The destination is the worktop. Choose once at arrival,
-                # then retain the same target through descent and inspection.
-                self.placement_goal = site.nearest_landing(center, self.policy.landing_inset_m)
+            if self.policy.nearest_landing and self.phase in ("carry", "center"):
+                # The first stroke requests the rollback allowance once. After
+                # lowering, project the observed footprint again. The tote can
+                # move along the receiver while both pinches remain loaded.
+                inset = self.policy.landing_inset_m if self.phase == "carry" else 0.0
+                self.placement_goal = site.nearest_landing(center, inset)
             residual = self.placement_goal - center
             if self.phase == "carry":
                 # Center above the table before descending. Use the first
