@@ -29,6 +29,7 @@ from collections.abc import Iterator
 import contextlib
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 
 from dimos.robot.assets.git_cache import DEFAULT_ROBOT_ASSET_CACHE_ROOT
@@ -66,14 +67,14 @@ def _setup_ament_index(package_paths: dict[str, Path]) -> None:
         if _ament_registered.get(pkg_name) == resolved:
             continue
 
-        # Marker file for ament_index_python
-        (resource_dir / pkg_name).write_text("")
-
-        # Symlink: <prefix>/share/<pkg_name> -> actual data dir
+        # Other processes may already be expanding a xacro through this link.
+        # Publish the replacement atomically before advertising the package to ament.
         share_link = prefix / "share" / pkg_name
-        if share_link.is_symlink() or share_link.exists():
-            share_link.unlink()
-        share_link.symlink_to(resolved)
+        with TemporaryDirectory(dir=share_link.parent) as staging:
+            link = Path(staging) / pkg_name
+            link.symlink_to(resolved)
+            link.replace(share_link)
+        (resource_dir / pkg_name).touch()
 
         _ament_registered[pkg_name] = resolved
 
