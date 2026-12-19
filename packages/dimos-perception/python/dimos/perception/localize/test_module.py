@@ -137,7 +137,9 @@ def test_skills_name_the_package_of_a_model_that_is_missing(mocker, monkeypatch,
         module.stop()
 
     for answer in answers:
-        assert answer.endswith("the OWLv2 detector needs dimos-models: pip install dimos-models")
+        assert answer.endswith(
+            "the OWLv2 detector needs dimos-models: pip install dimos-models==1.2.3"
+        )
     embedder.stop.assert_called_once_with()
 
 

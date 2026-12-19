@@ -38,5 +38,5 @@ def test_the_default_detector_names_the_package_to_install(uninstall) -> None:
     with pytest.raises(MissingPackageError) as error:
         _default_detector()
     assert str(error.value) == (
-        "the default detector of Detection2DModule needs dimos-models: pip install dimos-models"
+        "the default detector of Detection2DModule needs dimos-models: pip install dimos-models==1.2.3"
     )

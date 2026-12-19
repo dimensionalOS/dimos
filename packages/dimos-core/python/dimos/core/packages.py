@@ -272,7 +272,10 @@ def install_command(package: str) -> str:
     command names it.
     """
     if not IS_CHECKOUT:
-        return f"pip install {package}"
+        core_version = installed_version("dimos-core")
+        return (
+            f"pip install {package}=={core_version}" if core_version else f"pip install {package}"
+        )
     if Path.cwd().is_relative_to(DIMOS_PROJECT_ROOT):
         return f"uv sync --package {package} --inexact"
     project = shlex.quote(str(DIMOS_PROJECT_ROOT))

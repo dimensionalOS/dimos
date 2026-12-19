@@ -198,4 +198,4 @@ def test_a_registered_model_names_the_package_to_install(
 
     with pytest.raises(MissingPackageError) as error:
         dandetect._build(option)
-    assert str(error.value) == f"{what} needs dimos-models: pip install dimos-models"
+    assert str(error.value) == f"{what} needs dimos-models: pip install dimos-models==1.2.3"

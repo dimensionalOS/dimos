@@ -333,10 +333,11 @@ def uninstall(monkeypatch):
     def hide(package, *modules):
         monkeypatch.setattr(packages, "IS_CHECKOUT", False)
         installed_version = packages.installed_version
+        versions = {package: None, "dimos-core": "1.2.3"}
         monkeypatch.setattr(
             packages,
             "installed_version",
-            lambda name: None if name == package else installed_version(name),
+            lambda name: versions[name] if name in versions else installed_version(name),
         )
         for name in (f"dimos.registry.{package.removeprefix('dimos-')}", *modules):
             monkeypatch.setitem(sys.modules, name, None)
