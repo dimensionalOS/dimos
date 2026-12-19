@@ -14,9 +14,16 @@
 
 
 import numpy as np
+import pytest
 import torch
 
-from dimos.autoresearch.sequence import ResponseModel, filter_commands, fit_response, windows
+from dimos.autoresearch.sequence import (
+    ResponseModel,
+    aggregate_episodes,
+    filter_commands,
+    fit_response,
+    windows,
+)
 
 
 def test_windows_respect_trials_and_every_interval() -> None:
@@ -52,3 +59,15 @@ def test_learned_response_backpropagates_through_multiple_commands() -> None:
         (gradient,) = torch.autograd.grad(predicted.sum(), u)
         assert gradient[:, 0].mean() > 0
         assert all(not weight.requires_grad for weight in net.parameters())
+
+
+def test_aggregation_preserves_prior_order_and_forks_independent_rounds() -> None:
+    initial = {"c": "3", "b": "2"}
+    assert aggregate_episodes({"a": "1", "b": "2", "c": "3"}, initial) == ["c", "b", "a"]
+    assert aggregate_episodes({"b": "2", "d": "4", "c": "3"}, initial) == ["c", "b", "d"]
+
+
+@pytest.mark.parametrize("episodes", [{}, {"a": "relabel"}])
+def test_continuation_keeps_prior_supervision(episodes: dict[str, str]) -> None:
+    with pytest.raises(ValueError, match="episode in continuation: a"):
+        aggregate_episodes(episodes, {"a": "original"})

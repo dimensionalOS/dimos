@@ -21,10 +21,25 @@ state representation, command units, and objective.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 from numpy.typing import NDArray
 import torch
 from torch import Tensor, nn
+
+
+def aggregate_episodes(episodes: Mapping[str, str], previous: Mapping[str, str]) -> list[str]:
+    """Append newly labeled episodes without renumbering previous windows.
+
+    Keys identify episodes and values identify their labeled contents.
+    Replacing labels starts a different dataset. A caller can use the
+    returned order to concatenate arbitrary per-episode tensors.
+    """
+    for name, digest in previous.items():
+        if episodes.get(name) != digest:
+            raise ValueError(f"Missing or changed episode in continuation: {name}")
+    return [*previous, *(name for name in episodes if name not in previous)]
 
 
 def windows(
