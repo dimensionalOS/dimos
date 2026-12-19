@@ -74,7 +74,7 @@ def diagnostic(output: str) -> str:
     return "\n".join(
         line
         for line in output.splitlines()
-        if line.strip() and not line.startswith(("│", "╭", "╰", "  File ", "    "))
+        if line.strip() and not line.startswith(("│", "╭", "╰", "  File "))
     )[-3000:]
 
 
