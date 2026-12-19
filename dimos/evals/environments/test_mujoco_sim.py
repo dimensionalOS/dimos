@@ -12,10 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections import deque
 import json
 from pathlib import Path
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -27,6 +29,7 @@ from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.guide import PYTHON_API_GUIDE
 from dimos.manipulation.manipulation_module import ManipulationModuleConfig
 from dimos.memory.store.memory import MemoryStore
+from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -199,27 +202,197 @@ def test_body_poses_are_read_from_body_poses_not_tf():
         assert last_body_transform(store, "apple").translation.z == pytest.approx(0.2)
 
 
-def test_settle_waits_for_joints_to_stop():
-    env = environment(at_rest_s=0.0, settle_poll_s=0.01)
+def test_settle_waits_for_joints_to_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    elapsed = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal elapsed
+        elapsed += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=advance)
+    monkeypatch.setattr("dimos.evals.environments.live.time", clock)
+    monkeypatch.setattr("dimos.evals.environments.mujoco_sim.time", clock)
+    env = environment(at_rest_s=0.0, settle_poll_s=0.25)
     env.settle(1.0)
     with MemoryStore() as store:
         env._recording = store
-        started = time.monotonic()
         env.settle(1.0)
         joints = store.stream("coordinator_joint_state", JointState)
         env.settle(1.0)
-        assert time.monotonic() - started < 0.5
+        assert elapsed == 0.0
         joints.append(JointState(ts=1.0, name=["j1"], position=[0.0], velocity=[0.5]))
-        env._recording = store
-        started = time.monotonic()
-        env.settle(0.2)
-        assert time.monotonic() - started >= 0.2
+        env.settle(1.0)
+        assert elapsed == 1.0
 
         joints.append(JointState(ts=2.0, name=["j1"], position=[0.0], velocity=[0.0]))
-        started = time.monotonic()
         env.settle(5.0)
-        assert time.monotonic() - started < 1.0
-    env._recording = None
+        assert elapsed == 1.25
+
+
+def _settle_elapsed(
+    monkeypatch: pytest.MonkeyPatch, samples: list[tuple[float, JointState]], budget_s: float = 4.25
+) -> float:
+    """Release recorded samples at their arrival times as the evaluator sleeps."""
+    elapsed = 0.0
+    pending = deque(samples)
+    with MemoryStore() as store:
+        joints = store.stream("coordinator_joint_state", JointState)
+
+        def advance(seconds: float) -> None:
+            nonlocal elapsed
+            elapsed += seconds
+            while pending and pending[0][0] <= elapsed:
+                _, state = pending.popleft()
+                joints.append(state, ts=state.ts)
+
+        advance(0.0)
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=advance)
+        monkeypatch.setattr("dimos.evals.environments.live.time", clock)
+        monkeypatch.setattr("dimos.evals.environments.mujoco_sim.time", clock)
+        env = environment(at_rest_s=2.0, settle_poll_s=0.5)
+        env._recording = store
+        env.settle(budget_s)
+    return elapsed
+
+
+@pytest.mark.parametrize(
+    ("event_s", "velocity", "expected_s"),
+    [
+        (1.5, [0.0, 0.1], 4.0),  # on a poll
+        (1.75, [0.0, -0.1], 4.0),  # hidden by a quiet row at 2.0
+        (0.25, [0.0, 0.1], 2.5),  # the first clean two-second window ends at 2.5
+        (1.75, [0.0, 0.02], 2.0),  # exactly at the limit
+        (1.75, [], 4.0),
+        (1.75, [0.0], 4.0),
+        (1.75, [0.0, float("nan")], 4.0),
+    ],
+)
+def test_settle_requires_a_quiet_joint_window(
+    monkeypatch: pytest.MonkeyPatch, event_s: float, velocity: list[float], expected_s: float
+) -> None:
+    samples = []
+    for i in range(17):
+        t = i / 4
+        speeds = velocity if t == event_s else [0.0, 0.0]
+        state = JointState(ts=1000 + t, name=["a", "b"], position=[0.0, 0.0], velocity=speeds)
+        samples.append((t, state))
+
+    assert _settle_elapsed(monkeypatch, samples) == expected_s
+
+
+@pytest.mark.parametrize(("rate", "expected_s"), [(0.0, 4.25), (0.5, 4.0), (2.0, 2.0)])
+def test_settle_needs_both_elapsed_time_and_new_joint_data(
+    monkeypatch: pytest.MonkeyPatch, rate: float, expected_s: float
+) -> None:
+    # Even a full quiet history before settling cannot satisfy a new dwell.
+    samples = [(0.0, JointState(ts=ts, name=["j"], velocity=[0.0])) for ts in (998.0, 1000.0)]
+    if rate:
+        for i in range(1, 9):
+            t = i / 2
+            samples.append((t, JointState(ts=1000 + rate * t, name=["j"], velocity=[0.0])))
+
+    assert _settle_elapsed(monkeypatch, samples) == expected_s
+
+
+@pytest.mark.parametrize("velocity", [None, [0.0], [0.0, float("nan")]])
+def test_invalid_velocity_cannot_start_joint_rest(
+    monkeypatch: pytest.MonkeyPatch, velocity: list[float] | None
+) -> None:
+    # The incomplete row has left the trailing window when the first good row arrives.
+    samples = [(0.0, JointState(ts=999.875, name=["a", "b"], velocity=velocity))]
+    for i in range(4, 9):
+        t = i / 2
+        samples.append((t, JointState(ts=1000 + t, name=["a", "b"], velocity=[0.0, 0.0])))
+
+    assert _settle_elapsed(monkeypatch, samples) == 4.0
+
+
+@pytest.mark.parametrize(("resume", "expected_s"), [(False, 4.25), (True, 2.5)])
+def test_joint_rest_needs_a_fresh_deciding_sample(
+    monkeypatch: pytest.MonkeyPatch, resume: bool, expected_s: float
+) -> None:
+    # The backlog supplies a full quiet window, delivered newest first.
+    samples = [(0.0, JointState(ts=998.0, name=["j"], velocity=[0.0]))]
+    for i in reversed(range(5)):
+        samples.append((1.5, JointState(ts=999.5 + i / 2, name=["j"], velocity=[0.0])))
+    if resume:
+        samples.append((2.5, JointState(ts=1002.5, name=["j"], velocity=[0.0])))
+
+    assert _settle_elapsed(monkeypatch, samples) == expected_s
+
+
+@pytest.mark.parametrize(
+    ("early", "expected_s"),
+    [
+        ((2.0,), 4.0),  # exactly one dwell between readings
+        ((), 4.5),  # one row on the first poll after the gap
+        ((2.49,), 4.5),  # two rows on that same poll
+        ((0.49, 2.49), 4.5),  # the gap starts just outside the trailing window
+        ((0.5, 2.49), 2.5),  # a shorter pause preserves the quiet interval
+    ],
+)
+def test_joint_rest_restarts_after_a_full_dwell_without_samples(
+    monkeypatch: pytest.MonkeyPatch, early: tuple[float, ...], expected_s: float
+) -> None:
+    samples = [
+        (t, JointState(ts=1000 + t, name=["j"], velocity=[0.0]))
+        for t in (0.0, *early, 2.5, 3.0, 3.5, 4.0, 4.5)
+    ]
+
+    assert _settle_elapsed(monkeypatch, samples, budget_s=5.25) == expected_s
+
+
+@pytest.mark.parametrize(
+    ("delayed", "expected_s"),
+    [
+        ([(0.49, [0.0])], 2.5),
+        ([(0.49, None)], 4.5),
+        ([(0.49, [-0.1])], 4.5),
+        ([(0.48, [-0.1]), (0.49, [0.0])], 2.5),
+        ([(0.49, [-0.1]), (0.50, [0.0])], 2.5),
+    ],
+)
+def test_joint_rest_checks_the_predecessor_of_a_sparse_window(
+    monkeypatch: pytest.MonkeyPatch,
+    delayed: list[tuple[float, list[float] | None]],
+    expected_s: float,
+) -> None:
+    # At the 2.5 s poll, the window starts at 0.5 s. Older rows arrive with the first burst.
+    samples = [(0.0, JointState(ts=1000.0, name=["j"], velocity=[0.0]))]
+    for t, velocity in delayed:
+        samples.append((2.48, JointState(ts=1000 + t, name=["j"], velocity=velocity)))
+    for t in (2.48, 2.49, 2.5, 3.0, 3.5, 4.0, 4.5):
+        samples.append((t, JointState(ts=1000 + t, name=["j"], velocity=[0.0])))
+
+    assert _settle_elapsed(monkeypatch, samples, budget_s=5.25) == expected_s
+
+
+def test_joint_rest_skips_window_when_latest_read_exhausts_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    elapsed = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal elapsed
+        elapsed += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=advance)
+    monkeypatch.setattr("dimos.evals.environments.mujoco_sim.time", clock)
+    env = environment(settle_poll_s=0.5)
+    with MemoryStore() as store:
+        env._recording = store
+        joints = store.stream("coordinator_joint_state", JointState)
+
+        def timed_last() -> Observation[JointState]:
+            advance(0.125)
+            ts = 1000 + elapsed
+            return joints.append(JointState(ts=ts, name=["j"], velocity=[0.0]), ts=ts)
+
+        monkeypatch.setattr(joints, "last", timed_last)
+        with patch.object(joints, "time_range") as window:
+            env.settle(0.75)  # two reads and one sleep
+            assert elapsed == 0.75
+            window.assert_not_called()
 
 
 def test_launch_and_cleanup(tmp_path, mocker):
