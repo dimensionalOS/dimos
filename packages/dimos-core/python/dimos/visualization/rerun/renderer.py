@@ -57,9 +57,9 @@ CELL_SIGN = 0x8000
 
 def region_entity(base: str, seq: int) -> str:
     """The entity of the region cell a native packed into a header seq."""
-    i = seq >> CELL_SHIFT
-    j = ((seq & CELL_MASK) ^ CELL_SIGN) - CELL_SIGN
-    return f"{base}/{i}_{j}"
+    cell_i = seq >> CELL_SHIFT
+    cell_j = ((seq & CELL_MASK) ^ CELL_SIGN) - CELL_SIGN
+    return f"{base}/{cell_i}_{cell_j}"
 
 
 @runtime_checkable

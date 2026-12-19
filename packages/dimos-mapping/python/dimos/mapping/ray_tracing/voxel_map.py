@@ -21,10 +21,10 @@ try:
         SeededRegion,
         VoxelRayMapper,
     )
-except ModuleNotFoundError as e:
+except ModuleNotFoundError as error:
     raise ModuleNotFoundError(
         "dimos_voxel_ray_tracing is not built, and it is not on PyPI. In a checkout run: "
         "uv run maturin develop --release --uv "
         "-m packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py/Cargo.toml",
-        name=e.name,
-    ) from e
+        name=error.name,
+    ) from error

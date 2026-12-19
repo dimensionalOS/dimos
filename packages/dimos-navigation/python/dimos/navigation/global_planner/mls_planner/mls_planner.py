@@ -18,10 +18,10 @@ from __future__ import annotations
 
 try:
     from dimos_mls_planner import MLSPlanner  # noqa: F401  (re-exported)
-except ModuleNotFoundError as e:
+except ModuleNotFoundError as error:
     raise ModuleNotFoundError(
         "dimos_mls_planner is not built, and it is not on PyPI. In a checkout run: "
         "uv run maturin develop --release --uv "
         "-m packages/dimos-navigation/crates/dimos-mls-planner/py/Cargo.toml",
-        name=e.name,
-    ) from e
+        name=error.name,
+    ) from error

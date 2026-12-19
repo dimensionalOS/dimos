@@ -62,11 +62,15 @@ def test_the_left_openyam_fit_is_not_held_by_its_joint1_and_finds_the_truth() ->
     truth, dithered = perturbed_model(arm, PERTURBATION), arm.joint_names[1:]
     measurements = []
     for pose in poses:
-        q = np.asarray(pose.joints_rad)
-        left_over = pin.computeGeneralizedGravity(truth, truth.createData(), q) - arm.gravity(q)
+        joint_positions = np.asarray(pose.joints_rad)
+        left_over = pin.computeGeneralizedGravity(
+            truth, truth.createData(), joint_positions
+        ) - arm.gravity(joint_positions)
         measurements += [
-            Measurement(pose.name, joint, 40.0, 1.0, pose.as_targets(), float(left_over[i]), 0.0)
-            for i, joint in enumerate(arm.joint_names)
+            Measurement(
+                pose.name, joint, 40.0, 1.0, pose.as_targets(), float(left_over[joint_index]), 0.0
+            )
+            for joint_index, joint in enumerate(arm.joint_names)
             if joint in dithered
         ]
     fit = fit_gravity(arm, measurements, Compensation(True), dithered)

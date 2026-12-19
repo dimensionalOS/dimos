@@ -42,7 +42,7 @@ from dimos.robot.assets.model import RobotModel
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
-TEST_ARM_JOINTS = [f"joint{i}" for i in range(1, 8)]
+TEST_ARM_JOINTS = [f"joint{joint_index}" for joint_index in range(1, 8)]
 # Every joint turns this far to either side, in radians.
 TEST_ARM_LIMIT = 2.8
 
@@ -83,16 +83,16 @@ _GRIPPER = (
 
 def _urdf(gripper: bool) -> str:
     links = "".join(
-        f'<link name="link{i}"><collision><origin xyz="{centre}"/>'
+        f'<link name="link{link_index}"><collision><origin xyz="{centre}"/>'
         f'<geometry><box size="{size}"/></geometry></collision></link>'
-        for i, (size, centre) in enumerate(_BOXES)
+        for link_index, (size, centre) in enumerate(_BOXES)
     )
     joints = "".join(
-        f'<joint name="joint{i}" type="revolute"><parent link="link{i - 1}"/>'
-        f'<child link="link{i}"/><origin xyz="{place}"/><axis xyz="{axis}"/>'
+        f'<joint name="joint{joint_index}" type="revolute"><parent link="link{joint_index - 1}"/>'
+        f'<child link="link{joint_index}"/><origin xyz="{place}"/><axis xyz="{axis}"/>'
         f'<limit lower="-{TEST_ARM_LIMIT}" upper="{TEST_ARM_LIMIT}" effort="50" velocity="3"/>'
         "</joint>"
-        for i, (place, axis) in enumerate(_JOINTS, start=1)
+        for joint_index, (place, axis) in enumerate(_JOINTS, start=1)
     )
     return f'<robot name="test_arm">{links}{joints}{_GRIPPER if gripper else ""}</robot>'
 

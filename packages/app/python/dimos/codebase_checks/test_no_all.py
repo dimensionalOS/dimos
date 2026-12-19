@@ -45,7 +45,7 @@ def test_no_all():
     """Fail if any file defines `__all__`."""
     hits = find_all_definitions()
     if hits:
-        listing = "\n".join(f"  - {p}:{lineno}" for p, lineno in hits)
+        listing = "\n".join(f"  - {path}:{lineno}" for path, lineno in hits)
         raise AssertionError(
             f"Found __all__ definition(s):\n{listing}\n\n"
             "__all__ is not allowed. We don't use `from x import *`, so __all__ "

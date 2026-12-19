@@ -38,8 +38,8 @@ def python_is_macos_universal_binary(executable: str | None = None) -> bool:
         return False
 
     try:
-        with path.open("rb") as f:
-            header = f.read(4)
+        with path.open("rb") as wheel_file:
+            header = wheel_file.read(4)
             if len(header) < 4:
                 return False
 

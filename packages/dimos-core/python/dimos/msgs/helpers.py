@@ -24,18 +24,18 @@ from dimos.visualization.rerun.constants import missing_viewer
 if TYPE_CHECKING:
     from dimos.msgs.protocol import DimosMsg
 
-P = ParamSpec("P")
-R = TypeVar("R")
+Params = ParamSpec("Params")
+ReturnType = TypeVar("ReturnType")
 
 
-def needs_rerun(function: Callable[P, R]) -> Callable[P, R]:
+def needs_rerun(function: Callable[Params, ReturnType]) -> Callable[Params, ReturnType]:
     """Name what to install when a function that imports rerun finds no rerun.
 
     It converts the error of the import. It does not look for rerun before each call.
     """
 
     @wraps(function)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+    def wrapper(*args: Params.args, **kwargs: Params.kwargs) -> ReturnType:
         try:
             return function(*args, **kwargs)
         except ModuleNotFoundError as error:

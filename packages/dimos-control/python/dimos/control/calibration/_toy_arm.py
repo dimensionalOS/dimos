@@ -32,11 +32,13 @@ def _link(name: str, mass: float, com_x: float) -> str:
     )
 
 
-def _joint(name: str, parent: str, child: str, axis: str, x: float, roll: float = 0.0) -> str:
+def _joint(
+    name: str, parent: str, child: str, axis: str, offset_x: float, roll: float = 0.0
+) -> str:
     rpy = f' rpy="{roll!r} 0 0"' if roll else ""
     return (
         f'<joint name="{name}" type="revolute"><parent link="{parent}"/><child link="{child}"/>'
-        f'<origin xyz="{x} 0 0"{rpy}/><axis xyz="{axis}"/>'
+        f'<origin xyz="{offset_x} 0 0"{rpy}/><axis xyz="{axis}"/>'
         '<limit lower="-1.5" upper="1.5" effort="10" velocity="1"/></joint>'
     )
 
@@ -72,8 +74,8 @@ def _two_armed_urdf() -> str:
     """Two toy arms on one stand, their bases 1 m apart."""
     mounts = "".join(
         f'<joint name="{side}_mount" type="fixed"><parent link="stand"/>'
-        f'<child link="{side}_base"/><origin xyz="0 {y} 0"/></joint>'
-        for side, y in (("left", 0.5), ("right", -0.5))
+        f'<child link="{side}_base"/><origin xyz="0 {offset_y} 0"/></joint>'
+        for side, offset_y in (("left", 0.5), ("right", -0.5))
     )
     return f"""<?xml version="1.0"?>
 <robot name="two_armed_toy">

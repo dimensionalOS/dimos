@@ -116,8 +116,8 @@ def test_other_packages_of_the_install_are_merged_but_a_second_copy_is_not(
     (copy / "from_a_copy.py").touch()
 
     result = _run(
-        "import importlib.util as u\n"
-        "print(*(u.find_spec(f'dimos.from_a_{name}') is not None for name in ('member', 'copy')))",
+        "from importlib.util import find_spec\n"
+        "print(*(find_spec(f'dimos.from_a_{name}') is not None for name in ('member', 'copy')))",
         tmp_path,
         _PACKAGE_DIR.parent,
         copy.parent,
@@ -146,7 +146,7 @@ def test_members_come_from_the_selected_checkout_and_no_root_tree_is_read(tmp_pa
     names = ("active_member", "active_root", "other_member", "other_root")
     result = _run(
         "from importlib.util import find_spec\n"
-        f"print(*(find_spec('dimos.' + n) is not None for n in {names}))",
+        f"print(*(find_spec('dimos.' + module_name) is not None for module_name in {names}))",
         tmp_path,
         *paths,
     )
