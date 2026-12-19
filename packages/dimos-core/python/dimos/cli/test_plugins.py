@@ -39,6 +39,7 @@ CORE_COMMANDS = {
     "list",
     "log",
     "mem",
+    "record",
     "restart",
     "run",
     "shell",
