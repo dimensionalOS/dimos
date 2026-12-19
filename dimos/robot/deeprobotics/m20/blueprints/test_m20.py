@@ -224,8 +224,12 @@ def test_navigation_and_relocalization_match_m20() -> None:
     # against the map frame alone (checked in the test below)
     thinning = {"emit_every", "attempt_after_frames", "attempt_every_sweeps", "odom_frame"}
     for name in shared:
-        rust_kwargs = {k: v for k, v in rust[name].kwargs.items() if k not in thinning}
-        default_kwargs = {k: v for k, v in default[name].kwargs.items() if k not in thinning}
+        rust_kwargs = {
+            key: value for key, value in rust[name].kwargs.items() if key not in thinning
+        }
+        default_kwargs = {
+            key: value for key, value in default[name].kwargs.items() if key not in thinning
+        }
         assert (rust[name].module, rust_kwargs) == (default[name].module, default_kwargs)
 
 

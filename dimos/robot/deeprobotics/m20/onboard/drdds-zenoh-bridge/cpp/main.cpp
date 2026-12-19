@@ -107,7 +107,7 @@ struct Port {
 
     std::string key;    // zenoh key expr, e.g. "dimos/aligned_points/sensor_msgs.PointCloud2"
     std::string label;  // short name for logs
-    std::atomic<long> n{0};
+    std::atomic<long> messages{0};
     std::atomic<long> bytes{0};
     std::atomic<bool> described{false};
     std::function<int()> matched;  // GetMatchedCount() of the underlying drdds reader
@@ -123,7 +123,7 @@ struct InputPort {
     std::string key;
     std::string label;
     std::function<bool(const uint8_t*, size_t)> handler;
-    std::atomic<long> n{0};
+    std::atomic<long> messages{0};
     std::atomic<long> bytes{0};
     std::atomic<long> decode_errors{0};
 };
@@ -175,14 +175,14 @@ static const z_loaned_publisher_t* get_pub(const std::string& key) {
 
 // LCM-encode a dimos message and publish the raw bytes on the port's key.
 template <class T>
-static void publish_zenoh(Port* p, const T& msg) {
-    const z_loaned_publisher_t* pub = get_pub(p->key);
+static void publish_zenoh(Port* port, const T& msg) {
+    const z_loaned_publisher_t* pub = get_pub(port->key);
     if (pub == nullptr) { return; }
     const int len = msg.getEncodedSize();
     if (len < 0) { return; }
     std::vector<uint8_t> buf(static_cast<size_t>(len));
     if (msg.encode(buf.data(), 0, len) != len) {
-        fprintf(stderr, "[bridge] encode failed for '%s'\n", p->key.c_str());
+        fprintf(stderr, "[bridge] encode failed for '%s'\n", port->key.c_str());
         return;
     }
     z_owned_bytes_t payload;
@@ -190,8 +190,8 @@ static void publish_zenoh(Port* p, const T& msg) {
     z_publisher_put_options_t po;
     z_publisher_put_options_default(&po);
     z_publisher_put(pub, z_move(payload), &po);
-    p->n.fetch_add(1, std::memory_order_relaxed);
-    p->bytes.fetch_add(len, std::memory_order_relaxed);
+    port->messages.fetch_add(1, std::memory_order_relaxed);
+    port->bytes.fetch_add(len, std::memory_order_relaxed);
 }
 
 template <class T>
@@ -214,7 +214,7 @@ static void on_zenoh_sample(z_loaned_sample_t* sample, void* context) {
         return;
     }
     if (port->handler(buffer.data(), buffer.size())) {
-        port->n.fetch_add(1, std::memory_order_relaxed);
+        port->messages.fetch_add(1, std::memory_order_relaxed);
         port->bytes.fetch_add(static_cast<long>(len), std::memory_order_relaxed);
     } else {
         port->decode_errors.fetch_add(1, std::memory_order_relaxed);
@@ -245,26 +245,26 @@ static bool declare_zenoh_subscriber(InputPort* port) {
 
 // ----------------------- drdds -> LCM msgs conv (layouts match: straight member copies) --
 
-static std_msgs::Header to_lcm_header(const std_msgs::msg::Header& h) {
+static std_msgs::Header to_lcm_header(const std_msgs::msg::Header& header) {
     static std::atomic<int32_t> seq{0};
     std_msgs::Header out;
     out.seq = seq.fetch_add(1, std::memory_order_relaxed);
-    out.stamp.sec = h.stamp().sec();
-    out.stamp.nsec = static_cast<int32_t>(h.stamp().nanosec());
-    out.frame_id = h.frame_id();
+    out.stamp.sec = header.stamp().sec();
+    out.stamp.nsec = static_cast<int32_t>(header.stamp().nanosec());
+    out.frame_id = header.frame_id();
     return out;
 }
 
-static int64_t stamp_ns(const std_msgs::msg::Header& h) {
-    return static_cast<int64_t>(h.stamp().sec()) * 1'000'000'000LL +
-           static_cast<int64_t>(h.stamp().nanosec());
+static int64_t stamp_ns(const std_msgs::msg::Header& header) {
+    return static_cast<int64_t>(header.stamp().sec()) * 1'000'000'000LL +
+           static_cast<int64_t>(header.stamp().nanosec());
 }
 
-static void on_pointcloud(const sensor_msgs::msg::PointCloud2* m, Port* p,
+static void on_pointcloud(const sensor_msgs::msg::PointCloud2* message, Port* port,
                           TfGate* tf_gate) {
     if (m == nullptr) { return; }
     if (tf_gate != nullptr) {
-        const int64_t cloud_stamp_ns = stamp_ns(m->header());
+        const int64_t cloud_stamp_ns = stamp_ns(message->header());
         std::unique_lock<std::mutex> lock(tf_gate->mutex);
         if (!tf_gate->ready.wait_for(lock, kTfWait, [&] {
                 return tf_gate->latest_stamp_ns >= cloud_stamp_ns;
@@ -272,20 +272,21 @@ static void on_pointcloud(const sensor_msgs::msg::PointCloud2* m, Port* p,
             return;
         }
     }
-    if (!p->described.exchange(true)) {
+    if (!port->described.exchange(true)) {
         fprintf(stderr, "[bridge] first body cloud: frame=%s points=%ux%u step=%u\n",
-                m->header().frame_id().c_str(), m->width(), m->height(), m->point_step());
+                message->header().frame_id().c_str(), message->width(), message->height(),
+                message->point_step());
     }
     sensor_msgs::PointCloud2 pc;
-    pc.header = to_lcm_header(m->header());
-    pc.height = m->height();
-    pc.width = m->width();
-    pc.is_bigendian = m->is_bigendian();
-    pc.point_step = m->point_step();
-    pc.row_step = m->row_step();
-    pc.is_dense = m->is_dense();
+    pc.header = to_lcm_header(message->header());
+    pc.height = message->height();
+    pc.width = message->width();
+    pc.is_bigendian = message->is_bigendian();
+    pc.point_step = message->point_step();
+    pc.row_step = message->row_step();
+    pc.is_dense = message->is_dense();
 
-    const auto& fields = m->fields();
+    const auto& fields = message->fields();
     pc.fields_length = static_cast<int32_t>(fields.size());
     pc.fields.resize(fields.size());
     for (size_t index = 0; index < fields.size(); ++index) {
@@ -295,27 +296,27 @@ static void on_pointcloud(const sensor_msgs::msg::PointCloud2* m, Port* p,
         pc.fields[index].count = fields[index].count();
     }
 
-    const auto& data = m->data();
+    const auto& data = message->data();
     pc.data.resize(data.size());
     if (!data.empty()) {
         std::memcpy(pc.data.data(), data.data(), data.size());
     }
     pc.data_length = static_cast<int32_t>(pc.data.size());
-    publish_zenoh(p, pc);
+    publish_zenoh(port, pc);
 }
 
-static void on_odometry(const nav_msgs::msg::Odometry* m, Port* odometry_port,
+static void on_odometry(const nav_msgs::msg::Odometry* message, Port* odometry_port,
                         Port* tf_port, TfGate* tf_gate) {
     if (m == nullptr) { return; }
     if (!odometry_port->described.exchange(true)) {
         fprintf(stderr, "[bridge] first odometry: frame=%s child=%s\n",
-                m->header().frame_id().c_str(), m->child_frame_id().c_str());
+                message->header().frame_id().c_str(), message->child_frame_id().c_str());
     }
     nav_msgs::Odometry out;
-    out.header = to_lcm_header(m->header());
-    out.child_frame_id = m->child_frame_id();
+    out.header = to_lcm_header(message->header());
+    out.child_frame_id = message->child_frame_id();
 
-    const auto& pose = m->pose().pose();
+    const auto& pose = message->pose().pose();
     out.pose.pose.position.x = pose.position().x();
     out.pose.pose.position.y = pose.position().y();
     out.pose.pose.position.z = pose.position().z();
@@ -324,7 +325,7 @@ static void on_odometry(const nav_msgs::msg::Odometry* m, Port* odometry_port,
     out.pose.pose.orientation.z = pose.orientation().z();
     out.pose.pose.orientation.w = pose.orientation().w();
 
-    const auto& tw = m->twist().twist();
+    const auto& tw = message->twist().twist();
     out.twist.twist.linear.x = tw.linear().x();
     out.twist.twist.linear.y = tw.linear().y();
     out.twist.twist.linear.z = tw.linear().z();
@@ -332,8 +333,8 @@ static void on_odometry(const nav_msgs::msg::Odometry* m, Port* odometry_port,
     out.twist.twist.angular.y = tw.angular().y();
     out.twist.twist.angular.z = tw.angular().z();
 
-    const auto& pcov = m->pose().covariance();
-    const auto& tcov = m->twist().covariance();
+    const auto& pcov = message->pose().covariance();
+    const auto& tcov = message->twist().covariance();
     for (int index = 0; index < 36; ++index) {
         out.pose.covariance[index] = pcov[index];
         out.twist.covariance[index] = tcov[index];
@@ -352,7 +353,7 @@ static void on_odometry(const nav_msgs::msg::Odometry* m, Port* odometry_port,
     publish_zenoh(tf_port, tf);
     {
         std::lock_guard<std::mutex> lock(tf_gate->mutex);
-        tf_gate->latest_stamp_ns = stamp_ns(m->header());
+        tf_gate->latest_stamp_ns = stamp_ns(message->header());
     }
     tf_gate->ready.notify_all();
     publish_zenoh(odometry_port, out);
@@ -684,13 +685,13 @@ int main() {
             char text[96];
             const int matched = port->matched ? port->matched() : -1;
             snprintf(text, sizeof(text), "  %s[m=%d n=%ld %.1fMB]", port->label.c_str(), matched,
-                     port->n.load(), port->bytes.load() / 1e6);
+                     port->messages.load(), port->bytes.load() / 1e6);
             line += text;
         }
         for (const InputPort* port : input_ports) {
             char text[96];
             snprintf(text, sizeof(text), "  %s[in=%ld err=%ld]", port->label.c_str(),
-                     port->n.load(), port->decode_errors.load());
+                     port->messages.load(), port->decode_errors.load());
             line += text;
         }
         fprintf(stderr, "%s\n", line.c_str());
