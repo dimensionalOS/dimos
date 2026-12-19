@@ -172,7 +172,19 @@ $ dimos mem summary recordings/<run-id>/memory.db
 
 To replay a dimOS recording without the original robot stack, use the `replay` blueprint.
 For a view-only export that does not publish to the bus, use `dimos mem rerun` with
-the recording path and `--no-gui` instead.
+the recording path and `--no-gui` instead. For example,
+`dimos mem rerun memory.db --seek 30 --seconds 5 --no-gui --out incident.rrd`
+exports the interval `[30, 35)` from a `.db` or `.mcap`. The offset is relative
+to the earliest observation across all streams. Rerun shows the requested
+start as time zero and uses the last known matching camera calibration
+and transforms as context. Omit `--seconds` to continue to the end.
+Seeking into compressed video keeps only the requested packets. Video may
+start at the next keyframe, so a short window can show no frames. To include
+an earlier keyframe and keep the same end time, reduce `--seek` and increase
+`--seconds` by the same amount (for example, `--seek 28 --seconds 7`).
+With `--seek` (even `--seek 0`), the end is exclusive. Without `--seek`,
+`--seconds` still counts from the first renderable arrivals and includes
+both the endpoint and late arrivals with earlier timestamps.
 
 **Replay republishes recorded streams, including commands.** Use an offline computer
 with no robot attached or other stacks running. Choose an unused [Zenoh domain](/docs/usage/transports/index.md)
