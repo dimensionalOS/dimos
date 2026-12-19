@@ -1,0 +1,665 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The traffic a map's flow asks for, moved step by step with no simulator: people on walkways, cars in lanes.
+
+Soft rails: each agent follows its walkway or lane at its own sideways offset, which drifts slowly (a random walk pulled
+back to a preferred offset) inside the path's wander band, so no two trace the same line. People walk, jog, stop now
+and then (some at a bench or a door), and walk in groups of 2-3 side by side; they steer round each other, the
+obstacles and the robots by choosing, among sampled velocities, the one nearest what they want that collides with
+nothing for the next couple of seconds. Cars keep their gap with IDM (to cars, robots and people ahead, and to anyone on
+a crosswalk they reach), slow for curves, and some park: past a free spot, then back into it along an S-curve, stay a
+while, and pull out again. Every run with the same seed and steps is the same; nothing reads the clock.
+
+An engine moves its bodies to ``Traffic.agents`` after each ``step`` (sim2's TrafficSim does it with velocity servos).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+
+import numpy as np
+from numpy.typing import NDArray
+
+from dimos.packages.sim2.traffic.map import TrafficMap, polyline_arclength
+
+PERSON_RADIUS = 0.3
+CAR_LENGTH, CAR_WIDTH = 4.6, 1.85
+
+
+class Path:
+    """A polyline resampled every 0.5 m, with its arclength, tangents, normals (left) and curvature."""
+
+    def __init__(
+        self,
+        name: str,
+        points: NDArray[np.float64],
+        width: NDArray[np.float64],
+        wander: float,
+        closed: bool = False,
+    ) -> None:
+        s = polyline_arclength(points)
+        keep = np.r_[True, np.diff(s) > 1e-6]
+        points, width, s = points[keep], width[keep], s[keep]
+        self.name, self.wander, self.closed = name, wander, closed
+        self.length = float(s[-1])
+        self.s = np.arange(0.0, self.length + 1e-9, 0.5)
+        self.xyz = np.stack([np.interp(self.s, s, points[:, k]) for k in range(3)], 1)
+        self.width = np.interp(self.s, s, width)
+        d = np.gradient(self.xyz[:, :2], axis=0)
+        self.t = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+        self.n = np.c_[-self.t[:, 1], self.t[:, 0]]
+        heading = np.unwrap(np.arctan2(self.t[:, 1], self.t[:, 0]))
+        self.curvature = np.gradient(heading, self.s) if len(self.s) > 2 else np.zeros(len(self.s))
+
+    def _i(self, s: float) -> int:
+        return min(max(round(s / 0.5), 0), len(self.s) - 1)
+
+    def at(self, s: float, offset: float = 0.0) -> tuple[NDArray[np.float64], float, float]:
+        """xy, z and heading at ``s`` (m along) and ``offset`` (m left of the centre)."""
+        if self.closed:
+            s %= self.length
+        s = min(max(float(s), 0.0), self.length)
+        xy = np.array([np.interp(s, self.s, self.xyz[:, 0]), np.interp(s, self.s, self.xyz[:, 1])])
+        i = self._i(s)
+        return (
+            xy + offset * self.n[i],
+            float(np.interp(s, self.s, self.xyz[:, 2])),
+            float(math.atan2(self.t[i, 1], self.t[i, 0])),
+        )
+
+    def half_width(self, s: float) -> float:
+        return float(self.width[self._i(s % self.length if self.closed else s)]) / 2
+
+    def project(self, xy: NDArray[np.float64], near: float | None = None) -> tuple[float, float]:
+        """(s, offset) of the path point nearest ``xy`` (only within 10 m of ``near`` along it, if given: a path that passes the same place twice)."""
+        if near is None:
+            i = int(np.argmin(np.sum((self.xyz[:, :2] - xy) ** 2, 1)))
+        else:
+            lo = self._i(near) - 20
+            idx = (
+                np.arange(lo, lo + 41) % len(self.s)
+                if self.closed
+                else np.arange(max(lo, 0), min(lo + 41, len(self.s)))
+            )
+            i = int(idx[np.argmin(np.sum((self.xyz[idx, :2] - xy) ** 2, 1))])
+        return float(self.s[i]), float((xy - self.xyz[i, :2]) @ self.n[i])
+
+
+@dataclass
+class Agent:
+    name: str
+    kind: str  # "pedestrian" or "car"
+    xy: NDArray[np.float64]
+    z: float
+    heading: float
+    radius: float
+    velocity: NDArray[np.float64] = field(default_factory=lambda: np.zeros(2))
+    # where it is on its path: which, how far along, which way (+1/-1 for walkways), its offset, its preferred offset
+    path: str = ""
+    s: float = 0.0
+    direction: int = 1
+    offset: float = 0.0
+    home_offset: float = 0.0
+    speed: float = 1.3  # wanted pace (m/s)
+    mode: str = "walk"  # walk, jog, stop, dwell, drive, approach, reverse_in, parked, pull_out
+    until: float = 0.0  # end of a stop, dwell or parked spell (sim time)
+    next_stop: float = 0.0
+    v: float = 0.0  # a car's speed along its lane (m/s)
+    drift_until: float = 0.0  # when it next picks a new preferred offset
+    group: int = -1
+    slot: float = 0.0  # a follower's side offset beside its group's leader (m), 0 for a leader
+    leader: int = -1
+    spot: int = -1
+    manoeuvre: NDArray[np.float64] | None = None  # (n, 2) xy path of a parking manoeuvre
+    manoeuvre_s: float = 0.0
+    idm: tuple[float, float, float, float, float] = (11.0, 1.5, 2.0, 1.5, 2.5)  # v0, T, s0, a, b
+    goal: NDArray[np.float64] | None = None  # an attractor it walks to
+
+    @property
+    def size(self) -> tuple[float, float]:
+        return (CAR_LENGTH, CAR_WIDTH) if self.kind == "car" else (2 * self.radius, 2 * self.radius)
+
+
+class Traffic:
+    """The agents ``tmap.flow`` asks for (or ``people``/``cars`` of them), placed on its walkways and lanes, optionally only within ``near`` m of ``center``."""
+
+    def __init__(
+        self,
+        tmap: TrafficMap,
+        seed: int = 0,
+        people: int | None = None,
+        cars: int | None = None,
+        center: tuple[float, float] | None = None,
+        near: float | None = None,
+    ) -> None:
+        self.map, self.flow = tmap, tmap.flow
+        self.rng = np.random.default_rng(seed)
+        self.time = 0.0
+        self.walkways = {
+            w.name: Path(w.name, w.centerline, w.width, w.wander, w.closed) for w in tmap.walkways
+        }
+        self.walk_next = {w.name: w.next for w in tmap.walkways}
+        self.lanes = {
+            lane.name: Path(lane.name, lane.centerline, lane.width, lane.wander)
+            for lane in tmap.lanes
+        }
+        self.lane_next = {lane.name: lane.next for lane in tmap.lanes}
+        self.free_spots = [
+            i
+            for i, spot in enumerate(tmap.spots)
+            if spot.occupant is None and spot.lane in self.lanes
+        ]
+        self.reserved: set[int] = set()
+        self.obstacles = tmap.obstacles[:, :3] if len(tmap.obstacles) else np.zeros((0, 3))
+        self.crosswalks = [(cw.outline[:, :2], set(cw.lanes)) for cw in tmap.crosswalks]
+        self.attractors = (
+            np.array([a.position[:2] for a in tmap.attractors])
+            if tmap.attractors
+            else np.zeros((0, 2))
+        )
+        self.center = np.array(center) if center is not None else None
+        self.near = near
+        self.agents: list[Agent] = []
+        self._place_people(people)
+        self._place_cars(cars)
+
+    # -------------------------------------------------------------- placing
+
+    def _in_reach(self, xy: NDArray[np.float64]) -> bool:
+        return (
+            self.center is None
+            or self.near is None
+            or float(np.linalg.norm(xy - self.center)) <= self.near
+        )
+
+    def _stretches(self, paths: dict[str, Path]) -> list[tuple[str, float]]:
+        """Every (path, s) every 1 m within reach."""
+        out = []
+        for name, path in paths.items():
+            for s in np.arange(0.0, path.length, 1.0):
+                if self._in_reach(path.at(s)[0]):
+                    out.append((name, float(s)))
+        return out
+
+    def _place_people(self, count: int | None) -> None:
+        spots = self._stretches(self.walkways)
+        if not spots:
+            return
+        if count is None:
+            count = round(self.flow.people_per_100m * len(spots) / 100)
+        flow, rng = self.flow, self.rng
+        group_id = 0
+        placed = 0
+        tries = 0
+        while placed < count and tries < 50 * count:
+            tries += 1
+            name, s = spots[rng.integers(len(spots))]
+            path = self.walkways[name]
+            band = max(0.0, min(path.wander, path.half_width(s) - PERSON_RADIUS))
+            size = 1
+            if rng.random() < flow.group_share and count - placed >= 2:
+                size = int(rng.integers(flow.group_size[0], flow.group_size[1] + 1))
+                size = min(size, count - placed)
+            home = float(rng.uniform(-band, band) * 0.8)
+            direction = 1 if rng.random() < 0.5 else -1
+            jog = size == 1 and rng.random() < flow.jog_share
+            speed = float(rng.uniform(*(flow.jog_speed if jog else flow.walk_speed)))
+            slots = [0.0, 0.75, -0.75][:size]
+            members = []
+            for slot in slots:
+                xy, z, heading = path.at(s, float(np.clip(home + slot, -band - 0.4, band + 0.4)))
+                if any(np.linalg.norm(a.xy - xy) < 2 * PERSON_RADIUS + 0.2 for a in self.agents):
+                    break
+                members.append((xy, z, heading, slot))
+            if len(members) < size:
+                continue
+            leader = len(self.agents)
+            for k, (xy, z, heading, slot) in enumerate(members):
+                agent = Agent(
+                    f"person_{len(self.agents):02d}",
+                    "pedestrian",
+                    xy,
+                    z,
+                    heading + (0 if direction > 0 else math.pi),
+                    PERSON_RADIUS,
+                    path=name,
+                    s=s,
+                    direction=direction,
+                    offset=home + slot,
+                    home_offset=home,
+                    speed=speed,
+                    mode="jog" if jog else "walk",
+                    group=group_id if size > 1 else -1,
+                    slot=slot,
+                    leader=leader if k else -1,
+                )
+                agent.next_stop = float(rng.uniform(*flow.stop_every)) if not jog else math.inf
+                self.agents.append(agent)
+                placed += 1
+            group_id += size > 1
+
+    def _place_cars(self, count: int | None) -> None:
+        spots = self._stretches(self.lanes)
+        if not spots:
+            return
+        if count is None:
+            count = round(self.flow.cars_per_km * len(spots) / 1000)
+        rng = self.rng
+        tries = 0
+        cars = 0
+        while cars < count and tries < 50 * count:
+            tries += 1
+            name, s = spots[rng.integers(len(spots))]
+            path = self.lanes[name]
+            xy, z, heading = path.at(s)
+            if any(a.kind == "car" and np.linalg.norm(a.xy - xy) < 14.0 for a in self.agents):
+                continue
+            home = float(rng.uniform(-path.wander, path.wander))
+            v0 = float(rng.uniform(0.75, 1.1)) * 11.0
+            agent = Agent(
+                f"car_{cars:02d}",
+                "car",
+                xy + home * path.n[path._i(s)],
+                z,
+                heading,
+                CAR_LENGTH / 2,
+                path=name,
+                s=s,
+                offset=home,
+                home_offset=home,
+                speed=v0,
+                mode="drive",
+                idm=(v0, float(rng.uniform(1.0, 2.0)), float(rng.uniform(1.5, 3.0)), 1.5, 2.5),
+            )
+            agent.velocity = np.zeros(2)
+            self.agents.append(agent)
+            cars += 1
+
+    # -------------------------------------------------------------- stepping
+
+    def step(self, dt: float, others: NDArray[np.float64] | None = None) -> None:
+        """Advance every agent ``dt`` s; ``others`` (n, 5: x, y, vx, vy, radius) are bodies to keep clear of (robots)."""
+        others = np.zeros((0, 5)) if others is None else np.asarray(others, float).reshape(-1, 5)
+        self.time += dt
+        bodies = np.array(
+            [
+                [*a.xy, *a.velocity, a.radius if a.kind == "pedestrian" else CAR_WIDTH / 2]
+                for a in self.agents
+            ]
+        ).reshape(-1, 5)
+        everyone = np.vstack([bodies, others])
+        people = [a.xy for a in self.agents if a.kind == "pedestrian"]
+        self._occupied_crosswalks = {
+            k
+            for k, (outline, _) in enumerate(self.crosswalks)
+            if any(_inside(xy, outline) for xy in people)
+        }
+        for i, agent in enumerate(self.agents):
+            if agent.kind == "pedestrian":
+                self._step_person(i, agent, dt, everyone)
+            else:
+                self._step_car(i, agent, dt, everyone)
+        self._separate()
+
+    # -------------------------------------------------------------- people
+
+    def _step_person(self, i: int, agent: Agent, dt: float, everyone: NDArray[np.float64]) -> None:
+        flow, rng = self.flow, self.rng
+        path = self.walkways[agent.path]
+        leader = self.agents[agent.leader] if agent.leader >= 0 else None
+        # behaviour: stops (some at an attractor), a group following its leader
+        if leader is None and agent.mode in ("walk",) and self.time >= agent.next_stop:
+            agent.until = self.time + float(rng.uniform(*flow.stop_for))
+            agent.mode = "stop"
+            if len(self.attractors) and rng.random() < flow.attractor_share:
+                d = np.linalg.norm(self.attractors - agent.xy, axis=1)
+                k = int(np.argmin(d))
+                if d[k] < self.map.attractors[k].radius:
+                    agent.goal = self.attractors[k]
+                    agent.mode = "dwell"
+                    agent.until = (
+                        self.time
+                        + d[k] / agent.speed
+                        + float(rng.uniform(*self.map.attractors[k].dwell))
+                    )
+        if agent.mode in ("stop", "dwell") and self.time >= agent.until:
+            agent.mode, agent.goal = "walk", None
+            agent.next_stop = self.time + float(rng.uniform(*flow.stop_every))
+            agent.s, agent.offset = path.project(agent.xy, agent.s)
+        # the soft rail: its offset drifts inside the band, pulled back toward its own preferred offset
+        band = max(0.0, min(path.wander, path.half_width(agent.s) - agent.radius))
+        self._drift(agent, band, dt, hold=(4.0, 15.0), settle=2.0)
+        if leader is not None:
+            if leader.mode in ("stop", "dwell"):
+                want = np.zeros(2)
+            else:
+                # its slot beside the leader, a little behind when the path is crowded
+                side = np.array([-math.sin(leader.heading), math.cos(leader.heading)])
+                target = (
+                    leader.xy
+                    + agent.slot * side
+                    - 0.2 * np.array([math.cos(leader.heading), math.sin(leader.heading)])
+                )
+                gap = target - agent.xy
+                want = leader.velocity + 1.2 * gap
+                agent.s, agent.direction = leader.s, leader.direction
+        elif agent.mode in ("stop",):
+            want = np.zeros(2)
+        elif agent.mode == "dwell" and agent.goal is not None:
+            gap = agent.goal - agent.xy
+            dist = float(np.linalg.norm(gap))
+            want = gap / dist * min(agent.speed, dist) if dist > 0.6 else np.zeros(2)
+        else:
+            if not path.closed and (
+                (agent.direction > 0 and agent.s > path.length - 1.0)
+                or (agent.direction < 0 and agent.s < 1.0)
+            ):
+                nxt = self.walk_next.get(agent.path) or []
+                if nxt and agent.direction > 0:
+                    agent.path, agent.s = nxt[int(rng.integers(len(nxt)))], 0.0
+                    path = self.walkways[agent.path]
+                else:
+                    agent.direction = -agent.direction  # turns round at the end of its walkway
+            ahead = agent.s + agent.direction * 2.0
+            target, _, _ = path.at(ahead, agent.offset)
+            gap = target - agent.xy
+            want = gap / max(float(np.linalg.norm(gap)), 1e-6) * agent.speed
+        velocity = self._avoid(i, agent, want, everyone)
+        agent.velocity = velocity
+        agent.xy = agent.xy + velocity * dt
+        if agent.mode != "dwell":
+            agent.s, _ = path.project(agent.xy, agent.s)
+        agent.z = path.at(agent.s)[1]
+        speed = float(np.linalg.norm(velocity))
+        if speed > 0.2:
+            turn = math.atan2(velocity[1], velocity[0]) - agent.heading
+            turn = math.atan2(math.sin(turn), math.cos(turn))
+            agent.heading += float(np.clip(turn, -3.0 * dt, 3.0 * dt))
+
+    def _drift(
+        self, agent: Agent, band: float, dt: float, hold: tuple[float, float], settle: float
+    ) -> None:
+        """The soft rail: now and then a new preferred offset inside the band, eased toward over ``settle`` s, so an agent drifts closer to one edge or the other and keeps there a while."""
+        if self.time >= agent.drift_until:
+            agent.home_offset = float(self.rng.uniform(-band, band))
+            agent.drift_until = self.time + float(self.rng.uniform(*hold))
+        target = float(np.clip(agent.home_offset + agent.slot, -band, band))
+        agent.offset += (target - agent.offset) * min(1.0, dt / settle)
+        agent.offset = float(np.clip(agent.offset, -band, band))
+
+    def _avoid(
+        self,
+        i: int,
+        agent: Agent,
+        want: NDArray[np.float64],
+        everyone: NDArray[np.float64],
+        horizon: float = 2.5,
+    ) -> NDArray[np.float64]:
+        """The sampled velocity nearest ``want`` that hits nothing (agents, robots, obstacles) within ``horizon`` s."""
+        pace = float(np.linalg.norm(want))
+        if pace < 1e-3:
+            candidates = np.zeros((1, 2))
+        else:
+            base = math.atan2(want[1], want[0])
+            angles = base + np.radians(np.arange(-75, 76, 15))
+            speeds = pace * np.array([1.0, 0.6, 0.3])
+            candidates = np.vstack(
+                [
+                    np.zeros((1, 2)),
+                    (
+                        speeds[:, None, None] * np.stack([np.cos(angles), np.sin(angles)], 1)[None]
+                    ).reshape(-1, 2),
+                ]
+            )
+        mask = np.ones(len(everyone), bool)
+        mask[i] = False
+        near = mask & (np.sum((everyone[:, :2] - agent.xy) ** 2, 1) < 64.0)
+        others = everyone[near]
+        if len(self.obstacles):
+            close = np.sum((self.obstacles[:, :2] - agent.xy) ** 2, 1) < 64.0
+            obstacles = np.c_[
+                self.obstacles[close, :2], np.zeros((close.sum(), 2)), self.obstacles[close, 2]
+            ]
+            others = np.vstack([others, obstacles])
+        cost = np.sum((candidates - want) ** 2, 1)
+        if len(others):
+            rel_p = others[:, :2] - agent.xy  # (m, 2)
+            radius = others[:, 4] + agent.radius + 0.1
+            rel_v = candidates[:, None, :] - others[None, :, 2:4]  # (k, m, 2)
+            # time to contact: |rel_p - rel_v t| = radius
+            a = np.sum(rel_v**2, 2)
+            b = np.sum(rel_v * rel_p[None], 2)
+            c = np.sum(rel_p**2, 1)[None] - radius[None] ** 2
+            disc = b**2 - a * c
+            t = np.where(
+                (disc > 0) & (a > 1e-9),
+                (b - np.sqrt(np.maximum(disc, 0))) / np.maximum(a, 1e-9),
+                np.inf,
+            )
+            t = np.where(t < 0, np.where(c < 0, 0.0, np.inf), t)  # already touching: contact now
+            ttc = np.min(t, 1)
+            with np.errstate(invalid="ignore"):
+                cost = cost + np.where(ttc < horizon, 4.0 * (horizon - ttc) / (ttc + 0.05), 0.0)
+            # touching: only velocities that separate are free
+            touching = c[0] < 0
+            if touching.any():
+                away = np.sum(candidates[:, None, :] * -rel_p[None, touching], 2)
+                cost = cost + 10.0 * np.sum(np.maximum(-away, 0), 1)
+        return candidates[int(np.argmin(cost))]
+
+    # -------------------------------------------------------------- cars
+
+    def _gap_ahead(
+        self, i: int, agent: Agent, everyone: NDArray[np.float64]
+    ) -> tuple[float, float]:
+        """Distance to and speed of the nearest body in its way, ahead along its heading (bumper to edge)."""
+        forward = np.array([math.cos(agent.heading), math.sin(agent.heading)])
+        rel = everyone[:, :2] - agent.xy
+        along = rel @ forward
+        lateral = np.abs(rel @ np.array([-forward[1], forward[0]]))
+        mask = (along > 0) & (along < 60) & (lateral < CAR_WIDTH / 2 + everyone[:, 4] + 0.3)
+        mask[i] = False
+        gap, speed = math.inf, 0.0
+        if mask.any():
+            edge = along[mask] - CAR_LENGTH / 2 - everyone[mask, 4]
+            k = int(np.argmin(edge))
+            gap, speed = float(edge[k]), float(everyone[mask][k, 2:4] @ forward)
+        # people on a crosswalk across its lane: stop short of it
+        for k in self._occupied_crosswalks:
+            outline, lanes = self.crosswalks[k]
+            if agent.path not in lanes:
+                continue
+            centre = outline.mean(0)
+            d = float((centre - agent.xy) @ forward)
+            if (
+                0 < d < 30
+                and abs(float((centre - agent.xy) @ np.array([-forward[1], forward[0]]))) < 6
+            ):
+                gap = min(gap, d - CAR_LENGTH / 2 - 2.5)
+        return max(gap, 0.01), speed
+
+    def _step_car(self, i: int, agent: Agent, dt: float, everyone: NDArray[np.float64]) -> None:
+        rng = self.rng
+        if agent.mode == "parked":
+            agent.velocity, agent.v = np.zeros(2), 0.0
+            if self.time >= agent.until:
+                self._pull_out(agent)
+            return
+        if agent.mode in ("reverse_in", "pull_out"):
+            self._follow_manoeuvre(agent, dt, everyone, i)
+            return
+        path = self.lanes[agent.path]
+        # parking: pick a free spot ahead on this lane now and then
+        if (
+            agent.mode == "drive"
+            and agent.spot < 0
+            and self.free_spots
+            and rng.random() < self.flow.park_share * dt / 60.0
+        ):
+            for k in rng.permutation(self.free_spots):
+                spot = self.map.spots[int(k)]
+                if k in self.reserved or spot.lane != agent.path:
+                    continue
+                s_spot, _ = path.project(spot.center[:2])
+                if s_spot - agent.s > 15.0:
+                    agent.spot, agent.mode = int(k), "approach"
+                    self.reserved.add(int(k))
+                    break
+        v0, T, s0, a_max, b = agent.idm
+        v = agent.v
+        # slow for curves ahead (lateral acceleration under 2 m/s^2)
+        ahead = path.curvature[path._i(agent.s) : path._i(agent.s + 25.0) + 1]
+        kappa = float(np.max(np.abs(ahead))) if len(ahead) else 0.0
+        v0 = min(v0, math.sqrt(2.0 / max(kappa, 1e-4)))
+        gap, lead_v = self._gap_ahead(i, agent, everyone)
+        if agent.mode == "approach":
+            spot = self.map.spots[agent.spot]
+            s_spot, _ = path.project(spot.center[:2])
+            stop_at = s_spot + spot.size[0] / 2 + 1.5  # pull up past the spot, then back in
+            gap = min(gap, max(stop_at - agent.s, 0.01) + s0)
+            if stop_at - agent.s < 0.3 and v < 0.2:
+                self._reverse_in(agent)
+                return
+        s_star = s0 + max(0.0, v * T + v * (v - lead_v) / (2 * math.sqrt(a_max * b)))
+        accel = a_max * (1 - (v / max(v0, 0.1)) ** 4 - (s_star / gap) ** 2)
+        v = float(np.clip(v + accel * dt, 0.0, v0 * 1.05))
+        # its own line in the lane: an offset that drifts in the band toward its preferred one
+        if v > 0.5:
+            self._drift(agent, path.wander, dt, hold=(8.0, 25.0), settle=4.0)
+        agent.v = v
+        agent.s += v * dt
+        while agent.s > path.length:
+            agent.s -= path.length
+            nxt = self.lane_next.get(agent.path) or []
+            if not nxt:
+                agent.s = path.length
+                v = 0.0
+                break
+            agent.path = nxt[int(rng.integers(len(nxt)))]
+            path = self.lanes[agent.path]
+            if agent.spot >= 0 and self.map.spots[agent.spot].lane != agent.path:  # missed it
+                self.reserved.discard(agent.spot)
+                agent.spot, agent.mode = -1, "drive"
+        xy, z, heading = path.at(agent.s, agent.offset)
+        agent.velocity = (xy - agent.xy) / dt if dt > 0 else np.zeros(2)
+        agent.xy, agent.z, agent.heading = xy, z, heading
+
+    def _reverse_in(self, agent: Agent) -> None:
+        spot = self.map.spots[agent.spot]
+        h = np.array([math.cos(spot.heading), math.sin(spot.heading)])
+        if h @ np.array([math.cos(agent.heading), math.sin(agent.heading)]) < 0:
+            h = -h
+        agent.manoeuvre = _s_curve(agent.xy, spot.center[:2], h, reverse=True)
+        agent.manoeuvre_s, agent.mode = 0.0, "reverse_in"
+
+    def _pull_out(self, agent: Agent) -> None:
+        path = self.lanes[agent.path]
+        s_spot, _ = path.project(agent.xy)
+        end, _, heading = path.at(s_spot + 9.0, agent.home_offset)
+        h = np.array([math.cos(heading), math.sin(heading)])
+        agent.manoeuvre = _s_curve(agent.xy, end, h, reverse=False)
+        agent.manoeuvre_s, agent.mode = 0.0, "pull_out"
+        agent.s = s_spot + 9.0
+
+    def _follow_manoeuvre(
+        self, agent: Agent, dt: float, everyone: NDArray[np.float64], i: int
+    ) -> None:
+        assert agent.manoeuvre is not None
+        pts = agent.manoeuvre
+        s = polyline_arclength(np.c_[pts, np.zeros(len(pts))])
+        # creep at 1.2 m/s, stopping for anyone within 1.5 m of where it is heading
+        moving = 1.2
+        reverse = agent.mode == "reverse_in"
+        sign = -1.0 if reverse else 1.0
+        facing = np.array([math.cos(agent.heading), math.sin(agent.heading)]) * sign
+        rel = everyone[:, :2] - agent.xy
+        rel[i] = 1e9
+        blocked = np.any(
+            (np.linalg.norm(rel, axis=1) < CAR_LENGTH / 2 + 1.5 + everyone[:, 4])
+            & (rel @ facing > CAR_LENGTH / 2 - 0.5)
+        )
+        if not blocked:
+            agent.manoeuvre_s = min(agent.manoeuvre_s + moving * dt, s[-1])
+        j = int(np.searchsorted(s, agent.manoeuvre_s))
+        j = min(max(j, 1), len(pts) - 1)
+        xy = np.array(
+            [np.interp(agent.manoeuvre_s, s, pts[:, 0]), np.interp(agent.manoeuvre_s, s, pts[:, 1])]
+        )
+        d = pts[j] - pts[j - 1]
+        heading = math.atan2(d[1], d[0]) + (math.pi if reverse else 0.0)
+        agent.velocity = (xy - agent.xy) / dt if dt > 0 else np.zeros(2)
+        agent.xy, agent.heading = xy, heading
+        if agent.manoeuvre_s >= s[-1] - 1e-6:
+            agent.manoeuvre = None
+            if reverse:
+                spot = self.map.spots[agent.spot]
+                agent.mode = "parked"
+                agent.until = self.time + float(self.rng.uniform(*self.flow.park_for))
+                agent.heading = math.atan2(math.sin(agent.heading), math.cos(agent.heading))
+                agent.z = float(spot.center[2])
+            else:
+                self.reserved.discard(agent.spot)
+                agent.spot, agent.mode = -1, "drive"
+                path = self.lanes[agent.path]
+                agent.s, agent.offset = path.project(agent.xy)
+                agent.v = 1.2
+
+    # -------------------------------------------------------------- hard limit
+
+    def _separate(self) -> None:
+        """People never overlap: any pair closer than their radii is pushed apart half each (cars are not pushed)."""
+        people = [a for a in self.agents if a.kind == "pedestrian"]
+        if len(people) < 2:
+            return
+        xy = np.array([a.xy for a in people])
+        r = np.array([a.radius for a in people])
+        d = xy[:, None] - xy[None]
+        dist = np.linalg.norm(d, axis=2) + np.eye(len(people)) * 1e9
+        overlap = (r[:, None] + r[None]) - dist
+        for i, j in zip(*np.nonzero(np.triu(overlap > 0)), strict=True):
+            push = d[i, j] / max(dist[i, j], 1e-6) * overlap[i, j] / 2
+            people[i].xy = people[i].xy + push
+            people[j].xy = people[j].xy - push
+
+    # -------------------------------------------------------------- reading
+
+    def states(self) -> NDArray[np.float64]:
+        """(n, 6): x, y, z, heading, vx, vy per agent, in ``agents`` order."""
+        return np.array([[*a.xy, a.z, a.heading, *a.velocity] for a in self.agents]).reshape(-1, 6)
+
+
+def _inside(xy: NDArray[np.float64], poly: NDArray[np.float64]) -> bool:
+    x, y = xy
+    inside = False
+    for (x0, y0), (x1, y1) in zip(poly, np.roll(poly, -1, 0), strict=True):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
+def _s_curve(
+    start: NDArray[np.float64],
+    end: NDArray[np.float64],
+    heading: NDArray[np.float64],
+    reverse: bool,
+) -> NDArray[np.float64]:
+    """A smooth S from ``start`` to ``end``, both facing ``heading``, driven backward (``reverse``) or forward: a cubic Bezier with its handles along the heading."""
+    travel = -heading if reverse else heading
+    length = max(float(np.linalg.norm(end - start)), 1.0)
+    handle = length * 0.45
+    c0, c1 = start + travel * handle, end - travel * handle
+    t = np.linspace(0, 1, 40)[:, None]
+    return (1 - t) ** 3 * start + 3 * (1 - t) ** 2 * t * c0 + 3 * (1 - t) * t**2 * c1 + t**3 * end

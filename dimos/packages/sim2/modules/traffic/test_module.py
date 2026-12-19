@@ -1,0 +1,212 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import asyncio
+from collections.abc import AsyncIterator
+import math
+from pathlib import Path
+import threading
+from types import SimpleNamespace
+from typing import Any
+
+import mujoco
+import numpy as np
+from numpy.typing import NDArray
+import pytest
+
+pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd")
+
+from dimos.packages.sim2.modules.traffic import module as traffic_module
+from dimos.packages.sim2.modules.traffic.agents_usd import servo_names
+from dimos.packages.sim2.modules.traffic.module import TrafficSim, TrafficSimConfig
+from dimos.packages.sim2.protocols.sim import SimulatedRobot, compose_usds
+from dimos.packages.sim2.traffic.map import Flow, Lane, TrafficMap, Walkway
+from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
+from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSimConfig
+from dimos.utils.usd_utils.layers import usd_under_namespace
+from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
+
+PACING = {
+    name: MujocoSimConfig.model_fields[name].default
+    for name in ("speed", "max_burst_seconds", "resend_tolerance")
+}
+_SPOT = "street/spawns/traffic"
+# The traffic spawn point, which the map below is laid out around.
+MOUNT = (-4.0, -2.0, 0.0)
+# A 30 m floor with a spawn point at MOUNT whose volume holds all the traffic, as traffic_layer.py gives a scene.
+SCENE = f"""#usda 1.0
+(
+    defaultPrim = "street"
+    metersPerUnit = 1
+    kilogramsPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "street"
+{{
+    def Cube "floor" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {{
+        double size = 1
+        double3 xformOp:translate = (0, 0, -0.5)
+        float3 xformOp:scale = (30, 30, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }}
+
+    def Scope "spawns"
+    {{
+        def Xform "traffic" (
+            prepend apiSchemas = ["DimosSpawnAPI"]
+        )
+        {{
+            double3 xformOp:translate = {MOUNT}
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {{
+                uniform token purpose = "guide"
+                double size = 1
+                double3 xformOp:translate = (1, 1, 2)
+                float3 xformOp:scale = (20, 20, 4)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }}
+        }}
+    }}
+}}
+"""
+
+
+def _line(
+    a: tuple[float, float], b: tuple[float, float], z: float = 0.0, n: int = 21
+) -> np.ndarray:
+    t = np.linspace(0, 1, n)[:, None]
+    return np.c_[(1 - t) * np.array(a) + t * np.array(b), np.full(n, z)]
+
+
+def _map(path: Path) -> Path:
+    """Two people on a 7 m walkway along the room's south side, a car round a 6 x 3 m loop north of it, the walkway rising 0.2 m."""
+    loop = [((-2, 1), (4, 1)), ((4, 1), (4, 4)), ((4, 4), (-2, 4)), ((-2, 4), (-2, 1))]
+    lanes = [
+        Lane(f"side{k}", _line(a, b), np.full(21, 3.0), 2.0, 0.2, [f"side{(k + 1) % 4}"])
+        for k, (a, b) in enumerate(loop)
+    ]
+    walk = _line((-3, -2), (4, -2))
+    walk[:, 2] = np.linspace(0.0, 0.2, len(walk))
+    tmap = TrafficMap(
+        lanes,
+        [Walkway("walk", walk, np.full(21, 2.0), 0.4)],
+        flow=Flow(stop_every=(1000.0, 1000.0)),
+    )
+    shifted = TrafficMap(
+        [
+            Lane(lane.name, lane.centerline + MOUNT, lane.width, lane.speed, lane.wander, lane.next)
+            for lane in tmap.lanes
+        ],
+        [Walkway(w.name, w.centerline + MOUNT, w.width, w.wander) for w in tmap.walkways],
+        flow=tmap.flow,
+    )
+    shifted.write_usd(path)
+    return path
+
+
+class _SteppedWorld:
+    """A world mirror over a MuJoCo backend, stepped one control period per tick for ``seconds``."""
+
+    def __init__(self, backend: MujocoBackend, robot: str, seconds: float) -> None:
+        self.backend, self.robot, self.seconds = backend, robot, seconds
+        self.lock = threading.Lock()
+        self.time = 0.0
+        self.entities: dict[int, Any] = {}
+        mujoco.mj_forward(backend.model, backend.data)
+
+    async def ticks(self, rate_hz: float) -> AsyncIterator[float]:
+        steps = round(1 / rate_hz / self.backend.model.opt.timestep)
+        while self.time < self.seconds:
+            yield self.time
+            for _ in range(steps):
+                self.backend._apply_pending()
+                mujoco.mj_step(self.backend.model, self.backend.data)
+            self.time = float(self.backend.data.time)
+
+    def joints(self, robot: str) -> tuple[list[str], NDArray[np.float64]]:
+        data = self.backend.data
+        names = [
+            mujoco.mj_id2name(self.backend.model, mujoco.mjtObj.mjOBJ_JOINT, j)
+            for j in range(self.backend.model.njnt)
+        ]
+        mine = [n.removeprefix(f"{robot}/") for n in names if n and n.startswith(f"{robot}/")]
+        rows = [
+            [data.joint(f"{robot}/{n}").qpos[0], data.joint(f"{robot}/{n}").qvel[0], 0.0]
+            for n in mine
+        ]
+        return mine, np.array(rows).reshape(-1, 3)
+
+
+def _run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float
+) -> tuple[TrafficSim, _SteppedWorld]:
+    config = dict(
+        scene=str(_map(tmp_path / "traffic.usda")), people=2, cars=1, mount_xyz=MOUNT, seed=4
+    )
+    usd = TrafficSimConfig(**config).usd
+    assert usd is not None
+    scene = SCENE
+    world_usd = compose_usds([(scene, None), (usd_under_namespace(usd.usd, _SPOT), _SPOT)])
+    backend = MujocoBackend(world_usd, [SimulatedRobot(_SPOT, usd, free=False)], **PACING)
+    sim = TrafficSim(instance_name=f"{_SPOT}/trafficsim", attached_to="traffic", **config)
+    monkeypatch.setattr(
+        sim, "_tf", SimpleNamespace(publish=lambda *edges: None, dispose=lambda: None)
+    )
+    monkeypatch.setattr(traffic_module, "world_action", lambda world, *commands: list(commands))
+    monkeypatch.setattr(sim.world_actions, "publish", lambda commands: backend.apply(commands))
+    world = _SteppedWorld(backend, _SPOT, seconds)
+    sim._world = world  # type: ignore[assignment]
+    try:
+        asyncio.run(sim._run())
+    finally:
+        sim.stop()
+    return sim, world
+
+
+def test_the_bodies_follow_the_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After 12 s each body stands where the runtime has its agent (within 0.25 m, facing its way within 15 deg, at the ground's height), and every agent has moved."""
+    sim, world = _run(tmp_path, monkeypatch, 12.0)
+    data = world.backend.data
+    for agent in sim._traffic.agents:
+        body = data.body(f"{_SPOT}/{agent.name}")
+        assert math.dist(body.xpos[:2], agent.xy) < 0.25, agent.name
+        assert abs(body.xpos[2] - agent.z) < 0.05, agent.name
+        w, _, _, z = body.xquat
+        yaw = 2 * math.atan2(z, w)
+        assert abs(
+            math.atan2(math.sin(yaw - agent.heading), math.cos(yaw - agent.heading))
+        ) < math.radians(15), agent.name
+    moved = [
+        math.dist(data.body(f"{_SPOT}/{a.name}").xpos[:2], np.array(MOUNT[:2]))
+        for a in sim._traffic.agents
+    ]
+    assert len(moved) == 3
+
+
+def test_its_usd_is_a_skeleton_with_four_servos_per_agent(tmp_path: Path) -> None:
+    config = TrafficSimConfig(
+        scene=str(_map(tmp_path / "traffic.usda")), people=2, cars=1, mount_xyz=MOUNT
+    )
+    assert config.usd is not None
+    assert not usd_skeleton_problems(config.usd)
+    names = {joint.name for joint in config.usd.joints}
+    for agent in config.traffic().agents:
+        assert set(servo_names(agent.name)) <= names

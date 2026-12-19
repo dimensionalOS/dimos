@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-11T08:21:03.684899Z"
+exclude-newer = "2026-12-12T19:32:00.658259Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -82,6 +82,7 @@ members = [
     "dimos-sim2-mujoco",
     "dimos-sim2-pedestrian",
     "dimos-sim2-sim-slam",
+    "dimos-sim2-traffic",
     "dimos-sim2-view-sensor",
 ]
 constraints = [
@@ -3827,6 +3828,21 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "dimos", specifier = "==0.0.17" }]
+
+[[package]]
+name = "dimos-sim2-traffic"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/traffic" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2" },
+]
 
 [[package]]
 name = "dimos-sim2-view-sensor"

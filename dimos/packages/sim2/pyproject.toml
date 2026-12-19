@@ -17,7 +17,7 @@ include-package-data = false
 [tool.setuptools.packages.find]
 # The code imports as dimos.packages.sim2: found from the repository root, this folder but its modules (each its own distribution).
 where = ["../../.."]
-include = ["dimos.packages.sim2", "dimos.packages.sim2.protocols*", "dimos.packages.sim2.messages.world_msgs", "dimos.packages.sim2.environments.*", "dimos.packages.sim2.utils*"]
+include = ["dimos.packages.sim2", "dimos.packages.sim2.protocols*", "dimos.packages.sim2.messages.world_msgs", "dimos.packages.sim2.environments.*", "dimos.packages.sim2.utils*", "dimos.packages.sim2.traffic*"]
 
 [tool.setuptools.package-data]
 "dimos.packages.sim2.protocols" = ["schema/*"]

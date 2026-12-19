@@ -642,6 +642,7 @@ dimos-sim2-l1 = { workspace = true }
 dimos-sim2-livox = { workspace = true }
 dimos-sim2-mujoco = { workspace = true }
 dimos-sim2-pedestrian = { workspace = true }
+dimos-sim2-traffic = { workspace = true }
 dimos-sim2-sim-slam = { workspace = true }
 dimos-sim2-view-sensor = { workspace = true }
 dimos-sim2 = { workspace = true }

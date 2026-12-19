@@ -1,0 +1,31 @@
+# Traffic: where a scene's cars drive and park and its people walk
+
+A scene carries its traffic as data, with no code in it: a `traffic` scope (usually its own layer,
+`traffic/traffic.usda`, referenced by the scene) of `Scope` and `Xform` prims. It contains no Gprims, so physics,
+lidars and cameras never see it. Each prim applies one codeless API schema, all of them defined in
+`protocols/schema`. Every attribute is named `dimos:traffic:<name>`, and the scope says `dimos:traffic:version = 1`.
+Positions are in the prim's frame, and `TrafficMap.from_usd` returns them in the stage's world frame.
+
+| Schema | Prim | Attributes |
+|---|---|---|
+| `DimosTrafficFlowAPI` | the `traffic` scope | `version`, `people_per_100m`, `cars_per_km`, `jog_share`, `group_share`, `group_size` (min, max), `walk_speed` and `jog_speed` (m/s, min, max), `stop_every` and `stop_for` (s, min, max), `attractor_share`, `park_share` (of cars per minute), `park_for` (s, min, max) |
+| `DimosTrafficLaneAPI` | `lanes/<name>` Scope | `centerline` (point3f[], in the travel direction), `width` (float[] per point), `speed` (m/s), `wander` (± m off the centre), `agents` = vehicle, `source` = measured / inferred / guessed, rel `next`, rel `opposite` |
+| `DimosWalkwayAPI` | `walkways/<name>` Scope | `centerline`, `width`, `wander`, `closed` (a loop), `agents` = pedestrian, `source`, rel `next`. People walk it either way |
+| `DimosWalkAreaAPI` | `areas/<name>` Scope | `outline` (point3f[]), `area` = sidewalk / road / grass / crosswalk, `cost:<agent kind>` (inf means never) |
+| `DimosCrosswalkAPI` | `crosswalks/<name>` Scope | `outline`, `source`, rel `lanes` (the lanes it crosses; cars yield to anyone on it) |
+| `DimosParkingSpotAPI` | `parking/<name>` Xform | its transform is the spot's centre and heading. `size` (length, width), `style` = parallel / perpendicular / angled, rel `lane` (the lane it is entered from), rel `occupant` (the parked car's prim; none means free) |
+| `DimosAttractorAPI` | `attractors/<name>` Xform | its transform is where people stand, facing +x. `action` = sit / stand / enter, `dwell` (s, min, max), `radius` (m from a walkway) |
+| `DimosTrafficObstaclesAPI` | `obstacles` Scope | `points` (point3f[]) and `radius` (float[]): the circles everyone steers round |
+
+- `map.py` reads and writes this format (`TrafficMap.write_usd`, `TrafficMap.from_usd`).
+- `agents.py` is the engine-agnostic runtime (`Traffic(map, seed).step(dt, robots)`). It works in soft rails: each
+  agent follows its path at an offset that drifts inside the path's wander band. People walk, jog, stop, dwell at
+  attractors and walk in groups, and avoid others with sampled velocities. Cars keep their gap with IDM, wait at
+  crosswalks, and park along an S-curve.
+- `plot.py` draws a top-down check image.
+- `simulate.py` runs a scene's traffic with no simulator:
+  `python -m dimos.packages.sim2.traffic.simulate scene.usda out.png --seconds 120`.
+- In MuJoCo, `modules/traffic` (`TrafficSim`) moves velocity-servoed bodies to where the runtime has its agents.
+  Another engine does the same thing with its own bodies.
+
+A recording's traffic layer is made by the recording2sim_traffic skill (`traffic_layer.py`).
