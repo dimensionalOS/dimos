@@ -973,6 +973,7 @@ class FakeRobot:
         self.late_resets = late_resets
         self.gaits: list[int] = []
         self.modes = 0
+        self.pending_reset = False
         mocks.motion_state_cmd.publish.side_effect = conn._on_motion_state
         mocks.gait_cmd.publish.side_effect = self._gait
 
@@ -985,11 +986,14 @@ class FakeRobot:
         self.conn._on_gait_state(msg)
         if msg.data != GAIT_BASIC and self.late_resets > 0:
             self.late_resets -= 1
-            Thread(target=self._reset, daemon=True).start()
+            self.pending_reset = True
 
-    def _reset(self) -> None:
-        time.sleep(0.05)
-        self.conn._on_gait_state(UInt32(GAIT_BASIC))
+    def holds(self, condition: Callable[[], bool], duration_s: float) -> bool:
+        """The late reset lands inside the hold window, after the stand."""
+        if self.pending_reset:
+            self.pending_reset = False
+            self.conn._on_gait_state(UInt32(GAIT_BASIC))
+        return M20Connection._holds(self.conn, condition, duration_s)
 
 
 @pytest.mark.parametrize("late_resets,stood", [(0, True), (2, True), (3, False)])
@@ -1008,6 +1012,7 @@ def test_stand_resends_navigation_after_the_late_gait_reset(
     connection._motion_state = MOTION_SIT
     robot = FakeRobot(connection, mocks, late_resets)
     mocker.patch.object(connection, "_enter_navigation_mode", side_effect=robot.mode)
+    mocker.patch.object(connection, "_holds", side_effect=robot.holds)
 
     assert M20Connection._stand(connection) is stood
 
