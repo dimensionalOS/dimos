@@ -22,6 +22,7 @@ from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
+from dimos.hardware.sensors.camera.spec import OPTICAL_ROTATION
 from dimos.hardware.sensors.camera.webcam import Webcam, WebcamConfig
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -32,18 +33,20 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.spec import perception
 from dimos.visualization.vis_module import vis_module
 
+_DEFAULT_CAMERA_LINK = "camera_link"
+
 
 def default_transform() -> Transform:
     return Transform(
         translation=Vector3(0.0, 0.0, 0.0),
         rotation=Quaternion(0.0, 0.0, 0.0, 1.0),
         frame_id="base_link",
-        child_frame_id="camera_link",
+        child_frame_id=_DEFAULT_CAMERA_LINK,
     )
 
 
 class WebcamModuleConfig(ModuleConfig):
-    frame_id: str = "camera_link"
+    frame_id: str = _DEFAULT_CAMERA_LINK
     transform: Transform | None = Field(default_factory=default_transform)
     hardware: WebcamConfig = Field(default_factory=WebcamConfig)
     frequency: float = 0.0  # Hz, 0 means no limit
@@ -82,19 +85,35 @@ class WebcamModule(Module, perception.Camera):
         if camera is None:
             return
         camera_info = camera.camera_info.with_ts(time.time())
+        # A saved calibration can still carry the original camera's frame.
+        camera_info.frame_id = camera.optical_frame_id
         self.camera_info.publish(camera_info)
 
-        if not self.config.transform:
+        mount = self.config.transform
+        if mount is None:
             return
 
-        camera_link = self.config.transform
-        camera_link.ts = camera_info.ts
+        # A namespace prefixes even the default link. Only a nondefault
+        # module frame_id should override a camera-specific mount.
+        link_id = self.frame_id
+        if self.config.frame_id == _DEFAULT_CAMERA_LINK:
+            if mount.child_frame_id not in ("", "unset", _DEFAULT_CAMERA_LINK):
+                link_id = mount.child_frame_id
+            elif camera.config.frame_id_prefix:
+                link_id = camera.prefixed_frame(_DEFAULT_CAMERA_LINK)
 
+        camera_link = Transform(
+            translation=Vector3(mount.translation),
+            rotation=Quaternion(mount.rotation),
+            frame_id=mount.frame_id,
+            child_frame_id=link_id,
+            ts=camera_info.ts,
+        )
         camera_optical = Transform(
             translation=Vector3(0.0, 0.0, 0.0),
-            rotation=Quaternion(-0.5, 0.5, -0.5, 0.5),
-            frame_id="camera_link",
-            child_frame_id="camera_optical",
+            rotation=Quaternion(OPTICAL_ROTATION),
+            frame_id=camera_link.child_frame_id,
+            child_frame_id=camera_info.frame_id,
             ts=camera_link.ts,
         )
 

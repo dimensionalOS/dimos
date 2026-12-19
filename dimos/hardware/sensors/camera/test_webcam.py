@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from unittest.mock import call
+from typing import Any
+from unittest.mock import Mock, call
 
 import cv2
 import numpy as np
@@ -22,7 +23,18 @@ import reactivex as rx
 
 from dimos.hardware.sensors.camera.module import WebcamModule, WebcamModuleConfig
 from dimos.hardware.sensors.camera.webcam import Webcam, WebcamConfig
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.protocol.rpc.spec import RPCSpec
+from dimos.protocol.tf.tf import MultiTBuffer
+
+
+class LocalRPC(Mock, RPCSpec):
+    """Keep webcam module tests off the network."""
 
 
 def test_camera_config_defaults_to_one_typed_webcam_field() -> None:
@@ -39,7 +51,7 @@ def test_camera_config_parses_nested_webcam_settings() -> None:
 
 
 def test_camera_can_stop_before_start() -> None:
-    camera = WebcamModule()
+    camera = WebcamModule(rpc_transport=LocalRPC)
 
     camera.stop()
 
@@ -131,22 +143,131 @@ def test_webcam_stereo_slice_halves_the_nominal_pinhole_width() -> None:
     assert (info.width, info.height) == (640, 720)
 
 
+def _publish_webcam_frame(
+    mocker: pytest_mock.MockerFixture, *, times: tuple[float, ...] = (1.0,), **config: Any
+) -> tuple[Image, list[CameraInfo], list[TFMessage]]:
+    def one_frame(camera: Webcam) -> rx.Observable[Image]:
+        capture = mocker.patch.object(camera, "_capture")
+        capture.read.return_value = True, np.zeros((2, 4, 3), dtype=np.uint8)
+        return rx.just(camera.capture_frame())
+
+    mocker.patch.object(Webcam, "image_stream", one_frame)
+    mocker.patch.object(rx, "interval", return_value=rx.never())
+    clock = mocker.patch("dimos.hardware.sensors.camera.module.time")
+    module = WebcamModule(rpc_transport=LocalRPC, **config)
+    images: list[Image] = []
+    infos: list[CameraInfo] = []
+    messages: list[TFMessage] = []
+    module.color_image.subscribe(images.append)
+    module.camera_info.subscribe(infos.append)
+    module.tf.subscribe(messages.append)
+    with module:
+        for ts in times:
+            clock.time.return_value = ts
+            module.publish_metadata()
+    (image,) = images
+    return image, infos, messages
+
+
+@pytest.mark.parametrize("custom_mount", [True, False])
+def test_namespaced_webcams_keep_distinct_mounts(
+    mocker: pytest_mock.MockerFixture, custom_mount: bool
+) -> None:
+    buffer = MultiTBuffer()
+    offsets = {"left": 0.1, "right": -0.2}
+    for side, x in offsets.items():
+        prefix = f"r0/{side}"
+        child = f"{prefix}_mount" if custom_mount else "camera_link"
+        image, (info,), (tf,) = _publish_webcam_frame(
+            mocker,
+            instance_name=prefix,
+            hardware=WebcamConfig(frame_id_prefix=prefix),
+            transform=Transform(Vector3(x), frame_id="r0/base_link", child_frame_id=child),
+        )
+        assert image.frame_id == info.frame_id == f"{prefix}/camera_optical"
+        assert tf[0].child_frame_id == (child if custom_mount else f"{prefix}/camera_link")
+        buffer.receive_tfmessage(tf)
+
+    for side, x in offsets.items():
+        pose = buffer.get("r0/base_link", f"r0/{side}/camera_optical")
+        assert pose is not None and pose.translation.x == x
+
+
+def test_webcam_publishes_calibration_and_mount_without_mutating_them(
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    calibration = CameraInfo.from_fov(90.0, 4, 2, frame_id="camera_optical")
+    mount = Transform(Vector3(1, 2, 3), Quaternion(0, 1, 0, 0), "wrist", "old_link", ts=1.0)
+    times = (2.0, 3.0)
+    image, infos, messages = _publish_webcam_frame(
+        mocker,
+        times=times,
+        hardware=WebcamConfig(frame_id_prefix="right_wrist_image", camera_info=calibration),
+        frame_id="right_wrist_camera_link",
+        transform=mount,
+    )
+
+    assert image.frame_id == "right_wrist_image/camera_optical"
+    for ts, info, tf in zip(times, infos, messages, strict=True):
+        assert info.frame_id == image.frame_id == tf[1].child_frame_id
+        assert info.K == calibration.K
+        assert tf[0].frame_id == "wrist"
+        assert tf[0].child_frame_id == tf[1].frame_id == "right_wrist_camera_link"
+        assert tf[0].translation == Vector3(1, 2, 3)
+        assert tf[0].rotation == Quaternion(0, 1, 0, 0)
+        assert tf[0].ts == tf[1].ts == info.ts == ts
+    assert calibration.frame_id == "camera_optical"
+    assert (mount.child_frame_id, mount.ts) == ("old_link", 1.0)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "mount_link", "link", "optical"),
+    [
+        (None, "camera_link", "camera_link", "camera_optical"),
+        (None, "rig_camera_link", "rig_camera_link", "camera_optical"),
+        ("front", "camera_link", "front/camera_link", "front/camera_optical"),
+    ],
+)
+def test_webcam_link_without_a_module_override(
+    mocker: pytest_mock.MockerFixture,
+    prefix: str | None,
+    mount_link: str,
+    link: str,
+    optical: str,
+) -> None:
+    mount = Transform(frame_id="rig", child_frame_id=mount_link)
+    image, (info,), (tf,) = _publish_webcam_frame(
+        mocker, hardware=WebcamConfig(frame_id_prefix=prefix), transform=mount
+    )
+
+    assert tf[0].child_frame_id == tf[1].frame_id == link
+    assert tf[1].child_frame_id == info.frame_id == image.frame_id == optical
+
+
 @pytest.fixture
 def camera_module():
     camera = WebcamModule(
-        hardware=WebcamConfig(camera_index=3, width=320, height=240, fps=20), transform=None
+        hardware=WebcamConfig(camera_index=3, width=320, height=240, fps=20),
+        transform=None,
+        rpc_transport=LocalRPC,
     )
     yield camera
     camera.stop()
 
 
-def test_module_uses_configured_webcam_and_stops_it_once(camera_module, mocker):
+def test_module_uses_configured_webcam_and_stops_it_once(
+    camera_module: WebcamModule, mocker: pytest_mock.MockerFixture
+) -> None:
     factory = mocker.patch("dimos.hardware.sensors.camera.module.Webcam", autospec=True)
     webcam = factory.return_value
     webcam.image_stream.return_value = rx.never()
     webcam.camera_info = CameraInfo()
+    webcam.optical_frame_id = "camera_optical"
     mocker.patch("dimos.hardware.sensors.camera.module.rx.interval", return_value=rx.never())
-    publish = mocker.patch.object(camera_module.camera_info, "publish")
+    infos: list[CameraInfo] = []
+    messages: list[TFMessage] = []
+    camera_module.camera_info.subscribe(infos.append)
+    camera_module.tf.subscribe(messages.append)
 
     camera_module.start()
     camera_module.publish_metadata()
@@ -161,6 +282,6 @@ def test_module_uses_configured_webcam_and_stops_it_once(camera_module, mocker):
         "height": 240,
         "fps": 20,
     }
-    publish.assert_called_once()
-    assert isinstance(publish.call_args.args[0], CameraInfo)
+    assert [info.frame_id for info in infos] == ["camera_optical"]
+    assert not messages
     webcam.stop.assert_called_once_with()
