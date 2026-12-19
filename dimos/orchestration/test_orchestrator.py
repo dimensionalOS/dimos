@@ -563,6 +563,7 @@ def test_the_state_stream_has_each_step_that_changed_more_than_a_stream_value(
             }
         ],
         "timers": [],
+        "untracked": [],
     }
     arrived = heard[2]
     assert arrived["transitions"] == [ARRIVED]
