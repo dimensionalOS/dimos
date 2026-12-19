@@ -13,6 +13,22 @@ if ! systemctl cat rsdriver.service >/dev/null 2>&1; then
   exit 1
 fi
 
+# Checked before anything changes on either board, so a failure leaves the robot as it was.
+echo "Checking NOS (${navigation_host})..."
+ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$navigation_host" '
+  set -eu
+  # the install runs over ssh with the files on stdin, so it has no way to ask for a password
+  if ! sudo -n true 2>/dev/null; then
+    echo "sudo on NOS needs a password; give the user passwordless sudo there first" >&2
+    exit 1
+  fi
+  # a dimos Host of the Rust stack listens on the port the bridge needs; a bridge already installed may hold it
+  if sudo -n ss -ltnpH "sport = :7447" | grep -v m20_drdds_zenoh | grep -q .; then
+    echo "Port 7447 on NOS is taken, so the bridge cannot listen: m20tool boot_mode vendor --now turns the dimos Hosts off" >&2
+    exit 1
+  fi
+'
+
 echo "Building the M20 DrDDS/Zenoh bridge on GOS..."
 "$bridge_dir/build.sh"
 
@@ -64,11 +80,6 @@ tar -C "$stage_dir" -cf - . | ssh \
     sudo systemctl daemon-reload
 
     sudo systemctl stop drdds-zenoh-bridge.service localization.service
-    # A dimos Host of the Rust stack listens on the port the bridge needs.
-    if [ -n "$(ss -ltnH "sport = :7447")" ]; then
-      echo "Port 7447 on NOS is taken, so the bridge cannot listen: m20tool boot_mode vendor --now turns the dimos Hosts off" >&2
-      exit 1
-    fi
     # The vendor planner sends its own velocity commands. The traversability
     # and global planner services of release 1.2 feed only that planner and
     # run at real-time priority on the cores the LIO uses. A release that has
