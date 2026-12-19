@@ -108,6 +108,10 @@ def _state(checked: CheckedDefinition, runtime: Runtime, now: float) -> dict[str
     }
 
 
+def _rpc_names(calls: tuple[Call, ...]) -> str:
+    return ", ".join(sorted({call.rpc for call in calls}))
+
+
 class OrchestratorConfig(ModuleConfig):
     file: Path
     # A name the file uses for a module, to the module it means in this blueprint
@@ -218,6 +222,12 @@ class Orchestrator(Module):
             if checked is None:
                 return "The orchestrator has not checked its file against the blueprint yet."
             if self._thread is not None and self._thread.is_alive():
+                with self._wake:
+                    running = self._running
+                if not running:
+                    return (
+                        "The orchestration is still stopping: its engine is finishing an RPC send."
+                    )
                 return "The orchestration is already running."
             self._start_engine(checked)
             return "Started the orchestration."
@@ -229,23 +239,29 @@ class Orchestrator(Module):
             checked = self._checked
             if checked is None or self._thread is None or not self._thread.is_alive():
                 return "The orchestration is not running."
-            if not self._stop_engine():
-                return "The orchestration is still stopping: its engine is stuck sending an RPC."
-            # Activities with no cancel RPC keep running, so the state still shows them.
-            uncancellable = self._cancel_owned(checked, self._runtime)
-            stopped = replace(self._runtime, active=frozenset(), calls=uncancellable, timers=())
+            ended = self._stop_engine()
+            untracked = self._cancel_owned(checked, self._runtime)
+            # nothing is owned any more, so a later stop or unload cancels nothing
+            self._runtime = replace(self._runtime, active=frozenset(), calls=(), timers=())
+            handled = "stop request"
+            if untracked:
+                handled += f": {_rpc_names(untracked)} has no cancel and keeps running, untracked"
             # Published under _control, so a restart's first state can't come before it.
-            self._publish(checked, stopped, time.monotonic(), "stop request", [])
-        if uncancellable:
-            running = ", ".join(sorted({call.rpc for call in uncancellable}))
-            return f"Stopped the orchestration, but {running} has no cancel and keeps running."
-        return "Stopped the orchestration."
+            self._publish(checked, self._runtime, time.monotonic(), handled, [])
+        result = "Stopped the orchestration"
+        if untracked:
+            result += f", but {_rpc_names(untracked)} has no cancel and keeps running"
+        if not ended:
+            result += ". Its engine is still finishing an RPC send and will take no more steps"
+        return result + "."
 
     @rpc
     def stop(self) -> None:
         with self._control:
             self._shut_down = True
-            if self._checked is not None and self._stop_engine():
+            if self._checked is not None:
+                if not self._stop_engine():
+                    logger.warning("Orchestrator engine was still sending an RPC as it stopped")
                 self._cancel_owned(self._checked, self._runtime)
         super().stop()
 
@@ -274,6 +290,9 @@ class Orchestrator(Module):
     def _stop_engine(self) -> bool:
         """Halt the engine and wait for its thread. False when the thread did not end."""
         self._halt()
+        with self._wake:
+            # a new generation, so an engine still finishing a send publishes nothing after the stop
+            self._generation += 1
         # The engine thread ends first, so no start it is sending follows the cancels.
         if self._thread is not None:
             self._thread.join(timeout=self.config.cancel_deadline_s)
@@ -306,22 +325,24 @@ class Orchestrator(Module):
             runtime, effects = engine.start(checked, now, limits)
             self._runtime = runtime
             self._perform(effects, generation)
-            self._publish(checked, runtime, now, "startup", effects)
+            if generation == self._generation:
+                self._publish(checked, runtime, now, "startup", effects)
             while (item := self._next()) is not None:
                 before, now = runtime, time.monotonic()
                 runtime, effects = engine.step(checked, runtime, item, now, limits)
                 self._runtime = runtime
                 self._perform(effects, generation)
                 # A step that only wrote stream values is not published.
-                if effects or runtime.calls != before.calls or runtime.timers != before.timers:
+                changed = runtime.calls != before.calls or runtime.timers != before.timers
+                if (effects or changed) and generation == self._generation:
                     self._publish(checked, runtime, now, _handled(item), effects)
         except Exception as error:
             logger.exception("Orchestrator engine stopped on an error")
             self._halt()
             self._cancel_owned(checked, runtime)
-            stopped = replace(runtime, active=frozenset(), calls=(), timers=())
+            self._runtime = replace(runtime, active=frozenset(), calls=(), timers=())
             rule = f"an engine error: {type(error).__name__}: {error}"
-            self._publish(checked, stopped, time.monotonic(), "engine error", [], rule)
+            self._publish(checked, self._runtime, time.monotonic(), "engine error", [], rule)
 
     def _publish(
         self,
@@ -439,6 +460,9 @@ class Orchestrator(Module):
             returned = partial(self._returned, call, generation)
             unsubscribe = self.rpc.call(name, ((), arguments), returned)
         except Exception as error:
+            with self._wake:
+                if call.id in self._pending and self._pending[call.id] is None:
+                    del self._pending[call.id]
             logger.error("Orchestrator could not send an RPC", rpc=call.rpc, error=str(error))
             self._add(ReturnItem(call, raised=True), generation)
             return
@@ -519,7 +543,9 @@ class Orchestrator(Module):
         tree = checked.tree
         # an activity stays under way while its node is active, even after its start returned
         activities = [tree.activity(tree.nodes[name]) for name in runtime.active]
-        cancels = dict.fromkeys(a.cancel for a in activities if a is not None and a.cancel)
+        cancels = dict.fromkeys(
+            activity.cancel for activity in activities if activity is not None and activity.cancel
+        )
         # a start still out with no cancel RPC is work that keeps running
         uncancellable = tuple(
             call
