@@ -276,10 +276,13 @@ class Robot:
         self.clock = FakeClock()
         self.conn = M20Connection(
             clock=self.clock,
-            basic_server_host="127.0.0.1",
-            basic_server_tcp_port=server.tcp_port,
-            basic_server_udp_port=server.port,
-            **{**CONFIG, **config},
+            **{
+                "basic_server_host": "127.0.0.1",
+                "basic_server_tcp_port": server.tcp_port,
+                "basic_server_udp_port": server.port,
+                **CONFIG,
+                **config,
+            },
         )
         for name in INPUTS + OUTPUTS:
             getattr(self.conn, name).transport = FakeTransport()
@@ -701,6 +704,28 @@ def test_dock_fails_when_the_reports_stop_for_too_long(robot: Robot) -> None:
     )
 
 
+def test_dock_waits_for_the_start_timeout_when_it_is_longer_than_the_dock_timeout(
+    make: Callable[..., Robot],
+) -> None:
+    robot = make(dock_timeout_s=1.0, dock_start_timeout_s=5.0, report_max_age_s=100.0).start()
+    robot.report()
+    docked = _in_background(robot.conn.dock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+    # past the dock timeout but not the start timeout: the watcher waits instead of spinning
+    robot.clock.advance(2.0)
+    robot.clock.settle(1)
+    assert not docked.done()
+
+    robot.clock.advance(3.0)
+    robot.finish_stand()
+
+    assert _failure(docked) == (
+        "Docking failed: the robot did not accept the dock command. "
+        "The robot is standing ready to navigate."
+    )
+
+
 def test_dock_timeout_sends_stop(make: Callable[..., Robot]) -> None:
     robot = make(report_max_age_s=1000.0).start()
     robot.report()
@@ -876,6 +901,47 @@ def test_undock_stays_off_when_the_vendor_reports_an_exit_timeout(robot: Robot) 
     assert robot.sent("gait_cmd") == []
 
 
+def test_undock_ignores_a_fault_active_before_it_began(robot: Robot) -> None:
+    robot.charge = CHARGE_CHARGING
+    robot.errors = [0x8509]
+    robot.report()
+    undocked = _in_background(robot.conn.undock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+    robot.charge = CHARGE_IDLE
+    robot.clock.advance(0.5)
+    robot.report()
+    robot.clock.settle(1)
+    assert not undocked.done()
+
+    robot.errors = []
+    robot.clock.advance(0.5)
+    robot.report()
+    robot.finish_stand()
+
+    assert undocked.result() is None
+
+
+def test_undock_fails_when_an_old_fault_comes_back(robot: Robot) -> None:
+    robot.charge = CHARGE_CHARGING
+    robot.errors = [0x8509]
+    robot.report()
+    undocked = _in_background(robot.conn.undock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+    robot.charge = CHARGE_EXITING
+    robot.errors = []
+    robot.clock.advance(0.5)
+    robot.report()
+    robot.clock.settle(1)
+
+    robot.errors = [0x8509]
+    robot.clock.advance(0.5)
+    robot.report()
+
+    assert _failure(undocked) == "Undocking failed: 0x8509 dock entry timeout."
+
+
 def test_undock_fails_when_the_robot_stays_on_the_dock(robot: Robot) -> None:
     robot.charge = CHARGE_CHARGING
     robot.report()
@@ -962,6 +1028,26 @@ def test_an_idle_report_rearms_the_goal_cancel_without_any_velocity(robot: Robot
     assert len(robot.sent("goal")) == 2
 
 
+def test_a_goal_sent_after_the_first_cancel_is_cancelled_when_the_dock_is_left(
+    robot: Robot,
+) -> None:
+    velocity = Twist(linear=Vector3(0.3, 0.0, 0.0))
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    robot.publish("requested_cmd_vel", velocity)
+    # a goal sent after that cancel drives velocity that is dropped too
+    robot.publish("requested_cmd_vel", velocity)
+    assert len(robot.sent("goal")) == 1
+
+    robot.charge = CHARGE_IDLE
+    robot.report()
+
+    assert len(robot.sent("goal")) == 2
+    robot.publish("requested_cmd_vel", velocity)
+    assert robot.sent("cmd_vel") == [velocity]
+    assert len(robot.sent("goal")) == 2
+
+
 def test_stop_does_not_sit_the_robot_on_the_dock(make: Callable[..., Robot]) -> None:
     robot = make(auto_stand=True)
     robot.charge = CHARGE_CHARGING
@@ -1026,6 +1112,12 @@ def test_auto_stand_stands_without_status(make: Callable[..., Robot]) -> None:
     robot.clock.settle(1)
 
     assert robot.sent("motion_state_cmd") == [MOTION_STAND, MOTION_RL_CONTROL]
+
+
+def test_start_succeeds_while_the_robot_is_unreachable(make: Callable[..., Robot]) -> None:
+    robot = make(basic_server_host="robot.invalid").start()
+    assert robot.conn.charge_status() == "unknown"
+    robot.stop()
 
 
 def test_heartbeat_sends_a_type_100_apdu_to_the_udp_port(make: Callable[..., Robot]) -> None:

@@ -21,7 +21,7 @@ from contextlib import suppress
 from datetime import datetime
 import json
 import socket
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 from typing import Any, NamedTuple
 
@@ -98,6 +98,8 @@ class BasicServerLink:
         self._clock = clock
         self._message_ids = SequentialIds()
         self._stop = Event()
+        # guards _udp, _peer and _threads against a stop() racing the socket coming up
+        self._lock = Lock()
         self._udp: socket.socket | None = None
         self._peer = (host, udp_port)
         self._threads: list[Thread] = []
@@ -108,37 +110,67 @@ class BasicServerLink:
         self.usage_mode: int | None = None
 
     def start(self) -> None:
+        """Start the link; the socket comes up in the background once the robot is reachable."""
         self._stop.clear()
-        self._peer = (socket.gethostbyname(self._host), self._udp_port)
-        # bound to the one interface that reaches the robot, not to every interface
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(self._peer)
-            local_ip = probe.getsockname()[0]
-        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        udp.bind((local_ip, 0))
-        self._udp = udp
-        self._threads = [
-            Thread(target=self._heartbeat, name="m20-heartbeat", daemon=True),
-            Thread(target=self._read_reports, name="m20-reports", daemon=True),
-        ]
-        for thread in self._threads:
-            thread.start()
+        reader = Thread(target=self._read_reports, name="m20-reports", daemon=True)
+        self._threads = [reader]
+        reader.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._udp is not None:
+        with self._lock:
+            self._stop.set()
+            udp = self._udp
+            threads = list(self._threads)
+        if udp is not None:
             # wakes the report reader: shutdown does on Linux, and a datagram to itself (ignored, not from the robot) elsewhere
             with suppress(OSError):
-                self._udp.shutdown(socket.SHUT_RD)
+                udp.shutdown(socket.SHUT_RD)
             try:
-                self._udp.sendto(b"", self._udp.getsockname())
+                udp.sendto(b"", udp.getsockname())
             except OSError as exc:
                 logger.warning("M20 basic_server could not wake its report reader: %s", exc)
-        for thread in self._threads:
+        for thread in threads:
             thread.join(timeout=self._timeout_s)
-        if self._udp is not None:
-            self._udp.close()
-            self._udp = None
+        with self._lock:
+            udp, self._udp = self._udp, None
+        if udp is not None:
+            udp.close()
+
+    def _open(self) -> socket.socket | None:
+        """Bind the UDP socket, retrying until the robot is reachable; None once stopping."""
+        failing = False
+        while not self._stop.is_set():
+            try:
+                peer = (socket.gethostbyname(self._host), self._udp_port)
+                # bound to the one interface that reaches the robot, not to every interface
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                    probe.connect(peer)
+                    local_ip = probe.getsockname()[0]
+                udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    udp.bind((local_ip, 0))
+                except OSError:
+                    udp.close()
+                    raise
+            except OSError as exc:
+                if not failing:
+                    logger.warning("M20 basic_server unreachable, retrying: %s", exc)
+                failing = True
+                self._stop.wait(self._read_retry_s)
+                continue
+            with self._lock:
+                if self._stop.is_set():
+                    udp.close()
+                    return None
+                self._peer = peer
+                self._udp = udp
+                heartbeat = Thread(target=self._heartbeat, name="m20-heartbeat", daemon=True)
+                self._threads.append(heartbeat)
+                heartbeat.start()
+            if failing:
+                logger.info("M20 basic_server reachable")
+            return udp
+        return None
 
     def send_charge(self, command: int) -> bool:
         _message_id, apdu = self._encode(
@@ -230,7 +262,7 @@ class BasicServerLink:
             self._stop.wait(BASIC_SERVER_HEARTBEAT_PERIOD_S)
 
     def _read_reports(self) -> None:
-        udp = self._udp
+        udp = self._open()
         if udp is None:
             return
         while not self._stop.is_set():
