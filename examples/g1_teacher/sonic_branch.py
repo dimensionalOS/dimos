@@ -102,7 +102,12 @@ class Loop:
         _stage(self.env.plant, settings)
         self.env.initialize(self.task.default_q, "single-grasp")
 
-    def step(self, target: BodyTarget | None) -> None:
+    def step(
+        self,
+        target: BodyTarget | None,
+        *,
+        on_substep: Callable[[float, mujoco.MjData], None] | None = None,
+    ) -> None:
         """Publish the new reference after the current command, as in the sensor pilot."""
         # SteppedG1 overrides monotonic and perf_counter, leaving the ns timer on wall time.
         start = time.perf_counter_ns()
@@ -129,7 +134,7 @@ class Loop:
             self.controller.body_target.transport.publish(target)
         self.io.write_hands()
         applied = time.perf_counter_ns()
-        self.backend.advance(10, [body_command(command)])
+        self.backend.advance(10, [body_command(command)], on_substep=on_substep)
         self.tick += 1
         self.timing += (
             np.array(
@@ -221,11 +226,11 @@ class Loop:
         return restore
 
 
-def benchmark(loop: Loop, path: Path) -> dict[str, Any]:
-    """Check the approach, grip and lift against the pilot and a restored branch."""
+def benchmark(loop: Loop, path: Path, *, branch_tick: int | None = None) -> dict[str, Any]:
+    """Compare the first lift, or the entire recording with a chosen restore point."""
     with np.load(path / "trace.npz") as data:
         expected = np.column_stack([data[k] for k in ("qpos", "qvel", "ctrl")])
-    branch, end = 685, 1290
+    branch, end = (685, 1290) if branch_tick is None else (branch_tick, len(expected))
     loop.reset({})
     timing = loop.timing.copy()
     start = time.perf_counter_ns()

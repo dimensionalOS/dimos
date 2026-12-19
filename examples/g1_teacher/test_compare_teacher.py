@@ -20,14 +20,14 @@ from grasp import FINISH, MOVE, START, feedback, proportional
 import numpy as np
 
 
-def test_search_restarts_each_rollout_and_rewinds_the_winner():
+def test_search_restarts_each_rollout_and_rewinds_the_winner() -> None:
     position = 8
 
-    def reset():
+    def reset() -> None:
         nonlocal position
         position = 3
 
-    def advance(offset):
+    def advance(offset: int) -> int:
         nonlocal position
         position += offset
         return position
@@ -39,14 +39,14 @@ def test_search_restarts_each_rollout_and_rewinds_the_winner():
     assert position == 3
 
 
-def test_error_correction_reverses_direction_at_the_nominal_grasp():
+def test_error_correction_reverses_direction_at_the_nominal_grasp() -> None:
     state = np.array([0.4, -0.8, 0.0, 0.0])
     np.testing.assert_allclose(proportional(state), [-0.1, 0.2])
     np.testing.assert_allclose(proportional(-state), [0.1, -0.2])
     np.testing.assert_array_equal(feedback(0, 0)(state), proportional(state))
 
 
-def test_contact_loss_and_placement_are_distinct():
+def test_contact_loss_and_placement_are_distinct() -> None:
     measured = np.zeros((FINISH - START + 1, 9))
     measured[:, 2] = 1.0
     measured[:, 4:6] = 2.0

@@ -117,6 +117,9 @@ def main() -> None:
         "mode", choices=("benchmark", "collect", "refresh", "compare", "place", "grade")
     )
     parser.add_argument("reference", type=Path)
+    parser.add_argument(
+        "--branch-tick", type=int, help="Benchmark the entire capture, restoring at this tick."
+    )
     parser.add_argument("--split", type=Path)
     parser.add_argument("--case", nargs="+")
     parser.add_argument("--output", type=Path)
@@ -140,7 +143,7 @@ def main() -> None:
     with ExitStack() as stack:
         loop = Loop(stack, args.reference)
         if args.mode == "benchmark":
-            print(json.dumps(benchmark(loop, args.reference)))
+            print(json.dumps(benchmark(loop, args.reference, branch_tick=args.branch_tick)))
             return
         actors = {name: Path(path) for name, path in (token.split("=", 1) for token in args.actor)}
         task = Grasp(loop, args.reference)

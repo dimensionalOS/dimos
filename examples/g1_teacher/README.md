@@ -26,7 +26,7 @@ python "$tool" collect "$REF" --split train.json --output data
 python "$tool" collect "$REF" --split valid.json --output data
 ```
 
-The benchmark requires the replayed 1,290 steps to match every position, velocity and applied actuator command, then repeats the last 605 from a restored branch. The clocks run at 50 Hz control and 500 Hz physics. This benchmark uses wall nanoseconds because the synchronous simulator replaces the ordinary control clock.
+The benchmark requires the replayed 1,290 steps to match every position, velocity and applied actuator command, then repeats the last 605 from a restored branch. For a longer recording, add `--branch-tick N` to benchmark the entire capture and repeat from control tick N. For example, the full delivery recording starts its tote approach at tick 9421. Find the corresponding `tote_over` time in your own `stages.jsonl` and multiply by the control rate. The clocks run at 50 Hz control and 500 Hz physics. This benchmark uses wall nanoseconds because the synchronous simulator replaces the ordinary control clock.
 
 Use the delivery split format, a JSON object mapping unique names like `train00`, `valid00`, `dev00` and `held00` to spatial overrides. Keep the two-digit suffix for excitation seeding. Use disjoint robot XY, start heading and target XY, with the other five bottles loose. Parallel workers may use disjoint `--case` lists. Generate splits before collecting. For this fixture the capture must contain the same phase timing, with lowering starting at tick 520, closing at 853, lift at 972, move at 1186, release at 1592 and withdrawal completed by 1980. A new task needs its own phase alignment and score.
 
