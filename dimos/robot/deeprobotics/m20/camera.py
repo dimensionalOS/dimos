@@ -33,15 +33,14 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.deeprobotics.m20.constants import (
     FRONT_CAMERA_RTSP_URL,
+    FRONT_CAMERA_XYZ,
     REAR_CAMERA_RTSP_URL,
+    REAR_CAMERA_XYZ,
 )
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# Deep Robotics documents the camera centers relative to the body frame; the vendor publishes no factory calibration.
-_FRONT_CAMERA_XYZ = (0.37646, 0.0, 0.03738)
-_REAR_CAMERA_XYZ = (-0.37646, 0.0, 0.03738)
 _OPTICAL_ROT = Quaternion(-0.5, 0.5, -0.5, 0.5)
 
 
@@ -152,7 +151,7 @@ class M20CameraRelay(Module):
             self.tf.publish(
                 TFMessage(
                     Transform(
-                        translation=Vector3(*_FRONT_CAMERA_XYZ),
+                        translation=Vector3(*FRONT_CAMERA_XYZ),
                         frame_id=self.config.base_frame_id,
                         child_frame_id=self.config.front_camera_frame_id,
                         ts=now,
@@ -164,7 +163,7 @@ class M20CameraRelay(Module):
                         ts=now,
                     ),
                     Transform(
-                        translation=Vector3(*_REAR_CAMERA_XYZ),
+                        translation=Vector3(*REAR_CAMERA_XYZ),
                         rotation=Quaternion(0.0, 0.0, 1.0, 0.0),
                         frame_id=self.config.base_frame_id,
                         child_frame_id=self.config.rear_camera_frame_id,

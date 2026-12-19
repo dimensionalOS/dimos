@@ -28,6 +28,7 @@ from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.mjcf import mjcf_to_urdf
 from dimos.robot.deeprobotics.m20.assets.description import SparseDescriptionSource
+from dimos.robot.deeprobotics.m20.constants import STAND_JOINT_POSITIONS
 
 _SDK = "src/M20_sdk_deploy"
 _MJCF_DIR = f"{_SDK}/M20_description/m20_mjcf"
@@ -45,15 +46,6 @@ M20_MJCF = M20_SDK_SOURCE / _MJCF_DIR / "mjcf" / "M20.xml"
 M20_POLICY = M20_SDK_SOURCE / _SDK / "policy" / "policy.onnx"
 # The URDF the vendor stack and the sim show, derived from the MJCF the sim steps (the Rust stack's controller serves the USD).
 M20_MODEL = mjcf_to_urdf(mujoco.MjSpec.from_file(str(M20_MJCF)))
-
-# Hip pitch and knee of the vendor SDK's standing pose; front knees fold back, hind knees forward.
-STAND_JOINT_POSITIONS = {
-    **{f"{leg}_hipx_joint": 0.0 for leg in ("fl", "fr", "hl", "hr")},
-    **{f"{leg}_hipy_joint": -0.3 for leg in ("fl", "fr")},
-    **{f"{leg}_knee_joint": 0.6 for leg in ("fl", "fr")},
-    **{f"{leg}_hipy_joint": 0.3 for leg in ("hl", "hr")},
-    **{f"{leg}_knee_joint": -0.6 for leg in ("hl", "hr")},
-}
 
 
 class M20StandingJointStateConfig(ModuleConfig):

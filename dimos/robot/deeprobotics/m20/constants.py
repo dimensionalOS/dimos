@@ -32,6 +32,17 @@ PLANNING_HEIGHT_M = 0.65
 # Vendor AOS H.265 camera streams documented for the M20 internal network.
 FRONT_CAMERA_RTSP_URL = "rtsp://10.21.31.103:8554/video1"
 REAR_CAMERA_RTSP_URL = "rtsp://10.21.31.103:8554/video2"
+# Deep Robotics documents the camera centers relative to the body frame; the vendor publishes no factory calibration.
+FRONT_CAMERA_XYZ = (0.37646, 0.0, 0.03738)
+REAR_CAMERA_XYZ = (-0.37646, 0.0, 0.03738)
+# Hip pitch and knee of the vendor SDK's standing pose; front knees fold back, hind knees forward.
+STAND_JOINT_POSITIONS = {
+    **{f"{leg}_hipx_joint": 0.0 for leg in ("fl", "fr", "hl", "hr")},
+    **{f"{leg}_hipy_joint": -0.3 for leg in ("fl", "fr")},
+    **{f"{leg}_knee_joint": 0.6 for leg in ("fl", "fr")},
+    **{f"{leg}_hipy_joint": 0.3 for leg in ("hl", "hr")},
+    **{f"{leg}_knee_joint": -0.6 for leg in ("hl", "hr")},
+}
 
 # Seconds without a new cmd_vel before velocity is zeroed (the vendor bridge's watchdog).
 CMD_VEL_TIMEOUT_S = 0.4
