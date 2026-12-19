@@ -191,7 +191,7 @@ impl Shared {
     /// Count `bytes` as in flight if the budget has room for them.
     fn admit(&self, bytes: usize) -> bool {
         self.bytes_in_flight
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |in_flight| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |in_flight| {
                 // A message larger than the whole budget still goes through, alone.
                 let fits = in_flight == 0 || in_flight + bytes <= self.byte_budget;
                 fits.then_some(in_flight + bytes)
