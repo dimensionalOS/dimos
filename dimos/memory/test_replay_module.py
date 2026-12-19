@@ -398,3 +398,40 @@ def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
         ),
         mocker.call("Replay finished", source=recording),
     ]
+
+
+@pytest.mark.parametrize(("seek", "duration", "loop"), [(None, 0.0, False), (0.5, 0.0, True)])
+def test_zero_duration_finishes_without_reading_streams(
+    recording: str,
+    mocker: MockerFixture,
+    seek: float | None,
+    duration: float,
+    loop: bool,
+) -> None:
+    from dimos.memory import replay_module as rm
+    from dimos.memory.observationstore.sqlite import SqliteObservationStore
+    from dimos.memory.store.base import Store
+
+    cls = replay_module(recording)
+    stream_spy = mocker.spy(Store, "stream")
+    bounds_spy = mocker.spy(rm, "_time_bounds")
+    query_spy = mocker.spy(SqliteObservationStore, "query")
+
+    module = cls(dataset=recording, seek=seek, duration=duration, loop=loop)
+    received: list[Any] = []
+    for port in module.outputs.values():
+        port.subscribe(received.append)
+    try:
+        module.start()
+        assert module._store is not None
+        assert not module.replay_done.is_set()
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+    finally:
+        module.stop()
+
+    assert module._store is None
+    assert received == []
+    assert stream_spy.call_count == 0
+    assert bounds_spy.call_count == 0
+    assert query_spy.call_count == 0

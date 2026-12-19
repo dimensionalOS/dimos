@@ -178,9 +178,11 @@ class ReplayModule(Module):
         missing = sorted(n for n, source in sources.items() if source not in available)
         if missing:
             logger.warning("Recording has no stream for these ports", path=str(path), ports=missing)
-        full: dict[str, Stream[Any]] = {
-            n: store.stream(source) for n, source in sources.items() if source in available
-        }
+        full: dict[str, Stream[Any]] = (
+            {}
+            if window.is_empty
+            else {n: store.stream(source) for n, source in sources.items() if source in available}
+        )
         rows: dict[str, Stream[Any]] = {
             n: window.apply(stream).order_by("ts") for n, stream in full.items()
         }

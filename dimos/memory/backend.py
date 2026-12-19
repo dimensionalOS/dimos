@@ -53,7 +53,7 @@ def _needs_snapshot(query: StreamQuery) -> bool:
         or query.search_text is not None
         or query.limit_val is not None
         or bool(query.offset_val)
-        or any(isinstance(f, PredicateFilter) for f in query.filters)
+        or any(isinstance(query_filter, PredicateFilter) for query_filter in query.filters)
     )
 
 

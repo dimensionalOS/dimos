@@ -437,21 +437,27 @@ def test_empty_loop_completes_and_nonempty_loop_repeats(backend: str, tmp_path: 
         if backend == "pickle"
         else [(10, SampleData("selected", 10)), (20, SampleData("later", 20))]
     )
+    expected_seek_zero = [expected_all[0]] if backend == "pickle" else expected_all
+    expected_duration_only = expected_all if backend == "pickle" else [expected_all[0]]
 
     with patch.object(store, "_iter_items", side_effect=bounded_iter_items):
         assert list(looped()) == expected_all
         assert scans == 1
 
         scans = 0
-        assert list(looped(seek=0)) == expected_all
-        assert scans == 1
+        assert list(looped(seek=0)) == expected_seek_zero
+        assert scans == 2
+
+        scans = 0
+        assert list(looped(duration=1)) == expected_duration_only
+        assert scans == 2
+
+        scans = 0
+        assert list(looped(seek=0, duration=1)) == [expected_all[0]]
+        assert scans == 2
 
         scans = 0
         assert list(looped(from_timestamp=110, loop=True)) == []
-        assert scans == 1
-
-        scans = 0
-        assert list(looped(from_timestamp=10, duration=0, loop=True)) == []
         assert scans == 1
 
         scans = 0
@@ -460,14 +466,16 @@ def test_empty_loop_completes_and_nonempty_loop_repeats(backend: str, tmp_path: 
 
         scans = 0
         assert list(looped(duration=0, loop=True)) == []
-        assert scans == 2
+        assert scans == 0
 
         scans = 0
         assert list(looped(seek=0, duration=0, loop=True)) == []
-        assert scans == 2
+        assert scans == 0
 
-    assert list(looped(duration=1)) == [expected_all[0]]
-    assert list(looped(seek=0, duration=1)) == [expected_all[0]]
+        scans = 0
+        assert list(looped(from_timestamp=20, duration=0, loop=True)) == []
+        assert scans == 0
+
     assert list(looped(from_timestamp=10, duration=1)) == [(10, SampleData("selected", 10))]
     selection = looped(from_timestamp=10, duration=1, loop=True)
     assert [ts for ts, _ in islice(selection, 3)] == [10, 10, 10]
@@ -487,6 +495,7 @@ def test_adjacent_clips_and_timestamp_ties(backend: str, tmp_path: Path) -> None
     )
     reader = store.iterate_ts if isinstance(store, LegacyPickleStore) else store.iterate_items
 
+    assert [item.value for _, item in reader(duration=0.4)] == ["a"]
     assert [item.value for _, item in reader(seek=0.0, duration=0.4)] == ["a"]
     assert [item.value for _, item in reader(seek=0.4, duration=0.2)] == ["b1", "b2"]
     assert [item.value for _, item in reader(seek=0.4 + 0.2, duration=0.2)] == ["c"]

@@ -235,6 +235,8 @@ class MemoryReplayAdapter(Generic[T]):
         window = RecordingWindow.for_replay(
             self.first_timestamp, seek=seek, duration=duration, from_timestamp=from_timestamp
         )
+        if window.is_empty:
+            return
         bound = window.apply(self._stream)
 
         while True:

@@ -49,13 +49,29 @@ def test_find_closest_seek_uses_earliest_source_timestamp(replay: MemoryReplayAd
     assert replay.find_closest_seek(0.005) == 0
 
 
-def test_adapter_excludes_the_end_of_an_explicit_window(replay: MemoryReplayAdapter[int]) -> None:
+def test_adapter_excludes_the_end_of_an_explicit_window(
+    replay: MemoryReplayAdapter[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert list(replay.iterate_ts(seek=0)) == [(10.02, 0), (10.0, 1), (10.01, 2)]
     assert list(replay.iterate_ts(duration=0.01)) == [(10.0, 1)]
     assert list(replay.iterate_ts(seek=0, duration=0.01)) == [(10.0, 1)]
     assert list(replay.iterate_ts(from_timestamp=10.01, duration=0.01)) == [(10.01, 2)]
+
+    def unexpected_store_lookup(_dataset: str) -> object:
+        raise AssertionError("empty window must not open the store")
+
+    monkeypatch.setattr("dimos.utils.testing.replay._get_store", unexpected_store_lookup)
     assert list(replay.iterate_ts(duration=0, loop=True)) == []
     assert list(replay.iterate_ts(seek=0, duration=0, loop=True)) == []
+    assert list(replay.iterate_ts(from_timestamp=10.01, duration=0, loop=True)) == []
+
+    received: list[int] = []
+    completed: list[bool] = []
+    replay.stream(duration=0, loop=True).subscribe(
+        on_next=received.append, on_completed=lambda: completed.append(True)
+    )
+    assert received == []
+    assert completed == [True]
 
 
 def test_replay_does_not_change_the_recording(
