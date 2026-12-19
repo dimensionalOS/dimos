@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack
+from dataclasses import asdict
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -38,6 +39,7 @@ from dimos.evals.agents.g1_packing import PackingSubject, _Pilot, _Routine
 from dimos.evals.environments.g1_packing import PackingEnvironment, PackingRun
 from dimos.evals.environments.lib.g1_plant import velocity_command_bounds
 from dimos.evals.environments.lib.packing_score import _Force
+from dimos.robot.unitree.g1.body_reference import BodyTarget
 from dimos.robot.unitree.g1.packing import PackingSite
 from dimos.robot.unitree.g1.packing_control import PickupGuidance
 from dimos.robot.unitree.g1.pickup_policy import PickupRequest
@@ -144,6 +146,7 @@ def run(
     bundle: Path,
     *,
     trace: bool = False,
+    save_reference: bool = False,
 ) -> dict[str, Any]:
     cfg = json.loads((root / "input/office.json").read_text())
     approach = {}
@@ -220,6 +223,17 @@ def run(
             else PickupGuidance(submit)
         )
         pilot.motion.guidance = guidance
+        targets: dict[int, dict[str, Any]] = {}
+        if save_reference:
+
+            def capture(target: BodyTarget) -> None:
+                # One target arrives after the current control output. Preserve empty ticks.
+                targets[len(env.audit._phases) // 10] = {
+                    k: v.tolist() if isinstance(v, np.ndarray) else v
+                    for k, v in asdict(target).items()
+                }
+
+            stack.callback(pilot.io.coordinator.body_target.subscribe(capture))
         started = time.monotonic_ns()
         failure = PackingSubject._trial(
             env, pilot, sensors, started + 1800 * 10**9, max_ticks=50 * (95 + 45 * count)
@@ -276,6 +290,19 @@ def run(
         (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         if isinstance(guidance, MotionTrace):
             guidance.save(output / "continuous.npz", len(audit._phases[::10]))
+        if save_reference:
+            poses = [row.data for row in env.store.streams["poses"]]
+            (output / "reset.json").write_bytes(env.artifacts["manifest"].read_bytes())
+            (output / "targets.json").write_text(
+                json.dumps([targets.get(i) for i in range(len(poses))])
+            )
+            np.savez(
+                output / "trace.npz",
+                phase=[p["phase"] for p in poses],
+                qpos=[p["qpos"] for p in poses],
+                qvel=[p["qvel"] for p in poses],
+                ctrl=[p["applied"] for p in poses],
+            )
         if trace:
             _trace(env, output, case)
         return result
@@ -296,6 +323,11 @@ def main() -> None:
         "--bundle", type=Path, help="Frozen packing candidate (default: assets/base.zip)"
     )
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument(
+        "--save-reference",
+        action="store_true",
+        help="Save 50 Hz BodyTargets and full-precision branch replay evidence",
+    )
     args = parser.parse_args()
     result = run(
         args.root,
@@ -305,6 +337,7 @@ def main() -> None:
         args.assets,
         args.bundle or args.assets / "base.zip",
         trace=args.trace,
+        save_reference=args.save_reference,
     )
     print(json.dumps(result))
 
