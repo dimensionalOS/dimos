@@ -148,8 +148,10 @@ static const z_loaned_publisher_t* get_pub(const std::string& key) {
             fprintf(stderr, "[bridge] bad key expr '%s'\n", key.c_str());
             return nullptr;
         }
+        // command_ready is resent every command cycle, so a dropped one is replaced at once
         const bool is_stream = key.find("sensor_msgs.PointCloud2") != std::string::npos ||
-                               key.find("sensor_msgs.Image") != std::string::npos;
+                               key.find("sensor_msgs.Image") != std::string::npos ||
+                               key == kCommandReadyKey;
         z_publisher_options_t opts;
         z_publisher_options_default(&opts);
         if (is_stream) {
@@ -540,10 +542,6 @@ private:
         const bool ready = !stopping && nav_cmd_publisher_ != nullptr &&
                            nav_cmd_publisher_->GetMatchedCount() > 0 &&
                            robot_ready(now);
-        std_msgs::Bool ready_message;
-        ready_message.data = static_cast<int8_t>(ready);
-        publish_zenoh(command_ready_, ready_message);
-
         geometry_msgs::Twist command = zero_twist();
         bool publish = false;
         bool release = false;
@@ -565,6 +563,10 @@ private:
         } else if (publish) {
             publish_nav(command);
         }
+        // after the DDS write, so a stalled zenoh link never holds back a stop or expiry
+        std_msgs::Bool ready_message;
+        ready_message.data = static_cast<int8_t>(ready);
+        publish_zenoh(command_ready_, ready_message);
     }
 
     Port* command_ready_;
