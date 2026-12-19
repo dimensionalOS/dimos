@@ -15,12 +15,14 @@
 """Sensor rays cast in Rust (./rust): static triangles in one Embree BVH, each moving body's in its own frame, and MuJoCo's planes and rounded geoms as mj_ray casts them (mj_multiRay over office 555's 4150 geoms costs ~60 ms a scan)."""
 
 from collections.abc import Collection
+from pathlib import Path
 
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.packages.sim2.modules.view_sensor.native import ray_scene_native
+from dimos.packages.sim2.modules.view_sensor.world_shapes import read_world_shapes
 
 _BOX_CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
 _BOX_FACES = np.array(
@@ -100,6 +102,19 @@ class RayScene:
             ),
         )
 
+    @classmethod
+    def from_shapes(
+        cls,
+        path: Path,
+        data: mujoco.MjData,
+        groups: Collection[int],
+        blind_to: Collection[int] = (),
+    ) -> "RayScene":
+        """A cast of what a shapes file (world_shapes) shows, its bodies posed from ``data`` of the physics model it was written with (the same bodies)."""
+        _, arrays = read_world_shapes(path)
+        shapes = _ShapesModel(arrays)
+        return cls(shapes, _ShapesData(shapes, data), groups, blind_to)  # type: ignore[arg-type]
+
     def poses(self) -> Poses:
         """Where the data poses the moving bodies, planes and rounded geoms now: what a cast reads besides its rays."""
         data = self._data
@@ -122,6 +137,53 @@ class RayScene:
             self.poses(),
         )
         return dist, normals
+
+
+class _ShapesModel:
+    """A shapes file's arrays under the names RayScene reads off an MjModel."""
+
+    def __init__(self, arrays: dict[str, NDArray[np.generic]]) -> None:
+        self.ngeom = len(arrays["geom_type"])
+        self.geom_type, self.geom_group = arrays["geom_type"], arrays["geom_group"]
+        self.geom_bodyid, self.body_weldid = arrays["geom_body"], arrays["body_weld"]
+        self.geom_size, self.geom_rbound = arrays["geom_size"], arrays["geom_rbound"]
+        self.geom_pos, self.geom_quat = arrays["geom_pos"], arrays["geom_quat"]
+        self.geom_dataid = arrays["geom_mesh"]
+        self.geom_matid = np.full(self.ngeom, -1)
+        self.mat_rgba = np.zeros((0, 4))
+        self.geom_rgba = np.zeros((self.ngeom, 4))
+        self.geom_rgba[:, 3] = arrays["geom_alpha"]
+        for name in ("vertadr", "vertnum", "faceadr", "facenum", "vert", "face"):
+            setattr(self, f"mesh_{name}", arrays[f"mesh_{name}"])
+
+
+class _ShapesData:
+    """An MjData's body poses, with each shapes-file geom posed on its body."""
+
+    def __init__(self, shapes: _ShapesModel, data: mujoco.MjData) -> None:
+        self._shapes, self._data = shapes, data
+        self._rotations = np.zeros((shapes.ngeom, 9))
+        for geom in range(shapes.ngeom):
+            mujoco.mju_quat2Mat(self._rotations[geom], np.asarray(shapes.geom_quat[geom], float))
+
+    @property
+    def xpos(self) -> NDArray[np.float64]:
+        return self._data.xpos
+
+    @property
+    def xmat(self) -> NDArray[np.float64]:
+        return self._data.xmat
+
+    @property
+    def geom_xpos(self) -> NDArray[np.float64]:
+        body = self._shapes.geom_bodyid
+        turn = self._data.xmat[body].reshape(-1, 3, 3)
+        return np.einsum("gij,gj->gi", turn, self._shapes.geom_pos) + self._data.xpos[body]
+
+    @property
+    def geom_xmat(self) -> NDArray[np.float64]:
+        turn = self._data.xmat[self._shapes.geom_bodyid].reshape(-1, 3, 3)
+        return (turn @ self._rotations.reshape(-1, 3, 3)).reshape(-1, 9)
 
 
 def _seen(

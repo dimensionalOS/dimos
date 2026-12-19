@@ -14,7 +14,8 @@
 
 """What a lidar casts against: the compiled world's bodies, joints, sites and shapes in one file (an 8-byte header length, a JSON header naming each array's dtype, shape and offset, then the arrays' little-endian bytes), which a native sensor reads (sim2_livox's shapes.rs) to pose and cast the world without a MuJoCo of its own. A geom's alpha is its prim's opacity read from the USD here (usd_opacity), never from MuJoCo's materials, which the physics world drops."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import struct
@@ -26,11 +27,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 # The key the world announces this file's path under, on its world entity.
 SHAPES = "shapes"
-# What a merged visual mesh (merge_visuals) and its geom are named, then a number.
-SEEN = "sim2:seen:"
 
 _BOX_CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
 _BOX_FACES = np.array(
@@ -103,83 +105,238 @@ def opacity_of(name: str, opacity: Mapping[str, float]) -> float:
     return 1.0
 
 
-def _geom_triangles(
-    geom: Any, meshes: Mapping[str, Any]
-) -> tuple[NDArray[np.float64], NDArray[np.int64]] | None:
-    """A box or mesh geom's triangles in its body's frame; None for any other, or one whose frame or vertices a spec does not hold plainly."""
-    if geom.frame is not None or geom.alt.type != mujoco.mjtOrientation.mjORIENTATION_QUAT:
-        return None
-    if geom.type == mujoco.mjtGeom.mjGEOM_BOX:
-        local, faces = _BOX_CORNERS * np.asarray(geom.size, float), _BOX_FACES
-    elif geom.type == mujoco.mjtGeom.mjGEOM_MESH and geom.meshname in meshes:
-        mesh = meshes[geom.meshname]
-        if not len(mesh.uservert) or not len(mesh.userface) or mesh.file:
-            return None
-        local = np.asarray(mesh.uservert, float).reshape(-1, 3) * np.asarray(mesh.scale, float)
-        faces = np.asarray(mesh.userface, np.int64).reshape(-1, 3)
-    else:
-        return None
-    rotation = np.zeros(9)
-    mujoco.mju_quat2Mat(rotation, np.asarray(geom.quat, float))
-    return local @ rotation.reshape(3, 3).T + np.asarray(geom.pos, float), faces
+@dataclass
+class Visual:
+    """A purely visual geom (touching nothing) as rays see it, in the frame of the body it was authored on: a box or mesh as triangles, else MuJoCo's primitive."""
+
+    body: str
+    group: int
+    alpha: float
+    vertices: NDArray[np.float64] | None = None
+    faces: NDArray[np.int64] | None = None
+    kind: int = int(mujoco.mjtGeom.mjGEOM_MESH)
+    size: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    pos: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
 
 
-def merge_visuals(spec: mujoco.MjSpec, opacity: Mapping[str, float]) -> None:
-    """Replace each body's purely visual box and mesh geoms (touching nothing) by one mesh per geom group and opacity (the geom's alpha), so a model of many small parts casts as few; the rest keep their own."""
+# Each body's parent and its pose in it, by name, as authored (before fusing moves anything).
+Chain = dict[str, tuple[str, NDArray[np.float64], NDArray[np.float64]] | None]
+
+_PRIMITIVES = {
+    int(mujoco.mjtGeom.mjGEOM_PLANE),
+    int(mujoco.mjtGeom.mjGEOM_SPHERE),
+    int(mujoco.mjtGeom.mjGEOM_CAPSULE),
+    int(mujoco.mjtGeom.mjGEOM_ELLIPSOID),
+    int(mujoco.mjtGeom.mjGEOM_CYLINDER),
+}
+# A valid stand-in for a visual mesh's data, which physics discards (discardvisual) but compiles first.
+_TETRA = [0.0, 0.0, 0.0, 1e-3, 0.0, 0.0, 0.0, 1e-3, 0.0, 0.0, 0.0, 1e-3]
+
+
+def _plain(element: Any) -> bool:
+    """Whether an element's pose is a plain position and quaternion in its body (no frame, no alternative orientation)."""
+    return element.frame is None and element.alt.type == mujoco.mjtOrientation.mjORIENTATION_QUAT
+
+
+def take_visuals(spec: mujoco.MjSpec, opacity: Mapping[str, float]) -> tuple[list[Visual], Chain]:
+    """Each purely visual geom's shape and its USD opacity, and each body's pose in its parent; each visual mesh's data is then a stand-in, so physics (which discards them) compiles without processing it."""
     meshes = {mesh.name: mesh for mesh in spec.meshes}
-    merged: dict[
-        tuple[int, int, float], tuple[Any, list[tuple[NDArray[np.float64], NDArray[np.int64]]]]
-    ] = {}
-    gone: list[Any] = []
+    visuals: list[Visual] = []
+    shown_meshes: set[str] = set()
+    colliding_meshes: set[str] = set()
     for geom in spec.geoms:
         if geom.contype or geom.conaffinity:
+            colliding_meshes.add(geom.meshname)
             continue
-        alpha = opacity_of(geom.name, opacity)
-        triangles = _geom_triangles(geom, meshes)
-        if triangles is None:
-            geom.rgba = [*geom.rgba[:3], alpha]
+        name = geom.name or geom.meshname
+        if not _plain(geom):
+            raise ValueError(f"{name}: a visual geom needs a plain position and quaternion")
+        body, group, alpha = geom.parent.name, int(geom.group), opacity_of(geom.name, opacity)
+        kind = int(geom.type)
+        if kind == int(mujoco.mjtGeom.mjGEOM_BOX):
+            local, faces = _BOX_CORNERS * np.asarray(geom.size, float), _BOX_FACES
+        elif kind == int(mujoco.mjtGeom.mjGEOM_MESH) and geom.meshname in meshes:
+            mesh = meshes[geom.meshname]
+            shown_meshes.add(mesh.name)
+            vertices = np.asarray(mesh.uservert, float).reshape(-1, 3)
+            faces = np.asarray(mesh.userface, np.int64).reshape(-1, 3)
+            if mesh.file or not len(faces):
+                logger.warning(
+                    f"sim2: rays will not see {name}, a visual mesh with no triangles of its own"
+                )
+                continue
+            if len(vertices) < 4 or _area(vertices, faces) <= 1e-12:
+                continue
+            local = vertices * np.asarray(mesh.scale, float)
+        elif kind in _PRIMITIVES:
+            visuals.append(
+                Visual(
+                    body, group, alpha, kind=kind, size=tuple(geom.size),
+                    pos=tuple(geom.pos), quat=tuple(geom.quat),
+                )
+            )  # fmt: skip
             continue
-        body = geom.parent
-        merged.setdefault((body.id, int(geom.group), alpha), (body, []))[1].append(triangles)
-        gone.append(geom)
-    used = {geom.meshname for geom in gone}
-    for geom in gone:
-        spec.delete(geom)
-    kept = {geom.meshname for geom in spec.geoms}
-    for name in used - kept:
-        spec.delete(meshes[name])
-    for index, ((_, group, alpha), (body, pieces)) in enumerate(merged.items()):
-        vertices, faces, offset = [], [], 0
-        for local, triangles in pieces:
-            vertices.append(local)
-            faces.append(triangles + offset)
-            offset += len(local)
-        mesh = spec.add_mesh(name=f"{SEEN}{index}")
-        mesh.uservert = np.concatenate(vertices).ravel().tolist()
-        mesh.userface = np.concatenate(faces).ravel().tolist()
-        # A visual surface need not close, so it weighs as a shell.
-        mesh.inertia = mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL
-        body.add_geom(
-            name=f"{SEEN}{index}",
-            type=mujoco.mjtGeom.mjGEOM_MESH,
-            meshname=mesh.name,
-            contype=0,
-            conaffinity=0,
-            group=group,
-            rgba=[0.5, 0.5, 0.5, alpha],
+        else:
+            logger.warning(f"sim2: rays will not see {name}, a visual {mujoco.mjtGeom(kind).name}")
+            continue
+        rotation = np.zeros(9)
+        mujoco.mju_quat2Mat(rotation, np.asarray(geom.quat, float))
+        placed = local @ rotation.reshape(3, 3).T + np.asarray(geom.pos, float)
+        visuals.append(Visual(body, group, alpha, placed, faces))
+    for name in shown_meshes - colliding_meshes:
+        meshes[name].uservert, meshes[name].userface = _TETRA, []
+    chain: Chain = {}
+    for body in spec.bodies:
+        if body.parent is None or body.name == spec.worldbody.name:
+            continue
+        chain[body.name] = (
+            (body.parent.name, np.asarray(body.pos, float), np.asarray(body.quat, float))
+            if _plain(body)
+            else None
         )
+    return visuals, chain
 
 
-def set_opacity(model: mujoco.MjModel, opacity: Mapping[str, float]) -> None:
-    """Each geom's alpha its USD opacity, as rays read it; a merged visual (merge_visuals) has its own already."""
-    for geom in range(model.ngeom):
-        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom) or ""
-        if not name.startswith(SEEN):
-            model.geom_rgba[geom, 3] = opacity_of(name, opacity)
+def _area(vertices: NDArray[np.float64], faces: NDArray[np.int64]) -> float:
+    a, b, c = (vertices[faces[:, i]] for i in range(3))
+    return float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2)
 
 
-def _arrays(model: mujoco.MjModel) -> dict[str, NDArray[np.generic]]:
+def _in_kept_body(
+    body: str, kept: Mapping[str, int], chain: Chain
+) -> tuple[int, NDArray[np.float64], NDArray[np.float64]]:
+    """The kept body ``body`` was fused into (itself if kept), and ``body``'s pose in it."""
+    pos, quat = np.zeros(3), np.array([1.0, 0.0, 0.0, 0.0])
+    while body not in kept:
+        link = chain.get(body)
+        if link is None:
+            raise ValueError(f"{body}: a body fused away whose pose in its parent is not plain")
+        parent, offset, turn = link
+        moved = np.zeros(3)
+        mujoco.mju_rotVecQuat(moved, pos, turn)
+        composed = np.zeros(4)
+        mujoco.mju_mulQuat(composed, turn, quat)
+        pos, quat, body = moved + offset, composed, parent
+    return kept[body], pos, quat
+
+
+def _rbound(kind: int, size: NDArray[np.float64]) -> float:
+    """MuJoCo's bounding radius of a primitive about its center."""
+    if kind == int(mujoco.mjtGeom.mjGEOM_SPHERE):
+        return float(size[0])
+    if kind == int(mujoco.mjtGeom.mjGEOM_CAPSULE):
+        return float(size[0] + size[1])
+    if kind == int(mujoco.mjtGeom.mjGEOM_CYLINDER):
+        return float(np.hypot(size[0], size[1]))
+    if kind == int(mujoco.mjtGeom.mjGEOM_ELLIPSOID):
+        return float(np.max(size))
+    return 0.0
+
+
+def _arrays(
+    model: mujoco.MjModel,
+    opacity: Mapping[str, float],
+    visuals: Sequence[Visual],
+    chain: Chain,
+) -> dict[str, NDArray[np.generic]]:
     f64, i32 = "<f8", "<i4"
+    geom_names = [
+        mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g) or "" for g in range(model.ngeom)
+    ]
+    geoms: dict[str, list[Any]] = {
+        "geom_body": list(model.geom_bodyid),
+        "geom_type": list(model.geom_type),
+        "geom_group": list(model.geom_group),
+        "geom_alpha": [opacity_of(name, opacity) for name in geom_names],
+        "geom_size": list(model.geom_size),
+        "geom_rbound": list(model.geom_rbound),
+        "geom_pos": list(model.geom_pos),
+        "geom_quat": list(model.geom_quat),
+        "geom_mesh": list(model.geom_dataid),
+    }
+    vertex_blocks, face_blocks = [model.mesh_vert.astype(np.float64)], [model.mesh_face]
+    mesh_vertadr, mesh_vertnum = list(model.mesh_vertadr), list(model.mesh_vertnum)
+    mesh_faceadr, mesh_facenum = list(model.mesh_faceadr), list(model.mesh_facenum)
+    vertex_count, face_count = len(model.mesh_vert), len(model.mesh_face)
+    body_geomnum = model.body_geomnum.astype(i32).copy()
+
+    def add_geom(
+        body: int,
+        kind: int,
+        group: int,
+        alpha: float,
+        size: Any,
+        rbound: float,
+        pos: Any,
+        quat: Any,
+        mesh: int,
+    ) -> None:
+        for key, value in zip(
+            geoms, (body, kind, group, alpha, size, rbound, pos, quat, mesh), strict=True
+        ):
+            geoms[key].append(value)
+        body_geomnum[body] += 1
+
+    kept = {
+        mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, b) or "": b for b in range(model.nbody)
+    }
+    kept[mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, 0) or "world"] = 0
+    merged: dict[tuple[int, int, float], list[NDArray[np.float64]]] = {}
+    merged_faces: dict[tuple[int, int, float], list[NDArray[np.int64]]] = {}
+    for visual in visuals:
+        body, pos, quat = _in_kept_body(visual.body, kept, chain)
+        rotation = np.zeros(9)
+        mujoco.mju_quat2Mat(rotation, quat)
+        rotation = rotation.reshape(3, 3)
+        if visual.vertices is None:
+            geom_pos, geom_quat = np.zeros(3), np.zeros(4)
+            mujoco.mju_rotVecQuat(geom_pos, np.asarray(visual.pos, float), quat)
+            mujoco.mju_mulQuat(geom_quat, quat, np.asarray(visual.quat, float))
+            size = np.asarray(visual.size, float)
+            add_geom(
+                body,
+                visual.kind,
+                visual.group,
+                visual.alpha,
+                size,
+                _rbound(visual.kind, size),
+                geom_pos + pos,
+                geom_quat,
+                -1,
+            )
+            continue
+        key = (body, visual.group, visual.alpha)
+        merged.setdefault(key, []).append(visual.vertices @ rotation.T + pos)
+        merged_faces.setdefault(key, []).append(visual.faces)
+    # Each kept body's visuals as one mesh per geom group and opacity, so a model of many small parts casts as few.
+    for (body, group, alpha), pieces in merged.items():
+        offset, faces = 0, []
+        for vertices, triangles in zip(pieces, merged_faces[(body, group, alpha)], strict=True):
+            faces.append(triangles + offset)
+            offset += len(vertices)
+        vertices = np.concatenate(pieces)
+        mesh = len(mesh_vertadr)
+        mesh_vertadr.append(vertex_count)
+        mesh_vertnum.append(len(vertices))
+        mesh_faceadr.append(face_count)
+        mesh_facenum.append(sum(len(f) for f in faces))
+        vertex_count += len(vertices)
+        face_count += mesh_facenum[-1]
+        vertex_blocks.append(vertices)
+        face_blocks.append(np.concatenate(faces))
+        rbound = float(np.linalg.norm(vertices, axis=1).max())
+        add_geom(
+            body,
+            int(mujoco.mjtGeom.mjGEOM_MESH),
+            group,
+            alpha,
+            np.zeros(3),
+            rbound,
+            np.zeros(3),
+            np.array([1.0, 0.0, 0.0, 0.0]),
+            mesh,
+        )
     return {
         "gravity": model.opt.gravity.astype(f64),
         "qpos0": model.qpos0.astype(f64),
@@ -190,7 +347,7 @@ def _arrays(model: mujoco.MjModel) -> dict[str, NDArray[np.generic]]:
         "body_jntadr": model.body_jntadr.astype(i32),
         "body_jntnum": model.body_jntnum.astype(i32),
         "body_weld": model.body_weldid.astype(i32),
-        "body_geomnum": model.body_geomnum.astype(i32),
+        "body_geomnum": body_geomnum,
         "jnt_type": model.jnt_type.astype(i32),
         "jnt_qposadr": model.jnt_qposadr.astype(i32),
         "jnt_pos": model.jnt_pos.astype(f64),
@@ -198,26 +355,32 @@ def _arrays(model: mujoco.MjModel) -> dict[str, NDArray[np.generic]]:
         "site_body": model.site_bodyid.astype(i32),
         "site_pos": model.site_pos.astype(f64),
         "site_quat": model.site_quat.astype(f64),
-        "geom_body": model.geom_bodyid.astype(i32),
-        "geom_type": model.geom_type.astype(i32),
-        "geom_group": model.geom_group.astype(i32),
-        "geom_alpha": model.geom_rgba[:, 3].astype("<f4"),
-        "geom_size": model.geom_size.astype(f64),
-        "geom_rbound": model.geom_rbound.astype(f64),
-        "geom_pos": model.geom_pos.astype(f64),
-        "geom_quat": model.geom_quat.astype(f64),
-        "geom_mesh": model.geom_dataid.astype(i32),
-        "mesh_vertadr": model.mesh_vertadr.astype(i32),
-        "mesh_vertnum": model.mesh_vertnum.astype(i32),
-        "mesh_faceadr": model.mesh_faceadr.astype(i32),
-        "mesh_facenum": model.mesh_facenum.astype(i32),
-        "mesh_vert": model.mesh_vert.astype("<f4"),
-        "mesh_face": model.mesh_face.astype(i32),
+        "geom_body": np.array(geoms["geom_body"], i32),
+        "geom_type": np.array(geoms["geom_type"], i32),
+        "geom_group": np.array(geoms["geom_group"], i32),
+        "geom_alpha": np.array(geoms["geom_alpha"], "<f4"),
+        "geom_size": np.array(geoms["geom_size"], f64).reshape(-1, 3),
+        "geom_rbound": np.array(geoms["geom_rbound"], f64),
+        "geom_pos": np.array(geoms["geom_pos"], f64).reshape(-1, 3),
+        "geom_quat": np.array(geoms["geom_quat"], f64).reshape(-1, 4),
+        "geom_mesh": np.array(geoms["geom_mesh"], i32),
+        "mesh_vertadr": np.array(mesh_vertadr, i32),
+        "mesh_vertnum": np.array(mesh_vertnum, i32),
+        "mesh_faceadr": np.array(mesh_faceadr, i32),
+        "mesh_facenum": np.array(mesh_facenum, i32),
+        "mesh_vert": np.concatenate(vertex_blocks).astype("<f4").reshape(-1, 3),
+        "mesh_face": np.concatenate(face_blocks).astype(i32).reshape(-1, 3),
     }
 
 
-def write_world_shapes(model: mujoco.MjModel, path: Path) -> None:
-    """Write ``model``'s shapes to ``path`` so a reader sees all of it or none."""
+def write_world_shapes(
+    model: mujoco.MjModel,
+    path: Path,
+    opacity: Mapping[str, float] = {},
+    visuals: Sequence[Visual] = (),
+    chain: Chain | None = None,
+) -> None:
+    """Write ``model``'s shapes, each geom's alpha its USD ``opacity``, with the ``visuals`` physics has none of (take_visuals) on the bodies they were fused into, to ``path`` so a reader sees all of it or none."""
     named = {
         "body": (mujoco.mjtObj.mjOBJ_BODY, model.nbody),
         "joint": (mujoco.mjtObj.mjOBJ_JOINT, model.njnt),
@@ -229,7 +392,7 @@ def write_world_shapes(model: mujoco.MjModel, path: Path) -> None:
     }
     layout: dict[str, dict[str, object]] = {}
     offset, blobs = 0, []
-    for name, array in _arrays(model).items():
+    for name, array in _arrays(model, opacity, visuals, chain or {}).items():
         contiguous = np.ascontiguousarray(array)
         layout[name] = {
             "dtype": _DTYPES[contiguous.dtype],
@@ -249,3 +412,19 @@ def write_world_shapes(model: mujoco.MjModel, path: Path) -> None:
         for blob in blobs:
             partial.write(blob)
     Path(partial.name).replace(path)
+
+
+def read_world_shapes(path: Path) -> tuple[dict[str, list[str]], dict[str, NDArray[np.generic]]]:
+    """A shapes file's names (body, joint, site) and arrays, as write_world_shapes wrote them."""
+    data = path.read_bytes()
+    (length,) = struct.unpack("<Q", data[:8])
+    header = json.loads(data[8 : 8 + length])
+    blob = data[8 + length :]
+    dtypes = {name: dtype for dtype, name in _DTYPES.items()}
+    arrays = {}
+    for name, spec in header["arrays"].items():
+        count = int(np.prod(spec["shape"]))
+        arrays[name] = np.frombuffer(blob, dtypes[spec["dtype"]], count, spec["offset"]).reshape(
+            spec["shape"]
+        )
+    return header["names"], arrays

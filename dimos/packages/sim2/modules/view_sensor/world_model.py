@@ -15,6 +15,7 @@
 """The physics world's MjModel (what collides; no materials, textures or purely visual geoms) and the shapes rays cast against (world_shapes), the scene's static bodies fused into the world body, both kept on disk keyed by everything they are built from."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import tempfile
@@ -30,8 +31,9 @@ from dimos.packages.sim2.modules.view_sensor import (
 )
 from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES, compile_world
 from dimos.packages.sim2.modules.view_sensor.world_shapes import (
-    merge_visuals,
-    set_opacity,
+    Chain,
+    Visual,
+    take_visuals,
     usd_opacity,
     write_world_shapes,
 )
@@ -54,8 +56,8 @@ def world_model(
     """The compiled world (only what collides), from the cache when nothing it is built from changed, else built and cached in place of the last one of this scene and robots; with the shapes file rays cast against (write_world_shapes), and whether that file is a world's not cached, for this run alone, which its user removes."""
     keyed = _cache_key(scene, simulated, fuse_static) if cache else None
     if keyed is None:
-        model, seen = _build(scene, simulated, fuse_static)
-        return model, _temporary_shapes(seen), True
+        built = _build(scene, simulated, fuse_static)
+        return built.model, _temporary_shapes(built), True
     slot, key = keyed
     path = CACHE / f"{slot}-{key}.mjb"
     # Keyed by its writer too, so changing what rays see rebuilds it.
@@ -64,9 +66,10 @@ def world_model(
     if path.exists() and shapes.exists():
         model = mujoco.MjModel.from_binary_path(str(path))
     else:
-        model, seen = _build(scene, simulated, fuse_static)
+        built = _build(scene, simulated, fuse_static)
+        model = built.model
         _save(model, path)
-        write_world_shapes(seen, shapes)
+        built.write_shapes(shapes)
         logger.info(f"sim2: cached the compiled world at {path}")
     # A world of the same scene and robots built from anything older is never read again.
     for stale in [*CACHE.glob(f"{slot}-*.mjb"), *CACHE.glob(f"{slot}-*.shapes")]:
@@ -75,11 +78,11 @@ def world_model(
     return model, shapes, False
 
 
-def _temporary_shapes(seen: mujoco.MjModel) -> Path:
+def _temporary_shapes(built: "Built") -> Path:
     """What rays see of a world not cached, in a file of its own; its user removes it."""
     with tempfile.NamedTemporaryFile(prefix="sim2-world-", suffix=".shapes", delete=False) as file:
         path = Path(file.name)
-    write_world_shapes(seen, path)
+    built.write_shapes(path)
     return path
 
 
@@ -94,32 +97,19 @@ def scene_shapes(usd: "UsdModel", simulated: Sequence[SimulatedRobot]) -> tuple[
     return shapes, temporary
 
 
-def drop_degenerate_meshes(spec: mujoco.MjSpec) -> None:
-    """Drop each purely visual mesh MuJoCo refuses to compile (under 4 vertices, or no area); a colliding one is an error naming it."""
-    flat = []
-    for mesh in spec.meshes:
+def _colliding_meshes_have_volume(spec: mujoco.MjSpec) -> None:
+    """A colliding mesh under 4 vertices or with no area is an error naming it (MuJoCo would refuse it less plainly)."""
+    meshes = {mesh.name: mesh for mesh in spec.meshes}
+    for geom in spec.geoms:
+        mesh = meshes.get(geom.meshname)
+        if mesh is None or not (geom.contype or geom.conaffinity) or mesh.file:
+            continue
         vertices = np.asarray(mesh.uservert, float).reshape(-1, 3)
         faces = np.asarray(mesh.userface, int).reshape(-1, 3)
-        if len(vertices) >= 4 and (len(faces) == 0 or _area(vertices, faces) > 1e-12):
-            continue
-        flat.append(mesh.name)
-    if not flat:
-        return
-    gone = set(flat)
-    for geom in list(spec.geoms):
-        if geom.meshname not in gone:
-            continue
-        if geom.contype or geom.conaffinity:
+        if len(vertices) < 4 or (len(faces) and _area(vertices, faces) <= 1e-12):
             raise ValueError(
                 f"{geom.name or geom.meshname}: a colliding mesh with no volume to collide with"
             )
-        spec.delete(geom)
-    for mesh in list(spec.meshes):
-        if mesh.name in gone:
-            spec.delete(mesh)
-    logger.info(
-        f"sim2: dropped {len(flat)} visual meshes MuJoCo cannot compile (under 4 vertices or no area)"
-    )
 
 
 def _area(vertices: "np.ndarray", faces: "np.ndarray") -> float:
@@ -127,45 +117,33 @@ def _area(vertices: "np.ndarray", faces: "np.ndarray") -> float:
     return float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2)
 
 
-def drop_looks(spec: mujoco.MjSpec) -> None:
-    """Drop every material and texture MuJoCo's USD reader made: neither physics nor rays read them (rays read opacity from the USD, world_shapes.usd_opacity)."""
-    for geom in spec.geoms:
-        geom.material = ""
-    for element in [*spec.materials, *spec.textures]:
-        spec.delete(element)
+@dataclass
+class Built:
+    """A world as built from one read of its scene: the physics model (only what collides) and what rays see besides (world_shapes.take_visuals), each geom's opacity from the USD."""
+
+    model: mujoco.MjModel
+    visuals: list[Visual]
+    chain: Chain
+    opacity: dict[str, float]
+
+    def write_shapes(self, path: Path) -> None:
+        write_world_shapes(self.model, path, self.opacity, self.visuals, self.chain)
 
 
-def drop_visuals(spec: mujoco.MjSpec) -> None:
-    """Drop every geom that touches nothing, and the meshes only they used: physics never reads them."""
-    visual = [geom for geom in spec.geoms if not geom.contype and not geom.conaffinity]
-    used = {geom.meshname for geom in visual if geom.meshname}
-    for geom in visual:
-        spec.delete(geom)
-    kept = {geom.meshname for geom in spec.geoms}
-    for mesh in [mesh for mesh in spec.meshes if mesh.name in used - kept]:
-        spec.delete(mesh)
-
-
-def _build(
-    scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool
-) -> tuple[mujoco.MjModel, mujoco.MjModel]:
-    """From one read of the scene: the physics world (only what collides), and what rays see (the same bodies with every visual too, merged per body, each geom's alpha its USD opacity)."""
+def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) -> Built:
     spec = compile_world(scene, simulated)
-    drop_looks(spec)
-    drop_degenerate_meshes(spec)
+    _colliding_meshes_have_volume(spec)
     opacity = usd_opacity(Path(scene))
-    merge_visuals(spec, opacity)
+    visuals, chain = take_visuals(spec, opacity)
+    # Compiling drops every geom touching nothing, every material and texture and the meshes only they used, all at once (one spec.delete each would copy the model each time).
+    spec.compiler.discardvisual = True
     if fuse_static:
-        seen = fuse_static_bodies(spec, [robot.robot_id for robot in simulated])
-    else:
-        seen = spec.compile()
-    set_opacity(seen, opacity)
-    drop_visuals(spec)
-    return spec.compile(), seen
+        fuse_static_bodies(spec, [robot.robot_id for robot in simulated])
+    return Built(spec.compile(), visuals, chain, opacity)
 
 
-def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> mujoco.MjModel:
-    """Fuse every jointless body into its parent (MuJoCo's fusestatic), except each robot's bodies with the hardware mounted under them (whose frames its sensors read) and the bodies they hang off, which the world reports by name; returns the fused spec compiled (with a sensor marking each kept body)."""
+def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> None:
+    """Fuse every jointless body into its parent (MuJoCo's fusestatic), except each robot's bodies with the hardware mounted under them (whose frames its sensors read) and the bodies they hang off, which the world reports by name."""
     prefixes = tuple(f"{robot_id}/" for robot_id in robot_ids)
     world = spec.worldbody.name
     kept: set[str] = set()
@@ -189,11 +167,10 @@ def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> mujoco.
     ]
     spec.compiler.fusestatic = True
     # Compiling fuses the spec itself, so the marks can go and it compiles again unmarked.
-    fused = spec.compile()
+    spec.compile()
     spec.compiler.fusestatic = False
     for mark in marks:
         spec.delete(mark)
-    return fused
 
 
 def _cache_key(

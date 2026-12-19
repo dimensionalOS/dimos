@@ -20,14 +20,17 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.packages.sim2.modules.view_sensor.world_shapes import SEEN, write_world_shapes
+from dimos.packages.sim2.modules.view_sensor.world_shapes import (
+    read_world_shapes,
+    write_world_shapes,
+)
 
 _SCENE = """
 <mujoco>
   <worldbody>
     <geom name="floor" type="plane" size="5 5 0.1"/>
-    <body name="crate" pos="1 0 0.5"><freejoint/><geom type="box" size="0.2 0.2 0.2" rgba="1 0 0 0.5"/></body>
-    <body name="ghost" pos="2 0 0.5"><geom type="sphere" size="0.1" rgba="1 1 1 0"/></body>
+    <body name="crate" pos="1 0 0.5"><freejoint/><geom name="crate/box" type="box" size="0.2 0.2 0.2"/></body>
+    <body name="ghost" pos="2 0 0.5"><geom name="ghost" type="sphere" size="0.1"/></body>
   </worldbody>
 </mujoco>
 """
@@ -46,11 +49,12 @@ def _array(header: dict, blob: bytes, name: str) -> np.ndarray:
     return np.frombuffer(blob, dtype, count, spec["offset"]).reshape(spec["shape"])
 
 
-def test_shapes_hold_each_geoms_alpha(tmp_path: Path) -> None:
+def test_shapes_hold_each_geoms_alpha_from_the_opacity_given_by_prim(tmp_path: Path) -> None:
     model = mujoco.MjModel.from_xml_string(_SCENE)
-    write_world_shapes(model, tmp_path / "world.shapes")
+    write_world_shapes(model, tmp_path / "world.shapes", {"ghost": 0.0, "crate": 0.5})
     header, blob = _read(tmp_path / "world.shapes")
     assert header["names"]["body"] == ["world", "crate", "ghost"]
+    # MuJoCo's own rgba is never read: a geom's alpha is its prim's (or its nearest ancestor's) opacity.
     assert _array(header, blob, "geom_alpha").tolist() == [1.0, 0.5, 0.0]
     assert np.array_equal(_array(header, blob, "geom_size"), model.geom_size)
 
@@ -140,20 +144,24 @@ def test_visuals_merge_per_body_and_opacity_and_rays_read_the_usds_opacity(
     parts = "".join(_PART.format(index=index, y=-0.45 + 0.1 * index) for index in range(_PARTS))
     scene = tmp_path / "car.usda"
     scene.write_text(_CAR.format(parts=parts))
-    physics, seen = world_models._build(scene, [], fuse_static=True)
+    built = world_models._build(scene, [], fuse_static=True)
+    physics = built.model
 
     names = [physics.geom(geom).name for geom in range(physics.ngeom)]
     assert physics.nmat == physics.ntex == 0
     assert sorted(names) == ["/scene/car/hull", "/scene/wall"]
-    alpha = {seen.geom(geom).name: float(seen.geom_rgba[geom, 3]) for geom in range(seen.ngeom)}
-    merged = {name: value for name, value in alpha.items() if name.startswith(SEEN)}
-    # The parts as one mesh, the glass as another.
-    assert sorted(merged.values()) == [0.0, 1.0]
-    assert alpha["/scene/car/hull"] == 0.0 and alpha["/scene/wall"] == 0.5
+    built.write_shapes(tmp_path / "car.shapes")
+    _, arrays = read_world_shapes(tmp_path / "car.shapes")
+    meshes = arrays["geom_type"] == int(mujoco.mjtGeom.mjGEOM_MESH)
+    # The hull and the wall, then the parts as one mesh and the glass as another, on the car's body.
+    assert sorted(arrays["geom_alpha"][~meshes].tolist()) == [0.0, 0.5]
+    assert sorted(arrays["geom_alpha"][meshes].tolist()) == [0.0, 1.0]
+    car = physics.body("car").id
+    assert set(arrays["geom_body"][meshes].tolist()) == {car}
 
-    data = mujoco.MjData(seen)
-    mujoco.mj_kinematics(seen, data)
-    rays = RayScene(seen, data, (0, 3))
+    data = mujoco.MjData(physics)
+    mujoco.mj_kinematics(physics, data)
+    rays = RayScene.from_shapes(tmp_path / "car.shapes", data, (0, 3))
     toward = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
     distance, _ = rays.cast(np.array([0.0, 0.0, 0.5]), toward, 20.0)
     # Through the glass at x 1.95-2.05 and the hull, onto the parts' near faces at x 2.35; and onto the half-transparent wall's near face at y 2.5.

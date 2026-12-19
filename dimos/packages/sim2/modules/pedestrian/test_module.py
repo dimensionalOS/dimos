@@ -36,6 +36,7 @@ from dimos.packages.sim2.modules.pedestrian.module import (
     PedestrianSimConfig,
 )
 from dimos.packages.sim2.modules.view_sensor.ray_scene import RayScene
+from dimos.packages.sim2.modules.view_sensor.world_shapes import read_world_shapes
 from dimos.packages.sim2.protocols.sim import SimulatedRobot, compose_usds
 from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSimConfig
@@ -201,18 +202,14 @@ def test_a_route_it_does_not_loop_turns_its_corners_and_ends_at_its_last_waypoin
 
 def test_a_lidar_s_rays_and_a_camera_s_view_see_it() -> None:
     """Rays cast as a sim lidar casts them (geom groups 0 and 3) at what rays see of the world (its shapes touch nothing, so physics has none of them) hit it head to feet where it stands, and its shapes are in the groups a camera draws."""
-    from dimos.packages.sim2.modules.view_sensor import world_model as world_models
-
     backend = _world()
-    robots = [SimulatedRobot(_SPOT, PedestrianSimConfig().usd, free=False)]
-    _, model = world_models._build(backend._scene_layer, robots, fuse_static=True)
-    data = mujoco.MjData(model)
+    model, data = backend.model, backend.data
     # Walked 2 m along its mount's x.
     data.joint(f"{_SPOT}/x").qpos[0] = 2.0
     mujoco.mj_forward(model, data)
     body = data.body(f"{_SPOT}/body")
     x, y, _ = body.xpos
-    scene = RayScene(model, data, (0, 3))
+    scene = RayScene.from_shapes(backend.shapes, data, (0, 3))
     # From just above the room's pedestal-top lidar spot, at its legs, torso and head.
     origin = np.array([0.0, 0.0, 0.6])
     heights = (0.3, 0.9, 1.2, 1.64)
@@ -225,10 +222,12 @@ def test_a_lidar_s_rays_and_a_camera_s_view_see_it() -> None:
     assert np.all(distance > 0)
     assert np.all(expected - distance < 0.25) and np.all(distance < expected)
 
-    # Its shapes are in a group a camera draws (MuJoCo shows 0-2), and opaque.
-    shapes = [g for g in range(model.ngeom) if model.geom_bodyid[g] == body.id]
-    assert len(shapes) == 4
-    assert all(model.geom_group[g] <= 2 and model.geom_rgba[g, 3] > 0 for g in shapes)
+    # Its shapes touch nothing, so physics has none; rays see them, in a group a camera draws (MuJoCo shows 0-2), and opaque: its capsules and sphere, and its box as a mesh.
+    assert not [g for g in range(model.ngeom) if model.geom_bodyid[g] == body.id]
+    _, shapes = read_world_shapes(backend.shapes)
+    its = shapes["geom_body"] == body.id
+    assert np.count_nonzero(its) == 4
+    assert np.all(shapes["geom_group"][its] <= 2) and np.all(shapes["geom_alpha"][its] > 0)
 
 
 def test_its_usd_is_a_skeleton_and_drives_its_servos() -> None:
