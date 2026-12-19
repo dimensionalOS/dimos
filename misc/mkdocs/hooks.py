@@ -206,7 +206,9 @@ def _readme_as_home() -> str:
     )
     # Raw html links into the docs tree, which mkdocs leaves alone.
     text = re.sub(
-        rf'(href="){_DOCS}([^"]+\.md)"', lambda m: f'{m.group(1)}{_page_url(m.group(2))}"', text
+        rf'(href="){_DOCS}([^"]+\.md)"',
+        lambda match: f'{match.group(1)}{_page_url(match.group(2))}"',
+        text,
     )
 
     # docs/development/testing.md -> development/testing.md, since the site root is docs/.

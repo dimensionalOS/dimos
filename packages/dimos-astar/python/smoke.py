@@ -34,5 +34,5 @@ if __name__ == "__main__":
     path = min_cost_astar_ext.min_cost_astar_cpp(grid, 2, 2, 2, 18)
     print(f"{len(path)} cells from {path[0]} to {path[-1]}")
     assert (path[0], path[-1]) == ((2, 2), (2, 18))
-    assert all(grid[y, x] == 0 for x, y in path)
-    assert max(x for x, _ in path) >= 15
+    assert all(grid[cell_y, cell_x] == 0 for cell_x, cell_y in path)
+    assert max(cell_x for cell_x, _ in path) >= 15

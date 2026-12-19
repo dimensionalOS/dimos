@@ -42,12 +42,13 @@ from dimos.robot.raw_robot_bridge import RawRobotBridge
 )
 def test_one_bridge_wires_to_whatever_the_robot_provides(robot: str, connected: set[str]) -> None:
     provided = {
-        (s.name, s.type, s.direction)
+        (stream.name, stream.type, stream.direction)
         for atom in autoconnect(get_by_name(robot)).solidify().blueprints
-        for s in atom.streams
+        for stream in atom.streams
     }
     bridge = {
-        (s.name, s.type, s.direction) for s in RawRobotBridge.blueprint().blueprints[0].streams
+        (stream.name, stream.type, stream.direction)
+        for stream in RawRobotBridge.blueprint().blueprints[0].streams
     }
     opposite = {"in": "out", "out": "in"}
     wired = {

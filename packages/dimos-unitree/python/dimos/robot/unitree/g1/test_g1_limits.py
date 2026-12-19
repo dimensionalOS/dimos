@@ -40,7 +40,9 @@ def test_the_in_repo_g1_drives_every_joint_that_moves() -> None:
 
 
 def test_the_in_repo_g1_gets_its_bounds_from_its_model() -> None:
-    g1 = RobotModel.from_file(G1_URDF).with_renamed_joints({f"{j}_joint": j for j in G1_LEG})
+    g1 = RobotModel.from_file(G1_URDF).with_renamed_joints(
+        {f"{joint}_joint": joint for joint in G1_LEG}
+    )
     table = limits(
         ConnectionConfig(
             source="g1",

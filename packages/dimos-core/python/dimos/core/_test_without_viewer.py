@@ -48,8 +48,8 @@ class Talker(Module):
     point: Out[PointStamped]
 
     @rpc
-    def say(self, x: float) -> None:
-        self.point.publish(PointStamped(x, 0.0, 0.0))
+    def say(self, position_x: float) -> None:
+        self.point.publish(PointStamped(position_x, 0.0, 0.0))
 
 
 class Listener(Module):

@@ -90,8 +90,8 @@ def test_from_pointcloud() -> None:
     file_path = (
         get_data("245395d0c3e200fcfcea8de5de217f64/lcm_msgs") / "sensor_msgs/PointCloud2.pickle"
     )
-    with open(file_path, "rb") as f:
-        lcm_msg = pickle.loads(f.read())
+    with open(file_path, "rb") as pickle_file:
+        lcm_msg = pickle.loads(pickle_file.read())
 
     pointcloud = PointCloud2.lcm_decode(lcm_msg)
 

@@ -33,9 +33,11 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 def post_on_a_floor() -> PointCloud2:
     """4 m of floor with a post in the middle, 1 m high and 0.2 m in radius."""
     axis = np.arange(-2.0, 2.0, 0.05)
-    x, y = np.meshgrid(axis, axis)
-    z = np.where(np.hypot(x, y) < 0.2, 1.0, 0.0)
-    return PointCloud2.from_numpy(np.stack([x, y, z], axis=-1).reshape(-1, 3), frame_id="map")
+    cell_x, cell_y = np.meshgrid(axis, axis)
+    height = np.where(np.hypot(cell_x, cell_y) < 0.2, 1.0, 0.0)
+    return PointCloud2.from_numpy(
+        np.stack([cell_x, cell_y, height], axis=-1).reshape(-1, 3), frame_id="map"
+    )
 
 
 if __name__ == "__main__":

@@ -141,7 +141,9 @@ def test_person_ros_confidence() -> None:
     detections = detector.process_image(image)
 
     # Find a Detection2DPerson (should have at least one person in cafe.jpg)
-    person_detections = [d for d in detections.detections if isinstance(d, Detection2DPerson)]
+    person_detections = [
+        detection for detection in detections.detections if isinstance(detection, Detection2DPerson)
+    ]
     assert len(person_detections) > 0, "No person detections found in cafe.jpg"
 
     # Test each person detection

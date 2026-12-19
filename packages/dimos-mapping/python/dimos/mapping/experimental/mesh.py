@@ -408,8 +408,10 @@ class MeshColours:
             self._range = (float(lo), float(hi))
             keys = list(self._heights)
         return out + [
-            RerunEntry(mesh_chunk_path(k), self._colours(self._heights[k]), self.static)
-            for k in keys
+            RerunEntry(
+                mesh_chunk_path(chunk_key), self._colours(self._heights[chunk_key]), self.static
+            )
+            for chunk_key in keys
         ]
 
     def _colours(self, z: np.ndarray) -> Any:

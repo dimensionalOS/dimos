@@ -122,11 +122,11 @@ def _get_base_class_names(node: ast.ClassDef) -> list[str]:
             names.append(base.attr)
         elif isinstance(base, ast.Subscript):
             # Handle Generic[T] style: class Module(ModuleBase[ConfigT])
-            v = base.value
-            if isinstance(v, ast.Name):
-                names.append(v.id)
-            elif isinstance(v, ast.Attribute):
-                names.append(v.attr)
+            value = base.value
+            if isinstance(value, ast.Name):
+                names.append(value.id)
+            elif isinstance(value, ast.Attribute):
+                names.append(value.attr)
     return names
 
 
@@ -153,7 +153,7 @@ def _build_module_class_set(paths: list[Path]) -> set[str]:
     while changed:
         changed = False
         for name, bases in all_classes:
-            if name not in known and any(b in known for b in bases):
+            if name not in known and any(base_class in known for base_class in bases):
                 known.add(name)
                 changed = True
 
@@ -417,7 +417,7 @@ def _find_blueprints_in_file(
         elif isinstance(node, ast.ClassDef) and module_classes:
             if node.name.startswith("_") or node.name in _EXCLUDED_MODULE_NAMES:
                 continue
-            if any(b in module_classes for b in _get_base_class_names(node)):
+            if any(base_class in module_classes for base_class in _get_base_class_names(node)):
                 module_vars.append(node.name)
 
     return blueprint_vars, module_vars
