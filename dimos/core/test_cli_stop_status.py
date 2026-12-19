@@ -17,7 +17,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import signal
 import subprocess
+import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -26,10 +28,16 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.core import log_viewer, run_registry
+from dimos.core.domain_id import default_domain_id
+from dimos.core.global_config import global_config
 from dimos.core.run_registry import RunEntry
+from dimos.utils.testing.domain_process import run_in_workspace
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
 
 _OLDER_RUN_ID = "20261112-100000-aaaa-test"
@@ -162,6 +170,18 @@ class TestLogCLI:
         assert result.exit_code == 0
         assert "from older" in result.output
 
+    @pytest.mark.parametrize("domain", ["lab", ""], ids=["named", "empty"])
+    def test_log_finds_stopped_run_when_only_another_domain_is_live(
+        self, domain: str, log_dir: Path
+    ) -> None:
+        _entry(_NEWER_RUN_ID, os.getpid(), domain_id="other", log_dir=str(log_dir / _NEWER_RUN_ID))
+
+        result = CliRunner().invoke(main, ["--domain-id", domain, "log"])
+
+        assert result.exit_code == 0
+        assert "from older" in result.output
+        assert "from newer" not in result.output
+
     def test_log_prefers_running_instance(self, sleeper, log_dir: Path):
         _entry(_OLDER_RUN_ID, sleeper().pid, log_dir=str(log_dir / _OLDER_RUN_ID))
 
@@ -177,6 +197,27 @@ class TestLogCLI:
 
 class TestStopCLI:
     """Tests for `dimos stop` command."""
+
+    def test_grouped_domain_stops_only_the_requested_run(
+        self,
+        sleeper: Callable[[], subprocess.Popen[bytes]],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "state" / "dimos" / "runs")
+        selected, sibling = sleeper(), sleeper()
+        _entry("alpha-run", selected.pid, domain_id="alpha")
+        _entry("default-run", sibling.pid, domain_id=default_domain_id(tmp_path))
+
+        result = run_in_workspace(
+            [sys.executable, "-m", "dimos.cli.dimos", "stop", "--force"],
+            cwd=tmp_path,
+            env={"G__DOMAIN_ID": "alpha"},
+        )
+
+        assert result.returncode == 0, result.stdout
+        assert selected.wait(timeout=5) == -signal.SIGKILL
+        assert sibling.poll() is None
 
     def test_stop_no_instances(self):
         result = CliRunner().invoke(main, ["stop"])
@@ -222,3 +263,88 @@ class TestStopCLI:
                 break
             time.sleep(0.1)
         assert proc.poll() is not None, "Process should be dead after SIGTERM"
+
+
+class TestRestartCLI:
+    """Tests for `dimos restart` command."""
+
+    def test_hosted_restart_does_not_export_the_old_run_domain(
+        self,
+        sleeper: Callable[[], subprocess.Popen[bytes]],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(os, "environ", {})
+        global_config.model_fields_set.discard("domain_id")
+        proc = sleeper()
+        _entry(
+            _OLDER_RUN_ID,
+            proc.pid,
+            cwd=str(tmp_path),
+            domain_id=_OLDER_RUN_ID,
+            original_argv=["dimos", "run", "test"],
+        )
+        execute = mocker.patch.object(os, "execv")
+
+        result = CliRunner().invoke(main, ["restart"])
+
+        assert result.exit_code == 0, result.output
+        assert proc.wait(timeout=10) == -signal.SIGTERM
+        assert execute.call_args.args[1][-2:] == ["run", "test"]
+        assert "DIMOS_DOMAIN_ID" not in os.environ
+
+    def test_restart_missing_domain_leaves_sibling_running(
+        self, sleeper: Callable[[], subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proc = sleeper()
+        entry = _entry(
+            "sibling-run", proc.pid, domain_id="sibling", original_argv=["dimos", "run", "test"]
+        )
+        monkeypatch.setattr(os, "execv", lambda *_: pytest.fail("must not relaunch a sibling"))
+
+        result = CliRunner().invoke(main, ["--domain-id", "missing", "restart"])
+
+        assert result.exit_code == 1
+        assert "No running DimOS instance to restart in domain 'missing'" in result.output
+        assert "sibling-run" in result.output
+        assert proc.poll() is None
+        assert entry.registry_path.exists()
+
+    @pytest.mark.parametrize("console_script", [True, False], ids=["console-script", "module"])
+    def test_restart_runs_the_stored_arguments_on_this_python(
+        self, sleeper, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, console_script: bool
+    ):
+        proc = sleeper()
+        # Started from an install that has since been replaced by one in another folder.
+        stored = ["/opt/dimos/old/bin/dimos", "--replay", "run", "test", "--daemon"]
+        _entry("restart-test", proc.pid, original_argv=stored)
+        script = tmp_path / "bin" / "dimos"
+        script.parent.mkdir()
+        script.touch()
+        monkeypatch.setattr(sys, "argv", [str(script) if console_script else "entry.py", "restart"])
+        executed: list[tuple[str, list[str]]] = []
+        monkeypatch.setattr(os, "execv", lambda path, argv: executed.append((path, argv)))
+
+        result = CliRunner().invoke(main, ["restart"])
+
+        assert result.exit_code == 0
+        launcher = [str(script)] if console_script else ["-m", "dimos.cli.entry"]
+        command = [sys.executable, *launcher, *stored[1:]]
+        assert executed == [(sys.executable, command)]
+        assert proc.wait(timeout=10) is not None
+
+    def test_restart_without_stored_arguments_leaves_the_run_alone(
+        self, sleeper, monkeypatch: pytest.MonkeyPatch
+    ):
+        proc = sleeper()
+        entry = _entry("restart-no-argv", proc.pid)
+        monkeypatch.setattr(os, "execv", lambda path, argv: pytest.fail("must not relaunch"))
+
+        result = CliRunner().invoke(main, ["restart"])
+
+        assert result.exit_code == 1
+        assert "missing original command" in result.output
+        assert proc.poll() is None
+        assert entry.registry_path.exists()

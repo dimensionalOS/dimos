@@ -45,6 +45,22 @@ async function until(
   return connection.status.value;
 }
 
+test("a changed endpoint replaces both a live client and an unfinished handshake", async (context) => {
+  const system = dimos();
+  if (system === null) return context.skip("no .venv in the checkout");
+  const url = system.install.mcpUrl;
+  const connection = new DimosConnection({ url, connectTimeoutMs: 5_000, maxBackoffMs: 5_000, report: () => {} });
+  context.after(() => connection.close());
+  connection.start();
+  assert.equal((await until(connection, (status) => status.state === "up", 10_000)).state, "up");
+
+  connection.retryNow(new URL("/old", url));
+  assert.equal(connection.status.value.state, "connecting");
+  connection.retryNow(url);
+  const result = await connection.callTool("echo", { text: "new" }, { caller: null, timeoutMs: 10_000 });
+  assert.deepEqual(result.content, [{ type: "text", text: "new" }]);
+});
+
 test(
   "the link holds through a long call, recovers from a restart with calls in flight, and goes down when DimOS stops",
   { timeout: 300_000 },
@@ -77,10 +93,13 @@ test(
         { caller: null, timeoutMs: 120_000 },
       );
       const modules = join(String(system.env.XDG_STATE_HOME), "dimos", "modules", "dimos_agent");
-      assert.deepEqual(
-        deployed.content,
-        [{ type: "text", text: `sentinel created: running r1 from ${join(modules, "sentinel.py")}` }],
-        "the sentinel deploys",
+      assert.partialDeepStrictEqual(
+        deployed.structured,
+        {
+          message: `sentinel created: running r1 from ${join(modules, "sentinel.py")}`,
+          metadata: { op: "create", ok: true, state: "running", revision: 1, path: join(modules, "sentinel.py") },
+        },
+        "the sentinel deploys from its managed copy",
       );
 
       const quiet = transitions.length;

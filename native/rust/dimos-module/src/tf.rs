@@ -19,18 +19,19 @@
 //! a tolerance, not interpolated. [`Tf::publish`] sends transforms onto the same
 //! topic and feeds the local graph.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion, Vector3};
+use serde::Deserialize;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
-use tracing::warn;
+use tracing::{debug, warn};
 
-use crate::module::Route;
+use crate::module::{Builder, ModuleTrait, Route, TraitRuntime};
 use crate::time::now_secs;
 
 /// How many seconds of history each edge keeps.
@@ -38,6 +39,93 @@ pub(crate) const DEFAULT_TF_WINDOW_SECS: f64 = 10.0;
 
 const WARN_INTERVAL: Duration = Duration::from_secs(1);
 const STARTUP_GRACE: Duration = Duration::from_secs(10);
+
+/// The channel a declared tf handler receives on, shared with the route.
+type HandlerSlot = Arc<OnceLock<async_channel::Sender<Vec<Transform>>>>;
+
+/// A tf or hardware module's frames and edges, sent by the Python wrapper beside the topics.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct TfDecl {
+    /// Role -> frame id, local frames already under the module's namespace.
+    pub(crate) frames: BTreeMap<String, String>,
+    /// (parent frame id, child frame id) for every edge the module publishes.
+    pub(crate) edges: Vec<(String, String)>,
+    /// Edges its publishes silently leave out instead of refusing (a hardware module's moving joints its publish_dynamic_tf does not match).
+    #[serde(default)]
+    pub(crate) dropped_edges: Vec<(String, String)>,
+    /// The module opted out: its tf publishes any edge and looks up any frame.
+    pub(crate) skip_tf_checks: bool,
+}
+
+/// Python's `TfModule`: its launch's `tf` section declares the module's frames and edges; list it as `#[module(traits(dimos_module::tf::TF_MODULE))]`.
+pub const TF_MODULE: ModuleTrait = ModuleTrait {
+    name: "tf",
+    from_launch: tf_launch,
+};
+
+fn tf_launch(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let tf = launch
+        .get("tf")
+        .ok_or_else(|| invalid("a tf module's launch has no 'tf' section".to_string()))?;
+    let decl: TfDecl = serde_json::from_value(tf.clone())
+        .map_err(|e| invalid(format!("bad 'tf' section: {e}")))?;
+    Ok(Box::new(decl))
+}
+
+impl TraitRuntime for TfDecl {
+    fn prepare(&mut self, builder: &mut Builder) {
+        builder.tf_decl = Some(std::mem::take(self));
+    }
+}
+
+/// Frame ids by role, local and global together, like Python's `self.frame`: `frames["body"]`.
+#[derive(Clone, Debug, Default)]
+pub struct Frames(Arc<BTreeMap<String, String>>);
+
+impl Frames {
+    pub(crate) fn new(frames: BTreeMap<String, String>) -> Self {
+        Self(Arc::new(frames))
+    }
+
+    /// The frame id of `role`, or `None` when the module declared no such role.
+    pub fn get(&self, role: &str) -> Option<&str> {
+        self.0.get(role).map(String::as_str)
+    }
+}
+
+impl std::ops::Index<&str> for Frames {
+    type Output = str;
+
+    fn index(&self, role: &str) -> &str {
+        self.get(role).unwrap_or_else(|| {
+            panic!(
+                "no tf role {role:?}; declared: {:?}",
+                self.0.keys().collect::<Vec<_>>()
+            )
+        })
+    }
+}
+
+/// What a checked tf handle refuses: any edge outside `edges`, any lookup outside `frames`; it leaves out `dropped`.
+#[derive(Debug)]
+struct Checks {
+    edges: HashSet<(String, String)>,
+    dropped: HashSet<(String, String)>,
+    frames: HashSet<String>,
+}
+
+impl Checks {
+    fn from_decl(decl: &TfDecl) -> Option<Arc<Self>> {
+        (!decl.skip_tf_checks).then(|| {
+            Arc::new(Self {
+                edges: decl.edges.iter().cloned().collect(),
+                dropped: decl.dropped_edges.iter().cloned().collect(),
+                frames: decl.frames.values().cloned().collect(),
+            })
+        })
+    }
+}
 
 /// A rigid transform from `parent` to `child` at a point in time.
 ///
@@ -355,9 +443,35 @@ impl Graph {
 pub struct Tf {
     graph: Arc<Graph>,
     sender: mpsc::Sender<Vec<u8>>,
+    /// Set for a tf or hardware module that did not opt out with `skip_tf_checks`.
+    checks: Option<Arc<Checks>>,
+    /// Present only when the module declared a tf handler; the route feeds it.
+    updates: Option<async_channel::Receiver<Vec<Transform>>>,
+    // Weak, so the channel closes with the route and a handler loop can end.
+    handler: std::sync::Weak<OnceLock<async_channel::Sender<Vec<Transform>>>>,
 }
 
 impl Tf {
+    /// Start feeding [`Tf::recv`]. Idempotent, and independent of port order.
+    pub(crate) fn enable_handler(&mut self) {
+        if self.updates.is_some() {
+            return;
+        }
+        // Bounded and blocking like an `#[input]` port, so a slow handler pushes back to the publisher's QoS.
+        let Some(handler) = self.handler.upgrade() else {
+            return;
+        };
+        let (tx, rx) = async_channel::bounded(crate::module::INPUT_BUFFER_LEN);
+        if handler.set(tx).is_ok() {
+            self.updates = Some(rx);
+        }
+    }
+
+    /// The transforms from the next `tf` message; only a handler port gets them.
+    pub async fn recv(&self) -> Option<Vec<Transform>> {
+        self.updates.as_ref()?.recv().await.ok()
+    }
+
     /// Start a lookup of the transform from `parent` to `child`.
     ///
     /// Refine it with [`Lookup::at`] and [`Lookup::tolerance`], then finish with
@@ -367,6 +481,15 @@ impl Tf {
     /// let at_scan = tf.lookup("map", "base_link").at(scan_ts).tolerance(0.1).get();
     /// ```
     pub fn lookup<'a>(&'a self, parent: &'a str, child: &'a str) -> Lookup<'a> {
+        // A checked tf or hardware module panics on a frame it did not declare, as Python's TF raises.
+        if let Some(checks) = &self.checks {
+            for frame in [parent, child] {
+                assert!(
+                    checks.frames.contains(frame),
+                    "looks up undeclared tf frame {frame:?}; add it to tf_frames_local or tf_frames_global"
+                );
+            }
+        }
         self.graph.first_lookup.get_or_init(Instant::now);
         Lookup {
             tf: self,
@@ -389,12 +512,44 @@ impl Tf {
     /// The transforms also feed the local graph, so a lookup right after sees
     /// them without waiting for the transport round trip.
     pub async fn publish(&self, transforms: &[Transform]) -> io::Result<()> {
+        let kept: Vec<Transform>;
+        let mut transforms = transforms;
+        // A checked module's dropped edges are left out, silently.
+        if let Some(checks) = self.checks.as_ref().filter(|c| !c.dropped.is_empty()) {
+            let dropped = |t: &Transform| {
+                checks
+                    .dropped
+                    .contains(&(t.parent.clone(), t.child.clone()))
+            };
+            if transforms.iter().any(dropped) {
+                kept = transforms.iter().filter(|t| !dropped(t)).cloned().collect();
+                if kept.is_empty() {
+                    return Ok(());
+                }
+                transforms = &kept;
+            }
+        }
+        // A checked tf or hardware module refuses the whole message if any edge is undeclared.
+        if let Some(checks) = &self.checks {
+            if let Some(t) = transforms
+                .iter()
+                .find(|t| !checks.edges.contains(&(t.parent.clone(), t.child.clone())))
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "publishes undeclared tf edge ({:?}, {:?}); add it to tf_edges",
+                        t.parent, t.child
+                    ),
+                ));
+            }
+        }
         self.graph.update(|buffer| {
             for t in transforms {
                 buffer.receive(&t.parent, &t.child, t.ts, t.iso);
             }
         });
-        let msg = lcm_msgs::tf2_msgs::TFMessage {
+        let msg = crate::lcm_msgs::tf2_msgs::TFMessage {
             transforms: transforms.iter().map(to_stamped).collect(),
         };
         crate::module::publish_encoded(&self.sender, msg.encode()).await
@@ -492,7 +647,8 @@ impl Lookup<'_> {
     }
 }
 
-fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
+/// The lcm message for one transform.
+pub fn to_stamped(t: &Transform) -> crate::lcm_msgs::geometry_msgs::TransformStamped {
     let mut sec = t.ts.floor();
     let mut nsec = ((t.ts - sec) * 1e9).round();
     if nsec >= 1e9 {
@@ -501,23 +657,23 @@ fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
     }
     let p = t.iso.translation.vector;
     let q = t.iso.rotation;
-    lcm_msgs::geometry_msgs::TransformStamped {
-        header: lcm_msgs::std_msgs::Header {
+    crate::lcm_msgs::geometry_msgs::TransformStamped {
+        header: crate::lcm_msgs::std_msgs::Header {
             seq: 0,
-            stamp: lcm_msgs::std_msgs::Time {
+            stamp: crate::lcm_msgs::std_msgs::Time {
                 sec: sec as i32,
                 nsec: nsec as i32,
             },
             frame_id: t.parent.clone(),
         },
         child_frame_id: t.child.clone(),
-        transform: lcm_msgs::geometry_msgs::Transform {
-            translation: lcm_msgs::geometry_msgs::Vector3 {
+        transform: crate::lcm_msgs::geometry_msgs::Transform {
+            translation: crate::lcm_msgs::geometry_msgs::Vector3 {
                 x: p.x,
                 y: p.y,
                 z: p.z,
             },
-            rotation: lcm_msgs::geometry_msgs::Quaternion {
+            rotation: crate::lcm_msgs::geometry_msgs::Quaternion {
                 x: q.i,
                 y: q.j,
                 z: q.k,
@@ -532,11 +688,13 @@ fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
 struct TfRoute {
     topic: String,
     graph: Arc<Graph>,
+    updates: HandlerSlot,
 }
 
-impl Route for TfRoute {
-    fn dispatch(&self, data: &[u8]) {
-        let msg = match lcm_msgs::tf2_msgs::TFMessage::decode(data) {
+impl TfRoute {
+    // Fills the graph, and returns the transforms only for a declared handler, so a plain port skips the copy.
+    fn receive(&self, data: &[u8]) -> Option<Vec<Transform>> {
+        let msg = match crate::lcm_msgs::tf2_msgs::TFMessage::decode(data) {
             Ok(msg) => msg,
             Err(e) => {
                 crate::error_throttled!(
@@ -545,9 +703,13 @@ impl Route for TfRoute {
                     error = %e,
                     "tf decode error"
                 );
-                return;
+                return None;
             }
         };
+        let mut received = self
+            .updates
+            .get()
+            .map(|_| Vec::with_capacity(msg.transforms.len()));
         self.graph.update(|buffer| {
             for st in &msg.transforms {
                 let t = &st.transform.translation;
@@ -568,8 +730,44 @@ impl Route for TfRoute {
                 let iso = Isometry3::from_parts(Translation3::new(t.x, t.y, t.z), rotation);
                 let ts = st.header.stamp.sec as f64 + st.header.stamp.nsec as f64 * 1e-9;
                 buffer.receive(&st.header.frame_id, &st.child_frame_id, ts, iso);
+                if let Some(received) = &mut received {
+                    received.push(Transform::new(
+                        st.header.frame_id.clone(),
+                        st.child_frame_id.clone(),
+                        ts,
+                        iso,
+                    ));
+                }
             }
         });
+        received
+    }
+}
+
+// Fills the graph before feeding the handler (so it sees the message that woke it), then feeds it like an `#[input]` port.
+impl Route for TfRoute {
+    fn dispatch(&self, data: &[u8]) {
+        let Some(received) = self.receive(data) else {
+            return;
+        };
+        if let Some(updates) = self.updates.get() {
+            if updates.send_blocking(received).is_err() {
+                debug!(topic = %self.topic, "tf handler closed, the module is stopping");
+            }
+        }
+    }
+
+    fn try_dispatch(&self, data: &[u8]) -> bool {
+        let Some(received) = self.receive(data) else {
+            return true;
+        };
+        let Some(updates) = self.updates.get() else {
+            return true;
+        };
+        match updates.try_send(received) {
+            Err(async_channel::TrySendError::Full(_)) => false,
+            Ok(()) | Err(async_channel::TrySendError::Closed(_)) => true,
+        }
     }
 }
 
@@ -579,13 +777,22 @@ pub(crate) fn tf_subscription(
     topic: String,
     window_secs: f64,
     sender: mpsc::Sender<Vec<u8>>,
+    decl: Option<&TfDecl>,
 ) -> (Tf, Box<dyn Route>) {
     let graph = Arc::new(Graph::new(window_secs));
+    let handler: HandlerSlot = Arc::new(OnceLock::new());
     let tf = Tf {
         graph: Arc::clone(&graph),
         sender,
+        checks: decl.and_then(Checks::from_decl),
+        updates: None,
+        handler: Arc::downgrade(&handler),
     };
-    let route = Box::new(TfRoute { topic, graph });
+    let route = Box::new(TfRoute {
+        topic,
+        graph,
+        updates: handler,
+    });
     (tf, route)
 }
 
@@ -606,6 +813,9 @@ mod tests {
             Tf {
                 graph: Arc::clone(&graph),
                 sender: tx,
+                checks: None,
+                updates: None,
+                handler: std::sync::Weak::new(),
             },
             rx,
             MultiHandle { graph },
@@ -852,21 +1062,25 @@ mod tests {
 
     // A waiting handler is woken by the transport's dispatch task, which its own
     // stall cannot block. Guards against the wait deadlocking against tf intake.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    // Paused clock: the 30 s limit only passes when nothing else can run, so a slow machine can't expire it.
+    #[tokio::test(start_paused = true)]
     async fn within_is_woken_by_a_transform_dispatched_through_the_route() {
         let (tx, _rx) = mpsc::channel(8);
-        let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx);
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            route.dispatch(&stamped_message("a", "b", 5.0, 1.0));
-        });
-        let t = tf
+        let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
+        let waiter = tf
             .lookup("a", "b")
             .at(5.0)
             .tolerance(0.1)
-            .within(Duration::from_secs(30))
-            .await
-            .expect("route dispatch woke the waiter");
+            .within(Duration::from_secs(30));
+        tokio::pin!(waiter);
+        // Polled once so the waiter is parked on the graph before the dispatch lands.
+        tokio::select! {
+            biased;
+            _ = &mut waiter => panic!("resolved before anything was dispatched"),
+            _ = std::future::ready(()) => {}
+        }
+        route.dispatch(&stamped_message("a", "b", 5.0, 1.0));
+        let t = waiter.await.expect("route dispatch woke the waiter");
         assert!((t.translation().x - 1.0).abs() < 1e-9);
     }
 
@@ -881,12 +1095,12 @@ mod tests {
         x: f64,
         quat: (f64, f64, f64, f64),
     ) -> Vec<u8> {
-        use lcm_msgs::geometry_msgs::{
+        use crate::lcm_msgs::geometry_msgs::{
             Quaternion as LQuat, Transform as LTransform, TransformStamped, Vector3 as LVec3,
         };
-        use lcm_msgs::std_msgs::{Header, Time};
+        use crate::lcm_msgs::std_msgs::{Header, Time};
         let (x_q, y_q, z_q, w_q) = quat;
-        lcm_msgs::tf2_msgs::TFMessage {
+        crate::lcm_msgs::tf2_msgs::TFMessage {
             transforms: vec![TransformStamped {
                 header: Header {
                     seq: 0,
@@ -914,7 +1128,7 @@ mod tests {
     #[test]
     fn a_zero_rotation_on_the_wire_is_dropped_rather_than_stored_as_nan() {
         let (tx, _rx) = mpsc::channel(4);
-        let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx);
+        let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
         route.dispatch(&rotated_message("a", "b", 5.0, 1.0, (0.0, 0.0, 0.0, 0.0)));
         assert!(tf.get_latest("a", "b").is_none());
 
@@ -1068,16 +1282,16 @@ mod tests {
 
     #[test]
     fn tf_route_decodes_into_graph() {
-        use lcm_msgs::geometry_msgs::{
+        use crate::lcm_msgs::geometry_msgs::{
             Quaternion as LQuat, Transform as LTransform, Vector3 as LVec3,
         };
-        use lcm_msgs::std_msgs::{Header, Time};
-        use lcm_msgs::tf2_msgs::TFMessage;
+        use crate::lcm_msgs::std_msgs::{Header, Time};
+        use crate::lcm_msgs::tf2_msgs::TFMessage;
 
         let (tx, _rx) = mpsc::channel(8);
-        let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx);
+        let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
         let msg = TFMessage {
-            transforms: vec![lcm_msgs::geometry_msgs::TransformStamped {
+            transforms: vec![crate::lcm_msgs::geometry_msgs::TransformStamped {
                 header: Header {
                     seq: 0,
                     stamp: Time {
@@ -1143,7 +1357,7 @@ mod tests {
         let bytes = rx.recv().await.unwrap();
 
         let (tx, _rx2) = mpsc::channel(8);
-        let (tf_in, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx);
+        let (tf_in, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
         route.dispatch(&bytes);
 
         let t = tf_in.get_latest("a", "b").unwrap();
@@ -1235,7 +1449,7 @@ mod tests {
     #[test]
     fn dispatch_of_undecodable_bytes_leaves_the_graph_empty() {
         let (tx, _rx) = mpsc::channel(8);
-        let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx);
+        let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
         route.dispatch(b"garbage");
         assert!(tf.get_latest("a", "b").is_none());
     }
@@ -1249,5 +1463,123 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    // LCM asks routes not to block, so a full handler must say no and let the transport report the drop.
+    #[tokio::test]
+    async fn a_full_handler_refuses_a_try_dispatch() {
+        let (tx, _rx) = mpsc::channel(8);
+        let (mut tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
+        tf.enable_handler();
+        for i in 0..crate::module::INPUT_BUFFER_LEN {
+            assert!(route.try_dispatch(&stamped_message("a", "b", i as f64, 1.0)));
+        }
+        assert!(!route.try_dispatch(&stamped_message("a", "b", 99.0, 1.0)));
+        // The graph took it even so, and draining one makes room again.
+        assert!(tf.get_latest("a", "b").is_some());
+        tf.recv().await.expect("a buffered message");
+        assert!(route.try_dispatch(&stamped_message("a", "b", 100.0, 1.0)));
+    }
+
+    #[tokio::test]
+    async fn a_declared_handler_receives_each_message_and_a_plain_port_does_not() {
+        let (tx, _rx) = mpsc::channel(8);
+        let (mut tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
+        tf.enable_handler();
+        route.dispatch(&stamped_message("a", "b", 1.0, 1.0));
+        let got = tf.recv().await.expect("a handler receives the message");
+        assert_eq!((got[0].parent.as_str(), got[0].child.as_str()), ("a", "b"));
+
+        let (tx, _rx) = mpsc::channel(8);
+        let (plain, _route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
+        assert!(plain.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_declared_handler_receives_an_empty_message() {
+        let (tx, _rx) = mpsc::channel(8);
+        let (mut tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
+        tf.enable_handler();
+        route.dispatch(&crate::lcm_msgs::tf2_msgs::TFMessage { transforms: vec![] }.encode());
+        let got = tf
+            .recv()
+            .await
+            .expect("a handler receives the empty message");
+        assert!(got.is_empty());
+    }
+
+    fn checked_tf(skip_tf_checks: bool) -> (Tf, mpsc::Receiver<Vec<u8>>) {
+        let decl = TfDecl {
+            frames: [("world", "world"), ("body", "go2/base_link")]
+                .into_iter()
+                .map(|(role, id)| (role.to_string(), id.to_string()))
+                .collect(),
+            edges: vec![("world".to_string(), "go2/base_link".to_string())],
+            dropped_edges: vec![("go2/base_link".to_string(), "go2/wheel".to_string())],
+            skip_tf_checks,
+        };
+        let (tx, rx) = mpsc::channel(8);
+        let (tf, _route) =
+            tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, Some(&decl));
+        (tf, rx)
+    }
+
+    #[tokio::test]
+    async fn a_checked_tf_refuses_an_undeclared_edge_and_sends_nothing() {
+        let (tf, mut rx) = checked_tf(false);
+        let stray = Transform::new("world", "go2/lidar", 1.0, Isometry3::identity());
+        let err = tf.publish(&[stray]).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(rx.try_recv().is_err());
+
+        let declared = Transform::new("world", "go2/base_link", 1.0, Isometry3::identity());
+        tf.publish(&[declared])
+            .await
+            .expect("a declared edge publishes");
+        assert!(rx.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_checked_tf_leaves_out_a_dropped_edge_silently() {
+        let (tf, mut rx) = checked_tf(false);
+        let wheel = Transform::new("go2/base_link", "go2/wheel", 1.0, Isometry3::identity());
+        tf.publish(std::slice::from_ref(&wheel))
+            .await
+            .expect("a dropped edge is not an error");
+        assert!(rx.try_recv().is_err());
+
+        let declared = Transform::new("world", "go2/base_link", 1.0, Isometry3::identity());
+        tf.publish(&[wheel, declared])
+            .await
+            .expect("the rest publishes");
+        let sent = crate::lcm_msgs::tf2_msgs::TFMessage::decode(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(sent.transforms.len(), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "undeclared tf frame \"map\"")]
+    fn a_checked_tf_refuses_a_lookup_of_an_undeclared_frame() {
+        let (tf, _rx) = checked_tf(false);
+        tf.get_latest("map", "go2/base_link");
+    }
+
+    #[tokio::test]
+    async fn skip_tf_checks_publishes_and_looks_up_anything() {
+        let (tf, mut rx) = checked_tf(true);
+        let stray = Transform::new("map", "go2/lidar", 1.0, Isometry3::identity());
+        tf.publish(&[stray]).await.expect("unchecked");
+        assert!(rx.try_recv().is_ok());
+        assert!(tf.get_latest("map", "go2/lidar").is_some());
+    }
+
+    #[test]
+    fn frames_index_by_role() {
+        let frames = Frames::new(
+            [("body".to_string(), "go2/base_link".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(&frames["body"], "go2/base_link");
+        assert_eq!(frames.get("lidar"), None);
     }
 }

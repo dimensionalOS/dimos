@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.geometry_msgs import Pose
 import pytest
 
 from dimos.msgs.helpers import lcm_msg_type
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
 
 
 def test_lcm_msg_type() -> None:

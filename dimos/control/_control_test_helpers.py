@@ -25,6 +25,7 @@ from here rather than reaching into each other's test modules.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 import functools
 from pathlib import Path
 import tempfile
@@ -51,7 +52,7 @@ from dimos.control.task import (
     ResourceClaim,
 )
 from dimos.core.core import rpc
-from dimos.core.stream import In, Out
+from dimos.core.stream import In, Out, Transport
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -227,3 +228,39 @@ class FakeArm(ConnectionModule):
             self.joint_state.publish(
                 joint_state_from_values(self._readings, self._joints, ts=time.time())
             )
+
+
+class LocalTransport(Transport[Any]):
+    """An in-process transport: publishing calls every subscriber at once."""
+
+    def __init__(self) -> None:
+        self.subscribers: list[Callable[[Any], Any]] = []
+
+    def broadcast(self, selfstream: Any, value: Any) -> None:
+        for cb in list(self.subscribers):
+            cb(value)
+
+    def subscribe(
+        self, callback: Callable[[Any], Any], selfstream: Any = None
+    ) -> Callable[[], None]:
+        self.subscribers.append(callback)
+        return lambda: self.subscribers.remove(callback)
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
+class Recorder(LocalTransport):
+    """A transport on one command port that notes each message sent as (port, message)."""
+
+    def __init__(self, port: str, sent: list[tuple[str, Any]]) -> None:
+        super().__init__()
+        self._port = port
+        self._sent = sent
+
+    def broadcast(self, selfstream: Any, value: Any) -> None:
+        self._sent.append((self._port, value))
+        super().broadcast(selfstream, value)

@@ -20,7 +20,7 @@ TeleopModule (WebXR or Phone)
 PoseStamped / TwistStamped / Buttons outputs
 ```
 
-Each teleop module embeds a `RobotWebInterface` (FastAPI + uvicorn) that:
+Each teleop module embeds a `TeleopWebServer` (FastAPI + uvicorn) that:
 - Serves the teleop web app at `/teleop`
 - Accepts WebSocket connections at `/ws`
 - Handles SSL certificate generation for HTTPS (required by mobile sensor APIs)
@@ -94,7 +94,8 @@ teleop/
 │   ├── recorder.py              # Generic SQLite recorder (writes .db + report_<ts>.json on stop)
 │   ├── report.py                # generate_report(db_path) — read .db, emit report_<ts>.json
 │   ├── stream_stats.py          # LiveStreamStats + pcts (shared latency/jitter math)
-│   └── video_stats.py           # VideoStats msg + loss_pct (operator-reported video health)
+│   ├── video_stats.py           # VideoStats msg + loss_pct (operator-reported video health)
+│   └── web_server.py            # TeleopWebServer (HTTPS server of the WebXR and phone modules)
 └── blueprints.py                # Module blueprints for easy instantiation
 ```
 
@@ -108,3 +109,10 @@ dimos run teleop-phone-go2      # Phone → Go2
 Open `https://<host-ip>:<port>/teleop` on device. Accept the self-signed certificate.
 - WebXR headset: port 8443
 - Phone: port 8444
+
+`teleop-webxr-rerun` visualizes headset input. For arm teleoperation, use the
+[WebXR guide](/dimos/teleop/webxr/README.md#running) to choose a blueprint such as
+`teleop-webxr-xarm7`, `teleop-webxr-piper` or `teleop-webxr-openarm`.
+
+- **Unitree G1:** [Teleoperate both arms with a Quest headset](/docs/platforms/humanoid/g1/index.md#4-arm-teleoperation-with-a-quest-headset) and mark recording episodes with `unitree-g1-teleop`. Keep the robot stationary.
+- **OpenYAM:** [Collect demonstrations with Quest](/docs/capabilities/manipulation/learning/guides/collect-with-quest.md).

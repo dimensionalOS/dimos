@@ -79,6 +79,7 @@ def probe(endpoint: str, timeout: float = DEFAULT_TIMEOUT) -> Probe | None:
     pool = ZenohSessionPool()
     rpc = ZenohRPC(
         session_pool=pool,
+        domain="",
         mode="client",
         connect=[endpoint],
         multicast=False,

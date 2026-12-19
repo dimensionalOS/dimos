@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
@@ -38,16 +39,29 @@ from dimos.robot.manipulators.openyam.joints import (
     OPENYAM_GRIPPER_JOINT as OPENYAM_GRIPPER_JOINT,
     OPENYAM_JOINTS as OPENYAM_JOINTS,
 )
-from dimos.utils.data import LfsPath
+
+OPENYAM_POLICY_TCP = "arm_tcp"
+OPENYAM_POLICY_MODEL_URI = (
+    "hf://DimOSHF/checkpoints@ff7f4c99ea898476e83051dc0c92ec070317fa2f/openyam/policy_n53_20k.onnx"
+)
+OPENYAM_POLICY_MODEL_SHA256 = "a1738e266b4188ea13fdffe8b9b394546e93a47345c5f6c232977bc790d69e91"
 
 OPENYAM_HOME_JOINTS = [0.0, 1.047, 1.047, 0.0, 0.0, 0.0]
+OPENYAM_KP = [40.0, 65.0, 65.0, 25.0, 12.0, 12.0]
+OPENYAM_KD = [3.0, 4.5, 4.5, 0.7, 0.2, 0.2]
+#: rad/s, joint1 to joint6.
+OPENYAM_MAX_JOINT_SPEEDS = [*[math.radians(216.0)] * 3, *[math.radians(720.0)] * 3]
+#: rad/s, joint1 to joint6: Quest teleop's cap, well under the arm's top speeds.
+#: The wrists get more, so the solver turns the hand with the wrist rather than the base.
+OPENYAM_TELEOP_JOINT_SPEEDS = [*[2.0] * 3, *[4.0] * 3]
 OPENYAM_DESCRIPTION_SOURCE = RobotDescriptionSource(
     url="https://github.com/dimensionalOS/dim_description",
-    ref="f9853344bbc9fa00aade6ff3ffb7db6532d185e1",
+    ref="f396bbbe4b3c321f22ef3b22f0ee344125373c2c",
 )
 OPENYAM_PACKAGE = OPENYAM_DESCRIPTION_SOURCE / "openyam_single"
 OPENYAM_MODEL_PATH = OPENYAM_PACKAGE / "openyam_single.urdf"
 OPENYAM_PACKAGE_PATHS: dict[str, Path] = {"openyam_single": OPENYAM_PACKAGE}
+OPENYAM_GRAVITY_MODEL = RobotModel.from_file(OPENYAM_PACKAGE / "openyam_single_gravity.urdf")
 #: Joint damping while an operator guides the arm by hand. Stiffness is zero
 #: and gravity is compensated, so the arm floats instead of holding a pose.
 OPENYAM_TEACH_DAMPING = [2.0, 2.0, 2.0, 0.5, 0.5, 0.5]
@@ -92,6 +106,9 @@ def make_openyam_model_config(
             }
         )
         .with_fixed_frame("gripper_tip", "arm_tcp")
+        .with_joint_velocity_limits(
+            dict(zip(model_joint_names, OPENYAM_MAX_JOINT_SPEEDS, strict=True))
+        )
     )
     return named_for_robot(
         RobotModelConfig(
@@ -107,7 +124,13 @@ def make_openyam_model_config(
                 )
             ],
             auto_convert_meshes=True,
-            collision_exclusion_pairs=[],
+            # The hand and fingers are sibling links with overlapping gripper
+            # collision meshes, so parent-child exclusions do not cover them.
+            collision_exclusion_pairs=[
+                ("hand", "hand_right_finger"),
+                ("hand", "hand_left_finger"),
+                ("hand_right_finger", "hand_left_finger"),
+            ],
             home_joints=list(OPENYAM_HOME_JOINTS if home_joints is None else home_joints),
         ),
         robot,
@@ -128,8 +151,8 @@ OPENYAM = DamiaoRobot(
     buses=[
         DamiaoBus(
             arm=_arm_motors(),
-            kp=[80.0, 80.0, 80.0, 10.0, 10.0, 10.0],
-            kd=[5.0, 5.0, 5.0, 1.5, 1.5, 1.5],
+            kp=list(OPENYAM_KP),
+            kd=list(OPENYAM_KD),
             gripper=DamiaoGripper(
                 name=OPENYAM_GRIPPER_NAME,
                 joint=OPENYAM_FINGER_JOINTS[0],
@@ -142,8 +165,8 @@ OPENYAM = DamiaoRobot(
         )
     ],
     model=make_openyam_model_config().model,
-    gravity_model=RobotModel.from_file(
-        LfsPath("yam_description") / "urdf/yam_gripper_gravity.urdf"
+    gravity_model=OPENYAM_GRAVITY_MODEL.with_renamed_joints(
+        dict(zip(joint_names(OPENYAM_DOF), OPENYAM_ARM_JOINTS, strict=True))
     ),
     base_link="base",
     joint_names=[*OPENYAM_ARM_JOINTS, OPENYAM_FINGER_JOINTS[0]],
@@ -151,4 +174,5 @@ OPENYAM = DamiaoRobot(
     teach_kd=list(OPENYAM_TEACH_DAMPING),
     passive_grippers=frozenset({OPENYAM_GRIPPER_NAME}),
     home_joints=list(OPENYAM_HOME_JOINTS),
+    name="openyam",
 )

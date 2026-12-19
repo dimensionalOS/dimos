@@ -39,7 +39,7 @@ uv run python -m dimos.protocol.pubsub.benchmarks.image_roundtrip
 
 Use `--transport lcm` or `--transport zenoh` to select one backend. `--frames`,
 `--width`, and `--height` control the workload. Latency includes encoding and decoding.
-JPEG requires the native TurboJPEG library. Large raw frames can exceed UDP buffers
+Large raw frames can exceed UDP buffers
 and appear as lost messages.
 
 ## Blueprint replay

@@ -91,15 +91,15 @@ export const runLink: Command = async ({ paths, startGateway }) => {
 
 Python's `dimos agent` checks that `node` is version 24 or 26. Except for `gateway`, `stop` and `status`, it runs
 `npm ci` when `package.json` or `package-lock.json` changed and `npm run build` when a file the last build read changed.
-It drops the variables `dimos` loaded from `.env` that are not `GlobalConfig` settings, so API keys there stay out of
-the gateway, and adds six that say where dimOS is. Then it replaces itself with `node dist/cli.js`.
+It drops the variables `dimos` loaded from `.env` that are not `GlobalConfig` or `McpServer` settings, so API keys
+there stay out of the gateway, and adds six that say where dimOS is. Then it replaces itself with `node dist/cli.js`.
 
 | Variable          | Value                                                                           |
 | ----------------- | ------------------------------------------------------------------------------- |
 | `DIMOS_ROOT`      | The dimOS checkout                                                              |
 | `DIMOS_PYTHON`    | The venv's Python                                                               |
 | `DIMOS_CLI`       | The venv's `dimos` script, which the gateway runs as `dimos agent load`         |
-| `DIMOS_MCP_URL`   | McpServer's URL, from `MCPSERVER__HOST` and `MCPSERVER__PORT` or their defaults |
+| `DIMOS_MCP_URL`   | Initial server address. Each successful `dimos agent load` reports the current address. |
 | `DIMOS_RUNS_DIR`  | The run registry, `~/.local/state/dimos/runs/`                                  |
 | `DIMOS_STATE_DIR` | dimOS's state directory, `~/.local/state/dimos/`                                |
 

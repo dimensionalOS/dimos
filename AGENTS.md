@@ -22,8 +22,8 @@ dimos --replay run unitree-go2-agentic          # + LLM agent (gpt-5.6-luna) + s
 dimos run unitree-go2-agentic --robot-ip 192.168.123.161  # real Go2 hardware
 
 # --- G1 humanoid ---
-dimos --simulation run unitree-g1-agentic-sim   # G1 in MuJoCo sim + agent + skills
-dimos run unitree-g1-agentic --robot-ip 192.168.123.161   # real G1 hardware
+dimos --simulation run unitree-g1   # G1 in MuJoCo sim (GR00T whole-body control)
+dimos run unitree-g1                # real G1 hardware (on the G1, needs unitree-dds extra)
 
 # --- Inspect & control ---
 dimos status
@@ -40,7 +40,7 @@ dimos restart          # stop + re-run with same original args
 | Blueprint | Robot | Hardware | Agent | MCP server | Notes |
 |-----------|-------|----------|-------|------------|-------|
 | `unitree-go2-agentic` | Go2 | real | via Agent | ✓ | McpServer live |
-| `unitree-g1-agentic-sim` | G1 | sim | gpt-5.6-luna (G1 prompt) | ✓ | Full agentic sim, no real robot needed |
+| `unitree-g1` | G1 | real / sim | — | — | Onboard DDS + nav on G1; GR00T whole-body control with `--simulation` |
 | `xarm-grasp-agent` | xArm | real | gpt-5.6-luna | ✓ | Manipulation + perception + agent |
 | `xarm-perception-sim-agent` | xArm | sim | gpt-5.6-luna | ✓ | Manipulation + perception + agent, sim |
 | `xarm7-planner-coordinator` | xArm7 | real | — | — | Trajectory planner coordinator |
@@ -71,6 +71,8 @@ dimos agent-send "walk forward 2 meters then wave"
 ```
 
 The MCP server runs at `http://localhost:9990/mcp` (`McpServerConfig.port`).
+
+To connect a coding agent (Claude Code, Codex, Cursor, …) to it, see `dimos/agents/mcp/README.md`.
 
 ### Adding McpServer to a blueprint
 
@@ -302,9 +304,7 @@ my_skill_container = MySkillContainer.blueprint()
 | Robot | File | Variable |
 |-------|------|----------|
 | Go2 (default) | `dimos/agents/system_prompt.py` | `SYSTEM_PROMPT` |
-| G1 humanoid | `dimos/robot/unitree/g1/system_prompt.py` | `G1_SYSTEM_PROMPT` |
 
-Pass the robot-specific prompt: `Agent.blueprint(system_prompt=G1_SYSTEM_PROMPT)`. The default prompt is Go2-specific; using it on G1 causes hallucinated skills.
 
 ### RPC Wiring
 
@@ -365,7 +365,7 @@ uv run mypy dimos/
 
 ## Pre-commit & Code Style
 
-Pre-commit runs on `git commit`. Includes ruff format/check, license headers, LFS checks.
+Pre-commit runs on `git commit`. Includes ruff format/check, license headers, a check that `data/` holds no tracked files.
 
 **Always activate the venv before committing:** `source .venv/bin/activate`
 
@@ -408,5 +408,5 @@ CI asserts the file is current — if it's stale, CI fails. Externally packaged 
 - Testing: `docs/development/testing.md`
 - CLI / dimos run: `docs/usage/cli.md`
 - Web (cockpit, web SDK, relay): `docs/web/index.md`
-- LFS data: `docs/development/large_file_management.md`
+- Datasets: `docs/development/large_file_management.md`
 - Agent system: `docs/capabilities/agents/`

@@ -293,8 +293,10 @@ impl Module for MemoryRecorder {
     type Config = RecorderConfig;
 
     fn build(builder: &mut Builder, config: Self::Config) -> Self {
-        let engine = RecorderEngine::start(config.clone())
-            .expect("failed to start memory recorder pipeline");
+        // No streams (replay, or nothing connected): never open the store, so its file stays untouched.
+        let engine = (!config.streams.is_empty()).then(|| {
+            RecorderEngine::start(config.clone()).expect("failed to start memory recorder pipeline")
+        });
         let inputs = config
             .streams
             .into_iter()
@@ -307,18 +309,18 @@ impl Module for MemoryRecorder {
             })
             .collect();
         Self {
-            engine: Some(engine),
+            engine,
             inputs,
             forwarders: JoinSet::new(),
         }
     }
 
     async fn setup(&mut self) {
-        let handle = self
-            .engine
-            .as_ref()
-            .expect("recorder engine is running")
-            .handle();
+        let Some(engine) = self.engine.as_ref() else {
+            info!("memory recorder has no streams; recording nothing");
+            return;
+        };
+        let handle = engine.handle();
         for RecorderInput { stream, mut input } in self.inputs.drain(..) {
             let handle = handle.clone();
             self.forwarders.spawn(async move {
@@ -332,11 +334,10 @@ impl Module for MemoryRecorder {
     }
 
     async fn handle(&mut self) {
-        let failure = self
-            .engine
-            .as_ref()
-            .expect("recorder engine is running")
-            .failure_receiver();
+        let Some(engine) = self.engine.as_ref() else {
+            return std::future::pending().await;
+        };
+        let failure = engine.failure_receiver();
         let message = tokio::task::spawn_blocking(move || failure.recv())
             .await
             .expect("pipeline failure monitor panicked")
@@ -456,9 +457,9 @@ fn write_ready(
 mod tests {
     use std::io::Read;
 
-    use lcm_msgs::sensor_msgs::{Image, Imu};
-    use lcm_msgs::std_msgs::{Header, Time};
-    use lcm_msgs::tf2_msgs::TFMessage;
+    use dimos_module::lcm_msgs::sensor_msgs::{Image, Imu};
+    use dimos_module::lcm_msgs::std_msgs::{Header, Time};
+    use dimos_module::lcm_msgs::tf2_msgs::TFMessage;
     use lz4_flex::frame::FrameDecoder;
     use rusqlite::Connection;
     use tempfile::NamedTempFile;
@@ -530,10 +531,10 @@ mod tests {
 
     #[test]
     fn tf_batches_become_individually_timestamped_observations() {
-        let mut first = lcm_msgs::geometry_msgs::TransformStamped::default();
+        let mut first = dimos_module::lcm_msgs::geometry_msgs::TransformStamped::default();
         first.header.stamp = Time { sec: 10, nsec: 5 };
         first.child_frame_id = "first".to_string();
-        let mut second = lcm_msgs::geometry_msgs::TransformStamped::default();
+        let mut second = dimos_module::lcm_msgs::geometry_msgs::TransformStamped::default();
         second.header.stamp = Time { sec: 20, nsec: 7 };
         second.child_frame_id = "second".to_string();
         let message = TFMessage {
@@ -815,7 +816,7 @@ mod tests {
     #[test]
     fn json_storage_is_portable_and_keeps_both_timestamps() {
         let text = r#"{"sent":12.5,"label":"拿起积木"}"#;
-        let message = lcm_msgs::std_msgs::String { data: text.into() };
+        let message = dimos_module::lcm_msgs::std_msgs::String { data: text.into() };
         let schema = serde_json::json!({"type":"object","properties":{"sent":{"type":"number"}}});
         let stream = Arc::new(StreamConfig {
             port: "events".into(),

@@ -100,7 +100,7 @@ graders or reference data.
 `excluded_keywords` is shared `SubjectConfig`; set it with `--exclude dimos,dimensionalos` or
 `--set excluded_keywords=[...]`. Before a tool runs, the shared Pi extension matches the call's
 arguments, lowercased, against each keyword as a whole token: `import dimos`, `/opt/dimos/x`,
-`dimos_lcm` and `github.com/dimensionalOS/dimos` hit; `dimosaurus` does not. The run's own
+`dimos_viewer` and `github.com/dimensionalOS/dimos` hit; `dimosaurus` does not. The run's own
 workspace and config paths are stripped first, so a case directory under `~/.local/state/dimos`
 is not a hit. A denied call never executes; the model receives
 `Tool call denied: its arguments mention the excluded keyword "dimos"...` and continues. The
@@ -527,7 +527,7 @@ scene using plain robot commands and observations (see Raw robot topics). Run it
 with Pi and `--set no_dimos=true --set max_steps=120`.
 
 `dimos.evals.suites.robosuite` provides six manipulation cases using
-recorded body poses. See `data/robosuite/README.md` in the downloaded data
+recorded body poses. See `README.md` in the downloaded `robosuite` data
 package for tasks, scene setup and usage; use `--tags <scene>` to select a case.
 
 ### Hardware
@@ -549,11 +549,11 @@ run <blueprint> <modules>` without `--simulation`. It needs an operator at an in
 `dimos.evals.suites.hardware_go2` (walk forward and turn around) hold one case each,
 so one run is one robot and one scene. Keep the e-stop within reach. The robot's
 address reaches the launched dimos through the environment: `ROBOT_IP` for the Go2,
-and the coordinator's `addresses` for the xArm:
+and `XArmConnection`'s `ip` for the xArm:
 
 ```bash
 ROBOT_IP=192.168.123.161 dimos evals run dimos.evals.suites.hardware_go2 --agent dimos.evals.agents.pi
-CONTROLCOORDINATOR__ADDRESSES='{"arm": "192.168.1.185"}' dimos evals run dimos.evals.suites.hardware_xarm7 --agent dimos.evals.agents.pi
+XARMCONNECTION__IP=192.168.1.185 dimos evals run dimos.evals.suites.hardware_xarm7 --agent dimos.evals.agents.pi
 ```
 
 ## Running

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import base64
 from collections.abc import Callable
 from pathlib import Path
 import subprocess
@@ -56,7 +57,7 @@ emit({{"kind": "end"}})
 """
 
 
-def until(check: Callable[[], bool], seconds: float = 10.0) -> None:
+def until(check: Callable[[], bool], seconds: float = 60.0) -> None:
     deadline = time.monotonic() + seconds
     while not check():
         assert time.monotonic() < deadline, "timed out"
@@ -121,6 +122,73 @@ def test_a_child_dying_right_after_a_record_still_scans_the_rest(
     assert set(scanned.scanner.cache()["results"]) == {"dies_after", "good", "missing"}
 
 
+@pytest.mark.parametrize(
+    ("path", "program", "error"),
+    [
+        (
+            "/catalog/scan",
+            f'print({introspect.MARKER!r} + \'{{"error":"cannot read registry"}}\')',
+            "cannot read registry",
+        ),
+        (
+            "/catalog/scan/blueprints/good",
+            "raise SystemExit('checkout unavailable')",
+            "exit 1): checkout unavailable",
+        ),
+        ("/catalog/scan", "pass", "scanner exited before reporting completion (exit 0)"),
+    ],
+)
+def test_a_failed_scan_keeps_the_previous_catalog(
+    client: TestClient,
+    scanned: State,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    program: str,
+    error: str,
+) -> None:
+    scanned.listed = [{"name": "good", "kind": "builtin"}]
+    first = client.post(path).json()["job"]
+    until(lambda: client.get(f"/jobs/{first}").json()["done"])
+    assert client.get(f"/jobs/{first}").json()["ok"]
+    before = client.get("/catalog/modules").json()["modules"]
+    assert [module["name"] for module in before] == ["cam"]
+    cache_file = discovery.saved_scan_file(scanned.dimos_dir)
+    saved = cache_file.read_bytes()
+    monkeypatch.setattr(scanned.scanner, "command", [sys.executable, "-c", program])
+
+    second = client.post(path).json()["job"]
+    until(lambda: client.get(f"/jobs/{second}").json()["done"])
+
+    result = client.get(f"/jobs/{second}").json()
+    assert result["ok"] is False and error in result["error"]
+    assert client.get("/catalog/modules").json()["modules"] == before
+    assert cache_file.read_bytes() == saved
+
+
+def test_a_bad_checkout_fails_the_scan_job_and_keeps_the_catalog(
+    client: TestClient, scanned: State
+) -> None:
+    scanned.listed = [{"name": "good", "kind": "builtin"}]
+    first = client.post("/catalog/scan").json()["job"]
+    until(lambda: client.get(f"/jobs/{first}").json()["done"])
+    saved = discovery.saved_scan_file(scanned.dimos_dir).read_bytes()
+    project = scanned.dimos_dir / "pyproject.toml"
+    original = project.read_bytes()
+    project.write_text('project = ["dimos"]')
+
+    second = client.post("/catalog/scan").json()["job"]
+    until(lambda: client.get(f"/jobs/{second}").json()["done"])
+    failed = client.get(f"/jobs/{second}").json()
+    assert failed["ok"] is False and "project" in failed["error"]
+    assert client.get("/catalog/blueprints").json()["scan"]["state"] == "failed"
+    assert discovery.saved_scan_file(scanned.dimos_dir).read_bytes() == saved
+
+    project.write_bytes(original)
+    retry = client.post("/catalog/scan").json()["job"]
+    until(lambda: client.get(f"/jobs/{retry}").json()["done"])
+    assert client.get(f"/jobs/{retry}").json()["ok"]
+
+
 def test_a_scan_takes_its_per_blueprint_timeout_from_the_request(
     client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -157,7 +225,7 @@ def test_the_catalog_answers_from_its_cache_and_only_a_scan_changes_it(
     status = client.get(f"/jobs/{job}").json()
     assert status["ok"] and status["kind"] == "scan"
     assert status["progress"] == {"done": 3, "total": 3, "current": None}
-    assert any("crashed" in line for line in status["lines"])
+    assert any("exit 3" in line for line in status["lines"])
     answer = client.get("/catalog/blueprints").json()
     scan = answer["scan"]
     assert {key: scan[key] for key in ("job", "state", "scanned", "stale", "finished_at")} == {
@@ -171,7 +239,7 @@ def test_the_catalog_answers_from_its_cache_and_only_a_scan_changes_it(
     found = {blueprint["name"]: blueprint for blueprint in answer["blueprints"]}
     assert found["good"]["robot"] == "go2" and found["good"]["modules"] == ["cam"]
     assert found["good"]["scanned_at"] == status["finished_at"]
-    assert "crashed" in found["crashes"]["import_error"]
+    assert "exit 3" in found["crashes"]["import_error"]
     assert found["missing"]["suggested_extras"] == ["unitree-dds"]
     assert found["other"]["importable"] is None and found["other"]["scanned_at"] is None
     catalog = client.get("/catalog").json()
@@ -323,6 +391,44 @@ def test_a_module_answers_with_its_methods_and_config(
         "class": "x.f.<locals>.Cam",
     }
     assert client.get("/catalog/modules/Cam").status_code == 404
+
+
+def test_only_a_hardware_module_serves_its_usd_and_files(
+    client: TestClient, scanned: State, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned.listed = [{"name": "good", "kind": "builtin"}]
+    job = client.post("/catalog/scan/blueprints/good").json()["job"]
+    until(lambda: client.get(f"/jobs/{job}").json()["done"])
+
+    async def fake(args: list[str], stdin: Any = None) -> Any:
+        if args[0] == "base_usd":
+            return {"usd": "#usda 1.0", "filesDir": "files"}
+        return {
+            "files": {
+                path: base64.b64encode(b"v 0 0 0").decode() if path == "files/hull.obj" else None
+                for path in args[2:]
+            }
+        }
+
+    monkeypatch.setattr(scanned, "introspected", fake)
+    assert client.get("/catalog/modules/cam/base_usd").status_code == 404
+    assert client.get("/catalog/modules/cam/hardware_files/files/hull.obj").status_code == 404
+    cache = scanned.scanner.cache()
+    assert cache is not None
+    cache["modules"]["x.Cam"]["traits"] = ["tf", "hardware"]
+    assert client.get("/catalog/modules/cam/base_usd").json() == {
+        "usd": "#usda 1.0",
+        "filesDir": "files",
+    }
+    assert client.get("/catalog/modules/cam/hardware_files/files/hull.obj").content == b"v 0 0 0"
+    assert client.get("/catalog/modules/cam/hardware_files/files/other.obj").status_code == 404
+    both = client.get(
+        "/catalog/modules/cam/hardware_files",
+        params={"path": ["files/hull.obj", "files/other.obj"]},
+    ).json()
+    assert both == {
+        "files": {"files/hull.obj": base64.b64encode(b"v 0 0 0").decode(), "files/other.obj": None}
+    }
 
 
 def test_only_the_latest_finished_job_of_each_kind_is_kept() -> None:

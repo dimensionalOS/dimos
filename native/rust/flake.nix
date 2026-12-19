@@ -1,66 +1,21 @@
 {
-  description = "The shared dimos crates: consumed as a git dependency, built here only to lint and test them";
+  description = "The pins default.nix builds the rust workspace with";
 
   inputs = {
-    nix-filter.url = "github:numtide/nix-filter";
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
+    # The depth model the depth2depth cloud and R1 Pro floor prior modules embed.
+    depth2depth.url = "github:jeff-hykin/depth2depth/v0.4.1";
+    depth2depth.inputs.nixpkgs.follows = "nixpkgs";
+    depth2depth.inputs.flake-utils.follows = "flake-utils";
+    # The cuVSLAM SDKs dim_slam links. alt_support: every CUDA SDK main has, plus macOS CuMetal (sdk-metal) and the CUDA-free sdk-cpu.
+    cu-vslam-rs.url = "github:jeff-hykin/cu_vslam_rs/alt_support";
+    cu-vslam-rs.inputs.nixpkgs.follows = "nixpkgs";
+    cu-vslam-rs.inputs.flake-utils.follows = "flake-utils";
   };
 
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix }:
-    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
-      let
-        pkgs = nixpkgs.legacyPackages.${system};
-
-        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
-
-        crateOf = name:
-          let
-            generated = crate2nix.tools.${system}.generatedCargoNix {
-              inherit name src;
-              cargoToml = "${name}/Cargo.toml";
-            };
-            callWith = mode: import generated {
-              inherit pkgs;
-              buildRustCrateForPkgs = cratePkgs: crate:
-                # stabby-macros writes the builder's core count (NUM_JOBS) into its code; one value makes every machine's copy match.
-                (cratePkgs.buildRustCrate.override {
-                  defaultCrateOverrides = cratePkgs.defaultCrateOverrides // { stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; }; };
-                }) (crate // pkgs.lib.optionalAttrs
-                  (mode != null && pkgs.lib.hasPrefix "dimos-module" crate.crateName)
-                  ({
-                    release = false;
-                    extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
-                  } // pkgs.lib.optionalAttrs (mode == "lint") {
-                    useClippy = true;
-                    capLints = "forbid";
-                    extraRustcOpts =
-                      (crate.extraRustcOpts or [ ]) ++ [ "-D" "warnings" "-C" "debuginfo=0" ];
-                  }));
-            };
-            buildOf = called:
-              if called ? rootCrate then called.rootCrate.build
-              else called.workspaceMembers.${name}.build;
-          in {
-            lint = (buildOf (callWith "lint")).override {
-              runTests = true;
-              testCrateFlags = [ "--list" ];
-            };
-            tests = (buildOf (callWith "test")).override { runTests = true; };
-          };
-
-        module = crateOf "dimos-module";
-        macros = crateOf "dimos-module-macros";
-      in {
-        packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" [ module.lint macros.lint ];
-        packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" [ module.tests macros.tests ];
-        checks.lint = self.packages.${system}.lint;
-        checks.tests = self.packages.${system}.tests;
-
-        devShells.default = pkgs.mkShell {
-          packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rustfmt ];
-        };
-      });
+  # Nothing is built from here. default.nix reads flake.lock, and `nix flake update` moves it.
+  outputs = _: { };
 }

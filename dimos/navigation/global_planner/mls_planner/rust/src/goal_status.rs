@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::voxel::Xyz;
+use dimos_module::lcm_msgs::actionlib_msgs::{GoalID, GoalStatus};
+use dimos_module::lcm_msgs::std_msgs::Time;
 use dimos_module::{error_throttled, Output};
-use lcm_msgs::actionlib_msgs::{GoalID, GoalStatus};
-use lcm_msgs::std_msgs::Time;
 
 /// The last status reported. Held across each publish, so a heartbeat can
 /// never send an older goal's status after a newer one.

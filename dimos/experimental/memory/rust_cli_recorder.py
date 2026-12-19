@@ -12,11 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Managed standalone Rust recorder used by the experimental CLI engine."""
+"""The Rust recording engine: one transport recorder process beside a run.
+
+``start_recorder`` starts it and ``stop_recorder`` stops it. The recorder is detached and
+finishes its own file, so the two may be called from different processes. What they share is
+in the run's log folder: the run's zenoh settings, and each recorder's entry, state and lock.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -24,47 +30,133 @@ import signal
 import subprocess
 import threading
 import time
-from typing import IO, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
-from dimos.core.global_config import global_config
-from dimos.core.transport import LCMTransport, ZenohTransport
-from dimos.core.transport_factory import session_config
-from dimos.experimental.memory.rust_recorder import RustRecorderConfig, RustStreamSpec
-from dimos.memory.store.sqlite import SqliteStore
-from dimos.memory.tap import matching, recording_dir
-from dimos.msgs.sensor_msgs.Image import Image
+from pydantic import BaseModel, Field
+
+from dimos.constants import RECORDINGS_DIR
+from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
+from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.native_module import NativeModuleConfig
+from dimos.core.run_registry import RunEntry
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES
+from dimos.utils.data import writable_data_path
 from dimos.utils.logging_config import setup_logger
+
+if TYPE_CHECKING:
+    from dimos.core.coordination.blueprints import Blueprint
 
 logger = setup_logger()
 
-_READY_TIMEOUT = 10.0
-_DEFAULT_ENCODING_THREADS = 4
-_READY_MESSAGE = "memory recorder ready"
+_READY_LINE = b"ready\n"
+_RUN_ZENOH_FILE = "zenoh.json"
+
+RecorderState = Literal["recording", "finishing", "finished", "dead"]
 
 
-@dataclass(frozen=True)
-class RustRecordingPlan:
-    """Validated topics, schemas, and artifact for one native recording."""
+class RecorderConfig(BaseModel):
+    """How a recorder records. Python owns every value the recorder uses."""
 
-    backend: str
-    topics: dict[str, str]
-    streams: list[RustStreamSpec]
-    payload_types: dict[str, type[Any]]
-    path: Path
-    lcm_url: str | None = None
+    byte_budget: int = Field(
+        default=512 * 1024 * 1024,
+        description="Most bytes of messages held between zenoh and the file; past it, messages drop",
+    )
+    chunk_bytes: int = Field(
+        default=8 * 1024 * 1024,
+        description="Uncompressed bytes per MCAP chunk: larger compresses better, smaller loses less on a crash",
+    )
+    zstd_level: int = Field(
+        default=1, description="zstd level of each chunk: higher is smaller but costs more CPU"
+    )
+    compression_threads: int = Field(
+        default=0,
+        description="zstd worker threads; 0 compresses on the writer thread, so the recorder never takes a CPU per core",
+    )
+    log_level: str = Field(
+        default="info", description="Rust log level of the recorder's log, unless RUST_LOG is set"
+    )
+    watch_period_s: float = Field(
+        default=0.5, description="How often the recorder checks that the run is still there"
+    )
+    health_period_s: float = Field(
+        default=60.0, description="How often the recorder logs its throughput and memory"
+    )
+    drop_warning_period_s: float = Field(
+        default=5.0, description="Least time between two dropped-message warnings on one key"
+    )
+
+
+@dataclass
+class RecorderEntry:
+    """A recorder process writing one file of a run. Its state and lock sit beside its log."""
+
+    pid: int
+    path: str
+    log: str
+
+    @property
+    def state_file(self) -> Path:
+        return Path(self.log).with_suffix(".state")
+
+    @property
+    def lock_file(self) -> Path:
+        return Path(self.log).with_suffix(".lock")
+
+    @property
+    def entry_file(self) -> Path:
+        return Path(self.log).with_suffix(".json")
+
+
+@dataclass
+class RunZenoh:
+    """Where a run's streams are on zenoh, and the session settings that reach them."""
+
+    key_prefix: str
+    session: dict[str, object]
+
+
+class RecorderStartError(RuntimeError):
+    """The recorder did not get as far as recording."""
+
+
+class RecordingNameTakenError(RecorderStartError):
+    """Another recording of the run has the file name."""
+
+
+class RecorderBinaryConfig(NativeModuleConfig):
+    """Where the recorder's binary is and how it is built. It runs as a plain process, never as a module."""
+
+    executable: str = "result/bin/dimos-transport-recorder"
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-transport-recorder"
+    source_dir: str | None = "dimos/experimental/memory/transport_recorder"
+
+
+def check_mcap_recording(run_config: GlobalConfig = global_config) -> None:
+    """Raise ``ValueError`` when the run is on a transport the recorder can't record."""
+    if run_config.transport != "zenoh":
+        raise ValueError(
+            f"--record mcap records zenoh, not {run_config.transport}: use --transport zenoh, "
+            "or --record sqlite"
+        )
+
+
+def stream_name(topic: str) -> str:
+    """The name the recorder gives the stream on ``topic``, which ``--record-topics`` selects by."""
+    return topic.strip("/").replace("/", "_")
 
 
 def prepare_rust_recorder() -> Path:
-    """Build the native recorder when it is unavailable or explicitly requested."""
-    config = RustRecorderConfig()
+    """Build the recorder when it is unavailable or explicitly requested."""
+    config = RecorderBinaryConfig()
     rust_dir, executable_path = config.resolve_paths()
     executable = Path(executable_path)
+    # An install runs the binary it ships and never builds.
+    if config.prebuilt_executable() is not None:
+        return executable
     if executable.exists() and not global_config.build_native:
         return executable
 
-    logger.info("Building experimental Rust recorder", executable=str(executable))
+    logger.info("Building the Rust recorder", executable=str(executable))
     started = time.perf_counter()
     assert config.build_command is not None
     process = subprocess.Popen(
@@ -81,7 +173,7 @@ def prepare_rust_recorder() -> Path:
             logger.info(line, module="rust-recorder-build")
     returncode = process.wait()
     if returncode != 0:
-        raise RuntimeError(
+        raise RecorderStartError(
             "Rust recorder build failed "
             f"after {time.perf_counter() - started:.2f}s (exit {returncode})"
         )
@@ -91,214 +183,194 @@ def prepare_rust_recorder() -> Path:
     return executable
 
 
-def make_plan(transports: dict[tuple[str, type], Any]) -> RustRecordingPlan:
-    """Resolve and validate the stream plan the standalone recorder will receive."""
-    selected = matching(global_config.record_topics, (name for name, _ in transports))
-    unsupported_transports: list[str] = []
-    streams: list[RustStreamSpec] = []
-    topics: dict[str, str] = {}
-    payload_types: dict[str, type[Any]] = {}
-    backends: set[str] = set()
-    lcm_urls: set[str] = set()
+def recorded_stream_names(
+    blueprint: Blueprint, run_config: GlobalConfig = global_config
+) -> set[str]:
+    """The stream names ``--record-topics`` can select: a pinned LCM or zenoh stream's topic, else its own name."""
+    from dimos.core.coordination.module_coordinator import stream_name_types
+    from dimos.core.stream import TransportSpec
+    from dimos.core.transport import LCMTransport, ZenohTransport, pLCMTransport, pZenohTransport
+    from dimos.core.transport_factory import zenoh_prefix
 
-    for index, ((name, payload_type), transport) in enumerate(transports.items()):
-        if name not in selected:
-            continue
-        if not hasattr(payload_type, "lcm_encode") or not hasattr(payload_type, "lcm_decode"):
-            logger.info(
-                "--record: stream is not a DimOS LCM message type; skipped",
-                stream=name,
-                payload_type=str(payload_type),
-            )
-            continue
-        if type(transport) is LCMTransport:
-            backend = "lcm"
-            config = transport.lcm.config
-            if config.lcm is not None or not config.url:
-                raise ValueError(
-                    "Rust recording requires an explicit LCM URL, not an external LCM connection"
-                )
-            lcm_urls.add(config.url)
-        elif type(transport) is ZenohTransport:
-            backend = "zenoh"
-        else:
-            unsupported_transports.append(f"{name} ({type(transport).__name__})")
-            continue
+    streams = stream_name_types(blueprint)
+    names = set()
+    for name, stream_type in streams:
+        pinned: Any = blueprint.transport_map.get((name, stream_type))
+        if isinstance(pinned, TransportSpec):
+            # One that takes a config is built from the run's overrides, and is never plain LCM or zenoh.
+            if pinned.config_cls is not None:
+                continue
+            pinned = pinned.build()
+        if pinned is None:
+            if sum(1 for other, _ in streams if other == name) == 1:
+                names.add(stream_name(name))
+        elif type(pinned) in (LCMTransport, ZenohTransport, pLCMTransport, pZenohTransport):
+            topic: str = pinned.topic if isinstance(pinned.topic, str) else pinned.topic.topic
+            prefixes = (zenoh_prefix(run_config), "dimos/")
+            prefix = next((start for start in prefixes if topic.startswith(start)), "")
+            names.add(stream_name(topic.removeprefix(prefix)))
+    return names
 
-        backends.add(backend)
-        port = f"stream_{index}"
-        streams.append(
-            RustStreamSpec(
-                port=port,
-                name=name,
-                payload_type=f"{payload_type.__module__}.{payload_type.__qualname__}",
-                codec="jpeg" if issubclass(payload_type, Image) else "lcm",
-            )
-        )
-        topics[port] = transport.channel
-        payload_types[name] = payload_type
 
-    if unsupported_transports:
-        details = ", ".join(sorted(unsupported_transports))
-        raise ValueError(
-            "The Rust recorder supports only exact LCMTransport and ZenohTransport streams; "
-            f"unsupported selections: {details}. Narrow --record-topics or use "
-            "--record-engine python."
-        )
-    if not streams:
-        raise ValueError(
-            f"--record-topics {global_config.record_topics!r} selected no Rust-recordable streams"
-        )
-    names = [stream.name for stream in streams]
-    duplicates = sorted({name for name in names if names.count(name) > 1})
-    if duplicates:
-        raise ValueError(f"Duplicate recorded stream names: {duplicates}")
-    if len(backends) != 1:
-        raise ValueError(
-            "The Rust recorder cannot open mixed LCM and Zenoh streams in one artifact; "
-            "narrow --record-topics or use --record-engine python."
-        )
+def save_run_zenoh(entry: RunEntry, zenoh: RunZenoh) -> None:
+    """Keep where the run's streams are, for a recorder started later from another process."""
+    log_dir = Path(entry.log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / _RUN_ZENOH_FILE).write_text(json.dumps(asdict(zenoh)))
 
-    if len(lcm_urls) > 1:
-        raise ValueError("The Rust recorder cannot record conflicting LCM URLs in one artifact")
 
-    suffix = "db" if global_config.record == "sqlite" else "mcap"
-    return RustRecordingPlan(
-        backend=backends.pop(),
-        lcm_url=next(iter(lcm_urls), None),
-        topics=topics,
-        streams=streams,
-        payload_types=payload_types,
-        path=recording_dir() / f"memory.{suffix}",
+def run_zenoh(entry: RunEntry) -> RunZenoh | None:
+    """Where the run's streams are, or None for a run on another transport."""
+    try:
+        return RunZenoh(**json.loads((Path(entry.log_dir) / _RUN_ZENOH_FILE).read_text()))
+    except FileNotFoundError:
+        return None
+
+
+def run_recorders(entry: RunEntry) -> list[RecorderEntry]:
+    """Every recorder started for the run, oldest first, finished ones too."""
+    entries = sorted(
+        Path(entry.log_dir).glob("recorder-*.json"), key=lambda path: path.stat().st_mtime
     )
+    return [RecorderEntry(**json.loads(path.read_text())) for path in entries]
 
 
-def _prepare_artifact(plan: RustRecordingPlan) -> None:
-    plan.path.parent.mkdir(parents=True, exist_ok=True)
-    if plan.path.exists():
-        plan.path.unlink()
-    if global_config.record == "mcap":
-        return
-    with SqliteStore(path=str(plan.path)) as store:
-        for stream in plan.streams:
-            store.stream(stream.name, plan.payload_types[stream.name], codec=stream.codec)
+def recording_path(entry: RunEntry, file_name: str) -> Path:
+    """Where the file ``file_name`` of the run ``entry`` is recorded."""
+    return writable_data_path(RECORDINGS_DIR / entry.run_id / file_name).absolute()
 
 
-class RustRecordingSession:
-    """Own the recorder subprocess from explicit readiness through final flush."""
+def start_recorder(
+    entry: RunEntry,
+    *,
+    file_name: str,
+    topics: str,
+    config: RecorderConfig | None = None,
+) -> RecorderEntry:
+    """Start a recorder writing the streams of the run ``entry`` that ``topics`` selects.
 
-    def __init__(self, plan: RustRecordingPlan) -> None:
-        self.plan = plan
-        self._ready = threading.Event()
-        self._stopping = threading.Event()
-        self._failure: str | None = None
-        self._process: subprocess.Popen[bytes] | None = None
-        self._threads: list[threading.Thread] = []
-
-    def start(self) -> None:
-        executable = prepare_rust_recorder()
-        _prepare_artifact(self.plan)
-        store = {"kind": global_config.record, "path": str(self.plan.path)}
-        launch = {
-            "topics": self.plan.topics,
-            "config": {
-                "store": store,
-                "encoding_threads": global_config.record_encoding_threads
-                or _DEFAULT_ENCODING_THREADS,
-                "streams": [stream.model_dump(exclude_none=True) for stream in self.plan.streams],
-            },
-            "session": session_config().to_wire() if self.plan.backend == "zenoh" else {},
-        }
-        level = os.environ.get("DIMOS_LOG_LEVEL", "info").lower()
-        env = {
-            **os.environ,
-            "DIMOS_TRANSPORT": self.plan.backend,
-            "RUST_LOG": f"{level},{ZENOH_LOG_DIRECTIVES}",
-        }
-        if self.plan.lcm_url is not None:
-            env["LCM_DEFAULT_URL"] = self.plan.lcm_url
-        self._process = subprocess.Popen(
+    The file is ``file_name`` in the run's recordings folder. Returns once the recorder is
+    subscribed. It finishes the file when it is stopped, and on its own when the run's
+    process exits.
+    """
+    zenoh = run_zenoh(entry)
+    if zenoh is None:
+        raise RecorderStartError(f"{entry.run_id} is not on zenoh, which the recorder needs")
+    executable = prepare_rust_recorder()
+    path = recording_path(entry, file_name)
+    if path.exists():
+        raise RecordingNameTakenError(
+            f"{path} already exists, and a recording is never overwritten"
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    log = Path(entry.log_dir) / f"recorder-{path.stem}.log"
+    recorder = RecorderEntry(pid=0, path=str(path), log=str(log))
+    config = config or RecorderConfig()
+    settings = {
+        "key_prefix": zenoh.key_prefix,
+        "topics": [glob.strip().strip("/") for glob in topics.split(",")],
+        "output": str(path),
+        "log": str(log),
+        "state": str(recorder.state_file),
+        "lock": str(recorder.lock_file),
+        "watch_pid": entry.pid,
+        "session": zenoh.session,
+        **config.model_dump(exclude={"log_level"}),
+    }
+    # Without the run's id, so the sweep of a run's leftover processes never kills it mid-file.
+    env = {key: value for key, value in os.environ.items() if key != DIMOS_RUN_ID_ENV}
+    env.setdefault("RUST_LOG", f"{config.log_level},{ZENOH_LOG_DIRECTIVES}")
+    try:
+        # The log is this recorder's alone, which also makes its name a claim on the file name.
+        errors = log.open("xb")
+    except FileExistsError as error:
+        raise RecordingNameTakenError(
+            f"{log} is another recorder's log, so {path.name} is taken"
+        ) from error
+    with errors:
+        # It logs to a file, never to a pipe, so it outlives whoever started it.
+        process = subprocess.Popen(
             [executable],
             env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=errors,
             start_new_session=True,
         )
-        assert self._process.stdin is not None
-        self._process.stdin.write(json.dumps(launch).encode() + b"\n")
-        self._process.stdin.close()
+    assert process.stdin is not None and process.stdout is not None
+    recorder.pid = process.pid
+    partial = recorder.entry_file.with_suffix(".tmp")
+    try:
+        try:
+            process.stdin.write(json.dumps(settings).encode() + b"\n")
+            process.stdin.close()
+        except BrokenPipeError:
+            # It exited before it read its config. The read below reports that.
+            pass
+        # One line once it is subscribed, or nothing when it exits first.
+        ready = process.stdout.readline() == _READY_LINE
+        process.stdout.close()
+        if not ready:
+            raise RecorderStartError(
+                f"Rust recorder exited with status {process.wait()} before it was ready, see {log}"
+            )
+        # Written beside it and renamed, so a reader of the run's entries never sees half of one.
+        partial.write_text(json.dumps(asdict(recorder)))
+        partial.replace(recorder.entry_file)
+    except BaseException:
+        # Nothing else knows of the recorder until its entry is in place, so a failed start stops it here.
+        process.kill()
+        process.wait()
+        partial.unlink(missing_ok=True)
+        raise
+    threading.Thread(
+        target=_watch, args=(process, recorder), daemon=True, name="rust-recorder"
+    ).start()
+    logger.info("Rust recorder ready", path=str(path), pid=process.pid, log=str(log))
+    return recorder
 
-        self._threads = [
-            self._start_thread(self._read_logs, self._process.stdout, "info"),
-            self._start_thread(self._read_logs, self._process.stderr, "warning"),
-            self._start_thread(self._watch_process),
-        ]
-        ready = self._ready.wait(_READY_TIMEOUT)
-        if not ready or self._failure is not None or self._process.poll() is not None:
-            message = self._failure or f"did not report ready within {_READY_TIMEOUT:g}s"
-            self.stop()
-            raise RuntimeError(f"Rust recorder startup failed: {message}")
-        logger.info(
-            "Experimental Rust recorder ready",
-            artifact_path=str(self.plan.path),
-            streams=len(self.plan.streams),
-            pid=self._process.pid,
-        )
 
-    def _start_thread(self, target: Any, *args: Any) -> threading.Thread:
-        thread = threading.Thread(target=target, args=args, daemon=True, name="rust-recorder")
-        thread.start()
-        return thread
+def _watch(process: subprocess.Popen[bytes], recorder: RecorderEntry) -> None:
+    """Collect the recorder's exit, and say so when it did not finish its file."""
+    status = process.wait()
+    if status != 0:
+        logger.error("Rust recorder exited", status=status, path=recorder.path, log=recorder.log)
 
-    def _read_logs(self, stream: IO[bytes] | None, fallback_level: str) -> None:
-        if stream is None:
-            return
-        for raw in stream:
-            line = raw.decode("utf-8", errors="replace").rstrip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-                fields = data.pop("fields", {})
-                message = fields.pop("message", line)
-                level = data.pop("level", fallback_level).lower()
-                log = logger.warning if level in {"warn", "warning"} else getattr(logger, level)
-                log(message, module="rust-recorder", **fields, **data)
-                if message == _READY_MESSAGE:
-                    self._ready.set()
-            except (json.JSONDecodeError, TypeError, AttributeError):
-                getattr(logger, fallback_level)(line, module="rust-recorder")
-        stream.close()
 
-    def _watch_process(self) -> None:
-        assert self._process is not None
-        returncode = self._process.wait()
-        if not self._stopping.is_set() and not self._ready.is_set():
-            self._failure = f"process exited with status {returncode}"
-            self._ready.set()
-        elif not self._stopping.is_set():
-            logger.error("Experimental Rust recorder exited", status=returncode)
+def _running(recorder: RecorderEntry, *, wait: bool = False) -> bool:
+    """Whether the recorder holds its lock. ``wait`` waits until it lets go, and returns False."""
+    try:
+        lock = recorder.lock_file.open("rb")
+    except FileNotFoundError:
+        return False
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            return True
+    return False
 
-    def stop(self) -> None:
-        process = self._process
-        if process is None:
-            return
-        self._stopping.set()
-        if process.poll() is None:
-            process.send_signal(signal.SIGTERM)
-            try:
-                process.wait(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                logger.warning("Rust recorder did not flush in time; sending SIGKILL")
-                process.kill()
-                try:
-                    process.wait(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-                except subprocess.TimeoutExpired:
-                    logger.error("Rust recorder could not be reaped after SIGKILL")
-        for thread in self._threads:
-            if thread is not threading.current_thread():
-                thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-        if process.returncode not in (None, 0):
-            logger.warning("Rust recorder stopped with an error", status=process.returncode)
-        self._process = None
+
+def recorder_state(recorder: RecorderEntry) -> RecorderState:
+    try:
+        written = recorder.state_file.read_text()
+    except FileNotFoundError:
+        written = ""
+    if _running(recorder):
+        return "finishing" if written == "finishing" else "recording"
+    return "finished" if written == "finished" else "dead"
+
+
+def stop_recorder(recorder: RecorderEntry, *, force: bool = False) -> bool:
+    """Ask the recorder to finish its file and wait until it has. True when the file is finished.
+
+    The wait has no time limit: a long recording takes a while to index. ``force`` kills
+    it instead, which leaves the file unfinished.
+    """
+    if _running(recorder):
+        try:
+            os.kill(recorder.pid, signal.SIGKILL if force else signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        _running(recorder, wait=True)
+    return recorder_state(recorder) == "finished"

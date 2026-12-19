@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import functools
 import importlib
 import threading
@@ -21,8 +22,10 @@ from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleDescriptor
+from dimos.core.global_config import global_config
 from dimos.core.introspection.module.info import StreamDescriptor
 from dimos.core.rpc_client import RPCClient
+from dimos.core.run_registry import adopt_workspace_pinned_domain
 from dimos.core.stream import RemoteOut
 from dimos.core.transport import WebRTCAudioTransport, WebRTCTransport, WebRTCVideoTransport
 from dimos.porcelain.module_handle import ModuleHandle, RemoteModuleProxy
@@ -52,6 +55,7 @@ class RemoteModuleSource(ModuleSource):
         self._lock = threading.RLock()
         self._closed = False
 
+        adopt_workspace_pinned_domain(global_config)
         try:
             self._coord = CoordinatorRPC.connect(timeout=timeout)
         except TimeoutError:
@@ -61,10 +65,11 @@ class RemoteModuleSource(ModuleSource):
                 "from Python."
             ) from None
 
-    def _refresh_descriptors(self) -> dict[str, ModuleDescriptor]:
+    def _refresh_descriptors(self, timeout: float | None = None) -> dict[str, ModuleDescriptor]:
         if self._closed:
             raise RuntimeError("This module source has been stopped")
-        descriptors = self._coord.call("list_modules")
+        rpc_timeout = self._timeout if timeout is None else min(timeout, self._timeout)
+        descriptors = self._coord.call("list_modules", rpc_timeout=rpc_timeout)
         self._descriptors = {d.display_name: d for d in descriptors}
         return self._descriptors
 
@@ -87,9 +92,9 @@ class RemoteModuleSource(ModuleSource):
                 )
             raise KeyError(name)
 
-    def list_module_names(self) -> list[str]:
+    def list_module_names(self, timeout: float | None = None) -> list[str]:
         with self._lock:
-            descriptors = self._refresh_descriptors()
+            descriptors = self._refresh_descriptors(timeout)
             return list(descriptors.keys())
 
     def list_module_descriptors(self) -> list[ModuleDescriptor]:
@@ -180,6 +185,24 @@ class RemoteModuleSource(ModuleSource):
     def restart_module_by_class_name(self, class_name: str, *, reload_source: bool) -> None:
         self._coord.call("restart_module_by_class_name", class_name, reload_source=reload_source)
         self.invalidate(class_name)
+
+    def restart_module_by_name(
+        self, name: str, *, reload_source: bool, config: Mapping[str, Any] | None = None
+    ) -> None:
+        self._coord.call("restart_module_by_name", name, reload_source=reload_source, config=config)
+        with self._lock:
+            deployed = set(self._refresh_descriptors())
+            stale = {*self._cache, *(module for module, _ in self._streams)} - deployed
+        for remote_name in stale | {name}:
+            self.invalidate(remote_name)
+
+    def unload_module_by_name(self, name: str) -> None:
+        self._coord.call("unload_module_by_name", name)
+        with self._lock:
+            deployed = set(self._refresh_descriptors())
+            undeployed = {*self._cache, *(module for module, _ in self._streams)} - deployed
+        for remote_name in undeployed | {name}:
+            self.invalidate(remote_name)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
         self._coord.call("unload_module_by_class_name", class_name)

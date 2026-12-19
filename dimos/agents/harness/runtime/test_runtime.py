@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
@@ -195,7 +196,6 @@ def serve_system() -> None:
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("DIMOS_RUN_ID", "harness-test")
         patch.setattr(global_config, "record", "sqlite")
-        patch.setattr(global_config, "record_engine", "python")
         patch.setattr(global_config, "record_topics", "*")
         patch.setattr(tap, "RECORDINGS_DIR", STATE_DIR / "recordings")
         coordinator = ModuleCoordinator.build(
@@ -249,7 +249,7 @@ def _python(code: str, state_home: Path, port: int) -> None:
     subprocess.run([sys.executable, "-c", code], check=True, timeout=90, env=_env(state_home, port))
 
 
-def _load(state_home: Path, port: int) -> tuple[dict[str, list[str]], str]:
+def _load(state_home: Path, port: int) -> tuple[dict[str, Any], str]:
     completed = subprocess.run(
         [sys.executable, "-m", "dimos.cli.dimos", "agent", "load"],
         capture_output=True,
@@ -269,6 +269,7 @@ class Client:
         self._http = requests.Session()
         self._response: requests.Response | None = None
         self._connected = threading.Event()
+        self._stopping = threading.Event()
         self._listener = threading.Thread(target=self._listen, daemon=True)
 
     def rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -316,9 +317,9 @@ class Client:
                     line = raw.decode("utf-8", "replace")
                     if line.startswith("data: "):
                         self.notifications.append(json.loads(line[6:]))
-            except (requests.RequestException, ValueError):
-                # close() ended the stream from another thread.
-                return
+            except requests.RequestException:
+                if not self._stopping.is_set():
+                    raise
 
     def events(self, module: str) -> list[dict[str, Any]]:
         return [
@@ -335,11 +336,90 @@ class Client:
         ]
 
     def close(self) -> None:
+        self._stopping.set()
         if self._response is not None:
-            self._response.close()
-        self._http.close()
+            # Interrupt the read without closing its buffered file from another
+            # thread. The listener owns response.close() via its context manager.
+            try:
+                self._response.raw.shutdown()
+            except (OSError, RuntimeError, ValueError):
+                # EOF can close/release the connection before or during shutdown.
+                if not self._response.raw.closed:
+                    raise
         if self._listener.ident is not None:
             self._listener.join(timeout=5.0)
+            assert not self._listener.is_alive(), "SSE listener did not stop"
+        self._response = None
+        self._http.close()
+
+
+@pytest.fixture
+def idle_sse_client() -> Iterator[tuple[Client, threading.Event]]:
+    release = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            frame = b'data: {"method": "test/notice"}\n\n'
+            self.wfile.write(f"{len(frame):x}\r\n".encode() + frame + b"\r\n")
+            self.wfile.flush()
+            release.wait()
+            try:
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                # The client may have already interrupted and closed its stream.
+                pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        client = Client(f"http://127.0.0.1:{server.server_port}/mcp")
+        try:
+            yield client, release
+        finally:
+            release.set()
+            try:
+                client.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+def test_client_close_interrupts_an_idle_sse_read(
+    idle_sse_client: tuple[Client, threading.Event],
+) -> None:
+    client, release = idle_sse_client
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        try:
+            client.listen()
+            _until(lambda: client.notifications, "the SSE notification")
+            executor.submit(client.close).result(timeout=2)
+        finally:
+            # Unblock the server even if close() is still waiting for more bytes.
+            release.set()
+
+    assert client.notifications == [{"method": "test/notice"}]
+    assert not client._listener.is_alive()
+
+
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+def test_client_close_after_the_server_ends_the_sse_stream(
+    idle_sse_client: tuple[Client, threading.Event],
+) -> None:
+    client, release = idle_sse_client
+    client.listen()
+    release.set()
+    client._listener.join(timeout=2)
+    assert not client._listener.is_alive()
+
+    client.close()
+
+    assert client.notifications == [{"method": "test/notice"}]
 
 
 @pytest.fixture(scope="module")
@@ -390,7 +470,11 @@ def mcp_url(system: subprocess.Popen[bytes], port: int) -> str:
 @pytest.fixture(scope="module")
 def runtime(mcp_url: str, state_home: Path, port: int) -> Iterator[Client]:
     loaded, stdout = _load(state_home, port)
-    assert loaded == {"loaded": ["RelayBridgeModule", "HarnessRuntime"], "already": ["McpServer"]}
+    assert loaded == {
+        "loaded": ["RelayBridgeModule", "HarnessRuntime"],
+        "already": ["McpServer"],
+        "mcp_url": mcp_url,
+    }
     assert stdout.count("\n") == 1
     client = Client(mcp_url)
     _until(
@@ -411,7 +495,11 @@ def _running(runtime: Client, instance: str) -> list[dict[str, Any]]:
 
 def test_load_again_reports_both_as_already(runtime: Client, state_home: Path, port: int) -> None:
     loaded, _ = _load(state_home, port)
-    assert loaded == {"loaded": [], "already": ["RelayBridgeModule", "HarnessRuntime", "McpServer"]}
+    assert loaded == {
+        "loaded": [],
+        "already": ["RelayBridgeModule", "HarnessRuntime", "McpServer"],
+        "mcp_url": runtime.url,
+    }
 
 
 def test_inventory_follows_a_module_loaded_at_runtime(
@@ -593,7 +681,6 @@ def _module(runtime: Client, **arguments: Any) -> tuple[str, dict[str, Any]]:
     return message, outcome
 
 
-@pytest.mark.skipif_no_turbojpeg
 def test_agent_module_lifecycle_and_events(
     runtime: Client, state_home: Path, tmp_path: Path, watcher_source: str
 ) -> None:
@@ -747,6 +834,53 @@ class Caller(AgentModule):
     runtime.call("agent_module", op="delete", name="caller")
 
 
+def test_profile_module_restarts_from_its_authored_source_and_preserves_it_on_delete(
+    runtime: Client, tmp_path: Path
+) -> None:
+    modules = tmp_path / "bench" / "modules"
+    modules.mkdir(parents=True)
+    (modules.parent / "SKILL.md").write_text(
+        "---\nname: bench\ndescription: Bench tasks\ndimos:\n  id: bench-id\n---\n"
+    )
+    source = modules / "example.py"
+    noop = (
+        "from dimos.agents.harness.runtime.agent_module import AgentModule\n"
+        "from dimos.core.core import rpc\n\n"
+        "class BenchExample(AgentModule):\n"
+        '    """Profile example."""\n'
+    )
+    source.write_text(noop)
+    _, created = _module(runtime, op="create", name="bench_example", path=str(source))
+    assert (created["state"], created["path"]) == ("running", str(source))
+    try:
+        updated = noop + (
+            "    @rpc\n"
+            "    def start(self) -> None:\n"
+            "        super().start()\n"
+            '        self.notify("Updated profile module")\n'
+        )
+        source.write_text(updated)
+        _, restarted = _module(runtime, op="restart", name="bench_example")
+        assert (restarted["state"], restarted["revision"], restarted["path"]) == (
+            "running",
+            2,
+            str(source),
+        )
+        notice = _until(lambda: runtime.events("bench_example"), "notice from the profile edit")[0]
+        assert (notice["text"], notice["conversation"]) == (
+            "Updated profile module",
+            runtime.conversation,
+        )
+        source.write_text("class (")
+        _, failed = _module(runtime, op="restart", name="bench_example")
+        assert (failed["ok"], failed["state"], failed["revision"]) == (False, "running", 2)
+        assert str(source) in failed["traceback"]
+        source.write_text(updated)
+    finally:
+        runtime.call("agent_module", op="delete", name="bench_example")
+    assert source.read_text() == updated
+
+
 def test_private_names_are_refused(runtime: Client, tmp_path: Path) -> None:
     private_name = """
 from dimos.agents.harness.runtime.agent_module import AgentModule
@@ -845,7 +979,6 @@ class Divider(AgentModule):
     runtime.call("agent_module", op="delete", name="divider")
 
 
-@pytest.mark.skipif_no_turbojpeg
 def test_live_notices_resume_across_a_harness_reload(
     runtime: Client, state_home: Path, port: int, tmp_path: Path, watcher_source: str
 ) -> None:
@@ -865,7 +998,11 @@ def test_live_notices_resume_across_a_harness_reload(
     )
     assert "inventory" not in {tool["name"] for tool in runtime.rpc("tools/list")["tools"]}
     loaded, _ = _load(state_home, port)
-    assert loaded == {"loaded": ["HarnessRuntime"], "already": ["RelayBridgeModule", "McpServer"]}
+    assert loaded == {
+        "loaded": ["HarnessRuntime"],
+        "already": ["RelayBridgeModule", "McpServer"],
+        "mcp_url": runtime.url,
+    }
     (listed,) = runtime.call("agent_module", op="list")["agent_modules"]
     assert (listed["state"], listed["revision"]) == ("running", 1)
     later = _until(
@@ -895,6 +1032,7 @@ def test_load_preserves_an_authored_bridge_and_discovers_its_endpoint(mocker):
     assert result.to_json() == {
         "loaded": [],
         "already": ["CustomBridge", "HarnessRuntime", "McpServer"],
+        "mcp_url": "http://localhost:9990/mcp",
     }
     app.run.assert_not_called()
     app.unload.assert_not_called()

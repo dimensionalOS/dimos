@@ -147,6 +147,7 @@ async def test_custom_module_reload_keeps_descriptors_data_and_source(
                         viewer="none",
                         build_native=False,
                         transport="zenoh",
+                        domain_id="custom",
                         zenoh_connect=endpoint,
                         zenoh_mode="client",
                         zenoh_scouting=False,
