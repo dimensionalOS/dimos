@@ -174,10 +174,23 @@ class FakeBase(Module):
         super().__init__(**kwargs)
         self._calls: list[str] = []
         self._halted = threading.Event()
+        self._called = threading.Condition()
+
+    def _record(self, call: str) -> None:
+        with self._called:
+            self._calls.append(call)
+            self._called.notify_all()
+
+    @rpc
+    def calls_once_there_are(self, count: int) -> list[str]:
+        """The calls so far, once there are at least `count` of them."""
+        with self._called:
+            self._called.wait_for(lambda: len(self._calls) >= count)
+            return list(self._calls)
 
     @rpc
     def go_to(self, name: str) -> str:
-        self._calls.append(f"go_to {name}")
+        self._record(f"go_to {name}")
         reached = GoalStatus(goal_id=GoalID(id=name), status=GoalStatus.SUCCEEDED)
         threading.Thread(target=self._report, args=(reached,), daemon=True).start()
         return name
@@ -190,16 +203,16 @@ class FakeBase(Module):
 
     @rpc
     def halt(self) -> None:
-        self._calls.append("halt")
+        self._record("halt")
         self._halted.set()
 
     @rpc
     def mark(self) -> None:
-        self._calls.append("mark")
+        self._record("mark")
 
     @rpc
     def boom(self, name: str) -> str:
-        self._calls.append(f"boom {name}")
+        self._record(f"boom {name}")
         raise RuntimeError(f"cannot go to {name}")
 
     @rpc
@@ -372,18 +385,15 @@ def test_the_orchestration_stops_and_starts_again_on_request(tmp_path: Path, bui
         _blueprint(_written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99")))
     )
     orchestrator = coordinator.get_instance(Orchestrator)
-    assert _calls_with(coordinator, {"go_to lobby"}) == ["go_to lobby"]
+    base = coordinator.get_instance(FakeBase)
+    assert base.calls_once_there_are(1) == ["go_to lobby"]
     assert orchestrator.stop_orchestration() == "Stopped the orchestration."
-    assert _calls_with(coordinator, {"halt"}) == ["go_to lobby", "halt"]
+    # the stop waits for its cancel's answer, so halt is already in
+    assert base.calls_once_there_are(2) == ["go_to lobby", "halt"]
     assert orchestrator.stop_orchestration() == "The orchestration is not running."
 
     assert orchestrator.start_orchestration() == "Started the orchestration."
-    wait_until(
-        lambda: coordinator.get_instance(FakeBase).calls().count("go_to lobby") == 2,
-        timeout=10.0,
-        interval=0.05,
-        message="the restarted orchestration never sent go_to",
-    )
+    assert base.calls_once_there_are(3) == ["go_to lobby", "halt", "go_to lobby"]
     assert orchestrator.start_orchestration() == "The orchestration is already running."
 
 
