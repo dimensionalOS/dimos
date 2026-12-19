@@ -472,6 +472,7 @@ class Stock:
     bottle_yaw: float = 0.0
     pocket: tuple[float, float, float] | None = None
     row_shift_m: float = 0.0
+    paddle_xy_m: XY | None = None
 
     @property
     def hand(self) -> int:
@@ -939,6 +940,15 @@ class PackingFeedback:
         # Keep the existing square approach within its trained alignment
         # range. Outside it, follow the face through lift and unwind in air.
         stock = replace(stock, bottle=bottle, bottle_yaw=turn if abs(turn) > np.deg2rad(9) else 0.0)
+        # A cropped neck can give a body fit without a visible paddle.
+        paddles = [
+            top
+            for view, i in matches
+            if view.loose_pumps and (top := view.loose_pumps[i]) is not None
+        ]
+        if paddles:
+            px, py = np.median(paddles, axis=0)
+            stock = replace(stock, paddle_xy_m=(float(px), float(py)))
         # Test occupancy at the physical bottle center, including for the
         # last loose bottle. The wrist offset is not a second occupancy test.
         packed = recent[-1].packed
@@ -1259,14 +1269,9 @@ def _stages(
             if rear and front and key == "move":
                 # Cross the shoulder of the previous bottle before descending.
                 hands[0, 0] += 0.015
-            if (
-                descent
-                and not stock.hand
-                and key in ("lower", "close")
-                and not (policy.reach_actor and rear)
-            ):
-                # At full extension the learned pinch already accounts for
-                # the left finger's sweep. A second offset grasps the corner.
+            if descent and not stock.hand and key in ("lower", "close") and not policy.reach_actor:
+                # The learned reach already accounts for the left finger's
+                # sweep. Adding the fixed approach bias pinches the shoulder.
                 hands[0, 0] += 0.017
             order = [stock.hand, 1 - stock.hand]
             add(key, hands[order], Rotation.concatenate([attitude, ready])[order], duration, opened)
@@ -1685,7 +1690,7 @@ class PackingProgram(PoseProgram):
         self.reference_end = now + 1.05
         return ReferenceUpdate(self._target, 1.05, correction=True)
 
-    def _reach_offset(self, actor: ReachActor) -> FloatArray:
+    def _reach_offset(self, actor: ReachActor | None) -> FloatArray:
         # Measure once after the approach has settled. Hold the correction
         # through closure and let the existing lift spline blend it out.
         assert self.stock is not None and self.stock.bottle is not None
@@ -1697,11 +1702,20 @@ class PackingProgram(PoseProgram):
         tip = measured.positions[wrist] + _rotation(measured.orientations[wrist]).apply(
             [GRIP_PIVOT_M, 0, 0]
         )
+        # Cross the paddle with both jaws clear. The extended reach already
+        # compensates for measured drift, so add only the paddle overhang.
+        sweep = np.zeros(3)
+        if self.stock.paddle_xy_m is not None:
+            axis = np.array([-np.sin(self.stock.bottle_yaw), np.cos(self.stock.bottle_yaw)])
+            origin = goal if actor else tip
+            sweep[:2] = axis * (np.subtract(self.stock.paddle_xy_m, origin[:2]) @ axis)
+        if actor is None:
+            self._sweep = frame.rotation.inv().apply(sweep)
+            return np.zeros(3)
+        sweep[1] += actor.sweep(self.hand, tip[1] - goal[1])
+        self._sweep = frame.rotation.inv().apply(sweep)
         forward = base[0] - goal[0]
         lateral = (2 * self.hand - 1) * (goal[1] - base[1]) - _APPROACH.stance_width / 2
-        self._sweep = frame.rotation.inv().apply(
-            [0.0, actor.sweep(self.hand, tip[1] - goal[1]), 0.0]
-        )
         return np.asarray(
             frame.rotation.inv().apply(actor.correction(forward, lateral, self.hand, tip - goal)),
             dtype=np.float64,
@@ -1845,9 +1859,10 @@ class PackingProgram(PoseProgram):
             stage.target.positions + self._translation,
             self._rotation * _rotation(stage.target.orientations),
         )
-        if self.policy.reach_actor and self.wrist_led and stage.name in ("lower", "close"):
-            if stage.name == "lower":
-                self._pinch_offset = self._reach_offset(self.policy.reach_actor)
+        if stage.name == "lower":
+            actor = self.policy.reach_actor if self.wrist_led else None
+            self._pinch_offset = self._reach_offset(actor)
+        if stage.name in ("lower", "close"):
             self._target.positions[self.hand] += self._pinch_offset
         if stage.name == "align":
             return ReferenceUpdate(self._target, stage.duration, walk=_APPROACH)

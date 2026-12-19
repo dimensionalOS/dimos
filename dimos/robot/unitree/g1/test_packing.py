@@ -1762,23 +1762,26 @@ def test_extended_pinch_keeps_one_face_offset_and_near_servo_is_unchanged() -> N
             for step in packing._stages(SITE, actor, stock, standing())
         }
 
-    new = targets(-0.56, policy)
-    old = targets(-0.56, original)
-    for stage in ("lower", "close"):
-        np.testing.assert_allclose(new[stage] - old[stage], [0.017, 0, 0])
-    assert new["set"][2] - old["set"][2] == pytest.approx(0.019)
+    for x in (-0.49, -0.56):
+        new = targets(x, policy)
+        old = targets(x, original)
+        for stage in ("lower", "close"):
+            np.testing.assert_allclose(new[stage] - old[stage], [0.017, 0, 0], atol=1e-12)
+        assert new["set"][2] - old["set"][2] == pytest.approx(0.019)
     near = targets(-0.40, policy)
     for stage, position in targets(-0.40, original).items():
         np.testing.assert_array_equal(near[stage], position)
 
 
 @pytest.mark.parametrize("hand", [0, 1])
-def test_pregrasp_is_mirrored_and_seating_leaves_xy_to_the_eye(hand: int) -> None:
+@pytest.mark.parametrize("overhang", [0.0, 0.009])
+def test_pregrasp_is_mirrored_and_seating_leaves_xy_to_the_eye(hand: int, overhang: float) -> None:
     s = 2 * hand - 1
     stock = packing.Stock(
         np.array([-0.455, 0.0, 0.75]),
         np.array([-0.49, 0.24 * s, 0.75]),
         pocket=(0.0387, 0.084 * s, 0.007),
+        paddle_xy_m=(-0.49, s * (0.24 + overhang)),
     )
     plan = PackingApproach(True, stock.tote, stock, ())
     policy = _learned_program()
@@ -1790,7 +1793,9 @@ def test_pregrasp_is_mirrored_and_seating_leaves_xy_to_the_eye(hand: int) -> Non
     )
     np.testing.assert_allclose(program.approach_arc(0.0), np.zeros(3))
     np.testing.assert_allclose(
-        program.approach_arc(0.425), [0.0, 0.008 if hand else -0.006, 0.0], atol=1e-12
+        program.approach_arc(0.425),
+        [0.0, (0.008 if hand else -0.006) - s * overhang, 0.0],
+        atol=1e-12,
     )
     np.testing.assert_allclose(program.approach_arc(1.0), np.zeros(3), atol=1e-12)
     program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "set")
