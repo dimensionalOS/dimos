@@ -13,7 +13,6 @@
 # limitations under the License.
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 import importlib
 import sys
 import threading
@@ -1579,10 +1578,8 @@ def test_list_streams_keeps_healthy_modules_when_one_is_silent_or_closed() -> No
             self.get_stream_descriptors = Query(answer)
 
     healthy = StreamDescriptor("Healthy", "odom", "out", "Odometry", "odom", None, None)
-    coordinator = object.__new__(ModuleCoordinator)
-    coordinator._modules_lock = threading.RLock()
-    coordinator._stream_queries = {}
-    coordinator._stream_query_pool = ThreadPoolExecutor()
+    coordinator = ModuleCoordinator()
+    # no public way to deploy a module that never answers, so the fakes go straight in
     coordinator._deployed_modules = {
         "silent": Proxy("silent", TimeoutError("never answered")),
         # a client closed by an unload or restart answers None

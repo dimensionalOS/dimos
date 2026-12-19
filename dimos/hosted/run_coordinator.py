@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
+from dimos.core.coordination.module_coordinator import STREAM_QUERY_TIMEOUT_S
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -36,9 +37,9 @@ if TYPE_CHECKING:
 
 logger = setup_logger()
 
-# A fragment that doesn't answer within this is left out of a listing rather than stalling it. Fragments are asked
-# at the same time, and this stays well under the 5 s a client allows for the whole call.
-FRAGMENT_TIMEOUT_S = 2.0
+# A fragment that doesn't answer within this is left out of a listing rather than stalling it: its own module asks get
+# STREAM_QUERY_TIMEOUT_S, plus half a second for the reply to travel back, well under the 5 s a client allows.
+FRAGMENT_TIMEOUT_S = STREAM_QUERY_TIMEOUT_S + 0.5
 
 
 class HostedRunCoordinator:
